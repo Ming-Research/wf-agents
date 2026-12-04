@@ -504,6 +504,55 @@ fn a_fork_of_a_round_is_kept_with_what_it_took_for_a_work_under_way_and_for_one_
     assert_eq!(kept[1].usd_micros, 400_000);
 }
 
+// The head a round began on is kept with the round under way, at a place and a moment of its own, and runs no cell; said
+// again for the same round it is kept once; a round that is none under way, of a run or not, is refused and changes
+// nothing, as is one of a run whose rounds have ended.
+#[test]
+fn the_head_a_round_began_on_is_kept_once_for_the_round_under_way_and_for_no_other() {
+    let (mut w, write, _) = W::requested();
+    let began = |run: RunId, round: usize, head: Option<&str>| Event::BeganOn {
+        run,
+        round,
+        head: head.map(str::to_string),
+    };
+    let started = w.work.records.started.len();
+    let moments = w.work.moments.len();
+    assert_eq!(w.on(began(write, 1, Some("0123abc"))), vec![]);
+    let first = w.work.tick().0 - 1;
+    assert_eq!(w.work.moments.len(), moments + 1, "kept as a moment of its own");
+    assert_eq!(w.work.records.started.len(), started, "no cell runs for it");
+    assert_eq!(
+        w.work.began_on,
+        [work::BeganOn {
+            at: Seq(first),
+            run: write,
+            round: 1,
+            head: Some("0123abc".to_string())
+        }]
+    );
+
+    let kept = w.work.began_on.clone();
+    assert_eq!(w.on(began(write, 1, Some("4567def"))), vec![]);
+    assert_eq!(w.work.began_on, kept, "said again, it is kept once, as it was");
+
+    let before = w.work.clone();
+    assert_eq!(
+        w.refused(began(write, 2, None)),
+        Refused::NoSuchRound { run: write, round: 2 }
+    );
+    assert_eq!(
+        w.refused(began(RunId(99), 1, None)),
+        Refused::NoSuchRound {
+            run: RunId(99),
+            round: 1
+        }
+    );
+    assert_eq!(w.work, before);
+
+    w.returns(write, hands_in(&[("text", None)]));
+    assert_eq!(w.refused(began(write, 1, None)), Refused::NoRoundUnderWay(write));
+}
+
 // A fork of a round's session that began is kept with the run, the round and its number, at a place and a moment of its
 // own, before anything of what it took is, and runs no cell: for a work under way and for one that has ended. A fork of a
 // round that never began, or of no run, is refused and changes nothing.
