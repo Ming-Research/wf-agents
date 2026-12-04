@@ -59,8 +59,20 @@ pub enum With {
 enum Read {
     Script(Script),
     /// The settings, and what is written beside the flows: what the acts write and the agents' rounds are told, and
-    /// what the form of a return and the system prompts are made of.
-    Settings(Box<carry::Settings>, Box<flow::agents::Agents>),
+    /// what the form of a return and the system prompts are made of; and the text of the settings' file as it was read.
+    Settings(Box<carry::Settings>, Box<flow::agents::Agents>, String),
+}
+
+impl Read {
+    /// What the launch of an engine that runs on this is kept with: the program, and the text of the settings' file as it
+    /// was read where it was read; a script reads none.
+    fn launch(&self) -> driver::Launch {
+        let launch = driver::Launch::new(crate::VERSION);
+        match self {
+            Read::Script(_) => launch,
+            Read::Settings(_, _, text) => launch.with_settings(text),
+        }
+    }
 }
 
 /// The address the works page is printed at.
@@ -73,8 +85,10 @@ pub fn works_page(address: SocketAddr) -> String {
 /// directory is never made into one by being named. That is asked before anything is made in the directory, the hold
 /// and the program's flows included.
 pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> ExitCode {
+    // A panic is a line of the log like any other, with its time.
+    engine_log::say_panics();
     if let Some(why) = directory_refusal(data, new) {
-        eprintln!("{why}");
+        engine_log::say!("{why}");
         return ExitCode::FAILURE;
     }
     // The program's own flows are taken out only once the data directory is held, so that a second engine that is
@@ -84,7 +98,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         Flows::Program(names) => match take_program_flows(data, carried::FLOWS, names) {
             Ok((held, dirs)) => (Some(held), dirs),
             Err(why) => {
-                eprintln!("{why}");
+                engine_log::say!("{why}");
                 return ExitCode::FAILURE;
             }
         },
@@ -92,7 +106,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
     let dirs = &dirs[..];
     // The flows are all beside one directory, so the first one's tells which project's checkout holds them.
     let Some(first) = dirs.first() else {
-        eprintln!("no flow is given: the engine runs on at least one");
+        engine_log::say!("no flow is given: the engine runs on at least one");
         return ExitCode::FAILURE;
     };
     // The settings' file, which the page shows and the owner changes there.
@@ -104,7 +118,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
     let scripted = script_projects(&with);
     let reading = read(dirs, &with, data);
     for line in reading.faults.iter().chain(&reading.held) {
-        eprintln!("{line}");
+        engine_log::say!("{line}");
     }
     let Some((flows, with)) = reading.ready() else {
         return ExitCode::FAILURE;
@@ -115,7 +129,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         None => match hold(data) {
             Ok(held) => held,
             Err(why) => {
-                eprintln!("{why}");
+                engine_log::say!("{why}");
                 return ExitCode::FAILURE;
             }
         },
@@ -123,7 +137,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
     let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(e) => {
-            eprintln!("the engine cannot start: {e}");
+            engine_log::say!("the engine cannot start: {e}");
             return ExitCode::FAILURE;
         }
     };
@@ -135,14 +149,14 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         let listener = match tokio::net::TcpListener::bind(address).await {
             Ok(listener) => listener,
             Err(e) => {
-                eprintln!("{address}: {e}");
+                engine_log::say!("{address}: {e}");
                 return ExitCode::FAILURE;
             }
         };
         let address = match listener.local_addr() {
             Ok(address) => address,
             Err(e) => {
-                eprintln!("{address}: {e}");
+                engine_log::say!("{address}: {e}");
                 return ExitCode::FAILURE;
             }
         };
@@ -150,7 +164,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             Ok(store) => store,
             Err(fault) => {
                 let words = service::store_fault_words(&fault);
-                eprintln!(
+                engine_log::say!(
                     "{}: the store cannot be opened: {words}",
                     data.join(store::FILE).display()
                 );
@@ -159,10 +173,10 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         };
         let levels = match &with {
             Read::Script(_) => script_levels(),
-            Read::Settings(settings, _) => match settings.levels() {
+            Read::Settings(settings, ..) => match settings.levels() {
                 Ok(levels) => levels,
                 Err(why) => {
-                    eprintln!("{why}");
+                    engine_log::say!("{why}");
                     return ExitCode::FAILURE;
                 }
             },
@@ -171,7 +185,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         // settings take where the table is left out.
         let (again, turn, queued, machine) = match &with {
             Read::Script(_) => carry::Wait::default().ms(),
-            Read::Settings(settings, _) => settings.wait.ms(),
+            Read::Settings(settings, ..) => settings.wait.ms(),
         };
         let times = web::attention::Times {
             again,
@@ -182,14 +196,14 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         // The projects an item may be added to: the settings'; a script's one, named as its file is.
         let projects = match &with {
             Read::Script(_) => scripted,
-            Read::Settings(settings, _) => Projects::new(settings.projects.keys().cloned()),
+            Read::Settings(settings, ..) => Projects::new(settings.projects.keys().cloned()),
         };
         // The checkout of the project whose repository holds the flows, for what the page shows an agent is sent,
         // its declaration (`wf-agents.toml`) and its files being read there; none where no project's does, as with a
         // script.
         let project = match &with {
             Read::Script(_) => None,
-            Read::Settings(settings, _) => holding(settings, first),
+            Read::Settings(settings, ..) => holding(settings, first),
         };
         // What the block of main says as a watch reads its head, in the words its definition gives: the same in every
         // flow, whose engine's data are shared. Filled with the name of the project's main branch, which the settings give.
@@ -200,16 +214,18 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             .map(|block| block.writes.must(driver::TEXT).to_string());
         // The copies of the database are kept where the real carriers are, as the settings say; a script keeps none.
         let mut copies: Option<Keeping> = None;
+        // What the launch is kept with: the program, and the text of the settings where they were read.
+        let launch = with.launch();
         // The settings as the page shows them, beside those the engine runs with; a script has none.
         let mut install: Option<web::settings::Install> = None;
         let (carriers, watches): (Carriers, Vec<carry::ProjectWatch>) = match with {
             Read::Script(script) => (Scripted::new(script).carriers(), Vec::new()),
-            Read::Settings(settings, beside) => {
+            Read::Settings(settings, beside, _) => {
                 if let Some(file) = settings_file {
                     match installed(file, &settings) {
                         Ok(made) => install = Some(made),
                         Err(why) => {
-                            eprintln!("{why}");
+                            engine_log::say!("{why}");
                             return ExitCode::FAILURE;
                         }
                     }
@@ -217,7 +233,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 match keeping(data, settings.backup.as_ref(), settings.github_app.as_ref()) {
                     Ok(keeping) => copies = Some(keeping),
                     Err(why) => {
-                        eprintln!("{why}");
+                        engine_log::say!("{why}");
                         return ExitCode::FAILURE;
                     }
                 }
@@ -230,7 +246,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                         (carriers, watches)
                     }
                     Err(why) => {
-                        eprintln!("The carriers cannot be made: {why}");
+                        engine_log::say!("The carriers cannot be made: {why}");
                         return ExitCode::FAILURE;
                     }
                 }
@@ -240,10 +256,11 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         let installed: Vec<(String, String)> = (flows.iter())
             .map(|flow| (flow.name.clone(), web::installed_version(flow)))
             .collect();
-        let (service, inbox) = match Service::open(Box::new(store), flows, carriers, Arc::new(SystemClock)) {
+        let (mut service, inbox) = match Service::open(Box::new(store), flows, carriers, Arc::new(SystemClock), launch)
+        {
             Ok(opened) => opened,
             Err(fault) => {
-                eprintln!("The engine cannot start: {fault}.");
+                engine_log::say!("The engine cannot start: {fault}.");
                 return ExitCode::FAILURE;
             }
         };
@@ -311,10 +328,9 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         let talks = match web::talks::Talks::open(data.join(store::FILE)) {
             Ok(talks) => talks,
             Err(fault) => {
-                eprintln!(
-                    "The talks of the items cannot be read: {}.",
-                    service::store_fault_words(&fault)
-                );
+                let words = service::store_fault_words(&fault);
+                engine_log::say!("The talks of the items cannot be read: {words}.");
+                service.fail_launch(format!("the talks of the items cannot be read: {words}"));
                 return ExitCode::FAILURE;
             }
         };
@@ -332,24 +348,71 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         };
         // The program says the commit it was built from, which installing a build reads from the engine it started.
         let router = router.merge(web::build::router(crate::COMMIT));
-        println!("The owner's pages are at {}", works_page(address));
-        println!("wf-agents {}", crate::VERSION);
+        // A signal that ends the program ends the launch as the loop keeps it, and the process ends as it does where the
+        // owner asked it to stop at once. It is taken before the engine says where it serves, which is what whoever starts it
+        // waits for, so that none that comes after is left to end the program as it is.
+        let signals = match Signals::new() {
+            Ok(signals) => signals,
+            Err(why) => {
+                engine_log::say!("The engine cannot take the signals that end it: {why}");
+                service.fail_launch(format!("the engine cannot take the signals that end it: {why}"));
+                return ExitCode::FAILURE;
+            }
+        };
+        let signalled = service.handle();
+        tokio::spawn(end_on_signals(
+            signals,
+            move |name| {
+                engine_log::say!("The program was sent {name}: the engine stops.");
+                signalled.ending(store::EndHow::Signal, format!("the program was sent {name}"));
+            },
+            |name, status| {
+                engine_log::say!(
+                    "The program was sent {name} again before the engine had stopped: it ends now, and the launch \
+                     keeps no end if the loop did not keep it."
+                );
+                engine_log::left_out();
+                std::process::exit(status)
+            },
+        ));
+        engine_log::say!("The owner's pages are at {}", works_page(address));
+        let launched = service.driver().launched().clone();
+        engine_log::say!("wf-agents {} launch {} began", launched.program, launched.id.0);
         if web::works::Engine::of(service.driver()).paused_together.by_engine > 0 {
-            println!(
+            engine_log::say!(
                 "Works were going on when the engine stopped: each is paused until the owner has looked and lets them \
                  go on with `wf-agents resume --all`."
             );
         }
-        match loop_and_server(service.run(inbox), web::serve(listener, router, page::FILES)).await {
-            Ended::Loop(Ok(())) => {
-                println!("The engine stopped, as it was asked to. Started again, it goes on from the store.");
+        let server_ended = service.handle();
+        let ended = loop_and_server(service.run(inbox), web::serve(listener, router, page::FILES), |why| {
+            server_ended.ending(store::EndHow::Server, format!("the server of the pages ended: {why}"));
+        })
+        .await;
+        engine_log::left_out();
+        match ended {
+            Ended::Loop(Ok(store::EndHow::Stopped)) => {
+                engine_log::say!("The engine stopped, as it was asked to. Started again, it goes on from the store.");
                 return ExitCode::SUCCESS;
             }
+            Ended::Loop(Ok(store::EndHow::Signal)) => {
+                engine_log::say!(
+                    "The engine stopped, on the signal it was sent. Started again, it goes on from the store."
+                );
+                return ExitCode::SUCCESS;
+            }
+            Ended::Loop(Ok(how)) => {
+                engine_log::say!(
+                    "The engine stopped, its launch ended as {how:?}. Started again, it goes on from the store."
+                );
+            }
             Ended::Loop(Err(fault)) => {
-                eprintln!("The engine stopped: {fault}. Started again, it goes on from the store.");
+                engine_log::say!("The engine stopped: {fault}. Started again, it goes on from the store.");
             }
             Ended::Server(why) => {
-                eprintln!("The server of the pages stopped: {why}. Started again, the engine goes on from the store.");
+                engine_log::say!(
+                    "The server of the pages stopped: {why}. Started again, the engine goes on from the store."
+                );
             }
         }
         ExitCode::FAILURE
@@ -367,20 +430,70 @@ enum Ended<T> {
 /// Runs the engine's loop on this thread and the server of the pages on the runtime's other threads, until either
 /// ends. The server is spawned, not waited on together with the loop on this thread, where it would accept no
 /// connection while the loop takes one thing, such as a read of every work.
-async fn loop_and_server<L, S>(engine: L, server: S) -> Ended<L::Output>
+/// Where the server ends first, `server_ended` is told why, and is to end the loop, which is waited for so that it keeps
+/// how the launch ended before the process does.
+async fn loop_and_server<L, S>(engine: L, server: S, server_ended: impl FnOnce(&str)) -> Ended<L::Output>
 where
     L: Future,
     S: Future<Output = std::io::Result<()>> + Send + 'static,
 {
     let mut served = tokio::spawn(server);
+    tokio::pin!(engine);
     tokio::select! {
-        ended = engine => Ended::Loop(ended),
-        served = &mut served => Ended::Server(match served {
-            Ok(Ok(())) => "it ended".to_string(),
-            Ok(Err(e)) => e.to_string(),
-            Err(e) => format!("it failed: {e}"),
-        }),
+        ended = &mut engine => Ended::Loop(ended),
+        served = &mut served => {
+            let why = match served {
+                Ok(Ok(())) => "it ended".to_string(),
+                Ok(Err(e)) => e.to_string(),
+                Err(e) => format!("it failed: {e}"),
+            };
+            server_ended(&why);
+            // What the loop gives is the end the server's was told to it as, which `why` says.
+            engine.await;
+            Ended::Server(why)
+        }
     }
+}
+
+/// The signals that end the program, which the engine takes in place of being ended by them, so that how it ended is
+/// kept.
+struct Signals {
+    terminate: tokio::signal::unix::Signal,
+    interrupt: tokio::signal::unix::Signal,
+    hang_up: tokio::signal::unix::Signal,
+}
+
+impl Signals {
+    fn new() -> std::io::Result<Signals> {
+        use tokio::signal::unix::{SignalKind, signal};
+        Ok(Signals {
+            terminate: signal(SignalKind::terminate())?,
+            interrupt: signal(SignalKind::interrupt())?,
+            hang_up: signal(SignalKind::hangup())?,
+        })
+    }
+
+    /// The name of the first of them that comes, and the status a program that a signal ended has.
+    async fn first(&mut self) -> (&'static str, i32) {
+        use tokio::signal::unix::SignalKind;
+        let (name, kind) = tokio::select! {
+            _term = self.terminate.recv() => ("TERM", SignalKind::terminate()),
+            _int = self.interrupt.recv() => ("INT", SignalKind::interrupt()),
+            _hup = self.hang_up.recv() => ("HUP", SignalKind::hangup()),
+        };
+        (name, 128 + kind.as_raw_value())
+    }
+}
+
+/// Takes the signals that end the program. The first is given to `first`, which is to end the launch through the loop;
+/// that works only where the loop takes the message. Where it does not (it is held in one long call, or it has failed
+/// and not returned), a second signal is given to `again` with the status a program ended by it has, which ends the
+/// program, as the signal would have before the engine took them.
+async fn end_on_signals(mut signals: Signals, first: impl FnOnce(&'static str), again: impl FnOnce(&'static str, i32)) {
+    let (name, _) = signals.first().await;
+    first(name);
+    let (name, status) = signals.first().await;
+    again(name, status);
 }
 
 /// The settings as the page shows them: their file, read as the engine reads it, beside those the engine runs with. The
@@ -506,13 +619,13 @@ impl Keeping {
 /// Says what a step of keeping the copies did.
 fn said(out: &backup::Outcome) {
     if let Some(name) = &out.taken {
-        println!("Took a copy of the database: {name}");
+        engine_log::say!("Took a copy of the database: {name}");
     }
     for name in &out.uploaded {
-        println!("Kept the copy {name} off this machine");
+        engine_log::say!("Kept the copy {name} off this machine");
     }
     if let Some((step, why)) = &out.failed {
-        eprintln!("Keeping the database's copies failed at {step}: {why}");
+        engine_log::say!("Keeping the database's copies failed at {step}: {why}");
     }
 }
 
@@ -563,6 +676,7 @@ impl Checked {
 /// installed engine has yet read. Nothing is made, changed or written in the data directory or in a project, and
 /// nothing is asked of GitHub or of the agents' service but reads. Fails where anything is wrong, and where a project
 /// would be held.
+#[allow(clippy::print_stderr)] // the command line's own output, not the engine's log
 pub fn check(data: &Path, flows: &Flows, settings: &Path, account: Option<&str>) -> ExitCode {
     let checked = checking(data, flows, settings, account);
     checked.found.iter().for_each(|line| println!("{line}"));
@@ -649,7 +763,7 @@ fn checking_in(data: &Path, flows: &Flows, settings: &Path, account: Option<&str
         found: Vec::new(),
         wrong: reading.faults.iter().chain(&reading.held).cloned().collect(),
     };
-    let Some(Read::Settings(read, beside)) = &reading.with else {
+    let Some(Read::Settings(read, beside, _)) = &reading.with else {
         return checked;
     };
     let account = match account {
@@ -920,10 +1034,11 @@ fn read(dirs: &[PathBuf], with: &With, data: &Path) -> Reading {
         With::Settings(file) => {
             let programs = crate::programs();
             let settings = carry::settings::Settings::load_reading(file, &programs);
+            let settings_text = settings.text;
             let beside = beside(dirs, &flows);
             faults.extend(settings.faults);
-            match (settings.settings, beside) {
-                (Some(settings), Ok(beside)) => {
+            match (settings.settings, settings_text, beside) {
+                (Some(settings), Some(text), Ok(beside)) => {
                     // What the real acts need of a flow and of their words, checked once the flows compiled; what the
                     // system prompts of its lines are made of, its texts' settings with their values and its places
                     // filled. A project whose declaration cannot be used is no fault of the engine's: it is held, and
@@ -934,9 +1049,9 @@ fn read(dirs: &[PathBuf], with: &With, data: &Path) -> Reading {
                     // What the start after this finds and this does not look at, the settings' files outside the
                     // flows and declarations: the GitHub App's key and the agents' program's directory.
                     faults.extend(carry::unmade(&settings, &programs, data));
-                    Some(Read::Settings(Box::new(settings), Box::new(beside)))
+                    Some(Read::Settings(Box::new(settings), Box::new(beside), text))
                 }
-                (_, beside) => {
+                (_, _, beside) => {
                     faults.extend(beside.err());
                     None
                 }
@@ -1102,11 +1217,74 @@ mod tests {
                 let _ = ran.send(());
                 std::future::pending::<std::io::Result<()>>().await
             },
+            |_| {},
         ));
         assert!(
             matches!(ended, Ended::Loop(true)),
             "the server did not run while the loop held its thread: {ended:?}"
         );
+    }
+
+    // Where the server of the pages ends first, the loop is told why, through the way the launch is ended, and is waited
+    // for, so that how the launch ended is kept before the process ends; what is given is that the server ended. Fails
+    // where the loop is not told, is not waited for, or the end given is the loop's.
+    #[test]
+    fn a_server_that_ends_first_is_told_to_the_loop_which_is_waited_for_before_the_end_is_given() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let told = Arc::new(std::sync::Mutex::new(None::<String>));
+        let looped = Arc::new(AtomicBool::new(false));
+        let (loop_told, loop_looped, tells) = (told.clone(), looped.clone(), told.clone());
+        let ended = runtime.block_on(loop_and_server(
+            // The loop ends only once it was told, and notes that it ended.
+            async move {
+                while loop_told.lock().unwrap().is_none() {
+                    tokio::task::yield_now().await;
+                }
+                loop_looped.store(true, Ordering::SeqCst);
+            },
+            async { Ok(()) },
+            move |why| *tells.lock().unwrap() = Some(why.to_string()),
+        ));
+        assert!(matches!(&ended, Ended::Server(why) if why == "it ended"), "{ended:?}");
+        assert_eq!(told.lock().unwrap().as_deref(), Some("it ended"));
+        assert!(looped.load(Ordering::SeqCst), "the loop was not waited for");
+    }
+
+    // The first signal is given to the engine's way of ending the launch, and a second, which comes where the loop has not
+    // stopped, ends the program with the status a program ended by it has: the loop may be held in one long call or have
+    // failed and not returned, and takes no message then. Fails where the second is not taken, which leaves a program
+    // whose loop takes nothing with nothing that ends it, or where the first is taken for the second.
+    #[test]
+    fn a_second_signal_ends_the_program_where_the_loop_did_not_stop_for_the_first() {
+        use rustix::process::{Signal, getpid, kill_process};
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (first, first_said) = std::sync::mpsc::channel();
+        let (again, again_said) = std::sync::mpsc::channel();
+        let signals = {
+            let _entered = runtime.enter();
+            Signals::new().unwrap()
+        };
+        runtime.spawn(end_on_signals(
+            signals,
+            move |name| first.send(name).unwrap(),
+            move |name, status| again.send((name, status)).unwrap(),
+        ));
+        let wait = std::time::Duration::from_secs(10);
+        kill_process(getpid(), Signal::TERM).unwrap();
+        assert_eq!(first_said.recv_timeout(wait), Ok("TERM"));
+        assert!(
+            again_said.try_recv().is_err(),
+            "the first signal was taken for the second"
+        );
+        kill_process(getpid(), Signal::INT).unwrap();
+        assert_eq!(again_said.recv_timeout(wait), Ok(("INT", 130)));
     }
 
     /// The directory that holds the repository's flows.
@@ -1243,6 +1421,35 @@ mod tests {
             read.faults
         );
         assert_eq!(read.held.len(), 1, "{:?}", read.held);
+    }
+
+    // The text a start keeps of the settings is the file as the engine read it, a comment of it too, so that what the engine
+    // ran on is known after the file is changed by hand and never committed. Fails where the text kept is the settings
+    // written again, or none.
+    #[test]
+    fn the_settings_text_a_start_keeps_is_the_file_as_it_was_read() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (file, data) = installation(dir.path(), |text| format!("# changed by hand\n{text}"));
+        let written = std::fs::read_to_string(&file).unwrap();
+        let read = read(&[flows().join("engineer")], &With::Settings(file), &data);
+        let Some(with) = read.with else {
+            panic!("the settings were not read: {:?}", read.faults)
+        };
+        let launch = with.launch();
+        assert_eq!(launch.settings.as_deref(), Some(written.as_str()));
+        assert!(
+            (launch.settings.as_deref()).is_some_and(|text| text.starts_with("# changed by hand\n")),
+            "{launch:?}"
+        );
+        assert_eq!(launch.program, crate::VERSION);
+    }
+
+    // An engine that runs on a script reads no settings, so its launch is kept with none, which is told from a launch
+    // that read an empty file. Fails where a launch with no settings keeps an empty text.
+    #[test]
+    fn a_launch_of_an_engine_on_a_script_is_kept_with_no_settings() {
+        let script = Script::read("[took]\nms = 0\n").expect("the script reads");
+        assert_eq!(Read::Script(script).launch(), driver::Launch::new(crate::VERSION));
     }
 
     /// Every file and directory under `dir`, by its path from `dir`, with its size and the time it was changed: what a

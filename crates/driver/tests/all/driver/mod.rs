@@ -21,6 +21,7 @@ mod following;
 mod going;
 mod judged;
 mod kept;
+mod launches;
 mod lines;
 mod moving_on;
 mod opening;

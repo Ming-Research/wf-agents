@@ -46,7 +46,7 @@ impl W {
 
     pub(super) fn on(&mut self, event: Event) -> Vec<Effect> {
         self.clock += 1000;
-        handle_in(&self.flow, &mut self.work, Time(self.clock), event, self.room).expect("the event is taken")
+        handle_in(&self.flow, &mut self.work, Time(self.clock).into(), event, self.room).expect("the event is taken")
     }
 
     pub(super) fn decision(&self) -> Decision {
@@ -397,15 +397,27 @@ fn researching() -> W {
     w
 }
 
-// A return of the research that lacks the choice its cell must write is sent back naming it; one that hands in nothing
-// and asks the owner a question it waits for is taken, and the work waits at the research for the answer.
+// A return of the research that hands in a plan and not the choice of whether a deeper look is needed is taken, as the
+// choice stands at `no` until someone writes `yes`, and the work goes on to the search for a better way.
 #[test]
-fn a_research_return_that_lacks_its_choice_is_sent_back_and_one_with_a_question_it_waits_for_is_taken() {
+fn a_research_return_that_hands_in_a_plan_and_no_choice_is_taken() {
+    let mut w = researching();
+    w.hands_in("R1", &[("plan_agent", None)], Vec::new());
+    assert_eq!(w.round().1, "R2");
+}
+
+// A return of the research that hands in nothing, neither the choice nor a plan, leaves the work unable to go on and is
+// sent back, naming the blocks any of which would let it; one that hands in nothing and asks the owner a question it
+// waits for is taken, and the work waits at the research for the answer.
+#[test]
+fn a_research_return_that_hands_in_nothing_is_sent_back_and_one_with_a_question_it_waits_for_is_taken() {
     let mut w = researching();
     assert_eq!(
-        w.sent_back_for("R1", &[("plan_agent", None)], &[]),
-        [Unmet::NotHandedIn {
-            block: "deep_needed".into()
+        w.sent_back_for("R1", &[], &[]),
+        [Unmet::WouldStall {
+            blocks: ["deep_needed", "plan_owner", "plan_agent", "acceptance"]
+                .map(BlockId::from)
+                .to_vec()
         }]
     );
     w.asks("R1", &[], vec![super::asking::choice("naming", true)]);

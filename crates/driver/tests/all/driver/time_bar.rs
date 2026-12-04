@@ -75,7 +75,8 @@ fn work_writing(flow: &Compiled, writes: &[u64]) -> Work {
         matters: true,
         value: None,
     };
-    let effects = engine::handle(flow, &mut work, Time(0), wrote("Greet.".to_string())).expect("the request is taken");
+    let effects =
+        engine::handle(flow, &mut work, Time(0).into(), wrote("Greet.".to_string())).expect("the request is taken");
     let run = effects
         .iter()
         .find_map(|effect| match effect {
@@ -92,7 +93,7 @@ fn work_writing(flow: &Compiled, writes: &[u64]) -> Work {
         spent: Spent::NOTHING,
     };
     let held = |work: &mut Work, at: u64, event: Event, gate: Gate| {
-        engine::handle_held(flow, work, Time(at), event, decide::Room::FREE, gate).expect("it is taken")
+        engine::handle_held(flow, work, Time(at).into(), event, decide::Room::FREE, gate).expect("it is taken")
     };
     let mut writes: VecDeque<u64> = writes.iter().copied().collect();
     let mut write_before = |work: &mut Work, until: u64| {
@@ -106,13 +107,13 @@ fn work_writing(flow: &Compiled, writes: &[u64]) -> Work {
         }
     };
     write_before(&mut work, 1000);
-    engine::handle(flow, &mut work, Time(1000), failed()).expect("the round fails");
+    engine::handle(flow, &mut work, Time(1000).into(), failed()).expect("the round fails");
     write_before(&mut work, 3000);
     held(&mut work, 3000, Event::Resumed, Gate::Agents);
     write_before(&mut work, 6000);
     held(&mut work, 6000, Event::Look, Gate::Open);
     write_before(&mut work, 7000);
-    engine::handle(flow, &mut work, Time(7000), failed()).expect("the round fails again");
+    engine::handle(flow, &mut work, Time(7000).into(), failed()).expect("the round fails again");
     write_before(&mut work, u64::MAX);
     work
 }

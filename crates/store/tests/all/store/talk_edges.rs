@@ -16,7 +16,7 @@ fn said(store: &mut Store, flow: &Compiled, item: u64, who: Who, after: u64, tex
         after,
         text: text.to_string(),
     };
-    handle(flow, &mut work, Time(at), event).expect("the message is taken");
+    handle(flow, &mut work, Time(at).into(), event).expect("the message is taken");
     store.save(number, &work).expect("the message is kept");
     work.talked.last().expect("a message").n
 }

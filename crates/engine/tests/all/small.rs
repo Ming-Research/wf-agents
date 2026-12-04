@@ -105,7 +105,7 @@ fn a_work_goes_from_cell_to_cell_as_each_hands_in_and_rests_at_the_merge_for_the
         matters: true,
         value: None,
     };
-    let (write, cell, given) = round(&handle(&flow, &mut work, Time(1), request).unwrap());
+    let (write, cell, given) = round(&handle(&flow, &mut work, Time(1).into(), request).unwrap());
     assert_eq!(cell, "write");
     assert_eq!(given, Given::Task);
     let because = Cause::Changed {
@@ -123,7 +123,7 @@ fn a_work_goes_from_cell_to_cell_as_each_hands_in_and_rests_at_the_merge_for_the
         &handle(
             &flow,
             &mut work,
-            Time(2),
+            Time(2).into(),
             Event::Returned {
                 run: write,
                 came,
@@ -138,7 +138,7 @@ fn a_work_goes_from_cell_to_cell_as_each_hands_in_and_rests_at_the_merge_for_the
     let effects = handle(
         &flow,
         &mut work,
-        Time(3),
+        Time(3).into(),
         Event::Returned {
             run: judge,
             came,
@@ -163,7 +163,7 @@ fn a_work_goes_from_cell_to_cell_as_each_hands_in_and_rests_at_the_merge_for_the
 fn what_is_handed_in_that_the_flow_does_not_allow_is_sent_back_with_why() {
     let (flow, mut work) = (small(), Work::default());
     // Nothing runs the writer until the request is written.
-    assert_eq!(handle(&flow, &mut work, Time(3), Event::Look).unwrap(), vec![]);
+    assert_eq!(handle(&flow, &mut work, Time(3).into(), Event::Look).unwrap(), vec![]);
     let request = Event::Wrote {
         block: "request".into(),
         by: Outsider::Person,
@@ -171,14 +171,14 @@ fn what_is_handed_in_that_the_flow_does_not_allow_is_sent_back_with_why() {
         matters: true,
         value: None,
     };
-    let (write, ..) = round(&handle(&flow, &mut work, Time(4), request).unwrap());
+    let (write, ..) = round(&handle(&flow, &mut work, Time(4).into(), request).unwrap());
     // The writer hands in the judge's block.
     let came = hands_in("content", Some("yes"));
     let (again, cell, given) = round(
         &handle(
             &flow,
             &mut work,
-            Time(5),
+            Time(5).into(),
             Event::Returned {
                 run: write,
                 came,

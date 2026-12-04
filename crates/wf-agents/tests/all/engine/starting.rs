@@ -1,10 +1,13 @@
 //! `wf-agents run` starting: what keeps it from starting, and going on from the store when started again.
 
-use std::io::{BufRead, Read, Write};
+use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 
-use crate::engine::{Engine, Place, SCRIPT, home_waits, plain, plain_line, run, run_on, run_plain_on, trial};
+use crate::engine::{
+    Engine, Place, SCRIPT, home_waits, is_time, launches, plain, plain_line, run, run_on, run_plain_on, trial,
+    unstamped,
+};
 
 #[test]
 fn a_script_that_names_what_the_flow_lacks_keeps_the_engine_from_starting() {
@@ -12,12 +15,18 @@ fn a_script_that_names_what_the_flow_lacks_keeps_the_engine_from_starting() {
     let out = run(&place.data(), &place.script()).output().expect("the command runs");
     assert!(!out.status.success());
     assert_eq!(
-        String::from_utf8_lossy(&out.stderr),
+        unstamped(&out.stderr),
         format!(
             "{}: flows.trial.rounds[0]: the flow trial has no cell bild\n",
             place.script().display()
         )
     );
+    // Every line the engine writes begins with its time. Fails where a line of the engine's log goes without one.
+    let raw = String::from_utf8_lossy(&out.stderr);
+    assert!(raw.lines().count() >= 1, "the engine said nothing");
+    for line in raw.lines() {
+        assert!(line.split_once(' ').is_some_and(|(time, _)| is_time(time)), "{line:?}");
+    }
 }
 
 // A directory there is none of is refused, though `run` gives `--new` where a directory holds no store, as every first
@@ -29,7 +38,7 @@ fn the_engine_does_not_start_without_its_data_directory() {
     let out = run(&data, &place.script()).output().expect("the command runs");
     assert!(!out.status.success());
     assert_eq!(
-        String::from_utf8_lossy(&out.stderr),
+        unstamped(&out.stderr),
         format!(
             "{}: no such directory: the data directory is made before the engine runs in it\n",
             data.display()
@@ -59,7 +68,7 @@ fn a_directory_that_holds_no_store_is_refused_without_new_and_nothing_is_made_in
             .expect("the command runs");
         assert!(!out.status.success());
         assert_eq!(
-            String::from_utf8_lossy(&out.stderr),
+            unstamped(&out.stderr),
             format!(
                 "{}: the directory holds no store, and no engine makes one in a directory it was not told is new: \
                  start the engine with --new to make the data directory's store here\n",
@@ -89,7 +98,7 @@ fn a_directory_refused_for_holding_no_store_has_none_of_the_programs_flows_or_it
         .expect("the command runs");
     assert!(!out.status.success());
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("the directory holds no store"),
+        unstamped(&out.stderr).contains("the directory holds no store"),
         "{out:?}"
     );
     let made: Vec<_> = std::fs::read_dir(&data)
@@ -114,7 +123,7 @@ fn a_directory_that_holds_a_store_is_refused_new_and_nothing_is_made_in_it() {
         .expect("the command runs");
     assert!(!out.status.success());
     assert_eq!(
-        String::from_utf8_lossy(&out.stderr),
+        unstamped(&out.stderr),
         format!(
             "{}: the data directory holds a store already: start the engine without --new\n",
             data.display()
@@ -142,7 +151,7 @@ fn a_flow_the_program_does_not_carry_keeps_the_engine_from_starting_and_changes_
         .output()
         .expect("the command runs");
     assert!(!out.status.success());
-    let said = String::from_utf8_lossy(&out.stderr);
+    let said = unstamped(&out.stderr);
     assert!(
         said.starts_with("no flow nowhere is carried by this program, which carries "),
         "{said}"
@@ -162,7 +171,7 @@ fn flows_of_directories_and_the_programs_own_are_not_given_together() {
         .output()
         .expect("the command runs");
     assert!(!out.status.success());
-    let said = String::from_utf8_lossy(&out.stderr);
+    let said = unstamped(&out.stderr);
     assert!(said.contains("cannot be used with"), "{said}");
 }
 
@@ -178,7 +187,7 @@ fn a_command_with_no_engine_to_talk_to_says_so() {
         .output()
         .expect("the command runs");
     assert!(!out.status.success());
-    let said = String::from_utf8_lossy(&out.stderr);
+    let said = unstamped(&out.stderr);
     assert!(
         said.starts_with(&format!("No engine answers at 127.0.0.1:{port}: ")),
         "{said}"
@@ -257,7 +266,7 @@ fn a_second_engine_on_a_data_directory_one_drives_does_not_start() {
     let out = run(&place.data(), &place.script()).output().expect("the command runs");
     assert!(!out.status.success());
     assert_eq!(
-        String::from_utf8_lossy(&out.stderr),
+        unstamped(&out.stderr),
         format!(
             "{}: an engine already runs on this data directory, and only one may\n",
             place.data().display()
@@ -276,6 +285,8 @@ fn a_second_engine_on_a_data_directory_one_drives_does_not_start() {
             home_waits(2)
         )
     );
+    // The refused start kept no launch of its own, and the first launch has not ended.
+    assert_eq!(launches(&place.data()), [(1, None, None)]);
 }
 
 #[test]
@@ -287,7 +298,7 @@ fn an_engine_whose_port_is_taken_opens_no_store() {
         .output()
         .expect("the command runs");
     assert!(!out.status.success());
-    let said = String::from_utf8_lossy(&out.stderr);
+    let said = unstamped(&out.stderr);
     assert!(said.starts_with(&format!("127.0.0.1:{port}: ")), "{said}");
     assert!(!place.data().join("store.sqlite").exists(), "the store was opened");
 }
@@ -302,7 +313,7 @@ fn two_flows_of_one_name_keep_the_engine_from_starting() {
         .output()
         .expect("the command runs");
     assert!(!out.status.success());
-    let said = String::from_utf8_lossy(&out.stderr);
+    let said = unstamped(&out.stderr);
     assert!(
         said.contains(": two of the flows given have this name, and the engine keeps its flows by their names"),
         "{said}"
@@ -325,7 +336,7 @@ fn a_flow_that_does_not_compile_keeps_the_engine_from_starting() {
         .expect("the command runs");
     assert!(!out.status.success());
     assert_eq!(
-        String::from_utf8_lossy(&out.stderr),
+        unstamped(&out.stderr),
         format!(
             "{}/cells/merge.toml watches[0]: the block kode is defined by no file of the flow: it has no blocks/kode.toml and is not among the engine's data the flow names\n",
             flow.display()
@@ -350,7 +361,7 @@ fn a_command_whose_engine_stops_answering_once_asked_says_it_may_have_been_taken
         .expect("the command runs");
     taker.join().unwrap();
     assert!(!out.status.success());
-    let said = String::from_utf8_lossy(&out.stderr);
+    let said = unstamped(&out.stderr);
     let lost = format!("The engine at 127.0.0.1:{port} stopped answering after it was asked: ");
     assert!(said.starts_with(&lost), "{said}");
     assert!(said.contains("What was asked may have been taken"), "{said}");
@@ -367,7 +378,7 @@ fn let_go_takes_a_cell_or_a_call_and_neither_both_nor_none() {
             .output()
             .expect("the command runs");
         assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
-        let said = String::from_utf8_lossy(&out.stderr);
+        let said = unstamped(&out.stderr);
         assert!(said.contains("Usage:") && said.contains("let-go"), "{args:?}: {said}");
     }
 }
@@ -399,6 +410,14 @@ fn get_json(port: u16, path: &str) -> serde_json::Value {
     serde_json::from_str(body).expect("the body is JSON")
 }
 
+/// The time now, in milliseconds since the start of 1970.
+fn now_ms() -> u64 {
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("the clock is after 1970");
+    u64::try_from(since.as_millis()).expect("the time fits")
+}
+
 #[test]
 fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its_version() {
     // Reference: the repository's `flow/` read from the disk by the test itself, and `wf-agents --version`, which says
@@ -415,12 +434,9 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
         command.args(["--program-flow", name]);
     }
     command.arg("--script").arg(place.script()).args(["--port", "0"]);
+    let before = now_ms();
     let mut engine = Engine::start_with(command);
-    let said_version = {
-        let mut line = String::new();
-        engine._output.read_line(&mut line).expect("the engine's second line");
-        line
-    };
+    let said_version = engine.log_line();
     let version = std::process::Command::new(env!("CARGO_BIN_EXE_wf-agents"))
         .arg("--version")
         .output()
@@ -431,10 +447,53 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
         version.starts_with(&format!("wf-agents {} (", env!("CARGO_PKG_VERSION"))) && version.trim_end().ends_with(')'),
         "{version:?}"
     );
+    // The line says the launch the store keeps: the first, in a data directory that held no store, with a time.
+    assert!(
+        said_version.split_once(' ').is_some_and(|(time, _)| is_time(time)),
+        "{said_version:?}"
+    );
     assert_eq!(
-        said_version, version,
+        unstamped(said_version.as_bytes()),
+        format!("{} launch 1 began\n", version.trim_end()),
         "the start line and `--version` say different things"
     );
+    // The engine says the program it runs, the one `--version` says, and since when its launch began, which was after the
+    // test began it and before this looked; `list` says them in a line first.
+    let program = version
+        .trim_end()
+        .strip_prefix("wf-agents ")
+        .expect("the version names the program");
+    let engine_says = get_json(engine.port, "/api/v1/engine");
+    let after = now_ms();
+    assert_eq!(engine_says["running"]["program"], program, "{engine_says}");
+    let since = engine_says["running"]["since"]
+        .as_u64()
+        .expect("the time the launch began");
+    assert!((before..=after).contains(&since), "{before} <= {since} <= {after}");
+    let listed = engine.says(&["list"]);
+    let first = listed.lines().next().expect("a first line");
+    let in_list = first.strip_prefix(&format!("Runs wf-agents {program} since "));
+    assert!(in_list.is_some_and(|time| time.ends_with(" UTC.")), "{first}");
+    // The store keeps the same launch: the program and the time the engine says, and a version for each flow it runs,
+    // of the flows named.
+    let db = rusqlite::Connection::open(place.data().join("store.sqlite")).expect("the store opens");
+    let kept: (String, u64) = db
+        .query_row("SELECT program, time FROM launches", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .expect("one launch is kept");
+    assert_eq!(kept, (program.to_string(), since));
+    let mut kept_flows: Vec<String> = db
+        .prepare("SELECT name FROM launch_flows WHERE launch = 1")
+        .expect("the query is made")
+        .query_map([], |row| row.get(0))
+        .expect("the rows are read")
+        .collect::<Result<_, _>>()
+        .expect("the rows are read");
+    kept_flows.sort();
+    let mut named = flows.clone();
+    named.sort();
+    assert_eq!(kept_flows, named);
     // The files the engine runs on are the program's, taken out of the repository's `flow/` of the build.
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../flow");
     for name in &flows {

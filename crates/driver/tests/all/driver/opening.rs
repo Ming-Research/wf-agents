@@ -9,7 +9,15 @@ use super::*;
 /// Opens a driver on the file with these flows, through a store that does not fail.
 fn open_with(db: &Db, flows: Vec<flow::Compiled>) -> Opened {
     let (store, _) = Failing::new(db.open());
-    Driver::open(Box::new(store), flows, SLOTS, None, None, Time(START))
+    Driver::open(
+        Box::new(store),
+        flows,
+        SLOTS,
+        None,
+        None,
+        Time(START),
+        driver::Launch::new("test"),
+    )
 }
 
 #[test]
@@ -154,8 +162,9 @@ fn a_store_holding_works_gives_exactly_what_was_to_be_done_and_is_not_known_as_d
     let todos = h.reopen();
     assert_eq!(todos, pending);
     // Works were going on: the driver paused each as it opened, in one batch, and holds otherwise nothing: of the
-    // works, the three going on grew by their pauses, and the file by those, the batch and the moments of the works. The
-    // cancelled work, whose round is being stopped, has nothing to hold back and is not paused.
+    // works, the three going on grew by their pauses, and the file by those, the batch, the moments of the works and the
+    // launch of the engine that opened. The cancelled work, whose round is being stopped, has nothing to hold back and
+    // is not paused.
     assert_eq!(h.d().paused_together().by_engine, 3);
     assert_eq!(h.d().paused_together().engine_since, Some(Time(h.clock)));
     let after = h.state();
@@ -175,9 +184,10 @@ fn a_store_holding_works_gives_exactly_what_was_to_be_done_and_is_not_known_as_d
     let more = appended(&before.file, &after.file);
     assert_eq!(
         more.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["moments", "pause_batches", "pauses"],
+        ["launch_flows", "launches", "moments", "pause_batches", "pauses"],
         "{more:?}"
     );
+    assert_eq!(more["launches"].len(), 1, "one launch for the opening");
     assert_eq!(
         more["pause_batches"].len(),
         1,
@@ -238,6 +248,7 @@ fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_w
             None,
             None,
             Time(h.clock),
+            driver::Launch::new("test"),
         );
         assert_eq!(opened.err(), Some(Fault::Store(failure())), "the call {at} failed");
         let (store, _) = Failing::new(h.db.open());
@@ -248,6 +259,7 @@ fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_w
             None,
             None,
             Time(h.clock),
+            driver::Launch::new("test"),
         )
         .expect("the driver opens");
         assert_eq!(todos, pending, "opened after the call {at} failed");

@@ -13,7 +13,7 @@ use std::sync::Arc;
 use decide::{CellId, End, Reading, Records};
 use flow::{Compiled, Outline};
 use store::{KeptFlow, Storage, WorkNumber};
-use work::{Time, Work};
+use work::{Taken, Work};
 
 /// The version installed of a flow, as the driver opened with it: the flow compiled, the version its files make, and
 /// its outline.
@@ -235,7 +235,7 @@ pub(crate) fn ended_unkept(records: &Records) -> End {
 /// that is recorded: a line whose session began with another system prompt or form than a new one would begin with on
 /// the installed version begins a new session as the driver next follows the work's sessions, as for any other change
 /// of them.
-pub(crate) fn put_on(work: &mut Work, now: Time, from: Option<&Outline>, to: &Installed) {
+pub(crate) fn put_on(work: &mut Work, now: Taken, from: Option<&Outline>, to: &Installed) {
     // default: a work on no version kept has nothing to renumber, so the identity reading is the correct one
     // (documented).
     let reading = from.map_or_else(Reading::default, |outline| {

@@ -46,7 +46,6 @@ outputs = [
   "plan_doubts",
   "r1_words",
 ]
-must_write = ["deep_needed"]
 
 # What the cell does when each datum it watches is new; a datum with none is the task's alone.
 [do]

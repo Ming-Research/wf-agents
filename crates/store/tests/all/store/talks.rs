@@ -40,7 +40,7 @@ impl Talking {
             after,
             text: text.to_string(),
         };
-        handle(&self.flow, &mut work, Time(at), event).expect("the message is taken");
+        handle(&self.flow, &mut work, Time(at).into(), event).expect("the message is taken");
         self.store.save(number, &work).expect("the message is kept");
         work.talked.last().expect("a message").n
     }

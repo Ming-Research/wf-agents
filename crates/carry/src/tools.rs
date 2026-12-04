@@ -1279,14 +1279,17 @@ pub(crate) mod tests {
             work::Moment {
                 from: decide::Seq(1),
                 at: work::Time(1_000),
+                launch: None,
             },
             work::Moment {
                 from: decide::Seq(5),
                 at: work::Time(5_000),
+                launch: None,
             },
             work::Moment {
                 from: decide::Seq(9),
                 at: work::Time(9_000),
+                launch: None,
             },
         ];
         let (to, mut said) = tokio::sync::mpsc::unbounded_channel();

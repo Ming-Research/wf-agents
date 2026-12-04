@@ -471,6 +471,9 @@ pub enum Plan {
     /// Every call is done, and the work of this number is read from the store without the times of what happened to it,
     /// as no store that checks what it keeps gives it: the engine cannot place its rounds.
     Untimed { work: WorkNumber },
+    /// Every call is done but the keeping of the slots the driver opens with, which fails. It is not counted among the
+    /// calls the other plans count.
+    SlotsFail,
 }
 
 /// What the store of the tests was asked, and what it is to do.
@@ -555,7 +558,7 @@ impl Failing {
                 }
                 Ok(())
             }
-            Plan::Untimed { .. } => Ok(()),
+            Plan::Untimed { .. } | Plan::SlotsFail => Ok(()),
         }
     }
 }
@@ -676,7 +679,22 @@ impl Storage for Failing {
     }
 
     fn keep_slots(&mut self, record: &store::SlotsRecord) -> Result<(), store::Fault> {
+        {
+            let mut calls = self.calls.lock().expect("the calls are noted");
+            if calls.plan == Plan::SlotsFail {
+                calls.failed = true;
+                return Err(failure());
+            }
+        }
         self.store.keep_slots(record)
+    }
+
+    fn keep_launch(&mut self, record: &store::LaunchRecord) -> Result<work::LaunchId, store::Fault> {
+        self.store.keep_launch(record)
+    }
+
+    fn keep_launch_end(&mut self, end: &store::LaunchEnd) -> Result<(), store::Fault> {
+        self.store.keep_launch_end(end)
     }
 
     fn add_slow_step_observation(
@@ -759,7 +777,15 @@ pub fn open_with_policy(
         flows.push(deliver());
     }
     (
-        Driver::open(Box::new(store), flows, slots, policy, tests_tool, now),
+        Driver::open(
+            Box::new(store),
+            flows,
+            slots,
+            policy,
+            tests_tool,
+            now,
+            driver::Launch::new("test"),
+        ),
         calls,
     )
 }
@@ -2720,7 +2746,11 @@ pub fn by_time(work: &Work) -> Work {
     let mut moments: Vec<Moment> = Vec::new();
     for moment in &work.moments {
         if moments.last().is_none_or(|last| last.at != moment.at) {
-            moments.push(moment.clone());
+            // Which launch took a thing is what an opening again changes, and no part of what was added and when.
+            moments.push(Moment {
+                launch: None,
+                ..moment.clone()
+            });
         }
     }
     Work {

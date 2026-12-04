@@ -59,7 +59,8 @@ fn a_work_s_moves_and_what_its_time_went_to_read_back_as_written_its_records_as_
     store.keep_flow(&kept("b", &[("flow.toml", "two")])).expect("b is kept");
     let number = first_work(&mut store);
     let mut d = Driver::new();
-    d.work.onto(Time(START), Some("a".to_string()), Reading::default());
+    d.work
+        .onto(Time(START).into(), Some("a".to_string()), Reading::default());
     d.wrote("request", Outsider::Person, None);
     d.end(hands_in(&[("text", None)]));
     // Saved as it was recorded, before the move; the move is then saved as the work's only new entry.
@@ -70,7 +71,7 @@ fn a_work_s_moves_and_what_its_time_went_to_read_back_as_written_its_records_as_
             .collect(),
         blocks: [(BlockId::from("text"), BlockId::from("draft"))].into_iter().collect(),
     };
-    d.work.onto(Time(START + 60_000), Some("b".to_string()), reading);
+    d.work.onto(Time(START + 60_000).into(), Some("b".to_string()), reading);
     store.save(number, &d.work).expect("the work is saved with its move");
     let stretch = Stretch {
         from: Time(START),
@@ -421,7 +422,8 @@ fn a_work_changed_at_or_lacking_an_entry_of_its_moves_its_time_or_its_forks_is_r
     store.keep_flow(&kept("b", &[("flow.toml", "two")])).expect("b is kept");
     let number = first_work(&mut store);
     let mut d = Driver::new();
-    d.work.onto(Time(START), Some("a".to_string()), Reading::default());
+    d.work
+        .onto(Time(START).into(), Some("a".to_string()), Reading::default());
     history(&mut d);
     let run = d.work.records.rounds[0].run;
     d.on(Event::ForkBegan { run, round: 1, n: 1 });
@@ -434,7 +436,7 @@ fn a_work_changed_at_or_lacking_an_entry_of_its_moves_its_time_or_its_forks_is_r
         },
     });
     d.work
-        .onto(Time(START + 60_000), Some("b".to_string()), Reading::default());
+        .onto(Time(START + 60_000).into(), Some("b".to_string()), Reading::default());
     let stretch = Stretch {
         from: Time(START),
         until: Time(START + 1000),
@@ -554,18 +556,20 @@ fn a_file_before_what_the_owner_read_was_kept_is_migrated_with_a_work_followed_f
     let mut ran_on_a = Driver::new();
     ran_on_a
         .work
-        .onto(Time(START), Some("a".to_string()), Reading::default());
+        .onto(Time(START).into(), Some("a".to_string()), Reading::default());
     history(&mut ran_on_a);
     let mut ran_on_none = Driver::new();
     history(&mut ran_on_none);
     let mut ran_on_both = Driver::new();
     ran_on_both
         .work
-        .onto(Time(START), Some("a".to_string()), Reading::default());
+        .onto(Time(START).into(), Some("a".to_string()), Reading::default());
     history(&mut ran_on_both);
-    ran_on_both
-        .work
-        .onto(Time(START + 1_000_000), Some("b".to_string()), Reading::default());
+    ran_on_both.work.onto(
+        Time(START + 1_000_000).into(),
+        Some("b".to_string()),
+        Reading::default(),
+    );
     let replies = replies_in(&ran_on_both.work, "verdict");
     assert!(
         !replies.is_empty(),
@@ -610,7 +614,9 @@ fn a_file_before_what_the_owner_follows_was_kept_is_migrated_with_a_work_followe
  {
     let flow = declaring_words("b", "verdict");
     let mut unread = Driver::new();
-    unread.work.onto(Time(START), Some("b".to_string()), Reading::default());
+    unread
+        .work
+        .onto(Time(START).into(), Some("b".to_string()), Reading::default());
     history(&mut unread);
     let read = unread.work.clone();
     let replies = replies_in(&unread.work, "verdict");
@@ -671,7 +677,8 @@ fn a_file_before_what_the_owner_follows_was_kept_is_migrated_with_a_work_followe
     let flow = declaring_words_answered_as_an_agent("b", "text");
     let made = || {
         let mut d = Driver::new();
-        d.work.onto(Time(START), Some("b".to_string()), Reading::default());
+        d.work
+            .onto(Time(START).into(), Some("b".to_string()), Reading::default());
         history(&mut d);
         d.work
     };
@@ -750,7 +757,8 @@ fn a_file_before_what_the_owner_follows_was_kept_is_migrated_with_a_work_followe
 fn a_file_before_what_the_owner_follows_was_kept_is_migrated_with_no_follow_for_replies_that_have_no_content_kept() {
     let flow = declaring_words("b", "verdict");
     let mut d = Driver::new();
-    d.work.onto(Time(START), Some("b".to_string()), Reading::default());
+    d.work
+        .onto(Time(START).into(), Some("b".to_string()), Reading::default());
     history(&mut d);
     let replies = replies_in(&d.work, "verdict");
     assert!(

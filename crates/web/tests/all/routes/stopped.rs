@@ -125,6 +125,14 @@ impl Storage for Failing {
         self.store.keep_slots(record)
     }
 
+    fn keep_launch(&mut self, record: &store::LaunchRecord) -> Result<work::LaunchId, store::Fault> {
+        self.store.keep_launch(record)
+    }
+
+    fn keep_launch_end(&mut self, end: &store::LaunchEnd) -> Result<(), store::Fault> {
+        self.store.keep_launch_end(end)
+    }
+
     fn add_slow_step_observation(
         &mut self,
         new: &store::NewObservation,

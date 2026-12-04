@@ -263,6 +263,14 @@ impl Work {
         after.checked_sub(1).map(|i| self.moments[i].at)
     }
 
+    /// The launch of the engine that took the entry at this place: that of the thing that happened it belongs to, found as
+    /// [`Work::time_of`] finds its time. None where the place is before the first thing taken, and where the thing was
+    /// taken before launches were kept.
+    pub fn launch_of(&self, place: Seq) -> Option<LaunchId> {
+        let after = self.moments.partition_point(|m| m.from <= place);
+        after.checked_sub(1).and_then(|i| self.moments[i].launch)
+    }
+
     /// What the work's calls beside its rounds took, in the order of what happened to it: each keep-warm ping and each
     /// fork. What a work spent in all is its rounds' and these.
     pub fn spent_beside_rounds(&self) -> Vec<SpentBeside> {
@@ -415,11 +423,48 @@ pub struct MergeSettled {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Time(pub u64);
 
-/// A thing that happened to the work was taken at this time, and its entries begin at this place.
+/// The number the store gave a launch of the engine: one run of the engine's program, from its start to its end, counted
+/// from one in the order of the starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct LaunchId(pub u64);
+
+/// When a thing that happened to a work was taken, and by which launch of the engine. A time alone, as what is tested
+/// or simulated has, is taken by no launch ([`From<Time>`]), which a site says by converting the time; the engine's own
+/// driver always gives the launch it runs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Taken {
+    pub at: Time,
+    /// None only where no launch of the engine took the thing: the work is simulated or tested.
+    pub launch: Option<LaunchId>,
+}
+
+impl From<Time> for Taken {
+    fn from(at: Time) -> Taken {
+        Taken { at, launch: None }
+    }
+}
+
+/// A thing that happened to the work was taken at this time, by this launch of the engine, and its entries begin at
+/// this place.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Moment {
     pub from: Seq,
     pub at: Time,
+    /// The launch of the engine that took the thing; none in a moment kept before launches were kept, which says only
+    /// that it is not known.
+    #[serde(default)]
+    pub launch: Option<LaunchId>,
+}
+
+impl Moment {
+    /// The moment of a thing taken as this says, whose entries begin at this place.
+    pub fn of(from: Seq, taken: Taken) -> Moment {
+        Moment {
+            from,
+            at: taken.at,
+            launch: taken.launch,
+        }
+    }
 }
 
 /// What a round took, as whatever ran it reports (principle `measure-speed-and-cost`). An act of the engine's own

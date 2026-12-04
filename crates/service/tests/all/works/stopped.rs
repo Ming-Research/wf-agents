@@ -173,6 +173,14 @@ impl Storage for Failing {
         self.store.keep_slots(record)
     }
 
+    fn keep_launch(&mut self, record: &store::LaunchRecord) -> Result<work::LaunchId, store::Fault> {
+        self.store.keep_launch(record)
+    }
+
+    fn keep_launch_end(&mut self, end: &store::LaunchEnd) -> Result<(), store::Fault> {
+        self.store.keep_launch_end(end)
+    }
+
     fn add_slow_step_observation(
         &mut self,
         new: &store::NewObservation,
@@ -255,7 +263,13 @@ fn opened_on(dir: &tempfile::TempDir, rigs: &Rigs) -> Result<(Service, Inbox), s
     };
     let carriers = Scripted::new(crate::works::trial_script()).carriers();
     let clock = Arc::new(TokioClock::new(START));
-    Service::open(Box::new(store), vec![trial_flow(), deliver_flow()], carriers, clock)
+    Service::open(
+        Box::new(store),
+        vec![trial_flow(), deliver_flow()],
+        carriers,
+        clock,
+        driver::Launch::new("test"),
+    )
 }
 
 /// The loop on a store whose saves fail once `saves` holds a number, and the way to set it.
@@ -314,8 +328,14 @@ async fn the_time_is_asked_of_the_loop_and_is_its_clocks() {
     let store = Store::open(dir.path().join("store.sqlite")).expect("the store opens");
     let carriers = Scripted::new(crate::works::trial_script()).carriers();
     let clock = Arc::new(TokioClock::new(START));
-    let (mut service, mut inbox) =
-        Service::open(Box::new(store), vec![trial_flow(), deliver_flow()], carriers, clock).expect("the loop opens");
+    let (mut service, mut inbox) = Service::open(
+        Box::new(store),
+        vec![trial_flow(), deliver_flow()],
+        carriers,
+        clock,
+        driver::Launch::new("test"),
+    )
+    .expect("the loop opens");
     let handle = service.handle();
     let asked = tokio::spawn(async move { handle.now().await });
     let message = inbox.recv().await.expect("the loop is asked");
@@ -660,6 +680,98 @@ async fn an_observation_of_the_engine_the_store_fails_to_keep_stops_the_engine()
     };
     let taken = service.take(Message::Happened { work, event: late });
     assert_eq!(taken, Err(service::Fault::Driver(Fault::Store(full()))));
+}
+
+// The opening of the loop fails after the driver has opened (here the observation of a work the engine cannot hold is
+// not kept): the launch the driver kept ends as a fault, and is not left as one that ended without saying how. Fails
+// where such a failure leaves the launch with no end.
+#[tokio::test(start_paused = true)]
+async fn an_opening_of_the_loop_that_fails_after_the_driver_opened_ends_its_launch_as_a_fault() {
+    let (mut service, rigs, dir) = rigged();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    assert!(act_on(&mut service, work, Act::Resume).0.is_ok());
+    drop(service);
+    *rigs.untimed.lock().unwrap() = Some(work);
+    rigs.observations.store(true, Ordering::SeqCst);
+    let opened = opened_on(&dir, &rigs);
+    assert_eq!(opened.err(), Some(service::Fault::Driver(Fault::Store(full()))));
+    let ends = launch_ends(&dir);
+    assert_eq!(ends.len(), 1, "{ends:?}");
+    assert_eq!((ends[0].0, ends[0].1.as_str()), (2, "Fault"), "{ends:?}");
+    assert!(ends[0].2.contains("the disk is full"), "{ends:?}");
+}
+
+/// How each launch of the store in the directory that ended was kept as ended, in order: the launch, how, why.
+fn launch_ends(dir: &tempfile::TempDir) -> Vec<(i64, String, String)> {
+    let db = rusqlite::Connection::open(dir.path().join("store.sqlite")).expect("the database opens");
+    let mut query = db
+        .prepare("SELECT launch, how, why FROM launch_ends ORDER BY launch")
+        .expect("the query is made");
+    query
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .expect("the rows are read")
+        .collect::<Result<_, _>>()
+        .expect("the rows are read")
+}
+
+// The loop stops on a store that fails under it and keeps that its launch ended as a fault, with the fault in its words;
+// the loop itself gives the fault. Fails where the loop returns its fault and leaves the launch with no end, which reads
+// as one that ended without saying how.
+#[tokio::test(start_paused = true)]
+async fn a_loop_that_stops_on_a_store_that_fails_under_it_ends_its_launch_as_a_fault() {
+    let (mut service, inbox, rigs, dir) = rigged_with_inbox();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    let handle = service.handle();
+    let ran = tokio::spawn(service.run(inbox));
+    *rigs.saves.lock().unwrap() = Some(0);
+    assert_eq!(handle.act(work, Act::Resume).await, Err(stopped(false)));
+    let ended = ran.await.expect("the loop ends");
+    assert_eq!(ended, Err(service::Fault::Driver(Fault::Store(full()))));
+    let ends = launch_ends(&dir);
+    assert_eq!(ends.len(), 1, "{ends:?}");
+    assert_eq!((ends[0].0, ends[0].1.as_str()), (1, "Fault"), "{ends:?}");
+    assert!(ends[0].2.contains("the disk is full"), "{ends:?}");
+}
+
+// The loop starts by recording what the forks the engine ended on took, and a store that fails there stops it before it
+// takes anything: the launch ends as a fault, with the fault in its words, as it does for a store that fails in what the
+// loop takes. Fails where the failure of that recovery returns the fault and leaves the launch with no end.
+#[tokio::test(start_paused = true)]
+async fn a_loop_whose_recovery_of_the_forks_the_engine_ended_on_fails_on_the_store_ends_its_launch_as_a_fault() {
+    let (mut service, mut inbox, rigs, dir) = rigged_with_inbox();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    assert!(act_on(&mut service, work, Act::Resume).0.is_ok());
+    // A round of the work runs, and a fork of it begins that the engine ends on.
+    let run = loop {
+        let kept = service.driver().work(work).expect("the work");
+        if let Some(round) = kept.work.records.rounds.first() {
+            break round.run;
+        }
+        let message = tokio::time::timeout(Duration::from_secs(3600), inbox.recv())
+            .await
+            .expect("something comes")
+            .expect("the loop's channel stays open");
+        service.take(message).expect("the loop takes it");
+    };
+    let (reply, mut answer) = oneshot::channel();
+    let begins = Message::ForkBegins {
+        work,
+        run,
+        round: 1,
+        n: 1,
+        reply,
+    };
+    service.take(begins).expect("the loop takes it");
+    assert_eq!(answer.try_recv().expect("the loop answered at once"), Ok(()));
+    drop(service);
+    let (service, inbox) = opened_on(&dir, &rigs).expect("the loop opens");
+    *rigs.saves.lock().unwrap() = Some(0);
+    let ended = service.run(inbox).await;
+    assert_eq!(ended, Err(service::Fault::Driver(Fault::Store(full()))));
+    let ends = launch_ends(&dir);
+    assert_eq!(ends.len(), 1, "{ends:?}");
+    assert_eq!((ends[0].0, ends[0].1.as_str()), (2, "Fault"), "{ends:?}");
+    assert!(ends[0].2.contains("the disk is full"), "{ends:?}");
 }
 
 // A record of an account the store cannot keep stops the engine as any record it cannot keep does: the owner's act is

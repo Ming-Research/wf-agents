@@ -22,6 +22,7 @@
 extern crate test_support;
 
 mod carried;
+#[allow(clippy::print_stderr)] // the command line's own output, not the engine's log
 mod installing;
 #[cfg(test)]
 mod names;
@@ -30,6 +31,7 @@ mod running;
 #[cfg(test)]
 mod silent;
 mod situations;
+#[allow(clippy::print_stderr)] // the command line's own output, not the engine's log
 mod talk;
 #[cfg(test)]
 mod test_programs;
@@ -850,6 +852,7 @@ enum FlowCommand {
     },
 }
 
+#[allow(clippy::print_stderr)] // the command line's own output, not the engine's log
 fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Help { command } => {
@@ -1257,6 +1260,7 @@ fn main() -> ExitCode {
 }
 
 /// Asks for one change of an item, for its reason.
+#[allow(clippy::print_stderr)] // the command line's own output, not the engine's log
 fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
     talk::ask(
         at.port,
@@ -1335,6 +1339,7 @@ fn has(dir: &Path) -> Has {
     }
 }
 
+#[allow(clippy::print_stderr)] // the command line's own output, not the engine's log
 fn check(dir: &Path) -> ExitCode {
     let source = match flow::read(dir) {
         Ok(source) => source,
@@ -1700,6 +1705,7 @@ fn offered(dirs: &[PathBuf]) -> Result<web::Flows, String> {
     Ok(web::Flows(offered))
 }
 
+#[allow(clippy::print_stderr)] // the command line's own output, not the engine's log
 fn page(dirs: Vec<PathBuf>, port: u16) -> ExitCode {
     let flows = match offered(&dirs) {
         Ok(flows) => flows,

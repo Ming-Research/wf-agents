@@ -18,6 +18,7 @@ context = { path = "../context" }
 decide = { path = "../decide" }
 driver = { path = "../driver" }
 engine = { path = "../engine" }
+engine_log = { path = "../engine_log" }
 flow = { path = "../flow" }
 # The waits for the runs of the full workflows, which go on together.
 futures-util = { workspace = true, features = ["alloc"] }

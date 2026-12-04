@@ -499,6 +499,10 @@ fn a_block_left_to_bring_to_agree_on_a_store_that_fails_as_it_is_written_stops_t
             .map(|(head, work)| (head, by_time(&work)))
             .collect();
         state.file.remove("moments");
+        // Each opening is a launch of its own, and the opening that failed ended its launch as a fault.
+        state.file.remove("launches");
+        state.file.remove("launch_flows");
+        state.file.remove("launch_ends");
         state
     };
     assert_eq!(

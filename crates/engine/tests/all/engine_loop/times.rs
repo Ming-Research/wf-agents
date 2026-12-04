@@ -45,6 +45,42 @@ fn every_entry_one_event_adds_has_that_events_time_and_a_later_events_entries_th
     assert_eq!(w.work.moments.len(), 3);
 }
 
+// The moment an event takes carries the launch its `Taken` names, and the launch of each entry is that of the latest
+// moment at or before its place; an event given `Taken::from(time)`, as a test or a simulation gives it, names none.
+// Fails where the launch is dropped, kept for the wrong moment or read from a later one.
+#[test]
+fn the_moment_of_an_event_names_the_launch_its_taken_names_and_each_entry_reads_the_latest_before_it() {
+    let mut w = W::new();
+    let events = vec![
+        wrote("request", Outsider::Person, true, None),
+        Event::Returned {
+            run: RunId(1),
+            came: hands_in(&[("text", None)]),
+            spent: spent(1),
+        },
+        wrote("opinions", Outsider::Person, true, None),
+    ];
+    let launches = [Some(LaunchId(4)), Some(LaunchId(5)), None];
+    let mut seen: Vec<Seq> = Vec::new();
+    for (event, launch) in events.into_iter().zip(launches) {
+        let at = w.tick();
+        let taken = Taken { at, launch };
+        let taken_by = match launch {
+            Some(_) => handle(&w.flow, &mut w.work, taken, event),
+            None => handle(&w.flow, &mut w.work, at.into(), event),
+        };
+        taken_by.expect("the event is taken");
+        let added: Vec<Seq> = places(&w.work).into_iter().filter(|p| !seen.contains(p)).collect();
+        assert!(!added.is_empty(), "the event added no entry");
+        for place in &added {
+            assert_eq!(w.work.launch_of(*place), launch, "the entry at {place:?}");
+        }
+        seen.extend(added);
+    }
+    let named: Vec<Option<LaunchId>> = w.work.moments.iter().map(|m| m.launch).collect();
+    assert_eq!(named, launches);
+}
+
 #[test]
 fn a_refused_event_adds_no_moment_and_leaves_the_work_as_it_was() {
     let (mut w, ..) = W::requested();

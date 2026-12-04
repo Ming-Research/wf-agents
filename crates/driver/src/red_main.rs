@@ -722,6 +722,7 @@ mod tests {
                 .map(|n| Moment {
                     from: Seq(n),
                     at: Time(100 * n),
+                    launch: None,
                 })
                 .collect(),
             ..Work::default()
@@ -1004,6 +1005,7 @@ mod tests {
             moments: vec![Moment {
                 from: Seq(1),
                 at: Time(100),
+                launch: None,
             }],
             ..Work::default()
         };

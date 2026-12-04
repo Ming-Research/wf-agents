@@ -350,7 +350,7 @@ new session lacks it.
     |---|---|---|---|---|
     | S1 Start | the items it depends on merged or were cancelled; once it has run, they hold back what runs after it | `start` | | `place` |
     | R0 Understand the problem and the design tree | | `background` | `tree` | `tree_entries` every time |
-    | R1 Initial research | no deep research | `background`, `better_found`, `plan_review`, `tree_review`, `plan_doubts` | `tree`, `tree_entries` | `deep_needed` every time; with yes, `found` and nothing else; with no, plan, `tree_entries` where the plan reaches further, answers in its dialogues; a question for what it cannot go on without |
+    | R1 Initial research | no deep research | `background`, `better_found`, `plan_review`, `tree_review`, `plan_doubts` | `tree`, `tree_entries` | `deep_needed`; with yes, `found` and nothing else; with no, plan, `tree_entries` where the plan reaches further, answers in its dialogues; a question for what it cannot go on without |
     | R2 Is there a better way | no deep research, and R2 has not handed in | plan, `better_found` | `background`, `tree`, `tree_entries` | a better way in `better_found`, where it finds one |
     | D1 Deep research | deep research | `background`, `found`, `better_found`, `plan_review`, `tree_review`, `plan_doubts`, R1's questions | `tree`, `tree_entries` | plan, `tree_entries` where the plan reaches further, answers in its dialogues; a question for what it cannot go on without |
     | D2 Is there a better way | deep research, and D2 has not handed in | plan, `better_found` | `background`, `tree`, `tree_entries` | a better way in `better_found`, where it finds one |

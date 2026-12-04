@@ -28,6 +28,7 @@ fn kept(path: &Path) {
         None,
         None,
         at(0),
+        driver::Launch::new("test"),
     )
     .unwrap();
     for title in ["First", "Second"] {

@@ -202,7 +202,7 @@ fn a_work_that_has_ended_takes_no_remark() {
         decide::End::Cancelled,
         "",
         &mut w.work,
-        Time(START),
+        Time(START).into(),
         remarks("which", version, "Take 1."),
     );
     assert_eq!(kept, Err(ended));

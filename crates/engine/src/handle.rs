@@ -18,13 +18,13 @@ use crate::remark::{self, NoRemark};
 use crate::spoken;
 use work::{
     Ask, Back, BeganOn, Call, Filled, ForkBegan, Forked, Given, Left, LeftBehind, Measured, MergeSent, MergeSettled,
-    Merged, Moment, Pinged, Pulled, Ran, SaidSession, Session, ShortOfTime, Talked, Time, Timed, Work,
+    Merged, Moment, Pinged, Pulled, Ran, SaidSession, Session, ShortOfTime, Taken, Talked, Time, Timed, Work,
 };
 
 /// Takes one thing that happened to the work, at the time the driver's clock gives, and gives what is to be done for
 /// it outside the engine, were nothing outside the work to hold it back ([`Room::FREE`], [`Gate::Open`]). Where the
 /// records cannot be those of a work nothing is given: the deciding code says so when asked.
-pub fn handle(flow: &Compiled, work: &mut Work, now: Time, event: Event) -> Result<Vec<Effect>, Refused> {
+pub fn handle(flow: &Compiled, work: &mut Work, now: Taken, event: Event) -> Result<Vec<Effect>, Refused> {
     handle_held(flow, work, now, event, Room::FREE, Gate::Open)
 }
 
@@ -34,7 +34,7 @@ pub fn handle(flow: &Compiled, work: &mut Work, now: Time, event: Event) -> Resu
 pub fn handle_in(
     flow: &Compiled,
     work: &mut Work,
-    now: Time,
+    now: Taken,
     event: Event,
     room: Room,
 ) -> Result<Vec<Effect>, Refused> {
@@ -47,7 +47,7 @@ pub fn handle_in(
 pub fn handle_with(
     flow: &Compiled,
     work: &mut Work,
-    now: Time,
+    now: Taken,
     event: Event,
     gate: Gate,
 ) -> Result<Vec<Effect>, Refused> {
@@ -60,7 +60,7 @@ pub fn handle_with(
 pub fn handle_held(
     flow: &Compiled,
     work: &mut Work,
-    now: Time,
+    now: Taken,
     event: Event,
     room: Room,
     hold: impl Into<Hold>,
@@ -74,13 +74,15 @@ pub fn handle_held(
 pub fn handle_then(
     flow: &Compiled,
     work: &mut Work,
-    now: Time,
+    now: Taken,
     event: Event,
     room: Room,
     hold: impl Into<Hold>,
     then: &dyn Fn(&Compiled, &Work) -> Vec<Event>,
 ) -> Result<Vec<Effect>, Refused> {
     let hold: Hold = hold.into();
+    let taken = now;
+    let now = taken.at;
     let returned = match &event {
         Event::Returned { run, .. } => Some(*run),
         _ => None,
@@ -152,7 +154,7 @@ pub fn handle_then(
     }
     // Everything added for this thing that happened was added now.
     if work.tick() > from {
-        work.moments.push(Moment { from, at: now });
+        work.moments.push(Moment::of(from, taken));
     }
     Ok(effects)
 }
@@ -162,7 +164,8 @@ pub fn handle_then(
 /// What its records keep with no flow is taken: what a round under way of a run abandoned came to, the results of its
 /// calls, its pauses, its pull requests and the letting go of what it holds outside, which `let_go` words where it
 /// failed, as the engine's pause of the work. Anything else would be decided by a flow, and is refused.
-pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Time, event: Event) -> Result<Vec<Effect>, Refused> {
+pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Taken, event: Event) -> Result<Vec<Effect>, Refused> {
+    let taken = now;
     let from = work.tick();
     let releasing = release(Some(end), work).is_some();
     match event {
@@ -194,7 +197,7 @@ pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Time, event: E
         effects.push(Effect::Release { end });
     }
     if work.tick() > from {
-        work.moments.push(Moment { from, at: now });
+        work.moments.push(Moment::of(from, taken));
     }
     Ok(effects)
 }
@@ -2083,6 +2086,7 @@ mod tests {
         work.moments.push(Moment {
             from: Seq(0),
             at: Time(1_700_000_000_000),
+            launch: None,
         });
         assert_eq!(stepped(&flow(), &mut work), Ok(true));
         assert_eq!(work.records.called.len(), 1);

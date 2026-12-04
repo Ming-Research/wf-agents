@@ -73,7 +73,7 @@ fn what_follows_from_outside_is_taken_before_the_walk_decides() {
     let effects = handle_then(
         &w.flow,
         &mut w.work,
-        now,
+        now.into(),
         Event::Returned {
             run,
             came,

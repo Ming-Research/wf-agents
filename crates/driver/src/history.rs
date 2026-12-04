@@ -781,6 +781,7 @@ mod tests {
                 work.moments.push(work::Moment {
                     from: decide::Seq(place),
                     at: work::Time(time),
+                    launch: None,
                 })
             };
             work.records.started.push(decide::Started {
@@ -868,6 +869,7 @@ mod tests {
                 work.moments.push(work::Moment {
                     from: at(place),
                     at: work::Time(time),
+                    launch: None,
                 });
             }
         }

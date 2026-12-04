@@ -59,3 +59,20 @@ The agents' program keeps its settings and sessions in the engine's `profile/`, 
 ### decision agents-run-as-the-engines-user
 The agents' program runs as the engine's own system user, and nothing the engine does keeps it out of the data directory; only the program's own rules do.
 - rejected: an agent proposed another system user for the agents, or else refusing the data directory to their file tools by path and dropping the shell commands that read files; the owner rejected it, because an agent works in its own worktree, and only some harmless commands were to be allowed.
+
+### decision each-launch-of-the-engine-is-kept-with-what-it-ran-on
+Each time the engine runs on a store, a launch is kept with its program, the text of the settings it read and the version of each flow, and later how it ended where the engine could say it.
+- replaced: The program's commit printed once to the log, with no settings kept, was on main; the owner changed it, because after a fault the owner could not tell which code or which limit was running, and wrongly recorded costs could only be mended by guessing.
+
+### decision a-start-the-engine-refuses-is-only-in-the-log
+A start refused for a fault of the settings or the flows, or for a data directory another engine holds, ends before the engine runs on the store and keeps no launch; the log says it, with its time.
+- rejected: an agent proposed keeping a launch and a refused end for a start refused for the settings or flows; the owner rejected it, because every refusing path would open the store first, a restart loop would swell the records, and a launch would no longer always have flows.
+
+### decision the-log-says-a-line-at-most-once-an-hour-with-its-time
+Every line of the engine's log begins with its time in UTC; a text said again is written at most once an hour, with how many times it came between; an orderly end counts what is in no line.
+- replaced: Writing each line of the log as often as it happened, with no time, was on main; the owner changed it, because of 37,662 lines of the log 36,294 were one sentence and none had a time, so a fault could not be placed in time or seen among the rest.
+- rejected: an agent proposed saying a text once in a run and counting the rest at the end; the owner rejected it, because an error that comes back after a while would not be written again.
+
+### decision the-program-and-its-start-are-said-by-list-alone
+`wf-agents list` says the program the engine runs and since when, and says no digest of the settings; the owner's page does not say it.
+- rejected: an agent proposed also saying it on the owner's page, in the bar's part for the engine; the owner rejected it, because the page then stays as it is, which is the least, and it can be added when it is needed.

@@ -6,7 +6,10 @@ use crate::engine::{Engine, Place, SCRIPT, home_left, home_waits, plain, plain_l
 fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
-    assert_eq!(engine.says(&["list"]), "Works go on; 0 of 2 slots taken.\nNo items.\n");
+    assert_eq!(
+        plain(&engine.says(&["list"])),
+        "Works go on; 0 of 2 slots taken.\nNo items.\n"
+    );
     // The item stands under a home, which is #1, so that it is #2 and its work W2.
     let home = engine.home();
     assert_eq!(
@@ -249,7 +252,10 @@ fn an_item_is_added_where_it_stands_and_a_change_that_leaves_an_item_at_a_root_i
     as_root.push("--root");
     let works = engine.refuses(&as_root);
     assert!(works.contains("flow trial has a cell of an agent's"), "{works}");
-    assert_eq!(engine.says(&["list"]), "Works go on; 0 of 2 slots taken.\nNo items.\n");
+    assert_eq!(
+        plain(&engine.says(&["list"])),
+        "Works go on; 0 of 2 slots taken.\nNo items.\n"
+    );
 
     // The first item stands under #1, the second under #3, which waits for it, and depends on the first.
     engine.add(&item("Stable"));
@@ -345,7 +351,7 @@ fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_stays_so_
     );
     assert!(engine.says(&["show", "2"]).contains("\nFollowed: no.\n"));
     assert_eq!(
-        engine.says(&["list", "--followed"]),
+        plain(&engine.says(&["list", "--followed"])),
         "Works go on; 0 of 2 slots taken.\nNo item that is followed.\n"
     );
     assert_eq!(engine.says(&["follow", "2"]), "The item of work W2 is followed.\n");

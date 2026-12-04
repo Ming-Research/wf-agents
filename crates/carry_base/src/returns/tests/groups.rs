@@ -39,7 +39,7 @@ impl W {
     }
 
     fn on(&mut self, event: Event) -> Vec<Effect> {
-        handle(&self.flow, &mut self.work, Time(0), event).expect("the loop takes it")
+        handle(&self.flow, &mut self.work, Time(0).into(), event).expect("the loop takes it")
     }
 
     /// A person writes these blocks while the work is paused, the engine writing as the owner speaks to the cell
