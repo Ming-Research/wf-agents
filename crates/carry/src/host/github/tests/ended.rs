@@ -568,3 +568,212 @@ async fn each_full_run_keeps_its_own_clock_so_the_check_is_over_after_one_limit_
         "each run over its limit was cancelled at its own, the one that ended was not"
     );
 }
+
+// A check that one full workflow has already failed is judged red at once, though another full workflow's run lists a job
+// as not ended after it completed: a failure is not mended by waiting, and holding the verdict until the time the run may
+// take has passed (two hours for a full workflow) would keep the failure from the work for that long. Reference: the
+// engine's own comment on the check ("a failure is not mended by waiting") and what a hold is for, which is a job that
+// may still turn out to have passed; a job of `ci.yml` that failed cannot.
+#[tokio::test]
+async fn the_check_is_judged_red_at_once_where_one_full_workflow_failed_though_another_lists_a_job_as_not_ended() {
+    let (_, machines) = machines_set(fake::CLOCK_START + 1000 + 2000);
+    let hub = Hub::new().with(|config| {
+        super::again::two_full(config);
+        config.machines = machines;
+    });
+    let head = hub.committed().await;
+    hub.github().of_workflow(
+        "ci.yml",
+        &head,
+        vec![passed("lint"), check("test", Outcome::Failed("failure".into()))],
+        Some(("test-results", junit_green())),
+    );
+    hub.github().of_workflow(
+        "slow.yml",
+        &head,
+        vec![check("slow", Outcome::Pending)],
+        Some(("test-results", junit_green())),
+    );
+    let both = lines(&[("ci.yml", 0.0), ("slow.yml", 0.0)]);
+    let judged = verdict_of_round(&hub, &head, hub.round(), both).await;
+    let verdict = judged.expect("judged red, not held").expect("not stopped");
+    let failed = verdict.failed.expect("a job failed");
+    assert!(failed.contains("test"), "{failed}");
+}
+
+// The hold ends at the time the run may take after the run ended, to the millisecond: held up to the last millisecond
+// before it, judged from it. A machine whose clock is behind the one that made the run (the run ended after the machine's
+// now) is held, not judged, and the sum does not go below zero. Reference: decision
+// `a-completed-runs-jobs-are-waited-for-by-the-line-of-their-own-history` ("held while less than the time the run may take
+// has passed since it ended").
+#[tokio::test]
+async fn the_hold_ends_exactly_at_the_time_the_run_may_take_after_it_ended_and_a_clock_behind_the_run_holds() {
+    let ended = fake::CLOCK_START + 1000;
+    let (clock, machines) = machines_set(ended + 9_999);
+    let hub = Hub::new().with(|config| {
+        config.ci.as_mut().expect("a declaration").full.too_long = "10s".to_string();
+        config.machines = machines;
+    });
+    let head = hub.committed().await;
+    hub.github().fast(
+        &head,
+        vec![passed("lint"), check("test", Outcome::Pending)],
+        Some(("test-results", junit_green())),
+    );
+    let asking = hub.round();
+    for now in [ended + 9_999, ended - 500_000] {
+        clock.0.store(now, Ordering::SeqCst);
+        let held = verdict_of_round(&hub, &head, asking, lines(&[("ci.yml", 0.0)]))
+            .await
+            .expect_err("held");
+        assert_eq!(held_for(&held), (Some(Obstacle::Behind), Some(Failure::Held)), "{now}");
+    }
+    clock.0.store(ended + 10_000, Ordering::SeqCst);
+    let verdict = verdict_of_round(&hub, &head, asking, lines(&[("ci.yml", 0.0)]))
+        .await
+        .expect("judged at the limit")
+        .expect("not stopped");
+    let failed = verdict.failed.expect("a job not ended is not a pass");
+    assert_eq!(seconds_listed(&failed), 10, "{failed}");
+}
+
+// The wait is never longer than the time the run may take, whatever the line of the history says: a line of ten minutes
+// of a workflow whose runs may take three seconds waits the three seconds. Reference: the time the project's declaration
+// gives (`ci.fast.too_long`) as the bound of any wait.
+#[tokio::test]
+async fn a_line_longer_than_the_time_the_run_may_take_waits_the_time_the_run_may_take() {
+    let hub = Hub::new().with(|config| {
+        config.ci.as_mut().expect("a declaration").fast.too_long = "3s".to_string();
+        config.fast_poll = Duration::from_secs(1);
+    });
+    let head = hub.committed().await;
+    hub.github().runs_go_on();
+    hub.github().fast(
+        &head,
+        vec![check("lint", Outcome::Pending)],
+        Some(("test-results", junit_green())),
+    );
+    let mut stop = lines(&[("fast.yml", 600_000.0)]);
+    let place = hub.place();
+    let asked = named(&["tools::tests::a"], &["lint"]);
+    let (on_branch, lock, call) = (branch(&place), Mutex::new(()), hub.call());
+    let (said, ()) = tokio::join!(hub.host.run_tests(&on_branch, &asked, call, &lock, &mut stop), async {
+        stopped_once_asked(&hub, 1).await;
+        until("a look at its jobs", || !hub.github().jobs_looked().is_empty()).await;
+        hub.github().finish_runs();
+    });
+    tokio::time::resume();
+    let said = said.expect("no failure").expect("run");
+    assert!(
+        said.contains("- lint: GitHub still lists it as in progress, 3 seconds after it listed the run as completed"),
+        "{said}"
+    );
+}
+
+// A line the history draws for another workflow is not the line of this one: the fast run waits the time the run may take
+// where only `ci.yml` has a line, which is nought. Reference: the line is of a workflow's own history (decision
+// `a-line-comes-from-the-history-of-its-kind`).
+#[tokio::test]
+async fn the_line_of_another_workflow_is_not_the_line_of_the_workflow_waited_for() {
+    let hub = Hub::new().with(|config| {
+        config.ci.as_mut().expect("a declaration").fast.too_long = "2s".to_string();
+        config.fast_poll = Duration::from_secs(1);
+    });
+    let head = hub.committed().await;
+    hub.github().runs_go_on();
+    hub.github().fast(
+        &head,
+        vec![check("lint", Outcome::Pending)],
+        Some(("test-results", junit_green())),
+    );
+    let mut stop = lines(&[("ci.yml", 0.0)]);
+    let place = hub.place();
+    let asked = named(&["tools::tests::a"], &["lint"]);
+    let (on_branch, lock, call) = (branch(&place), Mutex::new(()), hub.call());
+    let (said, ()) = tokio::join!(hub.host.run_tests(&on_branch, &asked, call, &lock, &mut stop), async {
+        stopped_once_asked(&hub, 1).await;
+        until("a look at its jobs", || !hub.github().jobs_looked().is_empty()).await;
+        hub.github().finish_runs();
+    });
+    tokio::time::resume();
+    let said = said.expect("no failure").expect("run");
+    assert!(
+        said.contains("GitHub still lists it as in progress, 2 seconds after it listed the run as completed"),
+        "{said}"
+    );
+}
+
+// The reading of a run that waited for its jobs says how long: a run whose job is never listed as ended is read after the
+// two seconds its line gives, and its reading holds those seconds, not nought. A check that was held says no reading at
+// all (it judged nothing), and the ask after it, the job ended, says nought. Reference: the schema's comment on
+// `timed.settled_millis` ("0 where the first read found every job ended, the time waited where the host gave the jobs as
+// they stood").
+#[tokio::test]
+async fn the_reading_of_a_run_that_waited_says_the_wait_and_a_check_held_says_no_reading() {
+    let hub = Hub::new().with(|config| config.fast_poll = Duration::from_secs(1));
+    let head = hub.committed().await;
+    hub.github().runs_go_on();
+    hub.github().fast(
+        &head,
+        vec![check("lint", Outcome::Pending)],
+        Some(("test-results", junit_green())),
+    );
+    let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+    let reply = service::RoundReply::new(WORK, RunId(1), to);
+    let mut stop = lines(&[("fast.yml", 2000.0)]).hosting(reply.hosting());
+    let place = hub.place();
+    let asked = named(&["tools::tests::a"], &["lint"]);
+    let (on_branch, lock, call) = (branch(&place), Mutex::new(()), hub.call());
+    let (waited, ()) = tokio::join!(hub.host.run_tests(&on_branch, &asked, call, &lock, &mut stop), async {
+        stopped_once_asked(&hub, 1).await;
+        until("a look at its jobs", || !hub.github().jobs_looked().is_empty()).await;
+        hub.github().finish_runs();
+    });
+    tokio::time::resume();
+    waited.expect("no failure").expect("run");
+    let readings = super::ends::timed(&mut said);
+    assert_eq!(readings.len(), 1, "{readings:?}");
+    let settled = readings[0].settled_millis.expect("the run was read after a wait");
+    assert!((2000..60_000).contains(&settled), "{settled}");
+}
+
+// A check that is held writes no reading of the run it held for, and the ask that follows, the job listed as ended at the
+// first read, writes one of nought. Reference: the schema's comment on `timed.settled_millis`, and the plan's change 5 ("a
+// check held for an unsettled job writes no reading").
+#[tokio::test]
+async fn a_check_held_for_a_job_listed_as_not_ended_keeps_no_reading_and_the_ask_after_it_keeps_one_of_nought() {
+    let (_, machines) = machines_set(fake::CLOCK_START + 1000 + 2000);
+    let hub = Hub::new().with(|config| config.machines = machines);
+    let head = hub.committed().await;
+    hub.github().fast(
+        &head,
+        vec![passed("lint"), check("test", Outcome::Pending)],
+        Some(("test-results", junit_green())),
+    );
+    let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+    let reply = service::RoundReply::new(WORK, RunId(1), to);
+    let place = hub.place();
+    let asking = hub.round();
+    let main = hub.main_on_github();
+    let mut stop = lines(&[("ci.yml", 0.0)]).hosting(reply.hosting());
+    let held = (hub.host)
+        .verdict(&branch(&place), &head, &main, asking, &Mutex::new(()), &mut stop)
+        .await
+        .expect_err("held");
+    assert_eq!(held_for(&held).0, Some(Obstacle::Behind));
+    assert_eq!(super::ends::timed(&mut said), Vec::<work::Reading>::new());
+    hub.github().fast(
+        &head,
+        vec![passed("lint"), passed("test")],
+        Some(("test-results", junit_green())),
+    );
+    let mut stop = lines(&[("ci.yml", 0.0)]).hosting(reply.hosting());
+    (hub.host)
+        .verdict(&branch(&place), &head, &main, asking, &Mutex::new(()), &mut stop)
+        .await
+        .expect("judged")
+        .expect("not stopped");
+    let readings = super::ends::timed(&mut said);
+    assert_eq!(readings.len(), 1, "{readings:?}");
+    assert_eq!(readings[0].settled_millis, Some(0));
+}
