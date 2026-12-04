@@ -348,6 +348,18 @@ pub(crate) fn items(db: &Connection) -> Result<Vec<Item>, Fault> {
 /// The items of these numbers alone, each as it stands after its changes and as [`items`] gives it, in the order of
 /// their numbers; every item where none are named. Only the rows of the items named are read.
 pub(crate) fn items_of(db: &Connection, only: Option<&[u64]>) -> Result<Vec<Item>, Fault> {
+    read(db, only, "by")
+}
+
+/// Every item as [`items`] gives it, read from a store that is being migrated before the migration that keeps who made
+/// each change: a step of the store that goes with an earlier migration reads the items so, each change with no maker.
+pub(crate) fn items_before_makers_were_kept(db: &Connection) -> Result<Vec<Item>, Fault> {
+    read(db, None, "NULL")
+}
+
+/// The items of these numbers as [`items_of`] gives them, the maker of each change read from this column, or from a
+/// value where the store has no column of it yet.
+fn read(db: &Connection, only: Option<&[u64]>, by: &str) -> Result<Vec<Item>, Fault> {
     // The numbers are numbers of items, so writing them into the query quotes nothing.
     let among = |column: &str| match only {
         Some(numbers) => format!(
@@ -358,7 +370,7 @@ pub(crate) fn items_of(db: &Connection, only: Option<&[u64]>) -> Result<Vec<Item
     };
     let mut changes: BTreeMap<u64, Vec<Change>> = BTreeMap::new();
     let mut query = db.prepare(&format!(
-        "SELECT item, at, change, why, by FROM item_changes{} ORDER BY item, n",
+        "SELECT item, at, change, why, {by} FROM item_changes{} ORDER BY item, n",
         among("item")
     ))?;
     let rows = query.query_map([], |row| {

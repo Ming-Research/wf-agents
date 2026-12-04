@@ -6,8 +6,8 @@ use service::Scripted;
 use store::Store;
 
 use crate::routes::{
-    add_item, edit, get_json, greeted, not_homes, pass, post, post_text, running, running_compiled, running_scripted,
-    set, trial_flow, trial_has_with_words, trial_script,
+    add_item, edit, get_json, greeted, not_homes, pass, post, post_as, post_text, running, running_compiled,
+    running_scripted, set, trial_flow, trial_has_with_words, trial_script,
 };
 
 const ACTS: &str = "/api/v1/works/2/acts";
@@ -248,7 +248,8 @@ async fn words_said_and_an_answer_given_are_taken_as_acts_and_refused_naming_wha
 // What is new to the owner in a work is kept by acts of the route as the others are: following an item, no longer
 // following it, and clearing what is new in it up to a place, which a place the work has not reached is refused for. The
 // page of the work marks each version as read or not by the same rule: of an item that is not followed every version is
-// read, and of one that is, a version written after what the owner cleared is not, whoever wrote it.
+// read, and of one that is, a version written after what the owner cleared is not, whoever wrote it but the owner on
+// their own page: what the owner wrote themself is theirs.
 #[tokio::test(start_paused = true)]
 async fn a_follow_an_unfollow_and_a_clear_are_taken_and_the_page_marks_what_is_new_of_a_followed_item_only() {
     let running = running();
@@ -256,6 +257,10 @@ async fn a_follow_an_unfollow_and_a_clear_are_taken_and_the_page_marks_what_is_n
     greeted(router).await;
     let done = (StatusCode::NO_CONTENT, Value::Null);
     let opinion = |content: &str| json!({ "kind": "write", "block": "opinions", "content": content, "value": null, "why": "A test writes it." });
+    // The architect's session writes: it is not the owner's own, and what it writes after the follow is new.
+    let by_a_session = |content: &'static str| async move {
+        post_as(router, ACTS, &opinion(content), Some("session:architect")).await
+    };
     let reads = |page: &Value| -> Vec<Value> {
         (page["blocks"].as_array().unwrap().iter())
             .find(|b| b["name"] == "opinions")
@@ -267,13 +272,13 @@ async fn a_follow_an_unfollow_and_a_clear_are_taken_and_the_page_marks_what_is_n
             .collect()
     };
     // Written and not followed: it is read.
-    assert_eq!(post(router, ACTS, &opinion("Keep it short.")).await, done);
+    assert_eq!(by_a_session("Keep it short.").await, done);
     assert_eq!(reads(&get_json(router, "/api/v1/works/2").await), [json!(true)]);
     // Followed, what stands before the follow is read and what is written after it is new.
     let follow = json!({ "kind": "follow", "why": "I want to watch it." });
     assert_eq!(post(router, ACTS, &follow).await, done);
-    assert_eq!(post(router, ACTS, &opinion("Shorter.")).await, done);
-    assert_eq!(post(router, ACTS, &opinion("Shorter still.")).await, done);
+    assert_eq!(by_a_session("Shorter.").await, done);
+    assert_eq!(by_a_session("Shorter still.").await, done);
     let page = get_json(router, "/api/v1/works/2").await;
     assert_eq!(reads(&page), [json!(true), json!(false), json!(false)]);
     assert_eq!(page["summary"]["followed"], json!(true));
@@ -294,17 +299,23 @@ async fn a_follow_an_unfollow_and_a_clear_are_taken_and_the_page_marks_what_is_n
         done
     );
     assert_eq!(reads(&get_json(router, "/api/v1/works/2").await), vec![json!(true); 3]);
-    assert_eq!(post(router, ACTS, &opinion("Again.")).await, done);
+    assert_eq!(by_a_session("Again.").await, done);
     assert_eq!(
         reads(&get_json(router, "/api/v1/works/2").await),
         [json!(true), json!(true), json!(true), json!(false)]
+    );
+    // What the owner writes on their own page is theirs and is not new, though it stands after what was cleared.
+    assert_eq!(post(router, ACTS, &opinion("Mine.")).await, done);
+    assert_eq!(
+        reads(&get_json(router, "/api/v1/works/2").await),
+        [json!(true), json!(true), json!(true), json!(false), json!(true)]
     );
     // Not followed any more, nothing is new. Unfollowed again it changes nothing.
     let unfollow = json!({ "kind": "unfollow", "why": "Done with it." });
     assert_eq!(post(router, ACTS, &unfollow).await, done);
     assert_eq!(post(router, ACTS, &unfollow).await, done);
     let page = get_json(router, "/api/v1/works/2").await;
-    assert_eq!(reads(&page), vec![json!(true); 4]);
+    assert_eq!(reads(&page), vec![json!(true); 5]);
     assert_eq!(page["summary"]["followed"], json!(false));
     // A follow or a clear of a work there is not is refused as every act is.
     for act in [follow, json!({ "kind": "clear", "upto": 1 })] {

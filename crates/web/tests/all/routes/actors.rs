@@ -190,7 +190,7 @@ async fn pause_all_and_start_all_are_kept_for_each_work_with_who_pressed_them() 
 }
 
 // A text written to an item says why, and the reason is kept with who wrote it; a choice written by its value alone
-// needs none. The page's writes are choices and the engine's own are not people's.
+// needs none.
 #[tokio::test(start_paused = true)]
 async fn a_text_written_to_an_item_says_why_and_a_value_alone_needs_no_reason() {
     let running = running();
@@ -232,13 +232,15 @@ async fn a_text_written_to_an_item_says_why_and_a_value_alone_needs_no_reason() 
         ),
         "{last}"
     );
+    // A value written alone is not asked for a reason: what answers is the engine's own refusal, which the trial flow's
+    // `verdict`, written by no person, gives, and not the demand for one.
     let verdict = json!({ "kind": "write", "block": "verdict", "content": "", "value": "yes" });
-    assert_eq!(post_as(router, ACTS, &verdict, Some("owner")).await, done);
-    let wrote = steps(router, 2, "wrote").await;
-    let last = wrote.last().unwrap();
+    let (status, answer) = post_as(router, ACTS, &verdict, Some("owner")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
     assert_eq!(
-        (&last["block"], &last["actor"], &last["why"]),
-        (&json!("verdict"), &json!("Owner"), &Value::Null)
+        answer["error"],
+        json!("People do not write the block `verdict`."),
+        "{answer}"
     );
 }
 
