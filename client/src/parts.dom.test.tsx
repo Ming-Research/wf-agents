@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { Bar, ProjectGroup, Tabs } from './parts';
 import type { Region } from './works-api';
-import { aheadCount, aheadOf, areasNewCount, areasNewOf } from './works/waiting';
+import { aheadCount, aheadOf, unreadOf, unreadTotal } from './works/waiting';
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -125,12 +125,13 @@ describe("the bar's counts beside Console", () => {
     expect(aheadOf({ now: { kind: 'cancelled', time: 5000 }, ahead: 1 })).toBe(0);
   });
 
-  it('counts the areas that are new as a card does: those of the works the engine counts them for, however the work stands', () => {
-    const areas = (n: number): Region[] =>
-      Array.from({ length: n }, (_, at): Region => ({ kind: 'section', block: `section_${at}`, read: null }));
-    expect(areasNewCount([{ news: areas(2) }, { news: areas(1) }, {}])).toBe(3);
-    expect(areasNewOf({ news: areas(4) })).toBe(4);
-    expect(areasNewOf({})).toBe(0);
+  it('counts the messages that are unread as a card does: those of the works the engine counts them for, however the work stands, and no section that is new', () => {
+    const messages = (n: number): Region[] => Array.from({ length: n }, (_, n): Region => ({ kind: 'talk', n }));
+    const sections: Region[] = [{ kind: 'section', block: 'plan', read: null }];
+    expect(unreadTotal([{ unreadMessages: messages(2) }, { unreadMessages: messages(1) }, {}])).toBe(3);
+    expect(unreadOf({ unreadMessages: messages(4) })).toBe(4);
+    expect(unreadOf({})).toBe(0);
+    expect(unreadOf({ unreadMessages: [], news: sections } as { unreadMessages: Region[] })).toBe(0);
   });
 });
 

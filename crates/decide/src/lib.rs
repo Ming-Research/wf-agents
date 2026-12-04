@@ -29,9 +29,9 @@ pub mod walk;
 pub use flow::{BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsiders, Test, TestKind, TestName, Verdict};
 pub use reading::Reading;
 pub use records::{
-    Abandoned, Answered, CallId, Called, CallsLine, Cause, Cleared, Done, Finished, Follow, FollowCause, Held,
-    Hindrance, Hurried, LetGo, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn, Questioned, RecordFault,
-    Records, Retry, Returned, Round, RunId, Seq, Started, Who, Write, Written, holds_nothing,
+    Abandoned, Answered, CallId, Called, CallsLine, Cause, Cleared, Done, Finished, Follow, FollowCause, Heard, Held,
+    Hindrance, Hurried, LetGo, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn, Questioned, Reach, ReadMark,
+    RecordFault, Records, Retry, Returned, Round, RunId, Seq, Started, Who, Write, Written, holds_nothing,
 };
 pub use room::{Holder, Room, TurnWait, begun, comes_to_turn, keeps_turn, taking_slot};
 pub use view::{CellView, InputView, OpenRun, VersionView, View, Writer, ruled_versions, versions, view, view_in};

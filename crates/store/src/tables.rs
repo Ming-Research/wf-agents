@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::{
     Abandoned, Answered, BlockId, CallId, Called, CallsLine, CellId, Cleared, Done, Finished, Follow, FollowCause,
-    Held, Hurried, LetGo, OutsideMerge, Pause, PutIn, Questioned, Returned, Round, RunId, Seq, Started, Write, Written,
-    holds_nothing,
+    Heard, Held, Hurried, LetGo, OutsideMerge, Pause, PutIn, Questioned, Reach, ReadMark, Returned, Round, RunId, Seq,
+    Started, Write, Written, holds_nothing,
 };
 use rusqlite::types::ToSql;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
@@ -323,6 +323,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 "asked" => FollowCause::Asked { why },
                 "upgraded" => FollowCause::Upgraded,
                 "talked" => FollowCause::Talked,
+                "said" => FollowCause::Said,
                 other => {
                     return Err(Fault::Value {
                         table: "follows",
@@ -333,17 +334,59 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             baseline,
         });
     }
-    r.clears = rows(
+    let clears = rows(
         db,
-        "SELECT at, upto FROM clears WHERE work = ?1 ORDER BY at",
+        "SELECT at, upto, reaches FROM clears WHERE work = ?1 ORDER BY at",
+        w,
+        |row| Ok((Seq(row.get(0)?), Seq(row.get(1)?), row.get::<_, String>(2)?)),
+    )?;
+    for (at, upto, reach) in clears {
+        r.clears.push(Cleared {
+            at,
+            upto,
+            reach: match reach.as_str() {
+                "everything" => Reach::Everything,
+                "sections" => Reach::Sections,
+                other => {
+                    return Err(Fault::Value {
+                        table: "clears",
+                        message: format!("not a reach: {other}"),
+                    });
+                }
+            },
+        });
+    }
+    let marks = rows(
+        db,
+        "SELECT at, kind, block, reply_at, talk, read FROM read_marks WHERE work = ?1 ORDER BY at",
         w,
         |row| {
-            Ok(Cleared {
-                at: Seq(row.get(0)?),
-                upto: Seq(row.get(1)?),
-            })
+            Ok((
+                Seq(row.get(0)?),
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<u64>>(3)?,
+                row.get::<_, Option<u64>>(4)?,
+                row.get::<_, bool>(5)?,
+            ))
         },
     )?;
+    for (at, kind, block, reply_at, talk, read) in marks {
+        let of = match (kind.as_str(), block, reply_at, talk) {
+            ("reply", Some(block), Some(reply_at), None) => Heard::Reply {
+                block: BlockId(block),
+                at: Seq(reply_at),
+            },
+            ("talk", None, None, Some(n)) => Heard::Talk { n },
+            _ => {
+                return Err(Fault::Value {
+                    table: "read_marks",
+                    message: format!("not a message of the conversation, at place {}", at.0),
+                });
+            }
+        };
+        r.read_marks.push(ReadMark { at, of, read });
+    }
     let pauses = rows(
         db,
         "SELECT at, paused, pauser, why, batch FROM pauses WHERE work = ?1 ORDER BY at",
@@ -984,6 +1027,7 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     let pauses = grown("pauses", &h.pauses, &g.pauses, |e| Entry::At(e.at))?;
     let follows = grown("follows", &h.follows, &g.follows, |e| Entry::At(e.at))?;
     let clears = grown("clears", &h.clears, &g.clears, |e| Entry::At(e.at))?;
+    let read_marks = grown("read_marks", &h.read_marks, &g.read_marks, |e| Entry::At(e.at))?;
     let outside_merges = grown("merged_outside", &h.outside_merges, &g.outside_merges, |e| {
         Entry::At(e.at)
     })?;
@@ -1228,6 +1272,7 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
             FollowCause::Asked { why } => ("asked", why.as_deref()),
             FollowCause::Upgraded => ("upgraded", None),
             FollowCause::Talked => ("talked", None),
+            FollowCause::Said => ("said", None),
         };
         execute(
             db,
@@ -1236,10 +1281,25 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         )?;
     }
     for e in clears {
+        let reach = match e.reach {
+            Reach::Everything => "everything",
+            Reach::Sections => "sections",
+        };
         execute(
             db,
-            "INSERT INTO clears (work, at, upto) VALUES (?1, ?2, ?3)",
-            params![w, e.at.0, e.upto.0],
+            "INSERT INTO clears (work, at, upto, reaches) VALUES (?1, ?2, ?3, ?4)",
+            params![w, e.at.0, e.upto.0, reach],
+        )?;
+    }
+    for e in read_marks {
+        let (kind, block, reply_at, talk) = match &e.of {
+            Heard::Reply { block, at } => ("reply", Some(block.as_str()), Some(at.0), None),
+            Heard::Talk { n } => ("talk", None, None, Some(*n)),
+        };
+        execute(
+            db,
+            "INSERT INTO read_marks (work, at, kind, block, reply_at, talk, read) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![w, e.at.0, kind, block, reply_at, talk, e.read],
         )?;
     }
     for e in outside_merges {

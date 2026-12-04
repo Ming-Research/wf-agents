@@ -436,15 +436,20 @@ pub struct Summary {
     /// ([`QuestionPage::ahead`]). A question that holds it counts in `waits` alone.
     #[serde(default)]
     pub ahead: usize,
-    /// Whether the owner follows the item. Only a followed item has news: the card's count, the bar's and the places `m`
-    /// goes to read them.
+    /// Whether the owner follows the item. Only a followed item has news and unread messages: the card's count, the
+    /// bar's and the places `m` goes to read them.
     #[serde(default)]
     pub followed: bool,
-    /// What is new to the owner in the item, by area, as the one definition of it says ([`driver::unread`]): each section
-    /// of its card with a new version, each new reply of a cell and each new message of the architect in the item's
-    /// talk. Empty for an item that is not followed.
+    /// What is new in the item's card to the owner, as the one definition of it says ([`driver::unread`]): each section
+    /// with a new version. The item window lights it while the item is open; no count reads it. Empty for an item that
+    /// is not followed.
     #[serde(default)]
     pub news: Vec<Region>,
+    /// The messages of the item's conversation the owner has not read, as the one definition of it says
+    /// ([`driver::unread`]): each reply of a cell and each message of the architect in the item's talk. The card's
+    /// count, the bar's and the places `m` goes to read these. Empty for an item that is not followed.
+    #[serde(default)]
+    pub unread_messages: Vec<Region>,
     /// The latest place the work has, a message of the item's talk among its entries: the owner clears what is new up to
     /// it, and what is written after they looked stays new.
     #[serde(default)]
@@ -543,7 +548,8 @@ pub struct DiffPage {
     pub cut: Option<u64>,
 }
 
-/// One area of what is new to the owner in an item.
+/// One area of what is new to the owner in an item: a section of its card (`Summary::news`), or an unread message of its
+/// conversation, a reply of a cell or a message of the architect (`Summary::unread`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Region {
@@ -559,20 +565,24 @@ pub enum Region {
 }
 
 impl Region {
-    /// The area as the page gives it, a reply by its version's number among its block's versions in `records`, which
-    /// is refused where the records hold no such version.
-    pub(crate) fn of(region: &driver::unread::Region, records: &Records) -> Result<Region, Broken> {
-        Ok(match region {
-            driver::unread::Region::Section { block, read } => Region::Section {
-                block: block.to_string(),
-                read: read.map(|at| at.0),
-            },
-            driver::unread::Region::Reply { block, at } => Region::Reply {
+    /// The section of the card as the page gives it.
+    pub(crate) fn section(section: &driver::unread::Section) -> Region {
+        Region::Section {
+            block: section.block.to_string(),
+            read: section.read.map(|at| at.0),
+        }
+    }
+
+    /// The unread message as the page gives it, a reply by its version's number among its block's versions in
+    /// `records`, which is refused where the records hold no such version.
+    pub(crate) fn message(heard: &decide::Heard, records: &Records) -> Result<Region, Broken> {
+        Ok(match heard {
+            decide::Heard::Reply { block, at } => Region::Reply {
                 block: block.to_string(),
                 at: at.0,
                 version: numbered(records, block, *at)?,
             },
-            driver::unread::Region::Talk { n } => Region::Talk { n: *n },
+            decide::Heard::Talk { n } => Region::Talk { n: *n },
         })
     }
 }
@@ -1328,7 +1338,7 @@ pub struct Version {
     pub reply: bool,
     /// Whether it is no news to the owner: it holds nothing, the item is not followed, it stands at or before what the
     /// owner cleared, or it was written from outside the work (the engine's own records of what came from elsewhere, and
-    /// the owner's words to a cell, which the engine writes so).
+    /// the owner's words to a cell, which the engine writes so); of a cell's reply, whether the owner has read it.
     #[serde(default)]
     pub read: bool,
 }
@@ -2154,9 +2164,33 @@ pub enum Act {
         #[serde(default)]
         why: Option<String>,
     },
-    /// Clears what is new in the work's item: all that was written up to this place, which the summary's `seen` says,
-    /// is read. A place the work has not reached is refused.
+    /// Clears what is new in the sections of the work's item's card: all that was written up to this place, which the
+    /// summary's `seen` says, is read. A place the work has not reached is refused.
     Clear { upto: u64 },
+    /// Marks a message of the work's item's conversation read or unread. An item not followed, and a message the work
+    /// does not have, are refused.
+    Mark { of: Message, read: bool },
+}
+
+/// A message of an item's conversation, as an act names it: a cell's reply to the owner's words, by its words block and
+/// the place of the entry that wrote it, or a message of the architect in the item's talk, by its number.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Message {
+    Reply { block: String, at: u64 },
+    Talk { n: u64 },
+}
+
+impl Message {
+    fn taken(self) -> decide::Heard {
+        match self {
+            Message::Reply { block, at } => decide::Heard::Reply {
+                block: BlockId(block),
+                at: Seq(at),
+            },
+            Message::Talk { n } => decide::Heard::Talk { n },
+        }
+    }
 }
 
 /// A fork of a round's session asked by whoever plans the work (design document `testing`, 27): the round, the run's
@@ -2717,8 +2751,9 @@ impl Summary {
             waits,
             ahead,
             followed: news.followed,
-            news: (news.regions.iter())
-                .map(|region| Region::of(region, &work.records))
+            news: (news.sections.iter()).map(Region::section).collect(),
+            unread_messages: (news.unread.iter())
+                .map(|heard| Region::message(heard, &work.records))
                 .collect::<Result<Vec<_>, _>>()?,
             seen: news.seen.0,
             now,
@@ -2778,6 +2813,7 @@ impl Summary {
             ahead: 0,
             followed: false,
             news: Vec::new(),
+            unread_messages: Vec::new(),
             seen: 0,
             level,
             cell_level,
@@ -3578,6 +3614,7 @@ impl WorkPage {
         let work = kept.work;
         let records = &work.records;
         let replies = driver::unread::replies_of(&kept);
+        let unread = driver::unread::of_work(&kept).unread;
         let mut blocks = Vec::new();
         for (block, versions) in &view.blocks {
             let versions = (versions.iter())
@@ -3588,7 +3625,16 @@ impl WorkPage {
                         number: numbered(records, block, version.at)?,
                         time: time(work, version.at)?,
                         read: version.empty
-                            || !driver::unread::is_new(work, version.at, version.by == decide::Writer::Outside),
+                            || match replies.contains(&(block.clone(), version.at)) {
+                                // A reply is read as the owner reads it, message by message.
+                                true => !unread.contains(&decide::Heard::Reply {
+                                    block: block.clone(),
+                                    at: version.at,
+                                }),
+                                false => {
+                                    !driver::unread::is_new(work, version.at, version.by == decide::Writer::Outside)
+                                }
+                            },
                         by,
                         meaning: (version.meaning).map(|m| numbered(records, block, m)).transpose()?,
                         value: version.value.clone(),
@@ -3903,6 +3949,7 @@ impl Act {
             Act::Follow { why } => service::Act::Follow { why },
             Act::Unfollow { why } => service::Act::Unfollow { why },
             Act::Clear { upto } => service::Act::Clear { upto },
+            Act::Mark { of, read } => service::Act::Mark { of: of.taken(), read },
         }
     }
 }
@@ -4771,19 +4818,19 @@ pub(crate) mod tests {
                 at: Seq(at),
             });
         }
-        let reply = |at| driver::unread::Region::Reply {
+        let reply = |at| decide::Heard::Reply {
             block: BlockId::from("r1_words"),
             at: Seq(at),
         };
         assert_eq!(
-            Region::of(&reply(9), &records),
+            Region::message(&reply(9), &records),
             Ok(Region::Reply {
                 block: "r1_words".to_string(),
                 at: 9,
                 version: 2
             })
         );
-        assert!(Region::of(&reply(5), &records).is_err());
+        assert!(Region::message(&reply(5), &records).is_err());
     }
 
     /// A section with a version read is given with the place of that version as `read`, and one with none with `read`
@@ -4791,12 +4838,11 @@ pub(crate) mod tests {
     #[test]
     fn a_new_section_is_given_the_place_of_the_version_read() {
         let given = |read: Option<u64>| {
-            let region = driver::unread::Region::Section {
+            let section = driver::unread::Section {
                 block: BlockId::from("plan"),
                 read: read.map(Seq),
             };
-            let region = Region::of(&region, &Records::default()).expect("a section needs no version");
-            serde_json::to_value(region).expect("the region is given as JSON")
+            serde_json::to_value(Region::section(&section)).expect("the region is given as JSON")
         };
         assert_eq!(
             given(Some(5)),
