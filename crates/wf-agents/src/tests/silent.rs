@@ -286,7 +286,7 @@ fn value(predicate: &Meta, atoms: &[String], known: &[Option<bool>]) -> Option<b
         }
         Some((_, args)) => {
             let values = operand_values(&args, atoms, known);
-            if values.contains(&Some(true)) {
+            if values.iter().all(|v| *v == Some(true)) {
                 Some(true)
             } else if values.iter().all(|v| *v == Some(false)) {
                 Some(false)
