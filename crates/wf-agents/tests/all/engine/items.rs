@@ -193,7 +193,15 @@ fn a_work_is_paused_written_and_cancelled_and_a_cell_not_at_its_limit_is_not_let
     assert!(shown.contains(&format!("\nNow: {waits}.\nPaused: no.\n")), "{shown}");
     assert_eq!(engine.says(&["pause", "4"]), "Work W4 is paused.\n");
     assert_eq!(
-        engine.says(&["write", "4", "opinions", "--text", "Keep it short."]),
+        engine.says(&[
+            "write",
+            "4",
+            "opinions",
+            "--text",
+            "Keep it short.",
+            "--why",
+            "The writer wants it short."
+        ]),
         "Wrote opinions for work W4.\n"
     );
     // The work waits for the items it depends on, at no cell past its limit: the let-go is refused, saying why.
@@ -216,7 +224,7 @@ fn a_work_is_paused_written_and_cancelled_and_a_cell_not_at_its_limit_is_not_let
     );
     assert_eq!(engine.refuses(&["show", "9"]), "There is no work W9.\n");
     assert_eq!(
-        engine.refuses(&["write", "4", "plan", "--text", "Mine."]),
+        engine.refuses(&["write", "4", "plan", "--text", "Mine.", "--why", "A plan of my own."]),
         "People do not write the block `plan`.\n"
     );
     assert_eq!(

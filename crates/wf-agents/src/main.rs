@@ -61,6 +61,10 @@ pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("WF_COMM
 pub const COMMIT: &str = env!("WF_COMMIT");
 
 /// Runs coding agents through a defined flow.
+///
+/// A command that changes an item or a work is made by a session, which names itself in the environment variable
+/// `WF_AGENTS_SESSION` (such as `architect`). The engine keeps who made it with it, and refuses the command of a session
+/// that has not named itself.
 #[derive(Parser)]
 #[command(version = VERSION, disable_help_subcommand = true)]
 struct Cli {
@@ -628,7 +632,9 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Writes a block of a work that people write: with a text, the content of a file, or nothing but a value.
+    /// Writes a block of a work that people write: with a text, the content of a file, or nothing but a value. A text
+    /// or a file is written with the reason for it, which `wf-agents show` and `wf-agents changes` say beside who wrote
+    /// it; a value alone needs none.
     Write {
         work: u64,
         block: String,
@@ -639,6 +645,9 @@ enum Command {
         /// The block's value, where it is a choice.
         #[arg(long)]
         value: Option<String>,
+        /// Why the text is written, in a sentence.
+        #[arg(long, value_name = "SENTENCE")]
+        why: Option<String>,
         #[command(flatten)]
         at: At,
     },
@@ -1170,6 +1179,7 @@ fn main() -> ExitCode {
             text,
             file,
             value,
+            why,
             at,
         } => {
             let content = match (text, file) {
@@ -1187,7 +1197,18 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            talk::ask(at.port, Asked::Act(work, Act::Write { block, content, value }))
+            talk::ask(
+                at.port,
+                Asked::Act(
+                    work,
+                    Act::Write {
+                        block,
+                        content,
+                        value,
+                        why,
+                    },
+                ),
+            )
         }
         Command::Fork {
             work,

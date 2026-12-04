@@ -243,6 +243,18 @@ fn encoded(text: &str) -> String {
     out
 }
 
+/// The header that names who makes a request, as the engine reads it.
+const ACTOR_HEADER: &str = "x-wf-actor";
+
+/// The environment variable that names the session a command runs in.
+pub(crate) const SESSION_VARIABLE: &str = "WF_AGENTS_SESSION";
+
+/// The name of the session this command runs in, where it was started with one.
+fn session() -> Option<String> {
+    // default: a variable that is not set, or is not text, names no session, and the engine refuses an act made so.
+    std::env::var(SESSION_VARIABLE).ok().filter(|name| !name.is_empty())
+}
+
 /// Sends a request, and gives what the engine answered as `T`, or its refusal's words.
 pub(crate) async fn send<T: DeserializeOwned, B: Serialize>(
     address: SocketAddr,
@@ -269,11 +281,17 @@ pub(crate) async fn send<T: DeserializeOwned, B: Serialize>(
         Some(body) => serde_json::to_vec(body).map_err(|e| format!("the request cannot be written: {e}"))?,
         None => Vec::new(),
     };
-    let request = Request::builder()
+    let mut request = Request::builder()
         .method(method)
         .uri(path)
         .header(header::HOST, address.to_string())
-        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CONTENT_TYPE, "application/json");
+    // Who makes the request, which the engine keeps of what a person does to an item or a work: the session this
+    // command runs in, by the name it was started with. The engine refuses an act that comes with none.
+    if let Some(session) = session() {
+        request = request.header(ACTOR_HEADER, format!("session:{session}"));
+    }
+    let request = request
         .body(Full::new(Bytes::from(body)))
         .map_err(|e| format!("the request cannot be made: {e}"))?;
     let response = sender.send_request(request).await.map_err(|e| lost(&e))?;
@@ -526,6 +544,7 @@ mod tests {
             project: projects[n as usize - 1].map(str::to_string),
             time,
             why: None,
+            by: None,
             what,
         };
         let changes = PlanChanges {

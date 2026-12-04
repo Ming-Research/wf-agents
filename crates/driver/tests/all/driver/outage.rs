@@ -629,7 +629,7 @@ fn a_usage_limit_stands_across_a_restart_and_holds_the_rounds_of_its_account() {
     fails(&mut h, a, Failure::UsageLimit, Some(resets));
     let limit = h.d().limits().get("first").copied().expect("the first's limit stands");
     let paused = Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,

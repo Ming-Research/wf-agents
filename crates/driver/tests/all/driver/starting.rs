@@ -188,7 +188,7 @@ fn opened_with_no_work_going_on_it_pauses_nothing() {
     h.on(
         paused,
         Event::Paused {
-            by: Pauser::Owner,
+            by: Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: None,
@@ -206,7 +206,7 @@ fn opened_with_no_work_going_on_it_pauses_nothing() {
     assert!(!h.ops().contains(&Op::PauseBatch), "no batch is written for no work");
     assert_eq!(
         pause_of(&h, paused),
-        Some((Pauser::Owner, None)),
+        Some((Pauser::Person, None)),
         "the owner's pause is as it was"
     );
 }
@@ -254,7 +254,7 @@ fn every_stretch_a_standing_pause_of_everything_held_is_kept_by_whom_and_read_ba
     // An installation older than the batches kept a pause of everything, set by the owner, which stands as the engine
     // starts again.
     let set = h.now();
-    h.keep_retired_pause(true, Pauser::Owner, set.0);
+    h.keep_retired_pause(true, Pauser::Person, set.0);
     h.now();
     h.reopen();
     let opened = Time(h.clock);
@@ -268,7 +268,7 @@ fn every_stretch_a_standing_pause_of_everything_held_is_kept_by_whom_and_read_ba
             engine_since: None
         }
     );
-    assert_eq!(pause_of(&h, work), Some((Pauser::Owner, Some(1))));
+    assert_eq!(pause_of(&h, work), Some((Pauser::Person, Some(1))));
     let d = h.d();
     assert_eq!(
         d.installation_waits(&d.at_once()),
@@ -293,8 +293,8 @@ fn a_pause_of_everything_the_owner_lifted_before_is_a_stretch_and_the_one_that_s
     let (_, work) = h.add_let_on(new_item("going", &[], "plain"));
     // Set by the owner and lifted, then set by the engine as it started, which stands as the engine starts again.
     let (first, lifted, second) = (Time(h.clock + 1000), Time(h.clock + 2000), Time(h.clock + 3000));
-    h.keep_retired_pause(true, Pauser::Owner, first.0);
-    h.keep_retired_pause(false, Pauser::Owner, lifted.0);
+    h.keep_retired_pause(true, Pauser::Person, first.0);
+    h.keep_retired_pause(false, Pauser::Person, lifted.0);
     h.keep_retired_pause(true, Pauser::Engine, second.0);
     h.clock += 4000;
     h.reopen();
@@ -343,7 +343,7 @@ fn a_standing_pause_of_everything_with_no_work_going_on_is_turned_off_and_writes
     let (_, merged) = h.add_let_on(new_item("merged", &[], "plain"));
     h.through(merged);
     let set = h.now();
-    h.keep_retired_pause(true, Pauser::Owner, set.0);
+    h.keep_retired_pause(true, Pauser::Person, set.0);
     h.now();
     h.reopen();
     assert!(!h.ops().contains(&Op::PauseBatch));

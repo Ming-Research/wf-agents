@@ -19,7 +19,11 @@ fn changes(h: &H, work: WorkNumber) -> Vec<Change> {
 
 /// Why changes asked together, for a reason, are refused; the driver and the store are left as they were.
 fn refused(h: &mut H, asked: Vec<(ItemNumber, Asked)>) -> Failed {
-    h.refused(|driver, now| driver.change(now, Some("why not"), asked).map(drop))
+    h.refused(|driver, now| {
+        driver
+            .change(now, Some("why not"), &work::Actor::Owner, asked)
+            .map(drop)
+    })
 }
 
 /// The refusal of one change asked alone.
@@ -734,7 +738,10 @@ fn changes_asked_together_that_a_stop_cuts_short_are_kept_all_or_none_as_the_dri
         let now = h.now();
         // The cancel leaves its round to be stopped, which is not a call of the store, so the change is the driver's
         // only call. A process that stops right after it is not seen by the driver, which has nothing more to ask.
-        let kept = match (dies, h.dm().change(now, Some("why"), asked.clone())) {
+        let kept = match (
+            dies,
+            h.dm().change(now, Some("why"), &work::Actor::Owner, asked.clone()),
+        ) {
             (false, Err(Failed::Stopped { kept, .. })) => kept,
             (true, Ok(_)) => true,
             (_, other) => panic!("the driver did not do as the plan of the store said: {other:?}"),
@@ -975,6 +982,6 @@ fn an_item_is_added_with_tags_and_a_tag_that_is_no_name_is_refused() {
     assert_eq!(h.d().work(wa).unwrap().item.tags, ["engine", "page"]);
     let mut bad = new_item("b", &[], "short");
     bad.tags = vec!["a,b".into()];
-    let refused = h.refused(|driver, now| driver.add(now, bad).map(drop));
+    let refused = h.refused(|driver, now| driver.add(now, bad, &work::Actor::Owner).map(drop));
     assert_eq!(refused, Failed::BadTag("a,b".into()));
 }

@@ -4,7 +4,7 @@
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::routes::{add_item, ask, get_json, pass, post, running};
+use crate::routes::{add_item, ask, get_json, pass, post, post_as, running};
 
 /// An item of the trial flow, held, depending on these, carrying these tags, its request saying this. Added with
 /// [`add_item`], it stands under a home of its own, which has the number before it: the first item is #2, the second #4.
@@ -251,6 +251,75 @@ async fn what_changed_since_a_mark_is_each_item_added_and_each_change_once() {
     assert_eq!(
         ask(router, Method::GET, "/api/v1/plan/changes?since=9").await.0,
         StatusCode::UNPROCESSABLE_ENTITY
+    );
+}
+
+// Each change of an item says who made it, the owner or a session, and a text a person wrote to the item with a reason is
+// a change of the plan too, said once with the block, the reason and who wrote it; the mark that follows counts it, and
+// the mark of before the texts were counted still reads. Fails where a change names no maker or one that is not who made
+// it, where a written text is left out or said twice, or where the mark of before is refused.
+#[tokio::test(start_paused = true)]
+async fn each_change_of_the_plan_says_who_made_it_and_a_text_written_with_a_reason_is_one() {
+    let running = running();
+    let router = &running.router;
+    add_item(router, &item("A", json!([]), json!([]), "Please.")).await;
+    let first = get_json(router, "/api/v1/plan/changes").await;
+    let mark = first["mark"].as_str().unwrap().to_string();
+    // What the page's add wrote, and the add itself, are the owner's: the lines say so.
+    for line in first["lines"].as_array().unwrap() {
+        assert_eq!(line["by"], json!("Owner"), "{line}");
+    }
+    let done = (StatusCode::NO_CONTENT, Value::Null);
+    let write = json!({
+        "kind": "write",
+        "block": "opinions",
+        "content": "Keep it short.",
+        "value": null,
+        "why": "The writer wants it short.",
+    });
+    assert_eq!(
+        post_as(router, "/api/v1/works/2/acts", &write, Some("session:architect")).await,
+        done
+    );
+    pass(1000).await;
+    let changes =
+        json!({ "why": "A is the page's.", "changes": [{ "kind": "title", "item": 2, "title": "A, the page" }] });
+    assert_eq!(
+        post_as(router, "/api/v1/items/changes", &changes, Some("session:assistant"))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let since = get_json(router, &format!("/api/v1/plan/changes?since={mark}")).await;
+    let lines = since["lines"].as_array().unwrap();
+    let said: Vec<(&Value, &Value, &Value, &Value)> = lines
+        .iter()
+        .map(|line| (&line["what"]["kind"], &line["what"]["block"], &line["why"], &line["by"]))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (
+                &json!("written"),
+                &json!("opinions"),
+                &json!("The writer wants it short."),
+                &json!({ "Session": "architect" })
+            ),
+            (
+                &json!("changed"),
+                &Value::Null,
+                &json!("A is the page's."),
+                &json!({ "Session": "assistant" })
+            ),
+        ]
+    );
+    // What was given is not given again from the mark that came with it; the mark of before the texts were counted, as
+    // the first is, counts none of them and is read as one that read none.
+    let next = since["mark"].as_str().unwrap();
+    assert_ne!(next, mark);
+    assert_eq!(
+        get_json(router, &format!("/api/v1/plan/changes?since={next}")).await["lines"],
+        json!([])
     );
 }
 

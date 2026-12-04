@@ -37,11 +37,7 @@ pub(super) async fn ask_talk(
 
 /// The architect says this in an item's talk.
 pub(super) async fn ask_talk_say(address: SocketAddr, item: u64, after: u64, text: String) -> Result<String, String> {
-    let asked = NewTalkMessage {
-        from: Side::Architect,
-        after,
-        text,
-    };
+    let asked = NewTalkMessage { after, text };
     let added: TalkAdded = send(
         address,
         Method::POST,

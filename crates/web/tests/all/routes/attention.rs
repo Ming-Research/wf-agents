@@ -13,7 +13,7 @@ use service::{Along, CallReply, Round, RoundReply, Rounds, Scripted, ToolCall, T
 use store::{ItemChange, Storage, Store, WorkNumber};
 
 use crate::routes::{
-    START, add_item, deliver_flow, edit, get_json, greeted, home, not_homes, pass, post, refused, running,
+    START, add_item, deliver_flow, edit, get_json, greeted, home, not_homes, pass, post, post_as, refused, running,
     running_flow, running_on, running_scripted, times, trial_dir, trial_flow, trial_has, trial_script,
 };
 
@@ -658,8 +658,10 @@ async fn a_mark_that_cannot_be_read_or_is_later_than_the_engines_clock_is_refuse
 
 /// Says this in the item's talk, from this side, as having read up to this message: the answer.
 async fn says(router: &axum::Router, item: u64, from: &str, after: u64, text: &str) -> (StatusCode, Value) {
-    let body = json!({ "from": from, "after": after, "text": text });
-    post(router, &format!("/api/v1/items/{item}/talk"), &body).await
+    let body = json!({ "after": after, "text": text });
+    // The side is not said: it follows from who says it, the owner on the owner's, a session on the architect's.
+    let actor = if from == "owner" { "owner" } else { "session:architect" };
+    post_as(router, &format!("/api/v1/items/{item}/talk"), &body, Some(actor)).await
 }
 
 /// The answer's lines about a talk.
@@ -829,7 +831,7 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
         root: true,
         ..driver::NewItem::default()
     };
-    let (home, _, _, _) = driver.add(work::Time(START), home).unwrap();
+    let (home, _, _, _) = driver.add(work::Time(START), home, &work::Actor::Owner).unwrap();
     let mut held = Vec::new();
     for n in 1..=items {
         let new = driver::NewItem {
@@ -841,7 +843,7 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
             under: vec![home],
             ..driver::NewItem::default()
         };
-        held.push(driver.add(work::Time(START), new).unwrap().0);
+        held.push(driver.add(work::Time(START), new, &work::Actor::Owner).unwrap().0);
     }
     drop(driver);
     let mut store = Store::open(dir.join("store.sqlite")).unwrap();
@@ -855,6 +857,7 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
             Some("Added before items needed a parent."),
             &lets_go,
             &[],
+            None,
         )
         .unwrap();
     store
@@ -888,7 +891,7 @@ fn cross_project_root(dir: &Path) -> Store {
             under,
             ..driver::NewItem::default()
         };
-        driver.add(work::Time(START), new).unwrap().0
+        driver.add(work::Time(START), new, &work::Actor::Owner).unwrap().0
     };
     let home = add("Home", "trial", "deliver", true, vec![]);
     let trial = add("Item of trial", "trial", "trial", false, vec![home]);
@@ -906,6 +909,7 @@ fn cross_project_root(dir: &Path) -> Store {
             Some("Added before items needed a parent of their own project."),
             &changes,
             &[],
+            None,
         )
         .unwrap();
     store

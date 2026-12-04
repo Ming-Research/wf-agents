@@ -51,7 +51,9 @@ wf-agents runs coding agents through a defined flow.
   new build; [docs/installing.md](docs/installing.md) says what each step does and what stays by hand.
   To try it on the trial flow with a script, in `crates/service/tests/trial`:
   `wf-agents run --data <an empty directory> --new --flow flow --flow ../../../../flow/deliver --script script.toml`
-  (`--new` makes the directory's store, and is given only where it holds none); then, as an item is added under the item
+  (`--new` makes the directory's store, and is given only where it holds none); set `WF_AGENTS_SESSION=<name>` in the
+  shell first, which every command that changes an item or a work needs, as the engine keeps who made each change and
+  refuses one that names nobody ([decision](design/decisions/engine/actors.md)); then, as an item is added under the item
   of its own project that waits for it (`--under`) or as a root of the tree named with the owner (`--root`, only for a flow that does no
   work of an agent's, such as deliver), the root first:
   `wf-agents add --title "Home" --flow deliver --project script --root`, then

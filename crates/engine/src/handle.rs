@@ -580,7 +580,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             work.records.pauses.push(Pause {
                 paused: true,
                 at,
-                by: Pauser::Owner,
+                by: Pauser::Person,
                 why: None,
                 waits_for: Vec::new(),
                 batch: None,
@@ -792,7 +792,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 return Ok(());
             }
             // The owner's pause of a work that has ended holds nothing back, and reopening it pauses it anyway.
-            if let Some(end) = end(work).filter(|_| by == Pauser::Owner) {
+            if let Some(end) = end(work).filter(|_| by == Pauser::Person) {
                 return Err(Refused::HasEnded(end));
             }
             let at = work.tick();
@@ -900,7 +900,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             work.records.pauses.push(Pause {
                 paused: false,
                 at,
-                by: Pauser::Owner,
+                by: Pauser::Person,
                 why: None,
                 waits_for: Vec::new(),
                 batch: None,

@@ -202,7 +202,7 @@ fn items_said_to_merge_and_then_to_wait_while_the_work_was_paused_start_nothing_
     assert_eq!(d.take(wrote(&background, Outsider::Person, None)), vec![]);
     assert_eq!(d.decision(), waits);
     d.take(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,

@@ -3818,11 +3818,11 @@ mod tests {
     fn a_works_spend_is_counted_from_where_it_was_last_let_on_after_the_engine_paused_it() {
         let mut work = Work::default();
         assert_eq!(stretch(&work), Seq(0), "from its start");
-        work.records.pauses = vec![pause(3, true, Pauser::Owner), pause(4, false, Pauser::Owner)];
+        work.records.pauses = vec![pause(3, true, Pauser::Person), pause(4, false, Pauser::Person)];
         assert_eq!(stretch(&work), Seq(0), "the owner's own pause starts nothing anew");
         work.records
             .pauses
-            .extend([pause(6, true, Pauser::Engine), pause(8, false, Pauser::Owner)]);
+            .extend([pause(6, true, Pauser::Engine), pause(8, false, Pauser::Person)]);
         assert_eq!(stretch(&work), Seq(8));
     }
 
@@ -3831,7 +3831,7 @@ mod tests {
     #[test]
     fn a_work_let_on_from_a_pause_written_in_a_batch_is_counted_from_where_it_was() {
         let mut work = Work::default();
-        work.records.pauses = vec![batched(6, true, Pauser::Engine), pause(8, false, Pauser::Owner)];
+        work.records.pauses = vec![batched(6, true, Pauser::Engine), pause(8, false, Pauser::Person)];
         assert_eq!(
             stretch(&work),
             Seq(0),
@@ -3840,7 +3840,7 @@ mod tests {
         // A pause of the engine's for a failure laid over it and let on does.
         work.records
             .pauses
-            .extend([pause(10, true, Pauser::Engine), pause(12, false, Pauser::Owner)]);
+            .extend([pause(10, true, Pauser::Engine), pause(12, false, Pauser::Person)]);
         assert_eq!(stretch(&work), Seq(12));
     }
 
@@ -3850,7 +3850,7 @@ mod tests {
         let (run, guard) = (RunId(1), Failure::Guarded);
         let stopped = failed(
             &[Some(guard), Some(guard)],
-            vec![batched(50, true, Pauser::Engine), pause(60, false, Pauser::Owner)],
+            vec![batched(50, true, Pauser::Engine), pause(60, false, Pauser::Person)],
         );
         assert!(
             !let_run(&stopped, run, 3, guard),
@@ -3890,7 +3890,7 @@ mod tests {
     #[test]
     fn a_round_after_the_guard_stopped_its_run_and_the_owner_let_the_work_on_runs_past_the_guard() {
         let (run, guard) = (RunId(1), Failure::Guarded);
-        let let_on = || vec![pause(50, true, Pauser::Engine), pause(60, false, Pauser::Owner)];
+        let let_on = || vec![pause(50, true, Pauser::Engine), pause(60, false, Pauser::Person)];
         let stopped = failed(&[Some(guard), Some(guard)], Vec::new());
         assert!(!let_run(&stopped, run, 3, guard), "not let on since");
         let stopped = failed(&[Some(guard), Some(guard)], let_on());
@@ -6166,7 +6166,7 @@ mod tests {
         let past = |forks: &[u64]| {
             let dir = tempfile::tempdir().unwrap();
             let mut kept = Work::default();
-            kept.records.pauses = vec![pause(4, true, Pauser::Engine), pause(5, false, Pauser::Owner)];
+            kept.records.pauses = vec![pause(4, true, Pauser::Engine), pause(5, false, Pauser::Person)];
             for at in forks {
                 kept.forked.push(work::Forked {
                     at: Seq(*at),

@@ -326,6 +326,9 @@ pub struct FirstItem {
     /// None for an item added continuing nothing, and then left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continues: Option<Continues>,
+    /// Who added it, where that was kept: the maker of the work's first pause, which the add writes.
+    #[serde(default)]
+    pub by: Option<work::Actor>,
 }
 
 /// A change made to an item, at this time, and why, as whoever made it said; none for a change kept before changes
@@ -336,6 +339,9 @@ pub struct ItemChange {
     pub time: u64,
     #[serde(default)]
     pub why: Option<String>,
+    /// Who made it: the owner, or a session; none for a change kept before who made it was kept.
+    #[serde(default)]
+    pub by: Option<work::Actor>,
     pub what: ItemChanged,
 }
 
@@ -375,9 +381,13 @@ pub struct Summary {
     #[serde(default)]
     pub delivers: bool,
     pub added: u64,
-    /// Who paused the work, where it is paused: no round of it begins but those of a run that answers a note, a
+    /// Whether a person or the engine paused the work (a person is the owner or a session, `paused_by` says which),
+    /// where it is paused: no round of it begins but those of a run that answers a note, a
     /// person's words to its cell. A round under way goes on, and what it hands in is taken.
     pub paused: Option<Pauser>,
+    /// Which person paused it, where a person did and it was kept: the owner, or a session.
+    #[serde(default)]
+    pub paused_by: Option<work::Actor>,
     /// The batch its pause was written in, where it was one of the pauses of a press of Pause all or of the engine's
     /// pause as it started: the owner lets such a pause on with the work's switch, whoever pressed it, for it has no
     /// card of the engine's to let it on by.
@@ -873,7 +883,9 @@ pub enum Maker {
     Cell { cell: String },
 }
 
-/// Who paused a work: the owner, or the engine itself.
+/// Who paused a work: a person, or the engine itself. `Owner` is the wire name the page reads and means any person, the
+/// owner or a session; which one is `Summary::paused_by` and the step's `actor`. The name stays until the page shows who
+/// made each act (#414), which changes the page's reading of it with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Pauser {
@@ -1143,6 +1155,9 @@ pub struct AnswerPage {
     pub option: u64,
     pub at: u64,
     pub why: Option<String>,
+    /// Who answered, where that was kept.
+    #[serde(default)]
+    pub actor: Option<work::Actor>,
 }
 
 /// The architect's remark on a question: the version it is on, by its number among the versions of the questions of the
@@ -1154,6 +1169,9 @@ pub struct RemarkPage {
     pub version: Option<u64>,
     pub at: u64,
     pub text: String,
+    /// Who wrote it, where that was kept.
+    #[serde(default)]
+    pub actor: Option<work::Actor>,
 }
 
 impl QuestionPage {
@@ -1235,6 +1253,7 @@ impl QuestionPage {
                             })?
                             .0,
                         text: remark.text.clone(),
+                        actor: actor_of(work, remark.at),
                     }),
                     None => None,
                 };
@@ -1252,6 +1271,7 @@ impl QuestionPage {
                         option: a.option,
                         at: a.at.0,
                         why: a.why.clone(),
+                        actor: actor_of(work, a.at),
                     }),
                     remark,
                     skipped,
@@ -1373,25 +1393,62 @@ pub enum Step {
         changed: bool,
         value: Option<String>,
         chars: usize,
+        /// Who wrote it, where a person did and it was kept, and the reason they gave for a text.
+        #[serde(default)]
+        actor: Option<work::Actor>,
+        #[serde(default)]
+        why: Option<String>,
     },
     /// The owner let the cell go on at its limit.
-    LetGo { at: u64, time: u64, cell: String },
-    /// The work was paused: by the owner, or by the engine itself for this reason.
+    LetGo {
+        at: u64,
+        time: u64,
+        cell: String,
+        #[serde(default)]
+        actor: Option<work::Actor>,
+    },
+    /// The work was paused: by a person, or by the engine itself for this reason. Which person is `actor`, where it
+    /// was kept.
     Paused {
         at: u64,
         time: u64,
         by: Pauser,
         why: Option<String>,
+        #[serde(default)]
+        actor: Option<work::Actor>,
     },
     /// The work was let on again.
-    Resumed { at: u64, time: u64 },
+    Resumed {
+        at: u64,
+        time: u64,
+        #[serde(default)]
+        actor: Option<work::Actor>,
+    },
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
-    Cancelled { at: u64, time: u64, why: Option<String> },
+    Cancelled {
+        at: u64,
+        time: u64,
+        why: Option<String>,
+        #[serde(default)]
+        actor: Option<work::Actor>,
+    },
     /// The work's item was ended as merged by a pull request outside the engine, for this reason where whoever ended it
     /// gave one. The pull request is shown once, as the work's own (`Summary::pull`).
-    MergedOutside { at: u64, time: u64, why: Option<String> },
+    MergedOutside {
+        at: u64,
+        time: u64,
+        why: Option<String>,
+        #[serde(default)]
+        actor: Option<work::Actor>,
+    },
     /// The work's item, cancelled, was reopened, for this reason: the work is paused until it is let on.
-    Reopened { at: u64, time: u64, why: String },
+    Reopened {
+        at: u64,
+        time: u64,
+        why: String,
+        #[serde(default)]
+        actor: Option<work::Actor>,
+    },
     /// A new session of the line began, or begins with the line's next round, for this reason.
     Session {
         at: u64,
@@ -2117,6 +2174,10 @@ pub enum Act {
         content: String,
         /// The block's value, where it is a choice.
         value: Option<String>,
+        /// Why the text is written, which a text written needs: a version of what the item is about is not rewritten
+        /// with no reason. A choice written by its value alone needs none.
+        #[serde(default)]
+        why: Option<String>,
     },
     /// Lets the cell go on at its limit.
     LetGo { cell: String },
@@ -2371,7 +2432,8 @@ pub struct Stopping {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PausedTogether {
-    /// How many works stand paused in a batch the owner pressed.
+    /// How many works stand paused in a batch a person pressed, the owner or a session (the name is the page's, kept
+    /// with `Pauser`).
     pub by_owner: u64,
     /// How many works stand paused in a batch the engine pressed.
     pub by_engine: u64,
@@ -2503,7 +2565,7 @@ impl Item {
             main_dependent: driver.main_dependent(kept.item.number).map(|main| main.0),
             tags: kept.item.tags.clone(),
             continues: kept.item.continues.as_ref().map(Continues::of),
-            history: ItemHistory::of(kept.item),
+            history: ItemHistory::of(kept.item, added_by(kept.work)),
             work,
         }
     }
@@ -2511,7 +2573,7 @@ impl Item {
 
 impl ItemHistory {
     /// What the item was as it was added, and each change made to it since.
-    pub fn of(item: &store::Item) -> ItemHistory {
+    pub fn of(item: &store::Item, added_by: Option<work::Actor>) -> ItemHistory {
         let first = &item.first;
         ItemHistory {
             first: FirstItem {
@@ -2520,11 +2582,13 @@ impl ItemHistory {
                 depends_on: first.depends_on.iter().map(|on| on.0).collect(),
                 tags: first.tags.clone(),
                 continues: first.continues.as_ref().map(Continues::of),
+                by: added_by,
             },
             changes: (item.changes.iter())
                 .map(|change| ItemChange {
                     time: change.at.0,
                     why: change.why.clone(),
+                    by: change.by.clone(),
                     what: ItemChanged::of(&change.what),
                 })
                 .collect(),
@@ -2747,6 +2811,9 @@ impl Summary {
             delivers: delivers(kept),
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
+            paused_by: decide::pause(&work.records)
+                .filter(|pause| pause.by == decide::Pauser::Person)
+                .and_then(|pause| actor_of(work, pause.at)),
             batch: decide::pause(&work.records).and_then(|pause| pause.batch),
             waits,
             ahead,
@@ -2797,6 +2864,9 @@ impl Summary {
             delivers: delivers(kept),
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
+            paused_by: decide::pause(&work.records)
+                .filter(|pause| pause.by == decide::Pauser::Person)
+                .and_then(|pause| actor_of(work, pause.at)),
             batch: decide::pause(&work.records).and_then(|pause| pause.batch),
             now,
             state,
@@ -3469,7 +3539,8 @@ fn key_of(kept: &Kept<'_>, key: &Applies) -> Result<CellKey, Broken> {
 impl Pauser {
     pub(crate) fn of(by: PauserOf) -> Pauser {
         match by {
-            PauserOf::Owner => Pauser::Owner,
+            // The wire's `Owner` means a person; who it was is said beside it, in `paused_by`.
+            PauserOf::Person => Pauser::Owner,
             PauserOf::Engine => Pauser::Engine,
         }
     }
@@ -3692,6 +3763,12 @@ impl WorkPage {
                 changed: version.meaning == Some(version.at),
                 value: written.value.clone(),
                 chars: chars(work, &written.block, written.at)?,
+                // What the engine wrote in the moment of a person's act is the engine's.
+                actor: actor_of(work, written.at).filter(|_| written.by == decide::Outsider::Person),
+                why: (work
+                    .acted_for(written.at)
+                    .filter(|_| written.by == decide::Outsider::Person))
+                .and_then(|acted| acted.why.clone()),
             });
         }
         for let_go in &work.records.let_go {
@@ -3699,6 +3776,7 @@ impl WorkPage {
                 at: let_go.at.0,
                 time: time(work, let_go.at)?,
                 cell: let_go.cell.to_string(),
+                actor: actor_of(work, let_go.at),
             });
         }
         for pause in &work.records.pauses {
@@ -3709,9 +3787,14 @@ impl WorkPage {
                     time,
                     by: Pauser::of(pause.by),
                     why: pause.why.clone(),
+                    actor: actor_of(work, pause.at).filter(|_| pause.by == decide::Pauser::Person),
                 }
             } else {
-                Step::Resumed { at, time }
+                Step::Resumed {
+                    at,
+                    time,
+                    actor: actor_of(work, pause.at).filter(|_| pause.by == decide::Pauser::Person),
+                }
             });
         }
         for at in &work.records.cancels {
@@ -3719,6 +3802,7 @@ impl WorkPage {
                 at: at.0,
                 time: time(work, *at)?,
                 why: work.why_cancelled.get(at).cloned(),
+                actor: actor_of(work, *at),
             });
         }
         for merge in &work.records.outside_merges {
@@ -3726,6 +3810,7 @@ impl WorkPage {
                 at: merge.at.0,
                 time: time(work, merge.at)?,
                 why: merge.why.clone(),
+                actor: actor_of(work, merge.at),
             });
         }
         for at in &work.records.reopens {
@@ -3734,6 +3819,7 @@ impl WorkPage {
                 time: time(work, *at)?,
                 // default: a reopen always has its entry of why in `why_reopened`.
                 why: work.why_reopened.get(at).cloned().unwrap_or_default(),
+                actor: actor_of(work, *at),
             });
         }
         for session in &work.sessions {
@@ -3754,7 +3840,7 @@ impl WorkPage {
             level: kept.item.level.clone(),
             project: kept.item.project.clone(),
             tags: kept.item.tags.clone(),
-            history: ItemHistory::of(kept.item),
+            history: ItemHistory::of(kept.item, added_by(kept.work)),
             dependencies: Dependencies::of(kept.item, driver),
             outline: OutlineView::of(kept.on.outline(), &kept.flow.card, records, &|id| {
                 kept.came_from(id).cloned()
@@ -3914,10 +4000,16 @@ impl Act {
     /// The act as the loop takes it.
     pub fn taken(self) -> service::Act {
         match self {
-            Act::Write { block, content, value } => service::Act::Write {
+            Act::Write {
+                block,
+                content,
+                value,
+                why,
+            } => service::Act::Write {
                 block: BlockId(block),
                 content,
                 value,
+                why,
             },
             Act::LetGo { cell } => service::Act::LetGo { cell: CellId(cell) },
             Act::GoOn { call } => service::Act::GoOn { call: CallId(call) },
@@ -4090,6 +4182,19 @@ fn made(work: &Work, call: CallId) -> Result<u64, Broken> {
 /// When the entry at this place was added. Every entry the engine's loop adds has its time.
 pub(crate) fn time(work: &Work, at: Seq) -> Result<u64, Broken> {
     (work.time_of(at).map(|time| time.0)).ok_or_else(|| Broken(format!("the entry at {} has no time", at.0)))
+}
+
+/// Who added the item of the work: who made the work's first pause, which the add writes; none where it was not kept.
+pub(crate) fn added_by(work: &Work) -> Option<work::Actor> {
+    // default: a work with no pause has no add to say who made; the add always writes one, so this is a work kept
+    // before pauses were told apart, whose maker was not kept either.
+    let first = work.records.pauses.first()?;
+    actor_of(work, first.at)
+}
+
+/// Who did the thing a person's entry at this place belongs to: none where it was kept before who did it was kept.
+pub(crate) fn actor_of(work: &Work, at: Seq) -> Option<work::Actor> {
+    work.acted_for(at).map(|acted| acted.by.clone())
 }
 
 /// How long the content of the version of the block written at this place is, in characters.
@@ -4875,6 +4980,7 @@ pub(crate) mod tests {
                     version,
                     at: 1,
                     text: "Take 1.".to_string(),
+                    actor: None,
                 }),
                 skipped: None,
             }
@@ -4913,6 +5019,7 @@ pub(crate) mod tests {
                 option: 1,
                 at: 0,
                 why: None,
+                actor: None,
             }),
             ..question("answered")
         };
@@ -6026,7 +6133,7 @@ pub(crate) mod tests {
         let mut work = Work::default();
         let free = decide::Room::FREE;
         let paused = Event::Paused {
-            by: decide::Pauser::Owner,
+            by: decide::Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: None,
@@ -6502,7 +6609,9 @@ pub(crate) mod tests {
             root: true,
             ..driver::NewItem::default()
         };
-        let (home, _, _, _) = driver.add(Time(1000), home).expect("the home is added");
+        let (home, _, _, _) = driver
+            .add(Time(1000), home, &work::Actor::Owner)
+            .expect("the home is added");
         let new = driver::NewItem {
             title: "A work".to_string(),
             level: "1".to_string(),
@@ -6522,7 +6631,9 @@ pub(crate) mod tests {
             under: vec![home],
             root: false,
         };
-        let (_, number, _, _) = driver.add(Time(1000), new).expect("the item is added");
+        let (_, number, _, _) = driver
+            .add(Time(1000), new, &work::Actor::Owner)
+            .expect("the item is added");
         let levels = Levels::new(
             [service::Level {
                 name: "1".to_string(),
