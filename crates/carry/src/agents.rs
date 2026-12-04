@@ -1125,9 +1125,10 @@ impl Inner {
         // for no call: the run decides that as it takes the return ([`decide::run::next`]), the head being read here
         // whatever the return asks for, since the check of a line that changes only tests reads it. A change found
         // at the end of a round that only reads is none of its own, and the outside's. A round that fails hands in
-        // nothing: what it committed is read at the end of the round that takes it up. The version of the work's head
-        // the run began on is the latest the records keep, what an earlier round of the run committed being handed in
-        // by none. While another cell that may change the work waits for the results of its calls, the branch is read
+        // nothing: what it committed is read at the end of the round that takes it up. What a round of a line that
+        // changes only the project's tests began on is what the engine kept of it before its program was started
+        // ([`kept_start`]); the latest version of the head the records keep is it only for a run that began before
+        // that was kept. While another cell that may change the work waits for the results of its calls, the branch is read
         // by none of the round's ends: what it holds is that cell's, handed in by the run entered for its results.
         let began = looking.head().map(str::to_string);
         let committed = read_at_the_end(&of.project, &place, &mut looking, round.cell.reads_only, teller).await;

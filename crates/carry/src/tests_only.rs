@@ -44,9 +44,9 @@ pub(crate) fn paths(declared: &flow::agents::Declaration) -> &[String] {
 }
 
 /// The path of each file the run changed that none of the paths of the project's `tests` takes in, in the order git
-/// gives them; or why it cannot be said. The run changed what the work itself changed from the version of its head it
-/// `began` on, none where there was none, to its head `now` as the round ended, none where the branch holds no change
-/// of its own; main being where the reference `main` holds it. A project that names no tests keeps the engine from
+/// gives them; or why it cannot be said. The run changed what the work itself changed from the head of the work it
+/// `began` on, none where the branch held no change of its own, to its head `now` as the round ended, none where the
+/// branch holds no change of its own; main being where the reference `main` holds it. A project that names no tests keeps the engine from
 /// starting ([`crate::system::faults`]), and is a look that cannot be made here.
 pub(crate) async fn outside(
     project: &Project,
