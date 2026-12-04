@@ -1822,3 +1822,47 @@ fn a_lock_command_or_a_misspelled_or_mistyped_merge_or_deletion_setting_is_refus
         assert!(refused.contains(said), "{what}: {refused}");
     }
 }
+
+// The files a flow is kept with are the files the engine's words are read from. The reference is the directory read as
+// `read` reads it. Fails where the flow's files leave out a file under `agents/`, or hold one the directory does not.
+#[test]
+fn the_files_a_flow_is_kept_with_are_the_files_beside_the_flows_read_as_they_are() {
+    let source = flow::read(&beside().join("engineer")).unwrap();
+    let held = agents::held_of(&source.files());
+    assert_eq!(held, agents::read_files(&beside()).unwrap());
+    let from_the_flow = agents::from_files(&beside(), &held).unwrap();
+    let from_the_directory = agents::read(&beside()).unwrap();
+    assert_eq!(format!("{from_the_flow:?}"), format!("{from_the_directory:?}"));
+}
+
+// What is read is the text held, not the file on the disk now: a word changed in the held text is the one the engine
+// says, the directory unchanged. Fails where `from_files` reads the disk.
+#[test]
+fn the_words_the_engine_says_are_those_of_the_files_held_not_of_the_disk() {
+    let mut held = agents::read_files(&beside()).unwrap();
+    let path = "agents/return/sent_back.toml";
+    let old = "heading = \"## What you returned was sent back\"";
+    let text = held[path].replace(old, "heading = \"## Sent back once\"");
+    assert_ne!(text, held[path], "the heading is written as the test expects");
+    held.insert(path.to_string(), text);
+    let said = agents::from_files(&beside(), &held).unwrap();
+    assert_eq!(said.sent_back.heading, "## Sent back once");
+    assert_eq!(
+        agents::read(&beside()).unwrap().sent_back.heading,
+        "## What you returned was sent back"
+    );
+}
+
+// A file the reading needs that is not among those held is refused with its path, as one that is not on the disk is.
+#[test]
+fn a_file_that_is_not_among_those_held_is_refused_with_its_path() {
+    let mut held = agents::read_files(&beside()).unwrap();
+    held.remove("agents/rules/general.md");
+    let refused = agents::from_files(&beside(), &held).unwrap_err();
+    let path = beside().join("agents/rules/general.md");
+    assert!(refused.contains(&path.display().to_string()), "{refused}");
+    let mut none = agents::read_files(&beside()).unwrap();
+    none.retain(|path, _| !path.starts_with("agents/tools/"));
+    let refused = agents::from_files(&beside(), &none).unwrap_err();
+    assert!(refused.contains("agents/tools"), "{refused}");
+}
