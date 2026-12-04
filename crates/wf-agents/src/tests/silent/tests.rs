@@ -370,6 +370,24 @@ fn a_path_and_a_plain_module_declared_in_a_test_fn_body_are_checked() {
 }
 
 #[test]
+fn a_path_module_declared_in_a_test_statement_is_checked() {
+    // A statement that a test attribute marks is compiled only in test builds: a `mod` in its block is a test module,
+    // as one in a test function's body is. The one whose `#[path]` leaves the test paths is named.
+    let (dir, paths) = written(&[
+        (
+            "src/lib.rs",
+            "fn f() {\n    #[cfg(test)]\n    let x = {\n        #[path = \"prod.rs\"]\n        mod p;\n        1\n    \
+             };\n}\n",
+        ),
+        ("src/prod.rs", BARE),
+    ]);
+    let sources = vec![paths[0].clone(), paths[1].clone()];
+    let failures = test_module_failures(dir.path(), &paths, &sources, &[]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].contains("src/lib.rs: `p`"), "{failures:?}");
+}
+
+#[test]
 fn a_module_in_an_inline_test_module_with_no_attribute_is_checked() {
     // `mod more;` in an inline test module has no attribute of its own, and its file lies beside `unit/`, not in the
     // test paths: it is named.
