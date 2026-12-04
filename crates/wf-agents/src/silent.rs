@@ -22,18 +22,18 @@
 //!
 //! Which sources are tests is read from the project's declaration (`[tests].paths` of `wf-agents.toml`, as the engine
 //! reads it): the files `git ls-files` gives under `crates/` less those its `tests.rs` and `tests/` patterns name, less
-//! each file a `#[cfg(test)] mod name;` names. The eight in `LISTED` are read too: the declaration lists them as paths,
+//! each file a `#[cfg(test)] mod name;` names. The ten in `LISTED` are read too: the declaration lists them as paths,
 //! but no pattern names them. A declaration, a file or a source that cannot be read, a source that does not parse, and
 //! no source at all, stop the guard. It reports every place in one message.
 //!
 //! Its test `no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why` checks a second claim in the
 //! same run: each test module that a crate declares by `#[cfg(test)] mod name;` (found by name beside the declaring
 //! file; a directory module means every tracked file under it) is named `tests.rs`, lies under a `tests/` directory, or
-//! is one of the eight in `LISTED`, and each of those is a declared test path. A test module declared with a `#[path]`
-//! fails the check, as its file is not read as one; an inline `#[cfg(test)] mod tests { }` does not make its file a
-//! test file.
+//! is one of the ten in `LISTED`, and each of those is a declared test path. A test module declared with a `#[path]`
+//! fails the check unless its file is one of the ten, as the guard does not read such a file as a test module; an
+//! inline `#[cfg(test)] mod tests { }` does not make its file a test file.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
@@ -41,8 +41,8 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, Block, Expr, ExprAssign, ExprCall, ExprIf, ExprLet, ExprMatch, ExprMethodCall, ExprPath, ExprWhile,
-    ImplItem, Item, ItemMod, Local, Macro, Meta, Pat, Stmt, Token, TraitItem, Type,
+    Attribute, Block, Expr, ExprAssign, ExprCall, ExprIf, ExprLet, ExprLit, ExprMatch, ExprMethodCall, ExprPath,
+    ExprWhile, ImplItem, Item, ItemMod, Lit, Local, Macro, Meta, MetaNameValue, Pat, Stmt, Token, TraitItem, Type,
 };
 
 use crate::names::{root, text_of};
@@ -374,8 +374,8 @@ struct Finder {
     /// The modules declared as tests, each by its place under the source's own module: `outer/helper` for a
     /// `#[cfg(test)] mod helper;` inside `mod outer { .. }`.
     test_mods: Vec<String>,
-    /// The modules declared as tests with a `#[path]`, each by the same place, which the guard does not follow.
-    path_mods: Vec<String>,
+    /// The modules declared as tests with a `#[path]`: each by the same place, and the text of its path.
+    path_mods: Vec<(String, String)>,
     /// The inline modules the visit is inside.
     inside: Vec<String>,
 }
@@ -492,8 +492,8 @@ impl<'ast> Visit<'ast> for Finder {
             {
                 let mut place = self.inside.clone();
                 place.push(m.ident.to_string());
-                if m.attrs.iter().any(|attr| attr.path().is_ident("path")) {
-                    self.path_mods.push(place.join("/"));
+                if let Some(target) = path_attr(&m.attrs) {
+                    self.path_mods.push((place.join("/"), target));
                 } else {
                     self.test_mods.push(place.join("/"));
                 }
@@ -653,8 +653,8 @@ struct Scan {
     missing: Vec<(usize, String)>,
     /// The modules the source declares as tests with `#[cfg(test)] mod name;`.
     test_mods: Vec<String>,
-    /// The modules the source declares as tests with a `#[path]`, which the guard does not follow.
-    path_mods: Vec<String>,
+    /// The modules the source declares as tests with a `#[path]`: each by its place, and the text of its path.
+    path_mods: Vec<(String, String)>,
     /// Whether the whole source is a test, by `#![cfg(test)]`.
     test: bool,
 }
@@ -754,7 +754,7 @@ fn names_tests(spec: &str) -> bool {
     )
 }
 
-/// Every Rust source of the crates that the declaration does not name as tests by a pattern. The eight in `LISTED`
+/// Every Rust source of the crates that the declaration does not name as tests by a pattern. The ten in `LISTED`
 /// are kept, though the declaration lists them as paths: no pattern names them, so the guard reads them to find the
 /// test modules they declare, until item #676 removes the list.
 fn sources(root: &Path) -> Vec<PathBuf> {
@@ -834,23 +834,61 @@ fn findings(root: &Path, scanned: &[(&PathBuf, Scan)], test_files: &[PathBuf]) -
     found
 }
 
-/// The test modules that a source declares with `#[cfg(test)]` and a `#[path]`, each as `file: name`, from `root`. The
-/// guard does not follow a `#[path]`, so it cannot read such a file as a test module: each one fails the check.
-fn path_test_modules(root: &Path, scanned: &[(&PathBuf, Scan)]) -> Vec<String> {
+/// The text of the `#[path]` attribute among `attrs`, if there is one; a value that is not a text gives an empty text.
+fn path_attr(attrs: &[Attribute]) -> Option<String> {
+    attrs
+        .iter()
+        .find(|attr| attr.path().is_ident("path"))
+        .map(|attr| match &attr.meta {
+            Meta::NameValue(MetaNameValue {
+                value: Expr::Lit(ExprLit {
+                    lit: Lit::Str(text), ..
+                }),
+                ..
+            }) => text.value(),
+            _ => String::new(),
+        })
+}
+
+/// The test modules that a source declares with `#[cfg(test)]` and a `#[path]` to a file that is not in `listed`, each
+/// as `file: name`, from `root`. The guard does not read such a file as a test module, so each fails the check. The
+/// path is taken from the directory of the declaring file, as rustc takes it for a module declared at the top of its
+/// file.
+fn path_test_modules(root: &Path, scanned: &[(&PathBuf, Scan)], listed: &[PathBuf]) -> Vec<String> {
     let mut found = Vec::new();
     for (path, one) in scanned {
-        let at = path.strip_prefix(root).unwrap_or(path).display().to_string();
-        for module in &one.path_mods {
+        let dir = path.parent().unwrap_or(root);
+        for (module, target) in &one.path_mods {
+            if listed.contains(&lexical(&dir.join(target))) {
+                continue;
+            }
+            let at = path.strip_prefix(root).unwrap_or(path).display().to_string();
             found.push(format!("{at}: `{module}`"));
         }
     }
     found
 }
 
-/// The Rust test modules that follow neither the name `tests.rs` nor a `tests/` directory, each by its path from the
-/// root. They stay listed here and in `[tests].paths` of the declaration until item #676, which renames each to follow
-/// one, is done; #676 removes this list and those eight entries together.
-const LISTED: [&str; 8] = [
+/// The path with each `..` taken off the part before it, without touching the file system.
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// The Rust test modules that follow neither the name `tests.rs` nor a `tests/` directory, and the two build-script
+/// files that a `#[cfg(test)]` module declares with a path attribute, each by its path from the root. They stay listed
+/// here and in `[tests].paths` of the declaration until item #676, which renames or moves each module, is done; #676
+/// removes this list and those ten entries together.
+const LISTED: [&str; 10] = [
     "crates/carry/src/acts/ends.rs",
     "crates/carry/src/host/fake.rs",
     "crates/carry/src/host/github/fake.rs",
@@ -859,6 +897,8 @@ const LISTED: [&str; 8] = [
     "crates/wf-agents/src/silent.rs",
     "crates/wf-agents/src/test_programs.rs",
     "crates/wf-agents/src/third_party.rs",
+    "crates/wf-agents/build_support/commit.rs",
+    "crates/store/build_support/migrations.rs",
 ];
 
 /// The files of `all` that a test module names (a file entry, or a file under a directory entry) and that are not in
@@ -904,11 +944,11 @@ fn a_test_module_must_follow_the_names_or_be_listed() {
 
 /// Three claims, checked in one run so that one run reports every problem: no source of the crates takes a failed or
 /// missing value for a default without saying why beside the code; each test module that a crate declares by
-/// `#[cfg(test)] mod name;` is named `tests.rs`, lies under a `tests/` directory, or is one of the eight in `LISTED`,
-/// each of which is a declared test path; and no test module is declared with a `#[path]`, whose file is not read as a
-/// test module. The name says only the first, because `.config/nightly.toml` names this test, and a renamed test is a
-/// new one that the merge check judges by its time. The second claim leaves with the eight entries of `LISTED`, when
-/// item #676 renames them.
+/// `#[cfg(test)] mod name;` is named `tests.rs`, lies under a `tests/` directory, or is one of the ten in `LISTED`,
+/// each of which is a declared test path; and each test module declared with a `#[path]` has its file in `LISTED`. The
+/// name says only the first, because `.config/nightly.toml` names this test, and a renamed test is a new one that the
+/// merge check judges by its time. The second and third claims leave with the entries of `LISTED`, when item #676
+/// renames or moves them.
 #[test]
 fn no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why() {
     let root = root();
@@ -957,7 +997,7 @@ fn no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why() 
             .map(|path| {
                 format!(
                     "{}: a test module must be named `tests.rs` or lie under a `tests/` directory, or be one of the \
-                     eight listed in the silent test",
+                     ten listed in the silent test",
                     path.strip_prefix(&root).unwrap_or(path).display()
                 )
             })
@@ -969,7 +1009,7 @@ fn no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why() 
         ));
     }
 
-    let by_path = path_test_modules(&root, &scanned);
+    let by_path = path_test_modules(&root, &scanned, &listed);
     if !by_path.is_empty() {
         failures.push(format!(
             "{} test modules are declared with `#[path]`, so the guard does not read their files as test modules; \
@@ -1267,8 +1307,13 @@ fn a_test_module_declared_with_a_path_is_named_so_the_check_stops_on_it() {
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let scanned = read_scans(std::slice::from_ref(&lib));
-    let found = path_test_modules(dir.path(), &scanned);
+    let found = path_test_modules(dir.path(), &scanned, &[]);
     assert_eq!(found, vec!["src/lib.rs: `moved`".to_string()]);
+    // The path is `../elsewhere/moved.rs` from `src/`, that is `elsewhere/moved.rs` under the root: listing that file
+    // exempts the module, and the plain `#[path]` module that is not a test is never named.
+    let listed = [dir.path().join("elsewhere/moved.rs")];
+    let found = path_test_modules(dir.path(), &scanned, &listed);
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
