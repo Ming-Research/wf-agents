@@ -1112,3 +1112,60 @@ fn a_list_gives_what_taking_the_observations_of_all_by_hand_gives_for_every_sele
     }
     assert_eq!(tried, 2 * 3 * 3 * 2 * 3);
 }
+
+/// The file of a store holding about 1,900 observations of 965 returns, each text a kilobyte: one real return's rows
+/// copied under new run numbers.
+fn two_thousand() -> (Driver, PathBuf) {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let long = |what: &str| what.repeat(1_000);
+    d.end(handing_in(&[("text", None)], &[&long("a"), &long("b")]));
+    let path = d.saving.as_ref().expect("saved after each event").db.path.clone();
+    let file = Connection::open(path.as_path()).expect("the database opens");
+    let of = "(SELECT run FROM observations WHERE number = 1)";
+    file.execute_batch(&format!(
+        "WITH RECURSIVE g(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM g WHERE i < 964)
+         INSERT INTO started (work, at, run, cell, because)
+             SELECT s.work, 1000000 + g.i * 4, s.run + g.i, s.cell, s.because FROM started s, g WHERE s.run = {of};
+         WITH RECURSIVE g(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM g WHERE i < 964)
+         INSERT INTO finished (work, at, run, dealt_with, waits_for)
+             SELECT f.work, 1000000 + g.i * 4 + 1, f.run + g.i, f.dealt_with, f.waits_for FROM finished f, g WHERE f.run = {of};
+         WITH RECURSIVE g(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM g WHERE i < 964)
+         INSERT INTO back (work, run, round, back)
+             SELECT b.work, b.run + g.i, b.round, b.back FROM back b, g WHERE b.run = {of};
+         WITH RECURSIVE g(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM g WHERE i < 964)
+         INSERT INTO moments (work, place, time)
+             SELECT (SELECT work FROM observations WHERE number = 1), 1000000 + g.i * 4, 1800000000000 + g.i FROM g;
+         WITH RECURSIVE g(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM g WHERE i < 964)
+         INSERT INTO observations (work, run, round, n)
+             SELECT o.work, o.run + g.i, o.round, o.n FROM observations o, g WHERE o.number IN (1, 2) ORDER BY g.i, o.n;"
+    ))
+    .expect("the rows are copied");
+    (d, path)
+}
+
+#[test]
+fn measured_all_of_two_thousand_observations() {
+    let (_d, path) = two_thousand();
+    let observations = Observations::open(&path).expect("the observations open");
+    let mut read = 0;
+    for _ in 0..20 {
+        read = observations.all().expect("read").len();
+    }
+    assert_eq!(read, 1930);
+}
+
+#[test]
+fn measured_list_of_two_thousand_observations() {
+    let (_d, path) = two_thousand();
+    let observations = Observations::open(&path).expect("the observations open");
+    let defaults = Selection {
+        limit: Some(20),
+        ..Selection::default()
+    };
+    let mut read = 0;
+    for _ in 0..20 {
+        read = observations.list(&defaults).expect("read").shown.len();
+    }
+    assert_eq!(read, 20);
+}
