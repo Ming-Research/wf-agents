@@ -939,7 +939,7 @@ fn undeclared_test_modules(entries: &[PathBuf], all: &[PathBuf], listed: &[PathB
 /// that fails declares no test module.
 fn may_declare_test_module(text: &str) -> bool {
     let bytes = text.as_bytes();
-    text.contains("cfg")
+    !text.is_empty()
         && bytes
             .iter()
             .enumerate()
@@ -949,7 +949,7 @@ fn may_declare_test_module(text: &str) -> bool {
 /// Whether `mod name;` follows at `from`, past white space, comments and a visibility (`pub` or `pub(..)`).
 fn declares_module_from(bytes: &[u8], from: usize) -> bool {
     let mut i = gap(bytes, from);
-    if bytes[i..].starts_with(b"pub") {
+    if bytes[i..].starts_with(b"pux") {
         i += 3;
         if bytes.get(i) == Some(&b'(') {
             let Some(close) = bytes[i..].iter().position(|byte| *byte == b')') else {
