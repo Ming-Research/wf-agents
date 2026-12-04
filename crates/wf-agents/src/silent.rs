@@ -730,8 +730,8 @@ fn sources(root: &Path) -> Vec<PathBuf> {
     tracked(root, &specs)
 }
 
-/// The place of each source that has no reason beside what needs one, as `path:line: what`, over `files`.
-fn unreasoned(root: &Path, files: &[PathBuf]) -> Vec<String> {
+/// Each of `files` read and scanned, or the guard stopped where one does not parse.
+fn read_scans(files: &[PathBuf]) -> Vec<(&PathBuf, Scan)> {
     let mut scanned: Vec<(&PathBuf, Scan)> = Vec::new();
     for path in files {
         let text = text_of(path);
@@ -740,8 +740,15 @@ fn unreasoned(root: &Path, files: &[PathBuf]) -> Vec<String> {
             Err(why) => panic!("{}: does not parse: {why}", path.display()),
         }
     }
-    let mut test_files: Vec<PathBuf> = Vec::new();
-    for (path, one) in &scanned {
+    scanned
+}
+
+/// The entries that the test modules the scanned sources declare with `#[cfg(test)] mod name;` name: for each, the
+/// file `name.rs` beside the source and the directory `name`, which holds the modules of `name` (a directory entry
+/// takes each file under it).
+fn test_entries(scanned: &[(&PathBuf, Scan)]) -> Vec<PathBuf> {
+    let mut entries: Vec<PathBuf> = Vec::new();
+    for (path, one) in scanned {
         // A crate root (the file of a target) and a `mod.rs` look for the modules they declare in their own directory.
         let own = path
             .file_name()
@@ -757,10 +764,17 @@ fn unreasoned(root: &Path, files: &[PathBuf]) -> Vec<String> {
         };
         let Some(base) = base else { continue };
         for module in &one.test_mods {
-            test_files.push(base.join(format!("{module}.rs")));
-            test_files.push(base.join(module));
+            entries.push(base.join(format!("{module}.rs")));
+            entries.push(base.join(module));
         }
     }
+    entries
+}
+
+/// The place of each source that has no reason beside what needs one, as `path:line: what`, over `files`.
+fn unreasoned(root: &Path, files: &[PathBuf]) -> Vec<String> {
+    let scanned = read_scans(files);
+    let test_files = test_entries(&scanned);
     let mut found = Vec::new();
     for (path, one) in scanned {
         if one.test || test_files.iter().any(|t| path.starts_with(t)) {
@@ -772,6 +786,128 @@ fn unreasoned(root: &Path, files: &[PathBuf]) -> Vec<String> {
         }
     }
     found
+}
+
+/// The Rust test modules that follow neither the name `tests.rs` nor a `tests/` directory, each by its path from the
+/// root. They stay listed here and in `[tests].paths` of the declaration until item #676, which renames each to follow
+/// one, is done; #676 removes this list and those eight entries together.
+const LISTED: [&str; 8] = [
+    "crates/carry/src/acts/ends.rs",
+    "crates/carry/src/host/fake.rs",
+    "crates/carry/src/host/github/fake.rs",
+    "crates/carry/src/host/github/app/stand_in.rs",
+    "crates/wf-agents/src/names.rs",
+    "crates/wf-agents/src/silent.rs",
+    "crates/wf-agents/src/test_programs.rs",
+    "crates/wf-agents/src/third_party.rs",
+];
+
+/// The files of `all` that a test module names (a file entry, or a file under a directory entry) and that are neither
+/// `named` by a pattern the declaration gives nor in `listed`.
+fn undeclared_test_modules(
+    entries: &[PathBuf],
+    all: &[PathBuf],
+    named: &[PathBuf],
+    listed: &[PathBuf],
+) -> Vec<PathBuf> {
+    all.iter()
+        .filter(|path| entries.iter().any(|entry| path.starts_with(entry)))
+        .filter(|path| !named.contains(*path) && !listed.contains(*path))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn every_test_module_is_a_declared_test_path() {
+    let root = root();
+    let all = tracked(&root, &[":(glob)crates/**/*.rs".to_string()]);
+    let scanned = read_scans(&all);
+    let entries = test_entries(&scanned);
+    let declaration = text_of(&root.join("wf-agents.toml"));
+    let specs = declared_tests(&declaration).unwrap_or_else(|why| panic!("wf-agents.toml: {why}"));
+    let declared = tracked(&root, &specs);
+    let named_specs: Vec<String> = specs
+        .iter()
+        .filter(|spec| spec.ends_with("tests.rs") || spec.ends_with("tests/**"))
+        .cloned()
+        .collect();
+    let named = tracked(&root, &named_specs);
+    let listed: Vec<PathBuf> = LISTED.iter().map(|rel| root.join(rel)).collect();
+    let not_declared: Vec<String> = listed
+        .iter()
+        .filter(|path| !declared.contains(*path))
+        .map(|path| {
+            format!(
+                "{}: listed in the silent test but not a declared test path",
+                path.display()
+            )
+        })
+        .collect();
+    assert!(
+        not_declared.is_empty(),
+        "{} listed test modules are not in `[tests].paths` of wf-agents.toml:\n{}",
+        not_declared.len(),
+        not_declared.join("\n")
+    );
+    let found = undeclared_test_modules(&entries, &all, &named, &listed);
+    let lines: Vec<String> = found
+        .iter()
+        .map(|path| {
+            format!(
+                "{}: a test module must be named `tests.rs` or lie under a `tests/` directory, or be one of the eight \
+                 listed in the silent test",
+                path.strip_prefix(&root).unwrap_or(path).display()
+            )
+        })
+        .collect();
+    assert!(
+        found.is_empty(),
+        "{} test modules follow neither name and are not listed:\n{}",
+        found.len(),
+        lines.join("\n")
+    );
+}
+
+#[test]
+fn a_test_module_must_follow_the_names_or_be_listed() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let write = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap_or(dir.path())).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+        path
+    };
+    let lib = write(
+        "src/lib.rs",
+        "#[cfg(test)]\nmod helper;\n#[cfg(test)]\nmod plain;\n#[cfg(test)]\nmod tests;\n",
+    );
+    let helper_mod = write("src/helper/mod.rs", "fn h() {}\n");
+    let helper_more = write("src/helper/more.rs", "fn m() {}\n");
+    let plain = write("src/plain.rs", "fn p() {}\n");
+    let tests = write("src/tests.rs", "fn t() {}\n");
+    let all = vec![
+        lib,
+        helper_mod.clone(),
+        helper_more.clone(),
+        plain.clone(),
+        tests.clone(),
+    ];
+    let scanned = read_scans(&all);
+    let entries = test_entries(&scanned);
+    // The directory `helper` follows no name and is not listed, so both of its files are named. The check takes no
+    // declared set: a path in the declaration exempts a module only by its name or by the list.
+    let found = undeclared_test_modules(
+        &entries,
+        &all,
+        std::slice::from_ref(&tests),
+        std::slice::from_ref(&plain),
+    );
+    assert_eq!(found, vec![helper_mod.clone(), helper_more.clone()]);
+    let listed = [plain.clone(), helper_mod.clone(), helper_more.clone()];
+    let found = undeclared_test_modules(&entries, &all, std::slice::from_ref(&tests), &listed);
+    assert!(found.is_empty(), "{found:?}");
+    let found = undeclared_test_modules(&entries, &all, &[], &[]);
+    assert_eq!(found, vec![helper_mod, helper_more, plain, tests]);
 }
 
 #[test]
