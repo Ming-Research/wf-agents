@@ -913,17 +913,16 @@ fn undeclared_test_modules(entries: &[PathBuf], all: &[PathBuf]) -> Vec<PathBuf>
         .collect()
 }
 
-/// Whether a source may declare a `#[cfg(test)]` module, so that it is worth parsing: the word `cfg` is in it, and some
-/// `]` that ends an attribute is followed, past white space, comments and a visibility, by `mod name;`. Every such
-/// declaration passes, as its last attribute ends in `]` and `scan` records only `mod name;` declarations. A source
-/// that fails declares no test module.
+/// Whether a source may declare a `#[cfg(test)]` module, so that it is worth parsing: some `]` that ends an attribute
+/// is followed, past white space, comments and a visibility, by `mod name;`, and the word `cfg` is in the source. Every
+/// such declaration passes, as its last attribute ends in `]` and `scan` records only `mod name;` declarations. A
+/// source that fails declares no test module.
 fn may_declare_test_module(text: &str) -> bool {
+    // The `]` search runs over every source, so it comes first; the word `cfg` is searched only where a declaration is.
     let bytes = text.as_bytes();
-    text.contains("cfg")
-        && bytes
-            .iter()
-            .enumerate()
-            .any(|(at, byte)| *byte == b']' && declares_module_from(bytes, at + 1))
+    text.match_indices(']')
+        .any(|(at, _)| declares_module_from(bytes, at + 1))
+        && text.contains("cfg")
 }
 
 /// Whether `mod name;` follows at `from`, past white space, comments and a visibility (`pub` or `pub(..)`).
