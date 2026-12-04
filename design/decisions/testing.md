@@ -39,7 +39,7 @@ The crate `carry_base` beneath `carry` holds the modules of the carriers that, w
 ### decision a-test-module-is-a-test-path-by-its-name
 A test module is a test path if it is named `tests.rs` or lies under a `tests/` directory; the test every_test_module_is_a_declared_test_path fails on any other.
 - rejected: an agent proposed the engine take test modules from their `#[cfg(test)]` attribute; the owner rejected it, because that is a new mechanism in the engine (principle solve-within-the-design-first).
-- rejected: an agent proposed listing each new test module in the declaration; the owner rejected it, because each new module would then need his yes on a protected file.
+- rejected: an agent proposed listing each new test module in the declaration; the owner rejected it, because each new module would then need the owner's yes on a protected file.
 - rejected: an agent proposed amending principle solve-within-the-design-first to allow a listed exception to the name rule, deleted once the modules are renamed; the owner rejected it, because a list would return and the exception could stay long, and the rule keeps only the names.
 
 ### decision the-test-module-check-is-a-test-of-its-own
@@ -49,9 +49,13 @@ The check that each test module is a declared test path is a test of its own; it
 - rejected: an agent proposed amending principle one-name-one-meaning to let one test check both claims until the rename; the owner rejected it, because the name should say one thing and the principle stays as it is.
 
 ### decision the-test-support-crate-and-the-test-runners-configuration-are-not-tests
-The crate `test_support` and the test runners' configuration are not in the project's test paths; a line that changes only tests cannot change them.
+The crate `test_support`, the test runners' configuration and the scripts that are not `_test.py` files are not in the project's test paths; a line that changes only tests cannot change them.
 - rejected: an agent proposed counting `test_support` as tests; the owner rejected it, because the default-reason check would then stop reading its code.
-- rejected: an agent proposed counting the runners' configuration as tests; the owner rejected it, because a change to which tests run would then reach the merge without his yes, these files being unprotected.
+- rejected: an agent proposed counting the runners' configuration as tests; the owner rejected it, because a change to which tests run would then reach the merge without the owner's yes, these files being unprotected.
+
+### decision the-python-tests-of-the-ci-scripts-run-only-in-the-full-workflow
+The `_test.py` files are test paths, but the fast workflow runs no Python test, so they run only in the full workflow.
+- rejected: an agent proposed running these Python tests in the fast workflow too and naming them to `run_tests`; the owner rejected it, because the change touches the protected CI files and the test contract, and the fast workflow's extra time was not measured.
 
 ### decision the-whole-rebuild-of-each-commit-of-main-is-measured-each-night-under-the-gate
 Each night this repository measures the whole rebuild at each commit main took since the last measured run, under the build machine's gate taken once, one build each, and reports its step seconds.
