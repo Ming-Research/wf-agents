@@ -1107,6 +1107,10 @@ fn a_start_refuses_a_version_that_is_not_kept_or_whose_outline_cannot_be_read_an
     let moves = |h: &H, work| h.reader.load(work).expect("the work loads").flows.len();
     assert_eq!((moves(&h, work), moves(&h, other)), (2, 2));
     let db = Connection::open(&h.db.path).expect("the database opens");
+    // The store holds each move to a version kept; the test takes the version out from under them, as a store that lost
+    // it would hold them.
+    db.execute_batch("PRAGMA foreign_keys = OFF")
+        .expect("the keys are not held");
     db.execute(
         "UPDATE flows SET outline = 'not an outline' WHERE version = ?1",
         [&before],
@@ -1179,7 +1183,16 @@ fn a_work_kept_before_the_versions_that_was_ended_as_merged_outside_the_engine_r
     let db = Connection::open(&h.db.path).expect("the database opens");
     db.execute("DELETE FROM on_flow", [])
         .expect("the entries are taken out");
-    h.install(vec![first()]);
-    assert!(!h.d().work(work).expect("the work is there").on.installed());
-    assert_eq!(h.decision(work), Decision::Ended(End::MergedOutside));
+    // The first start reads the work once by the flow installed, and puts it on none; the next reads it from that move,
+    // by its records alone.
+    for start in 0..2 {
+        h.install(vec![first()]);
+        let kept = h.d().work(work).expect("the work is there");
+        assert!(!kept.on.installed(), "start {start}");
+        assert_eq!(kept.on.end(), Some(End::MergedOutside), "start {start}");
+        assert_eq!(h.decision(work), Decision::Ended(End::MergedOutside), "start {start}");
+    }
+    let moves = h.reader.load(work).expect("the work loads").flows;
+    assert_eq!(moves.len(), 1, "a start moved the work again");
+    assert_eq!(moves[0].version, None);
 }
