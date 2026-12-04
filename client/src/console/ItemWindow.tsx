@@ -2359,11 +2359,12 @@ function WorkFacts({ w, page, verdicts, reader }: {
   );
 }
 
-/// Turns a message read or not read where the owner clicks it, and leaves it as it is where the click is on a link or a
-/// control inside it, or ends a selection of its words, so that following a link or copying a passage marks nothing.
+/// Turns a message read or not read where the owner clicks it, and leaves it as it is where the click is on a link, a
+/// control or a diff inside it, or ends a selection of its words, so that following a link, opening or reading a diff
+/// or copying a passage marks nothing.
 export function clickTurnsRead(e: { target: EventTarget | null }, turn: () => void): void {
   const at = e.target instanceof Element ? e.target : null;
-  if (at?.closest('a, button, input, textarea, select, summary') != null) return;
+  if (at?.closest('a, button, input, textarea, select, summary, .cw-folded-diff') != null) return;
   const chosen = window.getSelection();
   if (chosen !== null && !chosen.isCollapsed && chosen.toString() !== '') return;
   turn();

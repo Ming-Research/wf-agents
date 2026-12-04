@@ -1583,7 +1583,7 @@ describe('what is new to the owner, and what the owner has not read, in the wind
     expect(sent).toEqual([]);
   });
 
-  it('turns nothing where the click is on a link inside a message, or ends a selection of its words', async () => {
+  it('turns nothing where the click is on a link or a diff inside a message, or ends a selection of its words', async () => {
     const sent: Sent = [];
     const { el } = await panel(sent, NEWS, [], true, [], undefined, UNREAD);
     const reply = el.querySelector<HTMLElement>('.cw-message[data-reply="research_words/3"]') as HTMLElement;
@@ -1591,6 +1591,10 @@ describe('what is new to the owner, and what the owner has not read, in the wind
     link.href = '#';
     reply.appendChild(link);
     act(() => link.click());
+    const diff = document.createElement('div');
+    diff.className = 'cw-folded-diff';
+    reply.appendChild(diff);
+    act(() => diff.click());
     const words = reply.querySelector('.status-word') as HTMLElement;
     window.getSelection()?.selectAllChildren(words);
     act(() => words.click());

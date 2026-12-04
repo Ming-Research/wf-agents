@@ -739,6 +739,15 @@
   background-image: linear-gradient(var(--step), var(--step));
 }
 
+/* A diff folded in a message: its whole row opens it, and what it opens is read as it is, a click there doing nothing. */
+.cw-folded-diff {
+  cursor: pointer;
+}
+
+.cw-folded-diff .opener {
+  cursor: auto;
+}
+
 .cw-message .status-line {
   margin: 0;
   padding-top: var(--space-8);
