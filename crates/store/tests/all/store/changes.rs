@@ -71,6 +71,7 @@ fn each_change_of_an_item_is_kept_in_order_with_why_and_the_item_is_read_as_they
             at: Time(*at),
             what: what.clone(),
             why: Some(format!("why {at}")),
+            by: None,
         })
         .collect();
     assert_eq!(second.changes, kept);
@@ -272,11 +273,13 @@ fn a_file_before_each_change_of_an_item_was_kept_keeps_each_level_change_as_a_ch
                 at: Time(6),
                 what: ItemChange::Level("2".into()),
                 why: None,
+                by: None,
             },
             Change {
                 at: Time(7),
                 what: ItemChange::Level("3".into()),
                 why: None,
+                by: None,
             },
         ]
     );

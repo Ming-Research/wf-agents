@@ -155,7 +155,7 @@ pub mod outage;
 pub use accounts::{Accounts, Instead, Live, Moved};
 pub use along::{Along, Figure, Going, Under};
 use decide::run::Failure;
-use decide::{BlockId, CellId, Decision, End, Holder, Outsider, Pauser, Room, View, begun, decide, taking_slot};
+use decide::{BlockId, CellId, Decision, End, Holder, Outsider, Pauser, Room, Seq, View, begun, decide, taking_slot};
 use engine::{Effect, Event, Gate, Hold, Refused, handle_held, handle_then, held, sends_back};
 use flow::Compiled;
 use flow::agents::{Tool, fill};
