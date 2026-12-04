@@ -22,13 +22,15 @@ name: whole-rebuild
 #
 # It runs on a schedule, on main's latest commit, which GitHub runs from the default branch's file, and by hand, which
 # measures the commits main took since the last run that measured, as seen from the branch it is asked on. The schedule
-# is at 04:41 UTC: of the hours of the day, the jobs of the engine's checks on this machine were fewest then in the 14
-# days before it was set, so the wait for the gate is shortest, and the minute is off the top of the hour, when GitHub's
+# is at 16:41 UTC. Of the 24 hours of the day, the engine's records of the jobs it ran on its machines (which hour each
+# job's run was read in, over the 14 days to 3 December 2026) hold the fewest minutes of jobs at 16: 194, against 538 at the
+# median hour, so that the wait for the gate is likely to be shortest then. The records do not hold `nightly.yml`'s own jobs,
+# which run on this machine from 02:17 UTC for as long as the full workflow takes, so that hour is left to it. The minute is off the top of the hour, when GitHub's
 # scheduled runs are most likely to be delayed.
 
 on:
   schedule:
-    - cron: '41 4 * * *'
+    - cron: '41 16 * * *'
   workflow_dispatch:
 
 # The step `prepare` reads this workflow's earlier runs and their jobs from GitHub, to find the head of the last run that
@@ -47,10 +49,12 @@ jobs:
   # The job is named for the directory its files are in, in the artifact: the engine reads each file as the job's by it.
   whole-rebuild:
     runs-on: [self-hosted, 14900k]
-    # The longest the steps take together: `prepare` builds the first checkout from nothing and, the first night, up to
-    # twenty pages, in 30 minutes at most; the wait for the gate counts the time of the longest job on the machine, an hour;
-    # `measure` takes about 25 seconds a commit, 45 minutes for the most (100) a night measures. The wait for the gate
-    # counts in it, as for the measure workflow.
+    # The longest the steps take together, as far as it is known. `prepare` builds the first checkout from nothing and,
+    # the first night, up to twenty pages: the build took about a minute in the trial of 3 December 2026, and a page built
+    # from nothing was not measured, so 30 minutes is a bound. The wait for the gate is for the jobs already running on the
+    # machine, which a check before a merge keeps up to 2 hours (`ci.full` of wf-agents.toml): it was none in the trial, and
+    # an hour is allowed. `measure` takes 27 seconds a commit (the trial's three commits took 82 s), so 45 minutes for the
+    # most, 100, that a night measures. The wait for the gate counts in the limit, as for the measure workflow.
     timeout-minutes: 150
     env:
       # Where the checkout the commits are measured in, its build directory and the pages are kept: in memory, so that the

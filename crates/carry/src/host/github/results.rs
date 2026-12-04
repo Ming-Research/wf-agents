@@ -1273,4 +1273,40 @@ AssertionError: expected 1 to be 2 // Object.is equality
             "whole-rebuild/whole-rebuild.seconds.csv, line 2: 4 values, and the header names 5 columns"
         );
     }
+
+    // The rows of the nightly measurement's own run (the trial of 3 December 2026, run 47269765406 of the measure workflow,
+    // three commits of main: `crates/carry/tests/fixtures/whole-rebuild.seconds.csv`, the totals and the units of 0.5 s or
+    // more of each) are read as the file of a nightly run: every row has its commit, and the three commits come in the
+    // order the file has them. Fails where the reading cannot read what the script writes.
+    #[test]
+    fn the_seconds_the_nightly_script_wrote_in_a_real_run_are_read_by_commit() {
+        let text = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/whole-rebuild.seconds.csv"
+        ));
+        let said = seconds_of_commits(&[csv("whole-rebuild/whole-rebuild.seconds.csv", text)]).unwrap();
+        assert_eq!(said.len(), 15);
+        assert!(
+            said.iter()
+                .all(|s| s.job == "whole-rebuild" && s.command == "whole-rebuild")
+        );
+        let mut commits: Vec<&str> = said.iter().filter_map(|s| s.commit.as_deref()).collect();
+        commits.dedup();
+        assert_eq!(
+            commits,
+            [
+                "5ef7f04f220580dd39ebde2f57a12037d802ebbd",
+                "001fb04967aabffd432f11ca4d1c8cc8141b5390",
+                "7c1543e394a4559e16d93bd0e7e8a4e7e901447c"
+            ]
+        );
+        let total = said.iter().find(|s| s.step == "total").unwrap();
+        assert_eq!((total.unit.as_str(), total.millis), ("", 11_508));
+        assert!(
+            said.iter()
+                .any(|s| s.step == "compiling" && s.unit == "carry carry (tests)" && s.millis == 1_771)
+        );
+        // The reading of a fast run does not take it.
+        assert!(seconds(&[csv("whole-rebuild/whole-rebuild.seconds.csv", text)]).is_err());
+    }
 }

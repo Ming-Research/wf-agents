@@ -136,7 +136,7 @@ is not installed.
 
 The measurements an agent asks for are not the only ones that take the gate. This project's workflow
 `.github/workflows/whole-rebuild.yml` measures, each night, the whole rebuild at each commit main took since its last
-run that measured, and takes the gate once for all of them: a night's commits take 15 to 25 seconds each by the clock
+run that measured, and takes the gate once for all of them: a night's commits take about 27 seconds each by the clock
 (`docs/fast-checks.md`, principle 9), and a night with no new commit does not take it. The engine does not run it; it
 runs on its schedule, one run at a time, and fails naming this guide where the gate is not installed.
 

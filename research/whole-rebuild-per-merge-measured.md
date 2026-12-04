@@ -233,3 +233,34 @@ The seconds of each unit in the 15 readings were not kept: the run was made to t
 measurement wrote were not uploaded. So it is not known from this measurement whether the swing of the two units lies on
 one side of the median (slow readings, from a cause such as a cold cache) or on both. The nightly measurement's own
 readings, which the engine keeps, will show it.
+
+## A trial of the nightly script
+
+Run 47269765406 of the measure workflow, 3 December 2026, as the measurement `rust-build` of a commit that was never kept:
+a copy of the work's tree whose first parent is main's commit 001fb0496 and whose `measure/rust-build` ran the nightly
+script (`ci/whole_rebuild_nightly.py`) in the candidate checkout only, the base and the twin doing nothing. In the prepare
+phase, without the gate, it ran `prepare --since` main's commit 1870821a7, which chose the three commits after it by their
+first parents (5ef7f04f2, 001fb0496 and the trial commit) and built 5ef7f04f2's parent from nothing; in the first run of the
+time phase, under the gate (`the machine is quiet after 0 s of waiting`), it ran `measure` and `verdict`. The job took 143 s
+in all.
+
+- The three commits were measured one after the other, each by the copy of `ci/whole_rebuild.py` it holds, in 29.6, 21.9 and
+  30.1 s by the clock, 82 s together. In each, the bringing of the build up to the commit took 14.7, 7.1 and 15.2 s and
+  compiled 30, 47 and 45 crates and test programs, where the build from nothing of the second measurement took 65 s; the
+  measured build took about 15 s each, as in the second and third measurements.
+- The crates each commit changed, by `git diff --name-only`: 5ef7f04f2, 22 files in carry, driver, engine, service, store
+  and work; 001fb0496, 9 files in carry, decide, driver and engine; the trial commit, 60 files in carry, driver, flow,
+  service, store, web, wf-agents and work. The commit that changed `decide`, the lowest crate, compiled the most (47). That
+  the others compiled what their crates and those above them hold is a guess: no change was taken out to see.
+- `measure` and `verdict` ended with 0. The JUnit file held four passed cases (the prepare and one for each commit). The
+  seconds file held 183 rows, 61 for each commit; no measured build compiled a crate from outside the workspace.
+- The totals were 11.51, 11.41 and 11.50 s. Their swing, 0.9 in a hundred, is of three commits that differ, so it is no
+  measure of the noise, which the third measurement gave.
+- The totals of the three commits and the units of 0.5 s or more are kept as the fixture of the reading of a nightly run's
+  seconds (`crates/carry/tests/fixtures/whole-rebuild.seconds.csv`). The run's own file was not uploaded, since the measure
+  workflow uploads only the measurement's file: the rows kept are those the script printed, and they are the rows of the
+  file, not a file made to look like it.
+
+The hour of the schedule is from the engine's records of the jobs it ran: over the 14 days to 3 December 2026 the fewest job
+minutes by the hour each run was read in were 194 at 16 UTC, then 221 at 02 UTC, against 538 at the median hour; 02 UTC is
+where `nightly.yml` runs, whose jobs the records do not hold.

@@ -324,6 +324,27 @@ fn with_a_zero_added(rows: &[Vec<String>]) -> Vec<Vec<String>> {
     rows
 }
 
+/// The rows of the table of runs of a file made before the readings of main were kept, as the table holds them after: each
+/// with the number its run takes, the runs numbered in the order of their works and places, in front, and with no project
+/// after its place.
+fn with_reading_numbers(mut rows: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    let number = |cell: &str| -> u64 {
+        (cell.strip_prefix("Integer(").and_then(|n| n.strip_suffix(')')))
+            .and_then(|n| n.parse().ok())
+            .expect("a number")
+    };
+    rows.sort_by_key(|row| (number(&row[0]), number(&row[1])));
+    let mut numbered: Vec<Vec<String>> = (rows.into_iter().enumerate())
+        .map(|(n, mut row)| {
+            row.insert(2, "Null".to_string());
+            row.insert(0, format!("Integer({})", n + 1));
+            row
+        })
+        .collect();
+    numbered.sort();
+    numbered
+}
+
 /// The rows of a table as a dump gives them, each with `count` null values after its last column, as columns a migration
 /// adds with no default give them.
 fn with_nulls_added(rows: Vec<Vec<String>>, count: usize) -> Vec<Vec<String>> {
@@ -654,10 +675,11 @@ fn a_file_before_the_runs_again_of_a_commit_were_told_apart_is_migrated_and_read
         "the migrated file has other tables than a new one"
     );
     let after = dump(&old.path);
-    // The runs kept before the commit of main a run stood on was known have none: its three columns are null.
+    // The runs kept before the commit of main a run stood on was known have none: its three columns are null. The runs
+    // kept before the readings of main were are numbered in the order of their works and places, and have no project.
     assert_eq!(
         after["timed"],
-        with_nulls_added(with_a_zero_added(&before["timed"]), 3),
+        with_reading_numbers(with_nulls_added(with_a_zero_added(&before["timed"]), 3)),
         "each run is kept, as the first of its commit and as one that stood on no known commit of main"
     );
     assert_eq!(

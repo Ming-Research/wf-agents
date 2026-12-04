@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use service::{Clock, TokioClock};
-use store::{MainReadings, NightlyRead, NightlyState};
+use store::{MainReadings, NightlyRead, NightlyState, NightlyTest, NightlyTests};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use work::Time;
 use work::timed::{Base, Reading, Source, Step};
@@ -292,7 +292,11 @@ async fn the_rows_a_run_that_failed_uploaded_are_kept_and_a_failed_run_with_none
         outcome: Outcome::Failed("failure".into()),
         ..measuring_job(41)
     };
-    let failed_xml = r#"<testsuites><testsuite name="whole-rebuild"><testcase name="measure" time="1.0"/><testcase name="build" time="0.1"><failure message="the build failed">error: could not compile</failure></testcase></testsuite></testsuites>"#;
+    // What the script writes where it measured one commit and could not another.
+    let failed_xml = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/whole-rebuild-failed.xml"
+    ));
     let mut files = artifact(&rows(&[&made[0].0], 4.0));
     files[0].1 = failed_xml.as_bytes().to_vec();
     hub.github().scheduled(
@@ -319,6 +323,19 @@ async fn the_rows_a_run_that_failed_uploaded_are_kept_and_a_failed_run_with_none
         read.state,
         NightlyState::Failed,
         "the workflow is red whatever was read of its steps"
+    );
+    // Its red names the commit that was not measured, as the failed case of its file does.
+    let found = read.found.as_ref().expect("why it failed was read");
+    assert_eq!(
+        found.tests,
+        NightlyTests::Read {
+            failed: vec![NightlyTest {
+                unit: "whole-rebuild".to_string(),
+                name: "whole rebuild of 001fb04967aabffd432f11ca4d1c8cc8141b5390".to_string(),
+            }],
+            unbuilt: Vec::new(),
+            more: 0,
+        }
     );
     let said = watched
         .steps
