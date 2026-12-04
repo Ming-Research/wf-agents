@@ -56,7 +56,7 @@ fn a_work_that_has_not_ended_has_nothing_to_let_go() {
     let (mut w, ..) = W::requested();
     let before = w.work.clone();
     assert_eq!(
-        handle(&w.flow, &mut w.work, Time(99), Event::Released),
+        handle(&w.flow, &mut w.work, Time(99).into(), Event::Released),
         Err(Refused::NotToRelease)
     );
     assert_eq!(w.work, before);
