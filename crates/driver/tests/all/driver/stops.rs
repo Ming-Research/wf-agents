@@ -23,6 +23,14 @@
 //! chosen by the step's number among them in a fixed order: a round hands in what its cell may write, or, in its first
 //! round of a run given its task at some steps, asks for a tool, or in a first round hands in what it may not write; a
 //! call has its result; a call withdrawn is said to be; a round stopped ends.
+//!
+//! The history is played on flows whose cells have ids a table of earlier ids may renumber, and at one step, before
+//! the step's act, the engine is stopped and started again on a later version of them that renumbers the judge and the
+//! draft ([`MOVE_AT`]): the works that have ended stay on the version they ended on, and the others are put on the
+//! later one, what they recorded read through the renumbering (decisions `a-work-that-ended-stays-on-its-version` and
+//! `a-move-is-read-through-the-renumberings`). The move is made the same way in the play with no stop and in each play
+//! that cuts the store, and each cut play goes on from it on the later version, every start after it included, so that
+//! every call of every step after it is cut on works that are moved or ended on the earlier version.
 
 use std::collections::BTreeSet;
 
@@ -30,6 +38,11 @@ use driver::NewItem;
 use store::WorkHead;
 
 use super::*;
+
+/// The step before whose act the engine is stopped and started again on the renumbered flows: after the steps that add
+/// the items, let some on, cancel a work with its round under way and ask the owner, so that works have ended, are
+/// going on at a round under way, wait for the owner and stand not begun.
+const MOVE_AT: usize = 24;
 
 /// The time of a step: a second after the one before, the same however often the step is told.
 fn time(s: usize) -> Time {
@@ -170,6 +183,35 @@ struct Ending {
     ever: BTreeSet<String>,
     undone: BTreeSet<String>,
     answered: BTreeSet<String>,
+    standing: Standing,
+}
+
+/// How the works stood as the engine was started again on the renumbered flows: those on the version they ended on, and
+/// those put on the later one, which the flows of the judge and the draft make with a move of their own. A work of the
+/// flow that is the same in both versions, which every other stands under, is in neither.
+#[derive(Debug, PartialEq)]
+struct Standing {
+    stayed: usize,
+    put_on: usize,
+}
+
+/// Stops the engine and starts it again on the renumbered flows, at this time, and lets the works it paused go on.
+fn move_the_works(h: &mut H, at: Time) -> Standing {
+    h.clock = at.0;
+    h.arm(Plan::Never);
+    let given = h.install(renumbered_flows());
+    h.given_again(&given);
+    h.lift_the_starts_pause();
+    if h.checking {
+        h.check();
+    }
+    let of_the_two = |k: &driver::Kept<'_>| k.head.flow != "deliver";
+    Standing {
+        stayed: h.d().works().filter(|k| of_the_two(k) && !k.on.installed()).count(),
+        put_on: (h.d().works())
+            .filter(|k| of_the_two(k) && k.on.installed() && k.work.flows.len() > 1)
+            .count(),
+    }
 }
 
 /// What a play came to: how it ended, the stops, how many calls of the store each step made where nothing cut it, and
@@ -183,12 +225,19 @@ struct Played {
 
 /// Plays the history, the store cut short as `cuts` says, and the harness checking after every call where `checking`.
 fn play(cuts: Option<&Case>, checking: bool) -> Played {
-    let mut h = H::new();
+    let mut h = H::with(numbered_flows());
     h.checking = checking;
     let mut seen = Stops::default();
     let (mut calls, mut steps_cut) = (Vec::new(), BTreeSet::new());
+    let mut moved = None;
     let mut s = 0;
-    while let Some(act) = act(&h, s) {
+    loop {
+        if s == MOVE_AT {
+            moved = Some(move_the_works(&mut h, time(s)));
+        }
+        let Some(act) = act(&h, s) else {
+            break;
+        };
         let cut = cuts
             .filter(|case| case.steps.contains(&s))
             .map(|case| (case.cut, case.n));
@@ -210,6 +259,7 @@ fn play(cuts: Option<&Case>, checking: bool) -> Played {
         ever: h.ever.clone(),
         undone: h.undone.clone(),
         answered: h.answered.clone(),
+        standing: moved.expect("the history ends after the step that moves its works"),
     };
     Played {
         ending,
@@ -223,6 +273,11 @@ fn play(cuts: Option<&Case>, checking: bool) -> Played {
 /// made.
 fn straight() -> (Ending, Vec<usize>) {
     let Played { ending, calls, .. } = play(None, true);
+    assert!(
+        ending.standing.stayed > 0 && ending.standing.put_on > 0,
+        "the move found no work ended or no work to put on the later version: {:?}",
+        ending.standing
+    );
     let ends: Vec<Decision> = (ending.works.iter())
         .filter(|(head, _, _)| head.flow != "deliver")
         .map(|(_, _, d)| d.clone())

@@ -1683,6 +1683,65 @@ mod tests {
         assert_eq!(told(Kind::Engine), ["an act's"]);
     }
 
+    /// Rounds in which, of every round, an agent did these things, read from the mark on, the mark counting what was
+    /// read; or where reading them fails.
+    struct Did(Result<Vec<(usize, Doing)>, &'static str>);
+
+    impl Rounds for Did {
+        fn give(&self, _: Round, _: RoundReply) {}
+
+        fn stop(&self, _: Round, _: RoundReply) {}
+
+        fn doing(&self, _: WorkNumber, _: RunId, _: usize, from: Mark) -> Result<Doings, String> {
+            let done = self.0.clone().map_err(str::to_string)?;
+            let read = usize::try_from(from.at).unwrap();
+            Ok(Doings {
+                next: Mark {
+                    attempt: 1,
+                    at: done.len() as u64,
+                },
+                done: done[read..].to_vec(),
+            })
+        }
+    }
+
+    fn did(
+        agents: Result<Vec<(usize, Doing)>, &'static str>,
+        acts: Result<Vec<(usize, Doing)>, &'static str>,
+    ) -> Carriers {
+        let mut carriers = carriers(None, None);
+        carriers.agents = Arc::new(Did(agents));
+        carriers.acts = Arc::new(Did(acts));
+        carriers
+    }
+
+    // What the agent of a round did is read from the carrier of its cell's kind; for a cell of no kind known, from the
+    // first carrier that has anything of it from the mark on, the agents' carrier before the acts'; and a carrier that
+    // cannot read what it kept says why, which the first carrier that has something does not hide. Fails where the kind
+    // is not looked at, where a carrier with something is passed over for the next, or where one that fails is.
+    #[test]
+    fn what_the_agent_of_a_round_did_is_read_from_the_carrier_of_its_cells_kind_or_the_first_that_has_something() {
+        let said = |text: &str| (1, Doing::Said(text.to_string()));
+        let key = (WorkNumber(1), RunId(1), 1);
+        let things = |carriers: &Carriers, kind| carriers.doing(kind, key, Mark::default()).map(|d| d.done);
+        let both = did(Ok(vec![said("agent")]), Ok(vec![said("act")]));
+        assert_eq!(things(&both, Some(Kind::Agent)), Ok(vec![said("agent")]));
+        assert_eq!(things(&both, Some(Kind::Engine)), Ok(vec![said("act")]));
+        assert_eq!(things(&both, None), Ok(vec![said("agent")]));
+        let acts_alone = did(Ok(Vec::new()), Ok(vec![said("act")]));
+        assert_eq!(things(&acts_alone, None), Ok(vec![said("act")]));
+        assert_eq!(things(&acts_alone, Some(Kind::Agent)), Ok(Vec::new()));
+        let none = did(Ok(Vec::new()), Ok(Vec::new()));
+        assert_eq!(things(&none, None), Ok(Vec::new()));
+        let broken = did(Err("rounds/1/1-1.stream.jsonl: Is a directory"), Ok(vec![said("act")]));
+        assert_eq!(
+            things(&broken, None),
+            Err("rounds/1/1-1.stream.jsonl: Is a directory".to_string())
+        );
+        let after = did(Ok(vec![said("agent")]), Err("never read"));
+        assert_eq!(things(&after, None), Ok(vec![said("agent")]));
+    }
+
     #[test]
     fn a_round_of_a_cell_the_flow_no_longer_has_is_told_by_the_first_carrier_that_kept_it() {
         let told = |carriers: Carriers| messages(carriers.told(None, WorkNumber(1), RunId(1), 1).unwrap());
