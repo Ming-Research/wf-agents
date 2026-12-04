@@ -214,7 +214,7 @@ fn next(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, line: &st
         let called = work
             .spent
             .get(&(round.run, k))
-            .is_some_and(|s| s.unpriced || s.cached_tokens + s.uncached_tokens > 0);
+            .is_some_and(|s| s.took.unpriced || s.took.cached_tokens + s.took.uncached_tokens > 0);
         let began = work::sessions::start(work, round.run, k);
         if let Some(ended) = ended
             && called

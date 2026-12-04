@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use decide::{BlockId, CallId, CellId, Outsider, Room, RunId, Seq};
-use engine::{Came, Effect, Event, Fill, Gate, Handed, RanOn, Refused, Spent, Time, Why, Work, handle_then, pending};
+use engine::{
+    Came, Effect, Event, Fill, Gate, Handed, RanOn, Refused, Spent, Time, Took, Why, Work, handle_then, pending,
+};
 use flow::agents::Agents;
 use flow::system::Settings;
 use flow::{CellSpec, Compiled};
@@ -272,8 +274,11 @@ impl Sim {
             self.anew(&line, Why::Compacted);
         }
         let spent = Spent {
-            uncached_tokens: 100,
-            output_tokens: 10,
+            took: Took {
+                uncached_tokens: 100,
+                output_tokens: 10,
+                ..Took::NOTHING
+            },
             compactions,
             ..Spent::NOTHING
         };

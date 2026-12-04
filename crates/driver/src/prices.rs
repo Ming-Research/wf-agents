@@ -180,16 +180,16 @@ impl Reports {
     /// be split: each of them is left out; and so is every report, where the shape does not say what a token that
     /// comes back costs, since its cost cannot then be split into the two prices.
     fn add(&mut self, spent: &Spent, shape: &Shape) {
-        let (Some(written), Some(output)) = (spent.cache_written_tokens, shape.output) else {
+        let (Some(written), Some(output)) = (spent.took.cache_written_tokens, shape.output) else {
             return;
         };
-        if spent.usd_micros == 0 || spent.unpriced {
+        if spent.took.usd_micros == 0 || spent.took.unpriced {
             return;
         }
-        let cost = spent.usd_micros as f64;
-        let sent = spent.uncached_tokens.saturating_sub(written) as f64;
-        let a = (sent + shape.written * written as f64 + output * spent.output_tokens as f64) / cost;
-        let b = spent.cached_tokens as f64 / cost;
+        let cost = spent.took.usd_micros as f64;
+        let sent = spent.took.uncached_tokens.saturating_sub(written) as f64;
+        let a = (sent + shape.written * written as f64 + output * spent.took.output_tokens as f64) / cost;
+        let b = spent.took.cached_tokens as f64 / cost;
         self.aa += a * a;
         self.ab += a * b;
         self.bb += b * b;
@@ -216,6 +216,8 @@ impl Reports {
 
 #[cfg(test)]
 mod tests {
+    use work::Took;
+
     use super::*;
 
     /// A service's shape: a write to the cache at twice a token sent fresh, a token that comes back at five times, and
@@ -241,11 +243,14 @@ mod tests {
         let usd =
             p.input * (fresh as f64 + SHAPE.written * written as f64 + 5.0 * output as f64) + p.read * read as f64;
         Spent {
-            usd_micros: usd.round() as u64,
-            uncached_tokens: fresh + written,
-            cache_written_tokens: Some(written),
-            cached_tokens: read,
-            output_tokens: output,
+            took: Took {
+                usd_micros: usd.round() as u64,
+                uncached_tokens: fresh + written,
+                cache_written_tokens: Some(written),
+                cached_tokens: read,
+                output_tokens: output,
+                ..Took::NOTHING
+            },
             ..Spent::NOTHING
         }
     }
@@ -311,17 +316,26 @@ mod tests {
         assert_eq!(of(&[round]), None, "one report");
         assert_eq!(of(&[round, round]), None, "one report twice");
         let nothing = Spent {
-            usd_micros: 0,
+            took: Took {
+                usd_micros: 0,
+                ..spent(p, 3, 60, 400_000, 25).took
+            },
             ..spent(p, 3, 60, 400_000, 25)
         };
         assert_eq!(of(&[nothing, round]), None, "a ping the program said cost nothing");
         let unpriced = Spent {
-            unpriced: true,
+            took: Took {
+                unpriced: true,
+                ..spent(p, 3, 60, 400_000, 25).took
+            },
             ..spent(p, 3, 60, 400_000, 25)
         };
         assert_eq!(of(&[unpriced, round]), None, "a ping whose cost was not all known");
         let old = Spent {
-            cache_written_tokens: None,
+            took: Took {
+                cache_written_tokens: None,
+                ..spent(p, 3, 60, 400_000, 25).took
+            },
             ..spent(p, 3, 60, 400_000, 25)
         };
         assert_eq!(

@@ -40,7 +40,7 @@ watches = [
   "i1_questions",
   "i1_words",
 ]
-reads = ["background", "tree", "tree_entries", "test_times"]
+reads = ["background", "tree", "tree_entries", "test_times", "code", "title", "evidence"]
 outputs = [
   "code",
   "title",
@@ -85,3 +85,7 @@ design_review = "all"
 testing = "all"
 check = "latest"
 mergeable_found = "latest"
+# What the cell handed in last, so that it is brought up to date from it.
+code = "latest"
+title = "latest"
+evidence = "latest"

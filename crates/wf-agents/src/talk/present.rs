@@ -1,0 +1,662 @@
+//! How a work stands now, in words: what it waits for, what holds it up and what called. `list`, `show` and `wait`
+//! say it alike.
+
+use flow::agents::{capital, sentence};
+use web::works::{Call, Checked, Failure, Found, Limit, Maker, Now, Outage, Pauser, Person, Until, Waited};
+
+use super::said::{Fit, duration, numbers, utc};
+use super::{clock, work_number};
+
+/// What the work does now, as a clause.
+pub(super) fn now(now: &Now, fit: Fit) -> String {
+    match now {
+        Now::Fault { words } => format!(
+            "it cannot go on, for its records are not those of a work: {}",
+            fit.text(words)
+        ),
+        Now::Broken { words } => format!("its state cannot be worked out: {}", fit.text(words)),
+        Now::Merged { .. } => "merged".to_string(),
+        Now::Cancelled { .. } => "cancelled".to_string(),
+        Now::Round {
+            cell,
+            run,
+            round,
+            queued_for: Some(runner),
+            ..
+        } => format!("a round of {cell} is under way, queued for {runner}, round {round} of run {run}"),
+        Now::Round { cell, run, round, .. } => format!("a round of {cell} is under way, round {round} of run {run}"),
+        Now::Paused {
+            at,
+            by: Pauser::Owner,
+            ran,
+            why,
+            waits_for,
+            open,
+        } => format!(
+            "{}{}",
+            not_started(*ran),
+            owner_paused(at, why.as_deref(), waits_for, open, fit)
+        ),
+        Now::Paused {
+            at,
+            by: Pauser::Engine,
+            ran,
+            why: Some(why),
+            ..
+        } => format!(
+            "{}paused at {at} by the engine. {}",
+            not_started(*ran),
+            sentence(&fit.text(why))
+        ),
+        Now::Paused {
+            at,
+            by: Pauser::Engine,
+            ran,
+            why: None,
+            ..
+        } => format!(
+            "{}paused at {at} by the engine, which gave no reason",
+            not_started(*ran)
+        ),
+        Now::Waits { at, on } => {
+            let on: Vec<String> = on.iter().map(|on| waited(on, fit)).collect();
+            format!("waits at {at} for {}", on.join("; and for "))
+        }
+        Now::Next { cell } => format!("about to go on at {cell}"),
+        Now::Stalled { at, why, .. } => format!("stalled at {at}. {}", fit.text(why)),
+    }
+}
+
+/// What begins the words of a pause of a work that has begun no round: that it has not started, as the page says it.
+fn not_started(ran: bool) -> &'static str {
+    if ran { "" } else { "not started, " }
+}
+
+/// The reason a pause was made for, where it gave one, as the end of a line that says the pause: `: ` and the reason,
+/// as `fit` gives it.
+pub(super) fn reason_clause(why: Option<&str>, fit: Fit) -> String {
+    match why {
+        Some(why) if !why.trim().is_empty() => format!(": {}", fit.text(why)),
+        _ => String::new(),
+    }
+}
+
+/// The owner's pause, as a clause: where it is, until which items have merged or been cancelled where it waits for
+/// items, or that what it waited for is over, and why where the owner said.
+fn owner_paused(at: &str, why: Option<&str>, waits_for: &[u64], open: &[u64], fit: Fit) -> String {
+    let each = |items: &[u64]| match items {
+        [_] => numbers(items),
+        _ => format!("each of {}", numbers(items)),
+    };
+    let waits = match (waits_for.is_empty(), open.is_empty()) {
+        (true, _) => String::new(),
+        (false, false) => format!(" until {} merges or is cancelled", each(open)),
+        (false, true) => format!(
+            ", and what it waited for is over: {} merged or was cancelled",
+            each(waits_for)
+        ),
+    };
+    format!("paused at {at}{waits}{}", reason_clause(why, fit))
+}
+
+/// What a work waits for, as a clause.
+fn waited(waited: &Waited, fit: Fit) -> String {
+    match waited {
+        Waited::Call {
+            call,
+            who: Some(who),
+            what,
+            ..
+        } => format!("the {} to answer call {call}: {}", person(*who), called(what, fit)),
+        Waited::Call {
+            call,
+            who: None,
+            what,
+            held: Some(held),
+            ..
+        } => format!(
+            "call {call}, {}, held until {} ({} in a row): {}",
+            called(what, fit),
+            utc(held.until),
+            held.failed,
+            obstacle(held.obstacle),
+        ),
+        Waited::Call {
+            call,
+            who: None,
+            what,
+            machine: Some(machine),
+            ..
+        } => format!(
+            "call {call}, {}, waiting since {} for its turn on the machine {}, where one measurement runs at a time, \
+             {}",
+            called(what, fit),
+            utc(machine.since),
+            machine.machine,
+            match machine.behind {
+                Some(work) => format!("behind work {work}", work = work_number(work)),
+                None => "behind a run there the engine's turns do not hold".to_string(),
+            },
+        ),
+        Waited::Call {
+            call,
+            who: None,
+            what,
+            at,
+            queued_for,
+            ..
+        } => match (at, queued_for) {
+            (Some(at), Some(runner)) => format!("call {call}, {}, queued for {runner} at {at}", called(what, fit)),
+            (Some(at), None) => format!("call {call}, {}, running at {at}", called(what, fit)),
+            (None, _) => format!("call {call}, {}", called(what, fit)),
+        },
+        Waited::Precondition { words, by, .. } => {
+            let by: Vec<String> = by.iter().map(maker).collect();
+            format!("{}: {}", by.join(" or "), fit.text(words))
+        }
+        Waited::Limit { runs, by } => {
+            let times = if *runs == 1 {
+                "once".to_string()
+            } else {
+                format!("{runs} times in a row")
+            };
+            format!("the owner to let it go on, {by} having sent it back {times}")
+        }
+        Waited::Calls { runs } => format!(
+            "the owner to let it go on, its last {runs} runs having each asked for calls and dealt with nothing"
+        ),
+        Waited::Slot {} => "a free slot".to_string(),
+        Waited::Answer { question } => format!("the owner to answer the question {question}"),
+        Waited::Turn { holder, .. } => {
+            let holder = work_number(*holder);
+            format!("the project's turn to check and merge, which work {holder} has")
+        }
+        Waited::Agents { outage: o } => match o.first {
+            Some(first) => {
+                let what = if o.service == web::works::Service::Host {
+                    "act"
+                } else {
+                    "round"
+                };
+                let first = work_number(first);
+                format!("{first}'s {what} to come back: it is well again, and that {what} goes first")
+            }
+            None => format!("the agents' rounds to begin again, as {}", cause(o)),
+        },
+        Waited::Stopping { since } => format!(
+            "the engine to start again, as it was asked to stop {} ago",
+            duration(clock().saturating_sub(*since))
+        ),
+        Waited::Outside { source, cell, why } => {
+            format!("the outside ({source}), before {cell} runs again: {}", fit.text(why))
+        }
+        Waited::Items { items } => format!("the items it depends on to merge: {}", numbers(items)),
+        Waited::New { block, by } => {
+            let by: Vec<String> = by.iter().map(maker).collect();
+            format!("{}: a new version of {block}", by.join(" or "))
+        }
+    }
+}
+
+/// What a wait every work shares has as its cause, as the latest check of the outside found it or else as the round
+/// that met it did, as a clause.
+fn cause(outage: &Outage) -> &'static str {
+    let failure = match &outage.checked {
+        Some(Checked {
+            found: Found::Down { failure, .. },
+            ..
+        }) if outage.holds => Some(*failure),
+        _ => None,
+    };
+    // default: a failure the check did not find leaves the round's own failure to be said.
+    match failure.unwrap_or(outage.failure) {
+        Failure::UsageLimit => "the account's usage limit was reached",
+        Failure::CannotRun => "the agents' command line cannot run",
+        Failure::Offline => "the network cannot be reached",
+        Failure::Unavailable => "the agents' service is down, overloaded or not answering",
+        _ if failure.is_some() => "the engine's check of the outside failed",
+        _ => "a round failed for a cause every work shares",
+    }
+}
+
+/// A wait every work shares, in sentences: what is down and since when; what the engine does next, moving to another
+/// account included where the owner lets it; what the latest check of the outside found, where it found it down; and the
+/// round that met it, with what it said.
+fn outage(outage: &Outage) -> String {
+    let what = capital(cause(outage));
+    let until = match (outage.until, outage.first) {
+        (Until::Checked { at }, _) => format!(
+            "The engine checks the outside itself at {}, touching no work's session, and one round goes first once it \
+             is well.",
+            utc(at)
+        ),
+        (Until::Well { at }, Some(first)) => format!(
+            "The engine's check at {} found it well: {first}'s round goes first, and every work goes on once it comes \
+             back.",
+            utc(at),
+            first = work_number(first)
+        ),
+        (Until::Well { at }, None) => format!(
+            "The engine's check at {} found it well, and one round goes first.",
+            utc(at)
+        ),
+        (Until::Looked { .. }, Some(first)) => {
+            let first = work_number(first);
+            format!("A look reached the host: {first}'s act goes first, and every act goes on once it comes back.")
+        }
+        (Until::Looked { at }, None) => format!(
+            "The host is looked at from {} every half minute, and one act goes first once it is reached.",
+            utc(at)
+        ),
+    };
+    // Where the owner lets the engine move at a usage limit and another account may yet be moved to, the wait ends
+    // by that as well as by the limit's reset.
+    let moves = if outage.may_move && outage.holds {
+        " The engine also checks the other accounts and moves every work to the first one it finds well."
+    } else {
+        ""
+    };
+    let checked = match &outage.checked {
+        Some(
+            checked @ Checked {
+                found: Found::Down { why, .. },
+                ..
+            },
+        ) if outage.holds => format!(
+            " The check at {}, the {} in the wait, found it down. {}",
+            utc(checked.at),
+            ordinal(checked.taken),
+            sentence(why)
+        ),
+        _ => String::new(),
+    };
+    format!(
+        "{what} since {}. {until}{moves}{checked} Round {} of run {} of {} met it. {}",
+        utc(outage.since),
+        outage.round,
+        outage.run,
+        work_number(outage.work),
+        sentence(&outage.why)
+    )
+}
+
+/// The wait every work shares, as one line, for `list` and `wait` alike. While it holds rounds, it says that none begins
+/// (for how long, where that is known), what is down and what the owner does about it (`mend`, where there is one).
+/// Once the engine's check found the outside well and it holds nothing, it says in the past what was down and that it
+/// was found well, and gives nothing to mend.
+pub(super) fn shared_wait(o: &Outage, held: Option<&str>, mend: Option<&str>) -> String {
+    if !o.holds {
+        return outage_over(o);
+    }
+    // default: a wait not held for a time leaves the clause out.
+    let held = held.map_or_else(String::new, |held| format!(", for {held}"));
+    // default: a wait with nothing said to mend it leaves the clause out.
+    let mend = mend.map_or_else(String::new, |mend| format!(" {}", sentence(mend)));
+    format!("No agent's round of any work begins{held}. {}{mend}", outage(o))
+}
+
+/// A wait every work shares that holds nothing any more, in the past: what was down, since when, that the engine's
+/// check found it well where it did, and the round that met it, with what it said.
+fn outage_over(outage: &Outage) -> String {
+    let what = capital(match outage.failure {
+        Failure::UsageLimit => "the account's usage limit was reached",
+        Failure::CannotRun => "the agents' command line could not run",
+        Failure::Offline => "the network could not be reached",
+        Failure::Unavailable => "the agents' service was down, overloaded or not answering",
+        _ => "a round failed for a cause every work shares",
+    });
+    let well = match outage.until {
+        Until::Well { at } => format!(" The engine's check at {} found it well.", utc(at)),
+        Until::Checked { .. } | Until::Looked { .. } => String::new(),
+    };
+    format!(
+        "{what} from {}.{well} Round {} of run {} of {} met it. {}",
+        utc(outage.since),
+        outage.round,
+        outage.run,
+        work_number(outage.work),
+        sentence(&outage.why)
+    )
+}
+
+/// A count as a place in order: 1st, 2nd, 3rd, 4th, 11th, 21st.
+fn ordinal(n: u32) -> String {
+    let end = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{end}")
+}
+
+/// What kept the host from carrying a call out for now, as a clause.
+fn obstacle(obstacle: web::works::Obstacle) -> &'static str {
+    match obstacle {
+        web::works::Obstacle::Limit => "GitHub's limit on its requests",
+        web::works::Obstacle::Fault => "GitHub failed",
+        web::works::Obstacle::NoRunner => "no machine took the run",
+        web::works::Obstacle::Network => "the network failed",
+    }
+}
+
+/// What a call is, as a clause.
+fn called(call: &Call, fit: Fit) -> String {
+    match call {
+        Call::Tool { name, input } => match fit {
+            Fit::Excerpt(work) => format!("the tool {name} (its input is in `wf-agents show {work}`)"),
+            Fit::Whole | Fit::Within(_) => format!("the tool {name} on {}", fit.quoted(input)),
+        },
+        Call::Question { question, .. } => fit.quoted(question),
+        Call::AtLimit {
+            limit: Limit::Returns { sent_back },
+        } => format!("its run reached its limit, {sent_back} returns having been sent back"),
+        Call::AtLimit {
+            limit: Limit::Calls { made },
+        } => format!("its run reached its limit, {made} calls having been made"),
+        Call::Wait {
+            until,
+            failed,
+            obstacle: None,
+        } => format!(
+            "the engine's wait until {}, before the round that failed in passing ({failed} in a row) is tried again",
+            utc(*until)
+        ),
+        Call::Wait {
+            until,
+            failed,
+            obstacle: Some(why),
+        } => format!(
+            "the engine's wait until {}, before the round the host kept from running is tried again: {} ({failed} in a row)",
+            utc(*until),
+            obstacle(*why)
+        ),
+    }
+}
+
+/// Who can make a precondition hold, as a noun.
+fn maker(maker: &Maker) -> String {
+    match maker {
+        Maker::Owner => "the owner".to_string(),
+        Maker::Outside { source } => format!("the outside ({source})"),
+        Maker::Cell { cell } => format!("cell {cell}"),
+    }
+}
+
+fn person(person: Person) -> &'static str {
+    match person {
+        Person::Owner => "owner",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::talk::fixtures::long_text;
+
+    // The owner's pause is said with why, and with the items it waits for until each has merged or been cancelled, and that
+    // what it waited for is over once each has; one with neither is said as it always was, and the engine's keeps its words.
+    #[test]
+    fn the_owners_pause_is_said_with_its_reason_and_the_items_it_waits_for_until_they_end() {
+        let paused = |by, why: Option<&str>, waits_for: &[u64], open: &[u64]| {
+            now(
+                &Now::Paused {
+                    at: "plan".to_string(),
+                    by,
+                    ran: true,
+                    why: why.map(str::to_string),
+                    waits_for: waits_for.to_vec(),
+                    open: open.to_vec(),
+                },
+                Fit::Excerpt(7),
+            )
+        };
+        let owner = Pauser::Owner;
+        assert_eq!(paused(owner, None, &[], &[]), "paused at plan");
+        assert_eq!(
+            paused(owner, Some("After the base."), &[], &[]),
+            "paused at plan: After the base."
+        );
+        assert_eq!(
+            paused(owner, None, &[12], &[12]),
+            "paused at plan until #12 merges or is cancelled"
+        );
+        assert_eq!(
+            paused(owner, Some("After both."), &[12, 14], &[12, 14]),
+            "paused at plan until each of #12 and #14 merges or is cancelled: After both."
+        );
+        assert_eq!(
+            paused(owner, Some("After both."), &[12, 14], &[14]),
+            "paused at plan until #14 merges or is cancelled: After both."
+        );
+        assert_eq!(
+            paused(owner, None, &[12, 14], &[]),
+            "paused at plan, and what it waited for is over: each of #12 and #14 merged or was cancelled"
+        );
+        assert_eq!(
+            paused(Pauser::Engine, Some("A round failed"), &[], &[]),
+            "paused at plan by the engine. A round failed."
+        );
+        // A reason cut to its first line says so, and where the whole is, wherever the pause is said.
+        assert_eq!(
+            paused(owner, Some("After the base.\nThen the page."), &[], &[]),
+            "paused at plan: After the base. (cut; more in `wf-agents show 7`)"
+        );
+    }
+
+    // A work the wait every work shares holds while one round goes first says it waits for that round, not for the
+    // cause the check found gone, and for the act that goes first where the wait is the acts'. Microseconds.
+    #[test]
+    fn a_work_held_while_one_round_goes_first_says_it_waits_for_that_one() {
+        let mut outage = Outage {
+            service: web::works::Service::Agents,
+            failure: Failure::Offline,
+            why: "Unable to connect to API".to_string(),
+            work: 1,
+            run: 2,
+            round: 1,
+            since: 0,
+            checked: Some(Checked {
+                at: 30_000,
+                taken: 1,
+                found: Found::Well,
+            }),
+            until: Until::Well { at: 30_000 },
+            holds: true,
+            first: Some(3),
+            may_move: false,
+            unchecked: false,
+        };
+        assert_eq!(
+            waited(&Waited::Agents { outage: outage.clone() }, Fit::Whole),
+            "W3's round to come back: it is well again, and that round goes first"
+        );
+        outage.service = web::works::Service::Host;
+        assert_eq!(
+            waited(&Waited::Agents { outage: outage.clone() }, Fit::Whole),
+            "W3's act to come back: it is well again, and that act goes first"
+        );
+        outage.first = None;
+        assert!(
+            waited(&Waited::Agents { outage }, Fit::Whole).starts_with("the agents' rounds to begin again, as "),
+            "a wait no round goes first in says its cause"
+        );
+    }
+
+    // A cell at its limit of send-backs names the cell that sent it back, and a single send is said once, not "1 times".
+    // Fails where the sender is left out or the count is said as it is for a row.
+    #[test]
+    fn a_cell_at_its_limit_of_send_backs_names_the_cell_that_sent_it_back() {
+        let limit = |runs| Waited::Limit {
+            runs,
+            by: "T2".to_string(),
+        };
+        assert_eq!(
+            waited(&limit(3), Fit::Whole),
+            "the owner to let it go on, T2 having sent it back 3 times in a row"
+        );
+        assert_eq!(
+            waited(&limit(1), Fit::Whole),
+            "the owner to let it go on, T2 having sent it back once"
+        );
+    }
+
+    #[test]
+    fn a_work_waiting_for_items_is_said_to_wait_for_them_to_merge() {
+        let items = Waited::Items { items: vec![5, 7] };
+        assert_eq!(
+            waited(&items, Fit::Whole),
+            "the items it depends on to merge: #5 and #7"
+        );
+    }
+
+    // The engine's wait before a round is tried again is said with the time it is until and how many times in a row, and,
+    // where the host only kept the round's act from running for now, what kept it.
+    #[test]
+    fn the_engines_wait_before_a_round_is_said_with_what_kept_the_host_where_the_host_did() {
+        use web::works::Obstacle;
+        let wait = |obstacle| {
+            called(
+                &Call::Wait {
+                    until: 1_700_000_000_000,
+                    failed: 3,
+                    obstacle,
+                },
+                Fit::Whole,
+            )
+        };
+        let until = utc(1_700_000_000_000);
+        assert_eq!(
+            wait(None),
+            format!(
+                "the engine's wait until {until}, before the round that failed in passing (3 in a row) is tried again"
+            )
+        );
+        for (obstacle, why) in [
+            (Obstacle::Limit, "GitHub's limit on its requests"),
+            (Obstacle::Fault, "GitHub failed"),
+            (Obstacle::NoRunner, "no machine took the run"),
+            (Obstacle::Network, "the network failed"),
+        ] {
+            assert_eq!(
+                wait(Some(obstacle)),
+                format!(
+                    "the engine's wait until {until}, before the round the host kept from running is tried again: {why} (3 in a row)"
+                )
+            );
+        }
+    }
+
+    // A call the host could not carry out for now is said with the time its wait is until, how many times in a row it
+    // was held and what kept the host, and a call not held as it was.
+    #[test]
+    fn a_call_held_is_said_with_the_time_of_its_wait_and_what_kept_the_host() {
+        let call = |held| Waited::Call {
+            call: 2,
+            who: None,
+            what: Call::Tool {
+                name: "run_tests".to_string(),
+                input: "x".to_string(),
+            },
+            made: 1,
+            at: None,
+            queued_for: None,
+            machine: None,
+            held,
+        };
+        let held = |obstacle| {
+            Some(web::works::HeldCall {
+                until: 1_700_000_000_000,
+                failed: 2,
+                obstacle,
+            })
+        };
+        let said = |obstacle| waited(&call(held(obstacle)), Fit::Whole);
+        let until = utc(1_700_000_000_000);
+        assert_eq!(
+            said(web::works::Obstacle::Limit),
+            format!(
+                "call 2, the tool run_tests on \"x\", held until {until} (2 in a row): GitHub's limit on its requests"
+            )
+        );
+        assert!(said(web::works::Obstacle::Fault).ends_with(": GitHub failed"));
+        assert!(said(web::works::Obstacle::NoRunner).ends_with(": no machine took the run"));
+        assert!(said(web::works::Obstacle::Network).ends_with(": the network failed"));
+        assert_eq!(waited(&call(None), Fit::Whole), "call 2, the tool run_tests on \"x\"");
+        // A call that waits for its turn on a machine says which and since when.
+        let waits = Waited::Call {
+            call: 2,
+            who: None,
+            what: Call::Tool {
+                name: "run_tests".to_string(),
+                input: "x".to_string(),
+            },
+            made: 1,
+            at: None,
+            queued_for: None,
+            machine: Some(web::works::MachineWait {
+                machine: "14900k".to_string(),
+                since: 1_700_000_000_000,
+                behind: Some(33),
+            }),
+            held: None,
+        };
+        assert_eq!(
+            waited(&waits, Fit::Whole),
+            format!(
+                "call 2, the tool run_tests on \"x\", waiting since {until} for its turn on the machine 14900k, where \
+                 one measurement runs at a time, behind work W33"
+            )
+        );
+    }
+
+    // A work that waits for two things says both: a long text of the first is cut where it enters the clause, and the
+    // second is whole after it.
+    #[test]
+    fn a_work_waiting_for_two_things_keeps_the_second_whole() {
+        let on = vec![
+            Waited::Outside {
+                source: "main".to_string(),
+                cell: "merge".to_string(),
+                why: long_text(),
+            },
+            Waited::Slot {},
+        ];
+        let said = now(
+            &Now::Waits {
+                at: "merge".to_string(),
+                on,
+            },
+            Fit::Excerpt(4),
+        );
+        assert!(
+            said.ends_with("(cut; more in `wf-agents show 4`); and for a free slot"),
+            "{said}"
+        );
+    }
+
+    // A tool's call is named by the tool in a list and its input, a request's JSON, is left to `show`, which gives it.
+    #[test]
+    fn a_tool_call_is_named_without_its_input_in_the_list() {
+        let input = format!("{{\"checks\":[\"{}\"]}}", "lint".repeat(1_000));
+        let tool = Waited::Call {
+            call: 2,
+            who: None,
+            what: Call::Tool {
+                name: "run_tests".to_string(),
+                input: input.clone(),
+            },
+            made: 0,
+            at: None,
+            queued_for: None,
+            machine: None,
+            held: None,
+        };
+        assert_eq!(
+            waited(&tool, Fit::Excerpt(4)),
+            "call 2, the tool run_tests (its input is in `wf-agents show 4`)"
+        );
+        assert!(waited(&tool, Fit::Whole).contains(&"lint".repeat(1_000)));
+    }
+}

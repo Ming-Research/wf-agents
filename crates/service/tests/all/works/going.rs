@@ -104,7 +104,7 @@ async fn each_round_takes_the_time_the_script_gives_it() {
         .time_of(kept.records.returned.iter().find(|r| r.run == plan).unwrap().at)
         .unwrap();
     assert_eq!(ended.0 - began.0, 1500);
-    assert_eq!(kept.spent[&(plan, 1)].usd_micros, 21000);
+    assert_eq!(kept.spent[&(plan, 1)].took.usd_micros, 21000);
     // The engine's own act takes no cost.
     let merge = kept.records.started.last().unwrap().run;
     assert_eq!(kept.spent[&(merge, 1)], work::Spent::NOTHING);

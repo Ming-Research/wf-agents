@@ -8,17 +8,26 @@ use decide::{
     Held, Hurried, LetGo, OutsideMerge, Pause, PutIn, Questioned, Returned, Round, RunId, Seq, Started, Write, Written,
     holds_nothing,
 };
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::types::ToSql;
+use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work::timed::{Base, Job, Reading, Short, ShortHow, ShortOfTime, Source, Step, Test};
 use work::{
     BeganOn, Filled, ForkBegan, Forked, KeptTime, LaunchId, LeftBehind, Measured, Measures, MergeSent, MergeSettled,
     Merged, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn, Remark, SaidSession, Session, Spent, Talked, Time,
-    Timed, Work,
+    Timed, Took, Work,
 };
 
 use crate::{Divergence, Entry, Fault, WorkNumber, cached, execute};
+
+/// The columns of a table that hold what a [`Took`] holds, in the order [`took_at`] reads them and [`took_params`] gives
+/// them: every table that keeps what a call took has these, so that a kind of token is added to them in one place.
+macro_rules! took_columns {
+    () => {
+        "usd_micros, uncached_tokens, cache_written_tokens, cached_tokens, output_tokens, unpriced"
+    };
+}
 
 /// Everything kept of the work.
 pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
@@ -462,19 +471,17 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
 
     out.spent = rows(
         db,
-        "SELECT run, round, usd_micros, uncached_tokens, cache_written_tokens, cached_tokens, output_tokens, \
-         context_tokens, compactions, unpriced FROM spent WHERE work = ?1",
+        concat!(
+            "SELECT run, round, ",
+            took_columns!(),
+            ", context_tokens, compactions FROM spent WHERE work = ?1"
+        ),
         w,
         |row| {
             let spent = Spent {
-                usd_micros: row.get(2)?,
-                uncached_tokens: row.get(3)?,
-                cache_written_tokens: row.get(4)?,
-                cached_tokens: row.get(5)?,
-                output_tokens: row.get(6)?,
-                context_tokens: row.get(7)?,
-                compactions: row.get(8)?,
-                unpriced: row.get(9)?,
+                took: took_at(row, 2)?,
+                context_tokens: row.get(8)?,
+                compactions: row.get(9)?,
             };
             Ok(((RunId(row.get(0)?), row.get(1)?), spent))
         },
@@ -584,8 +591,11 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     }
     out.pinged = rows(
         db,
-        "SELECT at, line, session, usd_micros, uncached_tokens, cache_written_tokens, cached_tokens, output_tokens, \
-         context_tokens, compactions, failed, unpriced FROM pinged WHERE work = ?1 ORDER BY at",
+        concat!(
+            "SELECT at, line, session, ",
+            took_columns!(),
+            ", context_tokens, compactions, failed FROM pinged WHERE work = ?1 ORDER BY at"
+        ),
         w,
         |row| {
             Ok(Pinged {
@@ -593,16 +603,11 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 line: row.get(1)?,
                 session: row.get(2)?,
                 spent: Spent {
-                    usd_micros: row.get(3)?,
-                    uncached_tokens: row.get(4)?,
-                    cache_written_tokens: row.get(5)?,
-                    cached_tokens: row.get(6)?,
-                    output_tokens: row.get(7)?,
-                    context_tokens: row.get(8)?,
-                    compactions: row.get(9)?,
-                    unpriced: row.get(11)?,
+                    took: took_at(row, 3)?,
+                    context_tokens: row.get(9)?,
+                    compactions: row.get(10)?,
                 },
-                failed: row.get(10)?,
+                failed: row.get(11)?,
             })
         },
     )?;
@@ -634,20 +639,18 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     out.forked = rows(
         db,
-        "SELECT at, run, round, usd_micros, uncached_tokens, cache_written_tokens, cached_tokens, output_tokens, \
-         unpriced FROM forked WHERE work = ?1 ORDER BY at",
+        concat!(
+            "SELECT at, run, round, ",
+            took_columns!(),
+            " FROM forked WHERE work = ?1 ORDER BY at"
+        ),
         w,
         |row| {
             Ok(Forked {
                 at: Seq(row.get(0)?),
                 run: RunId(row.get(1)?),
                 round: row.get(2)?,
-                usd_micros: row.get(3)?,
-                unpriced: row.get(8)?,
-                uncached_tokens: row.get(4)?,
-                cache_written_tokens: row.get(5)?,
-                cached_tokens: row.get(6)?,
-                output_tokens: row.get(7)?,
+                took: took_at(row, 3)?,
             })
         },
     )?;
@@ -1331,22 +1334,17 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     for ((run, round), s) in spent {
         execute(
             db,
-            "INSERT INTO spent (work, run, round, usd_micros, uncached_tokens, cache_written_tokens, cached_tokens, \
-             output_tokens, context_tokens, compactions, unpriced) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            params![
-                w,
-                run.0,
-                round,
-                s.usd_micros,
-                s.uncached_tokens,
-                s.cache_written_tokens,
-                s.cached_tokens,
-                s.output_tokens,
-                s.context_tokens,
-                s.compactions,
-                s.unpriced
-            ],
+            concat!(
+                "INSERT INTO spent (work, run, round, ",
+                took_columns!(),
+                ", context_tokens, compactions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
+            ),
+            params_from_iter(
+                [&w as &dyn ToSql, &run.0, &round]
+                    .into_iter()
+                    .chain(took_params(&s.took))
+                    .chain([&s.context_tokens as &dyn ToSql, &s.compactions]),
+            ),
         )?;
     }
     for s in sessions {
@@ -1426,24 +1424,18 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         let s = &p.spent;
         execute(
             db,
-            "INSERT INTO pinged (work, at, line, session, usd_micros, uncached_tokens, cache_written_tokens, \
-             cached_tokens, output_tokens, context_tokens, compactions, failed, unpriced) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-            params![
-                w,
-                p.at.0,
-                p.line,
-                p.session,
-                s.usd_micros,
-                s.uncached_tokens,
-                s.cache_written_tokens,
-                s.cached_tokens,
-                s.output_tokens,
-                s.context_tokens,
-                s.compactions,
-                p.failed,
-                s.unpriced
-            ],
+            concat!(
+                "INSERT INTO pinged (work, at, line, session, ",
+                took_columns!(),
+                ", context_tokens, compactions, failed) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
+            ),
+            params_from_iter(
+                [&w as &dyn ToSql, &p.at.0, &p.line, &p.session]
+                    .into_iter()
+                    .chain(took_params(&s.took))
+                    .chain([&s.context_tokens as &dyn ToSql, &s.compactions, &p.failed]),
+            ),
         )?;
     }
     for f in fork_began {
@@ -1463,20 +1455,16 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     for f in forked {
         execute(
             db,
-            "INSERT INTO forked (work, at, run, round, usd_micros, uncached_tokens, cache_written_tokens, \
-             cached_tokens, output_tokens, unpriced) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                w,
-                f.at.0,
-                f.run.0,
-                f.round,
-                f.usd_micros,
-                f.uncached_tokens,
-                f.cache_written_tokens,
-                f.cached_tokens,
-                f.output_tokens,
-                f.unpriced
-            ],
+            concat!(
+                "INSERT INTO forked (work, at, run, round, ",
+                took_columns!(),
+                ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
+            ),
+            params_from_iter(
+                [&w as &dyn ToSql, &f.at.0, &f.run.0, &f.round]
+                    .into_iter()
+                    .chain(took_params(&f.took)),
+            ),
         )?;
     }
     for p in pulls {
@@ -1642,6 +1630,30 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         )?;
     }
     Ok(())
+}
+
+/// The [`Took`] in the six columns of a row from this one on ([`took_columns`]).
+fn took_at(row: &Row<'_>, first: usize) -> rusqlite::Result<Took> {
+    Ok(Took {
+        usd_micros: row.get(first)?,
+        uncached_tokens: row.get(first + 1)?,
+        cache_written_tokens: row.get(first + 2)?,
+        cached_tokens: row.get(first + 3)?,
+        output_tokens: row.get(first + 4)?,
+        unpriced: row.get(first + 5)?,
+    })
+}
+
+/// What a [`Took`] gives for the six columns of [`took_columns`], in their order.
+fn took_params(took: &Took) -> [&dyn ToSql; 6] {
+    [
+        &took.usd_micros,
+        &took.uncached_tokens,
+        &took.cache_written_tokens,
+        &took.cached_tokens,
+        &took.output_tokens,
+        &took.unpriced,
+    ]
 }
 
 /// The rows the query finds for the work, each as the closure reads it.

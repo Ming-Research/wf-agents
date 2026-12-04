@@ -585,7 +585,10 @@ fn planned_in(driver: &mut driver::Driver, project: &str, at: u64, ms: u64, usd:
         value: None,
     };
     let spent = engine::Spent {
-        usd_micros: usd,
+        took: engine::Took {
+            usd_micros: usd,
+            ..engine::Took::NOTHING
+        },
         ..engine::Spent::NOTHING
     };
     let returned = engine::Event::Returned {
@@ -763,18 +766,18 @@ fn what_a_work_spent_on_a_fork_is_counted_in_the_system_view_in_its_total_its_we
     .unwrap();
     let work = planned(&mut driver, START, 10 * S, 1_000);
     let run = driver.work(work).unwrap().work.records.rounds[0].run;
-    let spent = engine::Spent {
+    let took = engine::Took {
         usd_micros: 7_000,
         uncached_tokens: 10,
         cached_tokens: 20,
         output_tokens: 3,
-        ..engine::Spent::NOTHING
+        ..engine::Took::NOTHING
     };
     happened(
         &mut driver,
         START + 60 * S,
         work,
-        engine::Event::Forked { run, round: 1, spent },
+        engine::Event::Forked { run, round: 1, took },
     );
     let now = work::Time(START + 600 * S);
     let usd = |value: &Value| value["usdMicros"].as_u64().unwrap();
@@ -852,18 +855,18 @@ fn what_the_span_spent_is_given_by_the_project_of_each_work_and_adds_up_to_the_s
     planned_in(&mut driver, "trial", START + 60 * S, 10 * S, 2_000);
     planned_in(&mut driver, "other", START + 120 * S, 10 * S, 50_000);
     let run = driver.work(first).unwrap().work.records.rounds[0].run;
-    let spent = engine::Spent {
+    let took = engine::Took {
         usd_micros: 7_000,
         uncached_tokens: 10,
         cached_tokens: 20,
         output_tokens: 3,
-        ..engine::Spent::NOTHING
+        ..engine::Took::NOTHING
     };
     happened(
         &mut driver,
         START + 300 * S,
         first,
-        engine::Event::Forked { run, round: 1, spent },
+        engine::Event::Forked { run, round: 1, took },
     );
     let now = work::Time(START + 600 * S);
     let by_project = |system: &Value| -> Vec<(Value, u64, u64)> {
@@ -1448,15 +1451,15 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
         "no work changed, the rounds under way only went on"
     );
     let run = driver.work(first).unwrap().work.records.rounds[0].run;
-    let spent = engine::Spent {
+    let took = engine::Took {
         usd_micros: 7_000,
-        ..engine::Spent::NOTHING
+        ..engine::Took::NOTHING
     };
     happened(
         &mut driver,
         START + 400 * S,
         first,
-        engine::Event::Forked { run, round: 1, spent },
+        engine::Event::Forked { run, round: 1, took },
     );
     assert_eq!(read(&driver, START + 500 * S), 1, "the work that forked alone");
     let item = driver.work(asked).unwrap().item.number;

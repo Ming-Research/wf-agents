@@ -15,4 +15,5 @@ fn the_deliver_flow_compiles() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(said.starts_with("deliver compiles: 1 cell, "), "{said}");
+    assert_eq!(said.lines().count(), 1, "{said}");
 }

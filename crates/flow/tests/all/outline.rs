@@ -117,7 +117,8 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
             "tree_entries",
             "test_times",
             "test_runs",
-            "expected_files"
+            "expected_files",
+            "needs_testing"
         ]
     );
     // The tests' times are read where the change and its tests are written and judged, and watched by no cell: what the

@@ -38,11 +38,11 @@ fn has() -> Has {
     }
 }
 
-fn engineer() -> Source {
+pub(super) fn engineer() -> Source {
     flow::read(&dir()).expect("the engineer's flow is read")
 }
 
-fn compiled(source: &Source) -> Compiled {
+pub(super) fn compiled(source: &Source) -> Compiled {
     flow::compile(source, &has())
         .unwrap_or_else(|faults| panic!("the engineer's flow should compile: {}", test_support::short(&faults)))
 }

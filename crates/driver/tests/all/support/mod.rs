@@ -37,7 +37,7 @@ use driver::{
     Asked, Check, Children, Crowded, DEPENDENCIES, Driver, Failed, Fault, FirstWrite, Found, MERGED, NewItem, Todo,
     WAITING,
 };
-use engine::{Ask, Back, Came, Effect, Event, Given, Handed, Moment, Spent, Time, Work};
+use engine::{Ask, Back, Came, Effect, Event, Given, Handed, Moment, Spent, Time, Took, Work};
 use flow::{Compiled, Has, Kind, Source, compile};
 use rusqlite::Connection;
 use rusqlite::types::Value;
@@ -2581,10 +2581,13 @@ pub fn proper(flow: &Compiled, cell: &str) -> Came {
 /// What a round took, told apart by this number.
 pub fn spent(n: u64) -> Spent {
     Spent {
-        usd_micros: 7 * n,
-        uncached_tokens: 11 * n,
-        cached_tokens: 13 * n,
-        output_tokens: 17 * n,
+        took: Took {
+            usd_micros: 7 * n,
+            uncached_tokens: 11 * n,
+            cached_tokens: 13 * n,
+            output_tokens: 17 * n,
+            ..Took::NOTHING
+        },
         ..Spent::NOTHING
     }
 }

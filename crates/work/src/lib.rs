@@ -283,12 +283,7 @@ impl Work {
             at: f.at,
             kind: BesideKind::Fork,
             spent: Spent {
-                usd_micros: f.usd_micros,
-                unpriced: f.unpriced,
-                uncached_tokens: f.uncached_tokens,
-                cache_written_tokens: f.cache_written_tokens,
-                cached_tokens: f.cached_tokens,
-                output_tokens: f.output_tokens,
+                took: f.took,
                 ..Spent::NOTHING
             },
         });
@@ -467,14 +462,15 @@ impl Moment {
     }
 }
 
-/// What a round took, as whatever ran it reports (principle `measure-speed-and-cost`). An act of the engine's own
-/// takes none of these: its round is reported with [`Spent::NOTHING`]. What a program that may have run took and was
-/// not read is [`Spent::not_known`]: the type has no default, so that a spend not read cannot be written as nothing
-/// (principle `nothing-passes-for-normal`).
+/// What a call to the model took: its cost and the tokens it sent and got back, as whatever ran it reports (principle
+/// `measure-speed-and-cost`). What a round, a keep-warm ping and a fork each took has these, so that a kind of token
+/// is added here once. A call of the engine's own takes none of these: it is [`Took::NOTHING`]. What a program that may
+/// have run took and was not read is [`Took::not_known`]: the type has no default, so that a spend not read cannot be
+/// written as nothing (principle `nothing-passes-for-normal`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Spent {
+pub struct Took {
     /// Its cost, in millionths of a dollar: what the agents' program reported, and what the calls it reported no cost
-    /// of came to at their model's prices, as earlier reports of the model tell them ([`unpriced`](Spent::unpriced)).
+    /// of came to at their model's prices, as earlier reports of the model tell them ([`unpriced`](Took::unpriced)).
     pub usd_micros: u64,
     /// Whether some of its cost is not known: calls of it that the agents' program reported no cost of, of a model no
     /// earlier report prices, of which `usd_micros` holds nothing. It cost more than `usd_micros`, by how much is not
@@ -483,7 +479,7 @@ pub struct Spent {
     pub unpriced: bool,
     /// The tokens sent that were not read from the cache: those sent fresh and those written to it.
     pub uncached_tokens: u64,
-    /// Of `uncached_tokens`, those written to the cache. None where what the round took was kept before the
+    /// Of `uncached_tokens`, those written to the cache. None where what the call took was kept before the
     /// written ones were kept apart: they are then among `uncached_tokens` and not told from the tokens sent fresh.
     #[serde(default)]
     pub cache_written_tokens: Option<u64>,
@@ -491,6 +487,35 @@ pub struct Spent {
     pub cached_tokens: u64,
     /// The tokens that came back.
     pub output_tokens: u64,
+}
+
+impl Took {
+    /// What was taken where no program ran: the start of a sum, and the round of an act of the engine's own.
+    pub const NOTHING: Took = Took {
+        usd_micros: 0,
+        unpriced: false,
+        uncached_tokens: 0,
+        cache_written_tokens: None,
+        cached_tokens: 0,
+        output_tokens: 0,
+    };
+
+    /// What was taken where a program may have run and what it took was not read: its cost is not known, and counts
+    /// as nothing more in `usd_micros` (decision `a-cost-not-reported-is-priced-from-reports-or-not-known`).
+    pub const fn not_known() -> Took {
+        Took {
+            unpriced: true,
+            ..Took::NOTHING
+        }
+    }
+}
+
+/// What a round took, as whatever ran it reports: what a call took ([`Took`]), and what the session held and how often
+/// the program compacted it, which a fork keeps none of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spent {
+    #[serde(flatten)]
+    pub took: Took,
     /// The context the round ended with, in tokens: what its last call to the model was sent, read from the cache or
     /// not. None where it is not known, and for an act of the engine's own.
     #[serde(default)]
@@ -503,21 +528,15 @@ pub struct Spent {
 impl Spent {
     /// What was taken where no program ran: the start of a sum, and the round of an act of the engine's own.
     pub const NOTHING: Spent = Spent {
-        usd_micros: 0,
-        unpriced: false,
-        uncached_tokens: 0,
-        cache_written_tokens: None,
-        cached_tokens: 0,
-        output_tokens: 0,
+        took: Took::NOTHING,
         context_tokens: None,
         compactions: 0,
     };
 
-    /// What was taken where a program may have run and what it took was not read: its cost is not known, and counts
-    /// as nothing more in `usd_micros` (decision `a-cost-not-reported-is-priced-from-reports-or-not-known`).
+    /// What was taken where a program may have run and what it took was not read ([`Took::not_known`]).
     pub const fn not_known() -> Spent {
         Spent {
-            unpriced: true,
+            took: Took::not_known(),
             ..Spent::NOTHING
         }
     }
@@ -757,17 +776,46 @@ pub enum Ask {
 mod tests {
     use super::*;
 
-    fn cost(usd_micros: u64) -> Spent {
-        Spent {
+    fn took(usd_micros: u64) -> Took {
+        Took {
             usd_micros,
             unpriced: false,
             uncached_tokens: 1,
             cache_written_tokens: Some(1),
             cached_tokens: 2,
             output_tokens: 3,
+        }
+    }
+
+    fn cost(usd_micros: u64) -> Spent {
+        Spent {
+            took: took(usd_micros),
             context_tokens: Some(9),
             compactions: 1,
         }
+    }
+
+    // What a round took is written with its cost and tokens beside its context and compactions, not under a name of their
+    // own, and is read back whole, so that a kind of token added to `Took` changes no form of `Spent`. Fails where the
+    // shared part is written nested.
+    #[test]
+    fn what_a_round_took_is_written_flat() {
+        let spent = cost(7);
+        let json = serde_json::to_value(spent).expect("a spend is written");
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "usd_micros": 7,
+                "uncached_tokens": 1,
+                "cache_written_tokens": 1,
+                "cached_tokens": 2,
+                "output_tokens": 3,
+                "context_tokens": 9,
+                "compactions": 1,
+            })
+        );
+        let back: Spent = serde_json::from_value(json).expect("a spend is read");
+        assert_eq!(back, spent);
     }
 
     // What a work spent beside its rounds is its keep-warm pings' and its forks', each at its place, in the order of
@@ -786,17 +834,15 @@ mod tests {
             at: Seq(at),
             run: RunId(1),
             round: 1,
-            usd_micros: usd,
-            unpriced: false,
-            uncached_tokens: 1,
-            cache_written_tokens: Some(1),
-            cached_tokens: 2,
-            output_tokens: 3,
+            took: took(usd),
         };
         work.pinged = vec![ping(2, 10), ping(6, 30)];
         work.forked = vec![fork(4, 20), fork(8, 40)];
         let beside = work.spent_beside_rounds();
-        let seen: Vec<(u64, BesideKind, u64)> = beside.iter().map(|b| (b.at.0, b.kind, b.spent.usd_micros)).collect();
+        let seen: Vec<(u64, BesideKind, u64)> = beside
+            .iter()
+            .map(|b| (b.at.0, b.kind, b.spent.took.usd_micros))
+            .collect();
         assert_eq!(
             seen,
             [
@@ -897,12 +943,14 @@ mod tests {
             at: Seq(at),
             run: RunId(run),
             round,
-            usd_micros: 1,
-            unpriced: false,
-            uncached_tokens: 1,
-            cache_written_tokens: Some(1),
-            cached_tokens: 1,
-            output_tokens: 1,
+            took: Took {
+                usd_micros: 1,
+                unpriced: false,
+                uncached_tokens: 1,
+                cache_written_tokens: Some(1),
+                cached_tokens: 1,
+                output_tokens: 1,
+            },
         };
         let open = |work: &Work| -> Vec<(u64, usize)> { unended_forks(work).iter().map(|f| (f.run.0, f.n)).collect() };
         assert_eq!(open(&work), Vec::<(u64, usize)>::new(), "no fork began");

@@ -6,7 +6,9 @@ use decide::run::{Failure, Unmet};
 use decide::{BlockId, CallId, CellId, End, Hindrance, Obstacle, Outsider, Pauser, Retry, RunId, Seq};
 use flow::{Compiled, Kind};
 
-use work::{Ask, Call, Fill, Given, Handed, Left, Measures, Question, RanOn, Reading, Said, Short, Spent, Time, Why};
+use work::{
+    Ask, Call, Fill, Given, Handed, Left, Measures, Question, RanOn, Reading, Said, Short, Spent, Time, Took, Why,
+};
 
 use crate::remark::NoRemark;
 use crate::spoken::{NoOne, Telling, To};
@@ -183,7 +185,7 @@ pub enum Event {
     ForkBegan { run: RunId, round: usize, n: usize },
     /// A fork of the session the round of this number of the run ran in, asked a question, ended, having taken this,
     /// whether it answered or not. It is taken of a work that has ended too, and in whatever place the run's round is.
-    Forked { run: RunId, round: usize, spent: Spent },
+    Forked { run: RunId, round: usize, took: Took },
     /// The host of the work's repository found the work checked through the pull request of this number, at this
     /// address, opening it where the work had none: kept with the work where it is another than the latest kept.
     Pulled { number: u64, url: String },

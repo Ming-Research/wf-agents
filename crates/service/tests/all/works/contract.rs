@@ -10,7 +10,7 @@ use driver::Failed;
 use engine::{Came, Event};
 use service::{Act, Acted, Carriers, Fault, Message, Round, RoundReply, Rounds, Scripted, Service, TokioClock};
 use store::{Observations, Store, WorkNumber};
-use work::Spent;
+use work::{Spent, Took};
 
 use crate::works::{START, Trial, act_on, add_to, deliver_flow, new_item, trial_flow};
 
@@ -78,7 +78,7 @@ async fn the_record_of_a_fork_a_work_refuses_pauses_that_work_only() {
     let forked = Event::Forked {
         run: RunId(1),
         round: 9,
-        spent: Spent::NOTHING,
+        took: Took::NOTHING,
     };
     t.take(Message::Happened { work: a, event: forked });
     let (by, why) = pause_of(&t, a).expect("the work is paused");

@@ -14,7 +14,7 @@ use decide::run::Unmet;
 use decide::{BlockId, CallId, Seq};
 use flow::agents::{Agents, GivenKind, MessagePart, Only, Part};
 use flow::system::Settings;
-use flow::{CellSpec, Compiled, Given, InputKind, Kind, Listed};
+use flow::{CellSpec, Compiled, Given, InputKind};
 use serde::{Deserialize, Serialize};
 
 use crate::text::{self, Piece, fill, filled, join, put, with_slots, written};
@@ -342,26 +342,10 @@ pub struct Defined {
 }
 
 /// What a round of the cell is given, in the order the `context` part names (design document `data-and-context`, 14,
-/// 15, 21): each datum the definition gives it, by where it gives it, each list in its own order; and, under
-/// `outputs`, each block an agent's cell writes that nothing else gives it, as `latest`, so that the cell brings its
-/// outputs up to date from their latest versions, whoever wrote them. Such a block is sent only where the session lacks
-/// its latest version.
-pub fn given(flow: &Compiled, words: &Agents, cell: &CellSpec) -> Vec<Given> {
+/// 15, 21): each datum the definition gives it, by where it gives it, each list in its own order. A block the cell
+/// writes is given only where its file reads or watches it.
+pub fn given(words: &Agents, cell: &CellSpec) -> Vec<Given> {
     let mut given = cell.given.clone();
-    if cell.kind == Kind::Agent {
-        let place = flow.flow.place(&cell.id);
-        // default: a cell with no place has no outputs, and the `order` of the context part is checked when the files
-        // are read (`agents::read`).
-        for block in place.map_or(&[][..], |p| &flow.flow.cells()[p].outputs[..]) {
-            if !given.iter().any(|g| &g.block == block) {
-                given.push(Given {
-                    block: block.clone(),
-                    kind: InputKind::Latest,
-                    list: Listed::Outputs,
-                });
-            }
-        }
-    }
     let context = words.message.parts.iter().find(|p| p.part == Part::Context);
     // default: a message with no context part has no order, and the order of that part is checked when the files are
     // read.
@@ -397,19 +381,16 @@ pub fn defined(flow: &Compiled, words: &Agents, cell: &CellSpec) -> Vec<Defined>
         };
         match part.part {
             Part::Context => {
-                for given in &self::given(flow, words, cell) {
+                for given in &self::given(words, cell) {
                     let datum = build.datum(&given.block, given.kind);
-                    // What the cell writes and is given by nothing else is sent only where the session lacks it.
-                    let output = given.list == Listed::Outputs;
-                    let held_as = |held: Vec<Piece>| if output { Vec::new() } else { held };
                     out.push(Defined {
                         part: part.part,
                         block: Some(given.block.clone()),
                         kind: Some(given.kind),
                         only: None,
                         pieces: datum.text,
-                        held: held_as(datum.held),
-                        held_new: held_as(datum.held_new),
+                        held: datum.held,
+                        held_new: datum.held_new,
                         whole: datum.whole,
                         items: Vec::new(),
                         after: Vec::new(),
@@ -514,7 +495,7 @@ pub fn message(
         }
         match part.part {
             Part::Context => {
-                for given in &self::given(flow, words, cell) {
+                for given in &self::given(words, cell) {
                     let name = given.block.as_str();
                     // default: a datum the situation has no entry for is taken as lacked, which sends it whole, the
                     // safe side.

@@ -174,7 +174,7 @@ fn changes() -> Vec<Change> {
         },
         |w| {
             let (&(run, round), spent) = w.spent.iter_mut().next().expect("a cost");
-            spent.usd_micros += 1;
+            spent.took.usd_micros += 1;
             ("spent", Entry::Round { run, round })
         },
         |w| {

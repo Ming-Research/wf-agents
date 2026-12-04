@@ -1,6 +1,6 @@
 //! What each thing that happens does to the records, and what comes back to be done.
 
-use work::Forked;
+use work::{Forked, Took};
 
 use super::*;
 
@@ -450,17 +450,15 @@ fn a_request_that_merges_answers_the_earlier_requests_of_the_pull_request_as_not
 #[test]
 fn a_fork_of_a_round_is_kept_with_what_it_took_for_a_work_under_way_and_for_one_that_has_ended() {
     let (mut w, write, _) = W::requested();
-    let spent = Spent {
+    let took = Took {
         usd_micros: 400_000,
         unpriced: true,
         uncached_tokens: 120,
         cache_written_tokens: Some(100),
         cached_tokens: 18_100,
         output_tokens: 30,
-        context_tokens: Some(9_100),
-        compactions: 1,
     };
-    let fork = |run: RunId, round: usize| Event::Forked { run, round, spent };
+    let fork = |run: RunId, round: usize| Event::Forked { run, round, took };
     let started = w.work.records.started.len();
     let moments = w.work.moments.len();
     assert_eq!(w.on(fork(write, 1)), vec![]);
@@ -475,12 +473,7 @@ fn a_fork_of_a_round_is_kept_with_what_it_took_for_a_work_under_way_and_for_one_
             at: Seq(first),
             run: write,
             round: 1,
-            usd_micros: 400_000,
-            unpriced: true,
-            uncached_tokens: 120,
-            cache_written_tokens: Some(100),
-            cached_tokens: 18_100,
-            output_tokens: 30,
+            took,
         }]
     );
 
@@ -501,7 +494,7 @@ fn a_fork_of_a_round_is_kept_with_what_it_took_for_a_work_under_way_and_for_one_
     assert_eq!(kept.len(), 2, "kept for a work that has ended too");
     assert!(kept[1].at > kept[0].at, "at a place after the first's");
     assert_eq!(kept[1].run, write);
-    assert_eq!(kept[1].usd_micros, 400_000);
+    assert_eq!(kept[1].took.usd_micros, 400_000);
 }
 
 // The head a round began on is kept with the round under way, at a place and a moment of its own, and runs no cell; said

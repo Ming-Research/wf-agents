@@ -65,7 +65,7 @@ impl Words {
         // default: a run whose cell the flow does not hold is given no datum, and so may ask for none, as `may_change`
         // takes such a run for one that may not change the branch.
         let given: Vec<BlockId> = cell.map_or_else(Vec::new, |cell| {
-            (context::message::given(flow, &self.beside, cell).into_iter())
+            (context::message::given(&self.beside, cell).into_iter())
                 .map(|given| given.block)
                 .collect()
         });

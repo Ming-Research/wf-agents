@@ -38,7 +38,16 @@ return. Once you have said yes to `needs_testing`, keep it while the part of the
 there.
 '''
 watches = ["change", "test_review"]
-reads = ["plan", "background", "tree", "tree_entries", "test_times", "test_runs", "expected_files"]
+reads = [
+  "plan",
+  "background",
+  "tree",
+  "tree_entries",
+  "test_times",
+  "test_runs",
+  "expected_files",
+  "needs_testing",
+]
 outputs = ["test_review", "test_ok", "needs_testing"]
 must_write = ["test_ok", "needs_testing"]
 
@@ -70,3 +79,5 @@ test_times = "latest"
 expected_files = "latest"
 # One version for each call of `run_tests`, so that each is given once.
 test_runs = "all"
+# Once said yes, it is kept while what made it so is still there.
+needs_testing = "latest"

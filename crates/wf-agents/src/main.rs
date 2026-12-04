@@ -44,7 +44,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::{Args, Parser, Subcommand};
-use flow::{Fault, FaultKind, Has, Source};
+use flow::{Fault, FaultKind, Has, Reminder, Source};
 use web::works::{Act, ChangeAsked, NewItem, SpokenTo};
 
 use crate::talk::Asked;
@@ -1369,6 +1369,7 @@ fn check(dir: &Path) -> ExitCode {
                 count(compiled.blocks.len(), "block", "blocks"),
                 count(compiled.tests.len(), "named test", "named tests"),
             );
+            compiled.reminders.iter().for_each(|r| println!("{}", reminder_line(r)));
             ExitCode::SUCCESS
         }
         Err(faults) => {
@@ -1378,6 +1379,14 @@ fn check(dir: &Path) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// A reminder as one line: its file, its field, and what the flow's writer may want to change there.
+fn reminder_line(reminder: &Reminder) -> String {
+    format!(
+        "{} {}: the cell {} writes {} and neither reads nor watches it, so it is not given what it wrote before; read it where the cell brings it up to date",
+        reminder.file, reminder.field, reminder.cell, reminder.block
+    )
 }
 
 /// A fault as one line: its file, its field, and what is wrong there.

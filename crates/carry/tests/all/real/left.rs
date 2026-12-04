@@ -116,7 +116,7 @@ async fn a_round_whose_program_took_its_message_in_before_its_engine_ended_fails
     // No earlier report of the work prices its one call's model: what it cost is not known, and the work waits for the
     // owner, who lets it on.
     let spent = kept.spent[&(plan, 1)];
-    assert_eq!((spent.usd_micros, spent.unpriced), (0, true));
+    assert_eq!((spent.took.usd_micros, spent.took.unpriced), (0, true));
     assert!(decide::paused(&kept.records), "the work waits for the owner");
     real.act(work, Act::Resume);
     let (first, next) = told_next(&mut real, work, plan).await;
@@ -129,8 +129,8 @@ async fn a_round_whose_program_took_its_message_in_before_its_engine_ended_fails
     // the program.
     real.until(|real| real.work(work).spent.contains_key(&(plan, 2))).await;
     let kept = real.work(work);
-    assert_eq!(kept.spent[&(plan, 2)].usd_micros, 10_000);
-    assert!(!kept.spent[&(plan, 2)].unpriced, "all of it is known");
+    assert_eq!(kept.spent[&(plan, 2)].took.usd_micros, 10_000);
+    assert!(!kept.spent[&(plan, 2)].took.unpriced, "all of it is known");
 }
 
 // A round whose program took its message in before its engine ended, and printed no return, fails as one whose program
@@ -165,7 +165,7 @@ async fn a_left_try_whose_round_now_fails_for_its_item_s_level_is_counted() {
     let spent = kept
         .spent
         .get(&(plan, 1))
-        .map(|spent| (spent.usd_micros, spent.unpriced));
+        .map(|spent| (spent.took.usd_micros, spent.took.unpriced));
     assert_eq!(spent, Some((0, true)), "what the try took");
 }
 
@@ -357,7 +357,7 @@ async fn a_return_written_before_its_engine_ended_with_no_result_is_not_taken_an
     // What the cut-off round's calls cost is not known, no earlier report of the work pricing their model: the work
     // waits for the owner, who lets it on.
     assert!(
-        kept.spent[&(plan, 1)].unpriced,
+        kept.spent[&(plan, 1)].took.unpriced,
         "what the cut-off round cost is not known"
     );
     assert!(decide::paused(&kept.records), "the work waits for the owner");
@@ -372,8 +372,8 @@ async fn a_return_written_before_its_engine_ended_with_no_result_is_not_taken_an
     // the program.
     real.until(|real| real.work(work).spent.contains_key(&(plan, 2))).await;
     let kept = real.work(work);
-    assert_eq!(kept.spent[&(plan, 2)].usd_micros, 10_000);
-    assert!(!kept.spent[&(plan, 2)].unpriced, "all of it is known");
+    assert_eq!(kept.spent[&(plan, 2)].took.usd_micros, 10_000);
+    assert!(!kept.spent[&(plan, 2)].took.unpriced, "all of it is known");
 }
 
 // A return the program printed before its engine ended, kept with the round's stream, is the round's: given again, the

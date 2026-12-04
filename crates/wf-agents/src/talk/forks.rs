@@ -1,0 +1,272 @@
+//! `fork`: a question put to a fork of the session of a round, and the words that say what it answered.
+
+use std::net::SocketAddr;
+
+use hyper::Method;
+use web::works::{ForkAsked, ForkInstead, ForkPage};
+
+use super::send;
+
+/// Asks a fork of the session of a round.
+pub(super) async fn ask_fork(
+    address: SocketAddr,
+    work: u64,
+    run: u64,
+    round: Option<usize>,
+    question: String,
+) -> Result<String, String> {
+    let path = format!("/api/v1/works/{work}/runs/{run}/forks");
+    let asked = ForkAsked { round, question };
+    let page: ForkPage = send(address, Method::POST, &path, Some(&asked)).await?;
+    Ok(forked_said(&page))
+}
+
+/// The most of each field of a fork's return that is said, in characters: the whole is kept on the engine's machine, in
+/// the file the words name.
+const FORK_FIELD: usize = 4_000;
+
+/// What a fork answered, in words: each field of its return that holds something, by its key, each cut at
+/// [`FORK_FIELD`] characters, saying where it is kept whole; else what its program said; then what it cost, the share
+/// of the session its first request read from the cache, said plainly where it missed it ([`driver::cache::missed`]); where the
+/// session went on past the round asked of, that the fork began at that round's end; and where the account the session
+/// ran under was removed, or it ran under none, that the fork ran under the account in use instead.
+pub fn forked_said(page: &ForkPage) -> String {
+    let mut out = String::new();
+    let cut = |text: &str| -> String {
+        match text.chars().count() > FORK_FIELD {
+            true => format!(
+                "{}… (cut; whole in {})",
+                text.chars().take(FORK_FIELD).collect::<String>(),
+                page.kept
+            ),
+            false => text.to_string(),
+        }
+    };
+    // default: an answer that is no JSON gives no fields, and the fork's own text is said instead.
+    let answer: Option<serde_json::Value> = page.answer.as_deref().and_then(|a| serde_json::from_str(a).ok());
+    let mut fields = Vec::new();
+    if let Some(answer) = &answer {
+        gather("", answer, &mut fields);
+    }
+    match fields.is_empty() {
+        true => out.push_str(&format!("The fork said:\n{}\n", cut(page.text.trim()))),
+        false => {
+            for (key, text) in fields {
+                out.push_str(&format!("{key}:\n{}\n", cut(&text)));
+            }
+        }
+    }
+    out.push_str(&format!("\nIt cost ${:.4}.\n", page.usd_micros as f64 / 1e6));
+    if page.left > 0 {
+        let processes = if page.left == 1 { "process" } else { "processes" };
+        out.push_str(&format!(
+            "Its program left {} {processes} running in its group as it ended, which were stopped.\n",
+            page.left
+        ));
+    }
+    let share = match (page.read, page.held) {
+        (Some(read), Some(held)) if held > 0 => Some((read.min(held) * 100 / held, read, held)),
+        _ => None,
+    };
+    match (share, page.expired) {
+        (Some((share, read, held)), _) if !driver::cache::missed(read, held) => out.push_str(&format!(
+            "Its first request read {share}% of the session from the cache ({read} of the {held} tokens it held).\n"
+        )),
+        (Some((share, read, held)), Some(minutes)) => out.push_str(&format!(
+            "Its first request read only {share}% of the session from the cache ({read} of the {held} tokens it held): the \
+             session's cache had expired {minutes} minutes before.\n"
+        )),
+        (Some((share, read, held)), None) => out.push_str(&format!(
+            "Its first request read only {share}% of the session from the cache ({read} of the {held} tokens it held), \
+             under half: the fork did not begin as the session did, and was not read from the cache.\n"
+        )),
+        (None, _) => out.push_str("What its first request read from the cache, or what the session held, is not known.\n"),
+    }
+    if !page.later.is_empty() {
+        let later: Vec<String> = page
+            .later
+            .iter()
+            .map(|(run, round)| format!("run {run} round {round}"))
+            .collect();
+        let (run, round) = page.round;
+        out.push_str(&format!(
+            "It began at the end of run {run} round {round}, the session's later rounds left out: {}.\n",
+            later.join(", ")
+        ));
+    }
+    let ran = &page.account;
+    match &page.instead {
+        Some(ForkInstead::Removed { account }) => out.push_str(&format!(
+            "The session ran under the account {account}, which was removed: the fork ran under the account in use, \
+             {ran}, whose cache holds nothing of the session.\n"
+        )),
+        Some(ForkInstead::NoAccount) => out.push_str(&format!(
+            "The session ran under no account: the fork ran under the account in use, {ran}, whose cache holds \
+             nothing of the session.\n"
+        )),
+        Some(ForkInstead::AtLimit { account }) => out.push_str(&format!(
+            "The session ran under the account {account}, which is at its usage limit: the fork ran under the account \
+             in use, {ran}, whose cache holds nothing of the session.\n"
+        )),
+        None => {}
+    }
+    out.push_str(&format!("The answer is kept in {}.\n", page.kept));
+    out
+}
+
+/// Each field of a return that holds text, by its key, its path through the return joined by dots.
+fn gather(at: &str, value: &serde_json::Value, out: &mut Vec<(String, String)>) {
+    let key = |k: &str| {
+        if at.is_empty() {
+            k.to_string()
+        } else {
+            format!("{at}.{k}")
+        }
+    };
+    match value {
+        serde_json::Value::Object(map) => map.iter().for_each(|(k, v)| gather(&key(k), v, out)),
+        serde_json::Value::Array(items) => {
+            let texts: Vec<String> = items.iter().filter_map(|i| i.as_str().map(str::to_string)).collect();
+            if texts.len() == items.len() && !texts.is_empty() {
+                out.push((at.to_string(), texts.join("\n")));
+            } else {
+                items
+                    .iter()
+                    .enumerate()
+                    .for_each(|(n, v)| gather(&key(&(n + 1).to_string()), v, out));
+            }
+        }
+        serde_json::Value::String(text) if !text.trim().is_empty() => out.push((at.to_string(), text.clone())),
+        serde_json::Value::Bool(_) | serde_json::Value::Number(_) => out.push((at.to_string(), value.to_string())),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page() -> ForkPage {
+        ForkPage {
+            answer: Some(r#"{"outcome":{"dealt_with":[],"observations":["Read two ways."],"outputs":{}}}"#.to_string()),
+            text: String::new(),
+            usd_micros: 41_000,
+            read: Some(9_000),
+            held: Some(10_000),
+            expired: None,
+            round: (7, 1),
+            later: Vec::new(),
+            kept: "/k/7-1.fork.1.answer".to_string(),
+            account: "work".to_string(),
+            instead: None,
+            left: 0,
+        }
+    }
+
+    #[test]
+    fn a_forks_answer_is_said_field_by_field_with_its_cost_and_the_share_of_the_session_read_from_the_cache() {
+        assert_eq!(
+            forked_said(&page()),
+            "outcome.observations:\nRead two ways.\n\nIt cost $0.0410.\nIts first request read 90% of the session from \
+             the cache (9000 of the 10000 tokens it held).\nThe answer is kept in /k/7-1.fork.1.answer.\n"
+        );
+        let under = ForkPage {
+            read: Some(3_000),
+            ..page()
+        };
+        assert!(forked_said(&under).contains(
+            "read only 30% of the session from the cache (3000 of the 10000 tokens it held), under half: the fork did \
+             not begin as the session did, and was not read from the cache."
+        ));
+        // The one test of a miss, a round's and a fork's: under half. A fork that read 60% read the session, and one
+        // that read 40% did not.
+        let said = |read| {
+            forked_said(&ForkPage {
+                read: Some(read),
+                ..page()
+            })
+        };
+        assert!(said(6_000).contains("Its first request read 60% of the session from the cache"));
+        assert!(said(4_000).contains("Its first request read only 40% of the session from the cache"));
+        assert!(
+            said(5_000).contains("Its first request read 50% of the session from the cache"),
+            "half is not under"
+        );
+        let expired = ForkPage {
+            read: Some(0),
+            expired: Some(42),
+            ..page()
+        };
+        assert!(forked_said(&expired).contains("the session's cache had expired 42 minutes before."));
+        let unknown = ForkPage { held: None, ..page() };
+        assert!(
+            forked_said(&unknown)
+                .contains("What its first request read from the cache, or what the session held, is not known.")
+        );
+        let removed = ForkPage {
+            instead: Some(ForkInstead::Removed {
+                account: "home".to_string(),
+            }),
+            ..page()
+        };
+        assert!(forked_said(&removed).contains(
+            "The session ran under the account home, which was removed: the fork ran under the account in use, work"
+        ));
+        let none = ForkPage {
+            instead: Some(ForkInstead::NoAccount),
+            ..page()
+        };
+        assert!(
+            forked_said(&none)
+                .contains("The session ran under no account: the fork ran under the account in use, work, whose cache")
+        );
+        let limited = ForkPage {
+            instead: Some(ForkInstead::AtLimit {
+                account: "home".to_string(),
+            }),
+            ..page()
+        };
+        assert!(forked_said(&limited).contains(
+            "The session ran under the account home, which is at its usage limit: the fork ran under the account in \
+             use, work"
+        ));
+        assert!(!forked_said(&page()).contains("the fork ran under the account in use"));
+        // What its program left running, stopped as it ended, is said with its cost, and nothing where it left none.
+        let left = ForkPage { left: 2, ..page() };
+        assert!(forked_said(&left).contains(
+            "It cost $0.0410.\nIts program left 2 processes running in its group as it ended, which were stopped.\n"
+        ));
+        assert!(!forked_said(&page()).contains("running in its group"));
+    }
+
+    #[test]
+    fn a_long_field_is_cut_saying_where_it_is_whole_and_the_later_rounds_the_fork_left_out_are_named() {
+        let long = ForkPage {
+            answer: Some(serde_json::json!({ "outcome": { "observations": ["x".repeat(5_000)] } }).to_string()),
+            later: vec![(8, 1), (8, 2)],
+            ..page()
+        };
+        let said = forked_said(&long);
+        assert!(
+            said.contains(&format!(
+                "{}… (cut; whole in /k/7-1.fork.1.answer)",
+                "x".repeat(FORK_FIELD)
+            )),
+            "{said}"
+        );
+        assert!(
+            said.contains(
+                "It began at the end of run 7 round 1, the session's later rounds left out: run 8 round 1, run 8 \
+                 round 2."
+            ),
+            "{said}"
+        );
+        // No return: what the program said is said.
+        let text = ForkPage {
+            answer: None,
+            text: "It said this.".to_string(),
+            ..page()
+        };
+        assert!(forked_said(&text).starts_with("The fork said:\nIt said this.\n"));
+    }
+}
