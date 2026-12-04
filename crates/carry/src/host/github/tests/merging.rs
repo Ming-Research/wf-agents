@@ -11,7 +11,8 @@ type Told = Vec<engine::Event>;
 
 /// The loop a round's stop tells: it answers each request it is asked to keep as `keeps` says, and gathers what it is
 /// told, which it gives once every sender of its channel is gone. A request put to it must be asked before the host
-/// has been asked to merge more than `asked_before` times: a request is kept before it is sent.
+/// has been asked to merge more than once for each request kept before it, besides the `asked_before` it had: a request
+/// is kept before it is sent.
 fn loop_that(
     keeps: bool,
     host: Arc<GitHub<Fake>>,
@@ -21,14 +22,16 @@ fn loop_that(
     let reply = service::RoundReply::new(WORK, RunId(1), to);
     let told = tokio::spawn(async move {
         let mut told = Vec::new();
+        let mut kept_before = 0;
         while let Some(message) = said.recv().await {
             match message {
                 service::Message::HappenedAndKept { event, kept, .. } => {
                     assert_eq!(
                         merges_asked_of(&host),
-                        asked_before,
+                        asked_before + kept_before,
                         "a request was sent before it was kept"
                     );
+                    kept_before += usize::from(keeps);
                     told.push(event);
                     // default: a stop that no longer waits has nothing to be told.
                     let _ = kept.send(keeps);

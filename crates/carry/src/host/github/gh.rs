@@ -733,11 +733,10 @@ fn merge_said(body: &str) -> Result<Merging, Failed> {
 pub(super) fn merge_asked(answer: &Answer) -> Result<Merging, Failed> {
     let said = |expected: &str| -> Result<Merging, Failed> {
         let merging = merge_said(&answer.body)?;
-        let fits = match (&merging, expected) {
-            (Merging::Pending { .. }, "pending") => true,
-            (Merging::Merged { .. } | Merging::Enqueued, "merged") => true,
-            _ => false,
-        };
+        let fits = matches!(
+            (&merging, expected),
+            (Merging::Pending { .. }, "pending") | (Merging::Merged { .. } | Merging::Enqueued, "merged")
+        );
         if fits {
             Ok(merging)
         } else {
