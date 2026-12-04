@@ -864,7 +864,8 @@ fn an_answer_to_an_option_written_with_a_full_stop_of_its_own_is_not_given_a_sec
 fn what_a_marked_block_is_is_told_only_to_a_cell_that_has_one_and_what_it_means_for_a_question_only_to_one_that_asks() {
     let every_time = |sim: &Sim| sim.words.returns.hands_in.every_time_after.trim().to_string();
     let mark = "hand it in every time";
-    let (sim, research) = until("R1");
+    // The engineer's flow has no cell that asks and also has such a block; the study's research is one.
+    let (sim, research) = carried_on(support::defined("study"), "R1", false, None);
     let entered = sim.enter(&research, sim.begins(&research));
     let said = every_time(&sim);
     assert_eq!(entered.text.matches(&said).count(), 1, "{}", entered.text);
