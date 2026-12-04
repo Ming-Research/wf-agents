@@ -1297,10 +1297,17 @@ impl H {
             .collect()
     }
 
-    /// Every work the store holds, by its number, each loaded once.
+    /// Every work the store holds, by its number, each loaded once, each read through the moves the driver found it to
+    /// have made, so that its cells are named as the flows installed name them (decision
+    /// `a-move-is-read-through-the-renumberings`): the store keeps every name as it was recorded.
     fn kept_by_number(&self) -> BTreeMap<WorkNumber, (WorkHead, Work)> {
         (self.kept_works().into_iter())
-            .map(|(head, work)| (head.number, (head, work)))
+            .map(|(head, mut work)| {
+                if let Some(kept) = self.d().work(head.number) {
+                    work.read_through(&kept.work.readings);
+                }
+                (head.number, (head, work))
+            })
             .collect()
     }
 
@@ -1586,7 +1593,10 @@ impl H {
 
     /// What the store holds as to be done for the work: what is pending of the work as the store keeps it.
     fn kept_pending(&self, work: WorkNumber) -> Vec<Effect> {
-        let kept = self.reader.load(work).expect("the work loads");
+        let mut kept = self.reader.load(work).expect("the work loads");
+        if let Some(held) = self.d().work(work) {
+            kept.read_through(&held.work.readings);
+        }
         let head = (self.reader.works().expect("the works are read").into_iter())
             .find(|head| head.number == work)
             .expect("the work is kept");

@@ -876,8 +876,11 @@ fn a_moved_work_whose_pause_the_store_did_not_take_is_held_at_fault_read_through
         .expect("the driver goes on");
     assert!(matches!(h.decision(work), Decision::Fault(_)), "{:?}", h.decision(work));
     assert_eq!(ran_at(&h, work), ["T1", "T3"]);
-    h.faulty.insert(work);
-    h.check();
+    // The work held is the work the store keeps, read through its moves.
+    let held = h.d().work(work).expect("the work is there");
+    let mut stored = h.reader.load(work).expect("the work loads");
+    stored.read_through(&held.work.readings);
+    assert_eq!(&stored, held.work);
 }
 
 // A work cancelled, whose round has come back, has ended and is let go of by the engine once the carrier says so; where
@@ -984,7 +987,7 @@ fn without_the_review() -> Compiled {
     staged(
         "[{ ids = { T2 = \"T3\" } }, { taken_out = [\"T3\"] }]",
         &["main"],
-        &["text", "reviewed", "checked"],
+        &["text", "checked"],
         &[("T1", WRITE), ("T2", CHECK), ("M1", MERGE_TEXT)],
     )
 }
@@ -998,14 +1001,33 @@ fn without_the_review() -> Compiled {
 #[test]
 fn a_cell_taken_out_is_read_as_the_latest_version_the_work_passed_through_has_it_also_after_a_start() {
     let mut h = H::with(vec![first()]);
-    let (_, work) = h.add_let_on(new_item("a", &[], "staged"));
+    let (item, work) = h.add_let_on(new_item("a", &[], "staged"));
     h.hands_in(work, &[("text", None)]);
     assert_eq!(h.round(work).1, "T2");
+    // It ends on each version in turn, and is reopened on the next installed.
+    let end_and_reopen = |h: &mut H, flows: Vec<Compiled>| {
+        let (_, todos) = h.changes(vec![(item, Asked::Cancel)]).expect("the item is cancelled");
+        h.released(todos);
+        h.install(flows);
+        assert!(!h.d().work(work).expect("the work is there").on.installed());
+        h.changes(vec![(item, Asked::Reopen)]).expect("the item is reopened");
+    };
+    let (run, ..) = h.round(work);
+    h.changes(vec![(item, Asked::Cancel)]).expect("the item is cancelled");
+    let spent = h.spent();
+    let todos = h.on(
+        work,
+        Event::Returned {
+            run,
+            came: Came::default(),
+            spent,
+        },
+    );
+    h.released(todos);
     h.install(vec![re_reviewed()]);
-    h.lift_the_starts_pause();
-    h.hands_in(work, &[("reviewed", None)]);
-    assert_eq!(h.round(work).1, "T2");
-    h.install(vec![without_the_review()]);
+    h.changes(vec![(item, Asked::Reopen)]).expect("the item is reopened");
+    assert_eq!(ran_at(&h, work), ["T1", "T3"]);
+    end_and_reopen(&mut h, vec![without_the_review()]);
     let ran = ran_at(&h, work);
     assert_eq!(ran[0], "T1");
     let taken_out: decide::CellId = ran[1].as_str().into();
