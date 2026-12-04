@@ -1317,6 +1317,26 @@ fn a_test_module_declared_with_a_path_is_named_so_the_check_stops_on_it() {
 }
 
 #[test]
+fn a_listed_file_of_a_path_module_is_exempt_whichever_way_the_root_is_spelled() {
+    // The guard's root is two directories up from the crate, so its paths carry `..`. The listed file and the file a
+    // `#[path]` names must match with either spelling, so the root here is `sub/..`.
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    std::fs::create_dir_all(dir.path().join("sub")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::create_dir_all(dir.path().join("src")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        dir.path().join("src/lib.rs"),
+        "#[cfg(test)]\n#[path = \"../elsewhere/moved.rs\"]\nmod moved;\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let root = dir.path().join("sub").join("..");
+    let lib = root.join("src/lib.rs");
+    let scanned = read_scans(std::slice::from_ref(&lib));
+    let listed = [root.join("elsewhere/moved.rs")];
+    let found = path_test_modules(&root, &scanned, &listed);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
 fn the_sources_the_guard_reads_are_the_crates_less_what_the_declaration_names_as_tests() {
     let root = root();
     let files = sources(&root);
