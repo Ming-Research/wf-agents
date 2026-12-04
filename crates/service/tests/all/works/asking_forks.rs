@@ -170,6 +170,12 @@ async fn a_request_the_tool_cannot_ask_is_answered_in_the_files_words_and_asks_n
             r#"{"work": 2, "run": 1, "question": "Which?"}"#,
             "No fork was asked: the request is not",
         ),
+        // A key the tool takes none of is no reason to ask another fork than the one named: `rond` for `round` would ask
+        // the run's last round.
+        (
+            r#"{"work": 2, "run": 1, "rond": 1, "into": "found", "question": "Which?"}"#,
+            "No fork was asked: the request is not",
+        ),
         (
             r#"{"work": 99, "run": 1, "into": "found", "question": "Which?"}"#,
             "No fork was asked: there is no work",

@@ -1740,6 +1740,7 @@ impl Service {
                 Some(Call::Asked(Ask::Tool { name, .. }))
                     if name == driver::timed::FORK && self.carriers.fork_tool.is_some() =>
                 {
+                    // default: a poisoned lock is taken over, as each entry of the table is whole once it is inserted.
                     let forks = self.forking.lock().unwrap_or_else(PoisonError::into_inner);
                     return Ok(match forks.get(&(work, *call)) {
                         Some(Forking::Running(cut)) => {
@@ -1810,6 +1811,9 @@ impl Service {
             Ok(request) => request,
             Err(e) => return done(fork_tool::said(&words, "unreadable", &[("error", &e.to_string())])),
         };
+        if let Some(error) = request.unknown() {
+            return done(fork_tool::said(&words, "unreadable", &[("error", &error)]));
+        }
         let target = WorkNumber(request.work);
         let (cut_by, cut) = watch::channel(false);
         let cut_seen = cut.clone();
@@ -1829,6 +1833,7 @@ impl Service {
             return done(fork_tool::said(&words, "not_ended", &[("work", &target.to_string())]));
         }
         let key = (work, call);
+        // default: a poisoned lock is taken over, as each entry of the table is whole once it is inserted.
         (self.forking.lock().unwrap_or_else(PoisonError::into_inner)).insert(key, Forking::Running(cut_by));
         let (agents, to, forks) = (self.carriers.agents.clone(), self.to.clone(), self.forking.clone());
         let (reply, withdrawn, into) = (
@@ -1842,6 +1847,7 @@ impl Service {
                 true => withdrawn,
                 false => fork_tool::result(&words, &into, &asked),
             };
+            // default: a poisoned lock is taken over, as each entry of the table is whole once it is inserted.
             (forks.lock().unwrap_or_else(PoisonError::into_inner)).insert(key, Forking::Replied);
             reply.done(result);
         });

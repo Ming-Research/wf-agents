@@ -3709,6 +3709,7 @@ async fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// The blocks of a form of return, as the program is given it (`flow::form`), that hold a text: those of the outcome's
 /// outputs whose shape is a string with no values to choose among. A form that cannot be read has none.
 fn text_blocks(form: &str) -> Vec<String> {
+    // default: a form that cannot be read holds no text block, so each block asked for is refused, naming none.
     let Ok(form) = serde_json::from_str::<serde_json::Value>(form) else {
         return Vec::new();
     };

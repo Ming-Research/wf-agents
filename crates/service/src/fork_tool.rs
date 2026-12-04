@@ -2,6 +2,8 @@
 //! the fork wrote in the block it named. The request is read here and the result is worded here, from the texts of
 //! `agents/tools/fork.toml`; the fork itself is asked as the command line asks it ([`crate::Handle::fork`]).
 
+use std::collections::BTreeMap;
+
 use flow::agents::{Tool, fill};
 use serde::Deserialize;
 
@@ -10,7 +12,6 @@ use crate::{ForkFailed, Forked};
 /// What a call of the tool asks: the work, the run and the round of it whose session is forked (the run's last that ran
 /// where no round is named), the block of the session's return the answer is written in, and the question.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Request {
     pub work: u64,
     pub run: u64,
@@ -18,6 +19,22 @@ pub struct Request {
     pub round: Option<usize>,
     pub into: String,
     pub question: String,
+    /// The keys the request holds that the tool's shape has none of.
+    #[serde(flatten)]
+    other: BTreeMap<String, serde_json::Value>,
+}
+
+impl Request {
+    /// What the request holds that the tool's shape does not allow, each key named, where it holds any: a misspelt key
+    /// would otherwise be left out unseen, as `round` left out asks the run's last round.
+    pub fn unknown(&self) -> Option<String> {
+        if self.other.is_empty() {
+            return None;
+        }
+        let names: Vec<String> = self.other.keys().map(|key| format!("`{key}`")).collect();
+        let noun = if names.len() == 1 { "field" } else { "fields" };
+        Some(format!("unknown {noun} {}", names.join(", ")))
+    }
 }
 
 /// A text of the tool's file, its places filled.
@@ -67,6 +84,7 @@ pub fn result(tool: &Tool, into: &str, asked: &Result<Result<Forked, ForkFailed>
 /// fork is asked only to write in a block that holds a text, so a value of another kind is no answer; the tool and the
 /// command line both say a fork wrote nothing by this.
 pub fn written(answer: Option<&str>, into: &str) -> Option<String> {
+    // default: an answer that is no JSON holds nothing in the block, and the fork is said to have written nothing there.
     let answer: serde_json::Value = serde_json::from_str(answer?).ok()?;
     let text = answer.get("outcome")?.get("outputs")?.get(into)?.as_str()?;
     (!text.trim().is_empty()).then(|| text.to_string())
