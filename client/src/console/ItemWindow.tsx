@@ -754,16 +754,18 @@ function ItemView({
     });
   };
   // The item is read as the window shows it and the owner shuts the window or goes to another item: what is new in its
-  // card is cleared then, and not before, so that it stays lit as long as the item is open. A window never out has shown
-  // nothing to read. Once cleared up to a place, it is not cleared again up to that place.
-  const leaving = useRef({ seen, sections: news.length, shown: false });
+  // card is cleared then, and not before, so that it stays lit as long as the item is open. What the window shows is
+  // what it held the last time it was out: a window never out has shown nothing to read, and what arrives while it is
+  // shut is not read. Once cleared up to a place, it is not cleared again up to that place.
+  // default: nothing was shown, so no place was seen and no section was new.
+  const shown = useRef<{ seen: number | undefined; sections: number }>({ seen: undefined, sections: 0 });
   useEffect(() => {
-    leaving.current = { seen, sections: news.length, shown: leaving.current.shown || open };
+    if (open) shown.current = { seen, sections: news.length };
   });
   const clearedTo = useRef<number | null>(null);
   const clearNew = useCallback(() => {
-    const { seen: upto, sections, shown } = leaving.current;
-    if (!shown || upto === undefined || sections === 0 || (clearedTo.current ?? -Infinity) >= upto) return;
+    const { seen: upto, sections } = shown.current;
+    if (upto === undefined || sections === 0 || (clearedTo.current ?? -Infinity) >= upto) return;
     clearedTo.current = upto;
     // default: a refused clear leaves the sections new, which the window lights again as the item is opened.
     act(work.number, { kind: 'clear', upto }).catch(() => {

@@ -1399,13 +1399,13 @@ describe('what is new to the owner, and what the owner has not read, in the wind
     document.body.append(container);
     root = createRoot(container);
     const r = root;
-    const render = (area?: Ask, shown = item, out = open) =>
+    const render = (area?: Ask, shown = item, out = open, shownPage = page) =>
       act(() =>
         r.render(
           <ItemTitlesProvider items={null}>
             <ItemPanel
               item={shown}
-              page={page}
+              page={shownPage}
               act={actWith}
               loadVersion={load}
               loadTalk={SILENT.loadTalk}
@@ -1421,7 +1421,7 @@ describe('what is new to the owner, and what the owner has not read, in the wind
       );
     render();
     await act(async () => undefined);
-    return { el: container, render, item };
+    return { el: container, render, item, page };
   }
   const key = (k: string, init: KeyboardEventInit = {}, on: EventTarget = window) =>
     act(() => {
@@ -1642,6 +1642,39 @@ describe('what is new to the owner, and what the owner has not read, in the wind
       root = undefined;
       await later();
       expect(sent).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
+    });
+
+    /// The item and its page as read again once the work has this latest place.
+    const readAt = (item: Item, page: PageState, seen: number) => {
+      if (page === null || !('page' in page)) throw new Error('no page');
+      return {
+        item: { ...item, work: { ...item.work, seen } },
+        page: { page: { ...page.page, summary: { ...page.page.summary, seen } } },
+      };
+    };
+
+    it('clears up to the place the window showed last: what arrives while it is out is cleared, and what arrives once it is shut is not', async () => {
+      const sent: Sent = [];
+      const { render, item, page } = await panel(sent);
+      // While the window is out, the item is read again at a later place: leaving clears up to it.
+      const out = readAt(item, page, SEEN + 2);
+      render(undefined, out.item, true, out.page);
+      act(() => root?.unmount());
+      root = undefined;
+      await later();
+      expect(sent).toEqual([[12, { kind: 'clear', upto: SEEN + 2 }]]);
+      // Shut, the window clears what it showed; read again at a later place with a section new, leaving clears nothing.
+      const shut: Sent = [];
+      const again = await panel(shut);
+      again.render(undefined, again.item, false);
+      await later();
+      expect(shut).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
+      const after = readAt(again.item, again.page, SEEN + 2);
+      again.render(undefined, after.item, false, after.page);
+      act(() => root?.unmount());
+      root = undefined;
+      await later();
+      expect(shut).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
     });
 
     it('does not clear where nothing is new in the card, nor where the window was never out, however many messages are unread', async () => {
