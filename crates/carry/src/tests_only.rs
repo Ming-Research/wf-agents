@@ -442,6 +442,7 @@ mod tests {
     #[tokio::test]
     async fn a_round_of_a_run_with_no_other_run_between_is_counted_from_where_it_began() {
         let (repo, place) = started().await;
+        commits(&place.dir, "src/lib.rs", "pub fn greet() {}\n");
         let run = work_head(&place).await;
         commits(&place.dir, "notes.md", "A note.\n");
         commits(&place.dir, "crates/greeting/tests/names.rs", "#[test] fn greets() {}\n");
