@@ -252,9 +252,10 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 }
             }
         };
-        // The version of each flow that the engine starts with, which the page says beside the files it reads.
-        let installed: Vec<(String, String)> = (flows.iter())
-            .map(|flow| (flow.name.clone(), web::installed_version(flow)))
+        // Each flow the engine starts with: the page says what an agent is sent from its files, and its version beside
+        // the files it reads.
+        let installed: Vec<(String, Arc<Compiled>)> = (flows.iter())
+            .map(|flow| (flow.name.clone(), Arc::new(flow.clone())))
             .collect();
         let (mut service, inbox) = match Service::open(Box::new(store), flows, carriers, Arc::new(SystemClock), launch)
         {
@@ -305,11 +306,11 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         // files as its checkout holds them. The flows are offered in the order they were given, each by the name the
         // engine keeps it under.
         let offered = (dirs.iter().zip(installed))
-            .map(|(dir, (name, version))| {
+            .map(|(dir, (name, installed))| {
                 let in_dir = dir.clone();
                 let mut offered = web::Offered::dir(name, dir.clone(), Box::new(move |_: &Source| has(&in_dir)));
                 offered.alike.project = project.clone();
-                offered.installed = Some(version);
+                offered.installed = Some(installed);
                 offered
             })
             .collect();
@@ -1111,10 +1112,11 @@ fn start(settings: &carry::Settings, beside: &flow::agents::Agents, flows: &[Com
     Start { faults, held }
 }
 
-/// What is written beside the flows, read from the directory that holds them, with the form of return of each line of
-/// each flow that compiled made of it; or why it cannot be: the flows are not all in one directory, what is beside them
-/// cannot be read, or a line's form cannot be made of it. Every flow is beside the one directory: what every flow shares is
-/// written once, beside them all.
+/// What is written beside the flows, with the form of return of each line of each flow that compiled made of it; or why it
+/// cannot be: the flows are not all in one directory, what is beside them cannot be read, differs between the flows, or a
+/// line's form cannot be made of it. Every flow is beside the one directory: what every flow shares is written once,
+/// beside them all. It is read from the files the flows were compiled from, which each flow's version keeps, so that
+/// what the engine says is what the versions hold; where no flow compiled, from the directory.
 fn beside(dirs: &[PathBuf], flows: &[Compiled]) -> Result<flow::agents::Agents, String> {
     let holder = |dir: &PathBuf| {
         let dir = std::fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -1136,7 +1138,21 @@ fn beside(dirs: &[PathBuf], flows: &[Compiled]) -> Result<flow::agents::Agents, 
                 .join(", ")
         ));
     };
-    let beside = flow::agents::read(root)?;
+    let beside = match flows.split_first() {
+        Some((first, rest)) => {
+            let held = flow::agents::held_of(&first.files);
+            if let Some(other) = rest.iter().find(|other| flow::agents::held_of(&other.files) != held) {
+                return Err(format!(
+                    "the flows {} and {} were read with different files beside them, which every flow shares",
+                    first.name, other.name
+                ));
+            }
+            flow::agents::from_files(root, &held)?
+        }
+        // default: no flow compiled, so there are no files of a flow to read it from; what is beside the flows is read
+        // from the directory, and the flows' own faults are said.
+        None => flow::agents::read(root)?,
+    };
     for compiled in flows {
         for line in compiled.lines.keys() {
             flow::form::form(compiled, &beside, line)?;

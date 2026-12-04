@@ -2,6 +2,7 @@
 //! routes of one flow by its name.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use axum::http::{Method, StatusCode};
 use serde_json::json;
@@ -11,7 +12,7 @@ use crate::routes::given::the_engine_s;
 use crate::routes::{Shared, ask, edit, get_json, has, tiny};
 
 /// A flow offered under this name, read from this shared definition.
-fn offered(name: &str, shown: &Shared, installed: Option<String>) -> Offered {
+fn offered(name: &str, shown: &Shared, installed: Option<Arc<flow::Compiled>>) -> Offered {
     Offered {
         name: name.to_string(),
         shown: shown.read(),
@@ -78,15 +79,14 @@ async fn a_flow_that_does_not_compile_or_cannot_be_read_is_a_row_that_says_so_an
 
 #[tokio::test]
 async fn each_row_says_the_version_the_engine_runs_that_flow_on_and_whether_its_files_still_make_it() {
-    let version = |source: &flow::Source| {
-        web::installed_version(&flow::compile(source, &has(source)).expect("the flow compiles"))
-    };
+    let run = |source: &flow::Source| Arc::new(flow::compile(source, &has(source)).expect("the flow compiles"));
+    let version = |source: &flow::Source| web::installed_version(&run(source));
     let (kept, edited) = (tiny(), with_runs(4));
     assert_ne!(version(&kept), version(&edited));
     // Both flows started as the small flow; the files of the second have been edited since.
     let router = web::router(Flows(vec![
-        offered("kept", &Shared::new(Ok(kept.clone())), Some(version(&kept))),
-        offered("edited", &Shared::new(Ok(edited)), Some(version(&kept))),
+        offered("kept", &Shared::new(Ok(kept.clone())), Some(run(&kept))),
+        offered("edited", &Shared::new(Ok(edited)), Some(run(&kept))),
     ]));
     let list = get_json(&router, "/api/v1/flows").await;
     assert_eq!(

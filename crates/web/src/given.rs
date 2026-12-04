@@ -151,14 +151,39 @@ pub struct Unknown {
     pub source: String,
 }
 
-/// All of it, for one flow.
+/// All of it, for one flow, with what every agent is sent alike read from the files beside the flows as they are now.
 pub fn given(flow: &Compiled, alike: &Alike) -> Given {
     let Some(root) = &alike.root else {
-        return Given::Unread {
-            why: "the page was not told where the flows are".to_string(),
-        };
+        return not_told();
     };
-    let agents = match flow::agents::read(root) {
+    match flow::agents::read_files(root) {
+        Ok(held) => given_with(flow, alike, &held),
+        Err(why) => Given::Unread { why },
+    }
+}
+
+/// All of it, for the flow the engine runs, with what every agent is sent alike taken from the files the flow was
+/// compiled from, which its version keeps: the page says what the engine says, whatever the files beside the flows say
+/// now. The directory `alike` names is only where they were read from.
+pub fn given_installed(flow: &Compiled, alike: &Alike) -> Given {
+    if alike.root.is_none() {
+        return not_told();
+    }
+    given_with(flow, alike, &flow::agents::held_of(&flow.files))
+}
+
+fn not_told() -> Given {
+    Given::Unread {
+        why: "the page was not told where the flows are".to_string(),
+    }
+}
+
+/// All of it, for one flow, from the files beside the flows that are held.
+fn given_with(flow: &Compiled, alike: &Alike, held: &flow::agents::Held) -> Given {
+    let Some(root) = &alike.root else {
+        return not_told();
+    };
+    let agents = match flow::agents::from_files(root, held) {
         Ok(agents) => agents,
         Err(why) => return Given::Unread { why },
     };
@@ -183,7 +208,7 @@ pub fn given(flow: &Compiled, alike: &Alike) -> Given {
     let mut acts = BTreeMap::new();
     for cell in &flow.cells {
         let Some(act) = &cell.act else { continue };
-        match act_words(&agents, act) {
+        match act_words(&agents, held, act) {
             Ok(words) => acts.insert(cell.id.as_str().to_string(), words),
             Err(why) => return Given::Unread { why },
         };
@@ -191,7 +216,7 @@ pub fn given(flow: &Compiled, alike: &Alike) -> Given {
     let mut tool_files = BTreeMap::new();
     for tool in agents.tools.keys() {
         let file = format!("{}/tools/{tool}.toml", flow::agents::AGENTS_DIR);
-        match file_words(&agents, &file) {
+        match file_words(&agents, held, &file) {
             Ok(words) => tool_files.insert(tool.clone(), words),
             Err(why) => return Given::Unread { why },
         };
@@ -224,17 +249,17 @@ fn declaration_of(agents: &Agents, alike: &Alike) -> Result<Declaration, String>
 }
 
 /// The words of an act, read from its file as it is written, in its order.
-fn act_words(agents: &flow::agents::Agents, act: &str) -> Result<ActWords, String> {
+fn act_words(agents: &flow::agents::Agents, held: &flow::agents::Held, act: &str) -> Result<ActWords, String> {
     let file = format!("{}/{}/{act}.toml", flow::agents::AGENTS_DIR, flow::agents::ACTS_DIR);
-    file_words(agents, &file)
+    file_words(agents, held, &file)
 }
 
 /// The words of a file of the engine's beside the flows, read as it is written, in its order: each key, dotted where it
 /// is in a table, with its text.
-fn file_words(agents: &flow::agents::Agents, file: &str) -> Result<ActWords, String> {
+fn file_words(agents: &flow::agents::Agents, held: &flow::agents::Held, file: &str) -> Result<ActWords, String> {
     let path = agents.root.join(file);
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let table: toml::Table = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = (held.get(file)).ok_or_else(|| format!("{}: no such file among those beside the flows", path.display()))?;
+    let table: toml::Table = toml::from_str(text).map_err(|e| format!("{}: {e}", path.display()))?;
     fn flat(table: &toml::Table, before: &str, out: &mut Vec<(String, Vec<Piece>)>) {
         for (key, value) in table {
             let key = format!("{before}{key}");
