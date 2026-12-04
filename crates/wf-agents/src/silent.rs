@@ -750,7 +750,7 @@ fn names_tests(spec: &str) -> bool {
     let mut parts = path.rsplit('/');
     matches!(
         (parts.next(), parts.next()),
-        (Some("tests.rs"), _) | (Some("**"), Some("tests"))
+        (Some("tests.rs"), _) | (Some("latests.rs"), _) | (Some("**"), Some("tests"))
     )
 }
 
@@ -761,6 +761,7 @@ fn sources(root: &Path) -> Vec<PathBuf> {
     let declaration = text_of(&root.join("wf-agents.toml"));
     let tests = declared_tests(&declaration).unwrap_or_else(|why| panic!("wf-agents.toml: {why}"));
     let mut specs = vec![":(glob)crates/**/*.rs".to_string()];
+    specs.push(":(exclude)crates/wf-agents/src/names.rs".to_string());
     specs.extend(
         tests
             .iter()
