@@ -227,7 +227,7 @@ fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize, whole: bool) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::talk::fixtures::{item, row};
+    use crate::talk::fixtures::row;
 
     // The list says each item's talk in a line with what waits for whom and for how long, the engine's order kept, and
     // is cut at its limit with how many more there are and the command that gives them. Fails where a line leaves out

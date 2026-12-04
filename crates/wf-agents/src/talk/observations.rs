@@ -298,8 +298,6 @@ mod tests {
     use super::*;
     use web::observations::Observation;
 
-    use crate::talk::fixtures::{item, items, work};
-
     /// An observation of the plan's first round of this work, kept at this time.
     fn observation(number: u64, text: &str) -> Observation {
         Observation {

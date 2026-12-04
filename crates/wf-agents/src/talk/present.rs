@@ -8,7 +8,7 @@ use super::said::{Fit, duration, numbers, utc};
 use super::{clock, work_number};
 
 /// What the work does now, as a clause.
-fn now(now: &Now, fit: Fit) -> String {
+pub(super) fn now(now: &Now, fit: Fit) -> String {
     match now {
         Now::Fault { words } => format!(
             "it cannot go on, for its records are not those of a work: {}",
@@ -402,7 +402,7 @@ fn person(person: Person) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::talk::fixtures::{items, long_text, work};
+    use crate::talk::fixtures::long_text;
 
     // The owner's pause is said with why, and with the items it waits for until each has merged or been cancelled, and that
     // what it waited for is over once each has; one with neither is said as it always was, and the engine's keeps its words.

@@ -571,7 +571,7 @@ mod tests {
     use super::*;
     use web::works::{Checked, Failure, Found, Outage, Until};
 
-    use crate::talk::fixtures::{item, items, long_text, paused_for, work};
+    use crate::talk::fixtures::{item, long_text, paused_for};
     use crate::talk::said::PARAGRAPH;
 
     // A pause that is over says the reason it was made for, so that whoever lets the work on reads it first: its first

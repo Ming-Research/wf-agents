@@ -389,7 +389,7 @@ mod tests {
     use web::works::{ItemChanged, Now, Pauser};
 
     use super::attention::heed;
-    use super::fixtures::{item, items, listed_doing, paused_for, row, work};
+    use super::fixtures::{item, items, listed_doing, paused_for, work};
     use super::items::list;
     use super::plan::{candidates_said, graph_said, hits_said, plan_changes};
     use super::said::item_ref;

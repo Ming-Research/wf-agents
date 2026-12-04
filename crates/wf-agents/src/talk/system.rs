@@ -140,7 +140,7 @@ pub(crate) async fn rounds_under_way(address: SocketAddr) -> Result<Vec<String>,
 }
 
 /// Presses Pause all, or Start all, and says what it did.
-async fn together(address: SocketAddr, pausing: bool) -> Result<String, String> {
+pub(super) async fn together(address: SocketAddr, pausing: bool) -> Result<String, String> {
     let before: Engine = send(address, Method::GET, "/api/v1/engine", None::<&()>).await?;
     let act = if pausing {
         EngineAct::Pause {}
@@ -679,8 +679,6 @@ fn tests_said(tests: &web::system::TestTimes, days: u64, limit: usize) -> Vec<St
 mod tests {
     use super::*;
     use web::works::Spent;
-
-    use crate::talk::fixtures::{item, work};
 
     // The system view says, by project and day, the latest first and bounded as every list is, how many calls of
     // run_tests the fast check's budget kept tests of from their end, and how many tests it stopped, did not start and

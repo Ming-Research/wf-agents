@@ -678,7 +678,7 @@ mod tests {
     use super::*;
     use web::works::{Checked, Failure, Found, Item, Outage, Pauser, Region, Until, Waited};
 
-    use crate::talk::fixtures::{item, items, listed_doing, long_text, texted, work};
+    use crate::talk::fixtures::{item, items, listed_doing, long_text, texted};
     use crate::talk::said::PARAGRAPH;
 
     /// An open pull request of a project, a draft where its number is 2, updated an hour into the time, kept by this work.
