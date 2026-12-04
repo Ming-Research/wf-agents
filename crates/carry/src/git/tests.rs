@@ -286,6 +286,35 @@ async fn the_commits_not_by_the_identity_are_those_the_branch_holds_and_main_doe
     );
 }
 
+// A `.mailmap` an agent commits on its branch, which maps another to the identity, does not make a commit by another
+// pass for one by the identity: git-log(1) says `%an` and `%ae` are the author's name and address as the commit holds
+// them, and only `%aN` and `%aE` respect `.mailmap`, whatever `log.mailmap` says; the commit pushed holds the other.
+// Fails where the look reads names through `.mailmap`.
+#[tokio::test]
+async fn a_mailmap_that_maps_another_to_the_identity_does_not_hide_a_commit_by_another() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    let main = run(dir, &["rev-parse", "HEAD"]);
+    run(dir, &["switch", "-q", "-c", "side"]);
+    let other = "Other <other@example.com>";
+    commit(dir, ".mailmap", &format!("Tester <tester@example.com> {other}\n"));
+    let as_other = ["-c", "user.name=Other", "-c", "user.email=other@example.com"];
+    run(
+        dir,
+        &[&as_other[..], &["commit", "-q", "--allow-empty", "-m", "Another's"]].concat(),
+    );
+    let theirs = run(dir, &["rev-parse", "HEAD"]);
+    run(dir, &["config", "log.mailmap", "true"]);
+    assert_eq!(
+        not_by(dir, &main, "side", &tester()).await,
+        Ok(vec![NotBy {
+            commit: theirs,
+            author: other.to_string(),
+            committer: other.to_string()
+        }])
+    );
+}
+
 #[tokio::test]
 async fn start_twice_gives_one_worktree() {
     let repo = Repo::new("true");
