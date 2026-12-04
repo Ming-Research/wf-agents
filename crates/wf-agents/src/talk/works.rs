@@ -237,7 +237,7 @@ fn news_said(summary: &web::works::Summary) -> Vec<String> {
     if !summary.followed {
         return vec!["Followed: no.".to_string()];
     }
-    let (unread, sections) = (summary.unread.len(), summary.news.len());
+    let (unread, sections) = (summary.unread_messages.len(), summary.news.len());
     if unread + sections == 0 {
         return vec!["Followed: yes, and nothing is new.".to_string()];
     }
@@ -247,7 +247,12 @@ fn news_said(summary: &web::works::Summary) -> Vec<String> {
         "Followed: yes, with {unread} unread {messages} and {sections} new {cards} of the card (clear the sections with `wf-agents clear {}`):",
         summary.number
     )];
-    for region in summary.news.iter().chain(summary.unread.iter()).take(NEWS_SHOWN) {
+    for region in summary
+        .news
+        .iter()
+        .chain(summary.unread_messages.iter())
+        .take(NEWS_SHOWN)
+    {
         lines.push(match region {
             Region::Section { block, .. } => format!("  section {block}"),
             Region::Reply { block, version, .. } => format!("  reply in {block}, version {version}"),
@@ -902,7 +907,7 @@ mod tests {
         page.summary.followed = true;
         assert!(show(&page, 0).contains("\nFollowed: yes, and nothing is new.\n"));
         // A reply is named by its version's number among its block's versions, not by the place of the entry that wrote it.
-        page.summary.unread = vec![Region::Reply {
+        page.summary.unread_messages = vec![Region::Reply {
             block: "plan_words".to_string(),
             at: 14,
             version: 3,
@@ -914,7 +919,7 @@ mod tests {
         );
         assert!(!shown.contains("place 14"), "{shown}");
         // A message of the architect in the item's talk is named by its number there.
-        page.summary.unread.push(Region::Talk { n: 3 });
+        page.summary.unread_messages.push(Region::Talk { n: 3 });
         let shown = show(&page, 0);
         assert!(
             shown.contains("\n  reply in plan_words, version 3\n  message 3 of the architect in the item's talk\n"),

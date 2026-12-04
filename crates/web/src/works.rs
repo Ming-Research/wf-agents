@@ -449,7 +449,7 @@ pub struct Summary {
     /// ([`driver::unread`]): each reply of a cell and each message of the architect in the item's talk. The card's
     /// count, the bar's and the places `m` goes to read these. Empty for an item that is not followed.
     #[serde(default)]
-    pub unread: Vec<Region>,
+    pub unread_messages: Vec<Region>,
     /// The latest place the work has, a message of the item's talk among its entries: the owner clears what is new up to
     /// it, and what is written after they looked stays new.
     #[serde(default)]
@@ -2748,7 +2748,7 @@ impl Summary {
             ahead,
             followed: news.followed,
             news: (news.sections.iter()).map(Region::section).collect(),
-            unread: (news.unread.iter())
+            unread_messages: (news.unread.iter())
                 .map(|heard| Region::message(heard, &work.records))
                 .collect::<Result<Vec<_>, _>>()?,
             seen: news.seen.0,
@@ -2809,7 +2809,7 @@ impl Summary {
             ahead: 0,
             followed: false,
             news: Vec::new(),
-            unread: Vec::new(),
+            unread_messages: Vec::new(),
             seen: 0,
             level,
             cell_level,

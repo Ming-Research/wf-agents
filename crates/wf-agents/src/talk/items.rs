@@ -536,7 +536,7 @@ fn pull_line(pull: &OpenPull, now: u64) -> String {
 /// How a work is followed, as a part of its line in a list: nothing where its item is not followed, else that it is and
 /// how many messages of its conversation the owner has not read.
 fn followed_said(work: &web::works::Summary) -> String {
-    match (work.followed, work.unread.len()) {
+    match (work.followed, work.unread_messages.len()) {
         (false, _) => String::new(),
         (true, 0) => ", followed".to_string(),
         (true, unread) => format!(", followed with {unread} unread"),
@@ -962,7 +962,7 @@ mod tests {
         ended.work.followed = true;
         let mut open = item(2, false, &[], &[]);
         open.work.followed = true;
-        open.work.unread = vec![
+        open.work.unread_messages = vec![
             Region::Reply {
                 block: "plan_words".to_string(),
                 at: 7,
