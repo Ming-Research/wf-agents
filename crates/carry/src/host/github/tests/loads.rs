@@ -264,10 +264,11 @@ async fn measures(runners: Option<(Layer, Option<Layer>)>) -> (Result<Option<Str
         Some((repository, organisation)) => {
             hub.github().lists_runners(repository, organisation);
             hub.github().queue_runs();
-            tokio::join!(run, stopped_once_asked(&hub, 1)).0
+            let ended = tokio::join!(run, stopped_once_asked(&hub, 1)).0;
+            tokio::time::resume();
+            ended
         }
     };
-    tokio::time::resume();
     (ended.map_err(|failed| failed.why), reports(&mut heard))
 }
 

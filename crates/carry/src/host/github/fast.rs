@@ -1931,7 +1931,7 @@ impl<A: Api> GitHub<A> {
     /// says a run queued again when a job has run and the next waits for a runner, so the jobs of a run it says is
     /// queued are read where that decides what is done, once it has waited a window, and a run seen under way once is
     /// under way after. Once it has waited as long as the CI may take to start, the engine asks GitHub whether a
-    /// runner of the workflow's kind is online ([`GitHub::online`]), and asks again after each further such time.
+    /// runner of the workflow's kind is online ([`GitHub::online_seen`]), and asks again after each further such time.
     /// Where one is, busy or not, the run waits on, said to wait for that runner, and its wait is no time it is judged
     /// by. Where none is, or it cannot be told, a run no job of which has started is cancelled where it is listed, so
     /// that it does not run later for nothing, and holds what asked ([`Failed::held`]): what stops it is no work's
@@ -2215,15 +2215,10 @@ impl<A: Api> GitHub<A> {
     /// Whether a runner of this kind is online, as the repository's runners and its organisation's say: GitHub's own
     /// machines always are; any other is, where a layer lists an online runner, busy or not, with a label equal to it,
     /// ignoring the case; it cannot be told where no layer lists one and a layer could not be read, as a token that may
-    /// not read runners is refused.
-    pub(super) async fn online(&self, runner: &str) -> Online {
-        self.online_seen(runner).await.0
-    }
-
-    /// [`GitHub::online`], and with it what the lists said of how many runners of this kind are online and how many of
-    /// those are busy, each runner counted once by its name however many layers list it: none where a layer could not be
-    /// read, or a runner online says nothing of whether it is busy, since a count of what part of the lists said is no
-    /// count of the machine.
+    /// not read runners is refused. With it, what the lists said of how many runners of this kind are online and how
+    /// many of those are busy, each runner counted once by its name however many layers list it: none where a layer
+    /// could not be read, or a runner online says nothing of whether it is busy, since a count of what part of the lists
+    /// said is no count of the machine.
     pub(super) async fn online_seen(&self, runner: &str) -> (Online, Option<RunnersSeen>) {
         if runner == HOSTED {
             return (Online::Yes, None);

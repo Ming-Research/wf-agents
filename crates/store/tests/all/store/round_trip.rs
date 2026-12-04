@@ -1111,7 +1111,7 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
         ],
         "each job as it came to be, by name"
     );
-    let ran: Vec<(&str, Option<&str>, Option<&str>, Option<u64>)> = (kept.jobs.iter())
+    let ran: Vec<_> = (kept.jobs.iter())
         .map(|j| (j.name.as_str(), j.machine.as_deref(), j.runner.as_deref(), j.created_at))
         .collect();
     assert_eq!(
