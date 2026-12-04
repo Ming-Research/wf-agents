@@ -521,6 +521,12 @@ fn entries(page: &WorkPage, part: Part, fit: Fit) -> Vec<Vec<String>> {
                     (change.time, line)
                 })
                 .collect();
+            let reopened: Vec<u64> = (page.steps.iter())
+                .filter_map(|step| match step {
+                    Step::Reopened { time, .. } => Some(*time),
+                    _ => None,
+                })
+                .collect();
             for step in &page.steps {
                 match step {
                     Step::Cancelled { time, why, actor, .. } => {
@@ -560,14 +566,15 @@ fn entries(page: &WorkPage, part: Part, fit: Fit) -> Vec<Vec<String>> {
                             ),
                         ));
                     }
-                    // A pause of the engine's own is the engine's, and says no person.
+                    // A pause of the engine's own is the engine's, and says no person; and the pause that comes with a
+                    // reopen, in the moment of it, is the reopen's and is said with it.
                     Step::Paused {
                         time,
                         by: Pauser::Owner,
                         why,
                         actor,
                         ..
-                    } => {
+                    } if !reopened.contains(time) => {
                         let why =
                             (why.as_deref()).map_or_else(String::new, |why| format!(", because {}", fit.quoted(why)));
                         happened.push((
@@ -1249,8 +1256,8 @@ mod tests {
         assert_eq!(show_part(&page, Part::Sessions, 1), "Work W1, its sessions: none.");
     }
 
-    // What happened to an item is one history in the order it happened: the changes made to it, and the cancels and
-    // reopens of its work.
+    // What happened to an item is one history in the order it happened: the changes made to it, the cancels and reopens
+    // of its work, and what a person did to the work, each by whom.
     #[test]
     fn an_items_history_holds_its_changes_cancels_and_reopens_in_the_order_they_happened() {
         let mut page = work(0, 0, 2, 0, 0);
@@ -1272,6 +1279,14 @@ mod tests {
             by: Pauser::Owner,
             why: Some("Wait for the review.".to_string()),
             actor: None,
+        });
+        // The pause that comes with a reopen, in the moment of it, is said with the reopen and not by itself.
+        page.steps.push(Step::Paused {
+            at: 4,
+            time: 25,
+            by: Pauser::Owner,
+            why: None,
+            actor: Some(service::Actor::Owner),
         });
         let said = show_part(&page, Part::History, 1);
         let lines = [
