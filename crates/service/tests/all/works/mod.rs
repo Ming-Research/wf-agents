@@ -971,17 +971,21 @@ impl Tools for Recording {
 
 /// Everything kept of the work, told as a text that says the same whether or not the process stopped and started again
 /// while the work went on and the owner let it on at once: the pause the engine wrote as it started, in a batch, and the
-/// letting on after it, are left out, and the places of the other entries are told by their order and time.
+/// letting on after it, are left out together with who did them, and the places of the other entries are told by their
+/// order and time.
 pub fn as_kept_by_time(work: &Work) -> String {
     let mut kept = work.clone();
     let mut letting_on_follows = false;
+    let mut left_out = Vec::new();
     kept.records.pauses = (work.records.pauses.iter())
         .filter(|pause| {
             if pause.paused && pause.by == decide::Pauser::Engine && pause.batch.is_some() {
                 letting_on_follows = true;
+                left_out.push(pause.at);
                 false
             } else if !pause.paused && letting_on_follows {
                 letting_on_follows = false;
+                left_out.push(pause.at);
                 false
             } else {
                 true
@@ -989,6 +993,14 @@ pub fn as_kept_by_time(work: &Work) -> String {
         })
         .cloned()
         .collect();
+    // The owner's Start all is kept with the owner, in a moment of its own: it goes with the letting on it made.
+    let moments_left_out: std::collections::BTreeSet<decide::Seq> = (left_out.iter())
+        .filter_map(|at| {
+            let after = work.moments.partition_point(|moment| moment.from <= *at);
+            after.checked_sub(1).map(|moment| work.moments[moment].from)
+        })
+        .collect();
+    kept.acted.retain(|from, _| !moments_left_out.contains(from));
     // Which time each place belongs to is read from the moments the work was kept with, which are left out of the text.
     kept.moments = Vec::new();
     test_support::by_rank(&format!("{kept:?}"), |place| {
