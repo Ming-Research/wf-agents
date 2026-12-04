@@ -17,6 +17,7 @@ mod failing;
 mod figures;
 mod forking;
 mod going;
+mod launches;
 mod main_line;
 mod main_unread;
 mod moving_on;
@@ -727,7 +728,14 @@ fn open(
         tests_tool: None,
     };
     let clock: Arc<dyn service::Clock> = clock.clone();
-    Service::open(Box::new(store), vec![trial_flow(), deliver_flow()], carriers, clock).expect("the loop opens")
+    Service::open(
+        Box::new(store),
+        vec![trial_flow(), deliver_flow()],
+        carriers,
+        clock,
+        driver::Launch::new("test"),
+    )
+    .expect("the loop opens")
 }
 
 /// The model every round of the agents runs on where their sessions are kept warm.

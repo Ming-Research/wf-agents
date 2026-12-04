@@ -16,6 +16,7 @@ driver = { path = "../driver" }
 # Where the owner's words would go is the engine's choice, which the work's page shows; and the engine's source of how
 # the questions put to the owner stand says when the merge waits for them.
 engine = { path = "../engine" }
+engine_log = { path = "../engine_log" }
 flow = { path = "../flow" }
 # The stream of changes the pages listen to is made from the loop's changes as they come.
 futures-util.workspace = true

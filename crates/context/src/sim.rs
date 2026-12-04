@@ -75,7 +75,7 @@ impl Sim {
         handle_then(
             &self.flow,
             &mut self.work,
-            Time(self.time),
+            Time(self.time).into(),
             event,
             Room::FREE,
             Gate::Open,
@@ -364,7 +364,7 @@ impl Sim {
                 .collect(),
         };
         self.work
-            .onto(Time(self.time), Some(format!("moved at {}", self.time)), reading);
+            .onto(Time(self.time).into(), Some(format!("moved at {}", self.time)), reading);
     }
 
     /// The call has this result.

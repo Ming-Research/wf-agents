@@ -787,7 +787,7 @@ mod tests {
             matters: true,
             value: value.map(str::to_string),
         };
-        engine::handle(flow, work, now, event).expect("the write is taken");
+        engine::handle(flow, work, now.into(), event).expect("the write is taken");
     }
 
     // A work at its last cell, which nothing new runs, waits for a new version of the block that runs it, which the owner
@@ -887,8 +887,8 @@ mod tests {
             (Some(Time(1_000)), 2),
             "as it stands, and before its moment"
         );
-        engine::handle(&flow, &mut work, Time(2_000), paused()).expect("the pause is taken");
-        engine::handle(&flow, &mut work, Time(3_000), Event::Resumed).expect("it is let on");
+        engine::handle(&flow, &mut work, Time(2_000).into(), paused()).expect("the pause is taken");
+        engine::handle(&flow, &mut work, Time(3_000).into(), Event::Resumed).expect("it is let on");
         assert_eq!(
             began(&work),
             (Some(Time(3_000)), 2),
@@ -907,7 +907,7 @@ mod tests {
             (Some(Time(3_000)), 1),
             "nothing came between: as it stands"
         );
-        engine::handle(&flow, &mut work, Time(8_000), paused()).expect("the pause is taken");
+        engine::handle(&flow, &mut work, Time(8_000).into(), paused()).expect("the pause is taken");
         assert_eq!(
             began(&work),
             (Some(Time(8_000)), 1),

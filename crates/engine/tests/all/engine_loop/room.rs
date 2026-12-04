@@ -17,7 +17,7 @@ impl W {
     /// Takes the event in this room, which the loop must take, and gives what is to be done.
     fn on_in(&mut self, event: Event, room: Room) -> Vec<Effect> {
         let now = self.tick();
-        handle_in(&self.flow, &mut self.work, now, event, room).expect("the event is taken")
+        handle_in(&self.flow, &mut self.work, now.into(), event, room).expect("the event is taken")
     }
 }
 
@@ -71,7 +71,7 @@ fn with_no_slot_free_the_calls_a_round_asks_for_are_made_and_the_run_given_their
     let effects = handle_in(
         &w.flow,
         &mut w.work,
-        now,
+        now.into(),
         Event::Done {
             call: calls[0].0,
             result: "passed".to_string(),

@@ -11,16 +11,39 @@ mod items;
 mod observing;
 mod pulling;
 mod remarking;
+mod signals;
+mod stamped;
 mod starting;
 mod studying;
 mod talking;
 mod together;
 mod waiting;
 
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, Output, Stdio};
+use std::process::{Child, ChildStderr, Command, Output, Stdio};
 use std::time::{Duration, Instant};
+
+/// Whether this is a time as the engine's log writes it: `2026-12-03T08:15:43Z`.
+pub fn is_time(text: &str) -> bool {
+    let shape = "dddd-dd-ddTdd:dd:ddZ";
+    text.len() == shape.len()
+        && (text.chars().zip(shape.chars())).all(|(got, want)| match want {
+            'd' => got.is_ascii_digit(),
+            _ => got == want,
+        })
+}
+
+/// What the engine's log says, with the time each line begins with taken off: lines that begin with none are as they are.
+pub fn unstamped(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .split_inclusive('\n')
+        .map(|line| match line.split_once(' ') {
+            Some((time, rest)) if is_time(time) => rest,
+            _ => line,
+        })
+        .collect()
+}
 
 /// How long to wait before the next look at what the engine does, after `looks` looks: a millisecond at first, as most
 /// of what a test waits for comes within milliseconds of the command before, doubled at each look up to 20 ms, so that
@@ -165,17 +188,37 @@ pub fn plain_line(line: &str) -> &str {
 
 /// Every line of a text, as [`plain_line`] gives it.
 pub fn plain(text: &str) -> String {
-    let lines: Vec<&str> = text.lines().map(plain_line).collect();
+    // The line that says which program the engine runs and since when changes with the build and the start.
+    let lines: Vec<&str> = (text.lines())
+        .filter(|line| !line.starts_with("Runs wf-agents "))
+        .map(plain_line)
+        .collect();
     let end = if text.ends_with('\n') { "\n" } else { "" };
     format!("{}{end}", lines.join("\n"))
+}
+
+/// The launches the data directory's store holds, each with how it ended and why: none where it has no end. Read from the
+/// store's file once the engine has ended.
+pub fn launches(data: &Path) -> Vec<(i64, Option<String>, Option<String>)> {
+    let db = rusqlite::Connection::open(data.join("store.sqlite")).expect("the store opens");
+    let mut query = db
+        .prepare("SELECT l.n, e.how, e.why FROM launches l LEFT JOIN launch_ends e ON e.launch = l.n ORDER BY l.n")
+        .expect("the query is made");
+    query
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .expect("the rows are read")
+        .collect::<Result<_, _>>()
+        .expect("the rows are read")
 }
 
 /// A running engine, stopped when it is dropped.
 pub struct Engine {
     child: Child,
     pub port: u16,
-    /// The rest of what the engine prints, kept open so that a line it prints later reaches a reader.
-    _output: BufReader<ChildStdout>,
+    /// What the engine's log said from its first line to the one that says where it serves, as it was written.
+    pub said_as_it_started: String,
+    /// The rest of the engine's log, kept open so that a line it writes later reaches a reader.
+    _output: BufReader<ChildStderr>,
 }
 
 impl Engine {
@@ -187,30 +230,50 @@ impl Engine {
     /// Starts the engine with this command, and waits until it serves.
     pub fn start_with(mut command: Command) -> Engine {
         let mut child = command
-            .stdout(Stdio::piped())
+            .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
             .expect("the engine starts");
-        let mut line = String::new();
-        let stdout = child.stdout.take().expect("the engine's output");
-        let mut output = BufReader::new(stdout);
-        output.read_line(&mut line).expect("the engine's first line");
-        let port = (line.trim().strip_prefix("The owner's pages are at http://127.0.0.1:"))
+        let mut log = BufReader::new(child.stderr.take().expect("the engine's log"));
+        // The engine says where it serves in its log, after what it says as it starts.
+        let mut said = String::new();
+        let port = loop {
+            let mut line = String::new();
+            let read = log.read_line(&mut line).expect("a line of the engine's log");
+            said.push_str(&line);
+            let port = (unstamped(line.as_bytes())
+                .trim()
+                .strip_prefix("The owner's pages are at http://127.0.0.1:"))
             .and_then(|rest| rest.strip_suffix("/#/works"))
             .and_then(|port| port.parse().ok());
-        let Some(port) = port else {
-            let mut errors = String::new();
-            if let Some(mut stderr) = child.stderr.take() {
-                let _ = stderr.read_to_string(&mut errors);
+            if let Some(port) = port {
+                break port;
             }
-            let _ = child.kill();
-            panic!("the engine did not say where it serves: {line:?}; it said {errors:?}");
+            if read == 0 {
+                let _ = child.kill();
+                panic!("the engine did not say where it serves; it said {said:?}");
+            }
         };
         Engine {
             child,
             port,
-            _output: output,
+            said_as_it_started: said,
+            _output: log,
         }
+    }
+
+    /// Sends the engine's process this signal.
+    pub fn signal(&self, signal: rustix::process::Signal) {
+        let id = i32::try_from(self.child.id()).expect("a process number fits");
+        let pid = rustix::process::Pid::from_raw(id).expect("the engine's process has a number");
+        rustix::process::kill_process(pid, signal).expect("the signal is sent");
+    }
+
+    /// The next line the engine's log gives, as it was written; empty where the log ended.
+    pub fn log_line(&mut self) -> String {
+        let mut line = String::new();
+        self._output.read_line(&mut line).expect("a line of the engine's log");
+        line
     }
 
     /// Waits for the engine to end by itself, as a stop ends it, and gives how it ended; fails after ten seconds.
