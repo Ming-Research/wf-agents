@@ -1284,10 +1284,10 @@ fn a_pattern_names_tests_by_its_last_part_only() {
         "crates/a/tests.rs",
         ":(glob)crates/**/tests/**",
     ] {
-        assert!(names_tests(spec), "{spec} names tests");
+        assert!(names_tests(spec), "{spec} names no tests");
     }
     for spec in [":(glob)crates/**/latests.rs", ":(glob)crates/**/latests/**"] {
-        assert!(!names_tests(spec), "{spec} names no tests");
+        assert!(!names_tests(spec), "{spec} names tests");
     }
 }
 
@@ -1433,14 +1433,17 @@ fn the_sources_the_guard_reads_are_the_crates_less_what_the_declaration_names_as
         "crates/carry/src/host/fake.rs",
         "crates/store/build_support/migrations.rs",
     ] {
-        assert!(relative.iter().any(|p| p == read), "{read} is read");
+        assert!(relative.iter().any(|p| p == read), "{read} is not read by the guard");
     }
     for left_out in [
         "crates/wf-agents/tests/all/check.rs",
         "crates/carry/src/host/github/tests.rs",
         "research/system-read-measured/system_read.rs",
     ] {
-        assert!(!relative.iter().any(|p| p == left_out), "{left_out} is not read");
+        assert!(
+            !relative.iter().any(|p| p == left_out),
+            "{left_out} is read by the guard, though the declaration names it as a test"
+        );
     }
 }
 
