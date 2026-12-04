@@ -77,7 +77,9 @@ pub struct ObservationsPage {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Asked {
-    /// Leave out those an item that is not cancelled took in.
+    /// Leave out those an item that is not cancelled took in. It is `unhandled` and not `all` so that a request with no
+    /// query value gives every observation not deleted, those handled too, which is what the page reads; the command
+    /// line asks for it unless it is given `--all`.
     #[serde(default)]
     pub unhandled: bool,
     pub tag: Option<String>,
