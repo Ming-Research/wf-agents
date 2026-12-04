@@ -254,7 +254,7 @@ async fn a_message_sends_the_notice_of_a_change_of_its_items_work() {
 // cursor the page keeps, as the message is said and as it is cleared. Fails where the message is not an area, is
 // counted as a wait, stays new after the clear, or leaves the item off the page's next read.
 #[tokio::test(start_paused = true)]
-async fn the_architects_message_is_new_in_a_followed_item_and_the_owners_clear_clears_it() {
+async fn the_architects_message_is_unread_in_a_followed_item_and_the_owners_mark_reads_it() {
     let running = running();
     let router = &running.router;
     let item = added(router, "Greet the user", "trial").await;
