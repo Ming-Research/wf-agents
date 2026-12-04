@@ -1,7 +1,7 @@
 //! How a work stands now, in words: what it waits for, what holds it up and what called. `list`, `show` and `wait`
 //! say it alike.
 
-use flow::agents::sentence;
+use flow::agents::{capital, sentence};
 use web::works::{Call, Checked, Failure, Found, Limit, Maker, Now, Outage, Pauser, Person, Until, Waited};
 
 use super::said::{Fit, duration, numbers, utc};
@@ -317,15 +317,6 @@ fn outage_over(outage: &Outage) -> String {
         work_number(outage.work),
         sentence(&outage.why)
     )
-}
-
-/// A text with its first letter a capital, to begin a sentence.
-fn capital(text: &str) -> String {
-    let mut chars = text.chars();
-    chars
-        .next()
-        // default: an empty text has no first letter, so the empty text is what it gives.
-        .map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
 }
 
 /// A count as a place in order: 1st, 2nd, 3rd, 4th, 11th, 21st.

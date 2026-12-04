@@ -29,6 +29,7 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
+use flow::agents::capital;
 use serde::{Deserialize, Serialize};
 use service::{Handle, Levels, Projects};
 use store::{ItemNumber, ObservationChange, Observations, Refusal, Selection, tag_is_bad};
@@ -321,15 +322,6 @@ async fn tags(State(inner): State<Inner>) -> Response {
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("The tags of the observations cannot be shown: {words}."),
         ),
-    }
-}
-
-/// The words with their first letter a capital.
-fn capital(words: &str) -> String {
-    let mut chars = words.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
     }
 }
 
