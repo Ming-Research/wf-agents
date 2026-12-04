@@ -796,6 +796,7 @@ fn test_entries(scanned: &[(&PathBuf, Scan)]) -> Vec<PathBuf> {
         let Some(base) = base else { continue };
         for module in &one.test_mods {
             entries.push(base.join(format!("{module}.rs")));
+            entries.push(base.join(module));
         }
     }
     entries
@@ -928,14 +929,13 @@ fn may_declare_test_module(text: &str) -> bool {
 fn declares_module_from(bytes: &[u8], from: usize) -> bool {
     let mut i = gap(bytes, from);
     if bytes[i..].starts_with(b"pub") {
-        i += 3;
+        i = gap(bytes, i + 3);
         if bytes.get(i) == Some(&b'(') {
             let Some(close) = bytes[i..].iter().position(|byte| *byte == b')') else {
                 return false;
             };
-            i += close + 1;
+            i = gap(bytes, i + close + 1);
         }
-        i = gap(bytes, i);
     }
     if !bytes[i..].starts_with(b"mod") || bytes.get(i + 3).is_some_and(|byte| is_name_byte(*byte)) {
         return false;
@@ -985,9 +985,10 @@ fn gap(bytes: &[u8], mut i: usize) -> usize {
     }
 }
 
-/// Whether a byte can be part of a name (an identifier, or the digits of one).
+/// Whether a byte can be part of a name: an identifier's letters, digits and `_`, and every byte of a non-ASCII
+/// character, which Rust allows in a name, so that a name written in Unicode is not cut short.
 fn is_name_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80
 }
 
 #[test]
