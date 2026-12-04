@@ -16,8 +16,9 @@ use crate::routes::{get_json, post, post_as, running};
 const ENGINE_ACTS: &str = "/api/v1/engine/acts";
 const CHANGES: &str = "/api/v1/items/changes";
 
-/// The status of a POST of this JSON whose `x-wf-actor` header holds these bytes, which need not be text.
-async fn post_with_actor_bytes(router: &Router, path: &str, body: &Value, actor: &[u8]) -> StatusCode {
+/// The status of a POST of this JSON whose `x-wf-actor` header holds these bytes, which need not be text, and the
+/// words of its refusal: none where it was taken.
+async fn post_with_actor_bytes(router: &Router, path: &str, body: &Value, actor: &[u8]) -> (StatusCode, String) {
     let request = Request::builder()
         .method(Method::POST)
         .uri(path)
@@ -30,8 +31,14 @@ async fn post_with_actor_bytes(router: &Router, path: &str, body: &Value, actor:
         .unwrap();
     let response = router.clone().oneshot(request).await.unwrap();
     let status = response.status();
-    response.into_body().collect().await.unwrap();
-    status
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let words = if body.is_empty() {
+        String::new()
+    } else {
+        let json: Value = serde_json::from_slice(&body).unwrap();
+        json["error"].as_str().unwrap().to_string()
+    };
+    (status, words)
 }
 
 /// The steps of a work's page of this kind, each with its `actor`.
@@ -48,30 +55,31 @@ async fn paused_by(router: &Router, work: u64) -> Value {
 }
 
 // A header whose bytes are no text names no actor that can be, so a request that carries one is refused wherever the
-// guard is laid: the route of an item or a work, and the engine's switches alike. Fails where the switch takes it.
+// guard is laid: the route of an item or a work, and the engine's switches alike, and the words say the header is not
+// text rather than that nobody is named. Fails where the switch takes it, and where it says nobody is named.
 #[tokio::test(start_paused = true)]
 async fn a_header_that_is_no_text_is_refused_on_the_engines_switches_as_on_every_acting_route() {
     let running = running();
     let router = &running.router;
     add_let_on(router, "First", 2).await;
     let no_text: &[u8] = b"session:caf\xe9";
-    let pause = json!({ "kind": "pause" });
-    assert_eq!(
-        post_with_actor_bytes(router, "/api/v1/works/2/acts", &pause, no_text).await,
-        StatusCode::BAD_REQUEST,
-        "a work's act"
-    );
-    assert_eq!(
-        post_with_actor_bytes(
-            router,
+    let asked = [
+        ("/api/v1/works/2/acts", json!({ "kind": "pause" }), "a work's act"),
+        (
             ENGINE_ACTS,
-            &json!({ "kind": "keepWarm", "on": false }),
-            no_text
-        )
-        .await,
-        StatusCode::BAD_REQUEST,
-        "a switch of the engine"
-    );
+            json!({ "kind": "keepWarm", "on": false }),
+            "a switch of the engine",
+        ),
+        (ENGINE_ACTS, json!({ "kind": "pause" }), "Pause all"),
+    ];
+    for (path, body, what) in asked {
+        let (status, words) = post_with_actor_bytes(router, path, &body, no_text).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{what}: {words}");
+        assert!(
+            words.contains("not plain ASCII text") && !words.contains("names nobody"),
+            "{what}: {words}"
+        );
+    }
     assert_eq!(paused_by(router, 2).await, Value::Null);
 }
 
