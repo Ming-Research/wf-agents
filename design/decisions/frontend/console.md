@@ -32,3 +32,11 @@ An item stands whole under its main dependent, the item whose dependency on it t
 - rejected: an agent proposed a count, on the item, of the other items that depend on it; the owner rejected it, because a count does not say which they are.
 - rejected: an agent proposed linking the item to the others that depend on it only while the pointer is on it; the owner rejected it, because the link could not be found without pointing at the item.
 - replaced: An item standing under the lowest-numbered item of its own project that depends on it was on main; the owner changed it, because every item depended on has exactly one main dependency at all times, which the rebuild had lost, and the lowest number put open work under a cancelled item.
+
+### decision a-blue-number-counts-the-messages-not-read
+The console tab, each project and each card show one blue number, the messages of the conversation not read; what is new in an item's card is lit in its window and marked nowhere on the tree.
+- replaced: One blue number counting what is new in an item, its card's changed sections and its conversation together, with a mark on the card where something was new, was on main; the owner changed it, because the two were mixed and the number counted what is new, not what the owner has not read.
+
+### decision m-and-m-walk-the-messages-not-read
+m and M go to the next and the previous message not read, in the item open and then in the next item that has one, opening the fold it stands in; what is new in a card has no key.
+- replaced: m and M walking every area that is new, the card's sections and the messages alike, was on main; the owner changed it, because the keys should go to the conversations the blue number counts.
