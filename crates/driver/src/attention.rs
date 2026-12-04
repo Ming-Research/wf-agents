@@ -86,8 +86,9 @@ pub enum Heed {
     },
     /// The engine added this observation, and no item has taken it in: it stands until one does or it is deleted. It
     /// was added for a work that had ended, or whose round is being stopped, and could not take what happened to it, or
-    /// it says that a step became slower. It is the work's where it has one, though the work is no one's to move; a
-    /// step that became slower from a commit no work merged has none.
+    /// it says that a step became slower, or that a CI machine's load went past the line of its own history. It is the
+    /// work's where it has one, though the work is no one's to move; a step that became slower from a commit no work
+    /// merged has none, and a machine's load is no work's.
     Observed {
         observation: u64,
         title: Option<String>,

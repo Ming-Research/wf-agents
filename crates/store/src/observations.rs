@@ -275,7 +275,8 @@ struct Row {
 }
 
 /// What makes an observation the engine's, as a condition of a query on the table `observations`, in its own name
-/// `number`: it was added for a work, or it says that a step became slower.
+/// `number`: it was added for a work, it says that a step became slower, or it says that a CI machine's load went past
+/// the line of its own history (the last two name no work).
 const ENGINE_OBSERVATION: &str = "(engine_work IS NOT NULL OR number IN (SELECT observation FROM reported_slow_steps) \
      OR number IN (SELECT observation FROM reported_loads))";
 
