@@ -1149,7 +1149,7 @@ fn target_dir(path: &Path, up: usize) -> bool {
 /// Whether a directory is a Cargo package: it has a `Cargo.toml` beside it. An empty path is no directory, and
 /// `join` on it would look at the current directory.
 fn is_package(dir: &Path) -> bool {
-    !dir.as_os_str().is_empty()
+    !dir.as_os_str().is_empty() && dir.join("Cargo.toml").is_file()
 }
 
 /// The directory that a `#[path]` in the module `place` of `path` is taken from, as the Rust reference gives it. A
