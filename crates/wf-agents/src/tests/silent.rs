@@ -178,8 +178,7 @@ fn blank_block_comments(rows: &mut [Vec<char>]) {
 
 /// The lines of the source with what is not a comment blanked where it could look like one: the text of each literal,
 /// and the block comments. A source that cannot be read as tokens is said so.
-fn comment_lines(text: &str) -> Result<Vec<String>, String> {
-    let stream: TokenStream = text.parse().map_err(|e| format!("it does not lex: {e}"))?;
+fn comment_lines(text: &str, stream: TokenStream) -> Result<Vec<String>, String> {
     let mut rows: Vec<Vec<char>> = text.split('\n').map(|line| line.chars().collect()).collect();
     blank_literals(stream, &mut rows);
     blank_block_comments(&mut rows);
@@ -705,11 +704,18 @@ fn scan(text: &str) -> Result<Scan, String> {
             ..Scan::default()
         });
     }
-    let owned = comment_lines(text)?;
-    let lines: Vec<&str> = owned.iter().map(String::as_str).collect();
-    let mut missing: Vec<(usize, String)> = (finder.found.into_iter())
-        .filter(|(line, _)| !reasoned(&lines, *line))
-        .collect();
+    // The source must lex, as before. Its comment lines are needed only to say whether a finding has its reason beside
+    // it, so a source with no finding gets none built.
+    let stream: TokenStream = text.parse().map_err(|e| format!("it does not lex: {e}"))?;
+    let mut missing: Vec<(usize, String)> = if finder.found.is_empty() {
+        Vec::new()
+    } else {
+        let owned = comment_lines(text, stream)?;
+        let lines: Vec<&str> = owned.iter().map(String::as_str).collect();
+        (finder.found.into_iter())
+            .filter(|(line, _)| !reasoned(&lines, *line))
+            .collect()
+    };
     missing.sort();
     missing.dedup_by_key(|(line, _)| *line);
     Ok(Scan {
