@@ -650,7 +650,18 @@ fn what_works_ended_on_an_earlier_version_add_to_the_histories_counts_for_the_ce
 
     h.install(vec![plain_renumbered()]);
     for work in h.d().works().filter(|k| k.head.number != fresh) {
-        assert!(!work.on.installed(), "work {} ended on its version", work.head.number.0);
+        assert!(
+            !work.on.installed(),
+            "work {} ended on its version: on {:?}, end {:?}, flows {:?}, installed {:?}",
+            work.head.number.0,
+            work.on.version(),
+            work.on.end(),
+            work.work.flows,
+            h.d()
+                .flows()
+                .map(|f| work::version_of(&f.files).version)
+                .collect::<Vec<_>>()
+        );
     }
     assert_eq!(
         judged_of(&h),
