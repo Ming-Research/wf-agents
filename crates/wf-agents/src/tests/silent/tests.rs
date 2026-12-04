@@ -327,6 +327,24 @@ fn a_path_module_declared_in_a_test_whole_is_checked_too() {
 }
 
 #[test]
+fn a_path_module_declared_in_a_fn_body_is_checked() {
+    // A `mod` in a function body with a `#[path]` declares a file module too: the one whose `#[path]` leaves the test
+    // paths is named. The declarations walk must visit the body of a function that holds a `mod` word.
+    let (dir, paths) = written(&[
+        ("src/lib.rs", "fn main() {}\n"),
+        ("src/prod.rs", BARE),
+        (
+            "src/tests/x.rs",
+            "fn helper() {\n    #[cfg(test)]\n    #[path = \"../prod.rs\"]\n    mod p;\n}\n",
+        ),
+    ]);
+    let sources = vec![paths[0].clone(), paths[1].clone()];
+    let failures = test_module_failures(dir.path(), &paths, &sources, &[]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].contains("src/tests/x.rs: `p`"), "{failures:?}");
+}
+
+#[test]
 fn a_source_that_is_a_test_whole_is_named_wherever_a_module_declares_it() {
     // `#![cfg(test)]` makes the file a test module, though the declaring `mod helper;` has no `cfg` of its own.
     let (dir, paths) = written(&[
