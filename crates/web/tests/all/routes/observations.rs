@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use serde_json::{Value, json};
@@ -86,6 +87,17 @@ async fn changing(running: &Running, why: &str, changes: Value) -> (StatusCode, 
     .await
 }
 
+/// What the list gives for this query: the numbers of the observations, the newest first, the counts of those kept,
+/// of those that match, and of those from the number asked for down, and the number of the first a limit left out.
+async fn listed(router: &Router, query: &str) -> (Vec<u64>, [u64; 3], Option<u64>) {
+    let page = get_json(router, &format!("/api/v1/observations?{query}")).await;
+    let numbers = (page["observations"].as_array().unwrap().iter())
+        .map(|o| o["number"].as_u64().unwrap())
+        .collect();
+    let counts = ["kept", "matching", "down"].map(|count| page[count].as_u64().unwrap());
+    (numbers, counts, page["next"].as_u64())
+}
+
 /// The numbers of the observations the route lists, the newest first.
 async fn numbers(running: &Running) -> Vec<u64> {
     let page = get_json(&running.router, "/api/v1/observations").await;
@@ -121,17 +133,7 @@ async fn the_list_is_given_as_asked_for_with_the_counts_of_what_each_step_left_o
             .0,
         StatusCode::OK
     );
-    let asked = |query: &str| {
-        let path = format!("/api/v1/observations?{query}");
-        async move {
-            let page = get_json(router, &path).await;
-            let numbers: Vec<u64> = (page["observations"].as_array().unwrap().iter())
-                .map(|o| o["number"].as_u64().unwrap())
-                .collect();
-            let counts = ["kept", "matching", "down"].map(|count| page[count].as_u64().unwrap());
-            (numbers, counts, page["next"].as_u64())
-        }
-    };
+    let asked = |query: &'static str| listed(router, query);
     assert_eq!(asked("limit=1").await, (vec![3], [3, 3, 3], Some(2)));
     assert_eq!(asked("from=2&limit=1").await, (vec![2], [3, 3, 2], Some(1)));
     assert_eq!(asked("tag=tests&unhandled=true").await, (vec![3], [3, 1, 1], None));
@@ -144,6 +146,44 @@ async fn the_list_is_given_as_asked_for_with_the_counts_of_what_each_step_left_o
         let said = String::from_utf8_lossy(&body);
         assert!(said.contains("The request cannot be read: "), "{bad}: {said}");
     }
+}
+
+// The list asked for by a project, or without what an item took in, gives what that asks for and counts what each left
+// out, so that the query values reach the selection the store makes: with none asked the handled are in the list, and
+// the counts take them in; `unhandled=true` leaves them out and counts one less that matches; a project is that of the
+// observation, those the plan's return kept being of the project of their item. Four are kept: two of the plan's
+// return, one an architect added of the project `trial` and one of the project `other`; the first is taken in by an
+// item that is not cancelled.
+#[tokio::test(start_paused = true)]
+async fn a_list_asked_for_by_project_or_without_the_handled_gives_what_that_asks_and_counts_what_each_left_out() {
+    let running = planned().await;
+    let router = &running.router;
+    for (project, reported_by) in [("trial", "other"), ("other", "trial")] {
+        let added = post(router, "/api/v1/observations", &architects(project, reported_by)).await;
+        assert_eq!(added.0, StatusCode::OK);
+    }
+    let taken = changing(
+        &running,
+        "Taking in.",
+        json!([{ "kind": "takenIn", "observation": 1, "item": 2 }]),
+    )
+    .await;
+    assert_eq!(taken, (StatusCode::OK, json!({ "changed": [true] })));
+    // Asked for nothing, the page is given every observation, the handled one too.
+    assert_eq!(listed(router, "").await, (vec![4, 3, 2, 1], [4, 4, 4], None));
+    // Without the handled, one is left out of what matches, and the count of those kept is the same.
+    assert_eq!(listed(router, "unhandled=true").await, (vec![4, 3, 2], [4, 3, 3], None));
+    assert_eq!(listed(router, "project=trial").await, (vec![3, 2, 1], [4, 3, 3], None));
+    assert_eq!(listed(router, "project=other").await, (vec![4], [4, 1, 1], None));
+    assert_eq!(listed(router, "project=nowhere").await, (vec![], [4, 0, 0], None));
+    assert_eq!(
+        listed(router, "project=trial&unhandled=true").await,
+        (vec![3, 2], [4, 2, 2], None)
+    );
+    assert_eq!(
+        listed(router, "project=trial&unhandled=true&limit=1").await,
+        (vec![3], [4, 2, 2], Some(2))
+    );
 }
 
 // No route marks an observation read: the page has no such mark.
