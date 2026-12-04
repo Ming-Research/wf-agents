@@ -1319,4 +1319,106 @@ mod tests {
             .collect();
         assert_eq!(lines, [("main", vec!["T1", "T2@1"])]);
     }
+
+    // A work on an earlier version is drawn by that version's outline whole: each cell's title, line, what it is given,
+    // watches and reads, and its words, the version's lines in the order of its cells, its groups and its card
+    // (decision a-works-past-is-drawn-from-its-outline). Fails where a part of the outline is left out or taken from
+    // another, as the groups or the card of the version, or the list a block is given by.
+    #[test]
+    fn a_work_on_an_earlier_version_is_drawn_by_the_cells_lines_groups_and_card_that_version_has() {
+        let mut cell = outlined("T1", "Write", Some("main"), true);
+        cell.given = vec![flow::outline::OutlinedGiven {
+            block: "request".into(),
+            kind: flow::InputKind::LastAndLatest,
+            list: flow::Listed::Watches,
+        }];
+        cell.watches = vec![flow::outline::OutlinedWatch {
+            name: "request".to_string(),
+            blocks: vec!["request".into()],
+            does: Some("run".to_string()),
+        }];
+        cell.reads = vec![flow::outline::OutlinedRead {
+            name: "background".to_string(),
+            blocks: vec!["background".into(), "notes".into()],
+        }];
+        cell.words = Some(flow::outline::OutlinedWords {
+            block: "t1_words".into(),
+            writes: vec![("owner".to_string(), "Said:\n\n{words}".to_string())],
+        });
+        let outline = flow::Outline {
+            name: "staged".to_string(),
+            cells: vec![cell, outlined("M1", "Merge", None, false)],
+            lines: Vec::new(),
+            groups: vec![flow::outline::OutlinedGroup {
+                name: "opinions".to_string(),
+                blocks: vec!["opinions".into(), "verdict".into()],
+            }],
+            card: vec!["text".into(), "plan".into()],
+            earlier_ids: Vec::new(),
+            own: Vec::new(),
+            from: BTreeMap::new(),
+        };
+        let view = OutlineView::of(Some(&outline), &["installed".into()], &Records::default(), &|_| None);
+        assert!(view.kept);
+        assert_eq!(
+            view.card,
+            ["text", "plan"],
+            "the version's card, not the flow installed's"
+        );
+        assert_eq!(
+            (
+                view.groups.len(),
+                view.groups[0].name.as_str(),
+                &view.groups[0].blocks[..]
+            ),
+            (1, "opinions", &["opinions".to_string(), "verdict".to_string()][..])
+        );
+        assert_eq!(view.lines.len(), 1);
+        assert_eq!(
+            (view.lines[0].name.as_str(), &view.lines[0].cells[..]),
+            ("main", &["T1".to_string()][..])
+        );
+        let write = &view.cells[0];
+        assert_eq!((write.id.as_str(), write.title.as_deref()), ("T1", Some("Write")));
+        assert_eq!(
+            write.given,
+            [GivenBlock {
+                block: "request".to_string(),
+                kind: InputKind::LastAndLatest,
+                list: "watches".to_string()
+            }]
+        );
+        assert_eq!(
+            write.watches,
+            [Watch {
+                name: "request".to_string(),
+                blocks: vec!["request".to_string()],
+                does: Some("run".to_string())
+            }]
+        );
+        assert_eq!(
+            write.reads,
+            [Read {
+                name: "background".to_string(),
+                blocks: vec!["background".to_string(), "notes".to_string()]
+            }]
+        );
+        let words = write.words.as_ref().expect("the cell has words");
+        assert_eq!(words.block, "t1_words");
+        assert_eq!(
+            words.writes,
+            [(
+                "owner".to_string(),
+                vec![
+                    crate::given::Piece::Text {
+                        text: "Said:\n\n".to_string()
+                    },
+                    crate::given::Piece::Slot {
+                        name: "words".to_string()
+                    }
+                ]
+            )]
+        );
+        assert!(view.cells[1].words.is_none() && view.cells[1].given.is_empty());
+    }
 }

@@ -263,9 +263,9 @@ fn told_within(
 }
 
 /// What came back, read from a stream of the program this long: its result, the last line of it but for the program's
-/// own lines that may follow the result. No more than `bound` bytes are read, from its end. A stream whose last line
-/// but for those is no result, as one under way or stopped, gave nothing back yet; one whose last line is no JSON is
-/// unreadable, which is not one that gave nothing yet.
+/// own lines that may follow the result. No more than `bound` bytes are read, from its end. A stream that holds
+/// nothing, or whose last line but for those is no result, as one under way or stopped, gave nothing back yet; one
+/// whose last line is no JSON is unreadable, which is not one that gave nothing yet.
 fn result_of_stream(
     program: &dyn Program,
     path: &Path,
@@ -273,6 +273,11 @@ fn result_of_stream(
     bound: u64,
     words: &ProgramWords,
 ) -> std::io::Result<Back> {
+    // A try's stream is made empty as the try begins, and one whose program printed nothing yet is one that gave
+    // nothing back yet.
+    if long == 0 {
+        return Ok(Back::Nothing);
+    }
     let mut file = std::fs::File::open(path)?;
     // One byte more than the bound, so that the newline before a line of the bound's length is read.
     let from = long.saturating_sub(bound + 1);
@@ -967,5 +972,145 @@ mod tests {
         );
         // The first three come to 27 bytes, past the round's 20: the fourth is left out.
         assert_eq!(told.left_out, 1);
+    }
+
+    // Every try is begun with its stream made empty, and its program prints into it as it goes: a try under way, before
+    // its program printed a line, gave nothing back yet and did nothing yet, which is no stream unreadable for having no
+    // JSON. Fails where an empty stream is read as one whose last line is no JSON.
+    #[test]
+    fn a_stream_its_program_has_printed_nothing_into_gives_nothing_back_yet_and_nothing_done() {
+        let (dir, base) = kept();
+        std::fs::write(at(&base, 1).0, "Greet the user.").unwrap();
+        std::fs::write(stream_at(&base, 1), "").unwrap();
+        assert_eq!(told_at(&dir).tries, [tried("Greet the user.", Back::Nothing)]);
+        let nothing = Doings {
+            done: Vec::new(),
+            next: mark(1, 0),
+        };
+        assert_eq!(doing_from(&dir, Mark::default()), nothing);
+    }
+
+    // A file of a round that cannot be read is said by its path from the data directory, wherever it is read: the
+    // stream and the result and the file of what a try ran on, by what the round was told, and the stream and the file
+    // of what a try entered, by what its agent did. A directory stands where the file is: it is there, and cannot be
+    // read as a file. Fails where a file's path is said whole, which names the machine's directories on the page.
+    #[test]
+    fn each_file_of_a_round_that_cannot_be_read_is_named_from_the_data_directory() {
+        let from_the_data = |why: &str, file: &str| {
+            assert!(why.starts_with(&format!("rounds/3/7-2.{file}: ")), "{why}");
+            assert!(!why.contains(&std::env::temp_dir().display().to_string()), "{why}");
+        };
+        // A directory that holds a file, so that its length is not nothing on any file system.
+        let directory = |path: PathBuf| {
+            std::fs::create_dir(&path).unwrap();
+            std::fs::write(path.join("in"), "x").unwrap();
+        };
+        let stuck = |put: &dyn Fn(&Path)| {
+            let (dir, base) = kept();
+            std::fs::write(at(&base, 1).0, "Greet the user.").unwrap();
+            put(&base);
+            (dir, base)
+        };
+        let (dir, _) = stuck(&|base| directory(stream_at(base, 1)));
+        let why = told(dir.path(), WorkNumber(3), RunId(7), 2, &program(), &programs()).unwrap_err();
+        from_the_data(&why, "stream.jsonl");
+        let (dir, _) = stuck(&|base| directory(at(base, 1).1));
+        let why = told(dir.path(), WorkNumber(3), RunId(7), 2, &program(), &programs()).unwrap_err();
+        from_the_data(&why, "result.json");
+        let (dir, _) = stuck(&|base| directory(ran_at(base, 1)));
+        let why = told(dir.path(), WorkNumber(3), RunId(7), 2, &program(), &programs()).unwrap_err();
+        from_the_data(&why, "ran.json");
+        let (dir, _) = stuck(&|base| directory(stream_at(base, 1)));
+        let why = doing(
+            dir.path(),
+            WorkNumber(3),
+            RunId(7),
+            2,
+            Mark::default(),
+            &program(),
+            &programs(),
+        )
+        .unwrap_err();
+        from_the_data(&why, "stream.jsonl");
+        let (dir, _) = stuck(&|base| {
+            std::fs::write(stream_at(base, 1), STREAM).unwrap();
+            std::fs::write(entered_at(base, 1), r#"{"on":{"prog"#).unwrap();
+        });
+        let why = doing(
+            dir.path(),
+            WorkNumber(3),
+            RunId(7),
+            2,
+            Mark::default(),
+            &program(),
+            &programs(),
+        )
+        .unwrap_err();
+        from_the_data(&why, "entered.json");
+    }
+
+    // What a try printed is read by the program its file of what it entered names, of those registered, and by the one
+    // that ran every try kept before tries kept their program where it names none: the same line, the end of a turn of
+    // Codex's, is a result to the first and says nothing to Claude's, which is the program of such a try. Fails where
+    // the program named is not the one that reads.
+    #[test]
+    fn what_a_try_printed_is_read_by_the_registered_program_its_file_names() {
+        let both = Registry::new(vec![Arc::new(claude::Claude), Arc::new(codex::Codex)], "claude").expect("two");
+        let turn = "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":5}}\n";
+        let (dir, base) = kept();
+        std::fs::write(at(&base, 1).0, "First.").unwrap();
+        std::fs::write(stream_at(&base, 1), turn).unwrap();
+        std::fs::write(at(&base, 2).0, "Second.").unwrap();
+        std::fs::write(stream_at(&base, 2), turn).unwrap();
+        std::fs::write(entered_at(&base, 2), ENTERED_OTHER.replace("other", "codex")).unwrap();
+        let tries = told(dir.path(), WorkNumber(3), RunId(7), 2, &program(), &both)
+            .unwrap()
+            .tries;
+        let ended = Back::Returned(Returned {
+            text: None,
+            structured: None,
+            printed: printed(&[("input_tokens", 5.into())]),
+        });
+        assert_eq!(tries, [tried("First.", Back::Nothing), tried("Second.", ended)]);
+    }
+
+    // A try that has ended is read to the end of its stream, though its last line has no newline: once a later try has
+    // begun, nothing more will be written to it. While no later try has begun, that line is still being written and is
+    // left for a later read (test `what_an_agent_did_is_read_from_every_try_s_stream_in_order_from_a_mark_on`). Fails
+    // where an ended try's last line is left out, for it is never read then.
+    #[test]
+    fn the_last_line_of_a_try_that_ended_is_read_though_no_newline_ends_it() {
+        let (dir, base) = kept();
+        let echo = assistant(serde_json::json!([{ "type": "tool_use", "name": "Bash", "input": { "command": "ls" } }]));
+        std::fs::write(at(&base, 1).0, "First.").unwrap();
+        std::fs::write(stream_at(&base, 1), format!("{echo}\n{echo}")).unwrap();
+        assert_eq!(
+            doing_from(&dir, Mark::default()).done.len(),
+            1,
+            "the second try has not begun: the line is being written"
+        );
+        std::fs::write(at(&base, 2).0, "Second.").unwrap();
+        let done = doing_from(&dir, Mark::default());
+        assert_eq!(done.done.len(), 2, "{done:?}");
+        assert_eq!(done.next, mark(2, 0));
+    }
+
+    // The tries of a round are read until they come to the round's bound: each after that is left out and counted, and a
+    // try that takes the round to the bound itself is the last read. Fails where the bound is one byte too far, which
+    // reads a try more than it says, or where only the first try left out is counted.
+    #[test]
+    fn the_tries_after_those_that_come_to_the_bound_of_a_round_are_each_counted_as_left_out() {
+        let (dir, base) = kept();
+        let bounds = Bounds {
+            message: 100,
+            result: 100,
+            round: 12,
+        };
+        for n in 1..=4 {
+            keep(&base, n, "123456", None);
+        }
+        let told = told_within(dir.path(), &base, &bounds, &program(), &programs()).unwrap();
+        assert_eq!(told.tries.len(), 2);
+        assert_eq!(told.left_out, 2);
     }
 }

@@ -1,6 +1,6 @@
 //! What each thing that happens does to the records, and what comes back to be done.
 
-use work::Forked;
+use work::{Forked, Took};
 
 use super::*;
 
@@ -280,6 +280,35 @@ fn a_pull_request_the_host_found_is_kept_once_for_each_and_starts_nothing() {
     assert_eq!(w.work.records.started.len(), started, "no cell runs for it");
 }
 
+// A pull request the host finds again is dropped only while it is the latest one kept, so that the work's latest pull
+// request is the one the host found last: found again after another was kept, it is kept anew, and the same number at
+// another address is another pull request. Fails where a pull request is dropped for being kept before, or for its
+// number alone.
+#[test]
+fn a_pull_request_found_again_after_another_is_kept_anew_and_the_same_number_at_another_address_is_another() {
+    let (mut w, ..) = W::requested();
+    let url = |host: &str, number: u64| format!("https://{host}/o/r/pull/{number}");
+    for (host, number) in [
+        ("github.com", 7),
+        ("github.com", 8),
+        ("github.com", 7),
+        ("github.example", 7),
+    ] {
+        let url = url(host, number);
+        w.on(Event::Pulled { number, url });
+    }
+    let kept: Vec<(u64, &str)> = (w.work.pulls.iter()).map(|p| (p.number, p.url.as_str())).collect();
+    assert_eq!(
+        kept,
+        [
+            (7, url("github.com", 7).as_str()),
+            (8, url("github.com", 8).as_str()),
+            (7, url("github.com", 7).as_str()),
+            (7, url("github.example", 7).as_str()),
+        ]
+    );
+}
+
 // The merge the engine made is kept once for each pair of the commit the check judged and the commit the merge landed, at
 // a place of its own and a moment of its own, and runs no cell: said again where the merge is found made already, it is
 // not kept twice; a merge of another pair is another merge.
@@ -450,17 +479,15 @@ fn a_request_that_merges_answers_the_earlier_requests_of_the_pull_request_as_not
 #[test]
 fn a_fork_of_a_round_is_kept_with_what_it_took_for_a_work_under_way_and_for_one_that_has_ended() {
     let (mut w, write, _) = W::requested();
-    let spent = Spent {
+    let took = Took {
         usd_micros: 400_000,
         unpriced: true,
         uncached_tokens: 120,
         cache_written_tokens: Some(100),
         cached_tokens: 18_100,
         output_tokens: 30,
-        context_tokens: Some(9_100),
-        compactions: 1,
     };
-    let fork = |run: RunId, round: usize| Event::Forked { run, round, spent };
+    let fork = |run: RunId, round: usize| Event::Forked { run, round, took };
     let started = w.work.records.started.len();
     let moments = w.work.moments.len();
     assert_eq!(w.on(fork(write, 1)), vec![]);
@@ -475,12 +502,7 @@ fn a_fork_of_a_round_is_kept_with_what_it_took_for_a_work_under_way_and_for_one_
             at: Seq(first),
             run: write,
             round: 1,
-            usd_micros: 400_000,
-            unpriced: true,
-            uncached_tokens: 120,
-            cache_written_tokens: Some(100),
-            cached_tokens: 18_100,
-            output_tokens: 30,
+            took,
         }]
     );
 
@@ -501,7 +523,7 @@ fn a_fork_of_a_round_is_kept_with_what_it_took_for_a_work_under_way_and_for_one_
     assert_eq!(kept.len(), 2, "kept for a work that has ended too");
     assert!(kept[1].at > kept[0].at, "at a place after the first's");
     assert_eq!(kept[1].run, write);
-    assert_eq!(kept[1].usd_micros, 400_000);
+    assert_eq!(kept[1].took.usd_micros, 400_000);
 }
 
 // The head a round began on is kept with the round under way, at a place and a moment of its own, and runs no cell; said

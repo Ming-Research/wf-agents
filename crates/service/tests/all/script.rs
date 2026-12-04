@@ -8,7 +8,7 @@ use engine::{Came, Effect, Event, handle};
 use flow::{CellSpec, Compiled};
 use service::Script;
 use service::script::{CACHE_WRITTEN_TOKENS, Ends, INPUT_TOKENS, OUTPUT_TOKENS, ROUND_MS, TOOL_MS, USD_MICROS};
-use work::{Ask, Handed, Spent, Time, Work};
+use work::{Ask, Handed, Spent, Time, Took, Work};
 
 fn trial() -> Compiled {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/trial/flow");
@@ -245,15 +245,15 @@ fn a_round_the_script_says_nothing_of_hands_a_value_that_stands_alone_in_with_wh
 fn a_round_the_script_says_nothing_of_writes_what_only_a_cell_that_never_runs_beside_it_reads_before_it() {
     let flow = engineer();
     // The plan's second look, before the deep research, runs only where `deep_needed` is no and the deep research only
-    // where it is yes, so the plan, which the second look reads, is no way back for the deep research: it writes it, the
-    // entries of the tree it names, and its answers in its dialogues, which only the research and the second look, as
-    // far apart, read before it. Its own questions and words, which the reading of the tree reads, it writes not.
+    // where it is yes, so the plan, which the second look reads, is no way back for the deep research: it writes it and
+    // its answers in its dialogues, which only the research and the second look, as far apart, read before it. Its own
+    // questions and words, which the reading of the tree reads, it writes not, nor the entries of the tree it names,
+    // which the reading of the tree reads to hand them in as they stand.
     let words = |block: &str| format!("The {block} as D1 wrote it in its run 1, round 1.");
     let blocks = [
         "plan_owner",
         "plan_agent",
         "acceptance",
-        "tree_entries",
         "better_found",
         "plan_review",
         "tree_review",
@@ -317,11 +317,14 @@ fn a_round_the_script_says_nothing_of_hands_in_the_outputs_no_earlier_cell_reads
     assert_eq!(
         planned.spent,
         Spent {
-            usd_micros: USD_MICROS,
-            uncached_tokens: INPUT_TOKENS + CACHE_WRITTEN_TOKENS,
-            cache_written_tokens: Some(CACHE_WRITTEN_TOKENS),
-            cached_tokens: 0,
-            output_tokens: OUTPUT_TOKENS,
+            took: Took {
+                usd_micros: USD_MICROS,
+                uncached_tokens: INPUT_TOKENS + CACHE_WRITTEN_TOKENS,
+                cache_written_tokens: Some(CACHE_WRITTEN_TOKENS),
+                cached_tokens: 0,
+                output_tokens: OUTPUT_TOKENS,
+                ..Took::NOTHING
+            },
             ..Spent::NOTHING
         }
     );
@@ -456,7 +459,7 @@ fn a_round_takes_what_its_entry_says_and_else_what_the_script_says() {
     .unwrap();
     let planned = script.round(&flow, cell(&flow, "build"), 2, 1, &BTreeMap::new());
     assert_eq!(planned.ms, 50);
-    assert_eq!(planned.spent.usd_micros, 40);
+    assert_eq!(planned.spent.took.usd_micros, 40);
     assert_eq!(
         planned.ends,
         Ends::came(Came::hands_in(vec![Handed {
@@ -489,12 +492,18 @@ fn a_round_the_script_says_wrote_tokens_to_the_cache_keeps_them_apart_from_those
     .unwrap();
     let by_the_script = script.round(&flow, cell(&flow, "build"), 1, 1, &BTreeMap::new()).spent;
     assert_eq!(
-        (by_the_script.uncached_tokens, by_the_script.cache_written_tokens),
+        (
+            by_the_script.took.uncached_tokens,
+            by_the_script.took.cache_written_tokens
+        ),
         (300 + 2000, Some(2000))
     );
     let by_its_entry = script.round(&flow, cell(&flow, "build"), 2, 1, &BTreeMap::new()).spent;
     assert_eq!(
-        (by_its_entry.uncached_tokens, by_its_entry.cache_written_tokens),
+        (
+            by_its_entry.took.uncached_tokens,
+            by_its_entry.took.cache_written_tokens
+        ),
         (300 + 50, Some(50))
     );
 }
@@ -573,7 +582,7 @@ fn a_round_fails_where_its_entry_says_and_takes_what_it_says() {
             resets: None,
         }
     );
-    assert_eq!((planned.ms, planned.spent.usd_micros), (70, 9));
+    assert_eq!((planned.ms, planned.spent.took.usd_micros), (70, 9));
     // The round after it, given the same once the work is let on, does what the script says of it: by default it hands
     // in.
     assert!(matches!(

@@ -1394,6 +1394,16 @@ fn a_reason_is_a_sentence_ended_as_one_in_english_or_in_chinese_and_given_a_full
 }
 
 #[test]
+fn a_text_has_its_first_letter_made_a_capital_whatever_the_script_and_the_empty_text_has_none() {
+    assert_eq!(agents::capital("it is deleted"), "It is deleted");
+    assert_eq!(agents::capital("Already one"), "Already one");
+    assert_eq!(agents::capital("école"), "École");
+    assert_eq!(agents::capital("ßa"), "SSa");
+    assert_eq!(agents::capital("选哪一种"), "选哪一种");
+    assert_eq!(agents::capital(""), "");
+}
+
+#[test]
 fn the_context_part_orders_what_a_round_is_given_by_naming_each_list_of_a_cell_once() {
     // The words with the context part given this order, or none, read or refused.
     let read = |name: &str, order: Option<&str>| {
@@ -1417,22 +1427,25 @@ fn the_context_part_orders_what_a_round_is_given_by_naming_each_list_of_a_cell_o
         read.map(|_| ())
             .map_err(|refused| (refused, message.display().to_string()))
     };
-    let whole = r#"["every_agent", "reads", "watches", "outputs"]"#;
+    let whole = r#"["every_agent", "reads", "watches"]"#;
     assert_eq!(read("order-whole", Some(whole)), Ok(()));
-    let other = r#"["outputs", "watches", "reads", "every_agent"]"#;
+    let other = r#"["watches", "reads", "every_agent"]"#;
     assert_eq!(read("order-other", Some(other)), Ok(()));
     for (name, order, named) in [
-        (
-            "order-lacking",
-            Some(r#"["every_agent", "reads", "watches"]"#),
-            "outputs",
-        ),
+        ("order-lacking", Some(r#"["every_agent", "reads"]"#), "watches"),
         (
             "order-twice",
-            Some(r#"["every_agent", "reads", "reads", "watches", "outputs"]"#),
+            Some(r#"["every_agent", "reads", "reads", "watches"]"#),
             "reads",
         ),
-        ("order-none", None, "every_agent, reads, watches, outputs"),
+        ("order-none", None, "every_agent, reads, watches"),
+        // The list of what a cell writes that nothing gives it is gone: a cell is given what it writes only where it
+        // reads or watches it.
+        (
+            "order-outputs",
+            Some(r#"["every_agent", "reads", "watches", "outputs"]"#),
+            "outputs",
+        ),
     ] {
         let (refused, file) = read(name, order).unwrap_err();
         assert!(refused.contains(&file), "{name}: {refused}");
@@ -1449,7 +1462,7 @@ fn a_part_of_the_message_other_than_the_context_that_names_an_order_is_refused()
     let text = fs::read_to_string(&message).unwrap();
     let ordered = text.replace(
         "part = \"task\"\n",
-        "part = \"task\"\norder = [\"every_agent\", \"reads\", \"watches\", \"outputs\"]\n",
+        "part = \"task\"\norder = [\"every_agent\", \"reads\", \"watches\"]\n",
     );
     assert_ne!(ordered, text, "the words have a task part");
     fs::write(&message, ordered).unwrap();

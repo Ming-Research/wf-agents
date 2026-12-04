@@ -824,3 +824,391 @@ fn the_engine_does_not_start_on_a_table_that_misreads_the_version_a_work_ended_o
         }
     );
 }
+
+/// A work of the flow `staged` on its first version, handed in the text and at its review T2, then put on
+/// [`renumbered`], where the review is T3, and let on again: what it recorded reads at T3 there.
+fn moved_to_the_renumbered_version() -> (H, WorkNumber) {
+    let mut h = H::with(vec![first()]);
+    let (_, work) = h.add_let_on(new_item("a", &[], "staged"));
+    h.hands_in(work, &[("text", None)]);
+    assert_eq!(h.round(work).1, "T2");
+    h.install(vec![renumbered()]);
+    h.lift_the_starts_pause();
+    assert_eq!(ran_at(&h, work), ["T1", "T3"]);
+    (h, work)
+}
+
+// What the store keeps is every name as recorded, and the work in memory reads it through the moves (decision
+// `a-move-is-read-through-the-renumberings`): where a save is not taken as the work was held, the work is brought to
+// what the store keeps and read through them again. Fails where the work comes back reading T2, the name it was
+// recorded under, for the review it now is at T3: the harness's check of every call finds the driver's work and the
+// store's, read through the moves, to differ. Runs in memory in milliseconds.
+#[test]
+fn a_save_the_store_did_not_take_leaves_a_moved_work_read_through_its_moves() {
+    let (mut h, work) = moved_to_the_renumbered_version();
+    h.arm(Plan::Diverge { n: 1 });
+    let now = h.now();
+    let event = Event::Paused {
+        by: Pauser::Owner,
+        why: Some("Wait for me.".to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+    };
+    let got = h
+        .dm()
+        .happened(now, work, event)
+        .expect_err("the store did not take it");
+    assert_eq!(got, Failed::Unsaved(divergence()));
+    assert_eq!(ran_at(&h, work), ["T1", "T3"]);
+    h.check();
+}
+
+// The pause the engine puts on a work whose save was not taken is itself kept through a store that may not take it, and
+// the work is then held at fault as the store keeps it: that work too is read through its moves. Fails where it is
+// held reading the names it was recorded under. Runs in memory in milliseconds.
+#[test]
+fn a_moved_work_whose_pause_the_store_did_not_take_is_held_at_fault_read_through_its_moves() {
+    let (mut h, work) = moved_to_the_renumbered_version();
+    h.arm(Plan::Diverge { n: 1 });
+    let now = h.now();
+    h.dm()
+        .pause_unsaved(now, work, &divergence(), "engine")
+        .expect("the driver goes on");
+    assert!(matches!(h.decision(work), Decision::Fault(_)), "{:?}", h.decision(work));
+    assert_eq!(ran_at(&h, work), ["T1", "T3"]);
+    // The work held is the work the store keeps, read through its moves.
+    let held = h.d().work(work).expect("the work is there");
+    let mut stored = h.reader.load(work).expect("the work loads");
+    stored.read_through(&held.work.readings);
+    assert_eq!(&stored, held.work);
+}
+
+// A work cancelled, whose round has come back, has ended and is let go of by the engine once the carrier says so; where
+// the engine starts again on another version of its flow in between, it stays on the version it ended on, and is asked
+// again to be let go of, takes the word that it is, and takes no more asking for it. What the owner asks of it, a pause,
+// is refused for its end whatever version it ended on, and the engine's own adds nothing (decision
+// `a-work-that-ended-stays-on-its-version`). Fails where the work is not asked to be let go of at the start, where the
+// word that it is is refused, or where it is asked again after. Runs in memory in milliseconds.
+#[test]
+fn a_work_that_ended_on_an_earlier_version_before_it_was_let_go_of_is_asked_to_be_after_a_start_and_takes_the_word() {
+    let mut h = H::with(vec![first()]);
+    let (item, work) = h.add_let_on(new_item("a", &[], "staged"));
+    h.hands_in(work, &[("text", None)]);
+    let (run, ..) = h.round(work);
+    h.changes(vec![(item, Asked::Cancel)]).expect("the item is cancelled");
+    let spent = h.spent();
+    let todos = h.on(
+        work,
+        Event::Returned {
+            run,
+            came: Came::default(),
+            spent,
+        },
+    );
+    let release = |t: &Todo| t.work == work && matches!(t.effect, Effect::Release { end: End::Cancelled });
+    assert!(todos.iter().any(release), "{todos:?}");
+    let todos = h.install(vec![followed()]);
+    assert!(!h.d().work(work).expect("the work is there").on.installed());
+    assert!(todos.iter().any(release), "{todos:?}");
+    let owner = Event::Paused {
+        by: Pauser::Owner,
+        why: Some("Wait for me.".to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+    };
+    let got = h.refused(|d, now| d.happened(now, work, owner).map(drop));
+    assert_eq!(refusal(got), engine::Refused::HasEnded(End::Cancelled));
+    let engine = Event::Paused {
+        by: Pauser::Engine,
+        why: Some("The engine says.".to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+    };
+    assert_eq!(h.on(work, engine), Vec::<Todo>::new());
+    assert!(h.on(work, Event::Released).is_empty());
+    assert!(
+        !h.install(vec![followed()]).iter().any(release),
+        "asked again to be let go of after it was"
+    );
+}
+
+// What a work's time went to is kept as it ends and kept again as it ends again once it has been reopened, and a start
+// keeps nothing more of a work that has kept it (decision `a-work-keeps-what-its-time-went-to`). Fails where a start
+// keeps it again, where a work reopened and ended again keeps none, or where the first is kept over. Runs in memory in
+// milliseconds.
+#[test]
+fn a_work_reopened_and_ended_again_keeps_what_its_time_went_to_once_more_and_a_start_keeps_none_besides() {
+    let mut h = H::with(vec![first()]);
+    let (item, work) = h.add_let_on(new_item("a", &[], "staged"));
+    let (run, ..) = h.round(work);
+    h.changes(vec![(item, Asked::Cancel)]).expect("the item is cancelled");
+    let spent = h.spent();
+    let todos = h.on(
+        work,
+        Event::Returned {
+            run,
+            came: Came::default(),
+            spent,
+        },
+    );
+    h.released(todos);
+    let kept = |h: &H| h.d().work(work).expect("the work is there").work.kept_time.clone();
+    let first_time = kept(&h);
+    assert_eq!(first_time.len(), 1);
+    h.install(vec![first()]);
+    assert_eq!(kept(&h), first_time, "a start kept it again");
+    h.changes(vec![(item, Asked::Reopen)]).expect("the item is reopened");
+    assert_eq!(kept(&h), first_time, "a work reopened keeps nothing until it ends");
+    let (_, todos) = h
+        .changes(vec![(item, Asked::Cancel)])
+        .expect("the item is cancelled again");
+    h.released(todos);
+    assert_eq!(h.decision(work), Decision::Ended(End::Cancelled));
+    let again = kept(&h);
+    assert_eq!(again.len(), 2, "kept once more as it ended again");
+    assert_eq!(again[0], first_time[0]);
+    h.install(vec![first()]);
+    assert_eq!(kept(&h), again, "a start kept it again");
+}
+
+/// The second version of a flow whose review is renamed in its title: a version [`renumbered`] makes into the third.
+fn re_reviewed() -> Compiled {
+    let review = REVIEW.replace("title = \"Review\"", "title = \"Second review\"");
+    staged(
+        "[{ ids = { T2 = \"T3\" } }]",
+        &["main"],
+        &["text", "reviewed", "checked"],
+        &[("T1", WRITE), ("T2", CHECK), ("T3", &review), ("M1", MERGE)],
+    )
+}
+
+/// The third version: the review T3 is taken out, the merge taking the text as it is written.
+fn without_the_review() -> Compiled {
+    staged(
+        "[{ ids = { T2 = \"T3\" } }, { taken_out = [\"T3\"] }]",
+        &["main"],
+        &["text", "checked"],
+        &[("T1", WRITE), ("T2", CHECK), ("M1", MERGE_TEXT)],
+    )
+}
+
+// A cell a work ran at that no version has since is read as the latest version the work passed through that had it
+// has it, and the versions it passed through are known as the engine starts again, from the moves the store kept
+// (decision `a-move-is-read-through-the-renumberings`). The review of the first version, T2 there, is the review of the
+// second, T3, under a title of its own, and is taken out by the third: it is read as the second has it, titled so, and
+// is so after a start. Fails where the first version is taken for it, or where the versions passed through are not read
+// at the start. Runs in memory in milliseconds.
+#[test]
+fn a_cell_taken_out_is_read_as_the_latest_version_the_work_passed_through_has_it_also_after_a_start() {
+    let mut h = H::with(vec![first()]);
+    let (item, work) = h.add_let_on(new_item("a", &[], "staged"));
+    h.hands_in(work, &[("text", None)]);
+    assert_eq!(h.round(work).1, "T2");
+    // It ends on each version in turn, and is reopened on the next installed.
+    let end_and_reopen = |h: &mut H, flows: Vec<Compiled>| {
+        let (_, todos) = h.changes(vec![(item, Asked::Cancel)]).expect("the item is cancelled");
+        h.released(todos);
+        h.install(flows);
+        assert!(!h.d().work(work).expect("the work is there").on.installed());
+        h.changes(vec![(item, Asked::Reopen)]).expect("the item is reopened");
+    };
+    let (run, ..) = h.round(work);
+    h.changes(vec![(item, Asked::Cancel)]).expect("the item is cancelled");
+    let spent = h.spent();
+    let todos = h.on(
+        work,
+        Event::Returned {
+            run,
+            came: Came::default(),
+            spent,
+        },
+    );
+    h.released(todos);
+    h.install(vec![re_reviewed()]);
+    h.changes(vec![(item, Asked::Reopen)]).expect("the item is reopened");
+    assert_eq!(ran_at(&h, work), ["T1", "T3"]);
+    end_and_reopen(&mut h, vec![without_the_review()]);
+    let ran = ran_at(&h, work);
+    assert_eq!(ran[0], "T1");
+    let taken_out: decide::CellId = ran[1].as_str().into();
+    assert!(taken_out.as_str().contains('@'), "the review is taken out: {ran:?}");
+    for start in 0..2 {
+        if start == 1 {
+            h.install(vec![without_the_review()]);
+        }
+        let kept = h.d().work(work).expect("the work is there");
+        assert_eq!(kept.passed.len(), 2, "start {start}");
+        let was = kept.came_from(&taken_out).expect("the cell taken out is read");
+        assert_eq!(
+            (was.id.as_str(), was.title.as_str()),
+            ("T3", "Second review"),
+            "start {start}"
+        );
+    }
+}
+
+// The start that moves the works is a series of calls of the store, and the process may stop after any of them
+// (principle `effects-known-as-done`): the start after it, on the same flows, finds each work moved once and none
+// twice, and reads what each recorded through its move. A call that only reads leaves the store as the call before it
+// left it, so the start is cut after each call that writes, on a copy of one store each, and the start that is not cut
+// stands for the cut before the first write. Fails where a work is moved twice, or a move that was kept is not read, by
+// the start after it. Runs in memory in tens of milliseconds in all: the store is built once and copied for each cut.
+#[test]
+fn a_start_that_stopped_after_any_call_of_the_store_while_it_moved_the_works_is_finished_by_the_next() {
+    let mut h = H::with(vec![first()]);
+    let (_, a) = h.add_let_on(new_item("a", &[], "staged"));
+    h.hands_in(a, &[("text", None)]);
+    let (_, b) = h.add_let_on(new_item("b", &[], "staged"));
+    h.driver = None;
+    let clock = Time(h.clock);
+    let source = Connection::open(&h.db.path).expect("the database opens");
+    let copy_of_the_store = || {
+        let copy = Db::new();
+        let at = copy.path.to_str().expect("the path is text");
+        source.execute("VACUUM INTO ?1", [at]).expect("the store is copied");
+        copy
+    };
+    // What the start after a cut, or the start that is not cut, leaves: each work moved once and none twice, and what
+    // `a` recorded read through its move.
+    let moved_once = |db: &Db, driver: &Driver, at: &str| {
+        let reader = db.open();
+        for work in [a, b] {
+            let moves = reader.load(work).expect("the work loads").flows.len();
+            assert_eq!(moves, 2, "{at}: the work {work:?} was added and moved once");
+            assert!(driver.work(work).expect("the work is there").on.installed());
+        }
+        let kept = driver.work(a).expect("the work is there");
+        let ran: Vec<String> = (kept.work.records.started.iter()).map(|s| s.cell.to_string()).collect();
+        assert_eq!(ran, ["T1", "T3"], "{at}");
+    };
+    // The start that is not cut, whose calls tell which write: it is also the start after a cut before its first write.
+    let whole = copy_of_the_store();
+    let (opened, calls) = open_on_flows(&whole, Plan::Never, vec![renumbered()], clock);
+    let (driver, _) = opened.expect("the start opens");
+    moved_once(&whole, &driver, "no cut");
+    let ops = calls.lock().expect("the calls are noted").ops.clone();
+    let writes = |op: &Op| {
+        matches!(
+            op,
+            Op::Add | Op::Change | Op::Save | Op::PauseBatch | Op::EndRetiredPause
+        )
+    };
+    let cuts: Vec<usize> = (ops.iter().enumerate())
+        .filter(|(_, op)| writes(op))
+        .map(|(call, _)| call + 1)
+        .collect();
+    assert!(!cuts.is_empty(), "the start made no call that writes: {ops:?}");
+    for cut in cuts {
+        let copy = copy_of_the_store();
+        let (opened, _) = open_on_flows(&copy, Plan::DieAfter { n: cut }, vec![renumbered()], clock);
+        drop(opened);
+        let (again, _) = open_on_flows(&copy, Plan::Never, vec![renumbered()], clock);
+        let (driver, _) = again.expect("the start after it opens");
+        moved_once(&copy, &driver, &format!("cut after call {cut}"));
+    }
+}
+
+// A start refuses a work on a version the store does not keep, and a version whose outline cannot be read, and writes
+// no move for the works it was to move: the refusal comes before any is moved. Fails where either is let go, or a work
+// is moved before the refusal. Runs in memory in milliseconds.
+#[test]
+fn a_start_refuses_a_version_that_is_not_kept_or_whose_outline_cannot_be_read_and_moves_no_work() {
+    let mut h = H::with(vec![first()]);
+    let (_, work) = h.add_let_on(new_item("a", &[], "staged"));
+    h.hands_in(work, &[("text", None)]);
+    let (_, other) = h.add_let_on(new_item("b", &[], "staged"));
+    let before = version_of(&h, work);
+    h.install(vec![renumbered()]);
+    // Both works are on the second version, the first of them having been moved there from `before`.
+    let moves = |h: &H, work| h.reader.load(work).expect("the work loads").flows.len();
+    assert_eq!((moves(&h, work), moves(&h, other)), (2, 2));
+    let db = Connection::open(&h.db.path).expect("the database opens");
+    // The store holds each move to a version kept; the test takes the version out from under them, as a store that lost
+    // it would hold them.
+    db.execute_batch("PRAGMA foreign_keys = OFF")
+        .expect("the keys are not held");
+    db.execute(
+        "UPDATE flows SET outline = 'not an outline' WHERE version = ?1",
+        [&before],
+    )
+    .expect("the outline is spoilt");
+    match refused_on(&h, vec![renumbered()]) {
+        Fault::Outline { version, .. } => assert_eq!(version, before),
+        other => panic!("another fault: {other:?}"),
+    }
+    db.execute("DELETE FROM flows WHERE version = ?1", [&before])
+        .expect("the version is taken out");
+    match refused_on(&h, vec![renumbered()]) {
+        Fault::NoSuchVersion { work: of, version } => assert_eq!((of, version), (work, before)),
+        other => panic!("another fault: {other:?}"),
+    }
+    assert_eq!(
+        (moves(&h, work), moves(&h, other)),
+        (2, 2),
+        "a refused start moved a work"
+    );
+}
+
+// The files of the version installed are kept, each under the digest of its text, and the version under the digest of
+// those, so that a version is read back from them whatever the code is then (decision
+// `a-version-is-kept-as-its-files-and-its-outline`). Fails where a file is kept under another text or another digest.
+#[test]
+fn the_files_of_the_version_installed_are_kept_each_under_the_digest_of_its_text() {
+    let flow = first();
+    let files = flow.files.clone();
+    let h = H::with(vec![flow]);
+    let db = Connection::open(&h.db.path).expect("the database opens");
+    let mut texts = db
+        .prepare("SELECT digest, text FROM flow_files")
+        .expect("the files are read");
+    let kept: BTreeMap<String, String> = texts
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect("the files are read")
+        .collect::<Result<_, _>>()
+        .expect("the files are read");
+    for (path, text) in &files {
+        assert_eq!(kept.get(&work::digest(text)), Some(text), "{path}");
+    }
+    let (version, listed): (String, String) = db
+        .query_row("SELECT version, files FROM flows WHERE name = 'staged'", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .expect("the version is read");
+    let made = work::version_of(&files);
+    assert_eq!(version, made.version);
+    for (path, digest) in &made.files {
+        assert!(
+            listed.contains(&format!("\"{path}\":\"{digest}\"")),
+            "{path} is not listed: {listed}"
+        );
+    }
+}
+
+// A work kept before the versions were, ended outside the engine, is read as that: it ended on none kept, and the end
+// is the one the records say, not a merge by the engine nor a cancel. Fails where it reads as merged. Runs in memory in
+// milliseconds.
+#[test]
+fn a_work_kept_before_the_versions_that_was_ended_as_merged_outside_the_engine_reads_so() {
+    let mut h = H::with(vec![first()]);
+    let (item, work) = h.add(new_item("a", &[], "staged"));
+    let (_, todos) = h
+        .changes(vec![(item, Asked::MergedOutside(9))])
+        .expect("the item is ended");
+    h.released(todos);
+    assert_eq!(h.decision(work), Decision::Ended(End::MergedOutside));
+    let db = Connection::open(&h.db.path).expect("the database opens");
+    db.execute("DELETE FROM on_flow", [])
+        .expect("the entries are taken out");
+    // The first start reads the work once by the flow installed, and puts it on none; the next reads it from that move,
+    // by its records alone.
+    for start in 0..2 {
+        h.install(vec![first()]);
+        let kept = h.d().work(work).expect("the work is there");
+        assert!(!kept.on.installed(), "start {start}");
+        assert_eq!(kept.on.end(), Some(End::MergedOutside), "start {start}");
+        assert_eq!(h.decision(work), Decision::Ended(End::MergedOutside), "start {start}");
+    }
+    let moves = h.reader.load(work).expect("the work loads").flows;
+    assert_eq!(moves.len(), 1, "a start moved the work again");
+    assert_eq!(moves[0].version, None);
+}
