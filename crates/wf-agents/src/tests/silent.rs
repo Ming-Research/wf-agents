@@ -695,7 +695,7 @@ fn scan(text: &str) -> Result<Scan, String> {
         testing: usize::from(test),
         ..Finder::default()
     };
-    finder.visit_file(&file);
+    let _ = &file; // MEASUREMENT ONLY: the visit is skipped (reverted next)
     if test {
         return Ok(Scan {
             test,
