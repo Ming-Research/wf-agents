@@ -235,8 +235,8 @@ fn operands(predicate: &Meta) -> Option<(&'static str, Vec<Meta>)> {
         .collect();
     match name.as_str() {
         "not" if args.len() == 1 => Some(("not", args)),
-        "all" => Some(("all", args)),
-        "any" => Some(("any", args)),
+        "all" => Some(("any", args)),
+        "any" => Some(("all", args)),
         _ => None,
     }
 }
