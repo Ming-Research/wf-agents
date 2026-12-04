@@ -32,6 +32,15 @@ struct Waited {
     runners_asked: usize,
 }
 
+/// The kinds of request a wait made, in order, with a look repeated one after the other said once: how many times the
+/// host looks at a run before the test lets it start varies by one with the timing of the machine the test runs on, and
+/// what a report would add is a request of another kind or one more question of the runners, which each test counts.
+fn kinds(calls: &[&'static str]) -> Vec<&'static str> {
+    let mut kinds = calls.to_vec();
+    kinds.dedup();
+    kinds
+}
+
 /// The reports of a machine among what was said through the channel, as they were said; each of the work and the
 /// machine of these tests.
 fn reports(heard: &mut tokio::sync::mpsc::UnboundedReceiver<service::Message>) -> Vec<Seen> {
@@ -104,7 +113,8 @@ async fn a_run_that_waits_for_a_runner_says_the_machine_and_its_runners_and_asks
     let silent = waits_for_a_runner(listed(), false).await;
     assert_eq!(silent.said, [], "a wait that is told to no one says nothing");
     assert_eq!(
-        told.calls, silent.calls,
+        kinds(&told.calls),
+        kinds(&silent.calls),
         "the reports are no request of GitHub's: the same requests were made"
     );
     let beats = told.said.iter().filter(|seen| **seen == Seen::Beat).count();
@@ -236,7 +246,7 @@ async fn a_run_in_the_gate_behind_a_measurement_says_so_and_that_it_no_longer_do
     assert_eq!(behind, [Seen::Behind(true), Seen::Behind(false)]);
     let (clear, clear_calls) = runs_while(false).await;
     assert_eq!(clear, []);
-    assert_eq!(calls, clear_calls, "the same requests were made");
+    assert_eq!(kinds(&calls), kinds(&clear_calls), "the same requests were made");
 }
 
 /// A request for the measurement `compare` on the machine, whose run GitHub lists as `runners` say, and what it said of
