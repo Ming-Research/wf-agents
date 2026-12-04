@@ -816,7 +816,7 @@ fn findings(root: &Path, scanned: &[(&PathBuf, Scan)], test_files: &[PathBuf]) -
 /// The Rust test modules that follow neither the name `tests.rs` nor a `tests/` directory, each by its path from the
 /// root. They stay listed here and in `[tests].paths` of the declaration until item #676, which renames each to follow
 /// one, is done; #676 removes this list and those eight entries together.
-const LISTED: [&str; 8] = [
+const LISTED: [&str; 7] = [
     "crates/carry/src/acts/ends.rs",
     "crates/carry/src/host/fake.rs",
     "crates/carry/src/host/github/fake.rs",
@@ -824,7 +824,6 @@ const LISTED: [&str; 8] = [
     "crates/wf-agents/src/names.rs",
     "crates/wf-agents/src/silent.rs",
     "crates/wf-agents/src/test_programs.rs",
-    "crates/wf-agents/src/third_party.rs",
 ];
 
 /// The files of `all` that a test module names (a file entry, or a file under a directory entry) and that are neither
@@ -836,7 +835,7 @@ fn undeclared_test_modules(
     listed: &[PathBuf],
 ) -> Vec<PathBuf> {
     all.iter()
-        .filter(|path| entries.iter().any(|entry| path.starts_with(entry)))
+        .filter(|path| entries.iter().any(|entry| entry.is_file() && path.starts_with(entry)))
         .filter(|path| !named.contains(*path) && !listed.contains(*path))
         .cloned()
         .collect()
