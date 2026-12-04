@@ -351,6 +351,36 @@ async fn a_change_kept_before_the_engine_stopped_is_not_to_be_given_again() {
     );
 }
 
+// What a wait says of a machine, as a carrier says it to the loop, reaches the driver: a measurement that takes the turn
+// on a machine and gives it back is a stretch the store keeps, with the machine's name and when it began and ended by
+// the loop's clock. Fails where the loop drops what the waits say of a machine, or does not take the stretches as they
+// stand when it is said.
+#[tokio::test(start_paused = true)]
+async fn what_a_wait_says_of_a_machine_reaches_the_driver_and_the_stretch_it_saw_is_kept() {
+    let (mut service, _rigs, dir) = rigged();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    assert!(act_on(&mut service, work, Act::Resume).0.is_ok());
+    let mut say = |seen: driver::load::Seen| {
+        service
+            .take(Message::Machine {
+                work,
+                machine: "14900k".to_string(),
+                seen,
+            })
+            .expect("the loop takes it");
+    };
+    say(driver::load::Seen::Holds(Some("rebuild".to_string())));
+    tokio::time::advance(Duration::from_secs(5)).await;
+    say(driver::load::Seen::Holds(None));
+    let kept = Store::open(dir.path().join("store.sqlite"))
+        .expect("the store opens")
+        .machine_holds()
+        .expect("the stretches are read");
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0].machine, "14900k");
+    assert_eq!(kept[0].ended.0 - kept[0].began.0, 5_000);
+}
+
 // The loop alone reads the clock, so whoever else needs the time asks the loop for it.
 #[tokio::test(start_paused = true)]
 async fn the_time_is_asked_of_the_loop_and_is_its_clocks() {
