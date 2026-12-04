@@ -3,9 +3,7 @@
 //! each sent with the entity tag of the last answer, so that GitHub answers 304, which costs nothing against its limit
 //! on requests, where nothing changed since; and an answer younger than a wait asks for is given to it as it is. What
 //! waiting costs GitHub's limit grows with how often the runs of the workflows waited on, and their jobs, change, and
-//! not with how many waits there are or how long they last. The one look sent with no entity tag is the jobs of a run
-//! GitHub lists as completed ([`Looks::jobs_afresh`]): a run is given back on what that list says, so it is never
-//! GitHub's word that an old answer has not changed.
+//! not with how many waits there are or how long they last.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -173,35 +171,6 @@ impl Looks {
                 seen.tag = tag;
             }
             Jobs::Unchanged => {}
-        }
-        seen.at = Some(sent);
-        Ok(seen.jobs.clone())
-    }
-
-    /// The jobs of the run as a look sent now finds them, sent without the entity tag of the last answer: an answer is
-    /// always the list GitHub gives now, never GitHub's word that the list the last answer gave has not changed, and an
-    /// answer that says so is refused. The answer is kept as the last look's, so that the polls of a wait after it read
-    /// from it.
-    pub(super) async fn jobs_afresh(&self, api: &impl Api, run: u64) -> Result<Vec<Check>, Failed> {
-        let seen = {
-            // default: a poisoned lock is taken over because the map of looks it guards is still sound.
-            let mut of = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-            of.entry(run).or_default().clone()
-        };
-        let mut seen = seen.lock().await;
-        let sent = Instant::now();
-        match api.jobs(run, None).await? {
-            Jobs::Listed { jobs, tag } => {
-                seen.jobs = jobs;
-                seen.tag = tag;
-            }
-            // Sent with no tag, GitHub has nothing to say it has not changed since: the list kept from the last look may
-            // be none, which would read as every job ended.
-            Jobs::Unchanged => {
-                return Err(Failed::from(format!(
-                    "GitHub answered the look at the jobs of run {run} as unchanged, though it was sent no entity tag"
-                )));
-            }
         }
         seen.at = Some(sent);
         Ok(seen.jobs.clone())

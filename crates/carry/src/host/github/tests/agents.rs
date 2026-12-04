@@ -171,8 +171,6 @@ async fn the_agents_run_says_how_long_its_jobs_and_tests_took_as_the_fast_workfl
             commit: head,
             workflow: "fast.yml".to_string(),
             again: 0,
-            // Every job was listed as ended at the first read after the run was listed as completed.
-            settled_millis: Some(0),
             base: Some(work::timed::Base {
                 commit: began,
                 time: began_at * 1000,

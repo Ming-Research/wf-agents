@@ -27,17 +27,26 @@ for the jobs of a run that GitHub says has ended. It is kept until that wait is 
 
 Times are of the records' `moments`, which exist for about one place in three, so each is right to within a minute.
 
-## What the code did in that stretch (before the change made for item 665)
+## What GitHub lists for that run (read from GitHub's API without a token, 2026-12-04)
 
-`wait_for` in `crates/carry/src/host/github/fast.rs` returned the run once GitHub listed it as completed, and then
-`ended_jobs` read the run's jobs again, with the entity tag of the last answer, until none was pending or queued, or until
-`too_long` had passed since its first read; then it gave the jobs as they stood. A job that was listed as pending or
-queued for the whole time, with the run completed, made the call wait the whole `too_long`, and the job left no row.
-This fits points 1, 3 and 4. What is inferred is why the list held lint unended: the reads in between are not in the
-records.
+`GET /repos/Ming-Research/wf-agents/actions/runs/47190058533/jobs` lists the job `lint` (144552772522) with status
+`in_progress`, conclusion `failure`, `started_at` 2026-12-03T19:54:08Z and `completed_at` 2026-12-03T19:54:16Z, and
+its step `Lint` with conclusion `failure`; the job `test` is `completed` with conclusion `success`, completed at
+19:54:17Z. The run is `completed`. The list has not changed in the eight hours since, so it was not a list that
+caught up late, and not an old answer confirmed as unchanged: every read gave the same job.
+
+## What the code did in that stretch
+
+The job reader (`job()` in `crates/carry/src/host/github/gh.rs`) read a job by its status first, and read `in_progress`
+as not ended whatever the job's conclusion was. `wait_for` in `fast.rs` returned the run once GitHub listed it as
+completed, and `ended_jobs` then read the run's jobs again until none was pending or queued, or until `too_long` had
+passed since its first read; a job read as pending for good made the call wait the whole `too_long`, and the job left no
+row. That is the 1,531 seconds of point 1 and the `lint: not complete` of point 3. W419's call 19 (point 4) has the
+same length and the same record, so it is taken to be the same fault: not seen, as its run's jobs are not among what an
+agent may read.
 
 ## What is not known
 
-Whether the jobs list read in those 25 minutes was an old answer that GitHub kept confirming as unchanged (304 on the
-entity tag the engine sent), or GitHub's own list was behind. The records hold only the last read's words, the engine's
-log has no times, and an agent may not reach GitHub, so which of the two it was has not been seen.
+Whether GitHub also lists a job as `in_progress` or `queued` with no conclusion for good after its run completed. It has
+not been seen. The wait for the jobs of a completed run to end stays for it, and its result now says the state the job
+is listed in and how long after the run it was waited for.

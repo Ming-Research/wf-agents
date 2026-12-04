@@ -298,7 +298,6 @@ impl<H: Host> Rounds for Acts<H> {
         let mut stop = (stop.saying(saying).hosting(hosting))
             .test_time(round.lines.test_time)
             .known_tests(round.known_tests.clone())
-            .settle_lines(round.lines.settle_lines.clone())
             .suites(round.lines.suites.clone())
             .known_on_main(round.lines.on_main.clone())
             .began(began(&round));
@@ -3150,7 +3149,6 @@ pub(crate) mod tests {
             commit,
             workflow: String::new(),
             again: 0,
-            settled_millis: None,
             base: None,
             steps: Vec::new(),
             jobs: Vec::new(),

@@ -1104,10 +1104,6 @@ pub struct ToolCall {
     /// fast runs, in milliseconds, by the name a request asks for it by (crate `driver`, module `timed`); empty for
     /// any other call.
     pub fast_medians: Arc<BTreeMap<String, f64>>,
-    /// For a call of the tool that runs the project's tests: how long the engine waits at most for the list of a
-    /// run's jobs to say they ended once GitHub lists the run as completed, in milliseconds, by workflow (crate
-    /// `driver`, module `timed`); empty for any other call.
-    pub settle_lines: Arc<BTreeMap<String, f64>>,
     /// For a call of the tool that runs the project's tests: the tests that are red on the main of the work's project,
     /// which a failed test of the result is said to be among (crate `driver`, module `red_main`).
     pub red_on_main: Vec<driver::red_main::RedTest>,

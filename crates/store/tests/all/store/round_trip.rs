@@ -781,7 +781,6 @@ fn the_commit_a_run_stood_on_and_the_seconds_of_its_steps_load_back_as_they_were
         commit: "0123abc".to_string(),
         workflow: "fast.yml".to_string(),
         again: 0,
-        settled_millis: None,
         base,
         steps,
         jobs: Vec::new(),
@@ -943,7 +942,6 @@ fn a_run_again_of_a_commit_and_a_test_judged_over_the_line_load_back_as_kept() {
         commit: "0123abc".to_string(),
         workflow: "fast.yml".to_string(),
         again,
-        settled_millis: None,
         base: None,
         steps: Vec::new(),
         jobs: Vec::new(),
@@ -1003,7 +1001,6 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
         commit: "0123abc".to_string(),
         workflow: "fast.yml".to_string(),
         again: 0,
-        settled_millis: None,
         base: None,
         steps: Vec::new(),
         jobs: vec![

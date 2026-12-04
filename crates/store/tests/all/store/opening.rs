@@ -659,7 +659,6 @@ fn a_file_before_the_runs_again_of_a_commit_were_told_apart_is_migrated_and_read
     let first = with_tests.expect("a run with tests").reading.clone();
     let again = work::Reading {
         again: 1,
-        settled_millis: None,
         base: None,
         steps: Vec::new(),
         tests: (first.tests.iter().cloned())

@@ -1112,10 +1112,6 @@ fn run(run: &Value) -> Option<Run> {
         url: run["html_url"].as_str()?.to_string(),
         took,
         created: millis(run["created_at"].as_str()?)?,
-        ended: match completed {
-            true => run["updated_at"].as_str().and_then(millis),
-            false => None,
-        },
     })
 }
 
@@ -1149,9 +1145,15 @@ fn runner(runner: &Value) -> Runner {
 
 // external-format(conclusion): GitHub's REST API
 /// A job of a run as a check; none for a job that has no id or no name. A job that did not run is a check that was
-/// skipped; one that no runner has taken is queued.
+/// skipped; one that no runner has taken is queued. A job GitHub gives a conclusion and a time it completed at has ended
+/// by that conclusion, whatever its status says: GitHub has listed a job as `in_progress` for good with a `failure` and
+/// the time it completed at.
 fn job(job: &Value) -> Option<Check> {
-    let outcome = match (job["status"].as_str(), job["conclusion"].as_str()) {
+    let status = match (job["conclusion"].as_str(), job["completed_at"].as_str()) {
+        (Some(_), Some(_)) => Some("completed"),
+        _ => job["status"].as_str(),
+    };
+    let outcome = match (status, job["conclusion"].as_str()) {
         (Some("completed"), Some("skipped")) => Outcome::Skipped,
         (Some("completed"), Some("success" | "neutral")) => Outcome::Passed,
         (Some("completed"), Some(how @ ("failure" | "timed_out"))) => Outcome::Failed(how.to_string()),

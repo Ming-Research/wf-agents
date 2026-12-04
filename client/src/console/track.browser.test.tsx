@@ -42,11 +42,11 @@ const colour = (block: HTMLElement) => getComputedStyle(block).backgroundColor;
 
 describe("a work's time track, drawn", () => {
   it('draws each wait on the outside in the yellow of waiting its turn, and says which on pointing at it', () => {
-    const track = draw('mlmnmumgmfmrmbmqmsmom');
+    const track = draw('mlmnmumgmfmrmqmsmom');
     const drawn = blocks(track);
     const of = (kind: string) => drawn.find((b) => b.classList.contains(`us-${kind}`)) as HTMLElement;
     const yellow = colour(of('turn'));
-    const outside = ['usage-limit', 'offline', 'unavailable', 'host-limit', 'host-fault', 'no-runner', 'behind', 'slot'];
+    const outside = ['usage-limit', 'offline', 'unavailable', 'host-limit', 'host-fault', 'no-runner', 'slot'];
     for (const kind of outside) expect(colour(of(kind)), kind).toBe(yellow);
     // Of the colours of the legend, the turn's alone is this yellow.
     for (const kind of TRACK_KINDS.filter((k) => k !== 'turn')) expect(colour(swatch(track, kind)), kind).not.toBe(yellow);

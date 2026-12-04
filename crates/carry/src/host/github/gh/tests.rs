@@ -307,7 +307,6 @@ fn a_run_is_read_by_its_status_and_one_that_completed_cancelled_is_said_so() {
             url: "https://github.com/o/r/actions/runs/43658592831".to_string(),
             took: None,
             created: 1_795_661_998_000,
-            ended: None,
         }
     );
     let queued = run("queued", None);
@@ -341,22 +340,32 @@ fn a_run_that_completed_and_judged_took_from_its_start_to_its_last_change() {
     assert_eq!(run("completed", Some("success"), "2026-11-26T11:59:00Z"), None);
 }
 
-// A run that completed ended at its last change, as GitHub records it, in milliseconds since 1970; a run that has not
-// completed has none, nor one whose last change is not in GitHub's form.
+// A job GitHub lists as `in_progress` that also gives a conclusion and the time it completed at has ended, by that
+// conclusion: GitHub listed the job `lint` (144552772522) of run 47190058533 of this project so, for good, with the
+// conclusion `failure`, when its run had completed. A job with no conclusion, or none of the time it completed at, is
+// not ended by its status either way. Reference: that listing, read from GitHub's API; the fields below are its own.
 #[test]
-fn a_run_that_completed_ended_at_its_last_change() {
-    let run = |status: &str, updated: &str| {
-        run(&json!({
-            "id": 7, "display_title": "fast 0f3a", "status": status, "conclusion": null,
-            "html_url": "https://github.com/o/r/actions/runs/7", "created_at": "2026-11-26T11:59:58Z",
-            "run_started_at": "2026-11-26T12:00:00Z", "updated_at": updated,
+fn a_job_with_a_conclusion_and_a_completion_time_has_ended_whatever_its_status_says() {
+    let read = |status: &str, conclusion: serde_json::Value, completed: serde_json::Value| {
+        job(&json!({
+            "id": 144552772522_u64, "name": "lint", "status": status, "conclusion": conclusion,
+            "created_at": "2026-12-03T19:54:06Z", "started_at": "2026-12-03T19:54:08Z", "completed_at": completed,
+            "html_url": "https://github.com/o/r/actions/runs/47190058533/job/144552772522",
         }))
-        .expect("a run")
-        .ended
+        .expect("a job")
     };
-    assert_eq!(run("completed", "2026-11-26T12:03:20Z"), Some(1_795_694_600_000));
-    assert_eq!(run("in_progress", "2026-11-26T12:03:20Z"), None);
-    assert_eq!(run("completed", "2026-11-26 12:03:20"), None);
+    let observed = read("in_progress", json!("failure"), json!("2026-12-03T19:54:16Z"));
+    assert_eq!(observed.outcome, Outcome::Failed("failure".to_string()));
+    assert_eq!(observed.took, Some(8));
+    let passed = read("in_progress", json!("success"), json!("2026-12-03T19:54:16Z"));
+    assert_eq!(passed.outcome, Outcome::Passed);
+    assert_eq!(read("in_progress", json!(null), json!(null)).outcome, Outcome::Pending);
+    assert_eq!(
+        read("in_progress", json!("failure"), json!(null)).outcome,
+        Outcome::Pending,
+        "a conclusion with no time it completed at"
+    );
+    assert_eq!(read("queued", json!(null), json!(null)).outcome, Outcome::Queued);
 }
 
 #[test]
@@ -807,7 +816,6 @@ async fn a_look_at_the_runs_sends_the_tag_it_is_given_and_reads_githubs_304_as_u
         url: "https://github.com/o/r/actions/runs/11".to_string(),
         took: None,
         created: 1_795_661_998_000,
-        ended: None,
     };
     let tagged = Listed::Runs {
         runs: vec![run],
@@ -1347,6 +1355,28 @@ async fn a_job_that_gives_no_status_is_broken_and_one_with_no_name_refuses_the_l
     let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);
     let refused = gh.jobs(9, None).await.expect_err("a job with no name");
     assert!(refused.why.contains("1 of its 2"), "{}", refused.why);
+}
+
+// The jobs of a response that lists a job as in progress with its conclusion and the time it completed at are read as
+// ended, and so the engine, which waits for the jobs of a completed run to end, is not held by it. Reference: GitHub's
+// listing of the jobs of run 47190058533, whose fields these are.
+#[tokio::test]
+async fn the_jobs_of_a_response_that_lists_a_failed_job_as_in_progress_are_read_as_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = json!({ "total_count": 2, "jobs": [
+        { "id": 144552772522_u64, "name": "lint", "status": "in_progress", "conclusion": "failure",
+          "created_at": "2026-12-03T19:54:06Z", "started_at": "2026-12-03T19:54:08Z", "completed_at": "2026-12-03T19:54:16Z",
+          "html_url": "https://github.com/o/r/actions/runs/47190058533/job/144552772522" },
+        { "id": 144552772523_u64, "name": "test", "status": "completed", "conclusion": "success",
+          "created_at": "2026-12-03T19:54:06Z", "started_at": "2026-12-03T19:54:08Z", "completed_at": "2026-12-03T19:54:17Z",
+          "html_url": "https://github.com/o/r/actions/runs/47190058533/job/144552772523" },
+    ] });
+    let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);
+    let Jobs::Listed { jobs, .. } = gh.jobs(9, None).await.expect("the jobs") else {
+        panic!("the jobs are listed");
+    };
+    let outcomes: Vec<Outcome> = jobs.into_iter().map(|job| job.outcome).collect();
+    assert_eq!(outcomes, [Outcome::Failed("failure".to_string()), Outcome::Passed]);
 }
 
 // A list of runs that gives a run no status is refused, as a list of jobs is: the run is not left out.

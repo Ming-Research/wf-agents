@@ -204,8 +204,7 @@ CREATE TABLE done (
 
 -- A call was held: the host could not carry it out for now, for the reason `obstacle` names (`limit`, GitHub's limit on its
 -- requests; `fault`, a fault of GitHub's own; `no_runner`, no machine of the project's CI taking the run asked for;
--- `behind`, GitHub's list of the jobs of a run it lists as ended still naming one not ended; `network`, a fault of the
--- network), and the engine made the call `wait`, an engine's call of the work's run that has
+-- `network`, a fault of the network), and the engine made the call `wait`, an engine's call of the work's run that has
 -- its result once the time it waits for has come. The call is asked for again once `wait` has its result.
 CREATE TABLE held (
     work INTEGER NOT NULL,
@@ -791,9 +790,7 @@ CREATE TABLE machines (
 -- says the commit of main its commit stood on: the newest commit of main its commit contains, `base_commit`, when that
 -- commit was made, `base_time`, and the work whose merge made it, `base_work`, from the work line of the commit's message;
 -- all three are null for a run that stood on no known commit of main, and `base_work` for a commit whose message names
--- no work. `settled_millis` is how long after the host listed the run completed its jobs were listed ended, in
--- milliseconds: 0 where the first read found every job ended, the time waited where the host gave the jobs as they
--- stood, one still not ended; NULL for a run with no workflow (a host's command) and for a run kept before it was kept.
+-- no work.
 CREATE TABLE timed (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
@@ -805,7 +802,6 @@ CREATE TABLE timed (
     base_commit TEXT,
     base_time INTEGER,
     base_work INTEGER,
-    settled_millis INTEGER,
     PRIMARY KEY (work, at)
 );
 

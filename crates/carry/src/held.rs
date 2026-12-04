@@ -64,10 +64,6 @@ pub(crate) struct Stop {
     /// The median of each test's times in the project's earlier fast runs, in milliseconds, by its name; empty where
     /// none was given.
     fast_medians: Arc<BTreeMap<String, f64>>,
-    /// How long the engine waits at most for the list of a run's jobs to say they ended once GitHub lists the run as
-    /// completed, in milliseconds, by workflow, as the history of the project's runs says it; empty where none was
-    /// given, and a workflow whose history is too short is not in it.
-    settle_lines: Arc<BTreeMap<String, f64>>,
     /// The tests the merged checks of the work's project have, by their unit and their name: a test of the check before
     /// a merge that is not among them is new to the project. Empty where none was given.
     known_tests: Arc<BTreeSet<(String, String)>>,
@@ -113,7 +109,6 @@ impl Stop {
             test_time: None,
             suites: Suites::default(),
             fast_medians: Arc::default(),
-            settle_lines: Arc::default(),
             known_tests: Arc::default(),
             red_on_main: Vec::new(),
             red_checks_on_main: Vec::new(),
@@ -155,19 +150,6 @@ impl Stop {
     pub(crate) fn fast_medians(mut self, fast_medians: Arc<BTreeMap<String, f64>>) -> Stop {
         self.fast_medians = fast_medians;
         self
-    }
-
-    /// The stop, which gives the host how long to wait for the jobs of a run GitHub lists as completed, by workflow.
-    pub(crate) fn settle_lines(mut self, settle_lines: Arc<BTreeMap<String, f64>>) -> Stop {
-        self.settle_lines = settle_lines;
-        self
-    }
-
-    /// How long the engine waits at most, in milliseconds, for the list of the jobs of a run of this workflow to say
-    /// they ended once GitHub lists the run as completed, as the history of the project's runs of it says; none where
-    /// the history is too short.
-    pub(crate) fn settle_line(&self, workflow: &str) -> Option<f64> {
-        self.settle_lines.get(workflow).copied()
     }
 
     /// The stop, which gives the host the tests the project's merged checks have.

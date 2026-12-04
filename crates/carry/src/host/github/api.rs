@@ -93,7 +93,8 @@ pub struct Check {
     /// runner of the owner's own, or the name of a machine of GitHub's.
     pub labels: Vec<String>,
     /// How long the job has been listed as not ended after the run it is of was listed as completed, where the host
-    /// gave the jobs of a completed run as they stood with this one still pending or queued; none for every other job.
+    /// waited the time the run may take for it and gave the jobs as they stood with this one still pending or queued;
+    /// none for every other job.
     pub unsettled: Option<std::time::Duration>,
 }
 
@@ -145,9 +146,6 @@ pub struct Run {
     pub took: Option<u64>,
     /// When GitHub made it, in milliseconds since 1970, to the second.
     pub created: u64,
-    /// When it was last changed, which for a run that completed is when it ended, in milliseconds since 1970, to the
-    /// second: none for a run that has not completed, and where GitHub gives no usable time.
-    pub ended: Option<u64>,
 }
 
 /// What GitHub answered to a look at the runs of a workflow.

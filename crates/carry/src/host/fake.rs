@@ -43,9 +43,6 @@ pub(crate) struct Fake {
     continuing: Mutex<Option<Result<String, Failed>>>,
     /// What the stop of each verdict and each run of the tests told it of main, in order.
     told: Mutex<Vec<Told>>,
-    /// How long the stop of each verdict and each run of the tests said the jobs of a run of the workflow `ci.yml` take
-    /// to be listed as ended, in order.
-    settle_lines: Mutex<Vec<Option<f64>>>,
     /// The pull requests it says a commit of main came in by, where it is given any; a commit not in it has none. With
     /// none given it has no pull requests, as the local repository.
     pulling: Mutex<Option<Pulling>>,
@@ -120,7 +117,6 @@ impl Fake {
             began: Mutex::new(Vec::new()),
             continuing: Mutex::new(None),
             told: Mutex::new(Vec::new()),
-            settle_lines: Mutex::new(Vec::new()),
             pulling: Mutex::new(None),
             pulls_held: None,
             pulls_left_out: Mutex::new(Vec::new()),
@@ -208,12 +204,6 @@ impl Fake {
         lock(&self.told).clone()
     }
 
-    /// How long the stop of each verdict and each run of the tests said the jobs of a run of `ci.yml` take to be listed as
-    /// ended, in order.
-    pub(crate) fn settle_lines(&self) -> Vec<Option<f64>> {
-        lock(&self.settle_lines).clone()
-    }
-
     /// When what asked for each verdict and each run of the tests began, in order, as its stop said it.
     pub(crate) fn began(&self) -> Vec<Option<work::Time>> {
         lock(&self.began).clone()
@@ -245,7 +235,6 @@ impl Host for Fake {
     ) -> Result<Option<Verdict>, Failed> {
         self.given(branch);
         lock(&self.told).push(Told::of(stop, stop.known_on(main)));
-        lock(&self.settle_lines).push(stop.settle_line("ci.yml"));
         lock(&self.askings).push(asking);
         lock(&self.began).push(stop.began_at());
         lock(&self.asked).push(Asked::Verdict(commit.to_string()));
@@ -282,7 +271,6 @@ impl Host for Fake {
     ) -> Result<Option<String>, Failed> {
         self.given(branch);
         lock(&self.told).push(Told::of(stop, None));
-        lock(&self.settle_lines).push(stop.settle_line("ci.yml"));
         lock(&self.askings).push(asking);
         lock(&self.began).push(stop.began_at());
         lock(&self.asked).push(Asked::RunTests(named.clone()));

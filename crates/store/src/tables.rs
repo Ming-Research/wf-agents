@@ -701,8 +701,8 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     let runs = rows(
         db,
-        "SELECT at, asking, source, commit_id, workflow, again, base_commit, base_time, base_work, settled_millis \
-         FROM timed WHERE work = ?1 ORDER BY at",
+        "SELECT at, asking, source, commit_id, workflow, again, base_commit, base_time, base_work FROM timed \
+         WHERE work = ?1 ORDER BY at",
         w,
         |row| {
             Ok((
@@ -714,7 +714,6 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 row.get::<_, u32>(5)?,
                 row.get::<_, Option<String>>(6)?.zip(row.get::<_, Option<u64>>(7)?),
                 row.get::<_, Option<u64>>(8)?,
-                row.get::<_, Option<u64>>(9)?,
             ))
         },
     )?;
@@ -783,7 +782,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )? {
         steps.entry(at).or_default().push(step);
     }
-    for (at, asking, source, commit, workflow, again, base, base_work, settled_millis) in runs {
+    for (at, asking, source, commit, workflow, again, base, base_work) in runs {
         let source = Source::named(&source).ok_or_else(|| Fault::Value {
             table: "timed",
             message: format!("{source:?} is no source of a run's times"),
@@ -796,7 +795,6 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 commit,
                 workflow,
                 again,
-                settled_millis,
                 base: base.map(|(commit, time)| Base {
                     commit,
                     time,
@@ -1511,8 +1509,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         let r = &t.reading;
         execute(
             db,
-            "INSERT INTO timed (work, at, asking, source, commit_id, workflow, again, base_commit, base_time, base_work, \
-             settled_millis) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            "INSERT INTO timed (work, at, asking, source, commit_id, workflow, again, base_commit, base_time, base_work) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 w,
                 t.at.0,
@@ -1523,8 +1521,7 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
                 r.again,
                 r.base.as_ref().map(|b| &b.commit),
                 r.base.as_ref().map(|b| b.time),
-                r.base.as_ref().and_then(|b| b.work),
-                r.settled_millis
+                r.base.as_ref().and_then(|b| b.work)
             ],
         )?;
         for step in &r.steps {

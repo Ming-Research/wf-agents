@@ -180,12 +180,6 @@ pub struct Reading {
     /// for a reading kept before it was.
     #[serde(default)]
     pub again: u32,
-    /// How long after the host listed the run completed its jobs were listed ended, in milliseconds: nought where the
-    /// first read found every job ended, the time waited where the host gave the jobs as they stood, one still not
-    /// ended. None for a reading with no run of a workflow (a host's own command), and for a reading kept before this
-    /// was.
-    #[serde(default)]
-    pub settled_millis: Option<u64>,
     pub jobs: Vec<Job>,
     pub tests: Vec<Test>,
     /// The commit of main the run's commit stood on, for a run of the fast workflow whose commit is known to stand on one;
@@ -272,7 +266,6 @@ mod tests {
             commit: "c".to_string(),
             workflow: "w.yml".to_string(),
             again: 0,
-            settled_millis: None,
             base: None,
             steps: Vec::new(),
             jobs: vec![
@@ -320,7 +313,6 @@ mod tests {
             commit: "c".to_string(),
             workflow: workflow.to_string(),
             again: 0,
-            settled_millis: None,
             base: None,
             steps: Vec::new(),
             jobs: Vec::new(),
@@ -340,7 +332,6 @@ mod tests {
             commit: "c".to_string(),
             workflow: "fast.yml".to_string(),
             again,
-            settled_millis: None,
             base: None,
             steps: Vec::new(),
             jobs: Vec::new(),

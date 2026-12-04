@@ -506,35 +506,6 @@ async fn the_checks_host_is_told_what_the_records_know_of_the_head_of_main_it_ju
     );
 }
 
-// The line of how long the jobs of a workflow's runs took to be listed as ended (`Round.lines.settle_lines`) reaches the
-// host's stop in the check's round, by the workflow's file name: the route from the round to the stop, which the host
-// reads to wait for the jobs of a completed run by that line and not by the time the run may take. Fails where the stop
-// is built without it. Well under a second alone: a repository on disk and the fake host; no other test holds this
-// route.
-#[tokio::test]
-async fn the_checks_host_is_given_the_line_of_the_waits_for_a_runs_jobs_that_the_round_holds() {
-    let repo = Repo::new("true");
-    started(&repo).await;
-    let main = run(&repo.project.repo, &["rev-parse", "main"]);
-    let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
-    let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(Verdict::default()))));
-    let code = format!("Greets the user, in commit {head}.");
-    let mut round = checking(item("Greet the user"), written(&[("code", code.as_str())]));
-    round.lines.settle_lines = Arc::new([("ci.yml".to_string(), 1500.0)].into());
-    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
-    acts.give(round, RoundReply::new(WORK, RunId(4), to));
-    loop {
-        if let service::Message::Happened {
-            event: engine::Event::Returned { .. },
-            ..
-        } = told.recv().await.expect("the round ends")
-        {
-            break;
-        }
-    }
-    assert_eq!(acts.inner.host.settle_lines(), [Some(1500.0)]);
-}
-
 // A merge of a flow that has no check keeps no commit and says nothing of trees: no check judged a commit, so main's new
 // head has no result of a check to be given, and the two trees are not compared. Fails where the merge keeps the work's
 // head as a commit a check judged, or says the trees are not the same. Well under a second alone, a repository on disk

@@ -1435,8 +1435,7 @@ fn stops_of(
                 | work::Went::Unavailable
                 | work::Went::HostLimit
                 | work::Went::HostFault
-                | work::Went::NoRunner
-                | work::Went::Behind => return None,
+                | work::Went::NoRunner => return None,
                 // What nothing says: no cause the view counts, but where it was kept before a wait for a slot was told
                 // apart, it holds such waits.
                 work::Went::Other if separated => return None,

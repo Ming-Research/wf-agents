@@ -2677,7 +2677,6 @@ impl Driver {
         if cell.kind == flow::Kind::Engine {
             lines.act_time = self.act_time(work, &cell.id);
             lines.test_time = self.test_time(work);
-            lines.settle_lines = Arc::new(self.settle_lines(work));
             lines.suites = self.suites(work);
             lines.on_main = self.known_on_main(work);
         }
@@ -2746,21 +2745,6 @@ impl Driver {
             .filter(|other| other.item.project.as_deref() == project)
             .map(|other| &other.work);
         timed::fast_medians(works)
-    }
-
-    /// How long the engine waits at most for the list of the jobs of a run of each workflow of the work's project to say
-    /// they ended, once GitHub lists the run as completed, in milliseconds, by the workflow's file name, every work of the
-    /// project counted ([`timed::settle_lines`]); none for a workflow whose history is too short, and none at all where
-    /// the work is not held.
-    pub fn settle_lines(&self, work: WorkNumber) -> BTreeMap<String, f64> {
-        let Some(held) = self.works.get(&work) else {
-            return BTreeMap::new();
-        };
-        let project = held.item.project.as_deref();
-        let works = (self.works.values())
-            .filter(|other| other.item.project.as_deref() == project)
-            .map(|other| &other.work);
-        timed::settle_lines(works, self.samples())
     }
 
     /// The wait every work shares for the agents' service, if one stands: worked out from the records of every work
@@ -4856,7 +4840,6 @@ mod tests {
             commit: "c0ffee".to_string(),
             workflow: "ci.yml".to_string(),
             again: 0,
-            settled_millis: None,
             base: None,
             steps: Vec::new(),
             jobs: Vec::new(),

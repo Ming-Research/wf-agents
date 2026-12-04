@@ -784,7 +784,6 @@ fn read_test(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, co
         commit: commit.to_string(),
         workflow: "ci.yml".to_string(),
         again: 0,
-        settled_millis: None,
         base: None,
         steps: Vec::new(),
         jobs: Vec::new(),
@@ -1298,7 +1297,6 @@ fn read_tests(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, c
         commit: commit.to_string(),
         workflow: "ci.yml".to_string(),
         again: 0,
-        settled_millis: None,
         base: None,
         steps: Vec::new(),
         jobs: Vec::new(),
@@ -1386,7 +1384,6 @@ fn read_lint(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, co
         commit: commit.to_string(),
         workflow: "ci.yml".to_string(),
         again: 0,
-        settled_millis: None,
         base: None,
         steps: Vec::new(),
         jobs: vec![work::timed::Job {
@@ -1519,77 +1516,6 @@ fn the_lines_of_an_engine_cells_round_hold_what_the_records_know_of_the_head_of_
     assert_eq!(on_main(&h, "merge"), known);
     assert_eq!(on_main(&h, "check"), vec![]);
     assert_eq!(on_main(&h, "write"), vec![]);
-}
-
-/// What a run of the CI said of how long after it was listed as completed its jobs were listed as ended: this long, for a
-/// run of this workflow, and of no job and no test.
-fn read_wait(h: &mut H, work: WorkNumber, asking: &str, workflow: &str, settled_millis: u64) {
-    let reading = work::timed::Reading {
-        asking: asking.to_string(),
-        source: work::Source::Full,
-        commit: "own1".to_string(),
-        workflow: workflow.to_string(),
-        again: 0,
-        settled_millis: Some(settled_millis),
-        base: None,
-        steps: Vec::new(),
-        jobs: Vec::new(),
-        tests: Vec::new(),
-    };
-    h.on(work, Event::Timed { reading });
-}
-
-// How long the jobs of a run of a workflow took to be listed as ended goes to the rounds of the engine's cells, whose
-// check waits for them by it, as the line of the history of that workflow's waits where it has as many as the policy asks
-// for, and to no agent's. Reference: `driver::history::line` of the two waits, nought each, is nought, which is a line;
-// a workflow with one wait has none. Fails where the lines of an engine cell hold none, those of an agent's hold it, or a
-// workflow of too short a history is given one. Well under a second alone, a store on disk; no other test holds the
-// lines a round is given to the history of the waits.
-#[test]
-fn the_lines_of_an_engine_cells_round_hold_the_line_of_the_waits_for_a_runs_jobs_and_an_agents_hold_none() {
-    let mut h = H::with_policy(vec![checked()], SLOTS, Some(a_model));
-    let (_, w) = h.add(new_item("a", &[], "checked"));
-    h.outside("main", "Main is at m1.");
-    comes_to_its_check(&mut h, w);
-    read_wait(&mut h, w, "run/1/round/1", "ci.yml", 0);
-    read_wait(&mut h, w, "run/1/round/2", "ci.yml", 0);
-    read_wait(&mut h, w, "run/1/round/3", "fast.yml", 9_000);
-    let flow = checked();
-    let settle_lines = |h: &H, id: &str| {
-        let cell = flow
-            .cells
-            .iter()
-            .find(|c| c.id.as_str() == id)
-            .expect("the flow has the cell");
-        h.d().lines(w, cell).settle_lines
-    };
-    assert_eq!(*settle_lines(&h, "merge"), [("ci.yml".to_string(), 0.0)].into());
-    assert!(settle_lines(&h, "write").is_empty());
-}
-
-// The line of the waits for a run's jobs that a call of `run_tests` is given is drawn from the readings of every work of
-// the work's project, by the workflow's file name, and there is none for a work the driver does not hold. Reference:
-// `driver::history::line` of the two waits, nought each, is nought, which is a line; a workflow with one wait has none.
-// Fails where the line is empty, one of the workflow of too short a history is given, or a work that is not held is
-// given any. Well under a second alone, a store on disk; no other test holds the line a call is given.
-#[test]
-fn the_line_of_the_waits_for_a_runs_jobs_a_call_is_given_is_the_lines_of_the_works_project() {
-    let mut h = H::with_policy(vec![checked()], SLOTS, Some(a_model));
-    let (_, w) = h.add(new_item("a", &[], "checked"));
-    let (_, other) = h.add(new_item("b", &[], "checked"));
-    h.outside("main", "Main is at m1.");
-    comes_to_its_check(&mut h, w);
-    read_wait(&mut h, w, "run/1/round/1", "ci.yml", 0);
-    read_wait(&mut h, w, "run/1/round/2", "ci.yml", 0);
-    read_wait(&mut h, w, "run/1/round/3", "fast.yml", 9_000);
-    let given = [("ci.yml".to_string(), 0.0)].into();
-    assert_eq!(h.d().settle_lines(w), given);
-    assert_eq!(
-        h.d().settle_lines(other),
-        given,
-        "the waits of every work of the project count"
-    );
-    assert!(h.d().settle_lines(WorkNumber(999)).is_empty());
 }
 
 // The red of a project's main stands when the work that waits for it is paused by the owner and then cancelled, while

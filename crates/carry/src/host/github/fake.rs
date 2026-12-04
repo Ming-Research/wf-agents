@@ -101,16 +101,6 @@ struct Kept {
     looked: Vec<Looked>,
     /// The looks at the jobs of a run, in order.
     jobs_looked: Vec<Looked>,
-    /// Whether each look at the jobs of a run that sends an entity tag is answered as unchanged, whatever the jobs are
-    /// now, as an old answer GitHub keeps confirming is.
-    confirms_jobs: bool,
-    /// Whether each look at the jobs of a run is answered as unchanged, one that sends no entity tag too, as GitHub
-    /// never does.
-    confirms_every_look_at_jobs: bool,
-    /// How long each look at the jobs of a run takes to be answered, as a request to GitHub takes time.
-    jobs_delay: std::time::Duration,
-    /// How many looks at the jobs of a run were sent with no entity tag.
-    jobs_afresh: usize,
     /// The looks at a run by its number, in order.
     run_looked: Vec<Looked>,
     /// The runs a schedule or a person started, which the latest runs of a workflow list, in the order they began.
@@ -399,7 +389,6 @@ impl Fake {
                 url: format!("https://github.example/actions/runs/{id}"),
                 took: None,
                 created: created(id),
-                ended: Some(created(id) + 1000),
             },
             taken: true,
         });
@@ -525,7 +514,6 @@ impl Fake {
                     url: format!("https://github.example/actions/runs/{id}"),
                     took: Some(*took),
                     created: created(id),
-                    ended: Some(created(id) + took * 1000),
                 },
                 taken: true,
             });
@@ -535,10 +523,6 @@ impl Fake {
     /// Completes every run by hand that is under way, as it ends with the jobs and results its commit is given.
     pub(crate) fn finish_runs(&self) {
         for asked in &mut self.kept().runs {
-            // A run that ended before keeps the time it ended at: a change of it is a change of the list of runs.
-            if !asked.run.completed {
-                asked.run.ended = Some(created(asked.run.id) + 1000);
-            }
             asked.run.started = true;
             asked.run.completed = true;
             asked.taken = true;
@@ -548,10 +532,6 @@ impl Fake {
     /// Completes every run by hand of this workflow that is under way, as [`Fake::finish_runs`] does for every workflow.
     pub(crate) fn finish_workflow(&self, workflow: &str) {
         for asked in (self.kept().runs.iter_mut()).filter(|d| d.workflow == workflow) {
-            // A run that ended before keeps the time it ended at: a change of it is a change of the list of runs.
-            if !asked.run.completed {
-                asked.run.ended = Some(created(asked.run.id) + 1000);
-            }
             asked.run.started = true;
             asked.run.completed = true;
             asked.taken = true;
@@ -564,7 +544,6 @@ impl Fake {
         for asked in (self.kept().runs.iter_mut()).filter(|d| !d.run.completed) {
             asked.run.completed = true;
             asked.run.cancelled = true;
-            asked.run.ended = Some(created(asked.run.id) + 1000);
         }
     }
 
@@ -718,29 +697,6 @@ impl Fake {
     /// The looks at the jobs of a run, in order.
     pub(crate) fn jobs_looked(&self) -> Vec<Looked> {
         self.kept().jobs_looked.clone()
-    }
-
-    /// Has each look at the jobs of a run from now on that sends an entity tag be answered as unchanged, whatever the
-    /// jobs are by then, as an old answer GitHub keeps confirming is; a look that sends none is answered with the jobs
-    /// as they are.
-    pub(crate) fn confirm_jobs_as_unchanged(&self) {
-        self.kept().confirms_jobs = true;
-    }
-
-    /// Has each look at the jobs of a run from now on be answered as unchanged, one that sends no entity tag too, which
-    /// GitHub never does.
-    pub(crate) fn confirm_every_look_at_the_jobs_as_unchanged(&self) {
-        self.kept().confirms_every_look_at_jobs = true;
-    }
-
-    /// Has each look at the jobs of a run from now on take this long to be answered.
-    pub(crate) fn delay_jobs(&self, delay: std::time::Duration) {
-        self.kept().jobs_delay = delay;
-    }
-
-    /// How many looks at the jobs of a run were sent with no entity tag.
-    pub(crate) fn jobs_looked_afresh(&self) -> usize {
-        self.kept().jobs_afresh
     }
 
     /// The looks at a run by its number, in order.
@@ -1326,7 +1282,6 @@ impl Api for Fake {
                     url: format!("https://github.example/actions/runs/{id}"),
                     took: None,
                     created: created(id),
-                    ended: (ran && !going).then(|| created(id) + 1000),
                 },
                 taken: ran || requeued,
             });
@@ -1345,17 +1300,12 @@ impl Api for Fake {
         for asked in (kept.runs.iter_mut()).filter(|d| d.run.id == run && !d.run.completed) {
             asked.run.completed = true;
             asked.run.cancelled = true;
-            asked.run.ended = Some(created(asked.run.id) + 1000);
         }
         Ok(())
     }
 
     async fn jobs(&self, run: u64, tag: Option<&str>) -> Result<Jobs, Failed> {
         self.kept().calls.push("jobs");
-        let delay = self.kept().jobs_delay;
-        if !delay.is_zero() {
-            tokio::time::sleep(delay).await;
-        }
         let mut kept = self.kept();
         let jobs = match kept.runs.iter().find(|d| d.run.id == run) {
             None => (kept.scheduled.iter().find(|s| s.past.id == run)).map_or_else(Vec::new, |s| s.jobs.clone()),
@@ -1389,11 +1339,7 @@ impl Api for Fake {
         let mut hasher = std::hash::DefaultHasher::new();
         std::hash::Hash::hash(&format!("{jobs:?}"), &mut hasher);
         let now = format!("W/\"{:016x}\"", std::hash::Hasher::finish(&hasher));
-        if tag.is_none() {
-            kept.jobs_afresh += 1;
-        }
-        let counted =
-            tag != Some(now.as_str()) && !(kept.confirms_jobs && tag.is_some()) && !kept.confirms_every_look_at_jobs;
+        let counted = tag != Some(now.as_str());
         kept.jobs_looked.push(Looked {
             counted,
             at: tokio::time::Instant::now(),

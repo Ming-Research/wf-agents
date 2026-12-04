@@ -12,9 +12,6 @@
 //! round that went past the lines of a signal that stops a round, stopped or let run, never enters the history: what
 //! nothing explained never becomes the measure of what is usual, which it would raise for good.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
-
 use decide::run::Failure;
 use decide::{CellId, RunId};
 use flow::Compiled;
@@ -377,10 +374,6 @@ pub struct Lines {
     /// For the engine's own rounds of an act that waits for no CI run: how long the round may run before it is stopped,
     /// in milliseconds, as the history of the cell's own rounds says it ([`act_line`]).
     pub act_time: Option<f64>,
-    /// For the engine's own rounds: how long the jobs of a run of each workflow of the project take to be listed as
-    /// ended once GitHub lists the run as completed, in milliseconds, by workflow, as the history of the project's runs
-    /// says it ([`crate::timed::settle_lines`]); no entry for a workflow whose history is too short.
-    pub settle_lines: Arc<BTreeMap<String, f64>>,
     /// For the engine's own rounds: the merged checks of the project by machine, which the check before a merge judges
     /// the tests' times in by ([`crate::timed::slower`]).
     pub suites: Suites,
@@ -430,7 +423,6 @@ impl Lines {
             work_time: None,
             test_time: None,
             act_time: None,
-            settle_lines: Arc::default(),
             suites: Suites::default(),
             on_main: Vec::new(),
         }

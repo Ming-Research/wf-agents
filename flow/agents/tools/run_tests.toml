@@ -84,9 +84,10 @@ job_passed = "passed"
 job_failed = "failed ({how})"
 job_broken = "ended without judging the code ({how})"
 job_pending = "not complete"
-# A job GitHub still lists as not ended after the engine waited for its list to catch up with a run it had listed as
-# completed: `{state}` is `state_pending` or `state_queued`, and `{waited}` how long after the run was listed as
-# completed, in words, as "5 seconds". Said only for such a job; any other job that is not ended says `job_pending`.
+# A job GitHub still lists as not ended, with no conclusion, after the engine waited the time the run may take for it
+# in a run it had listed as completed: `{state}` is `state_pending` or `state_queued`, and `{waited}` how long after the
+# run was listed as completed, in words, as "5 seconds". Said only for such a job; any other job that is not ended says
+# `job_pending`.
 job_unsettled = "GitHub still lists it as {state}, {waited} after it listed the run as completed"
 state_pending = "in progress"
 state_queued = "waiting for a runner"

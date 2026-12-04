@@ -252,7 +252,6 @@ export const obstacleWords = (obstacle: Obstacle): string =>
     limit: "GitHub's limit on its requests",
     fault: 'GitHub failed',
     noRunner: 'no machine took the run',
-    behind: "GitHub's list of jobs is behind the run",
     network: 'the network failed',
   })[obstacle];
 

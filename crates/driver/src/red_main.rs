@@ -699,7 +699,6 @@ mod tests {
             commit: commit.to_string(),
             workflow: "ci.yml".to_string(),
             again: 0,
-            settled_millis: None,
             base: None,
             steps: Vec::new(),
             jobs: Vec::new(),

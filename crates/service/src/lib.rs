@@ -1548,10 +1548,6 @@ impl Service {
                         true => self.driver.fast_medians(work),
                         false => BTreeMap::new(),
                     }),
-                    settle_lines: Arc::new(match name == driver::timed::RUN_TESTS {
-                        true => self.driver.settle_lines(work),
-                        false => BTreeMap::new(),
-                    }),
                     red_on_main: if name == driver::timed::RUN_TESTS {
                         self.driver.red_tests(work)
                     } else {
@@ -1597,7 +1593,6 @@ impl Service {
                         kept: Arc::new(kept.work.clone()),
                         test_time: None,
                         fast_medians: Arc::default(),
-                        settle_lines: Arc::default(),
                         red_on_main: Vec::new(),
                         red_checks_on_main: Vec::new(),
                     };
@@ -2985,7 +2980,6 @@ mod tests {
                 commit: "c0ffee".to_string(),
                 workflow: "fast.yml".to_string(),
                 again: 0,
-                settled_millis: None,
                 base: Some(work::timed::Base {
                     commit: format!("c{n:03}"),
                     time: n,

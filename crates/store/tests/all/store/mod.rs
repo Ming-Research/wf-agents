@@ -19,7 +19,6 @@ mod only_added;
 mod opening;
 mod remarks;
 mod round_trip;
-mod settled;
 mod talk_edges;
 mod talks;
 mod versions;
@@ -611,7 +610,6 @@ fn history(d: &mut Driver) {
         commit: "0123abc".to_string(),
         workflow: "ci.yml".to_string(),
         again: 0,
-        settled_millis: None,
         base: None,
         steps: Vec::new(),
         jobs: vec![

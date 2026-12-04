@@ -189,7 +189,6 @@ fn went_of_obstacle(obstacle: Obstacle) -> Went {
         Obstacle::Limit => Went::HostLimit,
         Obstacle::Fault => Went::HostFault,
         Obstacle::NoRunner => Went::NoRunner,
-        Obstacle::Behind => Went::Behind,
         Obstacle::Network => Went::Offline,
     }
 }
@@ -2094,32 +2093,6 @@ mod tests {
         );
     }
 
-    // What a call is held for says what the work waited for: each kind of obstacle is a wait of a kind of its own, and the
-    // list of jobs that is behind a run GitHub lists as ended is none of GitHub's faults. Fails where two share one.
-    #[test]
-    fn each_obstacle_a_call_is_held_for_is_a_wait_of_its_own_kind() {
-        let wents: Vec<Went> = [
-            Obstacle::Limit,
-            Obstacle::Fault,
-            Obstacle::NoRunner,
-            Obstacle::Behind,
-            Obstacle::Network,
-        ]
-        .into_iter()
-        .map(went_of_obstacle)
-        .collect();
-        assert_eq!(
-            wents,
-            [
-                Went::HostLimit,
-                Went::HostFault,
-                Went::NoRunner,
-                Went::Behind,
-                Went::Offline
-            ]
-        );
-    }
-
     // What the engine held back for the host is what the work waited for in it: here a call of a tool held from 5000 to
     // 65_000, and the tools' time on either side of it. Fails where the held time is the tools', or another wait.
     #[test]
@@ -2318,7 +2291,6 @@ mod tests {
                 commit: "c".to_string(),
                 workflow: "w.yml".to_string(),
                 again: 0,
-                settled_millis: None,
                 base: None,
                 steps: Vec::new(),
                 jobs: Vec::new(),
