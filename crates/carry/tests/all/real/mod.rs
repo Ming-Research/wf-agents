@@ -157,6 +157,9 @@ pub struct Fake {
     /// Whether the build commits its file and then asks for the query of the check, in each round of its runs until one
     /// is given the result, and the run entered for the result hands in what was committed, committing nothing.
     pub build_then_asks: bool,
+    /// Whether the run of the build entered for the result of its call commits a file beside the project's tests,
+    /// `results.txt`, in its first round, which commits nothing otherwise.
+    pub results_beside_tests: bool,
     /// Whether the build edits a file git tracks and leaves the edit out of its commit, until a round of it is told its
     /// return was sent back for that, which takes the edit back.
     pub build_leaves_an_edit: bool,
@@ -284,6 +287,7 @@ impl Default for Fake {
             moves_main_into_a_conflict: false,
             build_beside_tests: false,
             build_then_asks: false,
+            results_beside_tests: false,
             build_leaves_an_edit: false,
             build_leaves_a_file: false,
             build_leaves_a_merge: false,
@@ -971,6 +975,12 @@ case "$first" in
                 protected='"protected_changes":{{"{guide}":"The build needs the line."}},'
             fi
             [ '{then_asks}' = yes ] || built
+            # The run entered for the result of the call commits its own file beside the tests.
+            if [ '{results_beside}' = yes ] && [ "$results" = yes ]; then
+                echo "$n" > results.txt
+                git add results.txt
+                git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'The results file'
+            fi
             # A build that asked for calls committed in the round that asked: what it puts right of the tree now is its own
             # commit.
             if [ '{then_asks}' = yes ] && [ '{ill_formed}' = yes ] && ! git diff --cached --quiet; then
@@ -1075,6 +1085,7 @@ fi
         conflicts = yes(fake.moves_main_into_a_conflict),
         beside_tests = yes(fake.build_beside_tests),
         then_asks = yes(fake.build_then_asks),
+        results_beside = yes(fake.results_beside_tests),
         leaves_edit = yes(fake.build_leaves_an_edit),
         leaves_file = yes(fake.build_leaves_a_file),
         leaves_merge = yes(fake.build_leaves_a_merge),
