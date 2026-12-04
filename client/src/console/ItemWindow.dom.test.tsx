@@ -1677,6 +1677,56 @@ describe('what is new to the owner, and what the owner has not read, in the wind
       expect(shut).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
     });
 
+    // Reference: the owner's choice that what is new in a card is read as the owner goes to another item. The window is
+    // one part of the page and another item takes it: the item left is cleared by its own work and up to the place its
+    // window showed, and the item gone to is not cleared by it. Fails where the item's number is not the window's key,
+    // so that one window is kept for both, and where the clear goes to the work gone to.
+    it('clears the item the owner leaves when another item takes the window, by that item\'s work and place, and clears nothing of the item it goes to', async () => {
+      const sent: Sent = [];
+      const a = spoken(NEWS, true, undefined, UNREAD);
+      const second = itemOf(2);
+      const b: Item = { ...second, work: { ...second.work, followed: true, seen: 30, news: NEWS, unreadMessages: [] } };
+      const base = pageOf(b);
+      if (base === null || !('page' in base)) throw new Error('no page');
+      const bPage: PageState = { page: { ...base.page, outline: { ...base.page.outline, card: ['solution'] } } };
+      container = document.createElement('div');
+      document.body.append(container);
+      root = createRoot(container);
+      const r = root;
+      const draw = (item: Item, page: PageState) =>
+        act(() =>
+          r.render(
+            <ItemTitlesProvider items={null}>
+              <ItemPanel
+                item={item}
+                page={page}
+                act={answered(sent)}
+                loadVersion={load}
+                loadTalk={SILENT.loadTalk}
+                sayInTalk={SILENT.sayInTalk}
+              />
+            </ItemTitlesProvider>,
+          ),
+        );
+      draw(a.item, a.page);
+      await act(async () => undefined);
+      await later();
+      expect(sent).toEqual([]);
+      // Another item takes the window: the first is cleared, as its window showed it, and the second is not.
+      draw(b, bPage);
+      await act(async () => undefined);
+      await later();
+      expect(sent).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
+      // And back: the second is cleared by its own work and place.
+      draw(a.item, a.page);
+      await act(async () => undefined);
+      await later();
+      expect(sent).toEqual([
+        [12, { kind: 'clear', upto: SEEN }],
+        [2, { kind: 'clear', upto: 30 }],
+      ]);
+    });
+
     it('does not clear where nothing is new in the card, nor where the window was never out, however many messages are unread', async () => {
       const none: Sent = [];
       await panel(none, []);
