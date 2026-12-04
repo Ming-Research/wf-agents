@@ -15,7 +15,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use web::attention::{Asked as AskedAhead, Attention, Line, Mark, Of, Stuck, Unremarked};
 use web::observations::{
-    NewObservation, Observation, ObservationAdded, ObservationChangeAsked, ObservationChanges, ObservationsChanged,
+    NewObservation, ObservationAdded, ObservationChangeAsked, ObservationChanges, ObservationsChanged,
     ObservationsPage, TagsPage,
 };
 use web::outside::{By, Cannot};
@@ -4399,6 +4399,7 @@ fn spent(spent: &Spent) -> String {
 
 #[cfg(test)]
 mod tests {
+    use web::observations::Observation;
     use web::works::{FirstItem, Item, ItemHistory, Summary};
 
     use super::*;
