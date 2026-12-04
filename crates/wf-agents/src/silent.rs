@@ -748,11 +748,10 @@ fn tracked(root: &Path, specs: &[String]) -> Vec<PathBuf> {
 fn names_tests(spec: &str) -> bool {
     let path = spec.rsplit_once(')').map_or(spec, |(_, path)| path);
     let mut parts = path.rsplit('/');
-    match (parts.next(), parts.next()) {
-        (Some("tests.rs"), _) => true,
-        (Some("**"), Some("tests")) => true,
-        _ => false,
-    }
+    matches!(
+        (parts.next(), parts.next()),
+        (Some("tests.rs"), _) | (Some("**"), Some("tests"))
+    )
 }
 
 /// Every Rust source of the crates that the declaration does not name as tests by a pattern. The eight in `LISTED`
