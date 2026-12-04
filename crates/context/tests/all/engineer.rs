@@ -2039,3 +2039,38 @@ fn an_answer_to_the_questions_of_a_cell_since_skipped_runs_the_cell_in_charge() 
         entered.situation.new
     );
 }
+
+// A cell is given a block it wrote only where its file reads it (design document `data-and-context`, 21): the test
+// review keeps `needs_testing` once it said yes, so it reads it, and none of the judges is given the verdict it hands in
+// at every round. The first fails the cell's file without the line; the rest fail on a message that gives a cell all it
+// wrote.
+#[test]
+fn the_test_review_is_given_its_needs_testing_and_no_judge_is_given_its_verdict() {
+    let beside = flow::agents::read(&root()).expect("the files beside the flows are read");
+    let flow = engineer();
+    let given = |id: &str| -> Vec<(String, flow::InputKind)> {
+        let cell = (flow.cells.iter()).find(|c| c.id.as_str() == id).expect("the cell");
+        (context::message::given(&beside, cell).into_iter())
+            .map(|g| (g.block.to_string(), g.kind))
+            .collect()
+    };
+    assert!(
+        given("T2").contains(&("needs_testing".to_string(), flow::InputKind::Latest)),
+        "{:?}",
+        given("T2")
+    );
+    for (id, verdict) in [
+        ("P1", "plan_ok"),
+        ("P2", "tree_ok"),
+        ("T1", "review_ok"),
+        ("T2", "test_ok"),
+        ("T3", "design_ok"),
+        ("T4", "testing_ok"),
+    ] {
+        assert!(
+            !given(id).iter().any(|(block, _)| block == verdict),
+            "{id}: {:?}",
+            given(id)
+        );
+    }
+}
