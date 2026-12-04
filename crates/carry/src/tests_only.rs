@@ -12,9 +12,10 @@
 //! the head, took other cells' commits as the run's, so what they sent the run back for is none of what it is held to.
 //! A head that is none is a branch holding no change of its own as the round began: it begins where the branch left
 //! main. Where that diff is the whole change against main, the two heads not being comparable without main's code, the
-//! run changed only those of its files the two heads differ in. A round that follows a round of the same run with none of another run between them begins
-//! on what that round began on, so that a file a round that was sent back left changed is seen again as the next round
-//! ends, a file put back as main has it is a change, and what other lines committed before the run is not the run's.
+//! run changed only those of its files the two heads differ in. A round that follows a round of the same run with none
+//! of another run between them begins on what that round began on, so that a file a round that was sent back left
+//! changed is seen again as the next round ends, a file put back as main has it is a change, and what other lines
+//! committed before the run is not the run's.
 //! After a round of another run, what that run committed is not the run's: the round begins on the branch as it then
 //! stands, and the files the run was sent back for stay its own until they are as the run began ([`outside_in_run`]).
 //! A round that failed has no return to send back, so no file it left changed outside the tests is held to the run:
