@@ -741,6 +741,10 @@ impl Storage for Failing {
         self.store.keep_launch_end(end)
     }
 
+    fn keep_sample(&mut self, sample: &store::Sample) -> Result<(), store::Fault> {
+        self.store.keep_sample(sample)
+    }
+
     fn add_slow_step_observation(
         &mut self,
         new: &store::NewObservation,

@@ -45,6 +45,7 @@ pub mod given;
 mod guard;
 pub mod interface;
 pub mod items_cache;
+pub mod load;
 pub mod observations;
 pub mod outside;
 pub mod page;

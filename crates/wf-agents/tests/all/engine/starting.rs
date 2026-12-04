@@ -470,6 +470,16 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
         .as_u64()
         .expect("the time the launch began");
     assert!((before..=after).contains(&since), "{before} <= {since} <= {after}");
+    // The engine reads the samples of its own load for the system's answer through the file the launch is kept in: the
+    // first stretch is a minute long, so no day has a sample yet, which the answer says as none and not as a file it could
+    // not read.
+    let system = get_json(engine.port, &format!("/api/v1/system?weeks={before}"));
+    let days = system["load"]["days"].as_array().expect("the days of the load");
+    assert!(
+        system["load"]["unread"].is_null() && !days.is_empty() && days.iter().all(|day| day["recorded"].is_null()),
+        "{}",
+        system["load"]
+    );
     let listed = engine.says(&["list"]);
     let first = listed.lines().next().expect("a first line");
     let in_list = first.strip_prefix(&format!("Runs wf-agents {program} since "));

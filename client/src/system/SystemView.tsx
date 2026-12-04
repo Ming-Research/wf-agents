@@ -3,8 +3,8 @@
 // where they stand, and the rounds under way, each with what its calls have come to so far against the lines it is
 // judged by, read again as the engine says it changed. Produced says what got done, Waited what the works stopped for and
 // for how long, how long CI took them and how many slots they held, Spent where the money and the time went, by project
-// too, and Gone wrong what was wasted or failed, each over the span the owner picks in the view's
-// line, as links: the week under way, the four weeks to its end, or all time. Each part sums up first, in numbers that
+// too, Gone wrong what was wasted or failed, and Load how the engine itself ran, each over the span the owner picks in
+// the view's line, as links: the week under way, the four weeks to its end, or all time. Each part sums up first, in numbers that
 // stand alone, over every project; a number that counts a list unfolds it under the numbers. Each thing is said once:
 // the engine's pause and its slots in Now, and the rounds under way in their list, not among the numbers of the works.
 
@@ -34,6 +34,7 @@ import {
 } from '../works/words';
 import { type Figure, type Going, type RanOn, type Rest, type System, type UnderWay, useSystemSource } from './api';
 import { copiesTone, copiesWords } from './copies';
+import { LoadPart } from './LoadPart';
 import { ItemName, ProjectName, Tile, Tiles, ViewTable, WorkLink } from './parts';
 import {
   OUTSIDE_WORDS,
@@ -195,6 +196,7 @@ export function SystemView({ period, active = true }: { period: Period; active?:
             <WaitedPart s={span.value} />
             <SpentPart s={span.value} items={byNumber} />
             <GoneWrong s={span.value} items={byNumber} />
+            <LoadPart s={span.value} />
           </>
         )}
       </main>

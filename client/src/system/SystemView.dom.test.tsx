@@ -947,6 +947,117 @@ describe('the System view', () => {
     expect(texts(rows[1], 'td').slice(1, 7)).toEqual(['none', 'none', 'none', 'none', 'none', 'none']);
   });
 
+  it('says how the engine itself ran after Gone wrong: the requests and how they went, the answer, the processor and the loop, the routes unfolding, and each day with its slots and works', async () => {
+    const s = sources();
+    const { container } = draw(<SystemView period="4w" />, s);
+    await settle();
+    const labels = [...container.querySelectorAll('section.panel-part .panel-part-label')].map((l) => l.textContent?.trim());
+    expect(labels.indexOf('Load')).toBe(labels.indexOf('Gone wrong') + 1);
+    const load = part(container, 'Load');
+    const tile = (label: string) =>
+      [...load.querySelectorAll('.tile')].find((t) => t.querySelector('.label')?.textContent === label) as HTMLElement;
+    const said = (label: string) => ({
+      value: tile(label).querySelector('.tile-value')?.firstChild?.textContent,
+      more: tile(label).querySelector('.tile-more')?.textContent?.trim(),
+    });
+    expect(said('Requests')).toEqual({ value: '14000', more: '2 failed · 1 given up' });
+    expect(said('Answer')).toEqual({ value: '571 ms', more: 'longest 9.8 s' });
+    expect(said('Processor')).toEqual({ value: '40%', more: '120% in the busiest minute' });
+    expect(said('Loop busy')).toEqual({ value: '25%', more: 'longest thing 3.2 s' });
+    expect(said('Routes').value).toBe('3');
+    expect(tile('Routes').getAttribute('aria-expanded')).toBe('false');
+    expect(load.querySelector('table[aria-label="Routes asked of"]')).toBeNull();
+    // Each day: what was sampled, how the requests went, the processor and the loop, and the slots and works from the
+    // works' records, the one day with no sample saying so and nothing else of the samples.
+    const days = tableUnder(load, 'Day by day');
+    expect(texts(days, 'th')).toEqual([
+      'Day',
+      'Sampled',
+      'Requests',
+      'Failed',
+      'Answer',
+      'Processor',
+      'Loop busy',
+      'Slots taken',
+      'Works running',
+    ]);
+    const rows = [...days.querySelectorAll('tbody tr')];
+    expect(rows).toHaveLength(3);
+    expect(texts(rows[0], 'td').slice(1)).toEqual([
+      '600',
+      '5000',
+      '2 + 1 given up',
+      '700 ms',
+      '40% avg, 120% at most',
+      '25% busy, 3.2 s at most',
+      '2.4 avg, 3 at most, of 3',
+      '2.9 avg, 4 at most',
+    ]);
+    expect(texts(rows[1], 'td').slice(1, 5)).toEqual(['1440', '9000', '0', '500 ms']);
+    // Every cell of a day with a sample says what it counts, each in its own words: pointing at it gives the meaning of
+    // its column.
+    const explained = (row: Element) => [...row.querySelectorAll('td')].map((td) => td.getAttribute('title') ?? '');
+    const dayTitles = explained(rows[0]);
+    expect(dayTitles.every((title) => title.length > 0)).toBe(true);
+    expect(new Set(dayTitles).size).toBe(dayTitles.length);
+    expect(texts(rows[2], 'td').slice(1)).toEqual([
+      'not kept',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '0.0 avg, 3 at most, of 3',
+      '0.0 avg, 4 at most',
+    ]);
+    // Pressing Routes lists them, the slowest on average first.
+    act(() => tile('Routes').click());
+    expect(tile('Routes').getAttribute('aria-expanded')).toBe('true');
+    const routes = load.querySelector('table[aria-label="Routes asked of"]') as HTMLElement;
+    expect(texts(routes, 'th')).toEqual(['Method', 'Route', 'Requests', 'Failed', 'Answer', 'Longest']);
+    const routeTitles = [...routes.querySelectorAll('tbody tr')[0].querySelectorAll('td')].map((td) => td.getAttribute('title') ?? '');
+    expect(routeTitles.slice(1).every((title) => title.length > 0)).toBe(true);
+    expect(new Set(routeTitles.slice(1)).size).toBe(routeTitles.length - 1);
+    expect([...routes.querySelectorAll('tbody tr')].map((row) => texts(row, 'td'))).toEqual([
+      ['GET', '/api/v1/items', '4000', '2 + 1 given up', '1.8 s', '9.8 s'],
+      ['GET', '/api/v1/works/{work}', '9000', '0', '100 ms', '700 ms'],
+      ['POST', '/api/v1/works/{work}/acts', '1000', '0', '100 ms', '400 ms'],
+    ]);
+  });
+
+  it('says that the engine kept no sample and why, never as no requests or no processor', async () => {
+    const s = sources();
+    s.system.loadSystem = async (weeks) => {
+      const system = fixtureSystem(weeks);
+      const days = system.load!.days.map((day) => ({ ...day, recorded: null }));
+      return { ...system, load: { days, routes: [], unread: 'the engine keeps no samples of its load' } };
+    };
+    const { container } = draw(<SystemView period="4w" />, s);
+    await settle();
+    const load = part(container, 'Load');
+    expect(texts(load, 'p.warn-text')).toEqual(["The samples of the engine's load could not be read: the engine keeps no samples of its load."]);
+    const values = [...load.querySelectorAll('.tile')].map((t) => t.querySelector('.tile-value')?.firstChild?.textContent);
+    expect(values).toEqual(['not kept', 'not kept', 'not kept', 'not kept', '0']);
+    const tile = [...load.querySelectorAll('.tile')].find((t) => t.querySelector('.label')?.textContent === 'Routes') as HTMLElement;
+    act(() => tile.click());
+    expect(texts(load, 'p.small')).toContain('No route was asked of in the sampled minutes.');
+  });
+
+  it('lists the latest fourteen days and says how many more there are', async () => {
+    const s = sources();
+    s.system.loadSystem = async (weeks) => {
+      const system = fixtureSystem(weeks);
+      const first = system.load!.days[0];
+      const days = Array.from({ length: 20 }, (_, n) => ({ ...first, day: first.day - n * 86_400_000 }));
+      return { ...system, load: { ...system.load!, days } };
+    };
+    const { container } = draw(<SystemView period="4w" />, s);
+    await settle();
+    const load = part(container, 'Load');
+    expect(tableUnder(load, 'Day by day').querySelectorAll('tbody tr')).toHaveLength(14);
+    expect(texts(load, 'p.small')).toContain('and 6 more days, the earliest');
+  });
+
   it('says that no slots were kept where the engine kept none, and that no job said how long it waited, never as nothing', async () => {
     const s = sources();
     s.system.loadSystem = async (weeks) => {

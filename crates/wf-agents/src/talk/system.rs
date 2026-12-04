@@ -718,6 +718,7 @@ mod tests {
             nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
             outside_main: Vec::new(),
+            load: Default::default(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 2);
@@ -769,6 +770,7 @@ mod tests {
             nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
             outside_main: Vec::new(),
+            load: Default::default(),
             waited: WaitedFor {
                 by: vec![
                     by(
@@ -910,6 +912,7 @@ mod tests {
             nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
             outside_main: Vec::new(),
+            load: Default::default(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);
@@ -975,6 +978,7 @@ mod tests {
             nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
             outside_main: Vec::new(),
+            load: Default::default(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);
@@ -1019,6 +1023,7 @@ mod tests {
             nightly_unknown: Vec::new(),
             unread_main,
             outside_main: Vec::new(),
+            load: Default::default(),
             waited: WaitedFor::default(),
         };
         let unread = web::system::UnreadMain {
@@ -1069,6 +1074,7 @@ mod tests {
             nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
             outside_main,
+            load: Default::default(),
             waited: WaitedFor::default(),
         };
         let commit = |n: u64| OutsideCommit {
@@ -1318,6 +1324,7 @@ mod tests {
             nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
             outside_main: Vec::new(),
+            load: Default::default(),
             waited: WaitedFor::default(),
         };
         let going = [Going {
@@ -1392,6 +1399,7 @@ mod tests {
             nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
             outside_main: Vec::new(),
+            load: Default::default(),
             waited: WaitedFor::default(),
         };
         let listed =
@@ -1498,6 +1506,7 @@ mod tests {
             nightly_unknown: Vec::new(),
             unread_main: Vec::new(),
             outside_main: Vec::new(),
+            load: Default::default(),
             waited: WaitedFor::default(),
         };
         let said = system_said(&system, &[], 7, 10);

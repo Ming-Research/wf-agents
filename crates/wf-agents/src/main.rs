@@ -27,6 +27,7 @@ mod installing;
 #[cfg(test)]
 #[path = "tests/names.rs"]
 mod names;
+mod processor;
 mod reference;
 mod running;
 #[cfg(test)]
