@@ -171,7 +171,7 @@ fn each_change_of_an_item_is_read_back_with_who_made_it() {
 #[test]
 fn a_file_before_who_did_each_thing_was_kept_reads_every_old_act_as_not_known_and_is_changed_in_no_row() {
     let db = Db::new();
-    let minute = "202612041200";
+    let minute = "202612041210";
     let before = {
         let file = Connection::open(&db.path).expect("the database opens");
         file.execute_batch(super::opening::SCHEMA_1)
