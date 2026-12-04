@@ -166,6 +166,24 @@ impl Storage for Unreadable {
         self.store.add_slow_step_observation(new, at, said)
     }
 
+    fn add_load_observation(
+        &mut self,
+        new: &store::NewObservation,
+        at: work::Time,
+        machine: &str,
+        kind: &str,
+    ) -> Result<Option<u64>, store::Fault> {
+        self.store.add_load_observation(new, at, machine, kind)
+    }
+
+    fn machine_holds(&self) -> Result<Vec<store::MachineHold>, store::Fault> {
+        self.store.machine_holds()
+    }
+
+    fn keep_machine_hold(&mut self, hold: &store::MachineHold) -> Result<(), store::Fault> {
+        self.store.keep_machine_hold(hold)
+    }
+
     fn slow_steps_said(&self) -> Result<std::collections::BTreeSet<store::SlowStep>, store::Fault> {
         self.store.slow_steps_said()
     }

@@ -2,8 +2,8 @@
 //! reads the engine makes, made by the code the engine makes them with, and none that changes anything. The runs of the
 //! workflows it runs by hand, and the jobs of the newest; the latest runs of the nightly workflows, judged as the watch
 //! of them judges them; the open pull requests and those whose head is main; whether a runner of each kind its
-//! workflows run on is online; and how many requests the App may still make. A read that cannot be made is said with
-//! GitHub's words, and the others are made all the same.
+//! workflows run on is online, and how many of its runners are busy; and how many requests the App may still make. A
+//! read that cannot be made is said with GitHub's words, and the others are made all the same.
 
 use std::time::Duration;
 
@@ -148,8 +148,13 @@ impl<A: Api> GitHub<A> {
         runners.dedup();
         for runner in runners {
             let what = format!("whether a runner labelled {runner} is online");
-            looked.push(match self.online(runner).await {
-                Online::Yes => Looked::found(what, "one is online"),
+            let (online, seen) = self.online_seen(runner).await;
+            looked.push(match online {
+                // The count is what the engine says of the machine's runners where it judges the machine's load.
+                Online::Yes => match seen {
+                    Some(seen) => Looked::found(what, format!("{} online, {} busy", seen.online, seen.busy)),
+                    None => Looked::found(what, "one is online; how many are busy cannot be told"),
+                },
                 Online::No => Looked::unread(what, "no runner of that label is online"),
                 Online::Unknown(why) => Looked::unread(what, format!("it cannot be told: {why}")),
             });

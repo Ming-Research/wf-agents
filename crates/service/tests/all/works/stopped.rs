@@ -194,6 +194,24 @@ impl Storage for Failing {
         self.store.add_slow_step_observation(new, at, said)
     }
 
+    fn add_load_observation(
+        &mut self,
+        new: &store::NewObservation,
+        at: work::Time,
+        machine: &str,
+        kind: &str,
+    ) -> Result<Option<u64>, store::Fault> {
+        self.store.add_load_observation(new, at, machine, kind)
+    }
+
+    fn machine_holds(&self) -> Result<Vec<store::MachineHold>, store::Fault> {
+        self.store.machine_holds()
+    }
+
+    fn keep_machine_hold(&mut self, hold: &store::MachineHold) -> Result<(), store::Fault> {
+        self.store.keep_machine_hold(hold)
+    }
+
     fn slow_steps_said(&self) -> Result<std::collections::BTreeSet<store::SlowStep>, store::Fault> {
         self.store.slow_steps_said()
     }
@@ -336,6 +354,36 @@ async fn a_change_kept_before_the_engine_stopped_is_not_to_be_given_again() {
         "The engine stopped: the store failed: the database failed: the disk is full. What you asked was kept: do not \
          give it again."
     );
+}
+
+// What a wait says of a machine, as a carrier says it to the loop, reaches the driver: a measurement that takes the turn
+// on a machine and gives it back is a stretch the store keeps, with the machine's name and when it began and ended by
+// the loop's clock. Fails where the loop drops what the waits say of a machine, or does not take the stretches as they
+// stand when it is said.
+#[tokio::test(start_paused = true)]
+async fn what_a_wait_says_of_a_machine_reaches_the_driver_and_the_stretch_it_saw_is_kept() {
+    let (mut service, _rigs, dir) = rigged();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    assert!(act_on(&mut service, work, Act::Resume).0.is_ok());
+    let mut say = |seen: driver::load::Seen| {
+        service
+            .take(Message::Machine {
+                work,
+                machine: "14900k".to_string(),
+                seen,
+            })
+            .expect("the loop takes it");
+    };
+    say(driver::load::Seen::Holds(Some("rebuild".to_string())));
+    tokio::time::advance(Duration::from_secs(5)).await;
+    say(driver::load::Seen::Holds(None));
+    let kept = Store::open(dir.path().join("store.sqlite"))
+        .expect("the store opens")
+        .machine_holds()
+        .expect("the stretches are read");
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0].machine, "14900k");
+    assert_eq!(kept[0].ended.0 - kept[0].began.0, 5_000);
 }
 
 // The loop alone reads the clock, so whoever else needs the time asks the loop for it.

@@ -1392,6 +1392,9 @@ fn read_lint(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, co
             queued_millis: None,
             passed: Some(passed),
             named_check: true,
+            machine: None,
+            runner: None,
+            created_at: None,
         }],
         tests: Vec::new(),
     };

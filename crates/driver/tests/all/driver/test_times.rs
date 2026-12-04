@@ -11,11 +11,11 @@ use work::timed::{Reading, Test};
 use super::*;
 
 /// The engine's own project, as the service names it.
-const ENGINE: &str = "engine";
+pub(super) const ENGINE: &str = "engine";
 
 /// A flow of a cell that asks for the tests and reads the datum of their times, and the merge after it: a run that asks
 /// for a call finishes, and a flow whose last cell finished has ended.
-fn timed() -> Compiled {
+pub(super) fn timed() -> Compiled {
     let flow = r#"
         name = "timed"
         order = ["write", "merge"]
@@ -90,7 +90,7 @@ fn timed() -> Compiled {
 }
 
 /// What a run of the fast workflow said of one test that passed in 120 ms.
-fn reading(asking: &str) -> Reading {
+pub(super) fn reading(asking: &str) -> Reading {
     Reading {
         asking: asking.to_string(),
         source: work::Source::Fast,
@@ -330,7 +330,7 @@ fn a_step_slower_from_a_commit_of_no_known_work_is_said_with_none_and_no_step_is
 }
 
 /// The work of each observation the engine added that `wait` lists, in the order it lists them.
-fn observed_works(h: &H) -> Vec<Option<WorkNumber>> {
+pub(super) fn observed_works(h: &H) -> Vec<Option<WorkNumber>> {
     (h.d().attention().expect("the driver answers").into_iter())
         .filter_map(|line| match line.heed {
             Heed::Observed { work, .. } => Some(work),

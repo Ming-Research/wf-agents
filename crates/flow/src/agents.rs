@@ -255,6 +255,27 @@ pub struct ObservedWords {
     pub slower_text: String,
     /// Its text where none did, with the same, but `{work}`.
     pub slower_text_unowned: String,
+    /// The title of the one the engine adds where runs waited for a runner of a machine longer than the machine's jobs
+    /// usually do, with `{machine}`.
+    pub queue_title: String,
+    /// Its text, with `{machine}`, `{runs}` how many runs wait, `{works}` the works they are of, `{oldest_work}` and
+    /// `{oldest}` the work that waited longest and for how long, `{line}` the line of the machine's history that wait is
+    /// past, and `{runners}` what the engine last heard of the machine's runners, said by `load_runners` or
+    /// `load_runners_unread`.
+    pub queue_text: String,
+    /// The title of the one the engine adds where measurements have held a machine, or waited for its turn, longer than
+    /// the machine's earlier stretches, with `{machine}`.
+    pub hold_title: String,
+    /// Its text, with `{machine}`, `{held}` how long it has gone on, `{line}` the line of the earlier stretches, `{holding}`
+    /// the measurements that hold the turn with the work and since when, `{waiting}` the works whose measurements wait
+    /// for it, `{behind}` the works whose runs wait in the machine's gate behind them, and `{runners}` as `queue_text`
+    /// says it.
+    pub hold_text: String,
+    /// What the engine last heard of the machine's runners, where it listed them: `{busy}` of the `{online}` online ones
+    /// were busy, `{ago}` before.
+    pub load_runners: String,
+    /// What it says where it has listed none, which is not that none is busy.
+    pub load_runners_unread: String,
 }
 
 /// Why a stalled work rests, made of these in one sentence: what it waits for and which cells could make it hold, then

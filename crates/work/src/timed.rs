@@ -61,6 +61,19 @@ pub struct Job {
     /// A fact beside `passed`: a job of another name, as the fast workflow's job of tests, is no check.
     #[serde(default)]
     pub named_check: bool,
+    /// The machine it ran on, as the label the project declares for its runner, which the projects that share a machine
+    /// name it by alike: `github` where it ran on a machine of GitHub's own, and none where the host did not say, as for
+    /// a job read before this was kept.
+    #[serde(default)]
+    pub machine: Option<String>,
+    /// The name GitHub gives the one runner that took it; none where no runner took it, GitHub gave none, and for a job
+    /// read before this was kept.
+    #[serde(default)]
+    pub runner: Option<String>,
+    /// When the host created it, in milliseconds since 1970; its start is this and `queued_millis` after it. None where
+    /// the host gave no usable time, and for a job read before this was kept.
+    #[serde(default)]
+    pub created_at: Option<u64>,
 }
 
 /// What a test came to in a run, in the run's own results: the unit it is in (a test binary, a test file), its name,
@@ -291,6 +304,9 @@ mod tests {
                     queued_millis: None,
                     passed: Some(true),
                     named_check: false,
+                    machine: None,
+                    runner: None,
+                    created_at: None,
                 },
                 Job {
                     name: "a".to_string(),
@@ -298,6 +314,9 @@ mod tests {
                     queued_millis: None,
                     passed: None,
                     named_check: true,
+                    machine: None,
+                    runner: None,
+                    created_at: None,
                 },
             ],
             tests: vec![

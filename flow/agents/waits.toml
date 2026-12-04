@@ -148,7 +148,16 @@ no_call = "the work has no call {call}"
 # the fast check or those of a nightly workflow that reports the seconds of its steps (the unit is empty where the step
 # has none), `{machine}` the machine the runs were on, `{base}` the commit of main the step is slower from, `{work}` the
 # work that merged it, and `{before}`, `{after}` and `{line}` the seconds the step took before, has taken since, and the
-# line of the history before draws.
+# line of the history before draws; `queue_title` and `queue_text` where runs waited for a runner of a machine longer than
+# the machine's jobs usually do, `{machine}` the runner label the projects declare for it, `{runs}` how many runs wait,
+# `{works}` the works they are of, `{oldest_work}` and `{oldest}` the work that has waited longest and for how long,
+# `{line}` the line of the machine's history that wait is past, and `{runners}` what the engine last heard of the
+# machine's runners; `hold_title` and `hold_text` where measurements held a machine, or waited for the turn on it, longer
+# than its earlier stretches, `{held}` how long, `{line}` the line of the earlier stretches, `{holding}` the measurements
+# that hold the turn, `{waiting}` the works whose measurements wait for it, `{behind}` the works whose runs wait in its gate
+# behind them, and `{runners}` as above; `load_runners`
+# where the engine listed the machine's runners, `{busy}` of the `{online}` online ones busy, `{ago}` before, and
+# `load_runners_unread` where it has listed none.
 [observed]
 ended = "had ended"
 stopping = "was being stopped"
@@ -163,6 +172,12 @@ held_text = "{what} was refused by the work {work}, so that the engine holds it 
 slower_title = "A step became slower: {step} ({command})"
 slower_text = "On the machine {machine}, the step {step} of the command {command} for the unit `{unit}` took a median of {before} s in the runs that stood on commits of main before {base}, and takes {after} s in the runs that stood on {base} or after it; the line of the history of the earlier runs is {line} s. {base} is the commit of main that the work {work} merged."
 slower_text_unowned = "On the machine {machine}, the step {step} of the command {command} for the unit `{unit}` took a median of {before} s in the runs that stood on commits of main before {base}, and takes {after} s in the runs that stood on {base} or after it; the line of the history of the earlier runs is {line} s. {base} is a commit of main that no work this engine holds merged."
+queue_title = "Runs wait for a runner of the machine {machine}"
+queue_text = "{runs} run(s) of the works {works} have waited for a runner of the machine {machine}; the longest is the work {oldest_work}'s, which has waited {oldest}, past the line of {line} that the earlier waits of the machine's jobs draw. {runners} The engine sees only the runs it waits for itself: a job it did not start is no run it knows, and shows only as a busy runner."
+hold_title = "Measurements hold the machine {machine}"
+hold_text = "Measurements have held the machine {machine}, or waited for the turn on it, without a break for {held}, past the line of {line} that the machine's earlier stretches draw. Holding it: {holding}. Waiting for the turn: {waiting}. Runs held back in its gate behind them: {behind}. {runners} The engine sees only the turns it gives measurements: a run on the machine that holds its gate with no turn of the engine's, as the nightly rebuild, shows nowhere here."
+load_runners = "Its runners, as the engine listed them {ago} ago: {busy} of the {online} online ones were busy."
+load_runners_unread = "The engine has not listed its runners yet, so it cannot say how many are busy."
 
 # Why a work waits on the owner, by what it waits for, each said beside the cell the work waits at, which none names; a
 # question put to the owner is said by what it asks. Filled in a run: `{cell}` the cell by its id, given to each;

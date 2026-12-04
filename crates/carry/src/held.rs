@@ -263,6 +263,14 @@ impl Stop {
         }
     }
 
+    /// Says what this wait knows of the machine whose runner label this is: that a run still waits for a runner of it, that
+    /// its runners were listed, or that a measurement holds the turn on it. Nothing where nobody listens.
+    pub(crate) fn machine(&self, machine: &str, seen: driver::load::Seen) {
+        if let Some(hosting) = &self.hosting {
+            hosting.machine(machine, seen);
+        }
+    }
+
     /// Says how long the tests and jobs of a run of the project's CI took, as the host read it.
     pub(crate) fn timed(&self, reading: work::Reading) {
         if let Some(hosting) = &self.hosting {

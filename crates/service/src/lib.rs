@@ -319,6 +319,12 @@ pub enum Message {
         under: Under,
         along: Option<Along>,
     },
+    /// What a wait of this work says of the machine whose runner label this is, which the projects' CI runs on.
+    Machine {
+        work: WorkNumber,
+        machine: String,
+        seen: driver::load::Seen,
+    },
 }
 
 /// What the owner, or the architect, does to a work.
@@ -960,7 +966,34 @@ impl Service {
                         nightly: false,
                     });
                 }
+                // A work that begins to wait for the turn on a machine, or stops, changes the stretches measurements hold
+                // it in; an agent's round says nothing of a machine.
+                if !going {
+                    let said = (self.driver)
+                        .note_machines(now, &self.carriers.engine_project)
+                        .map_err(Fault::Driver)?;
+                    if said > 0 {
+                        // default: nobody may be listening to the notice.
+                        let _ = self.changed.send(Changed {
+                            works: Vec::new(),
+                            items: false,
+                            copies: false,
+                            accounts: false,
+                            observations: true,
+                            going: false,
+                            nightly: false,
+                        });
+                    }
+                }
                 return Ok(());
+            }
+            Message::Machine { work, machine, seen } => {
+                let now = self.now()?;
+                let said = (self.driver)
+                    .machine_seen(now, &self.carriers.engine_project, work, &machine, seen)
+                    .map_err(Fault::Driver)?;
+                // The observations changed, which whoever listens is told as with any the engine adds.
+                self.observed |= said > 0;
             }
             Message::Act { work, act, by, reply } => {
                 let now = self.now()?;

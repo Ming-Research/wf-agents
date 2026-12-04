@@ -144,6 +144,9 @@ async fn the_check_says_how_long_the_jobs_and_tests_of_its_run_took_as_the_full_
         queued_millis: Some(5_000),
         passed: Some(true),
         named_check: name == "lint",
+        machine: Some("github".to_string()),
+        runner: None,
+        created_at: None,
     };
     assert_eq!(
         timed(&mut said),

@@ -275,8 +275,10 @@ struct Row {
 }
 
 /// What makes an observation the engine's, as a condition of a query on the table `observations`, in its own name
-/// `number`: it was added for a work, or it says that a step became slower.
-const ENGINE_OBSERVATION: &str = "(engine_work IS NOT NULL OR number IN (SELECT observation FROM reported_slow_steps))";
+/// `number`: it was added for a work, it says that a step became slower, or it says that a CI machine's load went past
+/// the line of its own history (the last two name no work).
+const ENGINE_OBSERVATION: &str = "(engine_work IS NOT NULL OR number IN (SELECT observation FROM reported_slow_steps) \
+     OR number IN (SELECT observation FROM reported_loads))";
 
 impl Observations {
     /// Opens the store's file for the observations. The file is the store's: one whose migrations done are not the
@@ -396,7 +398,8 @@ impl Observations {
              LEFT JOIN started s ON s.work = o.work AND s.run = o.run
              LEFT JOIN finished f ON f.work = o.work AND f.run = o.run
              LEFT JOIN back b ON b.work = o.work AND b.run = o.run AND b.round = o.round
-             WHERE ?1 = 0 OR (o.engine_work IS NOT NULL OR o.number IN (SELECT observation FROM reported_slow_steps))
+             WHERE ?1 = 0 OR (o.engine_work IS NOT NULL OR o.number IN (SELECT observation FROM reported_slow_steps)
+                 OR o.number IN (SELECT observation FROM reported_loads))
              ORDER BY o.number DESC",
         )?;
         let rows = query
@@ -673,6 +676,70 @@ impl Observations {
         )?;
         tx.commit()?;
         Ok(number)
+    }
+
+    /// Adds an observation that says a machine's load went past the line of its own history, and, in the same
+    /// transaction, that it was said, unless the latest observation kept for this machine and kind is not handled yet: the
+    /// engine says it once while whoever plans the work has not taken it in. Gives the observation's number, or none where
+    /// that one stands.
+    pub(crate) fn insert_loading(
+        db: &mut Connection,
+        new: &NewObservation,
+        at: Time,
+        machine: &str,
+        kind: &str,
+    ) -> Result<Option<u64>, Fault> {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let latest: Option<u64> = tx
+            .query_row(
+                "SELECT observation FROM reported_loads WHERE machine = ?1 AND kind = ?2
+                 ORDER BY observation DESC LIMIT 1",
+                params![machine, kind],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(latest) = latest {
+            let handled = match standing_of(&tx, latest)? {
+                // An observation that was deleted stands no more: it is not waiting for anyone.
+                Some((standing, _)) if !standing.deleted => match standing.taken_in_by {
+                    Some(item) => !cancelled_items(&tx)?.contains(&item.0),
+                    None => false,
+                },
+                _ => true,
+            };
+            if !handled {
+                return Ok(None);
+            }
+        }
+        tx.execute(
+            "INSERT INTO observations (text, project, reported_by, added_at, title, engine_work)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                new.text,
+                new.project,
+                new.reported_by,
+                at.0,
+                new.title,
+                new.engine_work.map(|work| work.0)
+            ],
+        )?;
+        let number = u64::try_from(tx.last_insert_rowid()).map_err(|e| Fault::Value {
+            table: "observations",
+            message: e.to_string(),
+        })?;
+        let tags: BTreeSet<&String> = new.tags.iter().collect();
+        for tag in tags {
+            tx.execute(
+                "INSERT INTO observation_tagged (observation, tag) VALUES (?1, ?2)",
+                params![number, tag],
+            )?;
+        }
+        tx.execute(
+            "INSERT INTO reported_loads (machine, kind, observation) VALUES (?1, ?2, ?3)",
+            params![machine, kind, number],
+        )?;
+        tx.commit()?;
+        Ok(Some(number))
     }
 
     /// The steps the engine said became slower, each as it was kept.
