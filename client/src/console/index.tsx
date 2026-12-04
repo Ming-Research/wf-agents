@@ -54,11 +54,11 @@ import {
   standingOf,
   walkOrder,
   withFollows,
-  withReads,
 } from './items';
 import { ItemPanel, type PageState } from './ItemWindow';
 import { SnapScene } from './snap';
-import { aheadCount, areasNewCount, waitingCount } from '../works/waiting';
+import { useUnreadAsked } from './unread-asked';
+import { aheadCount, unreadTotal, waitingCount } from '../works/waiting';
 import { ProjectList } from './projects';
 import { type Heard, type Source, inOrder, pageSource } from './source';
 
@@ -154,23 +154,14 @@ export function ConsolePage({
   // What the owner asked of following an item from its window, by the item's number, until the items read say the same:
   // the tree draws it at once, before the engine is read again (`withFollows`).
   const [follows, setFollows] = useState<ReadonlyMap<number, boolean>>(new Map());
-  // What the owner marked as read from an item's window, by the item's number and the place its window had seen, until
-  // the items read stand past it: the tree drops the card's count at once, as the window does (`withReads`).
-  const [reads, setReads] = useState<ReadonlyMap<number, number>>(new Map());
+  // The items with what the owner marked read or unread from an item's window, until the items read say it too: the tree
+  // changes the card's count at once, as the window does (`withUnread`).
   const itemsRead = items.value;
+  const { data: unreadAsked, ask: askUnread } = useUnreadAsked(itemsRead);
   const data = useMemo(
-    () => (itemsRead == null ? undefined : withReads(withFollows(itemsRead, follows), reads)),
-    [itemsRead, follows, reads],
+    () => (unreadAsked == null ? undefined : withFollows(unreadAsked, follows)),
+    [unreadAsked, follows],
   );
-  useEffect(() => {
-    if (itemsRead == null || reads.size === 0) return;
-    const past = [...reads].filter(([n, upto]) => {
-      const i = itemsRead.items.find((x) => x.number === n);
-      // default: `seen` is an optional wire field: a work with none seen is not past the place seen.
-      return i === undefined || (i.work.seen ?? -Infinity) > upto;
-    });
-    if (past.length > 0) setReads((was) => new Map([...was].filter(([n]) => !past.some(([m]) => m === n))));
-  }, [itemsRead, reads]);
   useEffect(() => {
     if (itemsRead == null || follows.size === 0) return;
     const said = [...follows].filter(([n, on]) => {
@@ -593,14 +584,14 @@ export function ConsolePage({
   // overview is open, every tree stands small in a grid as near square as lets each be as large as can be, filled a
   // row at a time in the list's order, with a gap between, the grid in the room's middle; as it opens and closes, the
   // trees fade where they go rather than move there (`fade`).
-  // What waits for the owner in each project, and the areas new in its works, counted as the bar counts them
+  // What waits for the owner in each project, and the messages unread in its works, counted as the bar counts them
   // over every project.
   const counts = useMemo(() => {
     const of = new Map<string, { waiting: number; ahead: number; unread: number }>();
     for (const name of projects) {
       // default: no items read yet has no counts.
       const works = (data?.items ?? []).filter((i) => projectOf(i) === name).map((i) => i.work);
-      of.set(name, { waiting: waitingCount(works), ahead: aheadCount(works), unread: areasNewCount(works) });
+      of.set(name, { waiting: waitingCount(works), ahead: aheadCount(works), unread: unreadTotal(works) });
     }
     return of;
   }, [data, projects]);
@@ -735,10 +726,10 @@ export function ConsolePage({
     walkOnNow.current = walkOn;
   });
 
-  // The walk of the areas new to the owner by m and M: the item it last went to, and the item and the way of the window's
-  // latest ask to bring one into view. The window decides which area of an item is next, as it draws them and knows which
-  // are new; an item where it finds none sends the walk on to the next item that has any, in the tree's order, round from
-  // the end to the start. `hops` bounds how far one press goes on, so that counts that run ahead of what the window draws
+  // The walk of the messages the owner has not read by m and M: the item it last went to, and the item and the way of the
+  // window's latest ask to bring one into view. The window decides which message of an item is next, as it draws them and
+  // knows which are unread; an item where it finds none sends the walk on to the next item that has any, in the tree's
+  // order, round from the end to the start. `hops` bounds how far one press goes on, so that counts that run ahead of what the window draws
   // do not walk on for ever.
   const areaWalk = useRef<number | null>(null);
   const hops = useRef(0);
@@ -749,15 +740,15 @@ export function ConsolePage({
     setAreaAsked((was) => ({ item, way, begin, seq: (was?.seq ?? 0) + 1 }));
     if (item !== selectedNow()) pick(item);
   };
-  // The items in the tree's order with how many areas are new in each, over every project.
+  // The items in the tree's order with how many messages are unread in each, over every project.
   const areaOrder = () => {
     const d = latestData.current;
     if (d === undefined) return [];
     return projectsIn(d, orderNow.current, installedNow.current).flatMap((p) =>
-      walkOrder(shownTree(d, new Set(STANDINGS), foldsNow.current, p), (s) => s.areasNew),
+      walkOrder(shownTree(d, new Set(STANDINGS), foldsNow.current, p), (s) => s.unread),
     );
   };
-  // The next item with areas new from the item `from`, `way` on, round from the end to the start.
+  // The next item with unread messages from the item `from`, `way` on, round from the end to the start.
   const areaAfter = (order: { id: number; stops: number }[], from: number | null, way: 1 | -1): number | null => {
     const at = order.findIndex((o) => o.id === from);
     const start = at < 0 ? (way > 0 ? -1 : order.length) : at;
@@ -771,9 +762,9 @@ export function ConsolePage({
     const order = areaOrder();
     const sel = selectedNow();
     hops.current = 0;
-    // The walk goes on in the item it is in: the window brings its next area new, or says it has none.
+    // The walk goes on in the item it is in: the window brings its next unread message, or says it has none.
     if (sel !== null && areaWalk.current === sel) return goArea(sel, way, false);
-    // A walk begins at the item selected where it has areas new, else at the next item that has.
+    // A walk begins at the item selected where it has unread messages, else at the next item that has.
     // default: an item outside the tree's order has no stops.
     if (sel !== null && (order.find((o) => o.id === sel)?.stops ?? 0) > 0) return goArea(sel, way, true);
     const next = areaAfter(order, sel, way);
@@ -877,7 +868,7 @@ export function ConsolePage({
       }
       // `e` folds the items under the card the pointer is over away, or shows them again, as a click on its funnel or
       // its dot does; `/` opens the search; `n` goes to the next stop and `N` to the one before; `m` goes to the next
-      // area new to the owner and `M` to the one before. None while the owner types in a field, nor with Ctrl, Alt or Meta
+      // message the owner has not read and `M` to the one before. None while the owner types in a field, nor with Ctrl, Alt or Meta
       // held.
       if (e.key === 'e' || e.key === '/' || e.key === 'n' || e.key === 'N' || e.key === 'm' || e.key === 'M') {
         const to = e.target as HTMLElement | null;
@@ -1044,14 +1035,7 @@ export function ConsolePage({
             sayInTalk={source.sayInTalk}
             wait={wait}
             open={open && active}
-            onRead={(upto) =>
-              setReads((was) => {
-                const now = new Map(was);
-                if (upto === null) now.delete(item.number);
-                else now.set(item.number, upto);
-                return now;
-              })
-            }
+            onUnread={(unread) => askUnread(item.number, unread)}
             onTitle={() => {
               scene.current?.reveal(item.number, room(open));
               scene.current?.flash(item.number);

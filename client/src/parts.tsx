@@ -650,10 +650,10 @@ export function Fold({ title, count, note, children, chosen, section, isNew = fa
   );
 }
 
-/// The mark of what is new to the owner in an item's window, after the name of a section or the writer of a reply: the
-/// word New, bold, in the accent's text.
-export function NewMark() {
-  return <span className="new-mark">{NEW_WORD}</span>;
+/// The mark of what is new or unread to the owner in an item's window, after the name of a section (`New`) or the writer
+/// of a message of the conversation (`Unread`): the word, bold, in the accent's text.
+export function NewMark({ word = NEW_WORD }: { word?: string }) {
+  return <span className="new-mark">{word}</span>;
 }
 
 /// The head of a project's group in a list grouped by project (the works, the observations), outside the group's rows:

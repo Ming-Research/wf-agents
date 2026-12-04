@@ -19,27 +19,34 @@
 
 import { mocksShown } from '../mock-data';
 import type { SentPiece } from '../api';
-import type { Fresh, Item, Region, Version, VersionPage, Wait, WorkPage } from '../works-api';
+import type { Item, Region, Version, VersionPage, Wait, WorkPage } from '../works-api';
 import { bodyMock, type ItemMock, itemMock, workTierMock } from './mock';
 import type { Body, Message, Part } from './window';
 
 /// Reads the content of a version of a block, by its number among the block's versions.
 export type LoadVersion = (work: number, block: string, number: number) => Promise<VersionPage>;
 
-/// What a card and the window show of an item beyond its work's summary: whether the owner follows it and the areas new
-/// to the owner in it, which the card counts (`areasNew`), the item `changed` where some area is new and none where none
-/// is, as the engine says them; and its tier and its judges' verdicts, made up with the mocks and none without.
-export type ItemShown = ItemMock & { followed: boolean; news: Region[]; fresh: Fresh; areasNew: number };
+/// What a card and the window show of an item beyond its work's summary: whether the owner follows it, the sections of its
+/// card that are new to the owner, which its window lights while it is open (`news`), and the messages of its
+/// conversation the owner has not read (`unreadMessages`), which the card counts (`unread`), as the engine says them; and
+/// its tier and its judges' verdicts, made up with the mocks and none without.
+export type ItemShown = ItemMock & {
+  followed: boolean;
+  news: Region[];
+  unreadMessages: Region[];
+  unread: number;
+};
 
 export function itemOf(item: Item): ItemShown {
-  // default: `news` is an optional wire field: none when absent.
+  // default: `news` and `unreadMessages` are optional wire fields: none when absent.
   const news = item.work.news ?? [];
+  const unreadMessages = item.work.unreadMessages ?? [];
   return {
     ...(mocksShown() ? itemMock(item) : { tier: null, verdicts: [] }),
     followed: item.work.followed === true,
     news,
-    fresh: news.length > 0 ? 'changed' : 'none',
-    areasNew: news.length,
+    unreadMessages,
+    unread: unreadMessages.length,
   };
 }
 
@@ -107,7 +114,7 @@ function quoted(content: string): { quote: string | null; text: string } {
 export async function readBody(page: WorkPage, load: LoadVersion): Promise<Body> {
   const work = page.summary.number;
   // The current version of a block that holds something, as one passage; none where it has none, or where it holds a
-  // value and no words. Whether it is new to the owner is the engine's word (`Summary.news`).
+  // value and no words. Whether it is new to the owner is the engine's word (`Summary.news`), and whether it is read (`Summary.unreadMessages`).
   const current = async (block: string): Promise<Part[]> => {
     const last = versionsOf(page, block).at(-1);
     if (last === undefined) return [];

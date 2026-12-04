@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import '../dom-setup';
 
-import { act } from 'react';
+import { StrictMode, act } from 'react';
 import { type Root, createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -18,6 +18,7 @@ import {
   REMARK_WORDS,
   REPLY_READ,
   TALK_WORDS,
+  UNREAD_WORD,
   WINDOW_SECTIONS,
   stateOf,
   stoppedAt,
@@ -1299,7 +1300,7 @@ describe("the questions put to the owner, at the plan's end of the panel", () =>
   });
 });
 
-describe('what is new to the owner, in the window', () => {
+describe('what is new to the owner, and what the owner has not read, in the window', () => {
   const run = { kind: 'run', run: 3, cell: 'research' } as const;
   /// A version of a block, as the engine says it: a reply of a run in the research's words unless told.
   const said = (at: number, number: number, by: Version['by'], extra: Partial<Version> = {}): Version => ({
@@ -1339,17 +1340,23 @@ describe('what is new to the owner, in the window', () => {
     Promise.resolve({ block, number, content: CONTENTS[`${block}/${number}`] ?? '' });
   /// The research's words: the owner's, then three replies, at the places 9, 12 and 15.
   const VERSIONS = [said(5, 1, { kind: 'owner' }), said(9, 2, run), said(12, 3, run), said(15, 4, run)];
-  /// The areas the engine says are new: the card's solution, and the last two replies.
-  const NEWS: Region[] = [
-    { kind: 'section', block: 'solution', read: null },
-    { kind: 'reply', block: 'research_words', at: 12, version: 1 },
-    { kind: 'reply', block: 'research_words', at: 15, version: 2 },
+  /// The sections of the card the engine says are new: the solution.
+  const NEWS: Region[] = [{ kind: 'section', block: 'solution', read: null }];
+  /// The messages the engine says the owner has not read: the last two replies.
+  const UNREAD: Region[] = [
+    { kind: 'reply', block: 'research_words', at: 12, version: 3 },
+    { kind: 'reply', block: 'research_words', at: 15, version: 4 },
   ];
   /// Item 12, followed as `followed` says, its card the request and the solution, its research's words these versions,
-  /// and what the engine says is new in it these areas.
-  const spoken = (news: Region[], followed = true, solution?: Version[]): { item: Item; page: PageState } => {
+  /// what the engine says is new in its card these sections, and the messages not read these.
+  const spoken = (
+    news: Region[],
+    followed = true,
+    solution?: Version[],
+    unreadMessages: Region[] = [],
+  ): { item: Item; page: PageState } => {
     const i = itemOf(12);
-    const item = { ...i, work: { ...i.work, followed, seen: SEEN, news } };
+    const item = { ...i, work: { ...i.work, followed, seen: SEEN, news, unreadMessages } };
     const base = pageOf(item);
     if (base === null || !('page' in base)) throw new Error('no page');
     const by = { kind: 'run', run: 1, cell: 'research' } as const;
@@ -1370,7 +1377,9 @@ describe('what is new to the owner, in the window', () => {
   };
   type Ask = { way: 1 | -1; begin: boolean; seq: number };
 
-  /// Draws the panel of item 12 with these areas new, and gives how to draw it again as another area is asked for.
+  /// Draws the panel of item 12 with these sections new and these messages not read, and gives how to draw it again as
+  /// another message is asked for, or the item is read again; `unreads` takes what it tells the console of the messages
+  /// not read, and `open` is whether the window is out.
   async function panel(
     sent: Sent,
     news = NEWS,
@@ -1378,8 +1387,12 @@ describe('what is new to the owner, in the window', () => {
     followed = true,
     follows: boolean[] = [],
     solution?: Version[],
+    unread = UNREAD,
+    unreads: (Region[] | null)[] = [],
+    open = true,
+    actWith: (work: number, what: Act) => Promise<unknown> = answered(sent),
   ) {
-    const { item, page } = spoken(news, followed, solution);
+    const { item, page } = spoken(news, followed, solution, unread);
     if (root !== undefined) act(() => root?.unmount());
     document.body.innerHTML = '';
     container = document.createElement('div');
@@ -1393,13 +1406,15 @@ describe('what is new to the owner, in the window', () => {
             <ItemPanel
               item={shown}
               page={page}
-              act={answered(sent)}
+              act={actWith}
               loadVersion={load}
               loadTalk={SILENT.loadTalk}
               sayInTalk={SILENT.sayInTalk}
+              open={open}
               area={area}
               onArea={(found) => told.push(found)}
               onFollow={(on) => follows.push(on)}
+              onUnread={(now) => unreads.push(now)}
             />
           </ItemTitlesProvider>,
         ),
@@ -1478,20 +1493,20 @@ describe('what is new to the owner, in the window', () => {
     expect(allFold.querySelectorAll('.cw-md-edit')).toHaveLength(0);
   });
 
-  it('draws each reply the engine says is new across the window with the word New and a clock, the others with a tick, and the owner\'s words with neither', async () => {
+  it("draws each reply the engine says the owner has not read across the window with the word Unread and a clock, the others with a tick, and the owner's words with neither", async () => {
     const { el } = await panel([]);
     const replies = [...el.querySelectorAll('.cw-message[data-reply]')];
     expect(
       replies.map((m) => [
         m.getAttribute('data-reply'),
-        m.hasAttribute('data-new'),
-        m.classList.contains('cw-message-new'),
+        m.hasAttribute('data-unread'),
+        m.classList.contains('cw-message-unread'),
         m.querySelector('.new-mark')?.textContent ?? null,
       ]),
     ).toEqual([
       ['research_words/2', false, false, null],
-      ['research_words/3', true, true, NEW_WORD],
-      ['research_words/4', true, true, NEW_WORD],
+      ['research_words/3', true, true, UNREAD_WORD],
+      ['research_words/4', true, true, UNREAD_WORD],
     ]);
     expect(replies.map((m) => m.querySelector('svg')?.getAttribute('aria-label'))).toEqual([
       REPLY_READ.read,
@@ -1499,51 +1514,161 @@ describe('what is new to the owner, in the window', () => {
       REPLY_READ.unread,
     ]);
     expect(replies.map((m) => m.querySelector('svg')?.getAttribute('class'))).toEqual(['cw-taken', 'cw-waiting', 'cw-waiting']);
+    // The mark of a reply is a button, pressed where the reply is read; the owner's own words have a mark that is none.
+    expect(replies.map((m) => m.querySelector('button.cw-read')?.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false']);
     const mine = el.querySelector('.cw-message-owner') as HTMLElement;
     expect(mine.hasAttribute('data-reply')).toBe(false);
-    expect(mine.hasAttribute('data-new')).toBe(false);
+    expect(mine.hasAttribute('data-unread')).toBe(false);
+    expect(mine.querySelector('button')).toBeNull();
     expect(mine.querySelector('svg')?.getAttribute('aria-label')).toContain('Not taken yet');
   });
 
-  it('draws as new each area the engine names, as many as the card counts, none where none is, and no strip over the body that counts them', async () => {
+  it('draws as new each section the engine names, as unread each message it names, none where none is, and no strip over the body that counts them', async () => {
     const { el } = await panel([]);
     expect(el.querySelectorAll('[data-new]')).toHaveLength(NEWS.length);
+    expect(el.querySelectorAll('[data-unread]')).toHaveLength(UNREAD.length);
     expect(el.querySelector('.cw-fresh')).toBeNull();
-    const one = await panel([], [NEWS[1]]);
-    expect(one.el.querySelectorAll('[data-new]')).toHaveLength(1);
-    const none = await panel([], []);
-    expect(none.el.querySelectorAll('[data-new]')).toHaveLength(0);
+    const one = await panel([], [], [], true, [], undefined, [UNREAD[1]]);
+    expect(one.el.querySelectorAll('[data-new]')).toHaveLength(0);
+    expect(one.el.querySelectorAll('[data-unread]')).toHaveLength(1);
+    const none = await panel([], [], [], true, [], undefined, []);
+    expect(none.el.querySelectorAll('[data-new], [data-unread]')).toHaveLength(0);
   });
 
-  it('tells the engine to clear the item up to the place the page saw when the owner marks it read, and draws nothing new at once, until the item read again stands past that place', async () => {
+  // The owner's reading of the conversation is by each message: a press marks it read and a second press unread, in
+  // either order. The window tells the console the messages unread at once, and the engine each mark; it is the console
+  // that draws the item again with what it was told.
+  it('marks a reply read with a press on its mark, telling the console and the engine, and unread again with a second press', async () => {
     const sent: Sent = [];
-    const { el, render, item } = await panel(sent);
+    const unreads: (Region[] | null)[] = [];
+    const { el, render, item } = await panel(sent, NEWS, [], true, [], undefined, UNREAD, unreads);
+    const markOf = (at: string) =>
+      el.querySelector<HTMLButtonElement>(`.cw-message[data-reply="${at}"] button.cw-read`) as HTMLButtonElement;
+    act(() => markOf('research_words/3').click());
+    await act(async () => {});
+    expect(sent).toEqual([[12, { kind: 'mark', of: { kind: 'reply', block: 'research_words', at: 12 }, read: true }]]);
+    expect(unreads).toEqual([[UNREAD[1]]]);
+    // The console draws the item again with what the window told; the reply stands read, the other still unread.
+    render(undefined, { ...item, work: { ...item.work, unreadMessages: [UNREAD[1]] } });
+    expect([...el.querySelectorAll('[data-unread]')].map((m) => m.getAttribute('data-reply'))).toEqual(['research_words/4']);
+    expect(el.querySelector('.cw-message[data-reply="research_words/3"] svg')?.getAttribute('aria-label')).toBe(REPLY_READ.read);
+    // A second press on the read reply marks it unread again, put after the one still unread.
+    act(() => markOf('research_words/3').click());
+    await act(async () => {});
+    expect(sent.at(-1)).toEqual([12, { kind: 'mark', of: { kind: 'reply', block: 'research_words', at: 12 }, read: false }]);
+    expect(unreads.at(-1)).toEqual([UNREAD[1], UNREAD[0]]);
+  });
+
+  it('takes back what it told the console where the engine refuses a mark, saying why', async () => {
+    const sent: Sent = [];
+    const unreads: (Region[] | null)[] = [];
+    const refuse = (work: number, what: Act) => {
+      sent.push([work, what]);
+      return Promise.reject(new Error('The item is not followed'));
+    };
+    const { el } = await panel(sent, NEWS, [], true, [], undefined, UNREAD, unreads, true, refuse);
+    act(() => el.querySelector<HTMLButtonElement>('.cw-message[data-reply="research_words/4"] button.cw-read')?.click());
+    await act(async () => {});
+    expect(unreads).toEqual([[UNREAD[0]], null]);
+    expect(text(el, '.failed')).toContain('The item is not followed');
+  });
+
+  it('draws the marks of the messages of an item not followed as marks only, which say why a press does nothing', async () => {
+    const sent: Sent = [];
+    const { el } = await panel(sent, [], [], false, [], undefined, []);
+    const buttons = [...el.querySelectorAll<HTMLButtonElement>('.cw-message[data-reply] button.cw-read')];
+    expect(buttons).toHaveLength(3);
+    expect(buttons.map((b) => [b.disabled, b.title])).toEqual(Array(3).fill([true, REPLY_READ.notFollowed]));
+    act(() => buttons[0].click());
+    expect(sent).toEqual([]);
+  });
+
+  it("marks read the replies of the cell the owner's words reach as the engine takes them, and no reply of another cell", async () => {
+    const say = async (reached: string) => {
+      const sent: Sent = [];
+      const unreads: (Region[] | null)[] = [];
+      const { el } = await panel(sent, NEWS, [], true, [], undefined, UNREAD, unreads, true, answered(sent, { reached }));
+      type(agents(el).querySelector('textarea') as HTMLTextAreaElement, 'Check the second table');
+      await act(async () => button(agents(el), 'Send').click());
+      return unreads;
+    };
+    // The replies are the research cell's.
+    expect(await say('research')).toEqual([[]]);
+    expect(await say('implement')).toEqual([]);
+  });
+
+  it('does nothing with r: marking what is new as read is no key but the owner leaving the item', async () => {
+    const sent: Sent = [];
+    await panel(sent);
     key('r');
     await act(async () => {});
-    expect(sent).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
-    expect(el.querySelectorAll('[data-new]')).toHaveLength(0);
-    expect(
-      [...el.querySelectorAll('.cw-message[data-reply] svg')].map((m) => m.getAttribute('aria-label')),
-    ).toEqual([REPLY_READ.read, REPLY_READ.read, REPLY_READ.read]);
-    // The item read again before the clear was kept still says what was new: nothing is drawn new.
-    render(undefined, item);
-    expect(el.querySelectorAll('[data-new]')).toHaveLength(0);
-    // Read once the clear was kept, the item stands past the place cleared, and what is new after it is drawn new again.
-    render(undefined, { ...item, work: { ...item.work, seen: SEEN + 2, news: [NEWS[2]] } });
-    expect([...el.querySelectorAll('[data-new]')].map((m) => m.getAttribute('data-reply'))).toEqual(['research_words/4']);
+    expect(sent).toEqual([]);
   });
 
-  it('clears the item with r, but not while a box has the keys nor with Ctrl, Alt or Meta held', async () => {
-    const sent: Sent = [];
-    const { el } = await panel(sent);
-    key('r', { ctrlKey: true });
-    key('r', { metaKey: true });
-    key('r', { altKey: true });
-    const box = agents(el).querySelector('textarea') as HTMLTextAreaElement;
-    key('r', {}, box);
-    expect(sent).toEqual([]);
-    key('r');
-    expect(sent).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
+  // Reference: the owner's choice, that the sections new in the card stay lit while the item is open and are read as the
+  // owner switches to another item. Fails where the clear is sent at once, when the window opens, where it is not sent as
+  // the window goes, or where one is sent for a window that showed nothing.
+  describe('as the owner leaves the item', () => {
+    /// Lets the timer the window leaves its clear to fire.
+    const later = () => act(async () => void (await new Promise((done) => setTimeout(done, 0))));
+
+    it('clears what is new in the card up to the place the page saw, once, as the window goes, and not while it stands', async () => {
+      const sent: Sent = [];
+      await panel(sent);
+      await later();
+      expect(sent).toEqual([]);
+      act(() => root?.unmount());
+      root = undefined;
+      await later();
+      expect(sent).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
+    });
+
+    it('does not clear where nothing is new in the card, nor where the window was never out, however many messages are unread', async () => {
+      const none: Sent = [];
+      await panel(none, []);
+      act(() => root?.unmount());
+      root = undefined;
+      await later();
+      expect(none).toEqual([]);
+      const shut: Sent = [];
+      await panel(shut, NEWS, [], true, [], undefined, UNREAD, [], false);
+      act(() => root?.unmount());
+      root = undefined;
+      await later();
+      expect(shut).toEqual([]);
+    });
+
+    it('clears once the window was out, though it is shut when the owner leaves, and not where it is drawn again at once, as strict mode does', async () => {
+      const first: Sent = [];
+      const { render, item } = await panel(first);
+      // The window drawn again with the item read again does not leave it.
+      render(undefined, item);
+      await later();
+      expect(first).toEqual([]);
+      // Strict mode mounts it, goes, and mounts it again before anything else happens.
+      const sent: Sent = [];
+      act(() => root?.unmount());
+      container.innerHTML = '';
+      const strict = createRoot(container);
+      root = strict;
+      const { page } = spoken(NEWS, true, undefined, UNREAD);
+      act(() =>
+        strict.render(
+          <StrictMode>
+            <ItemTitlesProvider items={null}>
+              <ItemPanel item={item} page={page} act={answered(sent)} loadVersion={load} loadTalk={SILENT.loadTalk} sayInTalk={SILENT.sayInTalk} />
+            </ItemTitlesProvider>
+          </StrictMode>,
+        ),
+      );
+      await later();
+      expect(sent).toEqual([]);
+      // Gone for good, it clears.
+      act(() => strict.unmount());
+      root = undefined;
+      await later();
+      expect(sent).toEqual([[12, { kind: 'clear', upto: SEEN }]]);
+    });
   });
 
   it('follows the item with f, and stops following it with f again, telling the console at once, but not while a box has the keys nor with Ctrl, Alt or Meta held', async () => {
@@ -1602,7 +1727,7 @@ describe('what is new to the owner, in the window', () => {
     expect(text(container, '.failed')).toContain('The engine could not keep it');
   });
 
-  it("brings the first area new into view where it is asked, the section before the replies, then the next after it, and says it has none after the last", async () => {
+  it('brings the first message not read into view where it is asked, the replies in the order they stand, then the next after it, and says it has none after the last', async () => {
     const scrolled: string[] = [];
     vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
       scrolled.push(this.getAttribute('data-reply') ?? this.querySelector('.cw-fold-head')?.textContent ?? '');
@@ -1610,26 +1735,49 @@ describe('what is new to the owner, in the window', () => {
     const told: boolean[] = [];
     const { render } = await panel([], NEWS, told);
     render({ way: 1, begin: true, seq: 1 });
-    expect(scrolled).toEqual(['solution New']);
+    expect(scrolled).toEqual(['research_words/3']);
     render({ way: 1, begin: false, seq: 2 });
+    expect(scrolled).toEqual(['research_words/3', 'research_words/4']);
     render({ way: 1, begin: false, seq: 3 });
-    expect(scrolled).toEqual(['solution New', 'research_words/3', 'research_words/4']);
-    render({ way: 1, begin: false, seq: 4 });
-    expect(scrolled).toHaveLength(3);
-    expect(told).toEqual([true, true, true, false]);
-    // Backwards, from the last: the last area new, then the one before it.
-    render({ way: -1, begin: true, seq: 5 });
-    render({ way: -1, begin: false, seq: 6 });
-    expect(scrolled.slice(3)).toEqual(['research_words/4', 'research_words/3']);
+    expect(scrolled).toHaveLength(2);
+    expect(told).toEqual([true, true, false]);
+    // Backwards, from the last: the last message not read, then the one before it.
+    render({ way: -1, begin: true, seq: 4 });
+    render({ way: -1, begin: false, seq: 5 });
+    expect(scrolled.slice(2)).toEqual(['research_words/4', 'research_words/3']);
     // The same ask drawn again goes nowhere.
-    render({ way: -1, begin: false, seq: 6 });
-    expect(scrolled).toHaveLength(5);
+    render({ way: -1, begin: false, seq: 5 });
+    expect(scrolled).toHaveLength(4);
+  });
+
+  it('walks no section of the card that is new, only the messages not read, and has none to bring where none is unread', async () => {
+    const scrolled: string[] = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolled.push(this.getAttribute('data-reply') ?? this.querySelector('.cw-fold-head')?.textContent ?? '');
+    });
+    const told: boolean[] = [];
+    const { render } = await panel([], NEWS, told, true, [], undefined, []);
+    render({ way: 1, begin: true, seq: 1 });
+    expect(scrolled).toEqual([]);
+    expect(told).toEqual([false]);
+  });
+
+  it('goes on to the message after the one it brought last where that one was marked read since, and not back to the first', async () => {
+    const scrolled: string[] = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolled.push(this.getAttribute('data-reply') ?? '');
+    });
+    const { render, item } = await panel([], NEWS, []);
+    render({ way: 1, begin: true, seq: 1 });
+    // The owner marked the first read: it stands drawn, no longer unread, and the walk goes on after it.
+    render({ way: 1, begin: false, seq: 2 }, { ...item, work: { ...item.work, unreadMessages: [UNREAD[1]] } });
+    expect(scrolled).toEqual(['research_words/3', 'research_words/4']);
   });
 });
 
 // Reference: #556 as the owner settled it: the item's talk with the architect is a section of its own, Architect,
-// before Agents, its messages drawn with the parts of Agents' messages, a new message of the architect as a new reply is
-// and counted among the areas new; the owner's words go at once, follow the item, and the box keeps what was not taken.
+// before Agents, its messages drawn with the parts of Agents' messages, an unread message of the architect as an unread
+// reply is; the owner's words go at once, follow the item, and the box keeps what was not taken.
 describe('the talk with the architect in the window', () => {
   const MIN = 60_000;
   /// The talk of an item: the owner asked, the architect answered, and the owner's last words wait for an answer.
@@ -1642,18 +1790,31 @@ describe('the talk with the architect in the window', () => {
   type Ask = { way: 1 | -1; begin: boolean; seq: number };
 
   /// Draws, in a root of its own, the window of item `item` (2, whose work runs and waits on the owner for nothing),
-  /// followed as `followed` says, with these areas new, this talk and the card `card`; gives what it told the console of
-  /// following the item and how to draw it again, as the item read again or another area asked for.
+  /// followed as `followed` says, with these sections new and these messages not read, this talk and the card `card`;
+  /// gives what it told the console of following the item and of the messages not read, and how to draw it again, as the
+  /// item read again or another message asked for.
   async function talkPanel(
-    o: { news?: Region[]; followed?: boolean; talk?: Talking; item?: number; card?: string[]; told?: boolean[] } = {},
+    o: {
+      news?: Region[];
+      unread?: Region[];
+      followed?: boolean;
+      talk?: Talking;
+      item?: number;
+      card?: string[];
+      told?: boolean[];
+    } = {},
   ) {
     const i = itemOf(o.item ?? 2);
-    const item: Item = { ...i, work: { ...i.work, followed: o.followed ?? true, seen: 30, news: o.news ?? [] } };
+    const item: Item = {
+      ...i,
+      work: { ...i.work, followed: o.followed ?? true, seen: 30, news: o.news ?? [], unreadMessages: o.unread ?? [] },
+    };
     const base = pageOf(item);
     if (base === null || !('page' in base)) throw new Error('no page');
     const page: PageState = { page: { ...base.page, outline: { ...base.page.outline, card: o.card ?? [] } } };
     const t = o.talk ?? talking(TALK);
     const follows: boolean[] = [];
+    const unreads: (Region[] | null)[] = [];
     const sent: Sent = [];
     if (root !== undefined) act(() => root?.unmount());
     document.body.innerHTML = '';
@@ -1674,13 +1835,14 @@ describe('the talk with the architect in the window', () => {
               area={area}
               onArea={(found) => o.told?.push(found)}
               onFollow={(on) => follows.push(on)}
+              onUnread={(now) => unreads.push(now)}
             />
           </ItemTitlesProvider>,
         ),
       );
     render();
     await act(async () => undefined);
-    return { el: container, follows, sent, render, item };
+    return { el: container, follows, unreads, sent, render, item };
   }
   /// The messages of the talk as the window draws them.
   const talkMessages = (el: HTMLElement) => [...architect(el).querySelectorAll<HTMLElement>('.cw-message')];
@@ -1703,7 +1865,7 @@ describe('the talk with the architect in the window', () => {
       ['cw-message cw-message-owner', 'You', TALK[2].text, '3'],
     ]);
     // Each mark says whether the one the message is for has taken it in: the architect answered the owner's first words
-    // and not the last, and the owner has read the architect's, which is not new.
+    // and not the last, and the owner has read the architect's.
     expect(marks(el)).toEqual([TALK_WORDS.answered, REPLY_READ.read, TALK_WORDS.waiting]);
     expect(talkMessages(el).map((m) => m.querySelector('svg')?.getAttribute('class'))).toEqual([
       'cw-taken',
@@ -1714,22 +1876,57 @@ describe('the talk with the architect in the window', () => {
     expect(agents(el).querySelectorAll('.cw-message')).toHaveLength(0);
   });
 
-  it("draws a new message of the architect as a new reply is, and counts it with the item's areas new", async () => {
-    const { el } = await talkPanel({ news: [{ kind: 'talk', n: 2 }] });
+  it('draws a message of the architect the owner has not read as an unread reply is', async () => {
+    const { el } = await talkPanel({ unread: [{ kind: 'talk', n: 2 }] });
     expect(
       talkMessages(el).map((m) => [
-        m.classList.contains('cw-message-new'),
-        m.hasAttribute('data-new'),
+        m.classList.contains('cw-message-unread'),
+        m.hasAttribute('data-unread'),
         m.querySelector('.new-mark')?.textContent ?? null,
       ]),
     ).toEqual([
       [false, false, null],
-      [true, true, NEW_WORD],
+      [true, true, UNREAD_WORD],
       [false, false, null],
     ]);
     expect(marks(el)[1]).toBe(REPLY_READ.unread);
     // The section itself is not drawn as new: its head stands as every section's does.
     expect(architect(el).classList.contains('cw-fold-new')).toBe(false);
+  });
+
+  it("marks a message of the architect read with a press on its mark, and unread again with a second, telling the console and the engine, and gives the owner's own words no such mark", async () => {
+    const { el, sent, unreads, render, item } = await talkPanel({ unread: [{ kind: 'talk', n: 2 }] });
+    expect(talkMessages(el).map((m) => m.querySelector('button.cw-read') !== null)).toEqual([false, true, false]);
+    act(() => talkMessages(el)[1].querySelector<HTMLButtonElement>('button.cw-read')?.click());
+    await act(async () => {});
+    expect(sent).toEqual([[2, { kind: 'mark', of: { kind: 'talk', n: 2 }, read: true }]]);
+    expect(unreads).toEqual([[]]);
+    render({ ...item, work: { ...item.work, unreadMessages: [] } });
+    expect(marks(el)[1]).toBe(REPLY_READ.read);
+    act(() => talkMessages(el)[1].querySelector<HTMLButtonElement>('button.cw-read')?.click());
+    await act(async () => {});
+    expect(sent.at(-1)).toEqual([2, { kind: 'mark', of: { kind: 'talk', n: 2 }, read: false }]);
+    expect(unreads.at(-1)).toEqual([{ kind: 'talk', n: 2 }]);
+  });
+
+  it("draws the marks of the architect's messages of an item not followed as marks only", async () => {
+    const { el, sent } = await talkPanel({ followed: false });
+    const mark = talkMessages(el)[1].querySelector<HTMLButtonElement>('button.cw-read') as HTMLButtonElement;
+    expect([mark.disabled, mark.title]).toEqual([true, REPLY_READ.notFollowed]);
+    act(() => mark.click());
+    expect(sent).toEqual([]);
+  });
+
+  it("reads the architect's messages as the owner says something to the architect, and tells the console nothing where none is unread", async () => {
+    const t = talking(TALK);
+    const unread = await talkPanel({ unread: [{ kind: 'talk', n: 2 }], talk: t });
+    type(architect(unread.el).querySelector('textarea') as HTMLTextAreaElement, 'Then merge it today.');
+    await act(async () => button(architect(unread.el), 'Send').click());
+    expect(unread.unreads).toEqual([[]]);
+    const read = await talkPanel({ talk: talking(TALK) });
+    type(architect(read.el).querySelector('textarea') as HTMLTextAreaElement, 'And the tests?');
+    await act(async () => button(architect(read.el), 'Send').click());
+    expect(read.unreads).toEqual([]);
   });
 
   it('sends what the owner types to the architect once, as having read the talk to its last message, shows it at once and follows the item, telling the console and sending no act', async () => {
@@ -1832,14 +2029,14 @@ describe('the talk with the architect in the window', () => {
     expect(talkMessages(el)).toHaveLength(3);
   });
 
-  it('brings a new message of the architect into view as m walks, opening the section where the owner folded it', async () => {
+  it('brings a message of the architect not read into view as m walks, opening the section where the owner folded it', async () => {
     localStorage.setItem('console-window-folded', JSON.stringify([WINDOW_SECTIONS.talk]));
     const scrolled: string[] = [];
     vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
       scrolled.push(this.getAttribute('data-talk') ?? '');
     });
     const told: boolean[] = [];
-    const { el, render, item } = await talkPanel({ news: [{ kind: 'talk', n: 2 }], told });
+    const { el, render, item } = await talkPanel({ unread: [{ kind: 'talk', n: 2 }], told });
     expect(architect(el).querySelector('.cw-fold-head')?.getAttribute('aria-expanded')).toBe('false');
     render(item, { way: 1, begin: true, seq: 1 });
     await act(async () => undefined);
@@ -1856,21 +2053,23 @@ describe('what the window folds as it opens an item', () => {
       h.textContent?.replace(/\s+/g, ' ').trim(),
       h.getAttribute('aria-expanded'),
     ]);
-  /// Draws item `n` with the card's request and solution, followed, these areas new, and nothing said in its talk.
-  function opened(n: number, news: Region[]) {
+  /// Draws item `n` with the card's request and solution, followed, these sections new and these messages not read, and
+  /// nothing said in its talk.
+  function opened(n: number, news: Region[], unreadMessages: Region[] = []) {
     const i = itemOf(n);
-    const item: Item = { ...i, work: { ...i.work, followed: true, seen: 30, news } };
+    const item: Item = { ...i, work: { ...i.work, followed: true, seen: 30, news, unreadMessages } };
     const base = pageOf(item);
     if (base === null || !('page' in base)) throw new Error('no page');
     const page: PageState = { page: { ...base.page, outline: { ...base.page.outline, card: ['request', 'solution'] } } };
     return draw(item, answered([]), page);
   }
 
-  it('folds each section that holds nothing new where something is new and nothing waits on the owner, and keeps open what the owner opens from tab to tab', async () => {
-    const el = opened(2, [
-      { kind: 'section', block: 'solution', read: null },
-      { kind: 'reply', block: 'implement_words', at: 9, version: 1 },
-    ]);
+  it('folds each section that holds nothing new or unread where something is, and nothing waits on the owner, and keeps open what the owner opens from tab to tab', async () => {
+    const el = opened(
+      2,
+      [{ kind: 'section', block: 'solution', read: null }],
+      [{ kind: 'reply', block: 'implement_words', at: 9, version: 1 }],
+    );
     await act(async () => undefined);
     expect(heads(el)).toEqual([
       ['request', 'false'],
@@ -1893,7 +2092,7 @@ describe('what the window folds as it opens an item', () => {
 
   it('folds nothing where something waits on the owner, whose questions are not folded away, nor where nothing is new', () => {
     // Item 12 waits on the owner, for the cell at its limit.
-    const waiting = opened(12, [{ kind: 'talk', n: 1 }]);
+    const waiting = opened(12, [], [{ kind: 'talk', n: 1 }]);
     expect(heads(waiting).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'true']);
     const quiet = opened(2, []);
     expect(heads(quiet).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'true']);
