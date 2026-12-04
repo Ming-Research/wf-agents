@@ -843,8 +843,8 @@ fn path_attr(attrs: &[Attribute]) -> Option<String> {
         })
 }
 
-/// Whether a source is a mod-rs file, as the Rust reference names them: a crate root (`main.rs`, `lib.rs`, `build.rs`, or
-/// a target under `bin`, `examples` or `benches`) or a `mod.rs`. Its modules are in its own directory.
+/// Whether a source is a mod-rs file, as the Rust reference names them: a crate root (`main.rs`, `lib.rs`, `build.rs`,
+/// or a target under `bin`, `examples` or `benches`) or a `mod.rs`. Its modules are in its own directory.
 fn mod_rs(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|n| n == "main.rs" || n == "lib.rs" || n == "mod.rs" || n == "build.rs")
@@ -1373,8 +1373,8 @@ fn a_path_attribute_without_a_text_names_its_module() {
 
 #[test]
 fn a_path_in_an_inline_module_is_taken_from_the_inline_modules_directory() {
-    // The Rust reference: a `#[path]` in an inline module of a mod-rs file (`lib.rs`, `main.rs`, `mod.rs`) is taken from
-    // the file's directory with the inline module as a directory; in another file (`foo.rs`) from `foo/`, with it too.
+    // The Rust reference: a `#[path]` in an inline module of a mod-rs file (`lib.rs`, `main.rs`, `mod.rs`) is taken
+    // from the file's directory with the inline module as a directory; in another file (`foo.rs`) from `foo/`, with it.
     let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
     let write = |name: &str, text: &str| {
         let path = dir.path().join(name);
