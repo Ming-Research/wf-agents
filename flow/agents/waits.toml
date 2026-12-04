@@ -163,19 +163,19 @@ slower_text_unowned = "On the machine {machine}, the step {step} of the command 
 
 # Why a work waits on the owner, by what it waits for, each said beside the cell the work waits at, which none names; a
 # question put to the owner is said by what it asks. Filled in a run: `{cell}` the cell by its id, given to each;
-# `limit` and `calls`, the cell's last `{runs}` runs in a row, each for what a cell after it wrote, or each asking for
-# calls and dealing with nothing, `calls` where the flow's limit stands, `calls_own` where the line of `{samples}` such
-# rows of the cell's own gave it and `calls_flow` where that of `{samples}` such rows of every cell of the flow did,
-# `{allowed}` the most such runs in a row the line allows; `returns` and `made`, its run at its limit of `{sent_back}`
-# returns sent back or of `{made}` calls made; `ruling`, a block the owner may write, `{block}`, keeping the cell's
-# `requires` key `{key}` from holding; `new_version`, where the work waits at its last cell, which nothing new runs, a
-# block the owner may write, `{block}`, of which a new version would run it; `paused`, the engine's pause, `{reason}`
-# its reason, a whole sentence, and `no_reason` where it gave none; `held`, the works the engine paused together as it
-# started again, `{works}` how many still are; `agents`, the agents' command line that cannot run, `{why}` what its
-# check or its round found, after a colon, and `mend`, what the owner does about it, which is done elsewhere than where
-# the wait is shown.
+# `limit`, `{by}` the cell that sent it back `{runs}` times in a row; `calls`, the cell's last `{runs}` runs in a row,
+# each asking for calls and dealing with nothing, `calls` where the flow's limit stands, `calls_own` where the line of
+# `{samples}` such rows of the cell's own gave it and `calls_flow` where that of `{samples}` such rows of every cell of
+# the flow did, `{allowed}` the most such runs in a row the line allows; `returns` and `made`, its run at its limit of
+# `{sent_back}` returns sent back or of `{made}` calls made; `ruling`, a block the owner may write, `{block}`, keeping
+# the cell's `requires` key `{key}` from holding; `new_version`, where the work waits at its last cell, which nothing
+# new runs, a block the owner may write, `{block}`, of which a new version would run it; `paused`, the engine's pause,
+# `{reason}` its reason, a whole sentence, and `no_reason` where it gave none; `held`, the works the engine paused
+# together as it started again, `{works}` how many still are; `agents`, the agents' command line that cannot run,
+# `{why}` what its check or its round found, after a colon, and `mend`, what the owner does about it, which is done
+# elsewhere than where the wait is shown.
 [owner]
-limit = "The cell ran {runs} times in a row for what a cell after it wrote, which is its limit."
+limit = "`{by}` sent the cell back, {runs} in a row, which is its limit."
 calls = "The cell ran {runs} times in a row asking for calls and dealing with nothing, which is its limit: the flow's, since too few such rows of runs are history to draw a line."
 calls_own = "The cell ran {runs} times in a row asking for calls and dealing with nothing, which is past its limit: the line of its own {samples} such rows of runs allows {allowed} at most."
 calls_flow = "The cell ran {runs} times in a row asking for calls and dealing with nothing, which is past its limit: the line of {samples} such rows of runs of every cell of the flow allows {allowed} at most, the cell's own being too few."

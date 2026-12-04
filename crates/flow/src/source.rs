@@ -270,7 +270,7 @@ pub struct EveryAgentFile {
 /// definition, not of its shape.
 #[derive(Clone, Copy, Debug, Deserialize)]
 pub struct LimitsFile {
-    /// How many runs of a cell in a row may be ways round.
+    /// How many times in a row one cell may send a cell back, as a way round, before the work waits for the owner.
     pub runs: i64,
     /// How often a return may be sent back within one run.
     pub returns: i64,
@@ -503,7 +503,7 @@ pub struct CellFile {
     /// The block whose first line names the work's merge where the host shows it, as the title of its pull request
     /// and of the commit the merge makes; the act of an engine cell that merges reads it.
     pub named_by: Option<String>,
-    /// How many runs of the cell in a row may be ways round, if not the flow's limit.
+    /// How many times in a row one cell may send this cell back, if not the flow's limit.
     pub limit: Option<i64>,
     /// The reasoning effort an agent cell's rounds run at, whatever the model; every agent cell sets one.
     pub effort: Option<Effort>,

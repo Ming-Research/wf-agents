@@ -540,7 +540,7 @@ const ACT_WORDS = {
 /// owner's, or a pause of the engine's.
 function ActStep({ step }: { step: Step & { kind: keyof typeof ACT_WORDS } }) {
   const what = {
-    letGo: step.kind === 'letGo' ? `The owner let ${step.cell} go on past its limit of ways round, and its count started anew` : '',
+    letGo: step.kind === 'letGo' ? `The owner let ${step.cell} go on past its limit of send-backs, and its count started anew` : '',
     paused:
       step.kind === 'paused' && step.by === 'engine'
         // default: an engine that pauses with no reason says it gave none.

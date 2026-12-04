@@ -817,9 +817,9 @@ pub enum Waited {
         words: String,
         by: Vec<Maker>,
     },
-    /// The cell's last runs, this many in a row, were each for what a cell after it wrote, and so would the next be:
-    /// the owner lets it go on or cancels the work.
-    Limit { runs: u32 },
+    /// A cell after this one, `by`, has sent it back this many times in a row, and so would the next run be: the owner
+    /// lets it go on or cancels the work.
+    Limit { runs: u32, by: String },
     /// The cell's last runs, this many in a row, each asked for calls and dealt with nothing, and it would be entered
     /// again for their results: the owner lets it go on or cancels the work.
     Calls { runs: u32 },
@@ -3273,7 +3273,10 @@ impl Now {
                                 block: block.to_string(),
                                 by: by.iter().map(Maker::of).collect(),
                             },
-                            WaitedOf::Limit { runs } => Waited::Limit { runs: *runs },
+                            WaitedOf::Limit { runs, by } => Waited::Limit {
+                                runs: *runs,
+                                by: by.to_string(),
+                            },
                             WaitedOf::Calls { runs } => Waited::Calls { runs: *runs },
                             WaitedOf::Slot => Waited::Slot {},
                             WaitedOf::Turn(turn) => turned(turn),
@@ -6270,6 +6273,43 @@ pub(crate) mod tests {
         };
         assert_eq!(now(&waits, None, Some(900)), Ok(stopped.clone()));
         assert_eq!(now(&at_rest, Some(Holder::Turn(theirs)), Some(900)), Ok(stopped));
+    }
+
+    // What the page says of a work whose cell is at its limit of send-backs: that it waits for the owner at that cell,
+    // with the cell that sent it back and how many times in a row, as the walk gives them. Fails where the page leaves
+    // the sender out, says another cell's, or gives the count of another.
+    #[test]
+    fn a_cell_at_its_limit_of_send_backs_is_said_with_the_cell_that_sent_it_back() {
+        let flow = flow_with("");
+        let work = Work::default();
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let outages = Outages {
+            agents: None,
+            host: None,
+            stopping: None,
+        };
+        let others = Others {
+            waited_for: Vec::new(),
+            paused_for: Vec::new(),
+        };
+        let limit = Decision::Wait {
+            at: "write".into(),
+            on: vec![WaitedOf::Limit {
+                runs: 3,
+                by: "merge".into(),
+            }],
+        };
+        assert_eq!(
+            Now::of(stored.kept(&flow, &on, &work), &limit, None, &outages, &[], &others),
+            Ok(Now::Waits {
+                at: "write".to_string(),
+                on: vec![Waited::Limit {
+                    runs: 3,
+                    by: "merge".to_string()
+                }],
+            })
+        );
     }
 
     // A state `Now::of` refuses, as a run busy with no round, is said to be broken with the words it refused by, and the

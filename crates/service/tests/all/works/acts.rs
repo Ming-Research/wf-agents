@@ -146,8 +146,8 @@ async fn a_run_let_go_on_is_not_let_go_on_a_second_time_and_a_call_there_is_none
     assert_eq!(trial.work(work).results[&call], GO_ON);
 }
 
-/// The trial's script with the review objecting to each of the first four builds: the build goes round three times,
-/// which is its limit, and the work waits at it for the owner.
+/// The trial's script with the review objecting to each of the first three builds: the build goes round twice, and the
+/// review's third objection in a row is its limit, so that the work waits at the build for the owner.
 fn objecting() -> Script {
     let mut script = trial_script();
     let rounds = &mut script.flows.get_mut("trial").expect("the trial flow has rounds").rounds;
@@ -156,7 +156,7 @@ fn objecting() -> Script {
         .expect("the review objects to the first build")
         .clone();
     rounds.retain(|r| r.cell != "review" || r.run == 1);
-    for run in 2..=4 {
+    for run in 2..=3 {
         let mut again = objects.clone();
         again.run = run;
         for hand_in in again.hands_in.iter_mut().flatten() {
@@ -195,7 +195,7 @@ async fn a_cell_is_let_go_on_only_where_the_work_waits_at_it_past_its_limit() {
     trial.let_go_on(work);
     trial
         .until(work, |d| {
-            matches!(d, Decision::Wait { at, on } if at.as_str() == "build" && on.contains(&Waited::Limit { runs: 3 }))
+            matches!(d, Decision::Wait { at, on } if at.as_str() == "build" && on.contains(&Waited::Limit { runs: 3, by: "review".into() }))
         })
         .await;
     assert_eq!(
