@@ -41,8 +41,10 @@ otherwise. It never touches the gate.
 `verdict` ends with 1, naming them, where a test case of the JUnit file failed, so that the run is red and the
 engine's reading of the project's nightly workflows says which commits were not measured; else with 0.
 
-Where `GITHUB_TOKEN`, `GITHUB_REPOSITORY` and `GITHUB_RUN_ID` are set, `prepare` reads the workflow's runs from the
-host's API. It needs Python 3.9 or later.
+`prepare` reads the workflow's runs from the host's API where `GITHUB_TOKEN` and `GITHUB_REPOSITORY` are set (and
+`GITHUB_RUN_ID` is the run it is in, which it passes over), and where `--since` is not given. With neither it cannot
+know which nights were measured, and fails as above, not taking the last [FIRST_NIGHT] commits as the night of no earlier
+run, which would measure them again under another run's number. It needs Python 3.9 or later.
 """
 
 import argparse
@@ -305,7 +307,12 @@ def prepare(options, host=None):
         if said and said != head:
             raise Failure(f"the checkout is at {head}, not at {said}, the commit the run is of")
         since = options.since
-        if since is None and host is not None:
+        if since is None:
+            if host is None:
+                raise Failure(
+                    "it cannot tell which commits an earlier run measured: GITHUB_TOKEN and GITHUB_REPOSITORY are not "
+                    "both set, and no --since names where to start"
+                )
             since = measured_head(host, options.branch, os.environ.get("GITHUB_RUN_ID"))
         commits = commits_to_measure(repo, head, since)
         plan = {"commits": commits, "head": head, "since": since}

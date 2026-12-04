@@ -69,7 +69,6 @@ fn each_observation_of_a_return_taken_is_kept_once_with_where_it_came_from() {
             round: 1,
         }),
         engine_work: None,
-        slow_step: false,
         kept: at,
         taken_in_by: None,
         handled: false,
@@ -198,7 +197,6 @@ fn an_added_observation_is_numbered_after_the_kept_ones_and_says_which_project_i
             reported_by: Some("two".to_string()),
             round: None,
             engine_work: None,
-            slow_step: false,
             kept: Time(7_000),
             taken_in_by: None,
             handled: false,
@@ -304,7 +302,6 @@ fn an_observation_that_says_a_step_became_slower_is_kept_with_the_step_it_said_a
     assert_eq!(store.add_slow_step_observation(&none, Time(6), &other), Ok(4));
     let own = store.engine_observations().expect("read");
     assert_eq!(own.iter().map(|o| o.number).collect::<Vec<_>>(), [4, 3, 2, 1]);
-    assert!(own.iter().all(|o| o.slow_step), "each says a step became slower");
     let nobody: Vec<u64> = (own.iter().filter(|o| o.engine_work.is_none()))
         .map(|o| o.number)
         .collect();

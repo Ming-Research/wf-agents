@@ -60,9 +60,6 @@ pub struct Observation {
     /// The work the engine added it for, a work that had ended or whose records it could not read as it started, which
     /// had no pause to say what happened to it; none for every other observation.
     pub engine_work: Option<WorkNumber>,
-    /// Whether it says that a step became slower, which the engine adds with no work where no work merged the commit the
-    /// step became slower from; such an observation is the engine's too.
-    pub slow_step: bool,
     /// When it was kept: as its run finished, or as it was added.
     pub kept: Time,
     /// The item that took it in, the latest to have.
@@ -211,7 +208,6 @@ struct Row {
     reported_by: Option<String>,
     title: Option<String>,
     engine_work: Option<u64>,
-    slow_step: bool,
 }
 
 /// What makes an observation the engine's, as a condition of a query on the table `observations`, in its own name
@@ -287,8 +283,7 @@ impl Observations {
                       ELSE (SELECT m.time FROM moments m WHERE m.work = o.work AND m.place <= f.at
                             ORDER BY m.place DESC LIMIT 1)
                  END,
-                 o.text, o.project, o.reported_by, o.title, o.engine_work,
-                 EXISTS (SELECT 1 FROM reported_slow_steps r WHERE r.observation = o.number)
+                 o.text, o.project, o.reported_by, o.title, o.engine_work
              FROM observations o
              LEFT JOIN works w ON w.number = o.work
              LEFT JOIN started s ON s.work = o.work AND s.run = o.run
@@ -314,7 +309,6 @@ impl Observations {
                     reported_by: row.get(11)?,
                     title: row.get(12)?,
                     engine_work: row.get(13)?,
-                    slow_step: row.get(14)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -417,7 +411,6 @@ impl Observations {
                 reported_by,
                 round,
                 engine_work: row.engine_work.map(WorkNumber),
-                slow_step: row.slow_step,
                 kept: Time(kept),
                 taken_in_by: standing.taken_in_by,
                 handled,

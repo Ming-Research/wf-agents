@@ -38,9 +38,9 @@ use work::timed::{Base, Reading, Source, Step};
 use super::api::{Api, Check, Latest, Outcome, Past};
 use super::fast::{HOSTED, StepEnd, machine_of, unexplained, work_line};
 use super::{GitHub, results};
-use crate::acts::failing::told;
+use crate::acts::failing::{told, told_by_its_words};
 use crate::git;
-use crate::host::Host;
+use crate::host::{Failed, Host};
 use crate::programs::Git;
 
 /// How often the latest runs of a nightly workflow are read. A run of a workflow every night is known within an hour of
@@ -595,7 +595,9 @@ impl<A: Api> GitHub<A> {
         }
         let made = match self.made(&commits).await {
             Ok(made) => made,
-            Err(why) => return Measured::Fault(why),
+            // Main not fetched for a hindrance of the network or of GitHub's keeps the run from being read for now.
+            Err(failed) if failed.hindrance.is_some() => return Measured::Hindered(one_line(&failed.why)),
+            Err(failed) => return Measured::Fault(failed.why),
         };
         let readings = commits
             .iter()
@@ -634,20 +636,22 @@ impl<A: Api> GitHub<A> {
 
     /// When each of these commits was made, in milliseconds since 1970, and the work whose merge made it, from the work
     /// line of its message, as git in the project's clone says. A commit the clone lacks is looked for once more after
-    /// main is fetched, since the commits main took since it was last fetched are what a run measures.
-    async fn made(&self, commits: &[&str]) -> Result<BTreeMap<String, (u64, Option<u64>)>, String> {
+    /// main is fetched, since the commits main took since it was last fetched are what a run measures. Where the fetch
+    /// fails as the network's or GitHub's own failure does, which passes by itself, the failure says it only keeps the
+    /// commits from being read for now; a commit git does not know after a fetch that succeeded is a fault of the run.
+    async fn made(&self, commits: &[&str]) -> Result<BTreeMap<String, (u64, Option<u64>)>, Failed> {
         let mut args = vec!["log", "--no-walk=unsorted", "--format=%H%x1f%ct%x1f%B%x1e"];
         args.extend(commits);
         let mut said = git::said(Git::Read, &self.project.repo, &args).await?;
         if !said.ok {
-            Host::main(self).await?;
+            Host::main(self).await.map_err(told_by_its_words)?;
             said = git::said(Git::Read, &self.project.repo, &args).await?;
         }
         if !said.ok {
-            return Err(format!(
+            return Err(Failed::from(format!(
                 "git does not know a commit the run measured, though main was fetched: {}",
                 one_line(&said.err)
-            ));
+            )));
         }
         let mut made = BTreeMap::new();
         for record in said
@@ -658,18 +662,20 @@ impl<A: Api> GitHub<A> {
         {
             let mut parts = record.splitn(3, '\x1f');
             let (Some(commit), Some(time), Some(message)) = (parts.next(), parts.next(), parts.next()) else {
-                return Err(format!(
+                return Err(Failed::from(format!(
                     "git said a commit in a form that is not read: {}",
                     one_line(record)
-                ));
+                )));
             };
-            let time: u64 =
-                (time.trim().parse()).map_err(|_| format!("git said {time:?} as the time of the commit {commit}"))?;
+            let time: u64 = (time.trim().parse())
+                .map_err(|_| Failed::from(format!("git said {time:?} as the time of the commit {commit}")))?;
             made.insert(commit.to_string(), (time * 1000, work_line(message)));
         }
         match commits.iter().find(|commit| !made.contains_key(**commit)) {
             None => Ok(made),
-            Some(commit) => Err(format!("git did not say the commit {commit} the run measured")),
+            Some(commit) => Err(Failed::from(format!(
+                "git did not say the commit {commit} the run measured"
+            ))),
         }
     }
 

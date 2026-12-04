@@ -313,9 +313,9 @@ fn a_step_slower_from_a_commit_of_no_known_work_is_said_with_none_and_no_step_is
     assert_eq!(said, [("c024", "store"), ("c027", "carry")]);
     let kept = h.reader.engine_observations().expect("the observations are read");
     assert_eq!(
-        kept.iter().map(|o| (o.engine_work, o.slow_step)).collect::<Vec<_>>(),
-        [(None, true), (None, true)],
-        "neither is of a work the engine holds, and both say a step became slower"
+        kept.iter().map(|o| o.engine_work).collect::<Vec<_>>(),
+        [None, None],
+        "neither is of a work the engine holds, and the engine reads both as its own"
     );
     assert_eq!(
         observed_works(&h),
@@ -394,7 +394,7 @@ fn a_step_a_nightly_run_measured_slower_from_a_commit_is_said_once_for_the_work_
     assert_eq!(h.dm().keep_main_readings(now, ENGINE, slow.clone()), Ok(1));
     let kept = h.reader.engine_observations().expect("the observations are read");
     assert_eq!(kept.len(), 1);
-    assert_eq!((kept[0].engine_work, kept[0].slow_step), (Some(merged), true));
+    assert_eq!(kept[0].engine_work, Some(merged));
     assert!(
         kept[0].text.contains("c024") && kept[0].text.contains("whole-rebuild") && kept[0].text.contains("carry"),
         "{}",
@@ -445,6 +445,6 @@ fn a_step_a_nightly_run_measured_slower_from_a_commit_no_work_merged_is_listed_b
     let slow = nightly(2, 24, 3, None, &[("carry", 4_000)]);
     assert_eq!(h.dm().keep_main_readings(now, ENGINE, slow), Ok(1));
     let kept = h.reader.engine_observations().expect("the observations are read");
-    assert_eq!((kept[0].engine_work, kept[0].slow_step), (None, true));
+    assert_eq!(kept[0].engine_work, None);
     assert_eq!(observed_works(&h), [None]);
 }

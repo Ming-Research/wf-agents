@@ -472,6 +472,54 @@ async fn what_a_fault_of_github_kept_from_being_read_of_a_run_is_read_again_at_t
     watched.running.abort();
 }
 
+// Main is fetched where git lacks a commit a run measured, and a fetch that fails as the network does, which passes by
+// itself, only keeps the run from being read for now: the workflow is said unreadable and held, and the run is read again
+// at the next reading. A fetch that fails for another cause, here a repository that is not there, is a fault of the
+// reading that no wait mends: it is said once and the run is not read again. Fails where a failed fetch of either kind is
+// taken for the other, or where the run read again is never fetched again. Milliseconds.
+#[tokio::test]
+async fn a_run_whose_commits_could_not_be_fetched_is_read_again_where_the_failure_passes_by_itself_and_not_otherwise() {
+    let cases = [
+        ("a connection refused", "http://127.0.0.1:1/repository.git", true),
+        ("a repository that is not there", "/no/such/repository.git", false),
+    ];
+    for (what, url, passes) in cases {
+        let hub = Hub::new()
+            .with(declaring(&[WORKFLOW]))
+            .with(move |config| config.url = url.to_string());
+        let made = merged(&hub, &["Add the first"]);
+        hub.github().scheduled(
+            WORKFLOW,
+            "main",
+            run_of(5, "success", 0),
+            vec![measuring_job(41)],
+            Some(("test-results", artifact(&rows(&[&made[0].0], 4.0)))),
+        );
+        let mut watched = watching(&hub, &[]);
+        let read = watched.reads.recv().await.unwrap();
+        assert_eq!(read.state, NightlyState::Unreadable, "{what}");
+        assert_eq!(read.held, passes, "{what}");
+        let said = read.why.as_deref().unwrap_or_default();
+        assert!(
+            said.starts_with("run 5: ") && said.contains("could not be fetched"),
+            "{what}: {said}"
+        );
+        assert!(
+            watched.steps.try_recv().is_err(),
+            "{what}: nothing was said of its steps"
+        );
+        watched.reads.recv().await.unwrap();
+        let fetched = (hub.github().calls().iter())
+            .filter(|call| **call == "artifact")
+            .count();
+        match passes {
+            true => assert!(fetched >= 2, "{what}: the run is read again ({fetched})"),
+            false => assert_eq!(fetched, 1, "{what}: the run is read once ({fetched})"),
+        }
+        watched.running.abort();
+    }
+}
+
 // A workflow that does not report its steps is not read for them, though its runs hold a file of seconds, and a watch
 // started with no place to say them reads none of any workflow: the declaration says which workflows report. Fails where
 // every nightly workflow is read for steps, or where a watch that has nowhere to say them still fetches the artifacts.

@@ -270,6 +270,17 @@ class Prepare(Fixture):
         self.assertEqual(wn.prepare(self.options("prepare"), host), 0)
         self.assertEqual(json.loads((self.scratch / "plan.json").read_text())["commits"], self.shas[1:])
 
+    def test_with_no_commit_given_and_no_host_it_fails_and_does_not_take_the_last_commits(self):
+        for n in range(3):
+            self.commit(f"ok {n}")
+        self.assertEqual(wn.prepare(self.options("prepare")), 1)
+        cases, seconds = self.results()
+        [(name, why)] = cases.items()
+        self.assertEqual(name, wn.PREPARE_CASE)
+        self.assertIn("GITHUB_TOKEN", why)
+        self.assertIsNone(seconds)
+        self.assertFalse((self.scratch / "plan.json").exists())
+
     def test_a_commit_given_is_not_looked_for_in_the_runs(self):
         for n in range(3):
             self.commit(f"ok {n}")
