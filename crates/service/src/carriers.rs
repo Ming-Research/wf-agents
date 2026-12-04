@@ -1428,6 +1428,30 @@ impl Teller {
         self.tell(Event::LeftBehind { of, processes });
     }
 
+    /// The round of this number, of a line that changes only the project's tests, begins on this head of the work, none
+    /// where the branch holds no change of its own. Gives whether the work kept it, which is waited for: the round's
+    /// program is not started before it is, so that a round given again after the engine ended finds what the round
+    /// began on, and a program's own commits are never counted into it. It gives `false` where the loop has ended, and
+    /// where the work did not keep it.
+    pub async fn began_on(&self, round: usize, head: Option<String>) -> bool {
+        let (reply, kept) = oneshot::channel();
+        let event = Event::BeganOn {
+            run: self.run,
+            round,
+            head,
+        };
+        let message = Message::HappenedAndKept {
+            work: self.work,
+            event,
+            kept: reply,
+        };
+        if self.to.send(message).is_err() {
+            return false;
+        }
+        // default: where the loop ends before it answers, the sender is dropped and the head was not kept.
+        kept.await.unwrap_or(false)
+    }
+
     /// The line's session was reopened during the round, for this reason: the agents' program had lost the one the
     /// round was to go on in, or compacted it.
     pub fn session_began(&self, line: String, why: Why) {
