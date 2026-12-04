@@ -1567,6 +1567,31 @@ fn the_lines_of_an_engine_cells_round_hold_the_line_of_the_waits_for_a_runs_jobs
     assert!(settle_lines(&h, "write").is_empty());
 }
 
+// The line of the waits for a run's jobs that a call of `run_tests` is given is drawn from the readings of every work of
+// the work's project, by the workflow's file name, and there is none for a work the driver does not hold. Reference:
+// `driver::history::line` of the two waits, nought each, is nought, which is a line; a workflow with one wait has none.
+// Fails where the line is empty, one of the workflow of too short a history is given, or a work that is not held is
+// given any. Well under a second alone, a store on disk; no other test holds the line a call is given.
+#[test]
+fn the_line_of_the_waits_for_a_runs_jobs_a_call_is_given_is_the_lines_of_the_works_project() {
+    let mut h = H::with_policy(vec![checked()], SLOTS, Some(a_model));
+    let (_, w) = h.add(new_item("a", &[], "checked"));
+    let (_, other) = h.add(new_item("b", &[], "checked"));
+    h.outside("main", "Main is at m1.");
+    comes_to_its_check(&mut h, w);
+    read_wait(&mut h, w, "run/1/round/1", "ci.yml", 0);
+    read_wait(&mut h, w, "run/1/round/2", "ci.yml", 0);
+    read_wait(&mut h, w, "run/1/round/3", "fast.yml", 9_000);
+    let given = [("ci.yml".to_string(), 0.0)].into();
+    assert_eq!(h.d().settle_lines(w), given);
+    assert_eq!(
+        h.d().settle_lines(other),
+        given,
+        "the waits of every work of the project count"
+    );
+    assert!(h.d().settle_lines(WorkNumber(999)).is_empty());
+}
+
 // The red of a project's main stands when the work that waits for it is paused by the owner and then cancelled, while
 // another work of the project has not ended: what is red on main does not depend on any work waiting for it. Reference:
 // acceptance 4 (the engineer's driver test of it has no real pause or cancel). Under a second alone, a store on disk.

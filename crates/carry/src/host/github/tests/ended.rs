@@ -178,6 +178,42 @@ async fn an_old_answer_confirmed_unchanged_does_not_hold_back_the_result_of_a_co
     );
 }
 
+// Where the workflow has no line and a job stays listed as not ended, the jobs are read every poll for the time the run
+// may take, one request each, charged to GitHub's limit since each is sent with no entity tag: the time over the poll
+// plus the first read. That is the cost the plan states in numbers (301 for the fast workflow's 25 minutes and 1,441 for
+// a full workflow's 2 hours, at 5 seconds), counted here at a poll of 1 second and a time of 10 seconds. Fails where the
+// reads are more or fewer, as where the poll is not slept or the wait ends at the first read.
+#[tokio::test]
+async fn a_job_that_stays_listed_as_not_ended_with_no_line_costs_a_request_each_poll_for_the_time_the_run_may_take() {
+    let hub = Hub::new().with(|config| {
+        config.ci.as_mut().expect("a declaration").fast.too_long = "10s".to_string();
+        config.fast_poll = Duration::from_secs(1);
+    });
+    let head = hub.committed().await;
+    hub.github().runs_go_on();
+    hub.github().fast(
+        &head,
+        vec![check("lint", Outcome::Pending)],
+        Some(("test-results", junit_green())),
+    );
+    let asked = named(&["tools::tests::a"], &["lint"]);
+    let before = std::cell::Cell::new(0);
+    let (said, ()) = tokio::join!(hub.named_check(&asked), async {
+        stopped_once_asked(&hub, 1).await;
+        until("a look at its jobs", || !hub.github().jobs_looked().is_empty()).await;
+        before.set(hub.github().jobs_looked_afresh());
+        hub.github().finish_runs();
+    });
+    tokio::time::resume();
+    let said = said.expect("said").expect("run");
+    assert!(said.contains("GitHub still lists it as in progress"), "{said}");
+    assert_eq!(
+        hub.github().jobs_looked_afresh() - before.get(),
+        11,
+        "a read at the start and one each second of ten"
+    );
+}
+
 // A look at a completed run's jobs sends no entity tag, so GitHub cannot say it is unchanged: an answer that says so is
 // refused and said, never taken as the jobs of the last look, which may be none and so read as every job ended.
 // Reference: GitHub's conditional requests answer 304 only to a request that carries an entity tag.
