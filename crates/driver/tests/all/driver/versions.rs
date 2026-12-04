@@ -1049,31 +1049,40 @@ fn a_cell_taken_out_is_read_as_the_latest_version_the_work_passed_through_has_it
 
 // The start that moves the works is a series of calls of the store, and the process may stop after any of them
 // (principle `effects-known-as-done`): the start after it, on the same flows, finds each work moved once and none
-// twice, and reads what each recorded through its move. Cut after each call in turn, until a start has all its calls.
-// Fails where a work is moved twice, or a move that was kept is not read, by the start after it. Runs in memory in tens
-// of milliseconds for each call cut.
+// twice, and reads what each recorded through its move. Cut after each call in turn, on a copy of one store, until a
+// start has all its calls. Fails where a work is moved twice, or a move that was kept is not read, by the start after
+// it. Runs in memory in tens of milliseconds in all: the store is built once and copied for each call cut.
 #[test]
 fn a_start_that_stopped_after_any_call_of_the_store_while_it_moved_the_works_is_finished_by_the_next() {
+    let mut h = H::with(vec![first()]);
+    let (_, a) = h.add_let_on(new_item("a", &[], "staged"));
+    h.hands_in(a, &[("text", None)]);
+    let (_, b) = h.add_let_on(new_item("b", &[], "staged"));
+    h.driver = None;
+    let clock = Time(h.clock);
+    let source = Connection::open(&h.db.path).expect("the database opens");
     let mut cut = 1;
     loop {
-        let mut h = H::with(vec![first()]);
-        let (_, a) = h.add_let_on(new_item("a", &[], "staged"));
-        h.hands_in(a, &[("text", None)]);
-        let (_, b) = h.add_let_on(new_item("b", &[], "staged"));
-        h.driver = None;
-        let (opened, _) = open_on_flows(&h.db, Plan::DieAfter { n: cut }, vec![renumbered()], Time(h.clock));
+        let copy = Db::new();
+        let at = copy.path.to_str().expect("the path is text");
+        source.execute("VACUUM INTO ?1", [at]).expect("the store is copied");
+        let (opened, _) = open_on_flows(&copy, Plan::DieAfter { n: cut }, vec![renumbered()], clock);
         let stopped = opened.is_err();
         drop(opened);
-        h.install(vec![renumbered()]);
+        let (again, _) = open_on_flows(&copy, Plan::Never, vec![renumbered()], clock);
+        let (driver, _) = again.expect("the start after it opens");
+        let reader = copy.open();
         for work in [a, b] {
-            let moves = h.reader.load(work).expect("the work loads").flows.len();
+            let moves = reader.load(work).expect("the work loads").flows.len();
             assert_eq!(
                 moves, 2,
                 "cut after call {cut}: the work {work:?} was added and moved once"
             );
-            assert!(h.d().work(work).expect("the work is there").on.installed());
+            assert!(driver.work(work).expect("the work is there").on.installed());
         }
-        assert_eq!(ran_at(&h, a), ["T1", "T3"], "cut after call {cut}");
+        let kept = driver.work(a).expect("the work is there");
+        let ran: Vec<String> = (kept.work.records.started.iter()).map(|s| s.cell.to_string()).collect();
+        assert_eq!(ran, ["T1", "T3"], "cut after call {cut}");
         if !stopped {
             break;
         }

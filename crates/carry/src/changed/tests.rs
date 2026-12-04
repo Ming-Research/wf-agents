@@ -147,7 +147,8 @@ async fn a_work_whose_head_main_never_held_keeps_the_base_it_left_main_at_as_mai
     let left = run(r, &["rev-parse", "main"]);
     let head = commit(&place.dir, "greeting.txt", "Hello, you.\n");
     crate::head::keep(&place, &head).await.unwrap();
-    // What the work wrote lands on main as a commit of its own, and main moves on.
+    // What the work wrote lands on main as a commit of its own, after another's, and main moves on.
+    commit(r, "elsewhere.txt", "Not the work's.\n");
     commit(r, "greeting.txt", "Hello, you.\n");
     commit(r, "later.txt", "Later.\n");
     git::remove(&repo.project, &place).await.unwrap();

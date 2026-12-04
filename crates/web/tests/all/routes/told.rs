@@ -583,7 +583,7 @@ impl Rounds for Unreadable {
         if self.fails.load(Ordering::SeqCst) {
             return Err(UNREADABLE.to_string());
         }
-        let done = vec![(1, Doing::Said("Hi.".to_string()))];
+        let done = [(1, Doing::Said("Hi.".to_string()))];
         let read = usize::try_from(from.at).unwrap();
         Ok(Doings {
             done: done[read..].to_vec(),
