@@ -30,7 +30,7 @@ use engine::{Came, Event};
 use flow::{CellSpec, Compiled, Kind};
 use store::{AccountKind, Item, WorkNumber};
 use tokio::sync::{mpsc, oneshot, watch};
-use work::{Fill, Given, Left, Measures, RanOn, Spent, Time, Why, Work};
+use work::{Fill, Given, Left, Measures, RanOn, Spent, Time, Took, Why, Work};
 
 use crate::Message;
 
@@ -135,8 +135,8 @@ pub trait Rounds: Send + Sync {
     /// process of the engine that ended, and what it took is what its stream says, as far as the carrier kept it; not
     /// known where that cannot be read. It is called off the loop, as [`Rounds::fork`] is, once as the engine starts for
     /// each such fork. Rounds carried out in no session have no fork, and say what they took is not known, as by default.
-    fn fork_left(&self, _left: ForkLeft) -> Pin<Box<dyn Future<Output = Spent> + Send + '_>> {
-        Box::pin(async { Spent::not_known() })
+    fn fork_left(&self, _left: ForkLeft) -> Pin<Box<dyn Future<Output = Took> + Send + '_>> {
+        Box::pin(async { Took::not_known() })
     }
 
     /// Sends the session a keep-warm ping, which only keeps its prompt cache from letting it go while its line waits:
@@ -253,14 +253,14 @@ pub struct ForkLeft {
     pub n: usize,
 }
 
-/// Why a fork could not be asked or gave no answer, what its program cost where it ran, and how many processes it
+/// Why a fork could not be asked or gave no answer, what its program took where it ran, and how many processes it
 /// left running in its group as it ended, which were stopped: a fork that ran spent money whether or not it answered,
 /// and that is recorded with the work, as what it left is. A fork refused before its program ran cost nothing and has
 /// none, and left nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ForkFailed {
     pub why: String,
-    pub spent: Option<Spent>,
+    pub took: Option<Took>,
     pub left: usize,
 }
 
@@ -268,7 +268,7 @@ impl From<String> for ForkFailed {
     fn from(why: String) -> Self {
         ForkFailed {
             why,
-            spent: None,
+            took: None,
             left: 0,
         }
     }
@@ -283,20 +283,20 @@ impl From<&str> for ForkFailed {
 impl std::fmt::Display for ForkFailed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.why)?;
-        match &self.spent {
-            Some(spent) if spent.unpriced => write!(
+        match &self.took {
+            Some(took) if took.unpriced => write!(
                 f,
                 " It cost more than ${:.4}: what some of its calls cost is not known.",
-                spent.usd_micros as f64 / 1e6
+                took.usd_micros as f64 / 1e6
             ),
-            Some(spent) => write!(f, " It cost ${:.4}.", spent.usd_micros as f64 / 1e6),
+            Some(took) => write!(f, " It cost ${:.4}.", took.usd_micros as f64 / 1e6),
             None => Ok(()),
         }
     }
 }
 
 /// What a fork answered: its return, as JSON, where it wrote one, and what its program said at its end; what the fork
-/// cost and its tokens; what its first call read from the cache, and what the session held as the fork
+/// took, its cost and tokens, which are all of a round's spend that a fork keeps; what its first call read from the cache, and what the session held as the fork
 /// began, the context the round it begins at ended with, in tokens, where each is known; how many minutes before the
 /// cache had let go what the fork begins with, where it had: the last call that read it was more than the cache's life
 /// before; the round asked of, by run and number; the later rounds of the session, which the fork leaves out, beginning
@@ -307,7 +307,7 @@ impl std::fmt::Display for ForkFailed {
 pub struct Forked {
     pub answer: Option<String>,
     pub text: String,
-    pub spent: Spent,
+    pub took: Took,
     pub read: Option<u64>,
     pub held: Option<u64>,
     pub expired: Option<u64>,

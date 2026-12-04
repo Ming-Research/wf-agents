@@ -2454,9 +2454,12 @@ mod tests {
             line: "engineer".to_string(),
             session: 0,
             spent: work::Spent {
-                usd_micros: 20_000,
-                uncached_tokens: 5,
-                cache_written_tokens: Some(2),
+                took: work::Took {
+                    usd_micros: 20_000,
+                    uncached_tokens: 5,
+                    cache_written_tokens: Some(2),
+                    ..work::Took::NOTHING
+                },
                 ..work::Spent::NOTHING
             },
             failed: None,
@@ -2465,12 +2468,14 @@ mod tests {
             at: decide::Seq(3),
             run: RunId(1),
             round: 1,
-            usd_micros: 300_000,
-            unpriced: false,
-            uncached_tokens: 120,
-            cache_written_tokens: Some(100),
-            cached_tokens: 18_100,
-            output_tokens: 30,
+            took: work::Took {
+                usd_micros: 300_000,
+                unpriced: false,
+                uncached_tokens: 120,
+                cache_written_tokens: Some(100),
+                cached_tokens: 18_100,
+                output_tokens: 30,
+            },
         });
         let spent = spent_in_all(&[], &work).expect("the records are sound");
         assert_eq!(

@@ -484,9 +484,12 @@ impl S {
     /// this context.
     fn ends(&mut self, context: u64, came: Came) {
         let spent = Spent {
-            uncached_tokens: 10,
+            took: Took {
+                uncached_tokens: 10,
+                usd_micros: self.usd,
+                ..Took::NOTHING
+            },
             context_tokens: Some(context),
-            usd_micros: self.usd,
             compactions: self.compactions,
             ..Spent::NOTHING
         };
@@ -545,9 +548,12 @@ impl S {
         let (run, _) = self.round();
         self.began();
         let spent = Spent {
-            uncached_tokens: 10,
+            took: Took {
+                uncached_tokens: 10,
+                usd_micros: self.usd,
+                ..Took::NOTHING
+            },
             context_tokens: Some(context),
-            usd_micros: self.usd,
             compactions: self.compactions,
             ..Spent::NOTHING
         };
@@ -704,7 +710,10 @@ fn a_flagged_round_of_a_store_kept_before_sessions_were_recorded_has_its_line_be
     assert_eq!(cell, "review");
     s.began();
     let spent = Spent {
-        uncached_tokens: 10,
+        took: Took {
+            uncached_tokens: 10,
+            ..Took::NOTHING
+        },
         context_tokens: Some(100),
         ..Spent::NOTHING
     };
@@ -757,7 +766,10 @@ fn a_round_under_way_as_a_store_kept_before_sessions_were_recorded_opens_goes_on
     let (review, _) = s.round();
     s.began();
     let spent = Spent {
-        uncached_tokens: 10,
+        took: Took {
+            uncached_tokens: 10,
+            ..Took::NOTHING
+        },
         context_tokens: Some(100),
         ..Spent::NOTHING
     };
@@ -967,7 +979,10 @@ fn a_flagged_round_whose_line_began_a_new_session_as_it_took_main_in_is_tried_ag
     });
     s.began();
     let spent = Spent {
-        uncached_tokens: 10,
+        took: Took {
+            uncached_tokens: 10,
+            ..Took::NOTHING
+        },
         context_tokens: Some(100),
         ..Spent::NOTHING
     };
@@ -1480,7 +1495,10 @@ fn a_line_that_waits_has_its_session_pinged_before_the_cache_lets_it_go_as_often
     // Ended, it is the session's last call: the next is due 55 minutes after it.
     s.clock = at + 5_000;
     let read = Spent {
-        cached_tokens: 100,
+        took: Took {
+            cached_tokens: 100,
+            ..Took::NOTHING
+        },
         context_tokens: Some(120),
         ..Spent::NOTHING
     };
@@ -1522,11 +1540,14 @@ fn a_session_is_pinged_as_often_as_the_works_own_reports_of_its_model_make_worth
     // What a call cost, as the program reports it, on a model whose token sent fresh costs four millionths of a dollar
     // and whose read from the cache a fifth of one: a write kept an hour costs eight, forty reads.
     let reported = |fresh: u64, written: u64, read: u64, output: u64| Spent {
-        usd_micros: 4 * (fresh + 2 * written + 5 * output) + read / 5,
-        uncached_tokens: fresh + written,
-        cache_written_tokens: Some(written),
-        cached_tokens: read,
-        output_tokens: output,
+        took: Took {
+            usd_micros: 4 * (fresh + 2 * written + 5 * output) + read / 5,
+            uncached_tokens: fresh + written,
+            cache_written_tokens: Some(written),
+            cached_tokens: read,
+            output_tokens: output,
+            ..Took::NOTHING
+        },
         context_tokens: Some(1_000),
         ..Spent::NOTHING
     };
@@ -1714,7 +1735,10 @@ fn a_wake_goes_through_no_works_sessions_again_while_nothing_changed() {
     assert_eq!(pings(&s, &todos), [("engineer".to_string(), 0)]);
     s.clock = at + 1_000;
     let read = Spent {
-        cached_tokens: 100,
+        took: Took {
+            cached_tokens: 100,
+            ..Took::NOTHING
+        },
         ..Spent::NOTHING
     };
     s.driver.happened(Time(s.clock), s.work, pinged(read, None)).unwrap();
@@ -2428,7 +2452,10 @@ fn a_round_of_another_line_begins_while_a_session_is_pinged() {
     // The ping ends beside it, and the review's round goes on.
     s.clock += 1_000;
     let read = Spent {
-        cached_tokens: 100,
+        took: Took {
+            cached_tokens: 100,
+            ..Took::NOTHING
+        },
         context_tokens: Some(120),
         ..Spent::NOTHING
     };
@@ -2830,7 +2857,10 @@ fn a_round_that_goes_on_in_its_session_has_the_return_before_it_and_one_that_beg
 /// What a ping that read the engineer's session from the cache took.
 fn read_the_session() -> Spent {
     Spent {
-        cached_tokens: 100,
+        took: Took {
+            cached_tokens: 100,
+            ..Took::NOTHING
+        },
         context_tokens: Some(120),
         ..Spent::NOTHING
     }

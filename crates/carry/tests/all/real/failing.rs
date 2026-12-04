@@ -247,7 +247,7 @@ async fn a_failed_round_whose_result_says_what_it_cost_is_charged_it_and_the_nex
     let calls = real.calls();
     assert_eq!(calls[1].session().0, "--resume");
     assert_eq!(kept.spent[&(plan_run, 2)].usd_micros, 50_000);
-    let total: u64 = kept.spent.values().map(|s| s.usd_micros).sum();
+    let total: u64 = kept.spent.values().map(|s| s.took.usd_micros).sum();
     assert!(
         total >= 850_000,
         "the work's total, {total}, leaves out the failed round"
@@ -271,7 +271,7 @@ async fn a_round_whose_program_crashed_before_its_result_has_a_cost_not_known_an
     let plan_run = kept.records.started[0].run;
     let spent = kept.spent[&(plan_run, 1)];
     assert_eq!(
-        (spent.usd_micros, spent.unpriced),
+        (spent.took.usd_micros, spent.took.unpriced),
         (0, true),
         "what it cost is not known"
     );

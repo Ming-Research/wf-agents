@@ -7,7 +7,7 @@ use decide::RunId;
 use engine::Event;
 use service::{Act, ForkFailed, Forked, Message, Refusal};
 use store::{AccountAct, WorkNumber};
-use work::{Left, Spent, Time};
+use work::{Left, Time, Took};
 
 use crate::works::failing::failing_as;
 use crate::works::{ACCOUNT, Pings, START, Trial};
@@ -70,11 +70,11 @@ impl Trial {
 }
 
 /// What a fork that answered returns, whatever it took.
-fn answered(spent: Spent) -> Forked {
+fn answered(took: Took) -> Forked {
     Forked {
         answer: Some("{}".to_string()),
         text: String::new(),
-        spent,
+        took,
         read: Some(25_800),
         held: Some(25_800),
         expired: None,
@@ -88,14 +88,14 @@ fn answered(spent: Spent) -> Forked {
     }
 }
 
-fn took() -> Spent {
-    Spent {
+fn took() -> Took {
+    Took {
         usd_micros: 81_000,
         uncached_tokens: 120,
         cache_written_tokens: Some(100),
         cached_tokens: 25_800,
         output_tokens: 30,
-        ..Spent::NOTHING
+        ..Took::NOTHING
     }
 }
 
@@ -158,7 +158,7 @@ async fn a_fork_that_answered_is_kept_with_the_work_as_the_round_it_was_asked_of
         Event::Forked {
             run,
             round: 1,
-            spent: took()
+            took: took()
         }
     );
     let kept = trial.work(work).forked;
@@ -166,11 +166,11 @@ async fn a_fork_that_answered_is_kept_with_the_work_as_the_round_it_was_asked_of
     assert_eq!((kept[0].run, kept[0].round), (run, 1));
     assert_eq!(
         (
-            kept[0].usd_micros,
-            kept[0].uncached_tokens,
-            kept[0].cache_written_tokens,
-            kept[0].cached_tokens,
-            kept[0].output_tokens
+            kept[0].took.usd_micros,
+            kept[0].took.uncached_tokens,
+            kept[0].took.cache_written_tokens,
+            kept[0].took.cached_tokens,
+            kept[0].took.output_tokens
         ),
         (81_000, 120, Some(100), 25_800, 30)
     );
@@ -184,7 +184,7 @@ async fn a_fork_that_ran_and_gave_no_answer_is_kept_with_what_it_took_and_says_w
     let run = trial.first_run(work).await;
     trial.will_answer(Err(ForkFailed {
         why: "The fork wrote no answer.".to_string(),
-        spent: Some(took()),
+        took: Some(took()),
         left: 2,
     }));
     let asked = trial.fork(work, run, "Which words can be read two ways?").await;
@@ -196,7 +196,7 @@ async fn a_fork_that_ran_and_gave_no_answer_is_kept_with_what_it_took_and_says_w
     trial.until_forked().await;
     let kept = trial.work(work);
     assert_eq!(kept.forked.len(), 1);
-    assert_eq!(kept.forked[0].usd_micros, 81_000);
+    assert_eq!(kept.forked[0].took.usd_micros, 81_000);
     // What its program left running is kept with the round it was asked of, before what it took.
     let left: Vec<_> = (kept.left_behind.iter()).map(|l| (l.of.clone(), l.processes)).collect();
     assert_eq!(left, [(Left::Fork { run, round: 1 }, 2)]);
@@ -218,7 +218,7 @@ async fn a_fork_refused_before_its_program_ran_is_kept_nowhere_and_the_next_one_
     assert!(trial.work(work).forked.is_empty());
     assert!(trial.work(work).left_behind.is_empty());
     // The next fork's entry is the first the loop is sent of forks: the refused one sent none.
-    let next = Spent {
+    let next = Took {
         usd_micros: 7_000,
         ..took()
     };
@@ -230,7 +230,7 @@ async fn a_fork_refused_before_its_program_ran_is_kept_nowhere_and_the_next_one_
         Event::Forked {
             run,
             round: 1,
-            spent: next
+            took: next
         }
     );
     assert_eq!(trial.work(work).forked.len(), 1);
@@ -333,7 +333,7 @@ async fn a_fork_whose_request_is_given_up_is_cut_and_kept_with_what_it_took() {
         Event::Forked {
             run,
             round: 1,
-            spent: super::what_a_cut_fork_took()
+            took: super::what_a_cut_fork_took()
         }
     );
     assert!(work::unended_forks(&trial.work(work)).is_empty());
@@ -367,7 +367,10 @@ async fn a_fork_the_engine_ended_on_is_kept_with_what_it_took_as_the_engine_star
     let kept = trial.work(work);
     assert!(work::unended_forks(&kept).is_empty());
     assert_eq!(kept.forked.len(), 1);
-    assert_eq!(kept.forked[0].usd_micros, super::what_a_left_fork_took().usd_micros);
+    assert_eq!(
+        kept.forked[0].took.usd_micros,
+        super::what_a_left_fork_took().usd_micros
+    );
     assert_eq!((kept.forked[0].run, kept.forked[0].round), (run, 1));
     let lefts: Vec<_> = (trial.forks.script.lock().expect("the forks").lefts.iter())
         .map(|l| (l.work, l.run, l.round, l.n))
@@ -400,7 +403,7 @@ async fn a_fork_whose_carrier_broke_after_it_began_is_ended_by_a_spend_not_known
         Event::Forked {
             run,
             round: 1,
-            spent: Spent::not_known()
+            took: Took::not_known()
         }
     );
     assert!(
@@ -511,7 +514,10 @@ async fn forks_the_engine_ended_on_are_recorded_for_a_work_that_ended_and_for_on
             work.0
         );
         assert_eq!(kept.forked.len(), 1, "work {}", work.0);
-        assert_eq!(kept.forked[0].usd_micros, super::what_a_left_fork_took().usd_micros);
+        assert_eq!(
+            kept.forked[0].took.usd_micros,
+            super::what_a_left_fork_took().usd_micros
+        );
     }
     let mut lefts: Vec<_> = (trial.forks.script.lock().expect("the forks").lefts.iter())
         .map(|l| (l.work, l.run, l.round, l.n))

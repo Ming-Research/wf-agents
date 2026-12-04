@@ -626,15 +626,15 @@ impl Service {
             }
         }
         for (number, run, round, left) in lefts {
-            let spent = match left {
+            let took = match left {
                 Ok(left) => self.carriers.agents.fork_left(left).await,
                 Err(why) => {
                     engine_log::say!("{number}: what a fork the engine ended on took is not known: {why}");
-                    work::Spent::not_known()
+                    work::Took::not_known()
                 }
             };
             let now = self.now()?;
-            let todos = self.give_event(now, number, Event::Forked { run, round, spent })?;
+            let todos = self.give_event(now, number, Event::Forked { run, round, took })?;
             self.hand(now, todos)?;
         }
         Ok(())
@@ -2309,11 +2309,11 @@ impl Handle {
                 // A fork whose task ended without saying what it took: what it took is not known, and the work keeps
                 // that, as it keeps the end of every fork it recorded the beginning of.
                 if began_recorded.recorded() {
-                    let spent = work::Spent::not_known();
+                    let took = work::Took::not_known();
                     // default: the send fails only where the loop has ended, so no one is left to tell.
                     let _ = (self.to).send(Message::Happened {
                         work,
-                        event: Event::Forked { run, round, spent },
+                        event: Event::Forked { run, round, took },
                     });
                 }
                 Ok(Some(Err(format!("The fork's task failed: {e}"))))
@@ -2509,18 +2509,18 @@ fn kind_of(kept: &driver::Kept<'_>, cell: &CellId) -> Option<Kind> {
 /// any, then what it took; nothing for one refused before its program ran, which took nothing and left nothing,
 /// unless the work recorded that it began, which only an entry of what it took ends.
 fn fork_events(run: RunId, round: usize, asked: &Result<Forked, ForkFailed>, began: bool) -> Vec<Event> {
-    let (spent, left) = match asked {
-        Ok(forked) => (Some(forked.spent), forked.left),
-        Err(failed) => (failed.spent, failed.left),
+    let (took, left) = match asked {
+        Ok(forked) => (Some(forked.took), forked.left),
+        Err(failed) => (failed.took, failed.left),
     };
     let left = (left > 0).then_some(Event::LeftBehind {
         of: work::Left::Fork { run, round },
         processes: left,
     });
     // A fork whose beginning was recorded is ended by an entry of what it took: nothing, where it made no call.
-    let spent = spent.or(began.then_some(work::Spent::NOTHING));
-    let spent = spent.map(|spent| Event::Forked { run, round, spent });
-    left.into_iter().chain(spent).collect()
+    let took = took.or(began.then_some(work::Took::NOTHING));
+    let took = took.map(|took| Event::Forked { run, round, took });
+    left.into_iter().chain(took).collect()
 }
 
 /// What cuts a fork when whoever asked it gives the request up: dropped, it sets the way the fork's carrier is told to
@@ -2609,15 +2609,15 @@ mod tests {
     // began has the one entry that ends it. Fails where a begun fork that took nothing is left with no end.
     #[test]
     fn a_fork_that_ran_is_kept_whether_it_answered_or_failed_and_one_refused_before_it_ran_is_not() {
-        let spent = work::Spent {
+        let cost = work::Took {
             usd_micros: 400_000,
             uncached_tokens: 120,
-            ..work::Spent::NOTHING
+            ..work::Took::NOTHING
         };
         let forked = |left| Forked {
             answer: None,
             text: "It said this.".to_string(),
-            spent,
+            took: cost,
             read: Some(9_000),
             held: Some(10_000),
             expired: None,
@@ -2632,7 +2632,7 @@ mod tests {
         let took = Event::Forked {
             run: RunId(7),
             round: 1,
-            spent,
+            took: cost,
         };
         let left = |processes| Event::LeftBehind {
             of: work::Left::Fork {
@@ -2648,7 +2648,7 @@ mod tests {
         assert_eq!(fork_events(RunId(7), 1, &Ok(forked(2)), false), [left(2), took.clone()]);
         let failed = |left| ForkFailed {
             why: "The fork wrote no answer.".to_string(),
-            spent: Some(spent),
+            took: Some(cost),
             left,
         };
         assert_eq!(
@@ -2665,7 +2665,7 @@ mod tests {
         let nothing = Event::Forked {
             run: RunId(7),
             round: 1,
-            spent: work::Spent::NOTHING,
+            took: work::Took::NOTHING,
         };
         assert_eq!(fork_events(RunId(7), 1, &Err(refused), true), [nothing]);
         // One that took something is ended by that, begun or not.

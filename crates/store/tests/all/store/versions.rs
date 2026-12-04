@@ -319,25 +319,25 @@ fn the_forks_of_a_work_read_back_as_written_each_with_its_round_and_what_it_took
     let mut d = Driver::new();
     history(&mut d);
     let run = d.work.records.rounds[0].run;
-    let spent = |usd_micros| Spent {
+    let took = |usd_micros| Took {
         usd_micros,
         uncached_tokens: 120,
         cache_written_tokens: Some(100),
         cached_tokens: 18_100,
         output_tokens: 30,
-        ..Spent::NOTHING
+        ..Took::NOTHING
     };
     d.on(Event::ForkBegan { run, round: 1, n: 1 });
     d.on(Event::Forked {
         run,
         round: 1,
-        spent: spent(400_000),
+        took: took(400_000),
     });
     store.save(number, &d.work).expect("the work is saved with a fork");
     d.on(Event::Forked {
         run,
         round: 1,
-        spent: spent(250_000),
+        took: took(250_000),
     });
     store
         .save(number, &d.work)
@@ -346,7 +346,7 @@ fn the_forks_of_a_work_read_back_as_written_each_with_its_round_and_what_it_took
     let loaded = db.open().load(number).expect("the work loads");
     assert_eq!(loaded.forked, d.work.forked);
     assert_eq!(
-        (loaded.forked[0].usd_micros, loaded.forked[1].usd_micros),
+        (loaded.forked[0].took.usd_micros, loaded.forked[1].took.usd_micros),
         (400_000, 250_000)
     );
     assert_eq!(loaded.fork_began, d.work.fork_began);
@@ -430,9 +430,9 @@ fn a_work_changed_at_or_lacking_an_entry_of_its_moves_its_time_or_its_forks_is_r
     d.on(Event::Forked {
         run,
         round: 1,
-        spent: Spent {
+        took: Took {
             usd_micros: 400_000,
-            ..Spent::NOTHING
+            ..Took::NOTHING
         },
     });
     d.work

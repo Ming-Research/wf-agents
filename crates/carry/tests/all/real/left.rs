@@ -116,7 +116,7 @@ async fn a_round_whose_program_took_its_message_in_before_its_engine_ended_fails
     // No earlier report of the work prices its one call's model: what it cost is not known, and the work waits for the
     // owner, who lets it on.
     let spent = kept.spent[&(plan, 1)];
-    assert_eq!((spent.usd_micros, spent.unpriced), (0, true));
+    assert_eq!((spent.took.usd_micros, spent.took.unpriced), (0, true));
     assert!(decide::paused(&kept.records), "the work waits for the owner");
     real.act(work, Act::Resume);
     let (first, next) = told_next(&mut real, work, plan).await;
@@ -165,7 +165,7 @@ async fn a_left_try_whose_round_now_fails_for_its_item_s_level_is_counted() {
     let spent = kept
         .spent
         .get(&(plan, 1))
-        .map(|spent| (spent.usd_micros, spent.unpriced));
+        .map(|spent| (spent.took.usd_micros, spent.took.unpriced));
     assert_eq!(spent, Some((0, true)), "what the try took");
 }
 

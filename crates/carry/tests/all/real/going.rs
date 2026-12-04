@@ -1,7 +1,7 @@
 //! A work goes through its flow to its merge, its agents run by the command line in the work's worktree.
 
 use service::Act;
-use work::Spent;
+use work::{Spent, Took};
 
 use crate::real::{Fake, NAMED, On, Real, ended, git_in};
 
@@ -50,11 +50,14 @@ async fn a_work_goes_to_its_merge_with_the_command_line() {
     // Each round costs what its own result says it spent, whether it begins its session or goes on in it.
     let spent: Vec<Spent> = kept.spent.values().copied().collect();
     let plan_spent = Spent {
-        usd_micros: 10_000,
-        uncached_tokens: 15,
-        cache_written_tokens: Some(5),
-        cached_tokens: 100,
-        output_tokens: 20,
+        took: Took {
+            usd_micros: 10_000,
+            uncached_tokens: 15,
+            cache_written_tokens: Some(5),
+            cached_tokens: 100,
+            output_tokens: 20,
+            ..Took::NOTHING
+        },
         ..Spent::NOTHING
     };
     assert_eq!(spent[0], plan_spent);
@@ -273,7 +276,7 @@ async fn a_round_whose_result_does_not_say_what_it_spent_has_a_cost_not_known_wh
     let plan_run = kept.records.started[0].run;
     // Not the $9.99 the session's total says, and not nothing: not known.
     let spent = kept.spent[&(plan_run, 1)];
-    assert_eq!((spent.usd_micros, spent.unpriced), (0, true));
+    assert_eq!((spent.took.usd_micros, spent.took.unpriced), (0, true));
     let measures = work::measured::of_round(&kept.measured, plan_run, 1).expect("the round's try is measured");
     assert!(measures.priced, "what it took is worked out from its calls");
     real.until(|real| decide::paused(&real.work(work).records)).await;

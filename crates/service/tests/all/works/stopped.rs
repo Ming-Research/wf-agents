@@ -14,7 +14,7 @@ use store::{
     AccountAct, AccountKind, Item, ItemChange, ItemNumber, Observations, Storage, Store, WorkHead, WorkNumber,
 };
 use tokio::sync::oneshot;
-use work::{Spent, Time, Work};
+use work::{Time, Took, Work};
 
 use crate::works::{START, act_on, add_to, deliver_flow, new_item, trial_flow};
 
@@ -856,7 +856,7 @@ async fn a_beginning_the_store_did_not_keep_is_not_given_again_and_the_next_fork
     let ends = Event::Forked {
         run,
         round: 1,
-        spent: Spent::NOTHING,
+        took: Took::NOTHING,
     };
     service
         .take(Message::Happened { work, event: ends })

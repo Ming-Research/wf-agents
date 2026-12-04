@@ -673,10 +673,14 @@ async fn a_round_is_counted_from_its_hooks_calls_and_priced_at_the_settings_pric
     let kept = real.work(work);
     let spent = kept.spent[&(plan_run, 1)];
     assert_eq!(
-        (spent.uncached_tokens, spent.cached_tokens, spent.output_tokens),
+        (
+            spent.took.uncached_tokens,
+            spent.took.cached_tokens,
+            spent.took.output_tokens
+        ),
         (100, 1000, 10)
     );
-    assert_eq!((spent.usd_micros, spent.unpriced), (250 + 250 + 150, false));
+    assert_eq!((spent.took.usd_micros, spent.took.unpriced), (250 + 250 + 150, false));
     let stream = real
         .data
         .join(format!("rounds/{}/{}-1.stream.jsonl", work.0, plan_run.0));
@@ -769,10 +773,7 @@ async fn a_fork_is_priced_at_the_settings_prices_and_one_its_stream_says_will_no
         .fork(fork_request(&real, work, build, "Why the build?"))
         .await)
         .expect("the fork at the session's end runs");
-    assert_eq!(
-        (forked.spent.usd_micros, forked.spent.unpriced),
-        (250 + 250 + 150, false)
-    );
+    assert_eq!((forked.took.usd_micros, forked.took.unpriced), (250 + 250 + 150, false));
     std::fs::write(calls(&real).join("stop"), "").expect("the script is told to say it");
     let stopped = tokio::time::timeout(
         Duration::from_secs(20),
@@ -785,7 +786,7 @@ async fn a_fork_is_priced_at_the_settings_prices_and_one_its_stream_says_will_no
         stopped.why,
         "The engine stopped the command line, whose stream said it would not end by itself: {\"stop\":true}"
     );
-    let cost = |failed: &service::ForkFailed| failed.spent.map(|spent| (spent.usd_micros, spent.unpriced));
+    let cost = |failed: &service::ForkFailed| failed.took.map(|took| (took.usd_micros, took.unpriced));
     assert_eq!(cost(&stopped), Some((250 + 250 + 150, false)));
     std::fs::write(calls(&real).join("unreadable"), "").expect("the script is told to make it");
     let unread = tokio::time::timeout(
@@ -980,7 +981,7 @@ async fn a_round_runs_with_the_programs_own_arguments_token_and_form_and_its_ret
     assert_eq!(said, ["stand-in-1"]);
     // Its cost, which it reports none of, not known.
     let spent = kept.spent[&(plan_run, 1)];
-    assert_eq!((spent.usd_micros, spent.unpriced), (0, true));
+    assert_eq!((spent.took.usd_micros, spent.took.unpriced), (0, true));
 }
 
 // A line's next round under a program that names its sessions goes on in the session the program named in the line's
