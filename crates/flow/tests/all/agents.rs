@@ -339,9 +339,14 @@ fn what_the_installation_once_held_of_a_project_is_read_from_its_declaration() {
 #[test]
 fn a_declaration_that_merges_by_rebase_is_refused_saying_why() {
     let text = declaration_text();
-    let refused = declared(&format!("{text}\n[pull_request]\nmerge_method = \"rebase\"\ndelete_branch = true\n"))
-        .expect_err("refused");
-    assert!(refused.contains("pull_request.merge_method: rebase is not taken"), "{refused}");
+    let refused = declared(&format!(
+        "{text}\n[pull_request]\nmerge_method = \"rebase\"\ndelete_branch = true\n"
+    ))
+    .expect_err("refused");
+    assert!(
+        refused.contains("pull_request.merge_method: rebase is not taken"),
+        "{refused}"
+    );
     assert!(refused.contains("one of squash, merge"), "{refused}");
 }
 

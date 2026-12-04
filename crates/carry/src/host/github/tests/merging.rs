@@ -84,7 +84,10 @@ fn not_landed(pull: u64) -> engine::Event {
 
 /// Who wrote and who committed the commit, in the bare repository on GitHub, as `<author>|<committer>`.
 fn by(hub: &Hub, commit: &str) -> String {
-    run(&hub.github().bare, &["log", "-1", "--format=%an <%ae>|%cn <%ce>", commit])
+    run(
+        &hub.github().bare,
+        &["log", "-1", "--format=%an <%ae>|%cn <%ce>", commit],
+    )
 }
 
 /// The tree of the commit, in the bare repository on GitHub.
@@ -114,7 +117,11 @@ async fn a_merge_request_is_kept_before_it_is_sent_and_a_push_that_lands_settles
     let parents = run(&hub.github().bare, &["rev-parse", &format!("{landed}^@")]);
     assert_eq!(parents, before, "main's head before is its one parent");
     assert_eq!(tree(&hub, &landed), tree(&hub, &head), "the tree judged");
-    assert_eq!(hub.pushed(), landed, "the pull request's branch is at the commit that landed");
+    assert_eq!(
+        hub.pushed(),
+        landed,
+        "the pull request's branch is at the commit that landed"
+    );
 }
 
 // A request the engine did not keep is not sent: a loop that keeps none, or that has ended, leaves main on GitHub as it

@@ -146,7 +146,10 @@ fn the_identity_of_the_commits_is_required_and_named_where_it_is_missing() {
     assert!(says(&faults, "commits.email: missing."), "{faults:?}");
     assert!(!says(&faults, "commits.name"), "{faults:?}");
     let faults = faults_of(&SAMPLE.replace("name = \"The Owner\"", "name = \"The <Owner>\""));
-    assert!(says(&faults, "commits.name: \"The <Owner>\" cannot be written"), "{faults:?}");
+    assert!(
+        says(&faults, "commits.name: \"The <Owner>\" cannot be written"),
+        "{faults:?}"
+    );
 }
 
 // Git's variables of who makes a commit are the engine's to give every round, from `[commits]`: kept of the engine's
@@ -156,7 +159,12 @@ fn the_identity_of_the_commits_is_required_and_named_where_it_is_missing() {
 fn gits_variables_of_who_makes_a_commit_are_refused_in_agents_env() {
     let at = "slots = 2\n";
     assert!(SAMPLE.contains(at), "the sample writes the slots");
-    for variable in ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"] {
+    for variable in [
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_COMMITTER_NAME",
+        "GIT_COMMITTER_EMAIL",
+    ] {
         let faults = faults_of(&SAMPLE.replacen(at, &format!("{at}env = [\"{variable}\"]\n"), 1));
         let said = format!("agents.env: {variable} is the carrier's own");
         assert!(says(&faults, &said), "{variable}: {faults:?}");

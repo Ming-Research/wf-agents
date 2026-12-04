@@ -242,17 +242,30 @@ async fn the_commits_not_by_the_identity_are_those_the_branch_holds_and_main_doe
     let repo = Repo::new("true");
     let dir = &repo.project.repo;
     let as_other = ["-c", "user.name=Other", "-c", "user.email=other@example.com"];
-    run(dir, &[&as_other[..], &["commit", "-q", "--allow-empty", "-m", "Main's"]].concat());
+    run(
+        dir,
+        &[&as_other[..], &["commit", "-q", "--allow-empty", "-m", "Main's"]].concat(),
+    );
     let main = run(dir, &["rev-parse", "HEAD"]);
     run(dir, &["switch", "-q", "-c", "side"]);
     commit(dir, "mine.txt", "Mine.\n");
     let identity = tester();
     assert_eq!(not_by(dir, &main, "side", &identity).await, Ok(Vec::new()));
     let empty = ["commit", "-q", "--allow-empty", "-m"];
-    run(dir, &[&empty[..], &["Written by another", "--author=Other <other@example.com>"]].concat());
+    run(
+        dir,
+        &[
+            &empty[..],
+            &["Written by another", "--author=Other <other@example.com>"],
+        ]
+        .concat(),
+    );
     let written = run(dir, &["rev-parse", "HEAD"]);
     let by_tester = "--author=Tester <tester@example.com>";
-    run(dir, &[&as_other[..], &empty[..], &["Committed by another", by_tester]].concat());
+    run(
+        dir,
+        &[&as_other[..], &empty[..], &["Committed by another", by_tester]].concat(),
+    );
     let committed = run(dir, &["rev-parse", "HEAD"]);
     commit(dir, "after.txt", "After.\n");
     let (other, ours) = ("Other <other@example.com>".to_string(), identity.written());

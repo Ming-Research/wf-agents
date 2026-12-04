@@ -145,7 +145,9 @@ pub(crate) async fn not_by(dir: &Path, base: &str, tip: &str, identity: &Identit
     for line in listed.lines().filter(|line| !line.is_empty()) {
         let fields: Vec<&str> = line.split('\0').collect();
         let [commit, author, committer] = fields.as_slice() else {
-            return Err(format!("git log said {line:?} of a commit, which is not its three fields"));
+            return Err(format!(
+                "git log said {line:?} of a commit, which is not its three fields"
+            ));
         };
         if *author != written || *committer != written {
             found.push(NotBy {

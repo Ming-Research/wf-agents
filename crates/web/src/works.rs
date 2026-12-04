@@ -6600,15 +6600,15 @@ pub(crate) mod tests {
             (
                 UnmetOf::NotByIdentity {
                     commit: "0be2cab".to_string(),
-                    author: "wf-agents <wf-agents@localhost>".to_string(),
-                    committer: "wf-agents <wf-agents@localhost>".to_string(),
+                    author: "Other <other@example.com>".to_string(),
+                    committer: "Other <other@example.com>".to_string(),
                     identity: "The Owner <owner@example.com>".to_string(),
                 },
                 "not_by_identity",
                 vec![
                     ("commit", "0be2cab"),
-                    ("author", "wf-agents <wf-agents@localhost>"),
-                    ("committer", "wf-agents <wf-agents@localhost>"),
+                    ("author", "Other <other@example.com>"),
+                    ("committer", "Other <other@example.com>"),
                     ("identity", "The Owner <owner@example.com>"),
                 ],
             ),

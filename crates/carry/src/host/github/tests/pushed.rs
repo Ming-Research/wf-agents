@@ -53,7 +53,6 @@ fn a_push_is_a_fault_of_githubs_where_it_says_failed_or_internal_server_error_or
     }
 }
 
-
 // The commit a call of `run_tests` pushes to run it, and the commit a check pushes, that GitHub's server fails to take is held:
 // the call is not given the failure as a result of the check, and the check's round is waited out and counts toward
 // no pause. A push the server rejects with its hook, which says nothing of a fault, is a refusal no wait mends.

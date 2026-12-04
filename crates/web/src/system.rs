@@ -1868,6 +1868,7 @@ impl System {
             let mut reading = outside::read(line, &works);
             reading.commits.retain(|commit| within(commit.time));
             reading.unreachable.retain(|merge| within(merge.at));
+            reading.not_by.retain(|commit| within(commit.time));
             for commit in &reading.commits {
                 if let Some(week) = week_of(&mut counted, commit.time) {
                     week.outside_main += 1;
@@ -1885,6 +1886,7 @@ impl System {
                 untold: reading.untold,
                 commits: reading.commits,
                 unreachable: reading.unreachable,
+                not_by: reading.not_by,
             });
         }
         system.weeks = counted.into_values().rev().collect();

@@ -136,7 +136,10 @@ impl<A: Api> GitHub<A> {
             // A push whose answer was lost, or that GitHub failed of its own, says nothing of whether it landed: the
             // next round reads main.
             Err(failed) => Err(NotMerged::Failed(failed.said(|why| {
-                format!("the push of {landing}, the merge of the pull request {}: {why}", open.url)
+                format!(
+                    "the push of {landing}, the merge of the pull request {}: {why}",
+                    open.url
+                )
             }))),
         }
     }
@@ -169,7 +172,9 @@ impl<A: Api> GitHub<A> {
                 let tree = git::git(Git::Read, repo, &["rev-parse", &format!("{checked}^{{tree}}")]).await?;
                 let next: Vec<&str> = line.lines().next().unwrap_or_default().split(' ').collect();
                 Ok(match next.as_slice() {
-                    [commit, landed_tree, parent] if *parent == base && *landed_tree == tree => Some(commit.to_string()),
+                    [commit, landed_tree, parent] if *parent == base && *landed_tree == tree => {
+                        Some(commit.to_string())
+                    }
                     _ => None,
                 })
             }
@@ -228,7 +233,13 @@ impl<A: Api> GitHub<A> {
         let lease = format!("--force-with-lease={reference}:{checked}");
         let to_main = format!("{landing}:refs/heads/{}", self.project.main);
         let to_branch = format!("{landing}:{reference}");
-        let mut args = vec!["push", "--porcelain", "--atomic", "--no-verify", "--recurse-submodules=no"];
+        let mut args = vec![
+            "push",
+            "--porcelain",
+            "--atomic",
+            "--no-verify",
+            "--recurse-submodules=no",
+        ];
         if method == Method::Squash {
             args.push(&lease);
         }
@@ -244,8 +255,7 @@ impl<A: Api> GitHub<A> {
         let words = format!("{}\n{}", pushed.out, pushed.err).trim().to_string();
         // `--porcelain` gives each reference a line that begins with a flag, `!` for one refused, and for one whose
         // answer the remote never gave, `[remote failure]`, which says nothing of whether it landed.
-        let refused = (pushed.out.lines())
-            .any(|line| line.starts_with('!') && !line.contains("[remote failure]"));
+        let refused = (pushed.out.lines()).any(|line| line.starts_with('!') && !line.contains("[remote failure]"));
         match (refused, super::push_fault(&words)) {
             (true, None) => Ok(Pushed::Refused(words)),
             (_, Some(obstacle)) => Err(Failed::held(words, obstacle, None)),

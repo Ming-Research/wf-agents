@@ -1,8 +1,10 @@
 # What GitHub says of a merge request whose answer the engine did not get, read on 2026-12-03
 
 Item #666. Whom it serves: the change of how the GitHub host merges a pull request and settles the merge requests it
-kept (`GitHub::merge` in `crates/carry/src/host/github.rs`, the `Api` trait in `crates/carry/src/host/github/api.rs`),
-and the reviews that judge it. It is kept until the host merges through another GitHub API, and then replaced.
+kept, and the reviews that judge it. Since item #694 the host asks GitHub to merge nothing: it pushes a commit of its
+own to main and settles each request by what main holds (decision the-engine-makes-the-commit-that-lands-on-main,
+`crates/carry/src/host/github/merging.rs`). It is kept as the evidence that what GitHub says of a pull request does not
+settle a request in doubt, and removed when that decision is.
 
 No experiment was run. An agent reaches no remote (principle `refuse-as-little-as-must-be`), and no stand-in makes
 GitHub slow enough to land a merge after its answer. What follows was read from GitHub's documents and the engine's

@@ -2695,7 +2695,10 @@ pub(crate) mod tests {
             started.place.dir.join("weather.txt").is_file(),
             "the worktree holds main's change"
         );
-        let by = run(&repo.project.repo, &["log", "-1", "--format=%an <%ae>|%cn <%ce>", &head]);
+        let by = run(
+            &repo.project.repo,
+            &["log", "-1", "--format=%an <%ae>|%cn <%ce>", &head],
+        );
         let identity = repo.project.identity.written();
         assert_eq!(by, format!("{identity}|{identity}"), "the engine made the commit");
         assert_eq!(host.asked(), [Asked::Main, Asked::Verdict(head)]);
@@ -3617,9 +3620,10 @@ pub(crate) mod tests {
         let host = Arc::new(Fake::new(&next));
         host.pulled(std::collections::BTreeMap::from([(next.clone(), vec![7, 9])]));
         let (_, watching, _, first) = first_look(&repo, &host, still()).await;
-        let Ok(Some(commits)) = first else {
+        let Ok(Some(read)) = first else {
             panic!("the commits are said: {first:?}");
         };
+        let commits = read.commits;
         assert_eq!(
             commits.iter().map(|c| c.sha.as_str()).collect::<Vec<_>>(),
             [base.as_str(), next.as_str()]
@@ -3627,6 +3631,67 @@ pub(crate) mod tests {
         assert_eq!(commits[1].pulls, [7, 9]);
         assert_eq!(commits[0].pulls, Vec::<u64>::new());
         assert_eq!(commits[1].subject, "Write next.txt");
+        assert_eq!(commits[1].author, "Tester");
+        assert_eq!(read.not_by, Vec::new(), "every commit is by the identity");
+        watching.abort();
+    }
+
+    // A commit by another that a merge brought into main by its second parent is said with who wrote and who committed
+    // it, and so is the merge, committed by another; the commits by the identity are not, and the line is main's first
+    // parents alone. Fails where the look reads only the first-parent line, which leaves out the commit a merge brought
+    // in.
+    #[tokio::test]
+    async fn the_line_watch_says_each_commit_main_holds_by_another_whatever_parent_brought_it() {
+        let repo = Repo::new("true");
+        let dir = &repo.project.repo;
+        let base = run(dir, &["rev-parse", "main"]);
+        run(dir, &["switch", "-q", "-c", "side"]);
+        let as_other = ["-c", "user.name=Other", "-c", "user.email=other@example.com"];
+        run(
+            dir,
+            &[&as_other[..], &["commit", "-q", "--allow-empty", "-m", "Other's"]].concat(),
+        );
+        let side = run(dir, &["rev-parse", "HEAD"]);
+        run(dir, &["switch", "-q", "main"]);
+        let ours = commit(dir, "ours.txt", "Ours.\n");
+        let as_github = ["-c", "user.name=GitHub", "-c", "user.email=noreply@github.com"];
+        run(
+            dir,
+            &[&as_github[..], &["merge", "-q", "--no-ff", "--no-edit", "side"]].concat(),
+        );
+        let merged = run(dir, &["rev-parse", "HEAD"]);
+        let host = Arc::new(Fake::new(&merged));
+        host.pulled(std::collections::BTreeMap::new());
+        let (_, watching, _, first) = first_look(&repo, &host, still()).await;
+        let Ok(Some(read)) = first else {
+            panic!("the commits are said: {first:?}");
+        };
+        let on_line: Vec<&str> = read.commits.iter().map(|c| c.sha.as_str()).collect();
+        assert_eq!(on_line, [base.as_str(), ours.as_str(), merged.as_str()]);
+        let named: Vec<(&str, &str, &str)> = (read.not_by.iter())
+            .map(|c| (c.sha.as_str(), c.author.as_str(), c.committer.as_str()))
+            .collect();
+        let (other, github) = ("Other <other@example.com>", "GitHub <noreply@github.com>");
+        assert_eq!(
+            named,
+            [(side.as_str(), other, other), (merged.as_str(), github, github)]
+        );
+        watching.abort();
+    }
+
+    // One look of the line watch at a head it has not read starts git three times, as when it read the first-parent line
+    // alone: the repository's configuration, main's head, and one log of main's commits, from which both the line and the
+    // commits by another come. Fails where the commits by another are read by a start of their own.
+    #[tokio::test]
+    async fn a_look_of_the_line_watch_starts_git_three_times() {
+        let repo = Repo::new("true");
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let host = Arc::new(Fake::new(&main));
+        host.pulled(std::collections::BTreeMap::new());
+        let look = first_look(&repo, &host, still());
+        let ((_, watching, _, first), starts) = crate::git::tests::starts::counted(&repo, look).await;
+        assert!(matches!(first, Ok(Some(_))), "{first:?}");
+        crate::git::tests::starts::made(&starts, &[("git read", 3)]);
         watching.abort();
     }
 
@@ -3781,7 +3846,10 @@ pub(crate) mod tests {
         let dir = &started.place.dir;
         let main = run(&repo.project.repo, &["rev-parse", "main"]);
         let by_other = ["-c", "user.name=Other", "-c", "user.email=other@example.com"];
-        run(dir, &[&by_other[..], &["commit", "-q", "--allow-empty", "-m", "Other's"]].concat());
+        run(
+            dir,
+            &[&by_other[..], &["commit", "-q", "--allow-empty", "-m", "Other's"]].concat(),
+        );
         let other = run(dir, &["rev-parse", "HEAD"]);
         let head = commit(dir, "farewell.txt", "Bye.\n");
         let place = repo.place(WORK);
@@ -3790,7 +3858,9 @@ pub(crate) mod tests {
             panic!("{refused:?}");
         };
         assert!(
-            failed.why.contains(&format!("{other} by Other <other@example.com>, committed by Other <other@example.com>")),
+            failed.why.contains(&format!(
+                "{other} by Other <other@example.com>, committed by Other <other@example.com>"
+            )),
             "{failed:?}"
         );
         assert_eq!(run(&repo.project.repo, &["rev-parse", "main"]), main, "it merged");
@@ -3800,7 +3870,10 @@ pub(crate) mod tests {
         run(&repo.project.repo, &["config", "user.email", "someone@example.com"]);
         let merged = (host.merge(&branch(&place), Some(&head), &mut Stop::never()).await).expect("it merges");
         let identity = repo.project.identity.written();
-        let by = run(&repo.project.repo, &["log", "-1", "--format=%an <%ae>|%cn <%ce>", &merged]);
+        let by = run(
+            &repo.project.repo,
+            &["log", "-1", "--format=%an <%ae>|%cn <%ce>", &merged],
+        );
         assert_eq!(by, format!("{identity}|{identity}"));
     }
 }

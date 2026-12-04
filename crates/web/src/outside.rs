@@ -16,12 +16,17 @@
 //! cannot be counted. The works are named in [`Reading::untold`], not left out. A project with no work has no time to
 //! count from, and no commit is counted.
 //!
+//! A commit main holds by any parent whose author or committer is not the installation's identity is said beside them
+//! ([`NotByCommit`]), from the same time: every commit of the works is by that identity (decision
+//! every-commit-is-by-the-installations-identity), so one by another came in by a hand outside the engine's, or by
+//! GitHub's own merge, however it came.
+//!
 //! A project whose commits could not be read, or whose host has no pull requests to say how a commit came in, is said
 //! with why ([`Cannot`]), never read as having no commit outside the flow.
 
 use std::collections::BTreeSet;
 
-use driver::main_line::{Line, MainCommit};
+use driver::main_line::{Line, MainCommit, NotByIdentity};
 use serde::{Deserialize, Serialize};
 
 /// How a work was merged: by the engine, or ended as merged outside it by this pull request, with why where whoever
@@ -84,6 +89,33 @@ impl OutsideCommit {
     }
 }
 
+/// A commit main holds, by any parent, whose author or committer is not the installation's identity.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotByCommit {
+    pub sha: String,
+    /// When it was committed, in milliseconds since the start of 1970.
+    pub time: u64,
+    /// Its author, as git writes it: `Name <email>`.
+    pub author: String,
+    /// Its committer, as git writes it.
+    pub committer: String,
+    /// The first line of its message.
+    pub subject: String,
+}
+
+impl NotByCommit {
+    fn of(commit: &NotByIdentity) -> NotByCommit {
+        NotByCommit {
+            sha: commit.sha.clone(),
+            time: commit.time,
+            author: commit.author.clone(),
+            committer: commit.committer.clone(),
+            subject: commit.subject.clone(),
+        }
+    }
+}
+
 /// A work the engine merged and kept no pull request for, so that its commit on main cannot be told.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -140,6 +172,10 @@ pub struct OutsideMain {
     /// The merges of the span that main does not hold, the latest first.
     #[serde(default)]
     pub unreachable: Vec<UnreachableMerge>,
+    /// The commits of the span that main holds by any parent and that are not by the installation's identity, the latest
+    /// first.
+    #[serde(default)]
+    pub not_by: Vec<NotByCommit>,
 }
 
 /// What can be said of a project's main.
@@ -155,13 +191,16 @@ pub struct Reading {
     pub commits: Vec<OutsideCommit>,
     /// The merges main does not hold, the latest first.
     pub unreachable: Vec<UnreachableMerge>,
+    /// The commits from `since` on that main holds by any parent and that are not by the installation's identity, the
+    /// latest first.
+    pub not_by: Vec<NotByCommit>,
 }
 
 /// What can be said of the project's main, from what the watch of main last said of its commits and from the project's
 /// works.
 pub fn read(line: &Line, works: &[Work]) -> Reading {
-    let commits = match line {
-        Line::Read(commits) => commits,
+    let read = match line {
+        Line::Read(read) => read,
         Line::Without => return cannot(Cannot::Without),
         Line::Unread { since, why } => {
             return cannot(Cannot::Unread {
@@ -197,6 +236,7 @@ pub fn read(line: &Line, works: &[Work]) -> Reading {
             && !commit.pulls.iter().any(|pull| through.contains(pull))
             && !landed.contains(commit.sha.as_str())
     };
+    let commits = &read.commits;
     let mut commits_outside: Vec<OutsideCommit> = commits.iter().filter(outside).map(OutsideCommit::of).collect();
     commits_outside.sort_by_key(|c| std::cmp::Reverse(c.time));
     // The pull requests main holds, whichever commit and however old, and its commits.
@@ -226,12 +266,18 @@ pub fn read(line: &Line, works: &[Work]) -> Reading {
         }
     }
     unreachable.sort_by(|a, b| b.at.cmp(&a.at).then(a.work.cmp(&b.work)).then(a.pull.cmp(&b.pull)));
+    let mut not_by: Vec<NotByCommit> = (read.not_by.iter())
+        .filter(|commit| since.is_some_and(|since| commit.time >= since))
+        .map(NotByCommit::of)
+        .collect();
+    not_by.sort_by(|a, b| b.time.cmp(&a.time).then(a.sha.cmp(&b.sha)));
     Reading {
         cannot: None,
         since,
         untold,
         commits: commits_outside,
         unreachable,
+        not_by,
     }
 }
 
@@ -242,6 +288,7 @@ fn cannot(why: Cannot) -> Reading {
         untold: Vec::new(),
         commits: Vec::new(),
         unreachable: Vec::new(),
+        not_by: Vec::new(),
     }
 }
 
@@ -250,6 +297,14 @@ mod tests {
     use work::Time;
 
     use super::*;
+
+    /// The line of these first-parent commits, with no commit by another than the installation's identity.
+    fn lined(commits: Vec<MainCommit>) -> Line {
+        Line::Read(driver::main_line::Read {
+            commits,
+            not_by: Vec::new(),
+        })
+    }
 
     fn commit(sha: &str, time: u64, pulls: &[u64]) -> MainCommit {
         MainCommit {
@@ -311,7 +366,7 @@ mod tests {
                 landed: None,
             },
         ];
-        let line = Line::Read(vec![
+        let line = lined(vec![
             commit("through", 50, &[5]),
             commit("by-hand", 60, &[8]),
             commit("pushed", 70, &[]),
@@ -337,7 +392,7 @@ mod tests {
     #[test]
     fn a_rebase_of_three_commits_is_all_through_the_flow_and_so_is_a_commit_of_two_pull_requests() {
         let works = [engine(1, 10, Some(5), 100), engine(2, 10, Some(9), 100)];
-        let line = Line::Read(vec![
+        let line = lined(vec![
             commit("a", 50, &[5]),
             commit("b", 51, &[5]),
             commit("c", 52, &[5]),
@@ -351,7 +406,7 @@ mod tests {
     #[test]
     fn commits_before_the_first_work_are_not_counted() {
         let works = [engine(1, 100, Some(5), 200)];
-        let line = Line::Read(vec![commit("old", 99, &[]), commit("new", 100, &[])]);
+        let line = lined(vec![commit("old", 99, &[]), commit("new", 100, &[])]);
         let reading = read(&line, &works);
         assert_eq!(reading.since, Some(100));
         assert_eq!(shas(&reading), ["new"]);
@@ -366,7 +421,7 @@ mod tests {
             engine(2, 20, None, 300),
             engine(3, 400, Some(5), 600),
         ];
-        let line = Line::Read(vec![
+        let line = lined(vec![
             commit("its-own-commit", 499, &[]),
             commit("after", 500, &[]),
             commit("flow", 650, &[5]),
@@ -408,7 +463,7 @@ mod tests {
             },
             engine(2, 10, Some(6), 100),
         ];
-        let line = Line::Read(vec![commit("landed", 50, &[]), commit("other", 60, &[])]);
+        let line = lined(vec![commit("landed", 50, &[]), commit("other", 60, &[])]);
         let reading = read(&line, &works);
         assert_eq!(shas(&reading), ["other"]);
         assert_eq!(
@@ -424,10 +479,35 @@ mod tests {
         );
     }
 
+    // A commit main holds that is not by the installation's identity is said from the time commits are counted from, the
+    // latest first, with who wrote and who committed it, whatever pull request it came in by; one before that time is
+    // not. Fails where one is left out for coming in through the flow, or where the history before is said. Well under a
+    // second.
+    #[test]
+    fn a_commit_not_by_the_identity_is_said_from_the_time_commits_are_counted_from() {
+        let works = [engine(1, 100, Some(5), 200)];
+        let by = |sha: &str, time: u64| NotByIdentity {
+            sha: sha.to_string(),
+            time,
+            author: "Ada <ada@example.org>".to_string(),
+            committer: "GitHub <noreply@github.com>".to_string(),
+            subject: format!("Commit {sha}"),
+        };
+        let line = Line::Read(driver::main_line::Read {
+            commits: vec![commit("through", 150, &[5])],
+            not_by: vec![by("before", 99), by("through", 150), by("later", 160)],
+        });
+        let reading = read(&line, &works);
+        assert_eq!(shas(&reading), Vec::<&str>::new());
+        let said: Vec<&str> = reading.not_by.iter().map(|c| c.sha.as_str()).collect();
+        assert_eq!(said, ["later", "through"]);
+        assert_eq!(reading.not_by[0], NotByCommit::of(&by("later", 160)));
+    }
+
     // A project with no work has no time to count from: nothing is counted, and no commit is called outside.
     #[test]
     fn a_project_with_no_work_counts_no_commit() {
-        let reading = read(&Line::Read(vec![commit("a", 1, &[])]), &[]);
+        let reading = read(&lined(vec![commit("a", 1, &[])]), &[]);
         assert_eq!((reading.since, reading.commits), (None, Vec::new()));
     }
 
@@ -442,7 +522,7 @@ mod tests {
             outside_work(3, 10, 7, 200),
             outside_work(4, 10, 8, 400),
         ];
-        let line = Line::Read(vec![commit("a", 1, &[5]), commit("b", 2, &[8])]);
+        let line = lined(vec![commit("a", 1, &[5]), commit("b", 2, &[8])]);
         let reading = read(&line, &works);
         assert_eq!(
             reading.unreachable,

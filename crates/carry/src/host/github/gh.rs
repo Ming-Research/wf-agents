@@ -18,8 +18,8 @@ use tokio::io::AsyncWriteExt;
 
 use super::Credential;
 use super::api::{
-    Api, COMMITS, Check, File, Jobs, Latest, Layer, Listed, OPEN_PULLS, One, Outcome, Past, Pull, RateLimit,
-    Run, Runner, Runners, State, WINDOW, Window,
+    Api, COMMITS, Check, File, Jobs, Latest, Layer, Listed, OPEN_PULLS, One, Outcome, Past, Pull, RateLimit, Run,
+    Runner, Runners, State, WINDOW, Window,
 };
 use crate::acts::failing::told_by_its_words;
 use crate::host::Failed;

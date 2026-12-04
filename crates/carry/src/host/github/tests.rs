@@ -1086,7 +1086,11 @@ async fn the_merge_merges_the_pull_request_only_at_the_commit_the_check_passed_a
         "the squash names the item and the work"
     );
     let (parents, tree) = (format!("{merged}^@"), format!("{merged}^{{tree}}"));
-    assert_eq!(run(&hub.github().bare, &["rev-parse", &parents]), before, "one parent, main as it was");
+    assert_eq!(
+        run(&hub.github().bare, &["rev-parse", &parents]),
+        before,
+        "one parent, main as it was"
+    );
     assert_eq!(
         run(&hub.github().bare, &["rev-parse", &tree]),
         run(&hub.github().bare, &["rev-parse", &format!("{later}^{{tree}}")]),
@@ -1176,7 +1180,13 @@ async fn the_merge_refuses_a_main_that_moved_on_github_since_the_check() {
     let moved = commit(&other, "weather.txt", "Sunny.\n");
     run(&other, &["push", "-q", "origin", "main"]);
     let refused = hub.merging(&checked).await.expect_err("refused");
-    assert_eq!(refused, NotMerged::Moved { main: moved.clone(), checked });
+    assert_eq!(
+        refused,
+        NotMerged::Moved {
+            main: moved.clone(),
+            checked
+        }
+    );
     assert_eq!(hub.main_on_github(), moved, "nothing was merged");
 }
 

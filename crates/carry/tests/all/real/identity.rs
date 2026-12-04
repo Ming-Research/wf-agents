@@ -23,7 +23,15 @@ fn the_commit_by_another(given: Option<&Given>) -> String {
     let Some(Given::SentBack(found)) = given else {
         panic!("the return was not sent back: {given:?}");
     };
-    let [Unmet::NotByIdentity { commit, author, committer, identity }] = found.as_slice() else {
+    let [
+        Unmet::NotByIdentity {
+            commit,
+            author,
+            committer,
+            identity,
+        },
+    ] = found.as_slice()
+    else {
         panic!("{found:?}");
     };
     let other = "Other <other@example.com>";
@@ -76,5 +84,9 @@ async fn a_build_that_asks_for_a_call_with_a_commit_by_another_is_sent_back_befo
         .collect();
     let asked = runs[0];
     the_commit_by_another(kept.given.get(&(asked, 2)));
-    assert_eq!(kept.given.get(&(asked, 3)), None, "the second round asked by the identity");
+    assert_eq!(
+        kept.given.get(&(asked, 3)),
+        None,
+        "the second round asked by the identity"
+    );
 }

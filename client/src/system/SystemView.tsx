@@ -41,6 +41,7 @@ import {
   cannotWords,
   commitRows,
   mergeRows,
+  notByRows,
   outsideTotals,
   pullsWords,
   untoldWords,
@@ -499,10 +500,11 @@ function CopiesFacts({ copies }: { copies: Copies }) {
 }
 
 /// What the span produced: the works merged and cancelled and the items added, each count unfolding its list; how
-/// long a merge took from its first round, and what it cost; and the commits that came into main outside the flow and
-/// the merges main does not hold, each count unfolding its list, with the projects the engine cannot say them of.
+/// long a merge took from its first round, and what it cost; and the commits that came into main outside the flow, the
+/// merges main does not hold and the commits of main not by the installation's identity, each count unfolding its list,
+/// with the projects the engine cannot say them of.
 function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
-  type Open = 'merged' | 'cancelled' | 'added' | 'outside' | 'unreachable';
+  type Open = 'merged' | 'cancelled' | 'added' | 'outside' | 'unreachable' | 'notBy';
   const [open, setOpen] = useState<Open | null>(null);
   const toggle = (what: Open, n: number) => (n > 0 ? () => setOpen(open === what ? null : what) : undefined);
   // default: an engine that does not say reads no project's main.
@@ -510,9 +512,16 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
   const outside = outsideTotals(mains);
   const commits = commitRows(mains);
   const unreachable = mergeRows(mains);
+  const notBy = notByRows(mains);
   // How many rows the list unfolded holds, of those it draws at most `ROWS` of.
-  const lists = { added: s.added.length, outside: commits.length, unreachable: unreachable.length };
-  const listed = open === 'added' || open === 'outside' || open === 'unreachable' ? lists[open] : 0;
+  const lists = {
+    added: s.added.length,
+    outside: commits.length,
+    unreachable: unreachable.length,
+    notBy: notBy.length,
+  };
+  const listed =
+    open === 'added' || open === 'outside' || open === 'unreachable' || open === 'notBy' ? lists[open] : 0;
   const avg = mergeAverages(s.merged);
   const perMerge = spentPerMerge(s.spent, s.merged);
   return (
@@ -546,6 +555,13 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
               title={OUTSIDE_WORDS.mergesTitle}
               open={open === 'unreachable'}
               onOpen={toggle('unreachable', outside.merges)}
+            />
+            <Tile
+              value={outside.notBy}
+              label={OUTSIDE_WORDS.notBy}
+              title={OUTSIDE_WORDS.notByTitle}
+              open={open === 'notBy'}
+              onOpen={toggle('notBy', outside.notBy)}
             />
           </>
         )}
@@ -650,6 +666,26 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
               <td title={fullTime(merge.at)}>{clock(merge.at)}</td>
               <td title={merge.why}>{byWords(merge)}</td>
               <td className="num">{merge.pull}</td>
+            </tr>
+          ))}
+        </ViewTable>
+      )}
+      {open === 'notBy' && (
+        <ViewTable heads={['Project', 'Commit', 'Committed', 'Author', 'Committer', 'Subject']}>
+          {notBy.slice(0, ROWS).map(({ project, commit }) => (
+            <tr key={`${project}/${commit.sha}`}>
+              <td>
+                <ProjectName project={project} />
+              </td>
+              <td className="mono" title={commit.sha}>
+                {commit.sha.slice(0, 9)}
+              </td>
+              <td title={fullTime(commit.time)}>{clock(commit.time)}</td>
+              <td>{commit.author}</td>
+              <td>{commit.committer}</td>
+              <td className="view-cell-wide" title={commit.subject}>
+                {commit.subject}
+              </td>
             </tr>
           ))}
         </ViewTable>
