@@ -217,7 +217,8 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                 },
             ],
             "steps": [
-                { "kind": "paused", "at": 1, "time": START, "by": "owner", "why": null },
+                // What the add wrote for the owner is kept as the owner's, and what the outside's block holds is no person's.
+                { "kind": "paused", "at": 1, "time": START, "by": "owner", "why": null, "actor": "Owner" },
                 {
                     "kind": "wrote",
                     "at": 2,
@@ -227,6 +228,8 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                     "changed": true,
                     "value": "merged",
                     "chars": 42,
+                    "actor": null,
+                    "why": null,
                 },
                 {
                     "kind": "wrote",
@@ -237,8 +240,10 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                     "changed": true,
                     "value": null,
                     "chars": 23,
+                    "actor": "Owner",
+                    "why": null,
                 },
-                { "kind": "resumed", "at": 4, "time": resumed },
+                { "kind": "resumed", "at": 4, "time": resumed, "actor": "Owner" },
                 {
                     "kind": "run",
                     "run": 1,
