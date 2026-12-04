@@ -790,14 +790,7 @@ fn test_entries(scanned: &[(&PathBuf, Scan)]) -> Vec<PathBuf> {
     let mut entries: Vec<PathBuf> = Vec::new();
     for (path, one) in scanned {
         // A crate root (the file of a target) and a `mod.rs` look for the modules they declare in their own directory.
-        let own = path
-            .file_name()
-            .is_some_and(|n| n == "main.rs" || n == "lib.rs" || n == "mod.rs" || n == "build.rs")
-            || path
-                .parent()
-                .and_then(Path::file_name)
-                .is_some_and(|d| d == "bin" || d == "examples" || d == "benches");
-        let base = if own {
+        let base = if mod_rs(path) {
             path.parent().map(Path::to_path_buf)
         } else {
             path.parent().zip(path.file_stem()).map(|(p, s)| p.join(s))
@@ -850,21 +843,42 @@ fn path_attr(attrs: &[Attribute]) -> Option<String> {
         })
 }
 
+/// Whether a source is a mod-rs file, as the Rust reference names them: a crate root (`main.rs`, `lib.rs`, `build.rs`, or
+/// a target under `bin`, `examples` or `benches`) or a `mod.rs`. Its modules are in its own directory.
+fn mod_rs(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|n| n == "main.rs" || n == "lib.rs" || n == "mod.rs" || n == "build.rs")
+        || path
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|d| d == "bin" || d == "examples" || d == "benches")
+}
+
+/// The directory that a `#[path]` in the module `place` of `path` is taken from, as the Rust reference gives it: the
+/// file's directory for a mod-rs file and that directory with the file's name for any other file, then the inline
+/// modules around the module, each as a directory.
+fn path_base(path: &Path, place: &str) -> PathBuf {
+    let dir = path.parent().unwrap_or(Path::new(""));
+    let base = match path.file_stem() {
+        Some(stem) if !mod_rs(path) => dir.join(stem),
+        _ => dir.to_path_buf(),
+    };
+    base.join(Path::new(place).parent().unwrap_or(Path::new("")))
+}
+
 /// The test modules that a source declares with `#[cfg(test)]` and a `#[path]` to a file that is not in `listed`, each
-/// as `file: name`, from `root`. The guard does not read such a file as a test module, so each fails the check. The
-/// path is taken from the directory of the declaring file, as rustc takes it for a module declared at the top of its
-/// file.
+/// as `file: name`, from `root`, where `name` is the module's place. The guard does not read such a file as a test
+/// module, so each fails the check. The file is `path_base` joined with the path, with the `..` parts taken off.
 fn path_test_modules(root: &Path, scanned: &[(&PathBuf, Scan)], listed: &[PathBuf]) -> Vec<String> {
     let mut found = Vec::new();
     for (path, one) in scanned {
-        let dir = path.parent().unwrap_or(root);
-        for (module, target) in &one.path_mods {
-            let file = lexical(&dir.join(target));
+        for (place, target) in &one.path_mods {
+            let file = lexical(&path_base(path, place).join(target));
             if listed.iter().any(|listed_file| lexical(listed_file) == file) {
                 continue;
             }
             let at = path.strip_prefix(root).unwrap_or(path).display().to_string();
-            found.push(format!("{at}: `{module}`"));
+            found.push(format!("{at}: `{place}`"));
         }
     }
     found
