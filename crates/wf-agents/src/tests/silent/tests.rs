@@ -395,6 +395,24 @@ fn a_build_file_in_src_is_a_module_whose_modules_lie_in_its_directory() {
 }
 
 #[test]
+fn a_build_file_under_a_module_directory_is_a_module_too() {
+    // `build` is a module name in a module directory too: `src/cli/build.rs` is not a build script, and its child `x` is
+    // `src/cli/build/x.rs`.
+    let (dir, paths) = written(&[
+        ("src/lib.rs", "mod cli;\n"),
+        ("src/cli.rs", "mod build;\n"),
+        ("src/cli/build.rs", "#[cfg(test)]\nmod x;\n"),
+        ("src/cli/build/x.rs", BARE),
+    ]);
+    let failures = test_module_failures(dir.path(), &paths, &paths, &[]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(
+        failures[0].contains("src/cli/build/x.rs: a test module"),
+        "{failures:?}"
+    );
+}
+
+#[test]
 fn a_source_that_is_a_test_whole_is_named_wherever_a_module_declares_it() {
     // `#![cfg(test)]` makes the file a test module, though the declaring `mod helper;` has no `cfg` of its own.
     let (dir, paths) = written(&[
