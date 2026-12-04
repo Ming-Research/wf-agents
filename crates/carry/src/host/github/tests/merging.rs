@@ -314,25 +314,31 @@ async fn a_pull_request_merged_at_another_head_settles_the_request_for_that_head
 
 // A project that merges by merge lands one commit by the installation's identity whose parents are main's head before
 // and the commit judged, with the tree judged, and leaves the pull request's branch where it was, as main then holds its
-// head. Given again, the merge finds that commit on main and pushes nothing. Fails where the commit has one parent, the
-// branch is moved, or a second merge is pushed.
+// head. Its push's answer lost and main moved on by another commit, the next round finds that commit on main by its
+// second parent and settles it as landed, pushing nothing. Fails where the commit has one parent, the branch is moved,
+// the commit is not found on main past its head, or a second merge is pushed.
 #[tokio::test]
 async fn a_merge_by_the_merge_method_lands_a_commit_of_two_parents_and_leaves_the_branch_where_it_was() {
     let hub = Hub::new().with(|config| config.merge_method = "merge".to_string());
     let (hub, head, pull) = checked_on(hub).await;
     let before = hub.main_on_github();
+    hub.github().cut_next_push(true);
     let (merged, told) = merged_told(&hub, &head, true).await;
-    let landed = merged.expect("it merges");
-    assert_eq!(told, [sent(pull, &head), settled(pull, &head, true), not_landed(pull)]);
-    assert_eq!(hub.main_on_github(), landed);
+    assert!(
+        matches!(merged, Err(NotMerged::Failed(ref f)) if f.kind == Some(Failure::Passing)),
+        "{merged:?}"
+    );
+    assert_eq!(told, [sent(pull, &head)], "a push cut off says nothing");
+    let landed = hub.main_on_github();
     let parents = run(&hub.github().bare, &["rev-parse", &format!("{landed}^@")]);
     assert_eq!(parents, format!("{before}\n{head}"));
     assert_eq!(tree(&hub, &landed), tree(&hub, &head), "the tree judged");
     let identity = hub.repo.project.identity.written();
     assert_eq!(by(&hub, &landed), format!("{identity}|{identity}"));
     assert_eq!(hub.pushed(), head, "the pull request's branch moved");
+    let moved = hub.github().moves_main();
     let (merged, told) = merged_told(&hub, &head, true).await;
-    assert_eq!(merged, Ok(landed.clone()), "given again");
+    assert_eq!(merged, Ok(landed));
     assert_eq!(told, [settled(pull, &head, true), not_landed(pull)]);
-    assert_eq!(hub.main_on_github(), landed, "a second merge was pushed");
+    assert_eq!(hub.main_on_github(), moved, "a second merge was pushed");
 }
