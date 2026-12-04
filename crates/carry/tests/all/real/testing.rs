@@ -113,12 +113,22 @@ async fn what_another_cell_commits_while_the_build_waits_for_its_call_is_none_of
         "-m",
     ];
     git_in(&dir, &[&by[..], &["Another cell's file"]].concat());
-    real.until(|real| ended(&real.decision(work))).await;
+    // Until the work ends, or the run entered for the results is sent back, which is what the test looks for.
+    let builds = |real: &Real| -> Vec<RunId> {
+        (real.work(work).records.started.iter())
+            .filter(|started| started.cell.as_str() == "build")
+            .map(|started| started.run)
+            .collect()
+    };
+    let sent_back = |real: &Real| {
+        let kept = real.work(work);
+        builds(real)
+            .get(1)
+            .is_some_and(|run| kept.given.contains_key(&(*run, 2)))
+    };
+    real.until(|real| ended(&real.decision(work)) || sent_back(real)).await;
     let kept = real.work(work);
-    let runs: Vec<RunId> = (kept.records.started.iter())
-        .filter(|started| started.cell.as_str() == "build")
-        .map(|started| started.run)
-        .collect();
+    let runs = builds(&real);
     let [asked, results] = runs[..] else {
         panic!("the build ran twice: {runs:?}");
     };
