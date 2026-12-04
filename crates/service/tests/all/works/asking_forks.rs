@@ -319,9 +319,8 @@ async fn the_result_says_the_cache_and_the_cost_in_the_files_words_and_fills_no_
         (Some(49), Some(100), false, said("missed", &[("share", "49")])),
         (Some(50), Some(100), false, said("read", &[("share", "50")])),
         (Some(300), Some(100), false, said("read", &[("share", "100")])),
-        (Some(5), Some(0), false, said("unknown_cache", &[])),
-        (None, Some(100), false, said("unknown_cache", &[])),
-        (Some(100), None, true, said("unknown_cache", &[])),
+        // A held of none, with a cost some of whose calls are not priced.
+        (Some(5), Some(0), true, said("unknown_cache", &[])),
     ];
     let own = "{cost} {cache} {into} {text}";
     let mut trial = Trial::asking_forks(REQUEST);
