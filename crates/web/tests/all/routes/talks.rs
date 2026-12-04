@@ -279,7 +279,11 @@ async fn the_architects_message_is_new_in_a_followed_item_and_the_owners_clear_c
         json!(true),
         "the owner's word did not follow the item"
     );
-    assert_eq!(work["news"], json!([]), "the owner's own word is new: {work}");
+    assert_eq!(
+        work["unreadMessages"],
+        json!([]),
+        "the owner's own word is unread: {work}"
+    );
     let waits = work["waits"].clone();
     let cursor = first["cursor"].as_str().unwrap().to_string();
     assert_eq!(
@@ -293,16 +297,21 @@ async fn the_architects_message_is_new_in_a_followed_item_and_the_owners_clear_c
         .collect();
     assert_eq!(given, [item], "the page's next read leaves the item out: {since}");
     let work = &since["items"][0]["work"];
-    assert_eq!(work["news"], json!([{ "kind": "talk", "n": 2 }]), "{work}");
+    assert_eq!(work["unreadMessages"], json!([{ "kind": "talk", "n": 2 }]), "{work}");
+    assert_eq!(
+        work["news"],
+        json!([]),
+        "the architect's words are no section of the card: {work}"
+    );
     assert_eq!(work["waits"], waits, "the architect's words wait on the owner: {work}");
     let cursor = since["cursor"].as_str().unwrap().to_string();
-    let clear = json!({ "kind": "clear", "upto": work["seen"] });
+    let clear = json!({ "kind": "mark", "of": { "kind": "talk", "n": 2 }, "read": true });
     let (status, body) = post(router, &format!("/api/v1/works/{item}/acts"), &clear).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     pass(1000).await;
     let since = get_json(router, &format!("/api/v1/items?since={cursor}")).await;
     assert_eq!(since["items"][0]["number"], json!(item), "{since}");
-    assert_eq!(since["items"][0]["work"]["news"], json!([]), "{since}");
+    assert_eq!(since["items"][0]["work"]["unreadMessages"], json!([]), "{since}");
 }
 
 // What the owner said before the engine was started again is given as the talks are opened again on the same file: a

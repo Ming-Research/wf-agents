@@ -114,7 +114,7 @@ fn says(who: Side, after: u64, text: &str) -> Event {
 // follows nothing or is unread to the owner, where the answer is not unread or stays unread after the mark, or where a
 // restart changes any of it.
 #[test]
-fn the_owners_word_follows_the_item_and_the_architects_answer_is_new_until_cleared_across_a_restart() {
+fn the_owners_word_follows_the_item_and_the_architects_answer_is_unread_until_marked_across_a_restart() {
     let mut h = H::new();
     let (_, work) = h.add(new_item("a", &[], "judged"));
     h.on(work, says(Side::Owner, 0, "Why is it paused?"));

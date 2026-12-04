@@ -1338,7 +1338,7 @@ pub struct Version {
     pub reply: bool,
     /// Whether it is no news to the owner: it holds nothing, the item is not followed, it stands at or before what the
     /// owner cleared, or it was written from outside the work (the engine's own records of what came from elsewhere, and
-    /// the owner's words to a cell, which the engine writes so).
+    /// the owner's words to a cell, which the engine writes so); of a cell's reply, whether the owner has read it.
     #[serde(default)]
     pub read: bool,
 }
@@ -3610,6 +3610,7 @@ impl WorkPage {
         let work = kept.work;
         let records = &work.records;
         let replies = driver::unread::replies_of(&kept);
+        let unread = driver::unread::of_work(&kept).unread;
         let mut blocks = Vec::new();
         for (block, versions) in &view.blocks {
             let versions = (versions.iter())
@@ -3620,7 +3621,16 @@ impl WorkPage {
                         number: numbered(records, block, version.at)?,
                         time: time(work, version.at)?,
                         read: version.empty
-                            || !driver::unread::is_new(work, version.at, version.by == decide::Writer::Outside),
+                            || match replies.contains(&(block.clone(), version.at)) {
+                                // A reply is read as the owner reads it, message by message.
+                                true => !unread.contains(&decide::Heard::Reply {
+                                    block: block.clone(),
+                                    at: version.at,
+                                }),
+                                false => {
+                                    !driver::unread::is_new(work, version.at, version.by == decide::Writer::Outside)
+                                }
+                            },
                         by,
                         meaning: (version.meaning).map(|m| numbered(records, block, m)).transpose()?,
                         value: version.value.clone(),
