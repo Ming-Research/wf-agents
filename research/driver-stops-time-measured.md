@@ -72,6 +72,16 @@ The first three runs of an earlier division, 12 tests of at most 12 steps a case
 of 17 steps took the same at the longest and fewer processor seconds, since each test plays the history with no stop
 once more than the old test did.
 
+## After main's history moved its works
+
+Main added a step to the history that stops the engine and starts it again on a later version of the flows (#670).
+The probes above, the 168 stops and the 25 ms a stop are of the history before that step. After merging it (commit
+16b6df028), three runs of the 13 tests together gave these medians, in ms: share_00 589, 01 900, 02 882, 03 622, 04 677,
+05 803, 06 926, 07 927, 08 620, 09 1008, the history checked or not 1060, the two kinds of stop 540, the guard 4. Over all
+the readings of this work's runs (10 to 12 each) the medians are 625 to 882 ms for the ten shares, 727 for the history
+checked or not and 523 for the kinds. The shares were not made again for the step; the count of stops and the cost of a
+stop after it were not measured.
+
 ## What it does not show
 
 - No reading was taken with one test alone on a runner, so the figures include the load of the others.
