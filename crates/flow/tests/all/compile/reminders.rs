@@ -97,7 +97,12 @@ fn a_cell_that_reads_what_it_writes_is_not_reminded_of_it() {
     );
     assert_eq!(
         named(&compiled(&source)),
-        pairs(&[("judge", "opinions"), ("design", "design"), ("answer", "reply")])
+        pairs(&[
+            ("judge", "needs_design"),
+            ("judge", "opinions"),
+            ("design", "design"),
+            ("answer", "reply")
+        ])
     );
 }
 
@@ -118,7 +123,12 @@ fn a_cell_that_watches_what_it_writes_is_not_reminded_of_it() {
     );
     assert_eq!(
         named(&compiled(&source)),
-        pairs(&[("plan", "plan"), ("judge", "opinions"), ("answer", "reply")])
+        pairs(&[
+            ("plan", "plan"),
+            ("judge", "needs_design"),
+            ("judge", "opinions"),
+            ("answer", "reply")
+        ])
     );
 }
 
@@ -134,6 +144,11 @@ fn a_cell_that_reads_what_it_writes_through_a_group_is_not_reminded_of_it() {
     source.flow.push_str("\n[groups]\nmade = [\"design\"]\n");
     assert_eq!(
         named(&compiled(&source)),
-        pairs(&[("plan", "plan"), ("judge", "opinions"), ("answer", "reply")])
+        pairs(&[
+            ("plan", "plan"),
+            ("judge", "needs_design"),
+            ("judge", "opinions"),
+            ("answer", "reply")
+        ])
     );
 }

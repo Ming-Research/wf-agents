@@ -90,6 +90,53 @@ fn a_fault_of_a_flow_a_file_beside_it_and_the_settings_are_said_by_one_run() {
     assert_eq!(names(&data), Vec::<String>::new());
 }
 
+// A block an agent cell writes and is not given is told by `flow check` alone: over a copy of the engineer's flow whose
+// research no longer reads its `deep_needed`, `flow check` tells it, and `settings check` says only the fault of the
+// settings, with the flow compiled and no line of a reminder. Fails where `settings check` prints a reminder, where the
+// flow does not compile there, or where the copy has no reminder for the check to leave out.
+#[test]
+fn the_check_of_the_settings_tells_no_reminder_of_the_flows_it_compiles() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let flows = dir.path().join("flow");
+    copy(&root().join("flow"), &flows);
+    let research = flows.join("engineer/cells/R1.toml");
+    let text = std::fs::read_to_string(&research).expect("the research's file is read");
+    let reads = "reads = [\"tree\", \"tree_entries\", \"plan\", \"found\", \"deep_needed\"]";
+    assert!(text.contains(reads), "R1 reads no deep_needed");
+    let text = text
+        .replacen(reads, "reads = [\"tree\", \"tree_entries\", \"plan\", \"found\"]", 1)
+        .replacen("\ndeep_needed = \"latest\"", "", 1);
+    std::fs::write(&research, text).expect("the research's file is written");
+    let flow = flows.join("engineer").display().to_string();
+    let told = Command::new(env!("CARGO_BIN_EXE_wf-agents"))
+        .args(["flow", "check", &flow])
+        .output()
+        .expect("the command runs");
+    let told = String::from_utf8_lossy(&told.stdout).into_owned();
+    assert!(
+        told.contains("the cell R1 writes deep_needed and neither reads nor watches it"),
+        "{told}"
+    );
+
+    let data = dir.path().join("data");
+    std::fs::create_dir(&data).expect("the data directory");
+    let settings = dir.path().join("install.toml");
+    let retired = "main = \"main\"\ncheck = \"./test.sh\"";
+    std::fs::write(&settings, sample().replacen("main = \"main\"", retired, 1)).expect("the settings are written");
+    let out = check(&data, &settings)
+        .args(["--flow", &flow])
+        .output()
+        .expect("the command runs");
+    assert!(!out.status.success(), "{out:?}");
+    let said = stderr(&out);
+    assert!(said.contains("unknown field `check`"), "{said}");
+    assert!(said.contains("1 fault found"), "{said}");
+    let printed = String::from_utf8_lossy(&out.stdout);
+    for text in [said.as_str(), &printed] {
+        assert!(!text.contains("neither reads nor watches"), "{text}");
+    }
+}
+
 // The program's own flows are taken out only into a directory the check makes and removes: the data directory gets
 // no `flows/`, and the system's temporary directory holds nothing of the check's when it ends. Fails where the flows
 // are taken out into the data directory or the directory made is left behind.
