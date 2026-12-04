@@ -709,3 +709,33 @@ fn probe_d_reads_the_declaration_and_lists_the_sources() {
     let declared = tracked(&root, &specs);
     assert!(!files.is_empty() && !declared.is_empty());
 }
+
+#[test]
+fn probe_e_parses_the_candidates_outside_the_test_paths() {
+    let root = root();
+    let all = tracked(&root, &[":(glob)crates/**/*.rs".to_string()]);
+    let files: std::collections::BTreeSet<PathBuf> = sources(&root).into_iter().collect();
+    let candidates: Vec<PathBuf> = all
+        .iter()
+        .filter(|path| files.contains(*path))
+        .filter(|path| may_declare_test_module(&text_of(path.as_path())))
+        .cloned()
+        .collect();
+    let scanned = read_with(&candidates, read_declarations);
+    assert!(!scanned.is_empty());
+}
+
+#[test]
+fn probe_f_parses_the_candidates_under_the_test_paths() {
+    let root = root();
+    let all = tracked(&root, &[":(glob)crates/**/*.rs".to_string()]);
+    let files: std::collections::BTreeSet<PathBuf> = sources(&root).into_iter().collect();
+    let candidates: Vec<PathBuf> = all
+        .iter()
+        .filter(|path| !files.contains(*path))
+        .filter(|path| may_declare_test_module(&text_of(path.as_path())))
+        .cloned()
+        .collect();
+    let scanned = read_with(&candidates, read_declarations);
+    assert!(!scanned.is_empty());
+}
