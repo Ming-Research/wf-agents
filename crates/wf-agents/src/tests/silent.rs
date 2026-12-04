@@ -1141,7 +1141,7 @@ fn test_module_failures(root: &Path, all: &[PathBuf], files: &[PathBuf], declare
         .filter(|path| may_declare_test_module(&text_of(path.as_path())))
         .cloned()
         .collect();
-    let scanned = read_scans(&candidates[..0]); // MEASUREMENT ONLY: the candidates are read, none is parsed (reverted next)
+    let scanned = read_scans(&candidates);
     let entries = test_entries(&scanned);
     let mut outside = undeclared_test_modules(&entries, files);
     for (path, one) in &scanned {
