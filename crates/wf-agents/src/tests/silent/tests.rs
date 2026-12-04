@@ -725,9 +725,9 @@ fn a_cfg_that_can_hold_outside_a_test_build_is_no_test_cfg() {
 
 #[test]
 fn a_test_module_of_a_file_in_a_directory_named_examples_nested_in_src_is_named_under_that_file() {
-    // Cargo's `examples` directory is at the package root, not inside `src`, so `net/examples/x.rs` is an ordinary module
-    // whose modules lie in `net/examples/x/`. Its test module `helper` is therefore `net/examples/x/helper.rs`, which
-    // follows neither name and is named.
+    // Cargo's `examples` directory is at the package root, not inside `src`, so `net/examples/x.rs` is an ordinary
+    // module whose modules lie in `net/examples/x/`. Its test module `helper` is therefore `net/examples/x/helper.rs`,
+    // which follows neither name and is named.
     let (dir, paths) = written(&[
         ("src/lib.rs", "fn main() {}\n"),
         ("src/net/examples/x.rs", "#[cfg(test)]\nmod helper;\n"),
@@ -755,4 +755,113 @@ fn a_path_in_an_inline_module_of_a_file_in_a_tests_directory_nested_in_src_is_ta
     let declared = vec![paths[2].clone()];
     let failures = test_module_failures(dir.path(), &paths, &sources, &declared);
     assert_eq!(failures, Vec::<String>::new());
+}
+
+#[test]
+fn a_cfg_that_holds_in_no_build_is_no_test_cfg() {
+    // `all(test, feature = "x", not(feature = "x"))` holds in no build, so it does not hold only in a test build, and
+    // `prod` is no test module: its default without a reason is found. Each atom has one value in a build, so `feature`
+    // is false wherever `not(feature = "x")` is true.
+    let (dir, files) = written(&[
+        (
+            "src/lib.rs",
+            "#[cfg(all(test, feature = \"x\", not(feature = \"x\")))]\nmod prod;\n",
+        ),
+        ("src/prod.rs", BARE),
+    ]);
+    let found = unreasoned(dir.path(), &files);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("src/prod.rs:2:"), "{found:?}");
+}
+
+/// A `cfg` predicate over the three atoms `test`, `feature = "x"` and `unix`, as Rust writes it. Its value in each
+/// build is read here, by its own truth table, apart from the guard's reading of `cfg`.
+#[derive(Clone)]
+enum Pred {
+    Test,
+    Feature,
+    Unix,
+    Not(Box<Pred>),
+    All(Vec<Pred>),
+    Any(Vec<Pred>),
+}
+
+impl Pred {
+    fn text(&self) -> String {
+        match self {
+            Pred::Test => "test".to_string(),
+            Pred::Feature => "feature = \"x\"".to_string(),
+            Pred::Unix => "unix".to_string(),
+            Pred::Not(p) => format!("not({})", p.text()),
+            Pred::All(ps) => format!("all({})", texts(ps)),
+            Pred::Any(ps) => format!("any({})", texts(ps)),
+        }
+    }
+
+    /// Its value in a build, given by whether `test`, `feature = "x"` and `unix` hold in it.
+    fn value(&self, build: [bool; 3]) -> bool {
+        match self {
+            Pred::Test => build[0],
+            Pred::Feature => build[1],
+            Pred::Unix => build[2],
+            Pred::Not(p) => !p.value(build),
+            Pred::All(ps) => ps.iter().all(|p| p.value(build)),
+            Pred::Any(ps) => ps.iter().any(|p| p.value(build)),
+        }
+    }
+
+    /// Whether it holds in some test build, and in no build that is not one, over the eight builds of the three atoms.
+    fn only_in_test_builds(&self) -> bool {
+        let builds = (0..8usize).map(|i| [i & 1 != 0, i & 2 != 0, i & 4 != 0]);
+        let (test, other): (Vec<[bool; 3]>, Vec<[bool; 3]>) = builds.partition(|b| b[0]);
+        test.iter().any(|b| self.value(*b)) && !other.iter().any(|b| self.value(*b))
+    }
+}
+
+fn texts(preds: &[Pred]) -> String {
+    preds.iter().map(Pred::text).collect::<Vec<_>>().join(", ")
+}
+
+/// Every predicate of the three atoms with up to `depth` levels of `not`, `all` and `any`, where `all` and `any` take
+/// at most two operands.
+fn predicates(depth: usize) -> Vec<Pred> {
+    let mut all = vec![Pred::Test, Pred::Feature, Pred::Unix];
+    for _ in 0..depth {
+        let base = all.clone();
+        let mut next = base.clone();
+        next.extend(base.iter().map(|p| Pred::Not(Box::new(p.clone()))));
+        let mut operands: Vec<Vec<Pred>> = vec![Vec::new()];
+        operands.extend(base.iter().map(|p| vec![p.clone()]));
+        for p in &base {
+            for q in &base {
+                operands.push(vec![p.clone(), q.clone()]);
+            }
+        }
+        for list in operands {
+            next.push(Pred::All(list.clone()));
+            next.push(Pred::Any(list));
+        }
+        all = next;
+    }
+    all
+}
+
+#[test]
+fn every_predicate_of_up_to_two_levels_is_read_as_its_truth_table_says() {
+    // Each predicate is parsed and read by the guard; its value over the builds is found apart, by
+    // `only_in_test_builds`. Each disagreement is a predicate that the guard reads wrongly.
+    let mut wrong = Vec::new();
+    for pred in predicates(2) {
+        let text = pred.text();
+        let meta = syn::parse_str::<Meta>(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+        if test_only(&meta) != pred.only_in_test_builds() {
+            wrong.push(text);
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} predicates are read wrongly: {:?}",
+        wrong.len(),
+        wrong.iter().take(5).collect::<Vec<_>>()
+    );
 }
