@@ -1046,3 +1046,131 @@ fn a_cell_taken_out_is_read_as_the_latest_version_the_work_passed_through_has_it
         );
     }
 }
+
+// The start that moves the works is a series of calls of the store, and the process may stop after any of them
+// (principle `effects-known-as-done`): the start after it, on the same flows, finds each work moved once and none
+// twice, and reads what each recorded through its move. Cut after each call in turn, until a start has all its calls.
+// Fails where a work is moved twice, or a move that was kept is not read, by the start after it. Runs in memory in tens
+// of milliseconds for each call cut.
+#[test]
+fn a_start_that_stopped_after_any_call_of_the_store_while_it_moved_the_works_is_finished_by_the_next() {
+    let mut cut = 1;
+    loop {
+        let mut h = H::with(vec![first()]);
+        let (_, a) = h.add_let_on(new_item("a", &[], "staged"));
+        h.hands_in(a, &[("text", None)]);
+        let (_, b) = h.add_let_on(new_item("b", &[], "staged"));
+        h.driver = None;
+        let (opened, _) = open_on_flows(&h.db, Plan::DieAfter { n: cut }, vec![renumbered()], Time(h.clock));
+        let stopped = opened.is_err();
+        drop(opened);
+        h.install(vec![renumbered()]);
+        for work in [a, b] {
+            let moves = h.reader.load(work).expect("the work loads").flows.len();
+            assert_eq!(
+                moves, 2,
+                "cut after call {cut}: the work {work:?} was added and moved once"
+            );
+            assert!(h.d().work(work).expect("the work is there").on.installed());
+        }
+        assert_eq!(ran_at(&h, a), ["T1", "T3"], "cut after call {cut}");
+        if !stopped {
+            break;
+        }
+        cut += 1;
+        assert!(cut < 200, "the start never ends");
+    }
+    assert!(cut > 1, "the start made no call to cut after");
+}
+
+// A start refuses a work on a version the store does not keep, and a version whose outline cannot be read, and writes
+// no move for the works it was to move: the refusal comes before any is moved. Fails where either is let go, or a work
+// is moved before the refusal. Runs in memory in milliseconds.
+#[test]
+fn a_start_refuses_a_version_that_is_not_kept_or_whose_outline_cannot_be_read_and_moves_no_work() {
+    let mut h = H::with(vec![first()]);
+    let (_, work) = h.add_let_on(new_item("a", &[], "staged"));
+    h.hands_in(work, &[("text", None)]);
+    let (_, other) = h.add_let_on(new_item("b", &[], "staged"));
+    let before = version_of(&h, work);
+    h.install(vec![renumbered()]);
+    // Both works are on the second version, the first of them having been moved there from `before`.
+    let moves = |h: &H, work| h.reader.load(work).expect("the work loads").flows.len();
+    assert_eq!((moves(&h, work), moves(&h, other)), (2, 2));
+    let db = Connection::open(&h.db.path).expect("the database opens");
+    db.execute(
+        "UPDATE flows SET outline = 'not an outline' WHERE version = ?1",
+        [&before],
+    )
+    .expect("the outline is spoilt");
+    match refused_on(&h, vec![renumbered()]) {
+        Fault::Outline { version, .. } => assert_eq!(version, before),
+        other => panic!("another fault: {other:?}"),
+    }
+    db.execute("DELETE FROM flows WHERE version = ?1", [&before])
+        .expect("the version is taken out");
+    match refused_on(&h, vec![renumbered()]) {
+        Fault::NoSuchVersion { work: of, version } => assert_eq!((of, version), (work, before)),
+        other => panic!("another fault: {other:?}"),
+    }
+    assert_eq!(
+        (moves(&h, work), moves(&h, other)),
+        (2, 2),
+        "a refused start moved a work"
+    );
+}
+
+// The files of the version installed are kept, each under the digest of its text, and the version under the digest of
+// those, so that a version is read back from them whatever the code is then (decision
+// `a-version-is-kept-as-its-files-and-its-outline`). Fails where a file is kept under another text or another digest.
+#[test]
+fn the_files_of_the_version_installed_are_kept_each_under_the_digest_of_its_text() {
+    let flow = first();
+    let files = flow.files.clone();
+    let h = H::with(vec![flow]);
+    let db = Connection::open(&h.db.path).expect("the database opens");
+    let mut texts = db
+        .prepare("SELECT digest, text FROM flow_files")
+        .expect("the files are read");
+    let kept: BTreeMap<String, String> = texts
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect("the files are read")
+        .collect::<Result<_, _>>()
+        .expect("the files are read");
+    for (path, text) in &files {
+        assert_eq!(kept.get(&work::digest(text)), Some(text), "{path}");
+    }
+    let (version, listed): (String, String) = db
+        .query_row("SELECT version, files FROM flows WHERE name = 'staged'", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .expect("the version is read");
+    let made = work::version_of(&files);
+    assert_eq!(version, made.version);
+    for (path, digest) in &made.files {
+        assert!(
+            listed.contains(&format!("\"{path}\":\"{digest}\"")),
+            "{path} is not listed: {listed}"
+        );
+    }
+}
+
+// A work kept before the versions were, ended outside the engine, is read as that: it ended on none kept, and the end
+// is the one the records say, not a merge by the engine nor a cancel. Fails where it reads as merged. Runs in memory in
+// milliseconds.
+#[test]
+fn a_work_kept_before_the_versions_that_was_ended_as_merged_outside_the_engine_reads_so() {
+    let mut h = H::with(vec![first()]);
+    let (item, work) = h.add(new_item("a", &[], "staged"));
+    let (_, todos) = h
+        .changes(vec![(item, Asked::MergedOutside(9))])
+        .expect("the item is ended");
+    h.released(todos);
+    assert_eq!(h.decision(work), Decision::Ended(End::MergedOutside));
+    let db = Connection::open(&h.db.path).expect("the database opens");
+    db.execute("DELETE FROM on_flow", [])
+        .expect("the entries are taken out");
+    h.install(vec![first()]);
+    assert!(!h.d().work(work).expect("the work is there").on.installed());
+    assert_eq!(h.decision(work), Decision::Ended(End::MergedOutside));
+}

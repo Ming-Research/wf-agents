@@ -196,7 +196,8 @@ struct Standing {
 fn move_the_works(h: &mut H, at: Time) -> Standing {
     h.clock = at.0;
     h.arm(Plan::Never);
-    h.install(renumbered_flows());
+    let given = h.install(renumbered_flows());
+    h.given_again(&given);
     h.lift_the_starts_pause();
     h.check();
     let of_the_two = |k: &driver::Kept<'_>| k.head.flow != "deliver";

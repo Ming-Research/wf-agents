@@ -1611,6 +1611,23 @@ impl H {
         self.kept_pending(todo.work).contains(&todo.effect)
     }
 
+    /// Takes what a start gave to be done as `reopen` takes it: a round, a call or a letting go is among what was given,
+    /// and a stop or a withdrawal among what was undone, each once however often it is given again, and under the name
+    /// the flows installed give its cell. [`H::install`] gives what it gives to the test, which says it so.
+    pub fn given_again(&mut self, todos: &[Todo]) {
+        for todo in todos {
+            match todo.effect {
+                Effect::Round { .. } | Effect::Call { .. } | Effect::Release { .. } => {
+                    self.ever.insert(self.once(todo));
+                }
+                Effect::Stop { .. } | Effect::Withdraw { .. } => {
+                    self.undone.insert(key(todo));
+                }
+                Effect::Ping { .. } | Effect::Tell { .. } => {}
+            }
+        }
+    }
+
     /// What the event answers is answered: the round it ends, or the call it gives the result of. A call said to be
     /// held is taken back, not answered: it has no result, and is given again, as once, after the wait the engine made
     /// for it.

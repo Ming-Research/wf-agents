@@ -138,6 +138,42 @@ async fn once_its_worktree_and_branch_are_gone_a_merged_work_changed_what_its_ke
     );
 }
 
+// A work main never held, as one a squash merged, has the base it had when it left main, which main moving on does not
+// change, and what it changed is what its kept head holds over it. Fails where the base is the head or main's head.
+#[tokio::test]
+async fn a_work_whose_head_main_never_held_keeps_the_base_it_left_main_at_as_main_moves_on() {
+    let (repo, place) = started().await;
+    let r = &repo.project.repo;
+    let left = run(r, &["rev-parse", "main"]);
+    let head = commit(&place.dir, "greeting.txt", "Hello, you.\n");
+    crate::head::keep(&place, &head).await.unwrap();
+    // What the work wrote lands on main as a commit of its own, and main moves on.
+    commit(r, "greeting.txt", "Hello, you.\n");
+    commit(r, "later.txt", "Later.\n");
+    git::remove(&repo.project, &place).await.unwrap();
+    run(r, &["branch", "-D", &place.branch]);
+    let changed = Known::default()
+        .changed(&repo.project, MAIN, WORK, &place)
+        .await
+        .unwrap()
+        .expect("the kept head");
+    assert_eq!(
+        (changed.base.as_str(), changed.head.as_str()),
+        (left.as_str(), head.as_str())
+    );
+    assert_eq!(files(&changed), [("greeting.txt", 1, 1, false)]);
+}
+
+// A head git cannot say whether main holds gives why, the command named, and no base made up for it.
+#[tokio::test]
+async fn a_head_git_cannot_say_main_holds_gives_why_and_no_base() {
+    let (repo, _) = started().await;
+    let why = base(&repo.project.repo, MAIN, "0123456789abcdef0123456789abcdef01234567")
+        .await
+        .unwrap_err();
+    assert!(why.contains("git merge-base --is-ancestor 0123456789abcdef"), "{why}");
+}
+
 /// The repository's own directory stands aside, a file no git can read in its place, so that every git command there
 /// and in its worktrees fails whatever directory holds the repository; and comes back.
 struct Hidden<'a>(&'a Path);

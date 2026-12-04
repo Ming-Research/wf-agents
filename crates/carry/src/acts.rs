@@ -3485,6 +3485,77 @@ pub(crate) mod tests {
         watching.abort();
     }
 
+    /// The item of a work whose pull request is asked.
+    fn greeting() -> store::Item {
+        let first = store::First {
+            title: "Greet the user".to_string(),
+            level: None,
+            project: None,
+            depends_on: Vec::new(),
+            tags: Vec::new(),
+            continues: None,
+        };
+        store::Item::new(store::ItemNumber(36), work::Time(0), first, Vec::new())
+    }
+
+    /// What the repository says of a work whose merge wrote this and whose item was ended so outside the engine, if it
+    /// was, as the acts of this host say it.
+    async fn seen_by<H: Host>(acts: &Acts<H>, merged: Option<&str>, outside: Option<u64>) -> Option<(u64, String)> {
+        let of = OfWork {
+            work: WorkNumber(1),
+            item: greeting(),
+            merged: merged.map(str::to_string),
+            outside,
+        };
+        let seen = acts.inner.seen(of).await.expect("the repository says");
+        assert_eq!(seen.changed, None, "no branch of the work was made");
+        seen.pull.map(|pull| (pull.number, pull.url))
+    }
+
+    // The pull request of a work that merged is the one the commit its merge made names at the end of its title, as
+    // GitHub titles the commit of a merge, at the address its host gives; of a work whose item was ended as merged
+    // outside the engine, the one that ended it, whatever its merge wrote; none where the commit names none, where the
+    // merge's words cannot be read back, where nothing merged, or where the host has no address for one (the local
+    // repository). Fails where the number is read from another commit, the outside number is not preferred, or an
+    // address is made up. Runs git a few times in a repository made for the test, in tens of milliseconds.
+    #[tokio::test]
+    async fn the_pull_request_of_a_work_is_the_one_its_merge_s_commit_names_or_the_one_that_ended_its_item_outside() {
+        let repo = Repo::new("true");
+        let r = &repo.project.repo;
+        run(r, &["commit", "-q", "--allow-empty", "-m", "Greet the user (#41)"]);
+        let named = run(r, &["rev-parse", "HEAD"]);
+        run(r, &["commit", "-q", "--allow-empty", "-m", "Greet the user"]);
+        let unnamed = run(r, &["rev-parse", "HEAD"]);
+        let acts = Acts::new(
+            Arc::new(Fake::new(&unnamed)),
+            repo.project.clone(),
+            repo.data.clone(),
+            "0a1b2c3d".to_string(),
+            words(),
+        );
+        let text = words().merge.text;
+        let wrote = |commit: &str| {
+            let slots = [("branch", "refs/heads/work-1-x"), ("main", "main"), ("head", commit)];
+            flow::agents::fill(&text, &slots)
+        };
+        let at = |number: u64| Some((number, format!("https://host.example/pull/{number}")));
+        assert_eq!(seen_by(&acts, Some(&wrote(&named)), None).await, at(41));
+        assert_eq!(seen_by(&acts, Some(&wrote(&unnamed)), None).await, None);
+        assert_eq!(seen_by(&acts, Some(&wrote(&named)), Some(7)).await, at(7));
+        assert_eq!(seen_by(&acts, None, Some(7)).await, at(7));
+        assert_eq!(seen_by(&acts, None, None).await, None);
+        assert_eq!(seen_by(&acts, Some("Something else."), None).await, None);
+        let local = Acts::new(
+            Arc::new(Local::new(repo.project.clone(), repo.check.clone())),
+            repo.project.clone(),
+            repo.data.clone(),
+            "0a1b2c3d".to_string(),
+            words(),
+        );
+        assert_eq!(seen_by(&local, Some(&wrote(&named)), None).await, None);
+        assert_eq!(seen_by(&local, None, Some(7)).await, None);
+    }
+
     #[tokio::test]
     async fn the_watch_says_mains_head_at_once_and_again_after_a_merge() {
         let repo = Repo::new("true");

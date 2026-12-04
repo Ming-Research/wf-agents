@@ -236,6 +236,8 @@ mod tests {
     //! an area is and what a clear leaves. Each case would give another list of areas were the rule it names broken.
 
     use decide::{Cleared, Finished, Follow, FollowCause, Outsider, RunId, Write, Written};
+    use std::sync::Arc;
+
     use flow::{Compiled, Has, Source, compile};
     use store::{First, Item, ItemNumber, WorkHead, WorkNumber};
     use work::Time;
@@ -689,15 +691,22 @@ mod tests {
     /// A writer that may be spoken to, whose words say how the engine writes its answers, and the merge; the card shows
     /// the text. The block `notes` is named like no cell's words and is none.
     fn asking() -> Compiled {
-        let text = r#"
+        asking_with(r#"card = ["text"]"#)
+    }
+
+    /// The flow [`asking`] with this line for its card.
+    fn asking_with(card: &str) -> Compiled {
+        let text = format!(
+            r#"
             name = "asking"
             order = ["write", "merge"]
-            card = ["text"]
+            {card}
             [limits]
             runs = 3
             returns = 2
             calls = 3
-        "#;
+        "#
+        );
         let write = r#"
             title = "Write"
             kind = "agent"
@@ -719,7 +728,7 @@ mod tests {
             outputs = ["merged"]
         "#;
         let source = Source {
-            flow: text.to_string(),
+            flow: text,
             cells: [("write", write), ("merge", merge)]
                 .iter()
                 .map(|(id, text)| (id.to_string(), text.to_string()))
@@ -818,6 +827,89 @@ mod tests {
         assert!(
             kept(&work).regions.is_empty(),
             "what stands at or before the clear is read"
+        );
+    }
+
+    // What is new in a work follows the version of its flow it is on, not the flow installed (principle
+    // the-past-as-it-ran): a work that ended on an earlier version has the card and the cells' words that version
+    // declares, and one on no version kept, the card of the flow installed. Fails where the flow installed is read for a
+    // work on an earlier version, so that the card shows another block, or where an earlier version's card is read for
+    // one on none.
+    #[test]
+    fn what_is_new_in_a_work_follows_the_version_it_is_on_and_a_work_on_none_the_card_of_the_flow_installed() {
+        let earlier = asking();
+        let installed = asking_with(r#"card = ["notes"]"#);
+        let head = WorkHead {
+            number: WorkNumber(1),
+            item: ItemNumber(1),
+            flow: "asking".to_string(),
+            added: Time(0),
+        };
+        let first = First {
+            title: "Write".to_string(),
+            level: None,
+            project: None,
+            depends_on: Vec::new(),
+            tags: Vec::new(),
+            continues: None,
+        };
+        let item = Item::new(ItemNumber(1), Time(0), first, Vec::new());
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Asked { why: None }, Some(1));
+        person(&mut work, "request", 2, false);
+        spoken(&mut work, "write_words", 3, false);
+        run(&mut work, "text", 5, false);
+        run(&mut work, "write_words", 5, false);
+        run(&mut work, "notes", 9, false);
+        for (name, at, content) in [
+            ("text", 5, "The text."),
+            ("write_words", 5, "An agent:\n\nIt is done."),
+            ("notes", 9, "Written."),
+        ] {
+            work.contents
+                .insert((BlockId::from(name), Seq(at)), content.to_string());
+        }
+        let news_on = |on: &crate::On| -> News {
+            let kept = Kept {
+                head: &head,
+                item: &item,
+                flow: &installed,
+                on,
+                passed: &[],
+                work: &work,
+            };
+            of_work(&kept)
+        };
+        let on_earlier = crate::On::Earlier {
+            version: "an earlier one".to_string(),
+            outline: Arc::new(flow::Outline::of(&earlier)),
+            end: decide::End::Merged,
+            reading: decide::Reading::default(),
+        };
+        // On the earlier version: its card and its cells' words, whatever the flow installed says.
+        assert_eq!(
+            news_on(&on_earlier).regions,
+            [
+                Region::Section {
+                    block: block("text"),
+                    read: None
+                },
+                Region::Reply {
+                    block: block("write_words"),
+                    at: Seq(5)
+                }
+            ]
+        );
+        // On none kept: the card of the flow installed, and no words of any version to read a reply by.
+        let on_none = crate::On::NotKept {
+            end: decide::End::Merged,
+        };
+        assert_eq!(
+            news_on(&on_none).regions,
+            [Region::Section {
+                block: block("notes"),
+                read: None
+            }]
         );
     }
 }
