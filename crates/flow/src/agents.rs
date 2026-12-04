@@ -408,6 +408,9 @@ pub struct PullRequest {
     pub merged: String,
     /// The comment it is closed with, where its work ended without merging.
     pub closed: String,
+    /// The comment it is closed with where it still reads open once its work's merge landed on main, which the engine
+    /// pushes itself: `{commit}` the commit that landed.
+    pub landed: String,
     /// The comment the pull request an item continued is closed with, once the work's own is open: `{url}` the address
     /// of the work's own.
     pub superseded: String,
@@ -654,7 +657,15 @@ pub struct Local {
 }
 
 /// The ways a pull request may be merged.
-pub const MERGE_METHODS: [&str; 3] = ["squash", "merge", "rebase"];
+pub const MERGE_METHODS: [&str; 2] = ["squash", "merge"];
+
+/// Why a rebase is no method of the engine's merge: the engine makes the commit that lands on main itself, by the
+/// installation's identity (decision the-engine-makes-the-commit-that-lands-on-main), and a rebase would land each
+/// commit of the work again, the last of which need not have the tree the check judged; GitHub's own rebase writes
+/// GitHub as each commit's committer.
+const NO_REBASE: &str = "pull_request.merge_method: rebase is not taken, since a rebase lands each commit of the work \
+                         again, whose tree need not be the one the check judged, and GitHub's own writes GitHub as their \
+                         committer: one of squash, merge";
 
 /// `[pull_request]` of the declaration: how the project's pull requests are merged where GitHub is the host. The words
 /// the engine writes on a pull request are [`PullRequest`], beside the flows.
@@ -717,6 +728,10 @@ impl Declaration {
             }
         }
         if let Some(pull) = &self.pull_request
+            && pull.merge_method == "rebase"
+        {
+            faults.push(NO_REBASE.to_string());
+        } else if let Some(pull) = &self.pull_request
             && !MERGE_METHODS.contains(&pull.merge_method.as_str())
         {
             faults.push(format!(
@@ -1782,6 +1797,9 @@ pub struct SentBackFaults {
     pub unexplained_expected: String,
     /// `{path}` a file that the run of a line that changes only the project's tests changed, and that is none of them.
     pub not_a_test: String,
+    /// `{commit}` a commit of the work's branch, not on main, whose author, `{author}`, or committer, `{committer}`,
+    /// is not the installation's identity, `{identity}`, each as git writes it.
+    pub not_by_identity: String,
     /// `{changes}` what git says the worktree holds of files it tracks that are not committed, where the round of a
     /// line that may change the work ended with a return that asks for no call.
     pub uncommitted: String,
@@ -2466,11 +2484,10 @@ pub struct Writes {
     pub commits: Commits,
 }
 
-/// `agents/commits.toml`: who the engine's commits are by, and the words of each.
+/// `agents/commits.toml`: the words of each of the engine's commits. Who they are by is the installation's
+/// (`[commits]` of its settings), not the flow's.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Commits {
-    pub name: String,
-    pub email: String,
     /// A run's merge of main into the work's branch.
     pub run: String,
     /// The check's merge of main into the work's branch.
@@ -3095,6 +3112,7 @@ fn pull_request(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Resul
             ("cut", &words.cut),
             ("merged", &words.merged),
             ("closed", &words.closed),
+            ("landed", &words.landed),
             ("superseded", &words.superseded),
             ("withheld.data", &words.withheld.data),
             ("withheld.repository", &words.withheld.repository),

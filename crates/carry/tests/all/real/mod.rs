@@ -47,7 +47,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use carry::git::{self, Place};
-use carry::settings::{Agents, Engine, Items, Level, Owner, Project};
+use carry::settings::{Agents, Engine, Identity, Items, Level, Owner, Project};
 use carry::{Settings, session};
 use decide::{Decision, Pauser, RunId};
 use driver::{FirstWrite, NewItem};
@@ -1214,6 +1214,15 @@ pub fn programs() -> carry::Registry {
     carry::Registry::new(vec![Arc::new(claude::Claude)], claude::NAME).expect("one program")
 }
 
+/// Who every commit of the tests' works is by: the identity the repository's configuration names
+/// (`repository::make_repository`), so that what a test commits in a worktree itself is by it too.
+pub fn tester() -> Identity {
+    Identity {
+        name: "Tester".to_string(),
+        email: "tester@example.com".to_string(),
+    }
+}
+
 /// A project in the repository at `repo`, hosted in its local repository.
 fn project(repo: &Path) -> Project {
     Project {
@@ -1222,6 +1231,7 @@ fn project(repo: &Path) -> Project {
         allowed_config: Vec::new(),
         github: None,
         commits: Default::default(),
+        identity: tester(),
         tree: "design/".to_string(),
     }
 }
@@ -1306,6 +1316,7 @@ impl Real {
             engine: Engine {
                 project: PROJECT.to_string(),
             },
+            commits: tester(),
             projects: [(PROJECT.to_string(), project(&repo))].into(),
             agents: Agents {
                 program: claude::NAME.to_string(),

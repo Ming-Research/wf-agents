@@ -282,6 +282,7 @@ fn carry_keeping(
         let declaration = declared.declaration;
         let mut project = declared.settings;
         project.commits = beside.commits.clone();
+        project.identity = settings.commits.clone();
         let beside = declared.beside;
         project.tree = declaration.tree.clone();
         let tool = beside.tools.get(tools::RUN_TESTS).cloned();

@@ -302,7 +302,7 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
         check["values"]["passed"].as_str().unwrap()
     );
     assert_eq!(read.acts.merge.text, raw("acts/merge.toml")["text"].as_str().unwrap());
-    assert_eq!(read.commits.name, raw("commits.toml")["name"].as_str().unwrap());
+    assert_eq!(read.commits.run, raw("commits.toml")["run"].as_str().unwrap());
 }
 
 #[test]
@@ -326,12 +326,28 @@ fn a_project_declares_its_files_settings_protection_and_heavy_commands_in_its_ow
 fn what_the_installation_once_held_of_a_project_is_read_from_its_declaration() {
     let text = declaration_text();
     let declaration = declared(&format!(
-        "{text}\n[local]\ncheck = \"./test.sh\"\n\n[pull_request]\nmerge_method = \"rebase\"\ndelete_branch = true\n"
+        "{text}\n[local]\ncheck = \"./test.sh\"\n\n[pull_request]\nmerge_method = \"merge\"\ndelete_branch = true\n"
     ))
     .unwrap();
     assert_eq!(declaration.local.expect("the check").check, "./test.sh");
     let pull = declaration.pull_request.expect("how it merges");
-    assert_eq!((pull.merge_method.as_str(), pull.delete_branch), ("rebase", true));
+    assert_eq!((pull.merge_method.as_str(), pull.delete_branch), ("merge", true));
+}
+
+// A rebase is no method of the engine's merge, which makes the commit that lands on main itself by the installation's
+// identity: a declaration that names it is refused, saying why, where it was taken before. Microseconds.
+#[test]
+fn a_declaration_that_merges_by_rebase_is_refused_saying_why() {
+    let text = declaration_text();
+    let refused = declared(&format!(
+        "{text}\n[pull_request]\nmerge_method = \"rebase\"\ndelete_branch = true\n"
+    ))
+    .expect_err("refused");
+    assert!(
+        refused.contains("pull_request.merge_method: rebase is not taken"),
+        "{refused}"
+    );
+    assert!(refused.contains("one of squash, merge"), "{refused}");
 }
 
 // A project declares the commands that bring its lock files up to date, each with the files it may change, in the order
@@ -434,7 +450,7 @@ fn a_declaration_that_the_host_could_not_use_is_refused_with_where_it_was_read()
         (
             "merge method",
             format!("{text}\n[pull_request]\nmerge_method = \"fast\"\ndelete_branch = false\n"),
-            "pull_request.merge_method: one of squash, merge, rebase, not \"fast\"",
+            "pull_request.merge_method: one of squash, merge, not \"fast\"",
         ),
         (
             "check",
@@ -631,7 +647,7 @@ fn every_key_a_declaration_does_not_have_is_named_at_once_beside_the_faults_of_i
     for said in [
         "main:wf-agents.toml: first_extra: unknown field `first_extra`",
         "main:wf-agents.toml: pull_request.second_extra: unknown field `second_extra`",
-        "pull_request.merge_method: one of squash, merge, rebase, not \"fast\"",
+        "pull_request.merge_method: one of squash, merge, not \"fast\"",
     ] {
         assert!(refused.contains(said), "{said}: {refused}");
     }
@@ -1563,7 +1579,7 @@ fn a_file_of_the_engines_words_that_lacks_a_text_or_holds_an_empty_one_is_refuse
         (
             "pull_request.toml",
             &[],
-            &["about", "body", "cut", "merged", "closed", "superseded"],
+            &["about", "body", "cut", "merged", "closed", "landed", "superseded"],
         ),
         ("pull_request.toml", &["withheld"], &["data", "repository", "home"]),
         ("calls.toml", &[], &["withdrawn", "waited", "no_such_tool"]),
@@ -1833,12 +1849,12 @@ fn a_lock_command_or_a_misspelled_or_mistyped_merge_or_deletion_setting_is_refus
         (
             "merge method of another case",
             format!("{text}{pull}merge_method = \"Squash\"\ndelete_branch = false\n"),
-            "pull_request.merge_method: one of squash, merge, rebase, not \"Squash\"",
+            "pull_request.merge_method: one of squash, merge, not \"Squash\"",
         ),
         (
             "merge method empty",
             format!("{text}{pull}merge_method = \"\"\ndelete_branch = false\n"),
-            "pull_request.merge_method: one of squash, merge, rebase, not \"\"",
+            "pull_request.merge_method: one of squash, merge, not \"\"",
         ),
         (
             "deletion a string",

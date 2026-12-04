@@ -53,16 +53,6 @@ fn a_push_is_a_fault_of_githubs_where_it_says_failed_or_internal_server_error_or
     }
 }
 
-impl Hub {
-    /// A hook of the bare repository on GitHub that rejects every push, printing this first.
-    fn rejecting_pushes_saying(&self, said: &str) {
-        let hook = self.github().bare.join("hooks/pre-receive");
-        std::fs::write(&hook, format!("#!/bin/sh\n{said}exit 1\n")).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-}
-
 // The commit a call of `run_tests` pushes to run it, and the commit a check pushes, that GitHub's server fails to take is held:
 // the call is not given the failure as a result of the check, and the check's round is waited out and counts toward
 // no pause. A push the server rejects with its hook, which says nothing of a fault, is a refusal no wait mends.
@@ -70,16 +60,13 @@ impl Hub {
 async fn a_push_githubs_server_fails_to_take_is_held_and_one_it_rejects_for_a_reason_is_not() {
     let run = super::fast::named(&["tools::tests::a"], &[]);
     for (said, held) in [
-        (
-            "echo 'error: unable to write file /data/x.git/objects/pack/pack-1.pack' >&2\n",
-            true,
-        ),
+        ("error: unable to write file /data/x.git/objects/pack/pack-1.pack", true),
         ("", false),
-        ("echo 'error: this branch is protected' >&2\n", false),
+        ("error: this branch is protected", false),
     ] {
         let hub = Hub::new();
         let head = hub.committed().await;
-        hub.rejecting_pushes_saying(said);
+        hub.github().refuse_pushes(said);
         let failed = hub.named_failed(&run).await.expect_err(said);
         assert!(failed.why.contains("was refused"), "{said}: {failed:?}");
         let expected = held.then_some(Obstacle::Fault);
