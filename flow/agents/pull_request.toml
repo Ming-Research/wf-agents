@@ -1,7 +1,7 @@
 # What the engine writes on a work's pull request where the project's host is GitHub: its body, the title of the commit
 # its merge makes, the comment it is closed with where its work ended without merging or where it reads open once its
-# merge landed, and the comment the pull request the work continued is closed with. None of it is an agent's: what the work wrote of itself is put in `{about}`,
-# published so that GitHub acts on nothing in it.
+# merge landed, and the comment the pull request the work continued is closed with. None of it is an agent's: what the
+# work wrote of itself is put in `{about}`, published so that GitHub acts on nothing in it.
 
 # The body, written over at each check and before the merge: `about` where the work wrote of itself, then `body`.
 # Filled in a run: `{about}` what the work wrote of itself, in a block of plain text; `{work}` the work's number.
