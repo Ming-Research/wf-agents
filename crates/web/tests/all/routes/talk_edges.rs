@@ -35,11 +35,15 @@ fn talk_lines(answer: &Value) -> Vec<Value> {
 }
 
 /// What the item's summary says of what its work waits on the owner for, which the page counts in red, and of what is
-/// new in it, which the page counts in blue.
+/// unread in it, which the page counts in blue.
 async fn counted(router: &axum::Router) -> (Value, Value, Value) {
     let items = get_json(router, "/api/v1/items").await;
     let work = &items["items"][1]["work"];
-    (work["waits"].clone(), work["ahead"].clone(), work["news"].clone())
+    (
+        work["waits"].clone(),
+        work["ahead"].clone(),
+        work["unreadMessages"].clone(),
+    )
 }
 
 // Reference: the owner's background, item 3: what the architect says to the owner and the owner has not answered is no

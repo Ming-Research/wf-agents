@@ -256,7 +256,7 @@ fn a_file_before_the_merges_outside_or_the_places_of_messages_is_migrated_with_e
     for minute in ["202611281400", "202611281510"] {
         // The first work's messages are its last entries, so that placed after the rest they stand where they stood.
         let mut first = Driver::new();
-        history(&mut first);
+        history_before_reaches(&mut first);
         first.on(talk(Who::Owner, 0, "为什么取消了？"));
         first.on(talk(Who::Architect, 1, "Joined into another."));
         // The second's message stands before a pause, so that it is placed after the pause.

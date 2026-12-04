@@ -492,6 +492,71 @@ fn a_file_made_with_the_first_schema_is_migrated_and_its_pauses_read_as_the_owne
     assert_eq!(dump(&old.path), before, "opening the migrated file again changed it");
 }
 
+// Reference: what the owner read before conversations were read message by message stays read: a file made before the
+// migration that gave a clear its reach and a follow the cause `said` holds a work's follows and its clear, and opened
+// it keeps each follow with its cause, reason and baseline, reads the clear as reaching everything, so that no
+// conversation read before comes up unread, and takes a follow for words said to a cell after. Fails where the column's
+// default is another, or the follows are carried across short of a column. Milliseconds.
+#[test]
+fn a_file_made_before_conversations_were_read_message_by_message_opens_with_each_follow_as_it_was_and_each_clear_reaching_everything()
+ {
+    let mut d = Driver::new();
+    d.wrote("request", Outsider::Person, None);
+    // Asked for with a reason, let go, followed again because the owner said something in the talk, and cleared.
+    d.on(Event::Followed {
+        added: false,
+        why: Some("Look again.".to_string()),
+    });
+    d.on(Event::Unfollowed { why: None });
+    d.on(Event::Talked {
+        who: work::talk::Who::Owner,
+        after: 0,
+        text: "Which goes first?".to_string(),
+    });
+    d.wrote("request", Outsider::Person, None);
+    let upto = decide::Seq(d.work.tick().0 - 1);
+    d.on(Event::Cleared { upto });
+    // A clear kept before had no reach, and reads as reaching everything.
+    d.work.records.clears[0].reach = decide::Reach::Everything;
+    let causes: Vec<_> = (d.work.records.follows.iter())
+        .map(|f| (f.followed, f.cause.clone(), f.baseline.is_some()))
+        .collect();
+    assert_eq!(
+        causes,
+        [
+            (
+                true,
+                decide::FollowCause::Asked {
+                    why: Some("Look again.".to_string())
+                },
+                true
+            ),
+            (false, decide::FollowCause::Asked { why: None }, false),
+            (true, decide::FollowCause::Talked, true),
+        ]
+    );
+    let (old, new) = kept_in("202612041200", &d.work);
+    let mut store = old.open();
+    assert_eq!(store.load(WorkNumber(1)), Ok(d.work.clone()));
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(
+        shape(&old.path),
+        shape(&new.path),
+        "the migrated file has other tables than a new one"
+    );
+    // The migrated file takes a follow for words said to a cell, and keeps all it had.
+    let at = d.work.tick();
+    d.work.records.follows.push(decide::Follow {
+        at,
+        followed: true,
+        cause: decide::FollowCause::Said,
+        baseline: Some(at),
+    });
+    store.save(WorkNumber(1), &d.work).expect("the work is saved");
+    drop(store);
+    assert_eq!(old.open().load(WorkNumber(1)), Ok(d.work));
+}
+
 // A file made before the program of each try was kept is migrated: each try it kept ran with `claude`, the one agents' program there was, whatever a
 // store of this version would say of it, and it keeps no session id a program said, whose table the next migration adds,
 // empty. Fails where the migration names no program, names another, or leaves the table out. Milliseconds.
@@ -542,7 +607,7 @@ fn a_file_before_the_program_of_each_try_was_kept_is_migrated_and_each_of_its_tr
 fn a_file_before_pause_all_was_a_pause_of_each_work_is_migrated_keeping_each_pause_as_it_was_in_no_batch_and_with_a_table_for_batches()
  {
     let mut d = Driver::new();
-    history(&mut d);
+    history_before_reaches(&mut d);
     let work = d.work;
     let (old, new) = kept_in("202611292000", &work);
     let before = dump(&old.path);
@@ -583,7 +648,7 @@ fn a_file_before_pause_all_was_a_pause_of_each_work_is_migrated_keeping_each_pau
 fn a_file_before_the_conclusion_of_a_job_was_kept_is_migrated_keeping_its_tests_and_jobs_and_reading_each_job_as_without_a_conclusion()
  {
     let mut d = Driver::new();
-    history(&mut d);
+    history_before_reaches(&mut d);
     let work = d.work;
     assert!(
         work.timed
@@ -640,7 +705,7 @@ fn a_file_before_the_conclusion_of_a_job_was_kept_is_migrated_keeping_its_tests_
 fn a_file_before_the_runs_again_of_a_commit_were_told_apart_is_migrated_and_reads_each_run_as_the_first_and_each_test_as_not_judged()
  {
     let mut d = Driver::new();
-    history(&mut d);
+    history_before_reaches(&mut d);
     let work = d.work;
     assert!(
         work.timed.iter().any(|t| !t.reading.tests.is_empty()),

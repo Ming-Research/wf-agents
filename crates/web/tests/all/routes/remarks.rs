@@ -145,7 +145,7 @@ async fn missed_now(router: &Router) -> Vec<Vec<(String, u64)>> {
 /// may be answered ahead, and what is new.
 async fn counted(router: &Router) -> Value {
     let work = get_json(router, "/api/v1/items").await["items"][1]["work"].clone();
-    json!({ "waits": work["waits"], "ahead": work["ahead"], "news": work["news"], "now": work["now"] })
+    json!({ "waits": work["waits"], "ahead": work["ahead"], "news": work["news"], "unreadMessages": work["unreadMessages"], "now": work["now"] })
 }
 
 // Reference: the routes' own words and principle one-count-of-what-waits: the page gives a question's remark with the

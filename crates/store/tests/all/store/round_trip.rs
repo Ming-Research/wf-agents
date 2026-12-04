@@ -896,6 +896,51 @@ fn follows_and_clears_of_each_cause_and_reason_load_back_as_they_were() {
         ]
     );
     assert_eq!(d.work.records.clears.len(), 1);
+    // The message of the architect, the owner's marks of it read and unread, a follow because the owner said something
+    // to a cell, and a clear of everything, as one kept before the conversation was read message by message is, load
+    // back as they were beside the clear of the sections the engine writes now.
+    d.on(Event::Talked {
+        who: work::talk::Who::Architect,
+        after: 0,
+        text: "Which goes first?".to_string(),
+    });
+    for read in [true, false] {
+        d.on(Event::Marked {
+            of: decide::Heard::Talk { n: 1 },
+            read,
+        });
+    }
+    let at = d.work.tick();
+    d.work.records.follows.push(decide::Follow {
+        at,
+        followed: true,
+        cause: decide::FollowCause::Said,
+        baseline: Some(at),
+    });
+    d.check_saved();
+    let at = d.work.tick();
+    d.work.records.clears.push(decide::Cleared {
+        at,
+        upto: Seq(at.0 - 1),
+        reach: decide::Reach::Everything,
+    });
+    d.check_saved();
+    let reaches: Vec<_> = d.work.records.clears.iter().map(|c| c.reach).collect();
+    assert_eq!(reaches, [decide::Reach::Sections, decide::Reach::Everything]);
+    let marks: Vec<_> = d
+        .work
+        .records
+        .read_marks
+        .iter()
+        .map(|m| (m.of.clone(), m.read))
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            (decide::Heard::Talk { n: 1 }, true),
+            (decide::Heard::Talk { n: 1 }, false)
+        ]
+    );
 }
 
 // An entry no moment covers has no time, which readers of the work take as the start of 1970 or as now, so the store

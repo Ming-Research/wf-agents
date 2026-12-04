@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use flow::agents::sentence;
 use hyper::Method;
 use web::works::{
-    Act, Back, Call, CellState, Dependency, ItemHistory, Items, Now, Pauser, QuestionPage, Region, Run, Said,
+    Act, Back, Call, CellState, Dependency, ItemHistory, Items, Message, Now, Pauser, QuestionPage, Region, Run, Said,
     SessionWhy, SpokenTo, Step, VersionPage, Warned, WorkPage, Writer,
 };
 
@@ -71,9 +71,13 @@ pub(super) async fn ask_clear(address: SocketAddr, work: u64, upto: Option<u64>)
     let path = format!("/api/v1/works/{work}/acts");
     send::<(), _>(address, Method::POST, &path, Some(&Act::Clear { upto })).await?;
     let (areas, work) = (before.summary.news.len(), work_number(work));
-    let (word, verb) = if areas == 1 { ("area", "was") } else { ("areas", "were") };
+    let (word, verb) = if areas == 1 {
+        ("section", "was")
+    } else {
+        ("sections", "were")
+    };
     Ok(format!(
-        "Cleared what was new in work {work} up to place {upto}: {areas} {word} {verb} new."
+        "Cleared what was new in the card of work {work} up to place {upto}: {areas} {word} {verb} new."
     ))
 }
 
@@ -206,7 +210,15 @@ fn done(work: u64, act: &Act, said: Option<&Said>) -> String {
         }
         Act::Follow { .. } => format!("The item of work {work} is followed."),
         Act::Unfollow { .. } => format!("The item of work {work} is not followed any more."),
-        Act::Clear { upto } => format!("What was new in work {work} is cleared up to place {upto}."),
+        Act::Clear { upto } => format!("What was new in the card of work {work} is cleared up to place {upto}."),
+        Act::Mark { of, read } => {
+            let message = match of {
+                Message::Reply { block, at } => format!("The reply in {block} written at place {at}"),
+                Message::Talk { n } => format!("Message {n} of the architect in the item's talk"),
+            };
+            let state = if *read { "read" } else { "unread" };
+            format!("{message} of work {work} is marked {state}.")
+        }
         Act::Say { to, .. } => {
             // default: `said.map_or("the cell the engine chose", ..)` names no cell instead of a wrong one where the
             // engine's answer to the words said lacks the cell.
@@ -219,33 +231,40 @@ fn done(work: u64, act: &Act, said: Option<&Said>) -> String {
     }
 }
 
-/// The most areas that are new that `show` names, the rest being counted.
+/// The most sections and unread messages that `show` names, the rest being counted.
 const NEWS_SHOWN: usize = 10;
 
-/// What is new to the owner in the work's item, in lines: whether it is followed, and each area that is new, at most
-/// [`NEWS_SHOWN`], then how many more there are.
+/// What is new to the owner in the work's item, in lines: whether it is followed, how many messages of its conversation
+/// are unread and how many sections of its card are new, and each of them, at most [`NEWS_SHOWN`], then how many more
+/// there are.
 fn news_said(summary: &web::works::Summary) -> Vec<String> {
     if !summary.followed {
         return vec!["Followed: no.".to_string()];
     }
-    let areas = summary.news.len();
-    if areas == 0 {
+    let (unread, sections) = (summary.unread_messages.len(), summary.news.len());
+    if unread + sections == 0 {
         return vec!["Followed: yes, and nothing is new.".to_string()];
     }
-    let word = if areas == 1 { "area is" } else { "areas are" };
+    let messages = if unread == 1 { "message" } else { "messages" };
+    let cards = if sections == 1 { "section" } else { "sections" };
     let mut lines = vec![format!(
-        "Followed: yes, and {areas} {word} new (clear with `wf-agents clear {}`):",
+        "Followed: yes, with {unread} unread {messages} and {sections} new {cards} of the card (clear the sections with `wf-agents clear {}`):",
         summary.number
     )];
-    for region in summary.news.iter().take(NEWS_SHOWN) {
+    for region in summary
+        .news
+        .iter()
+        .chain(summary.unread_messages.iter())
+        .take(NEWS_SHOWN)
+    {
         lines.push(match region {
             Region::Section { block, .. } => format!("  section {block}"),
             Region::Reply { block, version, .. } => format!("  reply in {block}, version {version}"),
             Region::Talk { n } => format!("  message {n} of the architect in the item's talk"),
         });
     }
-    if areas > NEWS_SHOWN {
-        lines.push(format!("  and {} more", areas - NEWS_SHOWN));
+    if unread + sections > NEWS_SHOWN {
+        lines.push(format!("  and {} more", unread + sections - NEWS_SHOWN));
     }
     lines
 }
@@ -966,24 +985,25 @@ mod tests {
         page.summary.followed = true;
         assert!(show(&page, 0).contains("\nFollowed: yes, and nothing is new.\n"));
         // A reply is named by its version's number among its block's versions, not by the place of the entry that wrote it.
-        page.summary.news = vec![Region::Reply {
+        page.summary.unread_messages = vec![Region::Reply {
             block: "plan_words".to_string(),
             at: 14,
             version: 3,
         }];
         let shown = show(&page, 0);
         assert!(
-            shown.contains("\nFollowed: yes, and 1 area is new (clear with `wf-agents clear 1`):\n  reply in plan_words, version 3\n"),
+            shown.contains("\nFollowed: yes, with 1 unread message and 0 new sections of the card (clear the sections with `wf-agents clear 1`):\n  reply in plan_words, version 3\n"),
             "{shown}"
         );
         assert!(!shown.contains("place 14"), "{shown}");
         // A message of the architect in the item's talk is named by its number there.
-        page.summary.news.push(Region::Talk { n: 3 });
+        page.summary.unread_messages.push(Region::Talk { n: 3 });
         let shown = show(&page, 0);
         assert!(
             shown.contains("\n  reply in plan_words, version 3\n  message 3 of the architect in the item's talk\n"),
             "{shown}"
         );
+        page.summary.unread_messages.clear();
         page.summary.news = (0..NEWS_SHOWN + 7)
             .map(|n| Region::Section {
                 block: format!("block{n}"),

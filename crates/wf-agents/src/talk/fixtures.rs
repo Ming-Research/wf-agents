@@ -71,6 +71,7 @@ pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str])
             unread: false,
             followed: false,
             news: Vec::new(),
+            unread_messages: Vec::new(),
             seen: 0,
         },
     }

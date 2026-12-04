@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use decide::{
-    Answered, Called, Cleared, Finished, Follow, FollowCause, Held, Hurried, LetGo, Obstacle, OutsideMerge, Outsider,
-    Pause, Questioned, Records, Started,
+    Answered, Called, Cleared, Finished, Follow, FollowCause, Heard, Held, Hurried, LetGo, Obstacle, OutsideMerge,
+    Outsider, Pause, Questioned, Reach, ReadMark, Records, Started,
 };
 
 use super::*;
@@ -167,14 +167,20 @@ fn every_kind() -> Records {
             at: Seq(22),
         }],
         follows: vec![Follow {
-            at: Seq(LAST - 3),
+            at: Seq(LAST - 4),
             followed: true,
             cause: FollowCause::Added,
             baseline: None,
         }],
         clears: vec![Cleared {
-            at: Seq(LAST - 2),
+            at: Seq(LAST - 3),
             upto: Seq(1),
+            reach: Reach::Sections,
+        }],
+        read_marks: vec![ReadMark {
+            at: Seq(LAST - 2),
+            of: Heard::Talk { n: 1 },
+            read: false,
         }],
         reopens: vec![Seq(LAST - 1)],
         outside_merges: vec![OutsideMerge {
@@ -186,7 +192,7 @@ fn every_kind() -> Records {
 }
 
 /// The place of the last entry of [`every_kind`].
-const LAST: u64 = 28;
+const LAST: u64 = 29;
 
 /// The place of every entry of the records, with the list that holds it.
 fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
@@ -214,6 +220,7 @@ fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
         .chain(of("releases", &r.releases, |at| *at))
         .chain(of("follows", &r.follows, |e| e.at))
         .chain(of("clears", &r.clears, |e| e.at))
+        .chain(of("read_marks", &r.read_marks, |e| e.at))
         .collect()
 }
 
@@ -244,6 +251,7 @@ fn reversed(r: &Records) -> Records {
         releases,
         follows,
         clears,
+        read_marks,
     } = &mut r;
     started.reverse();
     rounds.reverse();
@@ -269,6 +277,7 @@ fn reversed(r: &Records) -> Records {
     releases.reverse();
     follows.reverse();
     clears.reverse();
+    read_marks.reverse();
     r
 }
 

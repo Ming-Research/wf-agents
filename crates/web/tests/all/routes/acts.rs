@@ -375,9 +375,18 @@ pub(crate) fn trial_with_words() -> (flow::Compiled, service::Script) {
     (flow, script)
 }
 
-/// The kinds of the areas the summary of the first item says are new, in order.
+/// The kinds of the areas of the card the summary of the first item says are new, in order.
 fn news_kinds(work: &Value) -> Vec<String> {
-    (work["news"].as_array().into_iter().flatten())
+    kinds_of(&work["news"])
+}
+
+/// The kinds of the messages the summary of the first item says are unread, in order.
+fn unread_kinds(work: &Value) -> Vec<String> {
+    kinds_of(&work["unreadMessages"])
+}
+
+fn kinds_of(regions: &Value) -> Vec<String> {
+    (regions.as_array().into_iter().flatten())
         .map(|region| region["kind"].as_str().unwrap().to_string())
         .collect()
 }
@@ -410,11 +419,12 @@ async fn added_followed(router: &axum::Router) {
 }
 
 // What is new to the owner lowers what the items say of the work, as the page reads them: of an item added followed, the
-// plan the card shows and the reply to the owner's words are each an area, its opening is none, and the item is given
-// again, on the cursor of the page, once a clear of it is kept; a clear that is refused or repeated changes nothing the
-// page is given.
+// plan the card shows is a new section and the reply to the owner's words an unread message, its opening is neither,
+// and the item is given again, on the cursor of the page, once a clear of the sections or a mark of the message is kept;
+// a clear reads no message and a mark reads no section; one that is refused or repeated changes nothing the page is
+// given.
 #[tokio::test(start_paused = true)]
-async fn what_is_new_is_counted_by_area_and_a_clear_lowers_it_and_gives_the_item_again() {
+async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_gives_the_item_again() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
     let (flow, script) = trial_with_words();
@@ -446,13 +456,14 @@ async fn what_is_new_is_counted_by_area_and_a_clear_lowers_it_and_gives_the_item
     for _ in 0..100 {
         pass(250).await;
         work = get_json(router, "/api/v1/items").await["items"][1]["work"].clone();
-        if news_kinds(&work).contains(&"reply".to_string()) {
+        if unread_kinds(&work).contains(&"reply".to_string()) {
             break;
         }
     }
-    assert_eq!(news_kinds(&work), ["section", "reply"], "{work}");
+    assert_eq!(news_kinds(&work), ["section"], "{work}");
+    assert_eq!(unread_kinds(&work), ["reply"], "{work}");
     assert_eq!(work["news"][0]["block"], json!("plan"));
-    assert_eq!(work["news"][1]["block"], json!("plan_words"));
+    assert_eq!(work["unreadMessages"][0]["block"], json!("plan_words"));
     // Held where it stands, so that nothing but a clear changes what the items say.
     assert_eq!(post(router, ACTS, &json!({ "kind": "pause" })).await, done);
     pass(20_000).await;
@@ -467,7 +478,7 @@ async fn what_is_new_is_counted_by_area_and_a_clear_lowers_it_and_gives_the_item
         (
             numbers,
             work["followed"].clone(),
-            news_kinds(&work),
+            (news_kinds(&work), unread_kinds(&work)),
             page["cursor"].as_str().unwrap().to_string(),
         )
     };
@@ -476,13 +487,41 @@ async fn what_is_new_is_counted_by_area_and_a_clear_lowers_it_and_gives_the_item
     let refused = json!({ "kind": "clear", "upto": seen + 1000 });
     assert_eq!(post(router, ACTS, &refused).await.0, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(items_since(cursor.clone()).await.0, Vec::<u64>::new());
-    // Cleared up to what was seen, nothing is new, the item stays followed, and it is given again.
+    // Cleared up to what was seen, no section is new, the reply stays unread, the item stays followed, and it is given
+    // again.
     let clear = json!({ "kind": "clear", "upto": seen });
     assert_eq!(post(router, ACTS, &clear).await, done);
     let (given, followed, kinds, cursor) = items_since(cursor).await;
-    assert_eq!((given, followed, kinds), (vec![2], json!(true), Vec::<String>::new()));
+    assert_eq!(
+        (given, followed, kinds),
+        (vec![2], json!(true), (Vec::<String>::new(), vec!["reply".to_string()]))
+    );
     // Cleared again, nothing changes, and the item is not given again.
     assert_eq!(post(router, ACTS, &clear).await, done);
+    assert_eq!(items_since(cursor.clone()).await.0, Vec::<u64>::new());
+    // The reply is read by a mark of it, which the item is given again for, and unread by another; a mark of what
+    // stands changes nothing, and a mark of a message the work does not have is refused with why.
+    let reply = work["unreadMessages"][0].clone();
+    let mark = |read: bool| json!({ "kind": "mark", "of": reply, "read": read });
+    assert_eq!(post(router, ACTS, &mark(true)).await, done);
+    let (given, followed, kinds, cursor) = items_since(cursor).await;
+    assert_eq!(
+        (given, followed, kinds),
+        (vec![2], json!(true), (Vec::new(), Vec::new()))
+    );
+    assert_eq!(post(router, ACTS, &mark(true)).await, done);
+    assert_eq!(items_since(cursor.clone()).await.0, Vec::<u64>::new());
+    assert_eq!(post(router, ACTS, &mark(false)).await, done);
+    let (given, _, kinds, cursor) = items_since(cursor).await;
+    assert_eq!((given, kinds), (vec![2], (Vec::new(), vec!["reply".to_string()])));
+    let (status, json) = post(
+        router,
+        ACTS,
+        &json!({ "kind": "mark", "of": { "kind": "talk", "n": 9 }, "read": true }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{json}");
+    assert!(json["error"].as_str().unwrap().contains("no such message"), "{json}");
     assert_eq!(items_since(cursor.clone()).await.0, Vec::<u64>::new());
     // Not followed, it shows nothing, and is given again.
     assert_eq!(post(router, ACTS, &json!({ "kind": "unfollow" })).await, done);
@@ -536,13 +575,15 @@ async fn an_item_added_followed_is_followed_and_one_added_without_it_is_not() {
     );
 }
 
-// The page of a work and its item agree on what is a reply and what is news, through a second reply: the owner's own
-// words are no reply and no news, the reply to words said after a clear is news again whatever was cleared before, and
-// the number of versions the page marks as replies not read is the number of reply areas the items give. Reference: the
-// one definition of a reply (a cell's run writing the cell's words block with something in it after the owner spoke
-// there), applied by hand to the script's two rounds.
+// The page of a work and its item agree on what is a reply and what is unread, through a second reply: the owner's own
+// words are no reply and no news, the owner's later words read the reply before them, the reply to those words is
+// unread, and the number of versions the page marks as replies not read is the number of unread replies the items
+// give. Reference: the one definition of a reply (a cell's run writing the cell's words block with something in it
+// after the owner spoke there) and the owner's choice in #696 that the owner's words read what came before them,
+// applied by hand to the script's two rounds.
 #[tokio::test(start_paused = true)]
-async fn a_reply_to_later_words_is_news_again_for_what_was_cleared_before_and_the_page_and_the_item_count_alike() {
+async fn a_reply_to_later_words_is_unread_and_the_owners_words_read_the_reply_before_them_and_the_page_and_the_item_count_alike()
+ {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
     let (flow, _) = trial_with_words();
@@ -578,7 +619,7 @@ async fn a_reply_to_later_words_is_news_again_for_what_was_cleared_before_and_th
             .flat_map(|b| b["versions"].as_array().unwrap().iter())
             .filter(|v| v["reply"] == true && v["read"] == false)
             .count();
-        let areas = news_kinds(&work).iter().filter(|kind| *kind == "reply").count();
+        let areas = unread_kinds(&work).iter().filter(|kind| *kind == "reply").count();
         (json!(areas), json!(marked))
     };
     let until = |count: u64| async move {
@@ -595,17 +636,10 @@ async fn a_reply_to_later_words_is_news_again_for_what_was_cleared_before_and_th
     assert_eq!(new_replies().await, (json!(1), json!(1)));
     assert_eq!(post(router, ACTS, &json!({ "kind": "pause" })).await, done);
     pass(20_000).await;
-    // Cleared, then the owner speaks again and the cell answers again: one reply new, and the owner's two versions of
-    // words are no reply and no news.
-    let seen = get_json(router, "/api/v1/works/2").await["summary"]["seen"]
-        .as_u64()
-        .unwrap();
-    assert_eq!(
-        post(router, ACTS, &json!({ "kind": "clear", "upto": seen })).await,
-        done
-    );
-    assert_eq!(new_replies().await, (json!(0), json!(0)));
+    // The owner speaks again, which reads the reply before the words, and the cell answers again: one reply unread, and
+    // the owner's two versions of words are no reply and no news.
     assert_eq!(post(router, ACTS, &say("Shorter.")).await.0, StatusCode::OK);
+    assert_eq!(new_replies().await, (json!(0), json!(0)));
     assert_eq!(post(router, ACTS, &json!({ "kind": "resume" })).await, done);
     until(1).await;
     assert_eq!(new_replies().await, (json!(1), json!(1)));
@@ -617,7 +651,7 @@ async fn a_reply_to_later_words_is_news_again_for_what_was_cleared_before_and_th
     let kinds: Vec<(bool, bool)> = (words.as_array().unwrap().iter())
         .map(|v| (v["reply"] == true, v["read"] == true))
         .collect();
-    // The owner's words, the first reply (cleared), the owner's words, the second reply (new).
+    // The owner's words, the first reply (read by the words after it), the owner's words, the second reply (unread).
     assert_eq!(
         kinds,
         [(false, true), (true, true), (false, true), (true, false)],

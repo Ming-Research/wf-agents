@@ -652,6 +652,23 @@
   color: var(--green);
 }
 
+/* The mark of whether a message was read, pressed to turn it: the mark's own size and colour, with nothing of a button but
+   the pointer; where the item is not followed it is a mark only. */
+.cw-read {
+  display: flex;
+  flex: none;
+  align-self: center;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--corner);
+  background: none;
+  cursor: pointer;
+}
+
+.cw-read:disabled {
+  cursor: default;
+}
+
 .cw-waiting {
   color: var(--muted);
 }
@@ -723,9 +740,9 @@
   background: var(--accent-tint);
 }
 
-/* A reply new to the owner: on the ground of what is new, stronger than the owner's own messages' tint, as wide as
-   every message, as the owner's own messages are. */
-.cw-message-new {
+/* A message the owner has not read, the architect's or a cell's reply: on the ground of what is new, stronger than the
+   owner's own messages' tint, as wide as every message, as the owner's own messages are. */
+.cw-message-unread {
   background: var(--new-ground);
 }
 

@@ -343,8 +343,8 @@ fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_stays_so_
     assert!(refused.contains("has not reached place 99999"), "{refused}");
     let cleared = engine.says(&["clear", "2"]);
     assert!(
-        cleared.starts_with("Cleared what was new in work W2 up to place ")
-            && cleared.ends_with(": 0 areas were new.\n"),
+        cleared.starts_with("Cleared what was new in the card of work W2 up to place ")
+            && cleared.ends_with(": 0 sections were new.\n"),
         "{cleared}"
     );
     assert!(

@@ -357,27 +357,51 @@ CREATE TABLE let_go (
 -- The work's item came to be followed (1) or ceased to be (0), as of this place in the work's order; the latest row
 -- says which it is, and none that it is not followed. `cause` is why it came to be followed: `added` (it was added
 -- with the follow option, which the command line sets), `asked` (someone asked for it, with `why` where they gave a
--- reason), `upgraded` (it was followed as the store was brought to version 41, for a reply the owner had not read) or
--- `talked` (the owner said something in the item's talk). `baseline` is the place after which what is written is new
--- to the owner while the row stands, if no clear is later; NULL where nothing is read.
+-- reason), `upgraded` (it was followed as the store was brought to version 41, for a reply the owner had not read),
+-- `talked` (the owner said something in the item's talk) or `said` (the owner said something to one of the work's
+-- cells). `baseline` is the place after which what is written is new to the owner while the row stands, if no clear is
+-- later; NULL where nothing is read.
 CREATE TABLE follows (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
     followed INTEGER NOT NULL CHECK (followed IN (0, 1)),
-    cause TEXT NOT NULL CHECK (cause IN ('added', 'asked', 'upgraded', 'talked')),
+    cause TEXT NOT NULL CHECK (cause IN ('added', 'asked', 'upgraded', 'talked', 'said')),
     why TEXT,
     baseline INTEGER,
     PRIMARY KEY (work, at)
 );
 
 -- The owner cleared what was new in the work's item at this place in the work's order: all that was written up to the
--- place `upto` is read. What is new in a followed item is what stands after the latest `upto` and the baseline of the
+-- place `upto` is read, of what `reaches` says: `everything` (the sections of the item's card and its conversation, as
+-- every clear kept before conversations were read message by message reaches) or `sections` (the sections of the item's
+-- card alone). What is new in a followed item's card is what stands after the latest `upto` and the baseline of the
 -- latest follow.
 CREATE TABLE clears (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
     upto INTEGER NOT NULL,
+    reaches TEXT NOT NULL DEFAULT 'everything' CHECK (reaches IN ('everything', 'sections')),
     PRIMARY KEY (work, at)
+);
+
+-- The owner marked a message of the work's item's conversation read (1) or unread (0) at this place in the work's
+-- order: the message is a cell's reply to the owner's words (`kind` `reply`, by its words `block` and the place
+-- `reply_at` of the entry that wrote it) or a message of the architect in the item's talk (`kind` `talk`, by its number
+-- `talk`). The latest of a message's marks, the owner's later words and the reads a follow or an earlier clear gave it
+-- says which it is.
+CREATE TABLE read_marks (
+    work INTEGER NOT NULL REFERENCES works (number),
+    at INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('reply', 'talk')),
+    block TEXT,
+    reply_at INTEGER,
+    talk INTEGER,
+    read INTEGER NOT NULL CHECK (read IN (0, 1)),
+    PRIMARY KEY (work, at),
+    CHECK (
+        (kind = 'reply' AND block IS NOT NULL AND reply_at IS NOT NULL AND talk IS NULL)
+        OR (kind = 'talk' AND talk IS NOT NULL AND block IS NULL AND reply_at IS NULL)
+    )
 );
 
 -- A press of Pause all, or the engine's pause of the works going on as it started, at `time`, `n` counting from one.
