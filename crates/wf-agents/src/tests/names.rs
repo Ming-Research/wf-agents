@@ -905,6 +905,7 @@ pub(crate) fn rust_sources() -> Vec<(PathBuf, Scanned)> {
         if let Some(dir) = path.parent() {
             for file in s.test_paths.iter().map(|rel| dir.join(rel)) {
                 tests.push(file.with_extension(""));
+                tests.push(file);
             }
         }
         let root_of_its_own = path
