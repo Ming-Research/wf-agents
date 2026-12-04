@@ -467,7 +467,7 @@ fn a_work_changed_at_or_lacking_an_entry_of_its_moves_its_time_or_its_forks_is_r
         },
         |w| {
             let f = &mut w.forked[0];
-            f.usd_micros += 1;
+            f.took.usd_micros += 1;
             ("forked", Entry::At(f.at))
         },
         |w| {

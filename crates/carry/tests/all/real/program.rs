@@ -750,7 +750,11 @@ async fn a_program_whose_stream_says_it_will_not_end_is_stopped_and_its_round_fa
         why,
         "The engine stopped the command line, whose stream said it would not end by itself: {\"stop\":true}"
     );
-    assert_eq!(kept.spent[&(plan_run, 1)].uncached_tokens, 100, "its call is counted");
+    assert_eq!(
+        kept.spent[&(plan_run, 1)].took.uncached_tokens,
+        100,
+        "its call is counted"
+    );
 }
 
 // A fork of a session of a program that reports no cost is priced at the settings' prices, as its rounds are: its one

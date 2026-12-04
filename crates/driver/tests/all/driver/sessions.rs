@@ -491,7 +491,6 @@ impl S {
             },
             context_tokens: Some(context),
             compactions: self.compactions,
-            ..Spent::NOTHING
         };
         self.ends_having(came, spent);
     }
@@ -555,7 +554,6 @@ impl S {
             },
             context_tokens: Some(context),
             compactions: self.compactions,
-            ..Spent::NOTHING
         };
         self.on(Event::Failed {
             run,

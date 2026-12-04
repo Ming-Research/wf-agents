@@ -61,8 +61,8 @@ async fn a_work_goes_to_its_merge_with_the_command_line() {
         ..Spent::NOTHING
     };
     assert_eq!(spent[0], plan_spent);
-    assert_eq!(spent[1].usd_micros, 10_000);
-    assert_eq!(spent[2].usd_micros, 10_000);
+    assert_eq!(spent[1].took.usd_micros, 10_000);
+    assert_eq!(spent[2].took.usd_micros, 10_000);
     let measures = work::measured::of_round(&kept.measured, plan_run, 1).expect("the round's try is measured");
     assert!(
         !measures.priced,

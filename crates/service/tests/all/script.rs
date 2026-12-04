@@ -492,12 +492,18 @@ fn a_round_the_script_says_wrote_tokens_to_the_cache_keeps_them_apart_from_those
     .unwrap();
     let by_the_script = script.round(&flow, cell(&flow, "build"), 1, 1, &BTreeMap::new()).spent;
     assert_eq!(
-        (by_the_script.uncached_tokens, by_the_script.cache_written_tokens),
+        (
+            by_the_script.took.uncached_tokens,
+            by_the_script.took.cache_written_tokens
+        ),
         (300 + 2000, Some(2000))
     );
     let by_its_entry = script.round(&flow, cell(&flow, "build"), 2, 1, &BTreeMap::new()).spent;
     assert_eq!(
-        (by_its_entry.uncached_tokens, by_its_entry.cache_written_tokens),
+        (
+            by_its_entry.took.uncached_tokens,
+            by_its_entry.took.cache_written_tokens
+        ),
         (300 + 50, Some(50))
     );
 }

@@ -231,7 +231,11 @@ async fn a_failed_round_whose_result_says_what_it_cost_is_charged_it_and_the_nex
     assert!(decide::pause(&kept.records).is_none(), "the work is paused");
     let failed = kept.spent[&(plan_run, 1)];
     assert_eq!(
-        (failed.usd_micros, failed.uncached_tokens, failed.output_tokens),
+        (
+            failed.took.usd_micros,
+            failed.took.uncached_tokens,
+            failed.took.output_tokens
+        ),
         (800_000, 1000, 300)
     );
 
@@ -246,7 +250,7 @@ async fn a_failed_round_whose_result_says_what_it_cost_is_charged_it_and_the_nex
     // The next round goes on in the session the failed one began, and is charged only what it cost more.
     let calls = real.calls();
     assert_eq!(calls[1].session().0, "--resume");
-    assert_eq!(kept.spent[&(plan_run, 2)].usd_micros, 50_000);
+    assert_eq!(kept.spent[&(plan_run, 2)].took.usd_micros, 50_000);
     let total: u64 = kept.spent.values().map(|s| s.took.usd_micros).sum();
     assert!(
         total >= 850_000,
@@ -304,7 +308,11 @@ async fn a_return_the_command_line_gave_up_on_is_rebuilt_from_its_stream_and_tak
         .map(|h| (h.block.0.as_str(), h.content.as_str()))
         .collect();
     assert_eq!(handed, [("plan", "Greet by name.")]);
-    assert_eq!(kept.spent[&(plan_run, 1)].usd_micros, 400_000, "what the call cost");
+    assert_eq!(
+        kept.spent[&(plan_run, 1)].took.usd_micros,
+        400_000,
+        "what the call cost"
+    );
     // What is kept of the stream holds the pieces the return was rebuilt from.
     let stream = real
         .data

@@ -249,7 +249,7 @@ async fn a_fork_of_a_work_that_has_ended_is_kept_with_it_too() {
     trial.until_forked().await;
     let kept = trial.work(work).forked;
     assert_eq!(kept.len(), 1, "an ended work keeps what its fork took");
-    assert_eq!(kept[0].usd_micros, 81_000);
+    assert_eq!(kept[0].took.usd_micros, 81_000);
 }
 
 // Reads: a fork is kept as begun, at a place before what it took, with the run, the round and its number, before its

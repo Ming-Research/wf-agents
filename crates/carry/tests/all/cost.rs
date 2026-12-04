@@ -359,7 +359,7 @@ fn a_real_stream_of_a_round_stopped_before_its_result_took_what_its_calls_took()
     )]
     .into();
     let priced = stream.what_it_took();
-    assert!(!priced.unpriced && priced.usd_micros > 0, "{priced:?}");
+    assert!(!priced.took.unpriced && priced.took.usd_micros > 0, "{priced:?}");
 }
 
 // A round cut before its result that had a subagent make calls took them too: their lines are counted with the session's
@@ -398,14 +398,18 @@ fn a_stream_cut_before_its_result_counts_the_calls_a_subagent_made_and_says_thei
     }
     let took = stream.took_or_not_known().expect("calls");
     assert_eq!(
-        (took.uncached_tokens, took.cached_tokens, took.output_tokens),
+        (
+            took.took.uncached_tokens,
+            took.took.cached_tokens,
+            took.took.output_tokens
+        ),
         (sent, read, output)
     );
     assert!(
-        took.unpriced,
+        took.took.unpriced,
         "the subagent's calls were counted by their first message"
     );
-    assert!(took.usd_micros > 0);
+    assert!(took.took.usd_micros > 0);
 }
 
 // A stream cut before its result, as the real stream of a round the command line gave up on is when its result is taken

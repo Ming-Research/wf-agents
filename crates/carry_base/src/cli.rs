@@ -689,7 +689,7 @@ impl Stream {
         match self.took() {
             Some(took) => Some(Spent {
                 took: Took {
-                    unpriced: took.unpriced || unreadable,
+                    unpriced: took.took.unpriced || unreadable,
                     ..took.took
                 },
                 ..took
@@ -1956,9 +1956,13 @@ mod tests {
         let mut torn = feed(&cut);
         torn.learned = haiku();
         let took = torn.took_or_not_known().expect("calls were read");
-        assert!(took.unpriced, "a call may be in the line nobody can read");
+        assert!(took.took.unpriced, "a call may be in the line nobody can read");
         assert_eq!(
-            (took.uncached_tokens, took.cached_tokens, took.output_tokens),
+            (
+                took.took.uncached_tokens,
+                took.took.cached_tokens,
+                took.took.output_tokens
+            ),
             (
                 known.took.uncached_tokens,
                 known.took.cached_tokens,
