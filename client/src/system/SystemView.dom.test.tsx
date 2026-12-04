@@ -994,6 +994,12 @@ describe('the System view', () => {
       '2.9 avg, 4 at most',
     ]);
     expect(texts(rows[1], 'td').slice(1, 5)).toEqual(['1440', '9000', '0', '500 ms']);
+    // Every cell of a day with a sample says what it counts, each in its own words: pointing at it gives the meaning of
+    // its column.
+    const explained = (row: Element) => [...row.querySelectorAll('td')].map((td) => td.getAttribute('title') ?? '');
+    const dayTitles = explained(rows[0]);
+    expect(dayTitles.every((title) => title.length > 0)).toBe(true);
+    expect(new Set(dayTitles).size).toBe(dayTitles.length);
     expect(texts(rows[2], 'td').slice(1)).toEqual([
       'not kept',
       '',
@@ -1009,6 +1015,9 @@ describe('the System view', () => {
     expect(tile('Routes').getAttribute('aria-expanded')).toBe('true');
     const routes = load.querySelector('table[aria-label="Routes asked of"]') as HTMLElement;
     expect(texts(routes, 'th')).toEqual(['Method', 'Route', 'Requests', 'Failed', 'Answer', 'Longest']);
+    const routeTitles = [...routes.querySelectorAll('tbody tr')[0].querySelectorAll('td')].map((td) => td.getAttribute('title') ?? '');
+    expect(routeTitles.slice(1).every((title) => title.length > 0)).toBe(true);
+    expect(new Set(routeTitles.slice(1)).size).toBe(routeTitles.length - 1);
     expect([...routes.querySelectorAll('tbody tr')].map((row) => texts(row, 'td'))).toEqual([
       ['GET', '/api/v1/items', '4000', '2 + 1 given up', '1.8 s', '9.8 s'],
       ['GET', '/api/v1/works/{work}', '9000', '0', '100 ms', '700 ms'],

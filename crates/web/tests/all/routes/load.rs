@@ -4,7 +4,7 @@
 
 use axum::routing::get;
 use serde_json::json;
-use service::sampling::Stretch;
+use service::sampling::{Cpu, Stretch};
 use store::RouteSample;
 use web::load::Requests;
 
@@ -201,4 +201,70 @@ async fn samples_that_cannot_be_read_are_said_and_the_rest_of_the_system_is_whol
     assert!(system["load"]["unread"].is_string(), "{system}");
     assert_eq!(system["load"]["routes"], json!([]));
     assert_eq!(system["spent"]["rounds"], 0);
+}
+
+/// A processor that has used 500 ms more at each reading.
+struct Rising(u64);
+
+impl Cpu for Rising {
+    fn used_ms(&mut self) -> Result<u64, String> {
+        self.0 += 500;
+        Ok(self.0)
+    }
+}
+
+// What the engine puts on its router to measure its load counts the requests the pages make and, once for each stretch,
+// keeps a sample of them with the processor the process used, which the system then gives: a request is counted for
+// its route, the first stretch ends a minute after the sampling began, and what the system says of the day holds
+// the request and the 500 ms of processor. Fails where the counting is left off the router (no route), where the
+// sampling is not started (no sample), or where the samples are not given to the system.
+#[tokio::test(start_paused = true)]
+async fn the_engine_counts_what_the_pages_ask_and_keeps_a_sample_of_it_each_stretch() {
+    let (_, running, handle, file) = sampled_on().await;
+    let router = web::load::measuring(
+        running.router.clone(),
+        store::Samples::open(&file).unwrap(),
+        handle.clone(),
+        Box::new(Rising(0)),
+        Duration::from_secs(60),
+    );
+    get_json(&router, "/api/v1/engine").await;
+    pass(61_000).await;
+    handle.now().await.expect("the loop answers");
+    let system = get_json(&router, &format!("/api/v1/system?weeks={START}")).await;
+    let load = &system["load"];
+    assert_eq!(load["unread"], Value::Null, "{load}");
+    assert_eq!(load["days"][0]["recorded"]["minutes"], 1, "{load}");
+    assert_eq!(load["days"][0]["recorded"]["cpuMs"], 500, "{load}");
+    assert_eq!(load["days"][0]["recorded"]["requests"], 1, "{load}");
+    assert_eq!(
+        load["routes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["route"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["/api/v1/engine"],
+        "{load}"
+    );
+}
+
+// One measurement, run once and removed in the change that records its numbers: what counting adds to a request.
+#[tokio::test]
+async fn measure_what_counting_adds_to_a_request() {
+    let plain = Router::new().route("/api/v1/works/{work}", get(|| async { "ok" }));
+    let counted = web::load::counting(plain.clone(), Requests::default());
+    let asked = |router: Router| async move {
+        let began = std::time::Instant::now();
+        for _ in 0..20_000 {
+            let request = Request::builder().uri("/api/v1/works/7").body(Body::empty()).unwrap();
+            router.clone().oneshot(request).await.unwrap();
+        }
+        began.elapsed().as_nanos() / 20_000
+    };
+    let mut said = Vec::new();
+    for _ in 0..3 {
+        said.push((asked(plain.clone()).await, asked(counted.clone()).await));
+    }
+    panic!("(plain, counted) nanoseconds a request, three runs: {said:?}");
 }

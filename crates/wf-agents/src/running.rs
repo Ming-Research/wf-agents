@@ -378,14 +378,13 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 return ExitCode::FAILURE;
             }
         };
-        let requests = web::load::Requests::default();
-        let router = web::load::reading(web::load::counting(router, requests.clone()), samples);
-        tokio::spawn(service::sampling::run(
+        let router = web::load::measuring(
+            router,
+            samples,
             service.handle(),
             Box::new(crate::processor::ProcessCpu),
-            Box::new(move || requests.take()),
             service::sampling::EVERY,
-        ));
+        );
         // A signal that ends the program ends the launch as the loop keeps it, and the process ends as it does where the
         // owner asked it to stop at once. It is taken before the engine says where it serves, which is what whoever starts it
         // waits for, so that none that comes after is left to end the program as it is.

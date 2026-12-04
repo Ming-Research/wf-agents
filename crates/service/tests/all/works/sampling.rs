@@ -3,7 +3,7 @@
 //! with the time the loop's clock gives and the launch it runs for.
 
 use std::collections::{BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rusqlite::Connection;
@@ -13,15 +13,13 @@ use store::RouteSample;
 
 use crate::works::{Forks, START, Trial, open, trial_script};
 
-/// A stopwatch that moves on by the same step each time it is read.
-struct Stepping {
-    step: u64,
-    at: AtomicU64,
-}
+/// A stopwatch that says what it is given, one reading at each read, and the last again where it has no more.
+struct Moments(Vec<u64>, AtomicUsize);
 
-impl Stopwatch for Stepping {
+impl Stopwatch for Moments {
     fn nanos(&self) -> u64 {
-        self.at.fetch_add(self.step, Ordering::SeqCst)
+        let at = self.1.fetch_add(1, Ordering::SeqCst);
+        self.0[at.min(self.0.len() - 1)]
     }
 }
 
@@ -76,17 +74,23 @@ fn kept(path: &std::path::Path) -> Vec<(u64, u64, u64, u64, u64, u64, u64)> {
 }
 
 // What the loop took is timed one thing at a time by the stopwatch, in nanoseconds, and summed before it is made
-// milliseconds: three things that took 0.7 ms each were busy for 2 ms (2.1), whichever way each was rounded; the longest
-// of them is 0 ms. The sample is kept with the time of the loop's clock, the launch the loop runs for, the stretch and
-// the processor it was given, and the requests of its routes. Fails where each thing's time is made milliseconds first
-// (0 or 3 in all), or where the sample is kept with the wrong launch or without its routes.
+// milliseconds: three things that took 0.7, 5 and 1.9 ms were busy for 7 ms (7.6), where each made milliseconds alone
+// gives 6 rounded down and 8 rounded to the nearest, and the longest of them, the middle one, is 5 ms. The sample is
+// kept with the time of the loop's clock, the launch the loop runs for, the stretch and the processor it was given, and
+// the requests of its routes. Fails where each thing's time is made milliseconds first, where the longest is the
+// first, the last or the shortest of them (0, 1 or 0), or where the sample is kept with the wrong launch or without
+// its routes.
 #[test]
 fn a_sample_is_kept_with_how_long_the_loop_was_busy_summed_from_each_thing_it_took() {
     let mut trial = Trial::open();
-    trial.service.set_stopwatch(Arc::new(Stepping {
-        step: 700_000,
-        at: AtomicU64::new(0),
-    }));
+    // Each thing the loop takes is read before and after: 0.7 ms, then 5 ms, then 1.9 ms, with the gaps between them
+    // not counted; the last pair is of the sample's own turn.
+    trial.service.set_stopwatch(Arc::new(Moments(
+        vec![
+            0, 700_000, 2_000_000, 7_000_000, 9_000_000, 10_900_000, 12_000_000, 12_000_001,
+        ],
+        AtomicUsize::new(0),
+    )));
     for _ in 0..3 {
         trial
             .service
@@ -112,7 +116,7 @@ fn a_sample_is_kept_with_how_long_the_loop_was_busy_summed_from_each_thing_it_to
     assert!(time >= START.0, "{time}");
     assert_eq!(
         (launch, span, cpu, busy, longest, requests),
-        (1, 60_000, 1_500, 2, 0, 4)
+        (1, 60_000, 1_500, 7, 5, 4)
     );
 }
 
@@ -179,4 +183,20 @@ async fn sampling_does_not_begin_where_the_processor_cannot_be_read_at_the_start
     );
     let cpu = Readings(VecDeque::from([Err("no reading".to_string())]));
     sampling::run(service.handle(), Box::new(cpu), Box::new(Vec::new), sampling::EVERY).await;
+}
+
+// One measurement, run once and removed in the change that records its numbers: what a reading of the stopwatch costs.
+#[test]
+fn measure_what_reading_the_stopwatch_costs() {
+    let watch = service::RuntimeStopwatch::new();
+    let mut said = Vec::new();
+    for _ in 0..3 {
+        let began = std::time::Instant::now();
+        let mut sum = 0_u64;
+        for _ in 0..1_000_000 {
+            sum = sum.wrapping_add(std::hint::black_box(watch.nanos()));
+        }
+        said.push((began.elapsed().as_nanos() / 1_000_000, sum % 2));
+    }
+    panic!("nanoseconds a reading, three runs: {said:?}");
 }

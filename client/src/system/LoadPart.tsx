@@ -93,12 +93,18 @@ export function LoadPart({ s }: { s: System }) {
                 <td className="mono" title={r.route}>
                   {r.route}
                 </td>
-                <td className="num">{r.requests}</td>
+                <td className="num" title={LOAD_WORDS.requestsTitle}>
+                  {r.requests}
+                </td>
                 <td className="num" title={LOAD_WORDS.failedTitle}>
                   {failedWords(r.failures, r.aborted)}
                 </td>
-                <td className="num">{meanWords(r.totalMs, r.requests)}</td>
-                <td className="num">{r.requests === 0 ? LOAD_WORDS.none : millis(r.maxMs)}</td>
+                <td className="num" title={LOAD_WORDS.answerTitle}>
+                  {meanWords(r.totalMs, r.requests)}
+                </td>
+                <td className="num" title={LOAD_WORDS.longestTitle}>
+                  {r.requests === 0 ? LOAD_WORDS.none : millis(r.maxMs)}
+                </td>
               </tr>
             ))}
           </ViewTable>
@@ -129,11 +135,15 @@ export function LoadPart({ s }: { s: System }) {
                   <td className="num" title={LOAD_WORDS.minutesTitle}>
                     {r === null ? LOAD_WORDS.notKept : r.minutes}
                   </td>
-                  <td className="num">{r === null ? '' : r.requests}</td>
+                  <td className="num" title={r === null ? undefined : LOAD_WORDS.requestsTitle}>
+                    {r === null ? '' : r.requests}
+                  </td>
                   <td className="num" title={r === null ? undefined : LOAD_WORDS.failedTitle}>
                     {r === null ? '' : failedWords(r.failures, r.aborted)}
                   </td>
-                  <td className="num">{r === null ? '' : meanWords(r.totalMs, r.requests)}</td>
+                  <td className="num" title={r === null ? undefined : LOAD_WORDS.answerTitle}>
+                    {r === null ? '' : meanWords(r.totalMs, r.requests)}
+                  </td>
                   <td className="num" title={LOAD_WORDS.processorTitle}>
                     {r === null ? '' : processorWords(r)}
                   </td>

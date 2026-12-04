@@ -15,6 +15,7 @@ export const LOAD_WORDS = {
   failed: 'failed',
   failedHead: 'Failed',
   longestHead: 'Longest',
+  longestTitle: 'How long the slowest answered request of the route took, from the engine taking it to giving the answer',
   givenUp: 'given up',
   answer: 'Answer',
   answerTitle: 'How long an answered request took on average, from the engine taking it to giving the answer, which includes what it waited for in the engine\'s loop; a page that reads and draws it takes longer',

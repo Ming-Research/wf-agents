@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{MatchedPath, Request, State};
@@ -118,6 +119,28 @@ async fn count(State(requests): State<Requests>, request: Request, next: Next) -
         tally.max_ms = tally.max_ms.max(took);
     });
     response
+}
+
+/// Measures the engine's own load on `router`: its requests are counted for each route, once for each `every` the
+/// processor `cpu` says the process used and what was counted is said to the loop of `handle` to be kept, and the
+/// answer of the system gives what `samples` read. It starts the sampling, so that it is called where the router is
+/// built, in the engine's runtime.
+pub fn measuring(
+    router: Router,
+    samples: store::Samples,
+    handle: service::Handle,
+    cpu: Box<dyn service::sampling::Cpu>,
+    every: Duration,
+) -> Router {
+    let requests = Requests::default();
+    let taking = requests.clone();
+    tokio::spawn(service::sampling::run(
+        handle,
+        cpu,
+        Box::new(move || taking.take()),
+        every,
+    ));
+    reading(counting(router, requests), samples)
 }
 
 /// Reads the samples of the engine's load through this, in the answer of the system's route of `router`.

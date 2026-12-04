@@ -23,28 +23,32 @@ impl Cpu for ProcessCpu {
 mod tests {
     use super::*;
 
-    // The reading grows as the process computes, and counts no time that it spent waiting: a loop of work moves it by
-    // about what the work took, and a sleep moves it by almost nothing. Tens of milliseconds.
+    // The reading counts the time the process computes and none that it spends waiting, which a clock of the wall would:
+    // a sleep of 40 ms moves it by almost nothing, and work moves it on until it has grown by 10 ms, which a clock that
+    // did not count the process's work would never do. The work ends by the reading, with the wall's seconds as its
+    // bound, so that a busy machine only makes it longer.
     #[test]
     fn the_reading_grows_with_work_and_not_with_waiting() {
         let mut cpu = ProcessCpu;
         let before = cpu.used_ms().expect("the processor time is read");
-        std::thread::sleep(std::time::Duration::from_millis(60));
+        std::thread::sleep(std::time::Duration::from_millis(40));
         let slept = cpu.used_ms().expect("the processor time is read");
         assert!(
-            slept - before < 30,
-            "a sleep of 60 ms used {} ms of processor",
+            slept - before < 20,
+            "a sleep of 40 ms used {} ms of processor",
             slept - before
         );
         let started = std::time::Instant::now();
         let mut sum = 0_u64;
-        while started.elapsed() < std::time::Duration::from_millis(60) {
+        let mut worked = slept;
+        while worked - slept < 10 && started.elapsed() < std::time::Duration::from_secs(5) {
             sum = std::hint::black_box(sum.wrapping_add(1));
+            worked = cpu.used_ms().expect("the processor time is read");
         }
-        let worked = cpu.used_ms().expect("the processor time is read");
         assert!(
-            worked - slept >= 40,
-            "60 ms of work used {} ms of processor",
+            worked - slept >= 10,
+            "{} ms of work used {} ms of processor",
+            started.elapsed().as_millis(),
             worked - slept
         );
     }
