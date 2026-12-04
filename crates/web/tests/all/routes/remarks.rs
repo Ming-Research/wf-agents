@@ -373,12 +373,12 @@ async fn the_add_an_answer_and_a_remark_are_given_with_who_made_them() {
     let page = get_json(router, "/api/v1/works/2").await;
     assert_eq!(page["history"]["first"]["by"], json!("Owner"), "{page}");
     let taken = (StatusCode::NO_CONTENT, Value::Null);
-    let answer = |question: &str| json!({ "kind": "answer", "question": question, "version": 1, "option": 1 });
+    let answer = |question: &str, version: u64| json!({ "kind": "answer", "question": question, "version": version, "option": 1 });
     assert_eq!(
-        post_as(router, ACTS, &answer("scope"), Some("session:assistant")).await,
+        post_as(router, ACTS, &answer("scope", 1), Some("session:assistant")).await,
         taken
     );
-    assert_eq!(post(router, ACTS, &answer("bench")).await, taken);
+    assert_eq!(post(router, ACTS, &answer("bench", 2)).await, taken);
     let page = get_json(router, "/api/v1/works/2").await;
     let actor = |name: &str| {
         let q = (page["questions"].as_array().unwrap().iter())
