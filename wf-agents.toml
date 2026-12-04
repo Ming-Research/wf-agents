@@ -37,6 +37,18 @@ paths = [
   ":(glob)client/**/*.test.tsx",
   ":(glob)client/**/testing.ts",
   ":(glob)client/**/fixtures.ts",
+  ":(glob)**/*_test.py",
+  ":(glob)flow/**/tests/**",
+  # The Rust test modules that follow neither `tests.rs` nor a `tests/` directory. They stay listed until item #676
+  # renames each to follow one; #676 removes these eight lines and the list in the silent test together.
+  ":(glob)crates/carry/src/acts/ends.rs",
+  ":(glob)crates/carry/src/host/fake.rs",
+  ":(glob)crates/carry/src/host/github/fake.rs",
+  ":(glob)crates/carry/src/host/github/app/stand_in.rs",
+  ":(glob)crates/wf-agents/src/names.rs",
+  ":(glob)crates/wf-agents/src/silent.rs",
+  ":(glob)crates/wf-agents/src/test_programs.rs",
+  ":(glob)crates/wf-agents/src/third_party.rs",
 ]
 expected = ["crates/carry/tests/fixtures/", "crates/flow/tests/project/"]
 

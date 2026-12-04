@@ -24,6 +24,12 @@
 //! it), never a list here: the files `git ls-files` gives under `crates/` less those paths, less each file a
 //! `#[cfg(test)] mod name;` names. A declaration, a file or a source that cannot be read, a source that does not
 //! parse, and no source at all, stop the guard. It reports every place in one message.
+//!
+//! Its test `every_test_module_is_a_declared_test_path` checks the other way round: each test module that a crate
+//! declares by `#[cfg(test)] mod name;` (found by name beside the declaring file; a directory module means every
+//! tracked file under it) is named `tests.rs`, lies under a `tests/` directory, or is one of the eight in `LISTED`,
+//! and each of those is a declared test path. A `#[path]` target is not followed, and an inline
+//! `#[cfg(test)] mod tests { }` does not make its file a test file.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

@@ -35,3 +35,13 @@ After a merge, main's directory for each role becomes the merged work's that its
 ### decision the-carriers-modules-that-use-nothing-above-them-are-a-crate-beneath-carry
 The crate `carry_base` beneath `carry` holds the modules of the carriers that, with their tests, use nothing of the carriers outside it, and `carry` names its public modules again as its own.
 - rejected: an agent proposed moving the tests out of carry's source files into a test program of their own; the owner rejected it, because 454 private items would have become public and the whole rebuild fell by only 5 in a hundred (data: `docs/fast-checks.md`).
+
+### decision a-test-module-is-a-test-path-by-its-name
+A test module is a test path if it is named `tests.rs` or lies under a `tests/` directory; the silent test fails on any other, except the eight it names.
+- rejected: an agent proposed the engine take test modules from their `#[cfg(test)]` attribute; the owner rejected it, because that is a new mechanism in the engine (principle solve-within-the-design-first).
+- rejected: an agent proposed listing each new test module in the declaration; the owner rejected it, because each new module would then need his yes on a protected file.
+
+### decision the-test-support-crate-and-the-test-runners-configuration-are-not-tests
+The crate `test_support` and the test runners' configuration are not in the project's test paths; a line that changes only tests cannot change them.
+- rejected: an agent proposed counting `test_support` as tests; the owner rejected it, because the default-reason check would then stop reading its code.
+- rejected: an agent proposed counting the runners' configuration as tests; the owner rejected it, because a change to which tests run would then reach the merge without his yes, these files being unprotected.

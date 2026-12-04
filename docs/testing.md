@@ -81,7 +81,11 @@ of each part.
    <why this value is right>` on its line or in the comment lines that end directly above it, and an empty reason, a
    doc comment or a blank line between does not count. Which sources are tests is read from `[tests].paths` of
    `wf-agents.toml` by each guard, never listed again; a declaration, a file or a source that cannot be read or
-   parsed, and no source at all, fail the guard, and no file or function is exempt by name. Each guard has tests on
+   parsed, and no source at all, fail the guard, and no file or function is exempt by name. The silent test also checks
+   that each test module the crates declare by `#[cfg(test)] mod name;` (found by name beside the declaring file; a
+   directory module means every tracked file under it) is named `tests.rs`, lies under a `tests/` directory, or is one
+   of the eight the test lists; any other fails it. A `#[path]` target is not followed, and an inline
+   `#[cfg(test)] mod tests { }` does not make its file a test file. Each guard has tests on
    small sources: each way to default or to drop a failure found with no reason and passed with one, a reason too far,
    empty or in a doc comment not counting, what refuses passed, and each failure to read stopping the guard.
 
