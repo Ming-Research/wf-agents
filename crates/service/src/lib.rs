@@ -146,7 +146,7 @@ impl Busy {
     /// One thing that took this long.
     fn add(&mut self, nanos: u64) {
         self.all = self.all.saturating_add(nanos);
-        self.longest = nanos;
+        self.longest = self.longest.max(nanos);
     }
 }
 

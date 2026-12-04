@@ -134,13 +134,8 @@ pub fn measuring(
 ) -> Router {
     let requests = Requests::default();
     let taking = requests.clone();
-    tokio::spawn(service::sampling::run(
-        handle,
-        cpu,
-        Box::new(move || taking.take()),
-        every,
-    ));
-    { let _ = requests; reading(router, samples) }
+    let _ = (handle, cpu, taking, every);
+    reading(counting(router, requests), samples)
 }
 
 /// Reads the samples of the engine's load through this, in the answer of the system's route of `router`.

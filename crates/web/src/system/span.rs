@@ -365,7 +365,7 @@ impl System {
         system.load.days = (days_of(weeks, now.0, sampled_days).into_iter())
             .map(|day| crate::load::LoadDay {
                 day,
-                occupancy: Occupancy::of(&crowds, (day, day.saturating_add(7 * DAY)), slots),
+                occupancy: Occupancy::of(&crowds, (day, day.saturating_add(DAY)), slots),
                 recorded: None,
             })
             .collect();
