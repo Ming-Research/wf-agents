@@ -980,6 +980,37 @@ async fn a_commit_whose_history_holds_one_by_another_is_not_pushed() {
     assert_eq!(hub.opened(), 0);
 }
 
+// A replacement reference (`git replace`, which an agent can write in the repository its worktree shares) makes git show
+// another commit in place of one by another, but a push sends the commit as it is stored: git-replace(1) says
+// replacement references are not used by "pack transfer". So the look before the push judges the commit stored, and the
+// push of a history that holds one by another is refused, naming it, whatever a replacement shows in its place. Fails
+// where the look reads the replacement, and the commit by another goes to GitHub.
+#[tokio::test]
+async fn a_commit_by_another_hidden_behind_a_replacement_is_not_pushed() {
+    let hub = Hub::new();
+    hub.committed().await;
+    let dir = hub.place().dir;
+    let as_other = ["-c", "user.name=Other", "-c", "user.email=other@example.com"];
+    run(
+        &dir,
+        &[&as_other[..], &["commit", "-q", "--allow-empty", "-m", "Another's"]].concat(),
+    );
+    let theirs = run(&dir, &["rev-parse", "HEAD"]);
+    // The same tree, parent and message, made by the repository's configured identity, the tests' installation's.
+    let shown = run(&dir, &["commit-tree", "-p", "HEAD^", "-m", "Another's", "HEAD^{tree}"]);
+    run(&dir, &["replace", &theirs, &shown]);
+    let head = commit(&dir, "after.txt", "After.\n");
+    hub.green(&head);
+    let failed = hub.verdict(&head).await.expect_err("the round fails");
+    let other = "Other <other@example.com>";
+    let named = format!("{theirs} by {other}, committed by {other}");
+    assert!(failed.contains(&named), "{failed}");
+    let reference = hub.place().reference();
+    let on_github = run(&hub.github().bare, &["for-each-ref", "--format=%(refname)", &reference]);
+    assert_eq!(on_github, "", "the work's branch was pushed");
+    assert_eq!(hub.opened(), 0);
+}
+
 #[tokio::test]
 async fn a_pull_request_closed_on_github_fails_the_round() {
     let hub = Hub::new();

@@ -196,7 +196,7 @@ async fn the_system_says_which_commits_of_main_came_in_outside_the_flow() {
         committer: "GitHub <noreply@github.com>".to_string(),
         subject: "Merge it".to_string(),
     }];
-    handle.main_line("trial", Ok(Some(read)));
+    handle.main_line("trial", Ok(Some(read.clone())));
     pass(1).await;
     let system = get_json(router, "/api/v1/system").await;
     let main = &system["outsideMain"];
@@ -229,6 +229,30 @@ async fn the_system_says_which_commits_of_main_came_in_outside_the_flow() {
     let weeks = get_json(router, &format!("/api/v1/system?weeks={week}")).await;
     assert_eq!(weeks["weeks"][0]["outsideMain"], 2, "{weeks}");
     assert_eq!(weeks["weeks"][0]["unreachable"], 0);
+    // A commit by another that a merge after that time brought into main by its second parent keeps the time it was
+    // committed (git-commit(1): the committer date is set when the commit is made, and GIT_COMMITTER_DATE sets any), so
+    // it may be older than the time commits are counted from although it reached main after it. Every commit main holds
+    // by another is shown, whatever parent brought it in (the answer to the question of how main's commits are looked
+    // at: each new commit of main is compared with the identity, and one that is not by it is listed). Fails where the
+    // list is cut by the time each commit was made.
+    let mut brought = read;
+    brought.not_by.insert(
+        0,
+        driver::main_line::NotByIdentity {
+            sha: "old-side".to_string(),
+            time: merged - DAY,
+            author: "Ada <ada@example.org>".to_string(),
+            committer: "Ada <ada@example.org>".to_string(),
+            subject: "Made long before".to_string(),
+        },
+    );
+    handle.main_line("trial", Ok(Some(brought)));
+    pass(1).await;
+    let system = get_json(router, "/api/v1/system").await;
+    let said: Vec<&str> = (system["outsideMain"][0]["notBy"].as_array().unwrap().iter())
+        .map(|c| c["sha"].as_str().unwrap())
+        .collect();
+    assert_eq!(said, ["by-github", "old-side"], "{system}");
     // A look that failed is said with why, and counts no commit and no merge.
     handle.main_line("trial", Err("git failed".to_string()));
     pass(1).await;
