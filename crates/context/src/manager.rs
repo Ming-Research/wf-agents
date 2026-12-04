@@ -12,10 +12,12 @@
 //! Everything is read as the records stood when the round began, so that a round given again is sent the same.
 //!
 //! The round is filled with what its cell is given and its session lacks, in the order of the message: which work it
-//! is, each datum of the cell's context by the kind the cell gives it in, in the order the `context` part names, then
-//! the latest of each block the cell writes that nothing else gives it, what the cell returns, its task, and the
-//! results and the reasons for sending back that the round is given. A datum with no version yet is left out, and so
-//! is one the session holds, but for the line that says so where it is new to the cell.
+//! is, each datum of the cell's context by the kind the cell gives it in, in the order the `context` part names (what
+//! every agent cell is given, what the cell reads, what it watches), then what the cell returns, its task, and the
+//! results and the reasons for sending back that the round is given. A block the cell writes is a datum of its context
+//! only where its file reads or watches it; there is no list of its own blocks (decision
+//! `a-cell-is-given-what-it-wrote-only-where-it-reads-it`). A datum with no version yet is left out, and so is one the
+//! session holds, but for the line that says so where it is new to the cell.
 //!
 //! What changed in a datum given `last_and_latest` is what differs in its text, but for a datum whose versions the
 //! carrier compares itself, as git compares the versions of the design tree: the carrier gives what changed from each
