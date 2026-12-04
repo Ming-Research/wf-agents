@@ -88,6 +88,7 @@ What it shows:
   the first 30 readings, while the history is short, and of the steepest growth none is. The line, drawn from a history
   that grows too, stays above the newest reading. A growth the history already holds is what the history calls usual.
 
-The expectation written above held in each part. The swing of one reading under the gate is not known until the third
+The expectation written above held, but for one part: growth from the start was said in up to 46 of 200 series, all in
+the first 30 readings, where the expectation said never. The swing of one reading under the gate is not known until the third
 measurement in `research/whole-rebuild-per-merge-measured.md` is made; what it gives places the nightly measurement in one
 of the two halves of the table.
