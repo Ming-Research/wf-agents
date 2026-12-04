@@ -157,9 +157,9 @@ impl<A: Api> GitHub<A> {
     }
 
     /// The commit main holds as the merge of `checked`, main's head being `now` as GitHub last gave it, which `checked`
-    /// does not hold; none where main holds none. For a squash, the commit right after the head the check took in (where main's history and `checked`
-    /// meet) on main's line, where its one parent is that head and its tree the one judged. For a merge, the commit on
-    /// main's line whose second parent is `checked`.
+    /// does not hold; none where main holds none. For a squash, the commit right after the head the check took in
+    /// (where main's history and `checked` meet) on main's line, where its one parent is that head and its tree the one
+    /// judged. For a merge, the commit on main's line whose second parent is `checked`.
     async fn landed(&self, method: Method, now: &str, checked: &str) -> Result<Option<String>, NotMerged> {
         let repo = &self.project.repo;
         match method {

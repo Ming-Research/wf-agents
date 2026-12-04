@@ -1,7 +1,7 @@
 // What the System view says of the commits of main that did not come in through the flow, of the merges main does not
 // hold and of the commits main holds that are not by the installation's identity: the three numbers over every project
-// the engine can say it of, the lists they unfold into, and, for each project it cannot say it of, why. The engine works all of it out (`crates/web`, module `outside`); the view only puts
-// it in words and sums it.
+// the engine can say it of, the lists they unfold into, and, for each project it cannot say it of, why. The engine
+// works all of it out (`crates/web`, module `outside`); the view only puts it in words and sums it.
 
 import { clock } from '../works/words';
 import type { Cannot, NotByCommit, OutsideCommit, OutsideMain, UnreachableMerge } from './api';
