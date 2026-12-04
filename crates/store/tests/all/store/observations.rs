@@ -289,7 +289,8 @@ fn an_observation_that_says_a_step_became_slower_is_kept_with_the_step_it_said_a
         Ok(3)
     );
     assert_eq!(store.slow_steps_said().expect("read").len(), 3);
-    // One of a commit that names no work is shaped as an architect's, and the engine reads it as its own none.
+    // One of a commit that names no work has none, and the engine still reads it as its own: it is named by the step it
+    // said.
     let none = NewObservation {
         engine_work: None,
         ..adding("A step became slower from a commit of no work.")
@@ -299,7 +300,12 @@ fn an_observation_that_says_a_step_became_slower_is_kept_with_the_step_it_said_a
         ..said("m", "carry")
     };
     assert_eq!(store.add_slow_step_observation(&none, Time(6), &other), Ok(4));
-    assert_eq!(store.engine_observations().expect("read").len(), 3);
+    let own = store.engine_observations().expect("read");
+    assert_eq!(own.iter().map(|o| o.number).collect::<Vec<_>>(), [4, 3, 2, 1]);
+    let nobody: Vec<u64> = (own.iter().filter(|o| o.engine_work.is_none()))
+        .map(|o| o.number)
+        .collect();
+    assert_eq!(nobody, [4], "the one of a commit that names no work has no work");
 }
 
 // What the engine reads of its own observations is read of them alone: their tags and their changes are theirs, an

@@ -7,6 +7,7 @@ another Rust project can copy it unchanged.
     whole_rebuild.py CRATE              changes the member CRATE
     whole_rebuild.py --lowest           changes the member that the most members use, directly or through others
     whole_rebuild.py --all              changes each member in turn
+    whole_rebuild.py --prepare          changes nothing: it only brings the build directory up to date, with the wrappers
 
     --profile NAME        builds with the Cargo profile NAME, as `cargo test --profile NAME` does
     --core N              holds each measured build to processor N (Linux only)
@@ -46,6 +47,9 @@ says for how many compiles it was on.
 Every file the tool changes is put back, byte for byte, when the build fails, when the tool is interrupted, and when
 it is stopped by SIGTERM or SIGHUP. Before it changes a file it keeps a copy in `<target directory>/whole-rebuild/`, so
 that a run killed by a signal it cannot catch has its file put back by the next run, which says so.
+
+`--prepare` does the first build of step 2 and stops: the build directory is then up to date for the wrappers, which
+is what a later run of the tool, in a checkout moved to another commit, needs to measure only what that commit changed.
 
 It exits with 0 when every measurement was made and no third-party crate was compiled, with 1 when a third-party crate
 was compiled, and with 2 when it could not measure, saying why. It needs Python 3.11 or later (`tomllib`).
@@ -524,7 +528,9 @@ def measure(options) -> int:
     left = put_back_left(keep)
     if left:
         print(f"Put back {left}, which an earlier run changed and was stopped before it could put it back.", file=sys.stderr)
-    if options.all:
+    if options.prepare:
+        chosen = []
+    elif options.all:
         chosen = sorted(members)
     elif options.lowest:
         chosen = [lowest(members)]
@@ -543,6 +549,8 @@ def measure(options) -> int:
         compiled = sum(r["count"] for k, r in warm["rows"].items() if k in dict(ROWS))
         print(f"Bringing the build up to date with the tool's wrappers compiled {compiled} crates and test programs "
               f"({warm['wall']:.1f} s of wall-clock time).", flush=True)
+        if options.prepare:
+            return 0
         still = builder.build(measured=True)
         stale = [f"{u['package']} {u['crate']}" for u in still["units"]]
         if stale:
@@ -598,6 +606,7 @@ def main(argv=None) -> int:
     which.add_argument("crate", nargs="?", help="the member to change")
     which.add_argument("--lowest", action="store_true", help="change the member that the most members use")
     which.add_argument("--all", action="store_true", help="change each member in turn")
+    which.add_argument("--prepare", action="store_true", help="only bring the build directory up to date")
     parser.add_argument("--profile", help="the Cargo profile to build with")
     parser.add_argument("--core", type=int, help="the processor to hold each measured build to (Linux)")
     parser.add_argument("--json", help="a file to write the results to")

@@ -69,9 +69,13 @@ The check before a merge sends a work back where its tests that main has took pa
 - rejected: an agent proposed running the full workflows again where the first check is past the line, and holding the work only where both are; the owner rejected it, because a check judged once costs no further run (data: `research/merge-check-time-by-machine.md`).
 - rejected: an agent proposed judging by processor time and instruction counts and by another run of the full workflows on main's head; the owner rejected it, because it is too complex, and the machine is stable: what is slow is the eight runners competing for the processor.
 
-### decision the-seconds-of-each-step-of-a-fast-run-are-judged-by-the-history-of-the-same-step-and-unit
-The engine keeps each fast run's step seconds, machine and main commit, and says in an observation, marked by `engine_work` as the work that merged that commit, a step slower than its own history.
+### decision the-seconds-of-each-step-are-judged-by-the-history-of-the-same-step-and-unit
+The engine keeps the step seconds of each fast run and of each commit of main a nightly workflow measured, and says a step slower than its own history in an observation `wait` lists.
 - rejected: an agent proposed sending the work back at the check before the merge where its own fast requests are slower than that history; the owner rejected it, because a request's seconds follow what the work changed, such as the lowest crate, so a work would be held for what it must do.
+- rejected: an agent proposed a declared tracked measurement with a table, a rule and observations of its own; the owner rejected it, because the engine already keeps and judges almost the same for fast runs, and the owner wanted no second set.
+- rejected: an agent proposed that the nightly workflow judge its readings against its own past artifacts and fail its run; the owner rejected it, because a rise would be said as a red main until the next night passed, and the history would sit in artifacts GitHub expires, out of the engine's reach.
+- rejected: an agent proposed saying a rise at a commit no work merged only on the page of observations; the owner rejected it, because a rise should be seen whoever merged it.
+- rejected: an agent proposed a standard set by hand, a rise of X in a hundred over N merges, to say a growth through the whole history; the owner rejected it, because the rule that says jumps and a growth after a steady stretch is kept (data: `research/step-line-on-nightly-readings-simulated.md`).
 
 ### decision a-merge-request-is-kept-before-it-is-sent
 The engine keeps each merge request before it sends it, and each answer it learns for certain: the host's refusal, the end the host gives the request, or a read of the pull request merged or closed.

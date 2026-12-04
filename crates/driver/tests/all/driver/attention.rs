@@ -1876,7 +1876,7 @@ fn an_observation_the_engine_added_is_a_line_until_it_is_handled_and_one_an_arch
         heed: Heed::Observed {
             observation: 1,
             title: Some("A refusal for a work that had ended".to_string()),
-            work: w,
+            work: Some(w),
         },
         since: now,
     };
