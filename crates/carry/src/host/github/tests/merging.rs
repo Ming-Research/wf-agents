@@ -409,10 +409,13 @@ async fn a_round_sends_no_request_after_github_says_the_pull_request_is_merged()
 
 // A pending request GitHub names ends as failed, the pull request is not merged, and the round sends again: GitHub names
 // another pending request. The round follows no second request and sends no third: it fails in passing. Fails where it
-// follows the second request or sends a third.
+// follows the second request (GitHub is asked what became of more than the one request it named first) or sends a
+// third request.
 #[tokio::test]
 async fn a_round_follows_at_most_one_request_github_names_and_sends_at_most_two() {
-    let (hub, head, pull) = checked().await;
+    // A short limit, so that a round that follows the second request ends at the limit and not at the test's.
+    let hub = Hub::new().with(|config| config.merge_follow_limit = Duration::from_millis(30));
+    let (hub, head, pull) = checked_on(hub).await;
     hub.github().put(Put::Cut(Fate::Fails("Merge conflict".to_string())));
     hub.github().rivalled();
     let (merged, _) = merged_told(&hub, &head, true).await;
@@ -424,6 +427,16 @@ async fn a_round_follows_at_most_one_request_github_names_and_sends_at_most_two(
     };
     assert_eq!(failed.kind, Some(Failure::Passing), "{failed:?}");
     assert_eq!(merges_asked(&hub) - before, 2, "at most two requests");
+    let looks = hub
+        .github()
+        .calls()
+        .into_iter()
+        .filter(|c| *c == "merge_result")
+        .count();
+    assert_eq!(
+        looks, 1,
+        "GitHub was asked what became of the one request it named, and no other"
+    );
     assert_eq!(
         told,
         [
@@ -435,6 +448,68 @@ async fn a_round_follows_at_most_one_request_github_names_and_sends_at_most_two(
             settled(pull, &head, false),
         ]
     );
+}
+
+// A request GitHub took and that is still pending when the round is dropped, as the limit of its act drops it, is kept
+// with no answer: nothing settles it, so that a cancel is refused until a later round learns what became of it. Fails
+// where a dropped round settles the request either way.
+#[tokio::test]
+async fn a_request_taken_and_still_pending_when_the_round_is_dropped_is_kept_with_no_answer() {
+    let (hub, head, pull) = checked().await;
+    hub.github().put(Put::Takes(Fate::Stays));
+    let (reply, told) = loop_that(true, hub.host.clone(), merges_asked(&hub));
+    let mut stop = Stop::never().hosting(reply.hosting());
+    let place = hub.place();
+    let branch = branch(&place);
+    // The round is dropped once GitHub has been asked what became of the request.
+    tokio::select! {
+        _ = hub.host.merge(&branch, Some(&head), &mut stop) => panic!("a request left pending ended"),
+        () = async {
+            while !hub.github().calls().contains(&"merge_result") {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        } => {}
+    }
+    drop(stop);
+    drop(reply);
+    let told = told.await.expect("the loop ends");
+    assert_eq!(told, [sent(pull, &head)]);
+}
+
+// A request that ends in a merge queue after it was followed is not the engine's merge: the round refuses, and says
+// nothing of the request, which the queue may land. Fails where the request is settled either way.
+#[tokio::test]
+async fn a_request_that_ends_in_a_merge_queue_after_it_was_followed_settles_nothing_and_is_refused() {
+    let (hub, head, pull) = checked().await;
+    hub.github().put(Put::Takes(Fate::Queues));
+    let (merged, told) = merged_told(&hub, &head, true).await;
+    let Err(NotMerged::Failed(failed)) = merged else {
+        panic!("{merged:?}");
+    };
+    assert_eq!(failed.kind, Some(Failure::Other), "{failed:?}");
+    assert!(failed.why.contains("merge queue"), "{failed:?}");
+    assert_eq!(told, [sent(pull, &head)]);
+}
+
+// A look at a followed request that GitHub refuses or that fails with a fault of its own fails the round by that kind
+// and settles nothing: the request is left with no answer. Fails where a failed look settles the request, or fails the
+// round by another kind.
+#[tokio::test]
+async fn a_look_at_a_followed_request_that_fails_fails_the_round_by_its_kind_and_settles_nothing() {
+    for (said, kind) in [
+        ("HTTP 502: Bad Gateway", Failure::Held),
+        ("HTTP 404: Not Found", Failure::Other),
+    ] {
+        let (hub, head, pull) = checked().await;
+        hub.github().put(Put::Takes(Fate::Stays));
+        hub.github().refuse_results(said);
+        let (merged, told) = merged_told(&hub, &head, true).await;
+        let Err(NotMerged::Failed(failed)) = merged else {
+            panic!("{said}: {merged:?}");
+        };
+        assert_eq!(failed.kind, Some(kind), "{said}: {failed:?}");
+        assert_eq!(told, [sent(pull, &head)], "{said}");
+    }
 }
 
 // The pull request is in a merge queue, which the engine did not ask for: the round refuses, and no request is said to

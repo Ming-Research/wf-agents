@@ -44,6 +44,8 @@ struct Kept {
     lagging: Vec<(u64, String)>,
     /// Whether another request is pending as soon as a pending one ends as failed, for another to find.
     rival: bool,
+    /// Why a look at what became of a merge request is refused, where it is.
+    refuses_result: Option<String>,
     /// How many merge requests GitHub took, which names the next.
     taken: u64,
     /// Why the list of every open pull request is refused, where it is.
@@ -132,6 +134,8 @@ pub(crate) enum Fate {
     FailsAfterMainMoved(String),
     /// It stays pending.
     Stays,
+    /// It is put in a merge queue, which GitHub says of it when asked.
+    Queues,
 }
 
 /// How GitHub answers a request to merge.
@@ -581,6 +585,11 @@ impl Fake {
     /// Answers the next merge request this way, after the ones given before.
     pub(crate) fn put(&self, put: Put) {
         self.kept().puts.push_back(put);
+    }
+
+    /// Refuses every look at what became of a merge request, with these words.
+    pub(crate) fn refuse_results(&self, why: &str) {
+        self.kept().refuses_result = Some(why.to_string());
     }
 
     /// Makes another request pending as soon as a pending one ends as failed.
@@ -1042,6 +1051,9 @@ impl Api for Fake {
     async fn merge_result(&self, number: u64, uuid: &str) -> Result<Merging, Failed> {
         self.kept().calls.push("merge_result");
         let mut kept = self.kept();
+        if let Some(why) = &kept.refuses_result {
+            return Err(answered(why));
+        }
         // A pull request GitHub merged some while ago is shown merged by now.
         for (lagged, commit) in std::mem::take(&mut kept.lagging) {
             for (_, pull) in &mut kept.pulls {
@@ -1056,6 +1068,7 @@ impl Api for Fake {
             .ok_or_else(|| answered("HTTP 404: Not Found"))?;
         match kept.pending[at].fate.clone() {
             Fate::Stays => Ok(still_pending(&kept.pending[at])),
+            Fate::Queues => Ok(Merging::Enqueued),
             Fate::LandsAfter(looks) if looks > 0 => {
                 kept.pending[at].fate = Fate::LandsAfter(looks - 1);
                 Ok(still_pending(&kept.pending[at]))
