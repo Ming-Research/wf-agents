@@ -925,6 +925,7 @@ mod tests {
             shown.contains("\n  reply in plan_words, version 3\n  message 3 of the architect in the item's talk\n"),
             "{shown}"
         );
+        page.summary.unread_messages.clear();
         page.summary.news = (0..NEWS_SHOWN + 7)
             .map(|n| Region::Section {
                 block: format!("block{n}"),
