@@ -120,7 +120,8 @@ fn what_is_unanswered_is_what_a_model_that_asks_each_message_whether_the_other_s
                 Time(START + n),
                 &Work::default(),
                 &[],
-                None, None,
+                None,
+                None,
             )
             .expect("the item is added");
     }
@@ -215,7 +216,8 @@ fn the_talks_are_read_while_the_store_adds_items_and_keeps_messages() {
                         Time(START + 10 + n),
                         &Work::default(),
                         &[],
-                        None, None,
+                        None,
+                        None,
                     )
                     .expect("an item is added while the talks are read");
                 let who = if n.is_multiple_of(2) {

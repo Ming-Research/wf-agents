@@ -627,9 +627,13 @@ impl PlanMark {
         let mut read = BTreeMap::new();
         for part in parts {
             let mut counts = part.split('.');
-            let (Some(item), Some(changes), Some(ends), written, None) =
-                (counts.next(), counts.next(), counts.next(), counts.next(), counts.next())
-            else {
+            let (Some(item), Some(changes), Some(ends), written, None) = (
+                counts.next(),
+                counts.next(),
+                counts.next(),
+                counts.next(),
+                counts.next(),
+            ) else {
                 return Err(unreadable());
             };
             let item = number(item)?;
@@ -740,7 +744,10 @@ impl PlanChanges {
                     let what = PlanChange::Changed {
                         change: ItemChanged::of(&change.what),
                     };
-                    (change.at.0, line(change.at.0, change.why.clone(), change.by.clone(), what))
+                    (
+                        change.at.0,
+                        line(change.at.0, change.why.clone(), change.by.clone(), what),
+                    )
                 })
                 .collect();
             // Each end of the work or reopening of it: a cancel, a merge outside the engine with its pull request, or a

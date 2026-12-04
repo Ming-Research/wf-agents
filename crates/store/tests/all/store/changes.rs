@@ -23,7 +23,8 @@ fn each_change_of_an_item_is_kept_in_order_with_why_and_the_item_is_read_as_they
             Time(20),
             &nothing,
             &[],
-            None, None,
+            None,
+            None,
         )
         .unwrap();
     store
@@ -93,7 +94,8 @@ fn changes_made_together_are_kept_with_the_works_they_grew_or_none_of_them() {
             Time(START),
             &Work::default(),
             &[],
-            None, None,
+            None,
+            None,
         )
         .unwrap();
     let before = store.items().unwrap();
@@ -129,13 +131,20 @@ fn a_change_of_an_item_or_onto_an_item_the_store_does_not_have_is_refused_and_no
             Time(10),
             &Work::default(),
             &[],
-            None, None,
+            None,
+            None,
         )
         .unwrap();
     let before = store.items().unwrap();
     let change = |item: u64, change: ItemChange| [(ItemNumber(item), change)];
     assert_eq!(
-        store.change(Time(20), Some("x"), &change(4, ItemChange::Title("x".into())), &[], None),
+        store.change(
+            Time(20),
+            Some("x"),
+            &change(4, ItemChange::Title("x".into())),
+            &[],
+            None
+        ),
         Err(Fault::NoSuchItem(ItemNumber(4)))
     );
     assert_eq!(
@@ -143,7 +152,8 @@ fn a_change_of_an_item_or_onto_an_item_the_store_does_not_have_is_refused_and_no
             Time(20),
             Some("x"),
             &change(1, ItemChange::DependsOn(ItemNumber(4))),
-            &[], None
+            &[],
+            None
         ),
         Err(Fault::NoSuchDependency(ItemNumber(4)))
     );

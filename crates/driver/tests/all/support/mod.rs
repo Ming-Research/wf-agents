@@ -1091,7 +1091,10 @@ impl H {
     /// Adds a home for an item that a test adds with no place to stand under.
     fn home(&mut self, now: Time, project: &str) -> ItemNumber {
         let new = Self::home_new(project);
-        let (home, work, todos, _) = self.dm().add(now, new, &work::Actor::Owner).expect("the home of the item is added");
+        let (home, work, todos, _) = self
+            .dm()
+            .add(now, new, &work::Actor::Owner)
+            .expect("the home of the item is added");
         self.home_works.insert(work);
         self.given(&todos);
         home
@@ -1286,7 +1289,15 @@ impl H {
         let db = Connection::open(&self.db.path).expect("the database opens");
         db.execute(
             "INSERT INTO switches (switch, is_on, by, time) VALUES ('everything_paused', ?1, ?2, ?3)",
-            rusqlite::params![paused, format!("{by:?}"), at],
+            // A switch row names a person as `Owner`: the table's own check allows nothing else.
+            rusqlite::params![
+                paused,
+                match by {
+                    Pauser::Person => "Owner",
+                    Pauser::Engine => "Engine",
+                },
+                at
+            ],
         )
         .expect("the retired pause is kept");
     }
@@ -2309,7 +2320,9 @@ impl H {
         asked: Vec<(ItemNumber, Asked)>,
     ) -> Result<(Vec<bool>, Vec<Todo>, Vec<Crowded>), Failed> {
         let now = self.now();
-        let (changed, todos, crowded) = self.dm().change(now, Some("the planner says why"), &work::Actor::Owner, asked)?;
+        let (changed, todos, crowded) =
+            self.dm()
+                .change(now, Some("the planner says why"), &work::Actor::Owner, asked)?;
         self.given(&todos);
         if self.checking {
             self.check();

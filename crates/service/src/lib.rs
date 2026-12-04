@@ -1142,7 +1142,12 @@ impl Service {
                     }
                 }
             }
-            Message::Change { why, changes, by, reply } => {
+            Message::Change {
+                why,
+                changes,
+                by,
+                reply,
+            } => {
                 let now = self.now()?;
                 match self.driver.change(now, Some(&why), &by, changes) {
                     Ok((changed, todos, crowded)) => {
@@ -1302,7 +1307,8 @@ impl Service {
                 let item = (self.driver.work(work).map(|kept| kept.item.number))
                     .ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
                 let asked = vec![(item, Asked::Cancel)];
-                let (_, todos, crowded) = (self.driver.change(now, why.as_deref(), by, asked)).map_err(Refusal::Failed)?;
+                let (_, todos, crowded) =
+                    (self.driver.change(now, why.as_deref(), by, asked)).map_err(Refusal::Failed)?;
                 acted.crowded = crowded;
                 return Ok((todos, acted));
             }
@@ -1351,8 +1357,10 @@ impl Service {
                 let latest = (self.driver.work(work))
                     .map(|kept| work::talk::latest(kept.work))
                     .ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
-                let todos =
-                    (self.driver.happened_by(now, work, Some(&person), Event::Talked { who, after, text })).map_err(Refusal::Failed)?;
+                let todos = (self
+                    .driver
+                    .happened_by(now, work, Some(&person), Event::Talked { who, after, text }))
+                .map_err(Refusal::Failed)?;
                 let kept = (self.driver.work(work)).is_some_and(|kept| work::talk::latest(kept.work) == latest + 1);
                 if !kept {
                     return Err(Refusal::AtFault(work));
@@ -2164,7 +2172,9 @@ impl Handle {
     /// numbers, with each item it left with more open children than the warning.
     pub async fn add(&self, item: NewItem, by: Actor) -> Result<AddedItem, Refusal> {
         let (reply, answer) = oneshot::channel();
-        self.to.send(Message::Add { item, by, reply }).map_err(|_| Refusal::Gone)?;
+        self.to
+            .send(Message::Add { item, by, reply })
+            .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }
 
@@ -2178,7 +2188,13 @@ impl Handle {
         by: Actor,
     ) -> Result<ItemsChanged, Refusal> {
         let (reply, answer) = oneshot::channel();
-        (self.to.send(Message::Change { why, changes, by, reply })).map_err(|_| Refusal::Gone)?;
+        (self.to.send(Message::Change {
+            why,
+            changes,
+            by,
+            reply,
+        }))
+        .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }
 

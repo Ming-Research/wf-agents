@@ -145,13 +145,23 @@ mod tests {
             "$1.20 spent, and fifty cents more"
         );
         // Its third round, at thirty cents, leaves it under the $1.70 it may now spend, and its fourth takes it over.
-        let under = [once[0], once[1], (31, Pauser::Engine, true), (32, Pauser::Person, false)];
+        let under = [
+            once[0],
+            once[1],
+            (31, Pauser::Engine, true),
+            (32, Pauser::Person, false),
+        ];
         assert_eq!(
             BUDGET.bar(&work(&rounds, &under)),
             1_700_000,
             "$1.50 of its $1.70: no pause for the budget"
         );
-        let twice = [once[0], once[1], (41, Pauser::Engine, true), (42, Pauser::Person, false)];
+        let twice = [
+            once[0],
+            once[1],
+            (41, Pauser::Engine, true),
+            (42, Pauser::Person, false),
+        ];
         assert_eq!(
             BUDGET.bar(&work(&rounds, &twice)),
             2_300_000,

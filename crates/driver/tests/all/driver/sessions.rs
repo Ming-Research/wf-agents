@@ -227,7 +227,11 @@ fn reopened(s: &mut S, policy: Policy) -> Vec<Todo> {
     )
     .expect("the driver opens again");
     if driver.paused_together().by_engine > 0 {
-        todos.extend(driver.start_all(now, &work::Actor::Owner).expect("the works are let on"));
+        todos.extend(
+            driver
+                .start_all(now, &work::Actor::Owner)
+                .expect("the works are let on"),
+        );
     }
     s.driver = driver;
     todos
@@ -450,7 +454,10 @@ impl S {
             root: false,
         };
         self.clock += 1000;
-        let (_, work, _, _) = self.driver.add(Time(self.clock), new, &work::Actor::Owner).expect("the work is added");
+        let (_, work, _, _) = self
+            .driver
+            .add(Time(self.clock), new, &work::Actor::Owner)
+            .expect("the work is added");
         let todos = (self.driver)
             .happened(Time(self.clock), work, Event::Resumed)
             .expect("it is let on");
@@ -2441,7 +2448,9 @@ fn a_session_is_pinged_while_the_owners_pause_holds_the_work_in_a_batch_or_alone
     for together in [true, false] {
         let (mut s, at) = waiting(warm("opus"));
         if together {
-            s.driver.pause_all(Time(s.clock), &work::Actor::Owner).expect("the works are paused");
+            s.driver
+                .pause_all(Time(s.clock), &work::Actor::Owner)
+                .expect("the works are paused");
         } else {
             s.on(Event::Paused {
                 by: Pauser::Person,
@@ -2625,7 +2634,9 @@ fn no_session_is_pinged_at_all_where_the_owner_switched_keeping_them_warm_off() 
         match hold {
             "the engine's as it opened" => opened_again(&mut s, warm("opus")),
             "every work" => {
-                s.driver.pause_all(Time(s.clock), &work::Actor::Owner).expect("the works are paused");
+                s.driver
+                    .pause_all(Time(s.clock), &work::Actor::Owner)
+                    .expect("the works are paused");
             }
             "the work" => s.on(Event::Paused {
                 by: Pauser::Person,

@@ -854,7 +854,8 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
             work::Time(START),
             Some("Added before items needed a parent."),
             &lets_go,
-            &[], None,
+            &[],
+            None,
         )
         .unwrap();
     store
@@ -905,7 +906,8 @@ fn cross_project_root(dir: &Path) -> Store {
             work::Time(START),
             Some("Added before items needed a parent of their own project."),
             &changes,
-            &[], None,
+            &[],
+            None,
         )
         .unwrap();
     store

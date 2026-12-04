@@ -131,7 +131,10 @@ fn an_item_depending_on_one_the_driver_does_not_have_is_refused_and_nothing_chan
 fn an_item_whose_title_has_no_words_is_refused_and_nothing_changes() {
     let mut h = H::new();
     for title in ["", "  "] {
-        let why = h.refused(|d, now| d.add(now, new_item(title, &[], "judged"), &work::Actor::Owner).map(drop));
+        let why = h.refused(|d, now| {
+            d.add(now, new_item(title, &[], "judged"), &work::Actor::Owner)
+                .map(drop)
+        });
         assert_eq!(why, Failed::BlankTitle);
     }
 }

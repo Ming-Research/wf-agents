@@ -3697,8 +3697,10 @@ impl WorkPage {
                 chars: chars(work, &written.block, written.at)?,
                 // What the engine wrote in the moment of a person's act is the engine's.
                 actor: actor_of(work, written.at).filter(|_| written.by == decide::Outsider::Person),
-                why: (work.acted_for(written.at).filter(|_| written.by == decide::Outsider::Person))
-                    .and_then(|acted| acted.why.clone()),
+                why: (work
+                    .acted_for(written.at)
+                    .filter(|_| written.by == decide::Outsider::Person))
+                .and_then(|acted| acted.why.clone()),
             });
         }
         for let_go in &work.records.let_go {
@@ -6521,7 +6523,9 @@ pub(crate) mod tests {
             root: true,
             ..driver::NewItem::default()
         };
-        let (home, _, _, _) = driver.add(Time(1000), home, &work::Actor::Owner).expect("the home is added");
+        let (home, _, _, _) = driver
+            .add(Time(1000), home, &work::Actor::Owner)
+            .expect("the home is added");
         let new = driver::NewItem {
             title: "A work".to_string(),
             level: "1".to_string(),
@@ -6541,7 +6545,9 @@ pub(crate) mod tests {
             under: vec![home],
             root: false,
         };
-        let (_, number, _, _) = driver.add(Time(1000), new, &work::Actor::Owner).expect("the item is added");
+        let (_, number, _, _) = driver
+            .add(Time(1000), new, &work::Actor::Owner)
+            .expect("the item is added");
         let levels = Levels::new(
             [service::Level {
                 name: "1".to_string(),

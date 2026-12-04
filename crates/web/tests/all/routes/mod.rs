@@ -566,7 +566,8 @@ pub fn add_under_home(
         driver::NewItem {
             under: vec![home],
             ..new
-        }, &work::Actor::Owner,
+        },
+        &work::Actor::Owner,
     )
 }
 

@@ -103,11 +103,13 @@ pub fn add_to(service: &mut Service, item: NewItem) -> (ItemNumber, WorkNumber) 
 /// Adds the item, which has its place, through the loop, which must take it.
 fn add_placed(service: &mut Service, item: NewItem) -> (ItemNumber, WorkNumber) {
     let (reply, mut answer) = oneshot::channel();
-    service.take(Message::Add {
-        item,
-        by: service::Actor::Owner,
-        reply,
-    }).expect("the loop takes it");
+    service
+        .take(Message::Add {
+            item,
+            by: service::Actor::Owner,
+            reply,
+        })
+        .expect("the loop takes it");
     let (item, work, _) = answer
         .try_recv()
         .expect("the loop answers at once")

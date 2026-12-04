@@ -44,7 +44,8 @@ fn items_and_their_works_are_numbered_from_one_in_the_order_they_are_added_with_
             Time(20),
             &nothing,
             &[],
-            None, None
+            None,
+            None
         ),
         Ok((ItemNumber(2), WorkNumber(2)))
     );
@@ -87,8 +88,12 @@ fn each_item_keeps_the_level_it_was_added_at() {
     assert_eq!(levels(&store), [Some("1".to_string()), Some("3".to_string())]);
     // The owner puts an item at another level, and again: the latest holds, and each change is kept.
     let level = |item: u64, level: &str| [(ItemNumber(item), ItemChange::Level(level.into()))];
-    store.change(Time(30), Some("easier"), &level(1, "2"), &[], None).unwrap();
-    store.change(Time(40), Some("harder"), &level(1, "3"), &[], None).unwrap();
+    store
+        .change(Time(30), Some("easier"), &level(1, "2"), &[], None)
+        .unwrap();
+    store
+        .change(Time(40), Some("harder"), &level(1, "3"), &[], None)
+        .unwrap();
     assert_eq!(levels(&store), [Some("3".to_string()), Some("3".to_string())]);
     assert_eq!(
         store.change(Time(50), Some("x"), &level(5, "2"), &[], None),
@@ -111,7 +116,8 @@ fn an_item_depending_on_one_the_store_does_not_have_is_refused_and_nothing_is_ad
             Time(20),
             &nothing,
             &[],
-            None, None
+            None,
+            None
         ),
         Err(Fault::NoSuchDependency(ItemNumber(2)))
     );
@@ -123,7 +129,8 @@ fn an_item_depending_on_one_the_store_does_not_have_is_refused_and_nothing_is_ad
             Time(20),
             &nothing,
             &[],
-            None, None
+            None,
+            None
         ),
         Err(Fault::NoSuchDependency(ItemNumber(3)))
     );
@@ -131,7 +138,15 @@ fn an_item_depending_on_one_the_store_does_not_have_is_refused_and_nothing_is_ad
     assert_eq!(store.works(), Ok(vec![head(1, 1, "judged", 10)]));
     // The numbers of the next item and its work are not taken by those refused.
     assert_eq!(
-        store.add(&first("second", "2", &[]), "judged", Time(30), &nothing, &[], None, None),
+        store.add(
+            &first("second", "2", &[]),
+            "judged",
+            Time(30),
+            &nothing,
+            &[],
+            None,
+            None
+        ),
         Ok((ItemNumber(2), WorkNumber(2)))
     );
 }
@@ -150,7 +165,8 @@ fn what_is_kept_of_a_work_from_its_start_is_added_with_its_item() {
                 Time(START),
                 &started.work,
                 &[],
-                None, None,
+                None,
+                None,
             )
             .expect("the item is added");
         work
@@ -190,7 +206,15 @@ fn an_item_whose_work_cannot_be_kept_is_not_added() {
         },
     ];
     assert!(matches!(
-        store.add(&first("the item", "2", &[]), "judged", Time(START), &wrong, &[], None, None),
+        store.add(
+            &first("the item", "2", &[]),
+            "judged",
+            Time(START),
+            &wrong,
+            &[],
+            None,
+            None
+        ),
         Err(Fault::Database(_))
     ));
     // Neither the item nor its work was kept.
@@ -205,7 +229,8 @@ fn an_item_whose_work_cannot_be_kept_is_not_added() {
             Time(START),
             &Work::default(),
             &[],
-            None, None
+            None,
+            None
         ),
         Ok((ItemNumber(1), WorkNumber(1)))
     );
@@ -311,7 +336,8 @@ fn an_item_added_under_items_is_depended_on_by_them_as_it_is_added() {
             Time(30),
             &nothing,
             &[ItemNumber(1), ItemNumber(2)],
-            Some("Added under it."), None,
+            Some("Added under it."),
+            None,
         )
         .expect("the third is added under both");
     assert_eq!(added, (ItemNumber(3), WorkNumber(3)));
@@ -353,7 +379,8 @@ fn an_item_added_under_items_is_depended_on_by_them_as_it_is_added() {
                 Time(40),
                 &nothing,
                 &[ItemNumber(9)],
-                None, None
+                None,
+                None
             )
             .is_err()
     );

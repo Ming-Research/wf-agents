@@ -83,7 +83,9 @@ fn kept(path: &Path) {
         .unwrap();
     let build = round(&driver.happened(at(3000), first, Event::Resumed).unwrap());
     let cancel = vec![(store::ItemNumber(2), driver::Asked::Cancel)];
-    driver.change(at(4000), Some("Not wanted"), &work::Actor::Owner, cancel).unwrap();
+    driver
+        .change(at(4000), Some("Not wanted"), &work::Actor::Owner, cancel)
+        .unwrap();
     // The build's round, stopped, ends, and the work lets go of what it held.
     let came = Came::default();
     let todos = driver

@@ -1498,7 +1498,11 @@ impl Driver {
         if new.follow {
             first.push((Event::Followed { added: true, why: None }, true));
         }
-        first.extend(self.block(&flow, &depends_on, &work).into_iter().map(|event| (event, false)));
+        first.extend(
+            self.block(&flow, &depends_on, &work)
+                .into_iter()
+                .map(|event| (event, false)),
+        );
         first.extend(new.writes.into_iter().map(|write| {
             let wrote = Event::Wrote {
                 block: write.block,
@@ -2217,7 +2221,16 @@ impl Driver {
         let was = held.standing;
         let item = held.head.item;
         let mut todos = Vec::new();
-        match step(self.store.as_mut(), held, self.policy.as_ref(), now, event, room, gate, acted) {
+        match step(
+            self.store.as_mut(),
+            held,
+            self.policy.as_ref(),
+            now,
+            event,
+            room,
+            gate,
+            acted,
+        ) {
             Ok((effects, _)) => todos.extend(effects.into_iter().map(|effect| held.todo(effect))),
             Err(Halt::Refused(refused)) => return Err(Failed::refused(&held.flow, refused)),
             // The store did not take the work as the engine held it, and nothing of what happened was kept: the work
@@ -2342,9 +2355,14 @@ impl Driver {
         let mut todos = Vec::new();
         let acted = Acted::by(by.clone());
         for (done, number) in numbers.into_iter().enumerate() {
-            if let Err(fault) =
-                self.step_one_by(now, number, (Source::Together, Event::Resumed), false, Some(&acted), &mut todos)
-            {
+            if let Err(fault) = self.step_one_by(
+                now,
+                number,
+                (Source::Together, Event::Resumed),
+                false,
+                Some(&acted),
+                &mut todos,
+            ) {
                 return Err(self.stop(fault, done > 0));
             }
         }
@@ -3359,7 +3377,15 @@ impl Driver {
         numbers.sort_by_key(|number| (!first.contains(number), *number));
         let mut holding = self.holding();
         for number in numbers {
-            if self.step_with(now, number, (Source::Look, Event::Look), false, holding, None, &mut todos)? {
+            if self.step_with(
+                now,
+                number,
+                (Source::Look, Event::Look),
+                false,
+                holding,
+                None,
+                &mut todos,
+            )? {
                 holding = self.holding();
             }
         }
@@ -3417,7 +3443,16 @@ impl Driver {
             return Ok(false);
         };
         let leave = (room, gate.clone());
-        let paused = match step(self.store.as_mut(), held, self.policy.as_ref(), now, event, room, gate, acted) {
+        let paused = match step(
+            self.store.as_mut(),
+            held,
+            self.policy.as_ref(),
+            now,
+            event,
+            room,
+            gate,
+            acted,
+        ) {
             Ok((effects, changed)) => {
                 todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
                 return Ok(changed);
@@ -3532,7 +3567,16 @@ impl Driver {
             };
             let leave = (room, gate.clone());
             // What the work refuses pauses it, and nothing else: the works after it are written as they were.
-            let paused = match step(self.store.as_mut(), held, self.policy.as_ref(), now, event, room, gate, None) {
+            let paused = match step(
+                self.store.as_mut(),
+                held,
+                self.policy.as_ref(),
+                now,
+                event,
+                room,
+                gate,
+                None,
+            ) {
                 Ok((effects, _)) => {
                     written = true;
                     todos.extend(effects.into_iter().map(|effect| held.todo(effect)));

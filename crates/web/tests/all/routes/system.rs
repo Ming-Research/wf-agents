@@ -1462,7 +1462,13 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
     let item = driver.work(asked).unwrap().item.number;
     let run = driver.work(asked).unwrap().work.records.rounds.last().unwrap().run;
     let cancel = vec![(item, driver::Asked::Cancel)];
-    (driver.change(work::Time(START + 600 * S), Some("Not needed."), &work::Actor::Owner, cancel)).unwrap();
+    (driver.change(
+        work::Time(START + 600 * S),
+        Some("Not needed."),
+        &work::Actor::Owner,
+        cancel,
+    ))
+    .unwrap();
     assert_eq!(
         read(&driver, START + 650 * S),
         1,
@@ -1521,7 +1527,13 @@ fn an_item_merged_outside_the_engine_is_counted_as_neither_a_merge_nor_a_cancel_
     let item = driver.work(work).unwrap().item.number;
     let run = driver.work(work).unwrap().work.records.rounds.last().unwrap().run;
     let ended = vec![(item, driver::Asked::MergedOutside(559))];
-    (driver.change(work::Time(START + 100 * S), Some("Done in a session."), &work::Actor::Owner, ended)).unwrap();
+    (driver.change(
+        work::Time(START + 100 * S),
+        Some("Done in a session."),
+        &work::Actor::Owner,
+        ended,
+    ))
+    .unwrap();
     let returned = engine::Event::Returned {
         run,
         came: engine::Came::default(),

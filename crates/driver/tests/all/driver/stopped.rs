@@ -22,8 +22,14 @@ fn refuses_everything(h: &mut H, work: WorkNumber) {
     assert_eq!(d.happened(now, WorkNumber(99), Event::Look), Err(stopped.clone()));
     let bad = Event::LetGo { cell: "nowhere".into() };
     assert_eq!(d.happened(now, work, bad), Err(stopped.clone()));
-    assert_eq!(d.add(now, new_item("x", &[], "judged"), &work::Actor::Owner), Err(stopped.clone()));
-    assert_eq!(d.add(now, new_item("x", &[], "nowhere"), &work::Actor::Owner), Err(stopped));
+    assert_eq!(
+        d.add(now, new_item("x", &[], "judged"), &work::Actor::Owner),
+        Err(stopped.clone())
+    );
+    assert_eq!(
+        d.add(now, new_item("x", &[], "nowhere"), &work::Actor::Owner),
+        Err(stopped)
+    );
     assert_eq!(d.fault(), Some(&fault()));
     assert_eq!(d.pending(), vec![]);
     assert_eq!(d.works().count(), 0);

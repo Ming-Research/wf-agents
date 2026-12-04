@@ -63,11 +63,18 @@ fn an_item_is_not_added_continuing_what_no_branch_is_called_or_on_a_flow_that_st
         }
     }
     let why = h.refused(|d, now| {
-        d.add(now, continuing("b", "placing", Some(Continues::Pull(0))), &work::Actor::Owner)
-            .map(drop)
+        d.add(
+            now,
+            continuing("b", "placing", Some(Continues::Pull(0))),
+            &work::Actor::Owner,
+        )
+        .map(drop)
     });
     assert_eq!(why, Failed::BadContinues(Continues::Pull(0)));
-    let why = h.refused(|d, now| d.add(now, continuing("c", "plain", branch("old")), &work::Actor::Owner).map(drop));
+    let why = h.refused(|d, now| {
+        d.add(now, continuing("c", "plain", branch("old")), &work::Actor::Owner)
+            .map(drop)
+    });
     assert_eq!(why, Failed::NoStart("plain".to_string()));
     // Nothing was kept of what was refused: the one item that was added and the home it stands under are the only ones.
     assert_eq!(h.d().works().count(), 2);
@@ -127,7 +134,15 @@ fn a_start_that_began_a_run_and_handed_nothing_in_leaves_what_the_item_continues
     // Its branch made, what it continues is what it was made from.
     h.hands_in(work, &[("place", None)]);
     for change in [ItemChange::Continues(branch("other")), ItemChange::Continues(None)] {
-        let why = h.refused(|d, now| d.change(now, Some("why not"), &work::Actor::Owner, vec![(a, Asked::Item(change))]).map(drop));
+        let why = h.refused(|d, now| {
+            d.change(
+                now,
+                Some("why not"),
+                &work::Actor::Owner,
+                vec![(a, Asked::Item(change))],
+            )
+            .map(drop)
+        });
         assert_eq!(
             why,
             Failed::NotChanged {
@@ -152,7 +167,8 @@ fn an_item_whose_flow_starts_no_work_comes_to_continue_nothing_and_is_refused_co
     let why = h.refused(|d, now| {
         d.change(
             now,
-            Some("why not"), &work::Actor::Owner,
+            Some("why not"),
+            &work::Actor::Owner,
             vec![(a, Asked::Item(ItemChange::Continues(branch("old"))))],
         )
         .map(drop)
@@ -172,7 +188,8 @@ fn an_item_whose_flow_starts_no_work_comes_to_continue_nothing_and_is_refused_co
     let why = h.refused(|d, now| {
         d.change(
             now,
-            Some("why not"), &work::Actor::Owner,
+            Some("why not"),
+            &work::Actor::Owner,
             vec![(a, Asked::Item(ItemChange::Continues(branch("-x"))))],
         )
         .map(drop)

@@ -372,7 +372,8 @@ fn a_dependency_made_the_main_one_of_an_item_the_store_does_not_have_is_refused_
             Time(20),
             &nothing,
             &[],
-            None, None,
+            None,
+            None,
         )
         .unwrap();
     let before = (store.items().unwrap(), store.mains().unwrap());
@@ -381,7 +382,8 @@ fn a_dependency_made_the_main_one_of_an_item_the_store_does_not_have_is_refused_
             Time(30),
             Some("x"),
             &[(ItemNumber(2), ItemChange::Main(ItemNumber(9)))],
-            &[], None
+            &[],
+            None
         ),
         Err(store::Fault::NoSuchDependency(ItemNumber(9)))
     );
@@ -514,7 +516,8 @@ fn a_stored_main_dependency_that_goes_round_is_kept_until_it_is_taken_away() {
                 Time(10 * number),
                 &nothing,
                 &[],
-                None, None,
+                None,
+                None,
             )
             .expect("the item is added");
     }

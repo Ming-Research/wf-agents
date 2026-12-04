@@ -15,9 +15,9 @@ use axum::body::Bytes;
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::from_fn;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Json, Response};
-use axum::middleware::from_fn;
 use axum::routing::{get, post};
 use decide::RunId;
 use driver::Failed;
@@ -91,7 +91,10 @@ pub fn router_over(
             "/api/v1/items",
             get(items).merge(post(add).layer(from_fn(crate::guard::actor))),
         )
-        .route("/api/v1/items/changes", post(change).layer(from_fn(crate::guard::actor)))
+        .route(
+            "/api/v1/items/changes",
+            post(change).layer(from_fn(crate::guard::actor)),
+        )
         .route("/api/v1/plan/changes", get(plan_changes))
         .route("/api/v1/plan/candidates", get(candidates))
         .route("/api/v1/plan/search", get(search))
@@ -115,13 +118,19 @@ pub fn router_over(
             get(system),
         )
         .route("/api/v1/works/{work}/calls/{call}", get(call))
-        .route("/api/v1/works/{work}/acts", post(act).layer(from_fn(crate::guard::actor)))
+        .route(
+            "/api/v1/works/{work}/acts",
+            post(act).layer(from_fn(crate::guard::actor)),
+        )
         .route("/api/v1/works/{work}/runs/{run}/forks", post(fork))
         .route("/api/v1/attention", get(attention))
         .route("/api/v1/system", get(system_now))
         .route("/api/v1/system/under-way", get(crate::system::under_way))
         .route("/api/v1/engine", get(engine))
-        .route("/api/v1/engine/acts", post(engine_act).layer(from_fn(crate::guard::actor)))
+        .route(
+            "/api/v1/engine/acts",
+            post(engine_act).layer(from_fn(crate::guard::actor)),
+        )
         .route("/api/v1/changes", get(changes))
         .with_state(handle)
         .merge(talking)

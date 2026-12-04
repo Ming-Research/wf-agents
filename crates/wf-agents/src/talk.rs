@@ -2000,10 +2000,7 @@ fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
                         ));
                     }
                     Step::Resumed { time, actor, .. } => {
-                        happened.push((
-                            *time,
-                            format!("  {}: let on, by {}", utc(*time), who(actor.as_ref())),
-                        ));
+                        happened.push((*time, format!("  {}: let on, by {}", utc(*time), who(actor.as_ref()))));
                     }
                     Step::LetGo { time, cell, actor, .. } => {
                         happened.push((
@@ -6884,7 +6881,10 @@ mod tests {
         let lines = [
             "Work W1, what happened to its item, 1 to 5 of 5:".to_string(),
             format!("  {}: tagged t1, by someone who was not kept", utc(10)),
-            format!("  {}: cancelled, by the session assistant, no reason being given", utc(15)),
+            format!(
+                "  {}: cancelled, by the session assistant, no reason being given",
+                utc(15)
+            ),
             format!(
                 "  {}: paused, by someone who was not kept, because \"Wait for the review.\"",
                 utc(17)
