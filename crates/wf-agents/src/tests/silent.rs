@@ -197,33 +197,99 @@ fn is_test(attrs: &[Attribute]) -> bool {
     })
 }
 
-/// Whether a `cfg` predicate holds only in a test build: it holds in a test build, and in no build that is not one.
-/// `test`, `any(test)`, `not(not(test))` and `all(test, ..)` do; `not(test)` and `any(test, ..)` do not.
+/// Whether a `cfg` predicate holds only in a test build: some build with `test` makes it hold, and no build without
+/// `test` does. A build gives each atom of the predicate one value, the same wherever the atom is written, so every
+/// assignment of the atoms is a build. `test`, `any(test)`, `not(not(test))` and `all(test, ..)` hold only in a test
+/// build; `not(test)`, `any(test, ..)`, and a predicate that holds in no build, do not.
 fn test_only(predicate: &Meta) -> bool {
-    can_be(predicate, true, true) && !can_be(predicate, false, true)
+    // The atom `test` is bit 0 of a build, so a build has the bit set exactly when it is a test build.
+    let mut atoms = vec!["test".to_string()];
+    atom_names(predicate, &mut atoms);
+    // A predicate with more than 16 atoms is taken as no test cfg: the guard then checks more code, not less.
+    if atoms.len() > 16 {
+        return false;
+    }
+    let mut in_test = false;
+    for build in 0..(1u32 << atoms.len()) {
+        if holds(predicate, &atoms, build) {
+            if build & 1 == 0 {
+                return false;
+            }
+            in_test = true;
+        }
+    }
+    in_test
 }
 
-/// Whether a `cfg` predicate can take `value` in a build where `test` is `test`, with each other predicate free to hold
-/// or not. `not` takes the opposite value of its argument. `all` is true when each argument is, and false when one is,
-/// and `any` the other way round. A predicate the guard does not read may take either value.
-fn can_be(predicate: &Meta, test: bool, value: bool) -> bool {
-    match predicate {
-        Meta::Path(path) if path.is_ident("test") => test == value,
-        Meta::List(list) if list.path.is_ident("not") => match list.parse_args::<Meta>() {
-            Ok(inner) => can_be(&inner, test, !value),
-            Err(_) => true,
-        },
-        Meta::List(list) if list.path.is_ident("all") || list.path.is_ident("any") => {
-            // `all` is true when each argument is and `any` when one is. So a value that the operator gives when every
-            // argument has it must hold for each argument, and any other value for one argument alone.
-            let is_all = list.path.is_ident("all");
-            match list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated) {
-                Ok(args) if is_all == value => args.iter().all(|arg| can_be(arg, test, value)),
-                Ok(args) => args.iter().any(|arg| can_be(arg, test, value)),
-                Err(_) => true,
+/// The operator of a `cfg` predicate and its operands: `not` of one predicate, or `all` or `any` of any number. Any
+/// other predicate, and a `not` of other than one, is an atom, so `None`.
+fn operands(predicate: &Meta) -> Option<(&'static str, Vec<Meta>)> {
+    let Meta::List(list) = predicate else {
+        return None;
+    };
+    let name = list.path.get_ident()?.to_string();
+    let args: Vec<Meta> = list
+        .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+        .ok()?
+        .into_iter()
+        .collect();
+    match name.as_str() {
+        "not" if args.len() == 1 => Some(("not", args)),
+        "all" => Some(("all", args)),
+        "any" => Some(("any", args)),
+        _ => None,
+    }
+}
+
+/// Adds the atoms of a predicate to `names`, each once.
+fn atom_names(predicate: &Meta, names: &mut Vec<String>) {
+    match operands(predicate) {
+        Some((_, args)) => args.iter().for_each(|arg| atom_names(arg, names)),
+        None => {
+            let name = atom_name(predicate);
+            if !names.contains(&name) {
+                names.push(name);
             }
         }
-        _ => true,
+    }
+}
+
+/// The name of an atom: its path, and its value when it is a key-value pair, so that `feature = "x"` is one atom
+/// wherever it is written. A value that is not a text is no valid `cfg`, and is named without its value.
+fn atom_name(predicate: &Meta) -> String {
+    match predicate {
+        Meta::Path(path) => path_name(path),
+        Meta::NameValue(pair) => match &pair.value {
+            Expr::Lit(ExprLit {
+                lit: Lit::Str(text), ..
+            }) => format!("{}={:?}", path_name(&pair.path), text.value()),
+            _ => format!("{}=?", path_name(&pair.path)),
+        },
+        Meta::List(list) => format!("{}({})", path_name(&list.path), list.tokens),
+    }
+}
+
+fn path_name(path: &syn::Path) -> String {
+    path.segments
+        .iter()
+        .map(|segment| segment.ident.to_string())
+        .collect::<Vec<_>>()
+        .join("::")
+}
+
+/// Whether a predicate holds in the build whose atoms are `atoms`: bit `i` of `build` is the value of `atoms[i]`.
+fn holds(predicate: &Meta, atoms: &[String], build: u32) -> bool {
+    match operands(predicate) {
+        Some(("not", args)) => args.first().is_some_and(|arg| !holds(arg, atoms, build)),
+        Some(("all", args)) => args.iter().all(|arg| holds(arg, atoms, build)),
+        Some((_, args)) => args.iter().any(|arg| holds(arg, atoms, build)),
+        None => {
+            let name = atom_name(predicate);
+            atoms
+                .iter()
+                .position(|atom| *atom == name)
+                .is_some_and(|i| build & (1u32 << i) != 0)
+        }
     }
 }
 
