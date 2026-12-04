@@ -378,11 +378,25 @@ struct Finder {
     path_mods: Vec<(String, String)>,
     /// The inline modules the visit is inside.
     inside: Vec<String>,
+    /// How many test items the visit is inside. Their findings are not checked, but the modules they declare are.
+    testing: usize,
 }
 
 impl Finder {
     fn at(&mut self, at: &impl Spanned, what: &str) {
-        self.found.push((at.span().start().line, what.to_string()));
+        if self.testing == 0 {
+            self.found.push((at.span().start().line, what.to_string()));
+        }
+    }
+
+    /// Records a `mod name;` that is a test, by its place under the source's own module and by its `#[path]`.
+    fn declare(&mut self, m: &ItemMod) {
+        let mut place = self.inside.clone();
+        place.push(m.ident.to_string());
+        match path_attr(&m.attrs) {
+            Some(target) => self.path_mods.push((place.join("/"), target)),
+            None => self.test_mods.push(place.join("/")),
+        }
     }
 
     /// Searches the tokens of a macro, which the parser leaves unread, for a call that defaults and for `let _ =`.
@@ -486,21 +500,20 @@ fn closure_refuses(args: TokenStream) -> bool {
 
 impl<'ast> Visit<'ast> for Finder {
     fn visit_item(&mut self, i: &'ast Item) {
-        if is_test(item_attrs(i)) {
-            if let Item::Mod(m) = i
-                && m.content.is_none()
-            {
-                let mut place = self.inside.clone();
-                place.push(m.ident.to_string());
-                if let Some(target) = path_attr(&m.attrs) {
-                    self.path_mods.push((place.join("/"), target));
-                } else {
-                    self.test_mods.push(place.join("/"));
+        match i {
+            // A file module in a test, such as `mod more;` in an inline test module, is a test module too.
+            Item::Mod(m) if m.content.is_none() && (self.testing > 0 || is_test(&m.attrs)) => self.declare(m),
+            // The findings of a test item are not checked. An inline module in it may declare test modules, so it is
+            // visited.
+            _ if is_test(item_attrs(i)) => {
+                if matches!(i, Item::Mod(_)) {
+                    self.testing += 1;
+                    visit::visit_item(self, i);
+                    self.testing -= 1;
                 }
             }
-            return;
+            _ => visit::visit_item(self, i),
         }
-        visit::visit_item(self, i);
     }
 
     fn visit_item_mod(&mut self, i: &'ast ItemMod) {
@@ -841,15 +854,33 @@ fn path_attr(attrs: &[Attribute]) -> Option<String> {
         })
 }
 
-/// Whether a source is a mod-rs file, as the Rust reference names them: a crate root (`main.rs`, `lib.rs`, `build.rs`,
-/// or a target under `bin`, `examples` or `benches`) or a `mod.rs`. Its modules are in its own directory.
+/// The name of `path` itself when `up` is 0, else of the directory `up` steps above it, where 1 is the directory it is
+/// in; empty where there is none.
+fn dir_name(path: &Path, up: usize) -> &str {
+    path.ancestors()
+        .nth(up)
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .unwrap_or("")
+}
+
+/// Whether a source is a mod-rs file, as the Rust reference names them, so that its modules are in its own directory:
+/// a `mod.rs`, a `build.rs`, or a crate root. A crate root is `src/lib.rs` or `src/main.rs`, a file of `src/bin`, a file
+/// of Cargo's other target directories (`examples`, `benches`, `tests`) beside `src`, or a `main.rs` in a directory of
+/// such a target. A directory of those names inside `src` is no target, so its files are not roots.
 fn mod_rs(path: &Path) -> bool {
-    path.file_name()
-        .is_some_and(|n| n == "main.rs" || n == "lib.rs" || n == "mod.rs" || n == "build.rs")
-        || path
-            .parent()
-            .and_then(Path::file_name)
-            .is_some_and(|d| d == "bin" || d == "examples" || d == "benches")
+    let name = dir_name(path, 0);
+    let (dir, outer) = (dir_name(path, 1), dir_name(path, 2));
+    // A file directly in a target directory: `bin` inside `src`, or `examples`, `benches` or `tests` outside it.
+    let target = |dir: &str, outer: &str| {
+        (dir == "bin" && outer == "src") || (matches!(dir, "examples" | "benches" | "tests") && outer != "src")
+    };
+    match name {
+        "mod.rs" | "build.rs" => true,
+        "lib.rs" => dir == "src" || target(dir, outer),
+        "main.rs" => dir == "src" || target(dir, outer) || target(outer, dir_name(path, 3)),
+        _ => target(dir, outer),
+    }
 }
 
 /// The directory that a `#[path]` in the module `place` of `path` is taken from, as the Rust reference gives it. A
@@ -937,7 +968,9 @@ fn declares_module_from(bytes: &[u8], from: usize) -> bool {
             i = gap(bytes, i + close + 1);
         }
     }
-    if !bytes[i..].starts_with(b"mod") || bytes.get(i + 3).is_some_and(|byte| is_name_byte(*byte)) {
+    // `mod` is a word of its own unless a name follows it at once: white space after it is not a name.
+    let joined = bytes.get(i + 3).is_some_and(|byte| is_name_byte(*byte)) && white_space_len(bytes, i + 3) == 0;
+    if !bytes[i..].starts_with(b"mod") || joined {
         return false;
     }
     i = gap(bytes, i + 3);
@@ -955,10 +988,10 @@ fn declares_module_from(bytes: &[u8], from: usize) -> bool {
 /// which nest.
 fn gap(bytes: &[u8], mut i: usize) -> usize {
     loop {
-        while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
-            i += 1;
-        }
-        if bytes[i..].starts_with(b"//") {
+        let blank = white_space_len(bytes, i);
+        if blank > 0 {
+            i += blank;
+        } else if bytes[i..].starts_with(b"//") {
             i = bytes[i..]
                 .iter()
                 .position(|byte| *byte == b'\n')
@@ -983,6 +1016,23 @@ fn gap(bytes: &[u8], mut i: usize) -> usize {
             return i;
         }
     }
+}
+
+/// The length in bytes of the white space at `i`, which Rust takes between tokens (`Pattern_White_Space`, as the Rust
+/// reference's "Whitespace" gives it): ASCII white space and the vertical tab, or a non-ASCII character of that set, in
+/// UTF-8. Zero where there is none.
+fn white_space_len(bytes: &[u8], i: usize) -> usize {
+    const NON_ASCII: [&str; 5] = ["\u{0085}", "\u{200E}", "\u{200F}", "\u{2028}", "\u{2029}"];
+    if bytes
+        .get(i)
+        .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == 0x0B)
+    {
+        return 1;
+    }
+    NON_ASCII
+        .iter()
+        .find(|white| bytes[i..].starts_with(white.as_bytes()))
+        .map_or(0, |white| white.len())
 }
 
 /// Whether a byte can be part of a name: an identifier's letters, digits and `_`, and every byte of a non-ASCII
@@ -1672,9 +1722,10 @@ fn a_module_inside_an_inline_test_module_is_a_test_module() {
     );
 }
 
-/// Rust takes the directory of a module's own file from that file: a crate root and a `mod.rs` hold their modules beside
-/// them, and any other file holds them in a directory of its own name (the Rust reference, "Module source filenames").
-/// The guard decides this by the file's name and its parent directory, so it takes the two files below as crate roots.
+/// Rust takes the directory of a module's own file from that file: a crate root and a `mod.rs` hold their modules
+/// beside them, and any other file holds them in a directory of its own name (the Rust reference, "Module source
+/// filenames"). A `lib.rs` outside `src`, and a file of `examples` inside `src` (which Cargo does not build as a
+/// target), are not roots, so the guard takes them for the second kind.
 #[test]
 fn a_file_that_is_not_a_crate_root_or_mod_rs_holds_its_modules_in_a_directory_of_its_name() {
     for (file, expected) in [
@@ -1699,6 +1750,32 @@ fn a_file_that_is_not_a_crate_root_or_mod_rs_holds_its_modules_in_a_directory_of
         PathBuf::from("crates/a/src/net/lib/inner"),
         "a `#[path]` in an inline module of `net/lib.rs`"
     );
+}
+
+/// Control for the files that are roots, which the rule must keep as roots: `src/lib.rs`, a file of `src/bin`, a
+/// `main.rs` in a directory of a target, a file of `examples` beside `src`, and a `mod.rs`. Each holds its modules
+/// beside it.
+#[test]
+fn a_crate_root_and_a_mod_rs_hold_their_modules_beside_them() {
+    for (file, expected) in [
+        ("crates/a/src/lib.rs", "crates/a/src/t.rs"),
+        ("crates/a/src/bin/tool.rs", "crates/a/src/bin/t.rs"),
+        ("crates/a/src/bin/tool/main.rs", "crates/a/src/bin/tool/t.rs"),
+        ("crates/a/examples/foo.rs", "crates/a/examples/t.rs"),
+        ("crates/a/src/net/mod.rs", "crates/a/src/net/t.rs"),
+    ] {
+        let path = PathBuf::from(file);
+        let one = Scan {
+            test_mods: vec!["t".to_string()],
+            ..Scan::default()
+        };
+        let scanned = vec![(&path, one)];
+        let entries = test_entries(&scanned);
+        assert!(
+            entries.contains(&PathBuf::from(expected)),
+            "{file}: the test module's file is {expected}, but the entries are {entries:?}"
+        );
+    }
 }
 
 /// Control for the same mapping on a file that is not a crate root: `outer` is a plain inline module, so `x` lies under
