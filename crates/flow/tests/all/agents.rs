@@ -1394,6 +1394,16 @@ fn a_reason_is_a_sentence_ended_as_one_in_english_or_in_chinese_and_given_a_full
 }
 
 #[test]
+fn a_text_has_its_first_letter_made_a_capital_whatever_the_script_and_the_empty_text_has_none() {
+    assert_eq!(agents::capital("it is deleted"), "It is deleted");
+    assert_eq!(agents::capital("Already one"), "Already one");
+    assert_eq!(agents::capital("école"), "École");
+    assert_eq!(agents::capital("ßa"), "SSa");
+    assert_eq!(agents::capital("选哪一种"), "选哪一种");
+    assert_eq!(agents::capital(""), "");
+}
+
+#[test]
 fn the_context_part_orders_what_a_round_is_given_by_naming_each_list_of_a_cell_once() {
     // The words with the context part given this order, or none, read or refused.
     let read = |name: &str, order: Option<&str>| {

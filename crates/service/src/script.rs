@@ -438,11 +438,14 @@ impl Script {
         let spent = match cell.kind {
             Kind::Engine => Spent::NOTHING,
             Kind::Agent => Spent {
-                usd_micros: or(took.usd_micros, self.took.usd_micros, USD_MICROS),
-                uncached_tokens: or(took.input_tokens, self.took.input_tokens, INPUT_TOKENS) + written,
-                cache_written_tokens: Some(written),
-                cached_tokens: or(took.cached_tokens, self.took.cached_tokens, CACHED_TOKENS),
-                output_tokens: or(took.output_tokens, self.took.output_tokens, OUTPUT_TOKENS),
+                took: work::Took {
+                    usd_micros: or(took.usd_micros, self.took.usd_micros, USD_MICROS),
+                    uncached_tokens: or(took.input_tokens, self.took.input_tokens, INPUT_TOKENS) + written,
+                    cache_written_tokens: Some(written),
+                    cached_tokens: or(took.cached_tokens, self.took.cached_tokens, CACHED_TOKENS),
+                    output_tokens: or(took.output_tokens, self.took.output_tokens, OUTPUT_TOKENS),
+                    ..work::Took::NOTHING
+                },
                 ..Spent::NOTHING
             },
         };

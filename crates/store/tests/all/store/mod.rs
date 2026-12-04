@@ -32,7 +32,7 @@ use decide::{
     CallId, Called, Done, Finished, Hurried, Outsider, Pauser, PutIn, Returned, Round, RunId, Seq, Started, Who, Write,
     Written,
 };
-use engine::{Ask, Came, Effect, Event, Given, Handed, Spent, Time, Work, handle, pending};
+use engine::{Ask, Came, Effect, Event, Given, Handed, Spent, Time, Took, Work, handle, pending};
 use flow::{Compiled, Has, Source, compile};
 use rusqlite::Connection;
 use rusqlite::types::Value;
@@ -352,14 +352,16 @@ impl Driver {
         self.ended += 1;
         let n = self.ended;
         Spent {
-            usd_micros: 7 * n,
-            // Some rounds have calls whose cost is not known.
-            unpriced: n.is_multiple_of(5),
-            uncached_tokens: 11 * n,
-            // Told by no round of a file made before this version: the work is read back from such files as written.
-            cache_written_tokens: None,
-            cached_tokens: 13 * n,
-            output_tokens: 17 * n,
+            took: Took {
+                usd_micros: 7 * n,
+                // Some rounds have calls whose cost is not known.
+                unpriced: n.is_multiple_of(5),
+                uncached_tokens: 11 * n,
+                // Told by no round of a file made before this version: the work is read back from such files as written.
+                cache_written_tokens: None,
+                cached_tokens: 13 * n,
+                output_tokens: 17 * n,
+            },
             // Some rounds tell the context they ended with and how often they were compacted, and some do not.
             context_tokens: n.is_multiple_of(2).then_some(19 * n),
             compactions: u32::try_from(n % 3).unwrap_or_default(),
