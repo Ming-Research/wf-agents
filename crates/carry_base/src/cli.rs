@@ -717,6 +717,7 @@ impl Stream {
             let tokens = cost::Tokens::from(call.tokens);
             spent.took.uncached_tokens += tokens.input;
             spent.took.cache_written_tokens = spent
+                .took
                 .cache_written_tokens
                 .map(|w| w + tokens.written_1h + tokens.written_5m);
             spent.took.cached_tokens += tokens.read;
