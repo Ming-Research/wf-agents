@@ -192,8 +192,10 @@ mod tests {
     // The files the rounds before were sent back for are those of their returns' `NotATest`, once each, of this run.
     #[test]
     fn the_files_the_earlier_rounds_were_sent_back_for_are_named_once() {
-        let mut work = Work::default();
-        work.began_on = vec![began(3, 7, 1, Some("aaa")), began(4, 8, 1, None)];
+        let mut work = Work {
+            began_on: vec![began(3, 7, 1, Some("aaa")), began(4, 8, 1, None)],
+            ..Work::default()
+        };
         work.back.insert((RunId(7), 1), returned(&["a.rs", "b.rs"]));
         work.back.insert((RunId(7), 2), returned(&["b.rs", "c.rs"]));
         work.back.insert((RunId(8), 1), returned(&["other.rs"]));
