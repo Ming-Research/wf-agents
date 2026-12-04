@@ -599,7 +599,10 @@ async fn a_time_the_store_cannot_keep_is_a_fault_of_the_file_and_no_steps_are_sa
         assert_eq!(read.state, NightlyState::Unreadable, "{what}");
         assert!(!read.held, "{what}: no wait mends it");
         let said = read.why.as_deref().unwrap_or_default();
-        assert!(said.starts_with("run 5: ") && said.contains("seconds"), "{what}: {said}");
+        assert!(
+            said.starts_with("run 5: ") && said.contains("seconds"),
+            "{what}: {said}"
+        );
         assert!(
             watched.steps.try_recv().is_err(),
             "{what}: nothing was said of its steps"
