@@ -249,6 +249,8 @@ mod tests {
     //! an area is and what a clear leaves. Each case would give another list of areas were the rule it names broken.
 
     use decide::{Cleared, Finished, Follow, FollowCause, Outsider, RunId, Write, Written};
+    use std::sync::Arc;
+
     use flow::{Compiled, Has, Source, compile};
     use store::{First, Item, ItemNumber, WorkHead, WorkNumber};
     use work::Time;
@@ -738,16 +740,35 @@ mod tests {
     /// A writer that may be spoken to, whose words say how the engine writes its answers, and the merge; the card shows
     /// the text. The block `notes` is named like no cell's words and is none.
     fn asking() -> Compiled {
-        let text = r#"
+        asking_with(r#"card = ["text"]"#)
+    }
+
+    /// The flow [`asking`] with this line for its card.
+    fn asking_with(card: &str) -> Compiled {
+        asking_of(card, true)
+    }
+
+    /// The flow [`asking`] where the writer asks nothing and is not spoken to: no cell has words.
+    fn asking_without_words() -> Compiled {
+        asking_of(r#"card = ["text"]"#, false)
+    }
+
+    /// The flow [`asking`] with this line for its card; its writer asks the owner and is spoken to in `write_words` if
+    /// `words`, and asks nothing if not.
+    fn asking_of(card: &str, words: bool) -> Compiled {
+        let text = format!(
+            r#"
             name = "asking"
             order = ["write", "merge"]
-            card = ["text"]
+            {card}
             [limits]
             runs = 3
             returns = 2
             calls = 3
-        "#;
-        let write = r#"
+        "#
+        );
+        let write = if words {
+            r#"
             title = "Write"
             kind = "agent"
             effort = "high"
@@ -759,7 +780,20 @@ mod tests {
             request = "last_and_latest"
             write_questions = "all"
             write_words = "all"
-        "#;
+        "#
+        } else {
+            r#"
+            title = "Write"
+            kind = "agent"
+            effort = "high"
+            line = "main"
+            task = "Write."
+            watches = ["request"]
+            outputs = ["text", "notes"]
+            [kinds]
+            request = "last_and_latest"
+        "#
+        };
         let merge = r#"
             title = "Merge"
             kind = "engine"
@@ -767,26 +801,31 @@ mod tests {
             watches = ["text", "main", "notes"]
             outputs = ["merged"]
         "#;
-        let source = Source {
-            flow: text.to_string(),
-            cells: [("write", write), ("merge", merge)]
-                .iter()
-                .map(|(id, text)| (id.to_string(), text.to_string()))
-                .collect(),
-            files: test_support::texts(&[
-                (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
-                ("lines/main.toml", ""),
-                ("blocks/request.toml", "from = \"owner\"\n"),
-                ("blocks/main.toml", "from = \"main\"\n"),
-                ("blocks/text.toml", ""),
-                ("blocks/notes.toml", ""),
+        let mut files = test_support::texts(&[
+            (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+            ("lines/main.toml", ""),
+            ("blocks/request.toml", "from = \"owner\"\n"),
+            ("blocks/main.toml", "from = \"main\"\n"),
+            ("blocks/text.toml", ""),
+            ("blocks/notes.toml", ""),
+            ("blocks/merged.toml", "shown = true\n"),
+        ]);
+        if words {
+            files.extend(test_support::texts(&[
                 ("blocks/write_questions.toml", "from = \"answer\"\n"),
                 (
                     "blocks/write_words.toml",
                     "from = \"words\"\n[writes]\nowner = \"The owner:\\n\\n{words}\"\nreply = \"An agent:\\n\\n{reply}\"\n",
                 ),
-                ("blocks/merged.toml", "shown = true\n"),
-            ]),
+            ]));
+        }
+        let source = Source {
+            flow: text,
+            cells: [("write", write), ("merge", merge)]
+                .iter()
+                .map(|(id, text)| (id.to_string(), text.to_string()))
+                .collect(),
+            files,
         };
         let has = Has {
             sources: ["answer", "main", "words"].iter().map(|s| s.to_string()).collect(),
@@ -868,5 +907,140 @@ mod tests {
             kept(&work).regions.is_empty(),
             "what stands at or before the clear is read"
         );
+    }
+
+    // What is new in a work follows the version of its flow it is on, not the flow installed (principle
+    // the-past-as-it-ran): a work that ended on an earlier version has the card and the cells' words that version
+    // declares, and one on no version kept, the card of the flow installed. Fails where the flow installed is read for a
+    // work on an earlier version, so that the card shows another block, or where an earlier version's card is read for
+    // one on none.
+    #[test]
+    fn what_is_new_in_a_work_follows_the_version_it_is_on_and_a_work_on_none_the_card_of_the_flow_installed() {
+        let earlier = asking();
+        let installed = asking_with(r#"card = ["notes"]"#);
+        let head = WorkHead {
+            number: WorkNumber(1),
+            item: ItemNumber(1),
+            flow: "asking".to_string(),
+            added: Time(0),
+        };
+        let first = First {
+            title: "Write".to_string(),
+            level: None,
+            project: None,
+            depends_on: Vec::new(),
+            tags: Vec::new(),
+            continues: None,
+        };
+        let item = Item::new(ItemNumber(1), Time(0), first, Vec::new());
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Asked { why: None }, Some(1));
+        person(&mut work, "request", 2, false);
+        spoken(&mut work, "write_words", 3, false);
+        run(&mut work, "text", 5, false);
+        run(&mut work, "write_words", 5, false);
+        run(&mut work, "notes", 9, false);
+        for (name, at, content) in [
+            ("text", 5, "The text."),
+            ("write_words", 5, "An agent:\n\nIt is done."),
+            ("notes", 9, "Written."),
+        ] {
+            work.contents
+                .insert((BlockId::from(name), Seq(at)), content.to_string());
+        }
+        let news_on = |on: &crate::On| -> News {
+            let kept = Kept {
+                head: &head,
+                item: &item,
+                flow: &installed,
+                on,
+                passed: &[],
+                work: &work,
+            };
+            of_work(&kept)
+        };
+        let on_earlier = crate::On::Earlier {
+            version: "an earlier one".to_string(),
+            outline: Arc::new(flow::Outline::of(&earlier)),
+            end: decide::End::Merged,
+            reading: decide::Reading::default(),
+        };
+        // On the earlier version: its card and its cells' words, whatever the flow installed says.
+        assert_eq!(
+            news_on(&on_earlier).regions,
+            [
+                Region::Section {
+                    block: block("text"),
+                    read: None
+                },
+                Region::Reply {
+                    block: block("write_words"),
+                    at: Seq(5)
+                }
+            ]
+        );
+        // On none kept: the card of the flow installed, and no words of any version to read a reply by.
+        let on_none = crate::On::NotKept {
+            end: decide::End::Merged,
+        };
+        assert_eq!(
+            news_on(&on_none).regions,
+            [Region::Section {
+                block: block("notes"),
+                read: None
+            }]
+        );
+    }
+
+    // What a work was told on a version it passed through is read by the words that version declared, though the version
+    // it is on has none of them (principle the-past-as-it-ran): the cells' words and the answers' template are those of
+    // every version the work was on, and a version that declares none makes no reply of what it holds. Fails where the
+    // versions passed are left out of the words, so that the reply of the earlier cell is lost, or out of the template,
+    // so that an answer that says nothing but the engine's own words is a reply.
+    #[test]
+    fn the_words_of_the_versions_a_work_passed_through_are_read_by_the_words_each_declared() {
+        let before = asking();
+        let now = asking_without_words();
+        let head = WorkHead {
+            number: WorkNumber(1),
+            item: ItemNumber(1),
+            flow: "asking".to_string(),
+            added: Time(0),
+        };
+        let first = First {
+            title: "Write".to_string(),
+            level: None,
+            project: None,
+            depends_on: Vec::new(),
+            tags: Vec::new(),
+            continues: None,
+        };
+        let item = Item::new(ItemNumber(1), Time(0), first, Vec::new());
+        let on = crate::On::installed_flow(&now);
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Asked { why: None }, Some(1));
+        person(&mut work, "request", 2, false);
+        spoken(&mut work, "write_words", 3, false);
+        // One run answers the owner; a later one answers with the engine's own words alone.
+        run(&mut work, "write_words", 5, false);
+        run(&mut work, "write_words", 7, false);
+        for (at, content) in [(5, "An agent:\n\nIt is done."), (7, "An agent:\n\n")] {
+            work.contents
+                .insert((BlockId::from("write_words"), Seq(at)), content.to_string());
+        }
+        let passed = [Arc::new(flow::Outline::of(&before))];
+        let with = Kept {
+            head: &head,
+            item: &item,
+            flow: &now,
+            on: &on,
+            passed: &passed,
+            work: &work,
+        };
+        assert_eq!(words_of(&with), vec![block("write_words")]);
+        assert_eq!(replies_of(&with), vec![(block("write_words"), Seq(5))]);
+        let without = Kept { passed: &[], ..with };
+        assert_eq!(words_of(&without), Vec::<BlockId>::new());
+        assert_eq!(replies_of(&without), Vec::<(BlockId, Seq)>::new());
     }
 }
