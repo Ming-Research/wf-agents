@@ -3,8 +3,9 @@
 // in the view: it has a size, is not hidden by the style, and lies inside the window across. A stand-in for the browser
 // has no layout, so only here can an entry left out of what is drawn, or cut at the window's edge, be seen.
 //
-// And the two tiles of the commits that came into main outside the flow and of the merges main does not hold: each is
-// seen, and the list it unfolds, with a subject far longer than the window, lies inside the window across.
+// And the three tiles of the commits that came into main outside the flow, of the merges main does not hold and of the
+// commits not by the installation's identity: each is seen, and the list it unfolds, with a subject far longer than the
+// window, lies inside the window across.
 
 import '../styles/tokens.css';
 import '../styles/parts.css';
@@ -94,7 +95,7 @@ describe('the System view, where the head of the main of a project could not be 
 });
 
 describe('the System view, where main holds commits that came in outside the flow', () => {
-  it('shows the tiles of the commits and of the merges main does not hold, and the list each unfolds inside the window across', async () => {
+  it('shows the tiles of the commits, of the merges main does not hold and of the commits not by the identity, and the list each unfolds inside the window across', async () => {
     const long = 'Fix the thing that was broken by the change before it, and say it at length so that it is cut at the edge of its column. '.repeat(8);
     const outside: SystemSource = {
       ...FIXTURES,
@@ -109,6 +110,15 @@ describe('the System view, where main holds commits that came in outside the flo
               { sha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', time: Date.now() - 60_000, author: 'Ada', subject: long, pulls: [] },
             ],
             unreachable: [{ work: 5, item: 105, at: Date.now() - 120_000, pull: 44, by: 'outside', why: 'done in a session' }],
+            notBy: [
+              {
+                sha: 'c1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
+                time: Date.now() - 180_000,
+                author: 'Ada Lovelace-Byron <ada.lovelace-byron@analytical-engine.example.org>',
+                committer: 'GitHub <noreply@github.com>',
+                subject: long,
+              },
+            ],
           },
         ],
       }),
@@ -144,6 +154,10 @@ describe('the System view, where main holds commits that came in outside the flo
     expect(listed()?.textContent).toContain('Ada');
     flushSync(() => (tile('Merges not on main') as HTMLElement).click());
     await expect.poll(() => listed()?.textContent?.includes('W5')).toBe(true);
+    expect(seen(listed())).toBe(true);
+    expect(seen(tile('Commits not by the identity'))).toBe(true);
+    flushSync(() => (tile('Commits not by the identity') as HTMLElement).click());
+    await expect.poll(() => listed()?.textContent?.includes('noreply@github.com')).toBe(true);
     expect(seen(listed())).toBe(true);
   });
 });

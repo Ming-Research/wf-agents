@@ -18,6 +18,7 @@ pub(super) fn part(stops: Option<Vec<WaitSpan>>, taking: Spans, running: Spans) 
         runs: Vec::new(),
         ending: None,
         pull: None,
+        landed: None,
         merged_outside: None,
         stops,
         live: false,

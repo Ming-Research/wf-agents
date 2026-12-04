@@ -539,6 +539,15 @@ pub enum Unmet {
     /// of the project's tests, which are all the cell's line changes: as the engine found it, looking at the branch as
     /// the round ended.
     NotATest { path: String },
+    /// The work's branch, as the round left it, holds this commit, not on main, whose author or committer is not the
+    /// installation's identity, `identity`, as git writes each (`Name <email>`): as the engine found it, looking at the
+    /// branch as the round ended (decision every-commit-is-by-the-installations-identity).
+    NotByIdentity {
+        commit: String,
+        author: String,
+        committer: String,
+        identity: String,
+    },
     /// The round ended with a return that asks for no call, in a line that may change the work, and the worktree holds
     /// these changes to files git tracks that are not committed, as `git status` lists them: as the engine found it,
     /// looking at the worktree as the round ended. A file git does not track is none.
@@ -637,6 +646,7 @@ impl Unmet {
             Unmet::Unexplained { .. } => "unexplained",
             Unmet::UnexplainedExpected { .. } => "unexplained_expected",
             Unmet::NotATest { .. } => "not_a_test",
+            Unmet::NotByIdentity { .. } => "not_by_identity",
             Unmet::Uncommitted { .. } => "uncommitted",
             Unmet::Merging { .. } => "merging",
             Unmet::TreeUnchanged { .. } => "tree_unchanged",
@@ -717,6 +727,17 @@ impl Unmet {
             Unmet::Unexplained { path } | Unmet::UnexplainedExpected { path } | Unmet::NotATest { path } => {
                 vec![text("path", path)]
             }
+            Unmet::NotByIdentity {
+                commit,
+                author,
+                committer,
+                identity,
+            } => vec![
+                text("commit", commit),
+                text("author", author),
+                text("committer", committer),
+                text("identity", identity),
+            ],
             Unmet::Uncommitted { changes } | Unmet::Merging { changes } => vec![text("changes", changes)],
             Unmet::NotAnEntry { line, .. } => vec![text("line", line)],
             Unmet::TreeForm { lines } => lines.iter().map(|line| text("faults", line)).collect(),
@@ -823,6 +844,7 @@ impl Unmet {
             | Unmet::Unexplained { .. }
             | Unmet::UnexplainedExpected { .. }
             | Unmet::NotATest { .. }
+            | Unmet::NotByIdentity { .. }
             | Unmet::Uncommitted { .. }
             | Unmet::Merging { .. }
             | Unmet::NotAnEntry { block: None, .. }
