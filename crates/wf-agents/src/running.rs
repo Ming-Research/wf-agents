@@ -240,7 +240,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         let installed: Vec<(String, String)> = (flows.iter())
             .map(|flow| (flow.name.clone(), web::installed_version(flow)))
             .collect();
-        // The newest run of each nightly workflow whose steps the store holds readings of: the watch reads the runs after it.
+        // The runs of each nightly workflow whose steps the store holds readings of: the watch reads the others.
         let kept_runs = match store.main_runs_kept() {
             Ok(kept) => kept,
             Err(fault) => {
@@ -273,9 +273,9 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 handle.nightly_declared(&project, nightly.workflows.clone());
                 let (says, steps) = (handle.clone(), handle.clone());
                 // The steps the runs of the workflows that report them measured are kept and judged where there are such.
-                let kept: std::collections::BTreeMap<String, u64> = (kept_runs.iter())
+                let kept: std::collections::BTreeMap<String, std::collections::BTreeSet<u64>> = (kept_runs.iter())
                     .filter(|((of, _), _)| *of == project)
-                    .map(|((_, workflow), run)| (workflow.clone(), *run))
+                    .map(|((_, workflow), runs)| (workflow.clone(), runs.clone()))
                     .collect();
                 tokio::spawn(nightly.run_reading_steps(
                     kept,

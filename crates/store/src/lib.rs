@@ -555,10 +555,12 @@ pub(crate) fn execute(db: &Connection, sql: &str, params: impl Params) -> rusqli
 }
 
 impl Store {
-    /// The newest run of each workflow of each project, by GitHub's number of the run, that the readings of main kept
-    /// are of: where a project's nightly workflows are read from, as the engine starts.
-    pub fn main_runs_kept(&self) -> Result<std::collections::BTreeMap<(String, String), u64>, Fault> {
-        main_readings::newest_runs(&self.db)
+    /// The runs of each workflow of each project, by GitHub's number of the run, that the readings of main kept are
+    /// of: which runs of a project's nightly workflows are read already, as the engine starts.
+    pub fn main_runs_kept(
+        &self,
+    ) -> Result<std::collections::BTreeMap<(String, String), std::collections::BTreeSet<u64>>, Fault> {
+        main_readings::kept_runs(&self.db)
     }
 
     /// The latest row of a switch: whether it is on, who turned it so and when; none where it has no row.

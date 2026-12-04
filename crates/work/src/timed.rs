@@ -241,14 +241,22 @@ impl Reading {
 }
 
 /// How long a test took, from the `time` its results give, in seconds with a fraction: in milliseconds, to the nearest.
-/// An empty time is none; a time that is no number of seconds, or is negative, is why it is none.
+/// An empty time is none; a time that is no number of seconds, is negative, or is more milliseconds than the store's
+/// signed 64-bit integers keep, is why it is none.
 pub fn millis_of(seconds: &str) -> Result<Option<u64>, String> {
     let seconds = seconds.trim();
     if seconds.is_empty() {
         return Ok(None);
     }
     match seconds.parse::<f64>() {
-        Ok(s) if s.is_finite() && s >= 0.0 => Ok(Some((s * 1000.0).round() as u64)),
+        Ok(s) if s.is_finite() && s >= 0.0 => {
+            let millis = (s * 1000.0).round();
+            // `i64::MAX` as a float is 2^63, the first integer the store cannot keep.
+            if millis >= i64::MAX as f64 {
+                return Err(format!("{seconds:?} is more seconds than the store can keep"));
+            }
+            Ok(Some(millis as u64))
+        }
         _ => Err(format!("{seconds:?} is no time in seconds")),
     }
 }
@@ -359,6 +367,20 @@ mod tests {
         assert_eq!(millis_of(" "), Ok(None));
         for bad in ["abc", "-1", "NaN", "inf"] {
             assert!(millis_of(bad).is_err(), "{bad} is no time");
+        }
+    }
+
+    // The store keeps a time as milliseconds in a signed 64-bit integer, 9.22e18: 9.2e15 seconds is read, and more is
+    // refused, where a float of that size would otherwise be cut to the largest integer or kept as a number the store
+    // cannot take.
+    #[test]
+    fn a_time_the_store_cannot_keep_is_refused_and_the_largest_it_keeps_is_read() {
+        assert_eq!(millis_of("9.2e15"), Ok(Some(9_200_000_000_000_000_000)));
+        for big in ["9.3e15", "1e16", "1e300", "1e308"] {
+            assert!(
+                millis_of(big).is_err_and(|why| why.contains("more seconds than the store can keep")),
+                "{big} is more than the store keeps"
+            );
         }
     }
 }

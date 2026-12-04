@@ -169,6 +169,14 @@ class Commits(Fixture):
         self.assertEqual(wn.commits_to_measure(self.repo, self.shas[4], self.shas[5]), self.shas[2:5])
         self.assertEqual(wn.commits_to_measure(self.repo, self.shas[4], "0" * 40), self.shas[2:5])
 
+    def test_a_commit_with_no_parent_is_never_taken_and_a_short_history_gives_the_rest(self):
+        # The first night of a repository of three commits: the first has no commit before it to build from.
+        for n in range(3):
+            self.commit(f"ok {n}")
+        self.assertEqual(wn.commits_to_measure(self.repo, self.shas[2], None), self.shas[1:])
+        # And where an earlier run measured the first, nothing before it is asked for.
+        self.assertEqual(wn.commits_to_measure(self.repo, self.shas[2], self.shas[0]), self.shas[1:])
+
     def test_no_more_than_the_newest_most_are_taken(self):
         wn.MOST = 2
         for n in range(6):
@@ -442,6 +450,19 @@ class Verdict(Fixture):
 
     def test_a_file_that_cannot_be_read_is_red_too(self):
         self.assertEqual(wn.verdict(self.options("verdict")), 1)
+
+    def test_a_reason_with_characters_xml_cannot_hold_still_gives_a_file_that_reads_and_names_the_commit(self):
+        # A compiler's colour codes, a null and a backspace are in the tail of what the tool printed: left in the file they
+        # would make all of it unreadable and no commit could be named. Tab, line feed and a letter beyond the first plane stay.
+        why = "error: \x1b[31mcould not compile\x1b[0m\x00\x08\tin \U0001f980\nthe last line"
+        wn.write_results(self.out, [("whole rebuild: prepare", 0.0, None), ("whole rebuild of x", 0.0, why)])
+        cases, _ = self.results()
+        self.assertEqual(cases["whole rebuild: prepare"], None)
+        self.assertEqual(cases["whole rebuild of x"], "error: [31mcould not compile[0m\tin \U0001f980\nthe last line")
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            self.assertEqual(wn.verdict(self.options("verdict")), 1)
+        self.assertEqual(said.getvalue(), "not measured: whole rebuild of x\n", "the commit is named, not 'cannot be read'")
 
 
 class Rows(unittest.TestCase):

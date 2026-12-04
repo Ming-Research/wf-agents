@@ -283,10 +283,11 @@ fn a_reading_of_main_is_no_run_of_any_work() {
     assert_eq!(store.main_readings(200).map(|read| read.len()), Ok(1));
 }
 
-// Reference: the same words: the newest run of each workflow kept is the one the carry reader starts after. Fails where
-// a run is taken by its place in the text instead of its number, or where a workflow or a project takes another's.
+// Reference: the same words: the runs of each workflow kept are the ones the carry reader does not read. Fails where a
+// run is taken by its place in the text instead of its number, where a run kept is left out or told twice, or where a
+// workflow or a project takes another's.
 #[test]
-fn the_newest_run_kept_of_each_workflow_of_each_project_is_known() {
+fn the_runs_kept_of_each_workflow_of_each_project_are_known() {
     let db = Db::new();
     let mut store = db.open();
     assert_eq!(store.main_runs_kept(), Ok(Default::default()));
@@ -294,7 +295,11 @@ fn the_newest_run_kept_of_each_workflow_of_each_project_is_known() {
         .keep_main_readings(&run("one", 9, vec![reading(9, 1, two_steps(1))]))
         .expect("kept");
     store
-        .keep_main_readings(&run("one", 10, vec![reading(10, 2, two_steps(2))]))
+        .keep_main_readings(&run(
+            "one",
+            10,
+            vec![reading(10, 2, two_steps(2)), reading(10, 5, two_steps(5))],
+        ))
         .expect("kept");
     store
         .keep_main_readings(&run("two", 3, vec![reading(3, 1, two_steps(1))]))
@@ -308,17 +313,17 @@ fn the_newest_run_kept_of_each_workflow_of_each_project_is_known() {
         })
         .expect("kept");
     let runs = store.main_runs_kept().expect("the runs are read");
-    let kept: Vec<((&str, &str), u64)> = (runs.iter())
-        .map(|((project, workflow), run)| ((project.as_str(), workflow.as_str()), *run))
+    let kept: Vec<((&str, &str), Vec<u64>)> = (runs.iter())
+        .map(|((project, workflow), runs)| ((project.as_str(), workflow.as_str()), runs.iter().copied().collect()))
         .collect();
     assert_eq!(
         kept,
         [
-            (("one", "other.yml"), 4),
-            (("one", "whole-rebuild.yml"), 10),
-            (("two", "whole-rebuild.yml"), 3)
+            (("one", "other.yml"), vec![4]),
+            (("one", "whole-rebuild.yml"), vec![9, 10]),
+            (("two", "whole-rebuild.yml"), vec![3])
         ],
-        "10 is newer than 9, though '9' is greater as text"
+        "10 is after 9, though '9' is greater as text, and each run is there once"
     );
 }
 

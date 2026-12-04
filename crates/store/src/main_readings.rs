@@ -4,7 +4,7 @@
 //! it. A reading is the installation's and no work's; it is kept once for each project, workflow, run and commit, and
 //! never changed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, TransactionBehavior, params};
 use work::timed::{Base, Reading, Source, Step};
@@ -183,11 +183,11 @@ pub(crate) fn newest(db: &Connection, commits: usize) -> Result<Vec<OfProject>, 
     Ok(out)
 }
 
-/// The newest run of each workflow of each project whose readings are kept, by GitHub's number of the run.
-pub(crate) fn newest_runs(db: &Connection) -> Result<BTreeMap<(String, String), u64>, Fault> {
+/// The runs of each workflow of each project whose readings are kept, by GitHub's number of the run.
+pub(crate) fn kept_runs(db: &Connection) -> Result<BTreeMap<(String, String), BTreeSet<u64>>, Fault> {
     let mut query = db.prepare(
-        "SELECT project, workflow, MAX(CAST(substr(asking, length('nightly/') + 1) AS INTEGER))
-         FROM timed WHERE project IS NOT NULL GROUP BY project, workflow",
+        "SELECT DISTINCT project, workflow, CAST(substr(asking, length('nightly/') + 1) AS INTEGER)
+         FROM timed WHERE project IS NOT NULL",
     )?;
     let rows = query.query_map([], |row| {
         Ok((
@@ -195,5 +195,10 @@ pub(crate) fn newest_runs(db: &Connection) -> Result<BTreeMap<(String, String), 
             row.get::<_, u64>(2)?,
         ))
     })?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    let mut kept: BTreeMap<(String, String), BTreeSet<u64>> = BTreeMap::new();
+    for row in rows {
+        let (of, run) = row?;
+        kept.entry(of).or_default().insert(run);
+    }
+    Ok(kept)
 }

@@ -15,7 +15,8 @@ done before it.
 
 `prepare` runs without the gate. It chooses the commits to measure, the first parents of main after the head of the
 newest run of this workflow that measured, up to the checkout's own head, at most the newest [MOST]; where no run
-measured, or its head is not an ancestor of this one, the last [FIRST_NIGHT]. A run measured where its step named
+measured, or its head is not an ancestor of this one, the last [FIRST_NIGHT]; a commit with no parent is never one of
+them, since there is no commit before it to build from. A run measured where its step named
 `measure` concluded `success`: a run cancelled, one whose `prepare` failed and one whose `measure` failed (the gate not
 installed, or this program stopped) did not, so the next night measures from the run before. A run whose `verdict` failed
 did measure: the commits it could not measure are said by it once. Then it puts each page the commits need in
@@ -50,6 +51,7 @@ run, which would measure them again under another run's number. It needs Python 
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -170,7 +172,8 @@ def measured_head(host, branch, now):
 
 def commits_to_measure(repo, head, since):
     """The first parents of `head` after `since`, oldest first, at most [MOST] of the newest; where `since` is none or is
-    not an ancestor of `head`, the last [FIRST_NIGHT]."""
+    not an ancestor of `head`, the last [FIRST_NIGHT]. A commit with no parent is left out: the build it is measured
+    from is the build of its parent."""
     ancestor = False
     if since:
         code, _ = run(["git", "merge-base", "--is-ancestor", since, head], cwd=repo)
@@ -178,7 +181,8 @@ def commits_to_measure(repo, head, since):
     if ancestor:
         listed = git("rev-list", "--first-parent", f"{since}..{head}", cwd=repo).split()
     else:
-        listed = git("rev-list", "--first-parent", f"--max-count={FIRST_NIGHT}", head, cwd=repo).split()
+        words = ["rev-list", "--first-parent", "--min-parents=1", f"--max-count={FIRST_NIGHT}", head]
+        listed = git(*words, cwd=repo).split()
     return list(reversed(listed[:MOST]))
 
 
@@ -265,8 +269,16 @@ def seconds_csv(measured):
     return "\n".join(lines) + "\n"
 
 
+# What XML 1.0 cannot hold (its production `Char`): every control character but tab, line feed and carriage return, the
+# surrogates and the two last code points of the plane. A compiler's colour codes are among them.
+NOT_XML = re.compile("[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
 def junit(cases):
-    """The JUnit text for `cases`, each (name, seconds, why): `why` is none for a test case that passed."""
+    """The JUnit text for `cases`, each (name, seconds, why): `why` is none for a test case that passed. The characters
+    XML cannot hold are left out of a reason: one of them would make the whole file unreadable, and with it every commit's
+    case."""
+    cases = [(name, seconds, NOT_XML.sub("", why) if why else why) for name, seconds, why in cases]
     suites = ET.Element("testsuites")
     suite = ET.SubElement(
         suites,

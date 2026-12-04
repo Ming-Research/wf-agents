@@ -2,6 +2,7 @@
 //! a reading for each commit, with when the commit was made, the work whose merge made it, and the machine each step ran
 //! on; each run read once; and what cannot be read said by the reading of the workflow, as a fault or as a hindrance.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
@@ -140,19 +141,18 @@ struct Watched {
     steps: UnboundedReceiver<MainReadings>,
 }
 
-/// The watch of the project `wf`, started by the time `NIGHT`, told the newest run whose steps are kept for each
-/// workflow.
+/// The watch of the project `wf`, started by the time `NIGHT`, told each run whose steps are kept, with its workflow.
 fn watching(hub: &Hub, kept: &[(&str, u64)]) -> Watched {
     let clock: Arc<dyn Clock> = Arc::new(TokioClock::new(Time(NIGHT)));
     let nightly = GitHub::nightly(&hub.host, "wf", clock, EVERY).expect("the project declares nightly workflows");
     let (said, reads) = unbounded_channel();
     let (steps_said, steps) = unbounded_channel();
-    let kept = kept
-        .iter()
-        .map(|(workflow, run)| (workflow.to_string(), *run))
-        .collect();
+    let mut held: BTreeMap<String, BTreeSet<u64>> = BTreeMap::new();
+    for (workflow, run) in kept {
+        held.entry(workflow.to_string()).or_default().insert(*run);
+    }
     let running = tokio::spawn(nightly.run_reading_steps(
-        kept,
+        held,
         move |read| {
             let _ = said.send(read);
         },
@@ -248,9 +248,10 @@ async fn the_steps_a_run_measured_are_read_once_for_each_commit_with_its_time_it
     watched.running.abort();
 }
 
-// A run the store holds the steps of, and every run before it, is not read; a newer one is, and a run that has not ended
-// is not read until it has. Fails where the runs the store holds are read again after the engine starts, or where a
-// run that is still going is read. Milliseconds.
+// A run the store holds the steps of is not read; one it does not hold is, though an older run it holds the steps of is
+// there, and a run that has not ended is not read until it has. Fails where the runs the store holds are read again
+// after the engine starts, where a run it holds nothing of is passed over because a newer one is held, or where a run
+// that is still going is read. Milliseconds.
 #[tokio::test]
 async fn the_runs_the_store_holds_are_not_read_again_and_a_run_that_has_not_ended_waits() {
     let hub = Hub::new().with(declaring(&[WORKFLOW]));
@@ -269,7 +270,7 @@ async fn the_runs_the_store_holds_are_not_read_again_and_a_run_that_has_not_ende
     going.conclusion = None;
     going.ended = None;
     hub.github().scheduled(WORKFLOW, "main", going, Vec::new(), None);
-    let mut watched = watching(&hub, &[(WORKFLOW, 5)]);
+    let mut watched = watching(&hub, &[(WORKFLOW, 4), (WORKFLOW, 5)]);
     let _ = watched.reads.recv().await.unwrap();
     let said = watched.steps.recv().await.expect("the steps of run 6 were said");
     assert_eq!(
@@ -277,6 +278,18 @@ async fn the_runs_the_store_holds_are_not_read_again_and_a_run_that_has_not_ende
         "the runs 4 and 5 are in the store already, and run 7 has not ended"
     );
     assert!(watched.steps.try_recv().is_err());
+    watched.running.abort();
+
+    // The store holds the newer run 6 and not the older run 5, which an earlier reading could not read before the engine
+    // stopped: run 5 is read, where the runs the store holds are told by their numbers and not by the newest of them.
+    let mut watched = watching(&hub, &[(WORKFLOW, 4), (WORKFLOW, 6)]);
+    let _ = watched.reads.recv().await.unwrap();
+    let said = watched.steps.recv().await.expect("the steps of run 5 were said");
+    assert_eq!(said.run, 5, "run 5 is older than run 6 and is not in the store");
+    assert!(
+        watched.steps.try_recv().is_err(),
+        "runs 4 and 6 are in the store, run 7 has not ended"
+    );
     watched.running.abort();
 }
 

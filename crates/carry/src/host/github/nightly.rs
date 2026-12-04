@@ -279,8 +279,8 @@ pub(super) struct Seen {
 /// What the engine keeps of reading the steps a nightly workflow's runs measured at commits of main.
 #[derive(Default)]
 struct StepsSeen {
-    /// The newest run whose readings the store held as the engine started: a run not newer is not read.
-    newest: Option<u64>,
+    /// The runs whose readings the store held as the engine started, by number: they are not read.
+    kept: BTreeSet<u64>,
     /// The runs read in this process, by number: each is read once.
     read: BTreeSet<u64>,
     /// The runs whose seconds cannot be read, by number, and why: what no wait mends, kept so that the reading of the
@@ -288,10 +288,10 @@ struct StepsSeen {
     faults: BTreeMap<u64, String>,
 }
 
-/// What the watch is given to read the steps the runs of the workflows that report them measured: the newest run of each
-/// whose readings the store holds, and where to say what it read.
+/// What the watch is given to read the steps the runs of the workflows that report them measured: the runs of each whose
+/// readings the store holds, and where to say what it read.
 struct Steps {
-    kept: BTreeMap<String, u64>,
+    kept: BTreeMap<String, BTreeSet<u64>>,
     say: Box<dyn Fn(MainReadings) + Send + Sync>,
 }
 
@@ -330,11 +330,11 @@ impl Nightly {
     }
 
     /// Reads until the process ends, saying each reading to `say`, and the steps the runs of the workflows that report
-    /// them measured at commits of main to `steps`, each run once: those newer than `kept` gives for the workflow, the
-    /// newest run whose steps the store holds.
+    /// them measured at commits of main to `steps`, each run once: those `kept` does not give for the workflow, the
+    /// runs whose steps the store holds.
     pub async fn run_reading_steps(
         self,
-        kept: BTreeMap<String, u64>,
+        kept: BTreeMap<String, BTreeSet<u64>>,
         say: impl Fn(NightlyRead) + Send + Sync + 'static,
         steps: impl Fn(MainReadings) + Send + Sync + 'static,
     ) {
@@ -375,7 +375,8 @@ impl<A: Api> GitHub<A> {
         let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
         if let Some(steps) = &steps {
             for workflow in &nightly.step_seconds {
-                seen.entry(workflow.clone()).or_default().steps.newest = steps.kept.get(workflow).copied();
+                seen.entry(workflow.clone()).or_default().steps.kept =
+                    steps.kept.get(workflow).cloned().unwrap_or_default();
             }
         }
         let mut failing: Option<String> = None;
@@ -470,8 +471,8 @@ impl<A: Api> GitHub<A> {
         }
     }
 
-    /// Reads, for each run of the workflow that ended in success or failure, newer than the newest the store holds
-    /// readings of and not read before in this process, the steps it measured at commits of main, and says what it read
+    /// Reads, for each run of the workflow that ended in success or failure, that the store holds no readings of and
+    /// that was not read before in this process, the steps it measured at commits of main, and says what it read
     /// of each, oldest run first. A run read is read once; one that could not be read now is read again at the next
     /// reading, and one whose seconds cannot be read is kept as a fault ([`StepsSeen::faults`]). Gives the run that was
     /// last kept from being read now, with why, where one was.
@@ -487,7 +488,7 @@ impl<A: Api> GitHub<A> {
             .filter(|run| {
                 run.completed
                     && matches!(run.conclusion.as_deref(), Some("success" | "failure"))
-                    && seen.steps.newest.is_none_or(|newest| run.id > newest)
+                    && !seen.steps.kept.contains(&run.id)
                     && !seen.steps.read.contains(&run.id)
             })
             .cloned()
