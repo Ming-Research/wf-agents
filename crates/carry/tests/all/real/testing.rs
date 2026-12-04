@@ -92,6 +92,7 @@ async fn a_build_that_commits_beside_the_tests_and_then_asks_for_a_call_is_sent_
 #[tokio::test]
 async fn what_another_cell_commits_while_the_build_waits_for_its_call_is_none_of_the_runs_change() {
     let fake = Fake {
+        build_beside_tests: true,
         build_then_asks: true,
         ..Fake::default()
     };
@@ -102,20 +103,16 @@ async fn what_another_cell_commits_while_the_build_waits_for_its_call_is_none_of
     let dir = real.place(work).dir;
     std::fs::write(dir.join("other.txt"), "Another cell's file.\n").expect("the file is written");
     git_in(&dir, &["add", "other.txt"]);
-    let who = ["-c", "user.name=Other", "-c", "user.email=other@example.com"];
-    git_in(
-        &dir,
-        &[
-            who[0],
-            who[1],
-            who[2],
-            who[3],
-            "commit",
-            "-q",
-            "-m",
-            "Another cell's file",
-        ],
-    );
+    let by = [
+        "-c",
+        "user.name=Other",
+        "-c",
+        "user.email=other@example.com",
+        "commit",
+        "-q",
+        "-m",
+    ];
+    git_in(&dir, &[&by[..], &["Another cell's file"]].concat());
     real.until(|real| ended(&real.decision(work))).await;
     let kept = real.work(work);
     let runs: Vec<RunId> = (kept.records.started.iter())
@@ -125,10 +122,11 @@ async fn what_another_cell_commits_while_the_build_waits_for_its_call_is_none_of
     let [asked, results] = runs[..] else {
         panic!("the build ran twice: {runs:?}");
     };
+    assert_eq!(kept.given.get(&(asked, 2)), Some(&Given::SentBack(vec![beside()])));
     assert_eq!(
-        kept.given.get(&(asked, 2)),
+        kept.given.get(&(asked, 3)),
         None,
-        "the run that asked changed only tests"
+        "the run that asked took its file back"
     );
     assert!(matches!(kept.given.get(&(results, 1)), Some(Given::Results(_))));
     assert_eq!(

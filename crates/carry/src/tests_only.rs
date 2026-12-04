@@ -445,14 +445,16 @@ mod tests {
         let run = work_head(&place).await;
         commits(&place.dir, "notes.md", "A note.\n");
         commits(&place.dir, "crates/greeting/tests/names.rs", "#[test] fn greets() {}\n");
+        let now = work_head(&place).await;
         let same = counted(&run, &run, &["notes.md"]);
-        let (named, starts) = crate::git::tests::starts::counted(&repo, found_in_run(&repo, &place, &same)).await;
+        let look = outside_in_run(&repo.project, &place, "main", &same, now.as_deref(), &tests());
+        let (named, starts) = crate::git::tests::starts::counted(&repo, look).await;
         assert_eq!(named, Ok(vec!["notes.md".to_string()]));
         crate::git::tests::starts::made(&starts, &[("git read", 6)]);
         // Where another run came between but the run was sent back for nothing, one look is made as well.
-        let later = work_head(&place).await;
-        let none = counted(&later, &run, &[]);
-        let (named, starts) = crate::git::tests::starts::counted(&repo, found_in_run(&repo, &place, &none)).await;
+        let none = counted(&now, &run, &[]);
+        let look = outside_in_run(&repo.project, &place, "main", &none, now.as_deref(), &tests());
+        let (named, starts) = crate::git::tests::starts::counted(&repo, look).await;
         assert_eq!(named, Ok(Vec::new()));
         crate::git::tests::starts::made(&starts, &[("git read", 6)]);
     }

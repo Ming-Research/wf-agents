@@ -4064,7 +4064,7 @@ mod tests {
         let repo = crate::git::tests::Repo::new("true");
         let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main").await;
         let place = started.expect("the work starts").place;
-        commit(&place.dir, "src/lib.rs", "pub fn greet() {}\n");
+        commit(&place.dir, "lib.rs", "pub fn greet() {}\n");
         let on_the_branch = head::now(&place, "main").await.expect("the head is read");
         assert!(on_the_branch.is_some(), "another cell's commit is the work's head");
         let (of, _) = of_repo(&repo);
