@@ -761,6 +761,7 @@ fn sources(root: &Path) -> Vec<PathBuf> {
     let declaration = text_of(&root.join("wf-agents.toml"));
     let tests = declared_tests(&declaration).unwrap_or_else(|why| panic!("wf-agents.toml: {why}"));
     let mut specs = vec![":(glob)crates/**/*.rs".to_string()];
+    specs.push(":(glob)crates/carry/src/host/github/tests.rs".to_string());
     specs.extend(
         tests
             .iter()
