@@ -813,6 +813,11 @@ fn findings(root: &Path, scanned: &[(&PathBuf, Scan)], test_files: &[PathBuf]) -
     found
 }
 
+/// The test modules that a source declares with `#[cfg(test)]` and a `#[path]`, each as `file: `name``, from `root`.
+fn path_test_modules(_root: &Path, _scanned: &[(&PathBuf, Scan)]) -> Vec<String> {
+    Vec::new()
+}
+
 /// The Rust test modules that follow neither the name `tests.rs` nor a `tests/` directory, each by its path from the
 /// root. They stay listed here and in `[tests].paths` of the declaration until item #676, which renames each to follow
 /// one, is done; #676 removes this list and those eight entries together.
@@ -1188,6 +1193,60 @@ fn a_list_of_sources_that_is_empty_stops_the_guard_and_is_not_taken_as_clean() {
 fn a_listing_that_git_cannot_make_stops_the_guard() {
     let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
     tracked(dir.path(), &[":(glob)**/*.rs".to_string()]);
+}
+
+#[test]
+fn a_pattern_names_tests_by_its_last_part_only() {
+    for spec in [
+        ":(glob)crates/**/tests.rs",
+        "crates/a/tests.rs",
+        ":(glob)crates/**/tests/**",
+    ] {
+        assert!(names_tests(spec), "{spec} names tests");
+    }
+    for spec in [":(glob)crates/**/latests.rs", ":(glob)crates/**/latests/**"] {
+        assert!(!names_tests(spec), "{spec} names no tests");
+    }
+}
+
+#[test]
+#[should_panic(expected = "no pathspec")]
+fn a_listing_with_no_pathspec_stops_the_guard_instead_of_listing_every_file() {
+    // The pathspecs are git's own, so the listing is made by git: a repository with one tracked file, which an empty
+    // pathspec would list.
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .args(args)
+            .output()
+            .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "-q"]);
+    std::fs::write(dir.path().join("a.rs"), "fn a() {}\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&["add", "a.rs"]);
+    tracked(dir.path(), &[]);
+}
+
+#[test]
+fn a_test_module_declared_with_a_path_is_named_so_the_check_stops_on_it() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let lib = dir.path().join("src/lib.rs");
+    std::fs::create_dir_all(lib.parent().unwrap_or(dir.path())).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        &lib,
+        "#[cfg(test)]\n#[path = \"../elsewhere/moved.rs\"]\nmod moved;\n#[path = \"plain.rs\"]\nmod plain;\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let scanned = read_scans(std::slice::from_ref(&lib));
+    let found = path_test_modules(dir.path(), &scanned);
+    assert_eq!(found, vec!["src/lib.rs: `moved`".to_string()]);
 }
 
 #[test]
