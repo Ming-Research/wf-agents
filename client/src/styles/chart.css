@@ -547,10 +547,9 @@ tr.row.chosen > .block-head {
   border-color: var(--option-edge);
 }
 
-/* The star of an item the owner follows, white with a grey edge, as the console draws it: the card's white where the page
-   is light, and near the console's white, the text's, where it is dark. */
+/* The star of an item the owner follows, gold with a grey edge, as the console draws it. */
 .legend-star {
-  fill: light-dark(var(--card), var(--text));
+  fill: var(--follow-star);
   stroke: var(--muted);
 }
 
