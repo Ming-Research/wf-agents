@@ -75,7 +75,7 @@ The engine keeps the step seconds of each fast run and of each commit of main a 
 - rejected: an agent proposed a declared tracked measurement with a table, a rule and observations of its own; the owner rejected it, because the engine already keeps and judges almost the same for fast runs, and the owner wanted no second set.
 - rejected: an agent proposed that the nightly workflow judge its readings against its own past artifacts and fail its run; the owner rejected it, because a rise would be said as a red main until the next night passed, and the history would sit in artifacts GitHub expires, out of the engine's reach.
 - rejected: an agent proposed saying a rise at a commit no work merged only on the page of observations; the owner rejected it, because a rise should be seen whoever merged it.
-- rejected: an agent proposed a standard set by hand, a rise of X in a hundred over N merges, to say a growth through the whole history; the owner rejected it, keeping the rule that says jumps and a growth after a steady stretch (data: `research/step-line-on-nightly-readings-simulated.md`).
+- rejected: an agent proposed a standard set by hand, a rise of X in a hundred over N merges, to say a growth through the whole history; the owner rejected it, because the rule that says jumps and a growth after a steady stretch is kept (data: `research/step-line-on-nightly-readings-simulated.md`).
 
 ### decision a-merge-request-is-kept-before-it-is-sent
 The engine keeps each merge request before it sends it, and each answer it learns for certain: the host's refusal, the end the host gives the request, or a read of the pull request merged or closed.
