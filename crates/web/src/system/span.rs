@@ -824,4 +824,28 @@ mod tests {
             "nothing begins at the time the others end"
         );
     }
+
+    // One measurement, run once and removed in the change that records its numbers: what the days of the load take over
+    // a long span, from the stretches of a crowd of works.
+    #[test]
+    fn measure_the_crowd_over_each_day_of_a_long_span() {
+        let hour = 3_600_000_u64;
+        let stretches: Vec<(u64, Option<u64>)> = (0..40_000_u64)
+            .map(|i| {
+                let from = (i * 7_919) % (300 * 24) * hour + (i % 13) * 60_000;
+                (from, Some(from + 30 * 60_000 + (i % 7) * hour))
+            })
+            .collect();
+        let crowd = Crowd::of(stretches.into_iter(), 301 * 24 * hour);
+        let began = std::time::Instant::now();
+        let mut peak = 0;
+        for day in 0..300_u64 {
+            let (_, most) = crowd.within((day * 24 * hour, (day + 1) * 24 * hour));
+            peak = peak.max(most);
+        }
+        panic!(
+            "measured: 300 days of 40000 stretches took {:?}, peak {peak}",
+            began.elapsed()
+        );
+    }
 }
