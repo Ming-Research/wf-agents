@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::run::{Failure, Unmet};
-use decide::{BlockId, CallId, CellId, End, Hindrance, Obstacle, Outsider, Pauser, Retry, RunId, Seq};
+use decide::{BlockId, CallId, CellId, End, Heard, Hindrance, Obstacle, Outsider, Pauser, Retry, RunId, Seq};
 use flow::{Compiled, Kind};
 
 use work::{
@@ -60,10 +60,15 @@ pub enum Event {
     /// The work's item ceased to be followed, for this reason where one is given. One not followed adds nothing. A work
     /// that has ended takes it too.
     Unfollowed { why: Option<String> },
-    /// The owner cleared what was new in the work's item: all written up to this place is read. A place no entry of the
-    /// work has reached is refused ([`Refused::NoSuchPlace`]); one not later than the latest clear adds nothing. A work
-    /// that has ended takes it too.
+    /// The owner cleared what was new in the sections of the work's item's card: all written up to this place is read.
+    /// A place no entry of the work has reached is refused ([`Refused::NoSuchPlace`]); one not later than the latest
+    /// clear adds nothing. The conversation of the item is no part of it ([`Event::Marked`]). A work that has ended
+    /// takes it too.
     Cleared { upto: Seq },
+    /// The owner marked a message of the item's conversation read or unread. An item not followed is refused
+    /// ([`Refused::NotFollowed`]), and so is a message the work does not have ([`Refused::NoSuchMessage`]); a message
+    /// that stands as the mark says adds nothing. A work that has ended takes it too.
+    Marked { of: Heard, read: bool },
     /// The owner or the architect said this in the work's item's talk, as having read it up to the message numbered
     /// `after` (none, 0): the message is the talk's next, at a place of its own ([`work::talk`]). Where the owner said it
     /// and the item is not followed, the item comes to be followed from then on, so that what the architect answers is
@@ -479,6 +484,11 @@ pub enum Refused {
     NoRemark(NoRemark),
     /// The work has no entry at or after this place: a clear cannot reach what is not written yet.
     NoSuchPlace { upto: u64 },
+    /// The work's item is not followed: none of its conversation is new to the owner, and a message of it is not marked.
+    NotFollowed,
+    /// The work has no such message of its item's conversation: no reply of a cell written there, and no message of
+    /// the architect with that number in the talk.
+    NoSuchMessage,
     /// A message of the item's talk says nothing.
     SaysNothing,
     /// A message of the item's talk says it was said as having read up to the message numbered `after`, and the talk
