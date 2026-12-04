@@ -175,6 +175,28 @@ fn samples_are_read_back_summed_by_the_day_the_page_cuts_and_by_route_across_an_
     );
 }
 
+// A sample keeps beside its routes' rows the sum of what they hold, and a minute asked of nothing keeps zeros, because the
+// engine ran and counted none. The days' request figures are read from these sums. Fails where a sum is of one route
+// only, is not kept, or is left out of a minute with no route.
+#[test]
+fn a_sample_keeps_the_sum_of_what_its_routes_hold() {
+    let db = Db::new();
+    four(&mut db.open());
+    let text = |counts: [u64; 5]| counts.map(|n| format!("Integer({n})")).to_vec();
+    assert_eq!(
+        rows(
+            &db.path,
+            "SELECT time, requests, failures, aborted, total_ms FROM load_samples ORDER BY time"
+        ),
+        [
+            text([WEEK_1 + 3_600_000, 5, 1, 0, 430]),
+            text([WEEK_1 + 7_200_000, 5, 0, 1, 190]),
+            text([WEEK_1 + DAY + 300_000, 0, 0, 0, 0]),
+            text([WEEK_2 + 600_000, 5, 2, 0, 5_000]),
+        ]
+    );
+}
+
 // A route is kept once however many samples name it, and a sample at a time that has one is refused with none of its
 // routes kept, so that nothing is counted twice. Fails where a route is made again for each sample, or where a refused
 // sample leaves its routes behind.

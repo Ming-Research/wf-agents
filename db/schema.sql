@@ -1127,10 +1127,13 @@ CREATE TABLE backup_steps (
 
 -- What the engine measured of its own load over one stretch of about a minute, that ended at `time` (milliseconds since
 -- the start of 1970, by the engine's loop). `span_ms` is how long the stretch was by a clock that does not jump, so
--- that the first stretch of a launch, which begins when the program does, is told from the rest; `cpu_ms` is the
--- processor time the engine's own process used in it (the programs it runs are not counted); `loop_busy_ms` is how
--- long the engine's loop took what came to it in the stretch, and `loop_longest_ms` the longest it took one thing. A
--- minute the engine did not run has no row: it is not recorded, and is not zero. `launch` is the launch of the engine
+-- that a stretch that covers more than a minute (one whose processor could not be read is covered by the next) is
+-- told from the rest; `cpu_ms` is the processor time the engine's own process used in it (the programs it runs are not
+-- counted); `loop_busy_ms` is how long the engine's loop took what came to it in the stretch, and `loop_longest_ms` the
+-- longest it took one thing. `requests`, `failures`, `aborted` and `total_ms` are the sums over every route of the same
+-- columns of the sample's rows in `request_samples`, written with them in one transaction: a day's request figures are
+-- read from them, and a read of eight weeks summing the rows of the routes took 191 ms where summing these took 25 ms.
+-- A minute the engine did not run has no row: it is not recorded, and is not zero. `launch` is the launch of the engine
 -- that measured it. It is the installation's, not a work's.
 CREATE TABLE load_samples (
     time INTEGER PRIMARY KEY,
@@ -1138,7 +1141,11 @@ CREATE TABLE load_samples (
     span_ms INTEGER NOT NULL CHECK (span_ms > 0),
     cpu_ms INTEGER NOT NULL,
     loop_busy_ms INTEGER NOT NULL,
-    loop_longest_ms INTEGER NOT NULL
+    loop_longest_ms INTEGER NOT NULL,
+    requests INTEGER NOT NULL,
+    failures INTEGER NOT NULL CHECK (failures <= requests),
+    aborted INTEGER NOT NULL,
+    total_ms INTEGER NOT NULL
 );
 
 -- A way into the owner's pages that the engine counts the requests of: the method and the route as its table gives it
