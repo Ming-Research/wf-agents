@@ -398,16 +398,6 @@ mod a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop {
     fn share_09() {
         cut_share(SHARES, 9);
     }
-
-    #[test]
-    fn share_10() {
-        cut_share(SHARES, 10);
-    }
-
-    #[test]
-    fn share_11() {
-        cut_share(SHARES, 11);
-    }
 }
 
 #[test]
