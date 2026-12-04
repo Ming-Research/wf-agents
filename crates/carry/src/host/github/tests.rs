@@ -75,13 +75,33 @@ struct Hub {
 /// The installation the tests' host is of.
 const INSTALLATION: Uuid = Uuid::from_u128(1);
 
-/// The words of `run_tests`, as this repository's file beside the flows gives them.
+/// The words of `run_tests`, as this repository's file beside the flows gives them, but for what it says of a run that
+/// cannot be had (`[run]`), which is in words that are the file's own in no place but the ones they fill, so that a
+/// result in them is read from the words the host is given.
 fn tool() -> flow::agents::Tool {
     let text = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../flow/agents/tools/run_tests.toml"
     ));
-    toml::from_str(text).expect("the file of run_tests reads")
+    let mut tool: flow::agents::Tool = toml::from_str(text).expect("the file of run_tests reads");
+    tool.run = Some(run_said());
+    tool
+}
+
+/// What the tests' host says of a run that cannot be had, each with the places its key's doc names.
+fn run_said() -> flow::agents::RunWords {
+    let words = |text: &str| text.to_string();
+    flow::agents::RunWords {
+        dispatch_refused: words("RUN-DISPATCH-REFUSED {workflow} {main} {commit}: {why}"),
+        not_listed: words("RUN-NOT-LISTED {workflow} {commit} after {waited}"),
+        no_runner: words("RUN-NO-RUNNER {workflow} {commit} after {waited} ({url}) {runner}"),
+        runner_unknown: words("RUN-RUNNER-UNKNOWN {workflow} {commit} after {waited} ({url}) {runner} ({why})"),
+        runs_unknown_began: words("RUN-UNKNOWN-BEGAN {workflow}"),
+        runs_window_passed: words("RUN-WINDOW-PASSED {workflow} {most} {since}"),
+        artifact_unread: words("RUN-ARTIFACT-UNREAD {name}: {why}"),
+        artifact_missing: words("RUN-ARTIFACT-MISSING {name}"),
+        artifact_not_fetched: words("RUN-ARTIFACT-NOT-FETCHED {name}: {why}"),
+    }
 }
 
 /// The project's two workflows as the tests' project declares them: `fast.yml`, which runs the lint by name, and
@@ -859,17 +879,10 @@ async fn a_full_run_no_runner_took_is_cancelled_and_held_and_a_project_with_no_w
     tokio::time::resume();
     let failed = failed.expect_err("the round fails");
     assert!(
-        failed.why.starts_with(&format!(
-            "the run of ci.yml asked for on {head} never started: no runner took it after"
-        )),
+        failed.why.starts_with(&format!("RUN-NO-RUNNER ci.yml {head} after ")),
         "{failed}"
     );
-    assert!(
-        failed
-            .why
-            .ends_with("none of 14900k is online, and the engine cancelled the run"),
-        "{failed}"
-    );
+    assert!(failed.why.ends_with(" 14900k"), "{failed}");
     assert_eq!(failed.kind, Some(Failure::Held));
     assert_eq!(
         failed.hindrance,

@@ -194,8 +194,8 @@ async fn refusal(locking: &Locking, request: &Update<'_>, named: &Named) -> Resu
     // The looks at what the worktree holds uncommitted run the filters the configuration names on a file whose time
     // changed, as the agent's round left it: the configuration is refused first.
     git::configuration(request.project, place).await?;
-    if let Err(why) = git::on_branch(place).await {
-        return Ok(Some(fill(&words.not_on_branch, &[("why", &why)])));
+    if let Some(off) = git::on_branch(place).await? {
+        return Ok(Some(fill(&words.not_on_branch, &off.slots())));
     }
     if git::merging(&dir).await? {
         return Ok(Some(words.merging.clone()));
@@ -734,6 +734,27 @@ mod tests {
         assert!(began.elapsed() < Duration::from_secs(20), "the command was stopped");
         assert_eq!(head(&place), before);
         assert!(!a_checkout_is_left(&repo, &place));
+    }
+
+    // A worktree off the work's branch is refused in the tool's words for it, with where the worktree is and the branch
+    // it should be on, and where it is on no branch, as `no branch`.
+    #[tokio::test]
+    async fn a_request_from_a_worktree_off_the_works_branch_says_where_it_is_and_where_it_should_be() {
+        let repo = Repo::new("true");
+        let place = made(&repo).await;
+        let (dir, branch) = (place.dir.display().to_string(), place.reference());
+        let named = asking_for_the_lock();
+        let commands = locking(vec![entry("true", &["a.lock"])]);
+        run(&place.dir, &["checkout", "-q", "-b", "other"]);
+        assert_eq!(
+            updated(&repo, &place, &commands, &named, true).await.unwrap(),
+            Updated::Said(format!("LOCK-NOT-ON-BRANCH {dir} refs/heads/other {branch}"))
+        );
+        run(&place.dir, &["checkout", "-q", "--detach"]);
+        assert_eq!(
+            updated(&repo, &place, &commands, &named, true).await.unwrap(),
+            Updated::Said(format!("LOCK-NOT-ON-BRANCH {dir} no branch {branch}"))
+        );
     }
 
     // The request is refused before any command is run, and nothing changes, where the asking cell may not change the
