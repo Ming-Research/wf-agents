@@ -531,9 +531,6 @@ impl<'ast> Visit<'ast> for Finder {
         if self.declares_no_module(i) {
             return;
         }
-        if self.mod_lines.is_some() && !matches!(i, Item::Mod(_)) {
-            return;
-        }
         match i {
             // A file module in a test, such as `mod more;` in an inline test module, is a test module too.
             Item::Mod(m) if m.content.is_none() && (self.testing > 0 || is_test(&m.attrs)) => self.declare(m),
