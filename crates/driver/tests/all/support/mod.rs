@@ -120,14 +120,24 @@ pub const READY_TEST: (&str, &str) = (
 /// engine's own cell, which waits while the verdict is no.
 /// Returns may be sent back twice, a run may make three calls, and a cell may go round three times.
 pub fn judged() -> Compiled {
-    let flow = r#"
+    judged_as(["write", "judge", "merge"], "")
+}
+
+/// The flow [`judged`] with its cells under these ids, in the order of the flow's cells, and this table of earlier ids,
+/// which is written beside them.
+pub fn judged_as(ids: [&str; 3], earlier: &str) -> Compiled {
+    let flow = format!(
+        r#"
         name = "judged"
-        order = ["write", "judge", "merge"]
+        order = ["{}", "{}", "{}"]
+        {earlier}
         [limits]
         runs = 3
         returns = 2
         calls = 3
-    "#;
+    "#,
+        ids[0], ids[1], ids[2]
+    );
     let parts = [
         ("lines/main.toml", ""),
         ("lines/other.toml", ""),
@@ -178,20 +188,29 @@ pub fn judged() -> Compiled {
         watches = ["text", "verdict"]
         outputs = ["merged"]
     "#;
-    compiled(flow, &parts, &[("write", write), ("judge", judge), ("merge", merge)])
+    compiled(&flow, &parts, &[(ids[0], write), (ids[1], judge), (ids[2], merge)])
 }
 
 /// A draft that waits for the items its item depends on to have merged and is run by the owner's start and a request,
 /// and the merge.
 pub fn short() -> Compiled {
-    let flow = r#"
+    short_as(["draft", "merge"], "")
+}
+
+/// The flow [`short`] with its cells under these ids and this table of earlier ids.
+pub fn short_as(ids: [&str; 2], earlier: &str) -> Compiled {
+    let flow = format!(
+        r#"
         name = "short"
-        order = ["draft", "merge"]
+        order = ["{}", "{}"]
+        {earlier}
         [limits]
         runs = 2
         returns = 2
         calls = 3
-    "#;
+    "#,
+        ids[0], ids[1]
+    );
     let parts = [
         ("lines/main.toml", ""),
         ("blocks/request.toml", "from = \"owner\"\n"),
@@ -222,20 +241,30 @@ pub fn short() -> Compiled {
         watches = ["plan"]
         outputs = ["merged"]
     "#;
-    compiled(flow, &parts, &[("draft", draft), ("merge", merge)])
+    compiled(&flow, &parts, &[(ids[0], draft), (ids[1], merge)])
 }
 
 /// A writer, run by the owner's start and a request, and the merge, with no dependencies block: a work on it does not
 /// wait for other items.
 pub fn plain() -> Compiled {
-    let flow = r#"
+    plain_as(["write", "merge"], "")
+}
+
+/// The flow [`plain`] with its two cells under these ids, in the order of the flow's cells, and this table of earlier
+/// ids, which is written beside them.
+pub fn plain_as(ids: [&str; 2], earlier: &str) -> Compiled {
+    let flow = format!(
+        r#"
         name = "plain"
-        order = ["write", "merge"]
+        order = ["{}", "{}"]
+        {earlier}
         [limits]
         runs = 2
         returns = 2
         calls = 3
-    "#;
+    "#,
+        ids[0], ids[1]
+    );
     let parts = [
         ("lines/main.toml", ""),
         ("blocks/request.toml", "from = \"owner\"\n"),
@@ -263,7 +292,7 @@ pub fn plain() -> Compiled {
         watches = ["text"]
         outputs = ["merged"]
     "#;
-    compiled(flow, &parts, &[("write", write), ("merge", merge)])
+    compiled(&flow, &parts, &[(ids[0], write), (ids[1], merge)])
 }
 
 /// A flow whose first cell is the engine's act that starts a work, which makes the work's branch, and then the merge:
@@ -343,6 +372,21 @@ pub fn choosing() -> Compiled {
 /// Every flow the driver is given.
 pub fn flows() -> Vec<Compiled> {
     vec![judged(), short(), plain()]
+}
+
+/// The flows of [`flows`] but the plain one, with their cells under ids a table of earlier ids may renumber, which the
+/// history of `stops.rs` is played on until it moves its works.
+pub fn numbered_flows() -> Vec<Compiled> {
+    vec![judged_as(["W1", "J1", "M1"], ""), short_as(["D1", "M1"], "")]
+}
+
+/// The flows of [`numbered_flows`] as a later version of them: the judge and the draft each move to a stage of their
+/// own and so are renumbered, and nothing else differs, so that a work runs on as it would have on the first version.
+pub fn renumbered_flows() -> Vec<Compiled> {
+    vec![
+        judged_as(["W1", "R1", "M1"], r#"earlier_ids = [{ ids = { J1 = "R1" } }]"#),
+        short_as(["S1", "M1"], r#"earlier_ids = [{ ids = { D1 = "S1" } }]"#),
+    ]
 }
 
 /// The flow of a deliverable item as the repository defines it (`flow/deliver`), compiled against what the engine has
@@ -1267,10 +1311,17 @@ impl H {
             .collect()
     }
 
-    /// Every work the store holds, by its number, each loaded once.
+    /// Every work the store holds, by its number, each loaded once, each read through the moves the driver found it to
+    /// have made, so that its cells are named as the flows installed name them (decision
+    /// `a-move-is-read-through-the-renumberings`): the store keeps every name as it was recorded.
     fn kept_by_number(&self) -> BTreeMap<WorkNumber, (WorkHead, Work)> {
         (self.kept_works().into_iter())
-            .map(|(head, work)| (head.number, (head, work)))
+            .map(|(head, mut work)| {
+                if let Some(kept) = self.d().work(head.number) {
+                    work.read_through(&kept.work.readings);
+                }
+                (head.number, (head, work))
+            })
             .collect()
     }
 
@@ -1556,7 +1607,10 @@ impl H {
 
     /// What the store holds as to be done for the work: what is pending of the work as the store keeps it.
     fn kept_pending(&self, work: WorkNumber) -> Vec<Effect> {
-        let kept = self.reader.load(work).expect("the work loads");
+        let mut kept = self.reader.load(work).expect("the work loads");
+        if let Some(held) = self.d().work(work) {
+            kept.read_through(&held.work.readings);
+        }
         let head = (self.reader.works().expect("the works are read").into_iter())
             .find(|head| head.number == work)
             .expect("the work is kept");
@@ -1569,6 +1623,23 @@ impl H {
     /// Whether the store holds that the todo is to be done.
     fn kept_as_pending(&self, todo: &Todo) -> bool {
         self.kept_pending(todo.work).contains(&todo.effect)
+    }
+
+    /// Takes what a start gave to be done as `reopen` takes it: a round, a call or a letting go is among what was given,
+    /// and a stop or a withdrawal among what was undone, each once however often it is given again, and under the name
+    /// the flows installed give its cell. [`H::install`] gives what it gives to the test, which says it so.
+    pub fn given_again(&mut self, todos: &[Todo]) {
+        for todo in todos {
+            match todo.effect {
+                Effect::Round { .. } | Effect::Call { .. } | Effect::Release { .. } => {
+                    self.ever.insert(self.once(todo));
+                }
+                Effect::Stop { .. } | Effect::Withdraw { .. } => {
+                    self.undone.insert(key(todo));
+                }
+                Effect::Ping { .. } | Effect::Tell { .. } => {}
+            }
+        }
     }
 
     /// What the event answers is answered: the round it ends, or the call it gives the result of. A call said to be

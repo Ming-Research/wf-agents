@@ -2,12 +2,15 @@
 //! it (property a-stop-changes-nothing; principle state-from-records): one history of seven items, some depending on
 //! others, is played to its end with no stop; then again, for each `n` up to the most calls a step of it makes of the
 //! store, once with the store failing at the `n`th call of every step that makes that many, and once with the process
-//! stopping right after it. So every call of every step is cut once in each way, and a play cuts many steps, each after
-//! the cuts of the steps before it. Each time the driver is opened anew on the same file, giving nothing that was not
-//! pending and beginning nothing; the owner lifts at once the pause it made, what it said was not kept is told again,
-//! what it gives is answered, and the history goes on. Each ends with the same works, each entry added at the same
-//! time, the same decisions, and the same rounds and calls given and answered, each once, as the history with no stop;
-//! and the driver says it kept what it was told exactly when the store holds it.
+//! stopping right after it. So every call of every step is cut once in each way. Where many steps make that many
+//! calls, a play cuts only some of them, every few-th, so that each play cuts steps after the cuts of earlier steps
+//! and none takes long; the plays are dealt out to the tests of the module
+//! `a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop` ([`cases`], [`share`]). Each time the
+//! driver is opened anew on the same file, giving nothing that was not pending and beginning nothing; the owner lifts
+//! at once the pause it made, what it said was not kept is told again, what it gives is answered, and the history goes
+//! on. Each ends with the same works, each entry added at the same time, the same decisions, and the same rounds and
+//! calls given and answered, each once, as the history with no stop; and the driver says it kept what it was told
+//! exactly when the store holds it.
 //!
 //! A store that fails from a call on stops the driver at that call, as one that fails there alone does, and is called
 //! no more (test `a_store_that_fails_from_some_call_on_stops_the_driver_at_the_first` of the module `stopped`); the
@@ -20,6 +23,14 @@
 //! chosen by the step's number among them in a fixed order: a round hands in what its cell may write, or, in its first
 //! round of a run given its task at some steps, asks for a tool, or in a first round hands in what it may not write; a
 //! call has its result; a call withdrawn is said to be; a round stopped ends.
+//!
+//! The history is played on flows whose cells have ids a table of earlier ids may renumber, and at one step, before
+//! the step's act, the engine is stopped and started again on a later version of them that renumbers the judge and the
+//! draft ([`MOVE_AT`]): the works that have ended stay on the version they ended on, and the others are put on the
+//! later one, what they recorded read through the renumbering (decisions `a-work-that-ended-stays-on-its-version` and
+//! `a-move-is-read-through-the-renumberings`). The move is made the same way in the play with no stop and in each play
+//! that cuts the store, and each cut play goes on from it on the later version, every start after it included, so that
+//! every call of every step after it is cut on works that are moved or ended on the earlier version.
 
 use std::collections::BTreeSet;
 
@@ -27,6 +38,11 @@ use driver::NewItem;
 use store::WorkHead;
 
 use super::*;
+
+/// The step before whose act the engine is stopped and started again on the renumbered flows: after the steps that add
+/// the items, let some on, cancel a work with its round under way and ask the owner, so that works have ended, are
+/// going on at a round under way, wait for the owner and stand not begun.
+const MOVE_AT: usize = 24;
 
 /// The time of a step: a second after the one before, the same however often the step is told.
 fn time(s: usize) -> Time {
@@ -167,6 +183,35 @@ struct Ending {
     ever: BTreeSet<String>,
     undone: BTreeSet<String>,
     answered: BTreeSet<String>,
+    standing: Standing,
+}
+
+/// How the works stood as the engine was started again on the renumbered flows: those on the version they ended on, and
+/// those put on the later one, which the flows of the judge and the draft make with a move of their own. A work of the
+/// flow that is the same in both versions, which every other stands under, is in neither.
+#[derive(Debug, PartialEq)]
+struct Standing {
+    stayed: usize,
+    put_on: usize,
+}
+
+/// Stops the engine and starts it again on the renumbered flows, at this time, and lets the works it paused go on.
+fn move_the_works(h: &mut H, at: Time) -> Standing {
+    h.clock = at.0;
+    h.arm(Plan::Never);
+    let given = h.install(renumbered_flows());
+    h.given_again(&given);
+    h.lift_the_starts_pause();
+    if h.checking {
+        h.check();
+    }
+    let of_the_two = |k: &driver::Kept<'_>| k.head.flow != "deliver";
+    Standing {
+        stayed: h.d().works().filter(|k| of_the_two(k) && !k.on.installed()).count(),
+        put_on: (h.d().works())
+            .filter(|k| of_the_two(k) && k.on.installed() && k.work.flows.len() > 1)
+            .count(),
+    }
 }
 
 /// What a play came to: how it ended, the stops, how many calls of the store each step made where nothing cut it, and
@@ -178,14 +223,24 @@ struct Played {
     cut: BTreeSet<usize>,
 }
 
-/// Plays the history, the store cut short as `cut` says at its `n`th call of each step, counted from the step's first.
-fn play(cut: Option<(Cut, usize)>) -> Played {
-    let mut h = H::new();
-    h.checking = cut.is_none();
+/// Plays the history, the store cut short as `cuts` says, and the harness checking after every call where `checking`.
+fn play(cuts: Option<&Case>, checking: bool) -> Played {
+    let mut h = H::with(numbered_flows());
+    h.checking = checking;
     let mut seen = Stops::default();
     let (mut calls, mut steps_cut) = (Vec::new(), BTreeSet::new());
+    let mut moved = None;
     let mut s = 0;
-    while let Some(act) = act(&h, s) {
+    loop {
+        if s == MOVE_AT {
+            moved = Some(move_the_works(&mut h, time(s)));
+        }
+        let Some(act) = act(&h, s) else {
+            break;
+        };
+        let cut = cuts
+            .filter(|case| case.steps.contains(&s))
+            .map(|case| (case.cut, case.n));
         match perform_cut(&mut h, time(s), &act, &mut seen, cut) {
             Some(made) => calls.push(made),
             None => {
@@ -204,6 +259,7 @@ fn play(cut: Option<(Cut, usize)>) -> Played {
         ever: h.ever.clone(),
         undone: h.undone.clone(),
         answered: h.answered.clone(),
+        standing: moved.expect("the history ends after the step that moves its works"),
     };
     Played {
         ending,
@@ -213,9 +269,15 @@ fn play(cut: Option<(Cut, usize)>) -> Played {
     }
 }
 
-/// The history with no stop, and how many calls of the store each of its steps made.
+/// The history with no stop, the harness checking after every call, and how many calls of the store each of its steps
+/// made.
 fn straight() -> (Ending, Vec<usize>) {
-    let Played { ending, calls, .. } = play(None);
+    let Played { ending, calls, .. } = play(None, true);
+    assert!(
+        ending.standing.stayed > 0 && ending.standing.put_on > 0,
+        "the move found no work ended or no work to put on the later version: {:?}",
+        ending.standing
+    );
     let ends: Vec<Decision> = (ending.works.iter())
         .filter(|(head, _, _)| head.flow != "deliver")
         .map(|(_, _, d)| d.clone())
@@ -242,41 +304,198 @@ fn straight() -> (Ending, Vec<usize>) {
     (ending, calls)
 }
 
-/// Plays the history cut short in each of these ways at each call of each step, and checks that each play ends as the
-/// history with no stop and cuts exactly the steps that make that many calls; gives the stops of all the plays.
-fn cut_at_every_call(cuts: &[Cut]) -> Stops {
-    let (expected, calls) = straight();
+/// One play of the history in which the store is cut short, in this way, at its `n`th call of each of these steps.
+struct Case {
+    cut: Cut,
+    n: usize,
+    steps: BTreeSet<usize>,
+}
+
+/// The most steps one case cuts. A play replays the whole history and then restarts the driver and checks all that the
+/// store holds after each step it cuts, so the steps that make `n` calls are cut by several cases where there are
+/// more, each taking every few-th of them, and a play of the history still cuts steps after the cuts of earlier steps.
+const STEPS_A_CASE: usize = 17;
+
+/// What a case costs, in steps cut: replaying the history with no cut costs about as much as this many.
+const REPLAY: usize = 4;
+
+/// Every case that cuts each call of each step in each way, given how many calls of the store each step makes: for
+/// every `n` up to the most calls a step makes, the steps that make at least `n` of them, and both ways.
+fn cases(calls: &[usize]) -> Vec<Case> {
     let most = calls.iter().copied().max().unwrap_or_default();
     assert!(most > 1, "no step makes more than one call of the store: {calls:?}");
-    let mut seen = Stops::default();
+    let mut cases = Vec::new();
     for n in 1..=most {
-        let making: BTreeSet<usize> = (calls.iter().enumerate())
+        let making: Vec<usize> = (calls.iter().enumerate())
             .filter(|(_, made)| **made >= n)
             .map(|(s, _)| s)
             .collect();
-        for cut in cuts {
-            let played = play(Some((*cut, n)));
-            assert_eq!(
-                played.cut, making,
-                "cut as {cut:?} at the call {n} of each step, other steps were cut than make that many calls"
-            );
-            assert_eq!(
-                played.ending, expected,
-                "the history cut as {cut:?} at the call {n} of each step ended otherwise"
-            );
-            seen.kept += played.stops.kept;
-            seen.not_kept += played.stops.not_kept;
-            seen.deaths += played.stops.deaths;
+        let parts = making.len().div_ceil(STEPS_A_CASE);
+        for part in 0..parts {
+            let steps: BTreeSet<usize> = making.iter().skip(part).step_by(parts).copied().collect();
+            for cut in [Cut::Fails, Cut::Dies] {
+                cases.push(Case {
+                    cut,
+                    n,
+                    steps: steps.clone(),
+                });
+            }
         }
     }
-    seen
+    cases
+}
+
+/// The cases that the `i`th of `shares` tests runs: the cases dealt out, the dearest first, each to the share that has
+/// the least so far, so that the same call of the same history gives every test the same shares.
+fn share(cases: Vec<Case>, shares: usize, i: usize) -> Vec<Case> {
+    let mut by_cost: Vec<usize> = (0..cases.len()).collect();
+    by_cost.sort_by_key(|c| std::cmp::Reverse(cases[*c].steps.len()));
+    let mut load = vec![0; shares];
+    let mut mine = BTreeSet::new();
+    for c in by_cost {
+        let to = (0..shares).min_by_key(|k| load[*k]).expect("there is a share");
+        load[to] += cases[c].steps.len() + REPLAY;
+        if to == i {
+            mine.insert(c);
+        }
+    }
+    (cases.into_iter().enumerate())
+        .filter(|(c, _)| mine.contains(c))
+        .map(|(_, case)| case)
+        .collect()
+}
+
+/// Plays the cases of the `i`th of `shares` tests, each ending as the history with no stop does, and cutting exactly the
+/// steps it is to.
+fn cut_share(shares: usize, i: usize) {
+    let Played {
+        ending: expected,
+        calls,
+        ..
+    } = play(None, false);
+    for case in share(cases(&calls), shares, i) {
+        let played = play(Some(&case), false);
+        assert_eq!(
+            played.cut, case.steps,
+            "cut as {:?} at the call {} of each of its steps, other steps were cut",
+            case.cut, case.n
+        );
+        let stopped = match case.cut {
+            Cut::Fails => played.stops.kept + played.stops.not_kept,
+            Cut::Dies => played.stops.deaths,
+        };
+        assert_eq!(
+            stopped,
+            case.steps.len(),
+            "cut as {:?} at the call {} of its steps, the store stopped the driver other than once at each",
+            case.cut,
+            case.n
+        );
+        assert_eq!(
+            played.ending, expected,
+            "the history cut as {:?} at the call {} of its steps {:?} ended otherwise",
+            case.cut, case.n, case.steps
+        );
+    }
+}
+
+/// How many tests share the cases ([`cases`]), each a function of the module below that gives [`cut_share`] its own
+/// number; `every_share_of_the_cases_of_a_stopped_history_has_a_test` holds that none is missing.
+const SHARES: usize = 10;
+
+/// A history stopped at any call of the store ends as it does with no stop: each case of it, in a share of its own.
+mod a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop {
+    use super::*;
+
+    #[test]
+    fn share_00() {
+        cut_share(SHARES, 0);
+    }
+
+    #[test]
+    fn share_01() {
+        cut_share(SHARES, 1);
+    }
+
+    #[test]
+    fn share_02() {
+        cut_share(SHARES, 2);
+    }
+
+    #[test]
+    fn share_03() {
+        cut_share(SHARES, 3);
+    }
+
+    #[test]
+    fn share_04() {
+        cut_share(SHARES, 4);
+    }
+
+    #[test]
+    fn share_05() {
+        cut_share(SHARES, 5);
+    }
+
+    #[test]
+    fn share_06() {
+        cut_share(SHARES, 6);
+    }
+
+    #[test]
+    fn share_07() {
+        cut_share(SHARES, 7);
+    }
+
+    #[test]
+    fn share_08() {
+        cut_share(SHARES, 8);
+    }
+
+    #[test]
+    fn share_09() {
+        cut_share(SHARES, 9);
+    }
 }
 
 #[test]
-fn a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop() {
-    let seen = cut_at_every_call(&[Cut::Fails, Cut::Dies]);
+fn every_share_of_the_cases_of_a_stopped_history_has_a_test() {
+    let source = include_str!("stops.rs");
+    let lines: Vec<&str> = source.lines().map(str::trim).collect();
+    for i in 0..SHARES {
+        let call = format!("cut_share(SHARES, {i});");
+        assert_eq!(
+            lines.iter().filter(|line| **line == call).count(),
+            1,
+            "the share {i} is not given to one test"
+        );
+    }
+    let given = lines
+        .iter()
+        .filter(|line| line.starts_with("cut_share(SHARES, "))
+        .count();
+    assert_eq!(given, SHARES, "a test plays a share that is not of the {SHARES}");
+}
+
+#[test]
+fn the_history_with_no_stop_ends_the_same_checked_after_every_call_or_not() {
+    let (checked, calls) = straight();
+    let Played {
+        ending, calls: made, ..
+    } = play(None, false);
+    assert_eq!(ending, checked, "the history ended otherwise with no checks");
+    assert_eq!(made, calls, "the steps made other calls with no checks");
+}
+
+#[test]
+fn a_store_failing_at_the_second_call_of_steps_is_both_kept_and_not_kept_by_the_driver() {
+    let Played { calls, .. } = play(None, false);
+    let case = (cases(&calls).into_iter())
+        .find(|case| matches!(case.cut, Cut::Fails) && case.n == 2)
+        .expect("a step makes two calls");
+    let Played { stops, .. } = play(Some(&case), false);
     assert!(
-        seen.kept > 0 && seen.not_kept > 0 && seen.deaths > 0,
-        "a kind of stop never occurred: {seen:?}"
+        stops.kept > 0 && stops.not_kept > 0,
+        "a kind of stop never occurred: {stops:?}"
     );
 }
