@@ -388,6 +388,27 @@ fn a_path_module_declared_in_a_test_statement_is_checked() {
 }
 
 #[test]
+fn a_path_module_declared_in_a_fn_of_a_test_impl_or_trait_item_is_checked() {
+    // A function of an impl or a trait that a test attribute marks is compiled only in test builds, as a test function
+    // is: a `mod` in its body is a test module. The one in each whose `#[path]` leaves the test paths is named.
+    let (dir, paths) = written(&[
+        (
+            "src/lib.rs",
+            "pub struct S;\nimpl S {\n    #[cfg(test)]\n    fn f() {\n        \
+             #[path = \"prod.rs\"]\n        mod p;\n    }\n}\n\
+             pub trait T {\n    #[cfg(test)]\n    fn g() {\n        #[path = \"other.rs\"]\n        mod q;\n    }\n}\n",
+        ),
+        ("src/prod.rs", BARE),
+        ("src/other.rs", BARE),
+    ]);
+    let sources = vec![paths[0].clone(), paths[1].clone(), paths[2].clone()];
+    let failures = test_module_failures(dir.path(), &paths, &sources, &[]);
+    assert_eq!(failures.len(), 2, "{failures:?}");
+    assert!(failures.iter().any(|f| f.contains("src/lib.rs: `p`")), "{failures:?}");
+    assert!(failures.iter().any(|f| f.contains("src/lib.rs: `q`")), "{failures:?}");
+}
+
+#[test]
 fn a_module_in_an_inline_test_module_with_no_attribute_is_checked() {
     // `mod more;` in an inline test module has no attribute of its own, and its file lies beside `unit/`, not in the
     // test paths: it is named.
