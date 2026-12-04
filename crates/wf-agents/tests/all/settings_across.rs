@@ -91,9 +91,9 @@ fn a_fault_of_a_flow_a_file_beside_it_and_the_settings_are_said_by_one_run() {
 }
 
 // A block an agent cell writes and is not given is told by `flow check` alone: over a copy of the engineer's flow whose
-// research no longer reads its `deep_needed`, `flow check` tells it, and `settings check` says only the fault of the
-// settings, with the flow compiled and no line of a reminder. Fails where `settings check` prints a reminder, where the
-// flow does not compile there, or where the copy has no reminder for the check to leave out.
+// research no longer reads its `deep_needed`, `flow check` tells it, and `settings check` says only the faults of the
+// settings and of its project, with the flow compiled and no line of a reminder. Fails where `settings check` prints a
+// reminder, where the flow does not compile there, or where the copy has no reminder for the check to leave out.
 #[test]
 fn the_check_of_the_settings_tells_no_reminder_of_the_flows_it_compiles() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -130,7 +130,8 @@ fn the_check_of_the_settings_tells_no_reminder_of_the_flows_it_compiles() {
     assert!(!out.status.success(), "{out:?}");
     let said = stderr(&out);
     assert!(said.contains("unknown field `check`"), "{said}");
-    assert!(said.contains("1 fault found"), "{said}");
+    // The flow's own file is no fault: a fault of it would name a file of its cells.
+    assert!(!said.contains("cells/"), "{said}");
     let printed = String::from_utf8_lossy(&out.stdout);
     for text in [said.as_str(), &printed] {
         assert!(!text.contains("neither reads nor watches"), "{text}");
