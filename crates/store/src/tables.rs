@@ -1632,7 +1632,6 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     Ok(())
 }
 
-/// The rows the query finds for the work, each as the closure reads it.
 /// The [`Took`] in the six columns of a row from this one on ([`took_columns`]).
 fn took_at(row: &Row<'_>, first: usize) -> rusqlite::Result<Took> {
     Ok(Took {
@@ -1657,6 +1656,7 @@ fn took_params(took: &Took) -> [&dyn ToSql; 6] {
     ]
 }
 
+/// The rows the query finds for the work, each as the closure reads it.
 fn rows<T>(
     db: &Connection,
     sql: &str,

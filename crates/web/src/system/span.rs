@@ -13,9 +13,8 @@ use super::{
     Past, ProjectSpent, RanOn, RedMain, Rest, SentBack, ShortDay, Stop, Stopped, System, TestTimes, UnderWay,
     UnreadMain, WaitReason, WaitedBy, WaitedFor, Week, WeekWaited, WorkSpent, rest_of_rounds,
 };
-use crate::interface::refused;
 use crate::outside::{self, OutsideMain};
-use crate::works::{Against, Beside, Broken, Judged, Spent, time};
+use crate::works::{Against, Beside, Broken, Judged, Spent};
 
 /// How long a day is, in milliseconds.
 const DAY: u64 = 86_400_000;

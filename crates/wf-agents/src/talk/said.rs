@@ -246,7 +246,7 @@ pub(super) fn given_by(line: &web::works::Line) -> String {
 }
 
 /// Millionths of a dollar, in dollars and cents.
-fn dollars(micros: u64) -> String {
+pub(super) fn dollars(micros: u64) -> String {
     format!("${:.2}", micros as f64 / 1_000_000.0)
 }
 

@@ -307,7 +307,7 @@ async fn the_list_gives_title_tags_projects_round_and_handled_and_leaves_out_a_d
     expected["handled"] = json!(true);
     assert_eq!(
         get_json(router, "/api/v1/observations").await,
-        json!({ "observations": [expected] })
+        json!({ "observations": [expected], "kept": 1, "matching": 1, "down": 1, "next": null })
     );
     // A deleted observation takes no change.
     let again = changing(

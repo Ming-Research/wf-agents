@@ -44,7 +44,7 @@ use service::Handle;
 
 use crate::interface::{fail, refused};
 use crate::outside::OutsideMain;
-use crate::works::{Against, Call, Failure, Judged, Line, Spent, Unmet, time};
+use crate::works::{Against, Failure, Judged, Line, Spent, Unmet};
 
 /// What the view asks for: when each week of the span begins, joined by commas; none for all time.
 #[derive(Clone, Debug, Default, Deserialize)]
