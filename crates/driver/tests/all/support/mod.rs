@@ -247,14 +247,24 @@ pub fn short_as(ids: [&str; 2], earlier: &str) -> Compiled {
 /// A writer, run by the owner's start and a request, and the merge, with no dependencies block: a work on it does not
 /// wait for other items.
 pub fn plain() -> Compiled {
-    let flow = r#"
+    plain_as(["write", "merge"], "")
+}
+
+/// The flow [`plain`] with its two cells under these ids, in the order of the flow's cells, and this table of earlier
+/// ids, which is written beside them.
+pub fn plain_as(ids: [&str; 2], earlier: &str) -> Compiled {
+    let flow = format!(
+        r#"
         name = "plain"
-        order = ["write", "merge"]
+        order = ["{}", "{}"]
+        {earlier}
         [limits]
         runs = 2
         returns = 2
         calls = 3
-    "#;
+    "#,
+        ids[0], ids[1]
+    );
     let parts = [
         ("lines/main.toml", ""),
         ("blocks/request.toml", "from = \"owner\"\n"),
@@ -282,7 +292,7 @@ pub fn plain() -> Compiled {
         watches = ["text"]
         outputs = ["merged"]
     "#;
-    compiled(flow, &parts, &[("write", write), ("merge", merge)])
+    compiled(&flow, &parts, &[(ids[0], write), (ids[1], merge)])
 }
 
 /// A flow whose first cell is the engine's act that starts a work, which makes the work's branch, and then the merge:

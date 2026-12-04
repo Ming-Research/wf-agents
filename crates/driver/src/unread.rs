@@ -696,6 +696,16 @@ mod tests {
 
     /// The flow [`asking`] with this line for its card.
     fn asking_with(card: &str) -> Compiled {
+        asking_of(card, true)
+    }
+
+    /// The flow [`asking`] where the block `write_words` is a block of the cell's like another, and no cell has words.
+    fn asking_without_words() -> Compiled {
+        asking_of(r#"card = ["text"]"#, false)
+    }
+
+    /// The flow [`asking`] with this line for its card, and the block `write_words` the words of its writer if `words`.
+    fn asking_of(card: &str, words: bool) -> Compiled {
         let text = format!(
             r#"
             name = "asking"
@@ -743,7 +753,11 @@ mod tests {
                 ("blocks/write_questions.toml", "from = \"answer\"\n"),
                 (
                     "blocks/write_words.toml",
-                    "from = \"words\"\n[writes]\nowner = \"The owner:\\n\\n{words}\"\nreply = \"An agent:\\n\\n{reply}\"\n",
+                    if words {
+                        "from = \"words\"\n[writes]\nowner = \"The owner:\\n\\n{words}\"\nreply = \"An agent:\\n\\n{reply}\"\n"
+                    } else {
+                        "from = \"answer\"\n"
+                    },
                 ),
                 ("blocks/merged.toml", "shown = true\n"),
             ]),
@@ -911,5 +925,57 @@ mod tests {
                 read: None
             }]
         );
+    }
+
+    // What a work was told on a version it passed through is read by the words that version declared, though the version
+    // it is on has none of them (principle the-past-as-it-ran): the cells' words and the answers' template are those of
+    // every version the work was on, and a version that declares none makes no reply of what it holds. Fails where the
+    // versions passed are left out of the words, so that the reply of the earlier cell is lost, or out of the template,
+    // so that an answer that says nothing but the engine's own words is a reply.
+    #[test]
+    fn the_words_of_the_versions_a_work_passed_through_are_read_by_the_words_each_declared() {
+        let before = asking();
+        let now = asking_without_words();
+        let head = WorkHead {
+            number: WorkNumber(1),
+            item: ItemNumber(1),
+            flow: "asking".to_string(),
+            added: Time(0),
+        };
+        let first = First {
+            title: "Write".to_string(),
+            level: None,
+            project: None,
+            depends_on: Vec::new(),
+            tags: Vec::new(),
+            continues: None,
+        };
+        let item = Item::new(ItemNumber(1), Time(0), first, Vec::new());
+        let on = crate::On::installed_flow(&now);
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Asked { why: None }, Some(1));
+        person(&mut work, "request", 2, false);
+        spoken(&mut work, "write_words", 3, false);
+        // One run answers the owner; a later one answers with the engine's own words alone.
+        run(&mut work, "write_words", 5, false);
+        run(&mut work, "write_words", 7, false);
+        for (at, content) in [(5, "An agent:\n\nIt is done."), (7, "An agent:\n\n")] {
+            work.contents
+                .insert((BlockId::from("write_words"), Seq(at)), content.to_string());
+        }
+        let passed = [Arc::new(flow::Outline::of(&before))];
+        let with = Kept {
+            head: &head,
+            item: &item,
+            flow: &now,
+            on: &on,
+            passed: &passed,
+            work: &work,
+        };
+        assert_eq!(words_of(&with), vec![block("write_words")]);
+        assert_eq!(replies_of(&with), vec![(block("write_words"), Seq(5))]);
+        let without = Kept { passed: &[], ..with };
+        assert_eq!(words_of(&without), Vec::<BlockId>::new());
+        assert_eq!(replies_of(&without), Vec::<(BlockId, Seq)>::new());
     }
 }
