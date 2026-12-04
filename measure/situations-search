@@ -1,0 +1,39 @@
+# The measurement `situations-search`: how long `wf-agents flow situations` takes on the repository's engineer flow in a
+# release build, as the checkout this script is run in builds it: the whole search on the base and the twin, which have
+# no `--first`, and the search that ends once each cell was entered (`--first`) on the candidate. The command is built
+# in the prepare phase, so the timed part is the command alone. A candidate that finds no first entry of a cell fails
+# the command, and so the run.
+set -euo pipefail
+# The runner's own path holds no cargo or node; the project's machine keeps them with rustup and in /opt/node, as the
+# project's workflows put them on the path.
+export PATH="$HOME/.cargo/bin:/opt/node/bin:$PATH"
+case "$MEASURE_PHASE" in
+  prepare)
+    # The page is built into the command (crates/web/build.rs), and a checkout of the measure workflow has none built:
+    # build it as the project's workflows do, once for the checkout, so that the build after it finds it.
+    if [ ! -f client/dist/index.html ]; then
+      (cd client && npm ci --no-audit --no-fund && npm run build)
+    fi
+    cargo build --release --locked -p wf-agents
+    ;;
+  time)
+    out="$(mktemp -d)"
+    trap 'rm -rf "$out"' EXIT
+    case "$MEASURE_SIDE" in
+      candidate)
+        target/release/wf-agents flow situations flow/engineer --first --out "$out"
+        ;;
+      base | twin)
+        target/release/wf-agents flow situations flow/engineer --out "$out" > /dev/null
+        ;;
+      *)
+        echo "situations-search: no side $MEASURE_SIDE" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  *)
+    echo "situations-search: no phase $MEASURE_PHASE" >&2
+    exit 1
+    ;;
+esac
