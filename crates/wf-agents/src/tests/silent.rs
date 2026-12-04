@@ -439,7 +439,7 @@ struct Finder {
     path_mods: Vec<(String, String)>,
     /// The inline modules the visit is inside.
     inside: Vec<String>,
-    /// How many test items the visit is inside. Their findings are not checked, but the modules they declare are.
+    /// How many test contexts the visit is inside. Their findings are not checked, but the modules they declare are.
     testing: usize,
     /// In the declarations walk, whether each line of the source holds the word `mod`. An item none of whose lines
     /// holds it declares no module, so it is not visited. `None` visits every item, as the walk for defaults does.
