@@ -92,6 +92,8 @@ struct Kept {
     /// Whether each look at the jobs of a run is answered as unchanged, one that sends no entity tag too, as GitHub
     /// never does.
     confirms_every_look_at_jobs: bool,
+    /// How long each look at the jobs of a run takes to be answered, as a request to GitHub takes time.
+    jobs_delay: std::time::Duration,
     /// How many looks at the jobs of a run were sent with no entity tag.
     jobs_afresh: usize,
     /// The looks at a run by its number, in order.
@@ -643,6 +645,11 @@ impl Fake {
         self.kept().confirms_every_look_at_jobs = true;
     }
 
+    /// Has each look at the jobs of a run from now on take this long to be answered.
+    pub(crate) fn delay_jobs(&self, delay: std::time::Duration) {
+        self.kept().jobs_delay = delay;
+    }
+
     /// How many looks at the jobs of a run were sent with no entity tag.
     pub(crate) fn jobs_looked_afresh(&self) -> usize {
         self.kept().jobs_afresh
@@ -1106,6 +1113,10 @@ impl Api for Fake {
 
     async fn jobs(&self, run: u64, tag: Option<&str>) -> Result<Jobs, Failed> {
         self.kept().calls.push("jobs");
+        let delay = self.kept().jobs_delay;
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
         let mut kept = self.kept();
         let jobs = match kept.runs.iter().find(|d| d.run.id == run) {
             None => (kept.scheduled.iter().find(|s| s.past.id == run)).map_or_else(Vec::new, |s| s.jobs.clone()),

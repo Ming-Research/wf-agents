@@ -737,6 +737,35 @@ async fn the_reading_of_a_run_that_waited_says_the_wait_and_a_check_held_says_no
     assert!((2000..60_000).contains(&settled), "{settled}");
 }
 
+// A run whose jobs were listed as ended at the first read says it waited nought, though the request took time: what GitHub
+// takes to answer is no wait for its list to catch up. Reference: the schema's comment on `timed.settled_millis` ("0
+// where the first read found every job ended"). A look that takes 40 milliseconds is the stand-in for a request that
+// takes some hundred.
+#[tokio::test]
+async fn a_run_whose_jobs_were_listed_as_ended_at_the_first_read_says_nought_though_the_read_took_time() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    hub.github().fast(
+        &head,
+        vec![passed("lint"), passed("test")],
+        Some(("test-results", junit_green())),
+    );
+    hub.github().delay_jobs(Duration::from_millis(40));
+    let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+    let reply = service::RoundReply::new(WORK, RunId(1), to);
+    let place = hub.place();
+    let main = hub.main_on_github();
+    let mut stop = lines(&[("ci.yml", 0.0)]).hosting(reply.hosting());
+    (hub.host)
+        .verdict(&branch(&place), &head, &main, hub.round(), &Mutex::new(()), &mut stop)
+        .await
+        .expect("judged")
+        .expect("not stopped");
+    let readings = super::ends::timed(&mut said);
+    assert_eq!(readings.len(), 1, "{readings:?}");
+    assert_eq!(readings[0].settled_millis, Some(0));
+}
+
 // A check that is held writes no reading of the run it held for, and the ask that follows, the job listed as ended at the
 // first read, writes one of nought. Reference: the schema's comment on `timed.settled_millis`, and the plan's change 5 ("a
 // check held for an unsettled job writes no reading").

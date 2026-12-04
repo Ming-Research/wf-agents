@@ -240,6 +240,16 @@ struct Ran<T = results::Run> {
     settled: Option<Duration>,
 }
 
+impl Ran {
+    /// Whether a job of the run ended and failed, or a test it reported failed: a verdict that waiting for any list of
+    /// jobs does not change.
+    fn failed(&self) -> bool {
+        let tests = (self.results.as_ref())
+            .is_ok_and(|run| run.cases.iter().any(|case| case.outcome == results::Outcome::Failed));
+        tests || self.jobs.iter().any(|job| matches!(job.outcome, Outcome::Failed(_)))
+    }
+}
+
 /// How what a run uploaded in its artifact is read.
 trait Reader: Sync {
     type Read: Send;
@@ -1336,8 +1346,9 @@ impl<A: Api> GitHub<A> {
                 if waited.iter().any(|one| matches!(one, Ok(None))) {
                     return Ok(None);
                 }
-                // What failed is said before a wait is asked for: a failure is not mended by waiting.
-                if waited.iter().all(Result::is_ok) {
+                // What failed is said before a wait is asked for: a failure is not mended by waiting, so a check with a job
+                // or a test that failed in any of its workflows is judged as it stands, not held for another's list.
+                if waited.iter().all(Result::is_ok) && !waited.iter().flatten().flatten().any(Ran::failed) {
                     for (workflow, one) in full.workflows.iter().zip(&mut waited) {
                         if let Ok(Some(one)) = one {
                             self.behind(request, workflow, limit, one)?;
@@ -2251,7 +2262,8 @@ impl<A: Api> GitHub<A> {
             reads += 1;
             let waited = began.elapsed();
             if !jobs.iter().any(not_ended) {
-                return Ok(Some((jobs, waited)));
+                // The time the first read took is no wait: the jobs were listed as ended when the run was.
+                return Ok(Some((jobs, if reads == 1 { Duration::ZERO } else { waited })));
             }
             // The jobs are read once more after the first read that found one not ended, whatever the line.
             if reads >= 2 && waited >= settle {
