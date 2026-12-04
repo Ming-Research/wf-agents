@@ -305,24 +305,22 @@ impl Work {
             })
     }
 
-    /// Whether a merge request the engine sent for the work may be on main: the latest has no answer yet, or its answer
-    /// is that it landed. A request answered as not landed is no longer in doubt, and a work that sent none has none.
+    /// Whether a merge request the engine sent for the work may be on main: some request has no answer yet, or the answer
+    /// of one is that it landed. A request answered as not landed is no longer in doubt, and a work that sent none has
+    /// none. Every request counts, not the latest alone: a request left with no answer stays in doubt however a later
+    /// one was answered, until the host says what became of it.
     pub fn merge_may_have_landed(&self) -> bool {
-        let Some(sent) = self.merge_sent.last() else {
-            return false;
-        };
-        self.merge_settled
-            .iter()
-            .find(|s| s.sent == sent.at)
-            .is_none_or(|s| s.landed)
+        self.merge_sent.iter().any(|sent| {
+            self.merge_settled
+                .iter()
+                .find(|s| s.sent == sent.at)
+                .is_none_or(|s| s.landed)
+        })
     }
 
-    /// Whether the latest merge request the engine sent for the work is known to have landed.
+    /// Whether a merge request the engine sent for the work is known to have landed.
     pub fn merge_landed(&self) -> bool {
-        let Some(sent) = self.merge_sent.last() else {
-            return false;
-        };
-        self.merge_settled.iter().any(|s| s.sent == sent.at && s.landed)
+        self.merge_settled.iter().any(|s| s.landed)
     }
 
     /// Whether a round of the work or a tool run for it is under way: a round began and has not ended, whatever became
@@ -769,7 +767,8 @@ mod tests {
     }
 
     // A merge request the engine sent may be on main until it is answered as not landed: unanswered, or answered as
-    // landed; a request answered as not landed is no doubt, and the latest request is the one that counts.
+    // landed; a request answered as not landed is no doubt. Every request counts, not the latest alone: an earlier one
+    // with no answer stays in doubt where a later one was answered as not landed.
     #[test]
     fn a_merge_request_may_have_landed_until_it_is_answered_as_not_landed() {
         let sent = |at, pull| MergeSent {
@@ -790,15 +789,40 @@ mod tests {
         assert!(!work.merge_landed(), "no answer is no landing known");
         work.merge_settled.push(settled(4, 3, false));
         assert!(!work.merge_may_have_landed(), "answered as not landed");
-        // A second request is unanswered: it is the latest, and the answer to the first does not count for it.
+        // A second request is unanswered: the answer to the first does not count for it.
         work.merge_sent.push(sent(5, 7));
         assert!(work.merge_may_have_landed());
         work.merge_settled.push(settled(6, 5, true));
         assert!(work.merge_may_have_landed(), "answered as landed");
         assert!(work.merge_landed());
+        // An earlier request with no answer is in doubt where a later one was answered as not landed, and where it was
+        // answered as landed too.
+        let mut work = Work::default();
+        work.merge_sent.push(sent(3, 7));
+        work.merge_sent.push(sent(5, 7));
+        work.merge_settled.push(settled(6, 5, false));
+        assert!(work.merge_may_have_landed(), "the first has no answer");
+        assert!(!work.merge_landed());
+        work.merge_settled.push(settled(7, 3, true));
+        assert!(
+            work.merge_landed(),
+            "the first landed, though the later one is the latest"
+        );
+        let mut work = Work::default();
+        work.merge_sent.push(sent(3, 7));
+        work.merge_settled.push(settled(4, 3, false));
+        work.merge_sent.push(sent(5, 7));
+        work.merge_settled.push(settled(6, 5, false));
+        assert!(!work.merge_may_have_landed(), "every request is answered as not landed");
+        assert!(!work.merge_landed());
+        let mut work = Work::default();
+        work.merge_sent.push(sent(3, 7));
+        work.merge_sent.push(sent(5, 7));
+        work.merge_settled.push(settled(6, 5, true));
+        work.merge_settled.push(settled(7, 3, true));
         assert_eq!(
             work.tick(),
-            Seq(7),
+            Seq(8),
             "a request and its answer are places as any other entry is"
         );
     }

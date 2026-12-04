@@ -1310,11 +1310,18 @@ impl Hosting {
         kept.await.unwrap_or(false)
     }
 
-    /// The engine learned for certain whether a merge request it sent for this pull request landed: the one that asked
-    /// to merge `checked` where that is named, else the latest sent for the pull request that has no answer; said where
-    /// no request waits for its answer, it is kept for none.
-    pub fn merge_settled(&self, pull: u64, checked: Option<String>, landed: bool) {
+    /// The engine learned for certain whether a merge request it sent for this pull request landed: the latest that has
+    /// no answer and asked to merge `checked`; said where no request waits for its answer, it is kept for none.
+    pub fn merge_settled(&self, pull: u64, checked: String, landed: bool) {
         let event = Event::MergeSettled { pull, checked, landed };
+        // default: where the loop has ended, the process is stopping: what is given again reads the pull request again.
+        let _ = self.to.send(Message::Happened { work: self.work, event });
+    }
+
+    /// The engine learned for certain that no merge request it sent for this pull request landed or can: each that has
+    /// no answer is answered as not landed; said where none waits, it is kept for none.
+    pub fn merges_not_landed(&self, pull: u64) {
+        let event = Event::MergesNotLanded { pull };
         // default: where the loop has ended, the process is stopping: what is given again reads the pull request again.
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
