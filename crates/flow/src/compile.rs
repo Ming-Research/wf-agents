@@ -68,9 +68,9 @@ pub struct Compiled {
     pub reminders: Vec<Reminder>,
 }
 
-/// A block an agent cell writes and is not given: it neither reads nor watches it, and it is no choice. The cell is not
-/// given what it wrote before, and so cannot bring it up to date from it. The flow's writer says whether it needs that,
-/// by reading the block (decision `a-flow-compile-reminds-of-a-block-written-and-not-read`).
+/// A block an agent cell writes and is not given: it neither reads nor watches it, and it is no verdict the cell hands
+/// in. The cell is not given what it wrote before, and so cannot bring it up to date from it. The flow's writer says
+/// whether it needs that, by reading the block (decision `a-flow-compile-reminds-of-a-block-written-and-not-read`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reminder {
     /// The file of the cell.
