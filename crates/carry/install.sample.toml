@@ -23,7 +23,8 @@ project = "example"
 # main, which the engine makes itself and pushes. Every agents' round is given it as its git's GIT_AUTHOR_NAME,
 # GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL. A round whose work's branch holds a commit not on main by
 # anyone else is sent back, and the engine pushes and merges no such commit. There is no default: an installation that
-# does not write both is refused as the engine starts.
+# does not write both is refused as the engine starts, and so is a name or an email git would not write as it is, such
+# as one that ends with a comma or holds an angle bracket.
 [commits]
 name = "The Owner"
 email = "owner@example.com"

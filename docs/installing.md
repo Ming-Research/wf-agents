@@ -154,13 +154,15 @@ token, each call fails saying why, and no other credential is tried.
 ## Who every commit is by
 
 Every commit of the works is by one identity, the table `[commits]` of the installation's settings, as author and as
-committer (`crates/carry/install.sample.toml`): the engine does not start without it. The engine gives every agents'
-round its git's `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL`, which no git
-configuration and no `-c` overrides, and makes its own commits by it: its merge of main into a work's branch, its commit
-of the lock files, a local project's merge into main, and the commit each work's merge lands on main on GitHub. The end
-of every round of a line that may change the work reads who made each commit of the work's branch that main does not
-hold, and sends the return back where one is by another. Before it pushes a commit to GitHub, or merges a branch into a
-local main, the engine refuses one that holds such a commit.
+committer (`crates/carry/install.sample.toml`): the engine does not start without it, nor with a name or an email git
+would not write as it is, as no commit would ever be by it. The engine gives every agents' round its git's
+`GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL`, which no git configuration and no
+`-c` overrides, and makes its own commits by it: its merge of main into a work's branch, its commit of the lock files, a
+local project's merge into main, and the commit each work's merge lands on main on GitHub. The end of every round of a
+line that may change the work reads who made each commit of the work's branch that main does not hold, and sends the
+return back where one is by another. Before it pushes a commit to GitHub, or merges a branch into a local main, the
+engine refuses one that holds such a commit. The engine's git reads each commit as it is stored, never through a
+replacement (`git replace`), so what it reads of a commit is what a push sends.
 
 The engine lands a work's merge on main itself: it makes the commit, with the tree the check judged, and pushes it to
 main, never forced, and, for a squash, to the pull request's branch in the same push, so that GitHub shows the pull
@@ -177,8 +179,8 @@ GitHub's, committed by `GitHub <noreply@github.com>`. Merge it on the machine, b
 
 GitHub refuses a push by who made its commits only on GitHub Enterprise. Elsewhere, the System view's tile `Commits not
 by the identity` and `wf-agents system` list each commit a project's main holds, by any parent, that is not by the
-identity, from the time the commits outside the flow are counted from: one that came in by GitHub's own merge, an edit
-on GitHub's site, or a push from elsewhere.
+identity and that came into main from the time the commits outside the flow are counted from, however long before it
+was made: one that came in by GitHub's own merge, an edit on GitHub's site, or a push from elsewhere.
 
 The install that first brings this to an engine that ran without it is made in this order, so that no work is sent back
 for a commit no agent made:
