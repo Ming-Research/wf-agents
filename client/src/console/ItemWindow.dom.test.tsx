@@ -250,7 +250,7 @@ describe('the panel of the item selected', () => {
     // What it waits for is its card, under the line, in the look of every stop: why, and the button that ends it.
     const card = el.querySelector('[data-wait="limit"]') as HTMLElement;
     expect(card.className).toBe('cw-choice cw-choice-holds');
-    expect(text(card, '.cw-choice-q')).toEqual(['review sent the cell back, 3 in a row, which is its limit.']);
+    expect(text(card, '.cw-choice-q')).toEqual(['judge sent the cell back, 3 in a row, which is its limit.']);
     // It belongs to no cell, so its frame names none and is unbroken.
     expect(card.querySelector('.cw-choice-by')).toBe(null);
     expect(card.querySelector('button')?.title).toBe('Run the cell again past its limit');
