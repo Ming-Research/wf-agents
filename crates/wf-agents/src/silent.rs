@@ -764,7 +764,7 @@ fn sources(root: &Path) -> Vec<PathBuf> {
     specs.extend(
         tests
             .iter()
-            .filter(|spec| names_tests(spec) && !spec.ends_with("tests.rs"))
+            .filter(|spec| names_tests(spec))
             .map(|spec| excluding(spec)),
     );
     tracked(root, &specs)
