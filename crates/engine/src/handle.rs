@@ -17,8 +17,8 @@ use crate::handed_in;
 use crate::remark::{self, NoRemark};
 use crate::spoken;
 use work::{
-    Ask, Back, Call, Filled, ForkBegan, Forked, Given, Left, LeftBehind, Measured, MergeSent, MergeSettled, Merged,
-    Moment, Pinged, Pulled, Ran, SaidSession, Session, ShortOfTime, Talked, Time, Timed, Work,
+    Ask, Back, BeganOn, Call, Filled, ForkBegan, Forked, Given, Left, LeftBehind, Measured, MergeSent, MergeSettled,
+    Merged, Moment, Pinged, Pulled, Ran, SaidSession, Session, ShortOfTime, Talked, Time, Timed, Work,
 };
 
 /// Takes one thing that happened to the work, at the time the driver's clock gives, and gives what is to be done for
@@ -418,6 +418,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::Measured { .. }
         | Event::LeftBehind { .. }
         | Event::SaidSession { .. }
+        | Event::BeganOn { .. }
         | Event::ForkBegan { .. }
         | Event::Forked { .. }
         | Event::Pulled { .. }
@@ -983,6 +984,21 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 attempt,
                 id,
             });
+        }
+        Event::BeganOn { run, round, head } => {
+            // The round under way, which its carrier says before its program is started.
+            if round == 0 || round != began(work, run) {
+                return Err(Refused::NoSuchRound { run, round });
+            }
+            if round == ended(work, run) {
+                return Err(Refused::NoRoundUnderWay(run));
+            }
+            // Said again for the same round, it is kept once.
+            if work.began_on.iter().any(|b| b.run == run && b.round == round) {
+                return Ok(());
+            }
+            let at = work.tick();
+            work.began_on.push(BeganOn { at, run, round, head });
         }
         Event::ForkBegan { run, round, n } => {
             // A round that began, as a fork's cost is kept: a fork is asked of a round that ran, of a work that has
@@ -1655,6 +1671,16 @@ pub fn carried(flow: &Compiled, work: &Work, run: RunId) -> run::Together {
     // one.
     let told = told(&flow.flow, &work.records, run).unwrap_or_default();
     run::carried(&log(flow, work, run, &told).rounds, questions_block(flow, work, run))
+}
+
+/// How many of the rounds of the run before its `number`th failed in passing, in a row from the one before it, as the
+/// deciding code counts them to wait and to pause (`run::passing_before`): the carrier of an engine's act gives its round
+/// a limit that grows with them.
+pub fn passing_before(flow: &Compiled, work: &Work, run: RunId, number: usize) -> u32 {
+    // default: told is none only for a run that never started, which has no rounds, so the empty result is the true
+    // one.
+    let told = told(&flow.flow, &work.records, run).unwrap_or_default();
+    run::passing_before(&log(flow, work, run, &told), number)
 }
 
 /// The block the questions of the run's cell are written in, where it has its own.

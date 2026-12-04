@@ -72,9 +72,10 @@
 //! the return, each file with why the work says it is needed; where a file of it has no reason, it asks nothing, and a
 //! return that does the cell's work is found wanting for each such file, and so sent back
 //! ([`protected`](crate::protected)). As a round of a line that changes only the project's tests ends with a return of
-//! either kind, what the work itself changed from the version of its head the run began on to its head as the round
-//! ended is held to the tests, and the return is found wanting for each file that is none of them; a look that cannot
-//! be made, a read of the branch that failed among them, fails the round ([`tests_only`](crate::tests_only)). As a
+//! either kind, what the work itself changed from the head the round began on, which the engine kept before the
+//! round's program was started, to its head as the round ended is held to the tests, and the return is found wanting
+//! for each file that is none of them; a look that cannot be made, a read of the branch that failed among them, fails
+//! the round ([`tests_only`](crate::tests_only)). As a
 //! round of a line that may change the work ends with a return that asks for no call, the return is found wanting where
 //! the worktree holds changes to files git tracks that are not committed, or a merge begun and not committed; a file
 //! git does not track is none. As a round of a line that may change more than the project's tests ends with a return
@@ -145,7 +146,7 @@ use crate::process::{self, Ran};
 use crate::programs::{Git, Purpose};
 use crate::settings::{Programs, Project, Settings};
 use crate::{
-    account, acts, branch, expected, failure, git, kept, protected, returns, session, system, tests_only, tools,
+    account, acts, branch, expected, failure, git, head, kept, protected, returns, session, system, tests_only, tools,
 };
 use program::{Begin, Program, Registry, RoundStart};
 
@@ -794,6 +795,27 @@ impl Inner {
                 Spent::NOTHING,
             ));
         }
+        // The head of the work a round of a line that changes only the project's tests begins on is kept with the work
+        // before its program is started, so that what other cells committed meanwhile is none of the round's.
+        let round_start = match round.cell.tests_only {
+            true => {
+                let at = (work, round.run, round.number);
+                let anew = matches!(begun, Begun::Anew(..));
+                match kept_start(of, &place, at, (anew, refused_now), teller).await {
+                    Ok(kept) => kept,
+                    Err(why) => {
+                        // No program has run: the round took nothing.
+                        return Ok(Carried::Failed(
+                            format!("the head of the work the round begins on could not be kept: {why}"),
+                            Failure::Other,
+                            program::Fields::default(),
+                            Spent::NOTHING,
+                        ));
+                    }
+                }
+            }
+            false => None,
+        };
         if let Some(parent) = base.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
@@ -1103,9 +1125,10 @@ impl Inner {
         // for no call: the run decides that as it takes the return ([`decide::run::next`]), the head being read here
         // whatever the return asks for, since the check of a line that changes only tests reads it. A change found
         // at the end of a round that only reads is none of its own, and the outside's. A round that fails hands in
-        // nothing: what it committed is read at the end of the round that takes it up. The version of the work's head
-        // the run began on is the latest the records keep, what an earlier round of the run committed being handed in
-        // by none. While another cell that may change the work waits for the results of its calls, the branch is read
+        // nothing: what it committed is read at the end of the round that takes it up. What a round of a line that
+        // changes only the project's tests began on is what the engine kept of it before its program was started
+        // ([`kept_start`]); the latest version of the head the records keep is it only for a run that began before
+        // that was kept. While another cell that may change the work waits for the results of its calls, the branch is read
         // by none of the round's ends: what it holds is that cell's, handed in by the run entered for its results.
         let began = looking.head().map(str::to_string);
         let committed = read_at_the_end(&of.project, &place, &mut looking, round.cell.reads_only, teller).await;
@@ -1212,7 +1235,11 @@ impl Inner {
                         said.entry(path.clone()).or_insert_with(|| why.clone());
                     }
                 }
-                let ends = (began.as_deref(), ended.as_deref());
+                let counted = match round.cell.tests_only {
+                    true => tests_only::Counted::of(work, (round.run, round.number), round_start, began.as_deref()),
+                    false => tests_only::Counted::default(),
+                };
+                let ends = (&counted, ended.as_deref());
                 if let Err(why) = looks_at_the_end(
                     of,
                     &place,
@@ -2753,12 +2780,45 @@ pub(crate) async fn see_what_a_held_read_leaves(
     Ok(())
 }
 
+/// Where a round of a line that changes only the project's tests begins, kept with the work before its program is
+/// started (`work::began_on::start`): the head of the work as the branch stands, none where it holds no change of its
+/// own, read for the run's first round and for a round after a round of another run; or, for a round that follows a
+/// round of its own run with none of another run between them, what that round began on. A round the records hold the
+/// entry of already, as one given again after the engine ended, has it as it is kept, and so has a try the engine that
+/// ended left. The inner none is the head of a branch with no change of its own; the outer none is a run that began
+/// before such entries were kept, which is counted from the latest head the records hold. Why where the branch could
+/// not be read or the engine did not keep it.
+async fn kept_start(
+    of: &Of,
+    place: &git::Place,
+    (work, run, number): (&Work, RunId, usize),
+    (anew, refused_now): (bool, bool),
+    teller: &Teller,
+) -> Result<Option<Option<String>>, String> {
+    use work::began_on::{Start, start};
+    let on = match (start(work, run, number), anew) {
+        (Start::Kept(on), _) => return Ok(Some(on)),
+        (Start::Carry(on), true) => on,
+        (Start::Read, true) => {
+            if !refused_now {
+                git::configuration(&of.project, place).await?;
+            }
+            head::now(place, &of.main).await?
+        }
+        _ => return Ok(None),
+    };
+    if !teller.began_on(number, on.clone()).await {
+        return Err("the engine did not keep it".to_string());
+    }
+    Ok(Some(on))
+}
+
 /// What a round's end finds of the work in git once its return is read, added to what the round came back with
 /// (`came`), after [`read_at_the_end`]: the work's change under the paths the project protects, the return saying why
 /// the work changes each file where it does the cell's work (`given`); the names of the design tree's entries the
 /// return's blocks give; the forms of the design tree's files; what a line of tests changed outside the tests, from the
-/// head the run `began` on to the one it `ended` on; and what the worktree holds uncommitted. `of` is the round's
-/// cell in its flow, with the work as it is kept. `given` is what the return says why the work changes each file the
+/// head the round began on (`counted`) to the one it `ended` on; and what the worktree holds uncommitted. `of` is the
+/// round's cell in its flow, with the work as it is kept. `given` is what the return says why the work changes each file the
 /// project protects, and each file of its expected values, where it does the cell's work. Why where a look could not be
 /// made, which fails the round.
 pub(crate) async fn looks_at_the_end(
@@ -2767,7 +2827,7 @@ pub(crate) async fn looks_at_the_end(
     (flow, cell, kept): (&flow::Compiled, &flow::CellSpec, &Work),
     came: &mut Came,
     (given, given_expected): (Reasons<'_>, Reasons<'_>),
-    (began, ended): (Option<&str>, Option<&str>),
+    (counted, ended): (&tests_only::Counted, Option<&str>),
 ) -> Result<(), String> {
     // The look at the protected paths, where the line may change the work and the project protects a path, the look at
     // the project's expected values, and the look at the design tree's forms take the work's change from where the
@@ -2824,7 +2884,7 @@ pub(crate) async fn looks_at_the_end(
     // calls as well: taken, it ends the run, and the run entered for the results begins on the head it left.
     if cell.tests_only {
         let tests = tests_only::paths(&of.declaration);
-        let outside = tests_only::outside(&of.project, place, &of.main, began, ended, tests).await?;
+        let outside = tests_only::outside_in_run(&of.project, place, &of.main, counted, ended, tests).await?;
         (came.found).extend(outside.into_iter().map(|path| Unmet::NotATest { path }));
     }
     // A return that does the cell's work, of a line that may change the work, leaves nothing of the work uncommitted:
@@ -3972,6 +4032,101 @@ mod tests {
         RoundReply::new(WorkNumber(1), RunId(7), to).teller()
     }
 
+    /// A teller of the round of the run 7 whose loop is listened to: what it tells comes to the receiver.
+    fn listened_to() -> (Teller, tokio::sync::mpsc::UnboundedReceiver<service::Message>) {
+        let (to, told) = tokio::sync::mpsc::unbounded_channel();
+        (RoundReply::new(WorkNumber(1), RunId(7), to).teller(), told)
+    }
+
+    /// What a round says of the head it began on, from what the loop is told, answered as the work keeps it or not.
+    async fn says_began_on(
+        told: &mut tokio::sync::mpsc::UnboundedReceiver<service::Message>,
+        kept: bool,
+    ) -> (RunId, usize, Option<String>) {
+        let message = told.recv().await.expect("the round says the head it began on");
+        let service::Message::HappenedAndKept {
+            event: engine::Event::BeganOn { run, round, head },
+            kept: reply,
+            ..
+        } = message
+        else {
+            panic!("the round says something else");
+        };
+        reply.send(kept).expect("the round waits for the answer");
+        (run, round, head)
+    }
+
+    // A round of a line of tests begins on the branch as it stands, which no version of the head the records hold
+    // says while another cell's commits wait to be handed in; it says so to the loop, and goes on only once the work
+    // has kept it, so that a program's own commits are never counted into where it began.
+    #[tokio::test]
+    async fn a_first_round_of_a_line_of_tests_begins_on_the_branch_as_it_stands_and_waits_for_the_work_to_keep_it() {
+        use crate::git::tests::{commit, starts};
+        let repo = crate::git::tests::Repo::new("true");
+        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main").await;
+        let place = started.expect("the work starts").place;
+        commit(&place.dir, "lib.rs", "pub fn greet() {}\n");
+        let on_the_branch = head::now(&place, "main").await.expect("the head is read");
+        assert!(on_the_branch.is_some(), "another cell's commit is the work's head");
+        let (of, _) = of_repo(&repo);
+        let (teller, mut told) = listened_to();
+        let work = Work::default();
+        let at = (&work, RunId(7), 1);
+        let begins = kept_start(&of, &place, at, (true, true), &teller);
+        let both = async { tokio::join!(begins, says_began_on(&mut told, true)) };
+        let ((kept, said), starts) = starts::counted(&repo, both).await;
+        assert_eq!(kept, Ok(Some(on_the_branch.clone())));
+        assert_eq!(said, (RunId(7), 1, on_the_branch));
+        // The head is read once: 3 starts of git for a plain commit on it, the configuration refused by the caller.
+        starts::made(&starts, &[("git read", 3)]);
+        assert!(told.try_recv().is_err(), "it said it once");
+    }
+
+    // A round the work holds the head of already, as one given again after the engine ended, reads nothing and says
+    // nothing; a run that began before heads were kept has none; the work that does not keep it fails the round.
+    #[tokio::test]
+    async fn a_round_the_work_holds_the_head_of_reads_nothing_and_one_the_work_does_not_keep_is_refused() {
+        let repo = crate::git::tests::Repo::new("true");
+        let place = repo.place(WorkNumber(1));
+        let (of, _) = of_repo(&repo);
+        let (teller, mut told) = listened_to();
+        let mut work = Work::default();
+        work.records.rounds = vec![decide::Round {
+            run: RunId(7),
+            at: Seq(2),
+        }];
+        work.began_on = vec![work::BeganOn {
+            at: Seq(3),
+            run: RunId(7),
+            round: 1,
+            head: Some("abc".to_string()),
+        }];
+        let kept = kept_start(&of, &place, (&work, RunId(7), 1), (true, false), &teller).await;
+        assert_eq!(kept, Ok(Some(Some("abc".to_string()))), "the work's own entry");
+        assert!(told.try_recv().is_err(), "nothing is said of a round the work holds");
+        // The round after it of the same run, nothing of another run between: it goes on from the same head, which is
+        // said, without a start of git on a place no work was started in.
+        work.records.rounds.push(decide::Round {
+            run: RunId(7),
+            at: Seq(5),
+        });
+        let carried = kept_start(&of, &place, (&work, RunId(7), 2), (true, false), &teller);
+        let (carried, said) = tokio::join!(carried, says_began_on(&mut told, true));
+        assert_eq!(carried, Ok(Some(Some("abc".to_string()))));
+        assert_eq!(said, (RunId(7), 2, Some("abc".to_string())));
+        // The work does not keep it.
+        let refused = kept_start(&of, &place, (&work, RunId(7), 2), (true, false), &teller);
+        let (refused, _) = tokio::join!(refused, says_began_on(&mut told, false));
+        assert_eq!(refused, Err("the engine did not keep it".to_string()));
+        // A try the engine that ended left has its round's entry, or its run began before heads were kept: they say
+        // nothing.
+        let left = kept_start(&of, &place, (&work, RunId(7), 2), (false, false), &teller).await;
+        assert_eq!(left, Ok(None));
+        let before = kept_start(&of, &place, (&Work::default(), RunId(8), 2), (true, false), &teller).await;
+        assert_eq!(before, Ok(None), "a run that began before heads were kept");
+        assert!(told.try_recv().is_err());
+    }
+
     /// The work started in the repository, its branch's head a merge of main made by an agent, whose two parents each
     /// changed `greeting.txt`, the work's side these files too: the read of the work's head works out that merge with
     /// `merge-tree`.
@@ -4095,7 +4250,7 @@ mod tests {
                 (&flow, &cell, &kept),
                 &mut came,
                 (None, None),
-                (None, None),
+                (&tests_only::Counted::default(), None),
             )
             .await
         };

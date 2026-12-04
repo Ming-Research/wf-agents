@@ -128,6 +128,16 @@ pub struct Service {
     limits: BTreeMap<String, driver::Limit>,
 }
 
+/// How many entries of the kind an event keeps the work holds, by which a carrier that waits to see the event kept is
+/// told that the work kept it: the merge requests, or the heads rounds began on.
+fn kept_count(event: &Event) -> fn(&work::Work) -> usize {
+    match event {
+        Event::BeganOn { .. } => |work| work.began_on.len(),
+        // default: the other event a carrier waits to see kept is the merge request the engine sends.
+        _ => |work| work.merge_sent.len(),
+    }
+}
+
 /// A read of the works as the driver holds them, at the time the loop's clock gives.
 pub type Reader = Box<dyn FnOnce(&Driver, Time) + Send>;
 
@@ -622,9 +632,10 @@ impl Service {
             }
             Message::HappenedAndKept { work, event, kept } => {
                 let now = self.now()?;
-                // The work keeps the request where its list of merge requests grew: a work that refused it or a store
-                // that did not take it leaves it as it was.
-                let (said, todos) = self.give_event_asked_if_kept(now, work, event, |work| work.merge_sent.len())?;
+                // The work keeps what it was told where the list of its kind grew ([`kept_count`]): a work that
+                // refused it or a store that did not take it leaves it as it was.
+                let count = kept_count(&event);
+                let (said, todos) = self.give_event_asked_if_kept(now, work, event, count)?;
                 // default: the carrier that asked has gone where its channel is closed, and the work has its record.
                 let _ = kept.send(said);
                 self.hand(now, todos)?;

@@ -14,6 +14,7 @@ use decide::run::{Failure, Limit, Unmet};
 use decide::{BlockId, CallId, CellId, Hindrance, Records, RunId, Seq, Who};
 use serde::{Deserialize, Serialize};
 
+pub mod began_on;
 pub mod filled;
 pub mod flows;
 pub mod gave;
@@ -25,6 +26,7 @@ pub mod talk;
 pub mod time;
 pub mod timed;
 
+pub use began_on::BeganOn;
 pub use filled::{Fill, FillFault, Filled};
 pub use flows::{OnFlow, Read, Version, version_of};
 pub use gave::{Gave, VERSION};
@@ -78,6 +80,9 @@ pub struct Work {
     pub forked: Vec<Forked>,
     /// Each fork of a round's session that began, before its program was started, in order ([`unended_forks`]).
     pub fork_began: Vec<ForkBegan>,
+    /// The head of the work each round of a line that changes only the project's tests began on, in order (module
+    /// [`began_on`]).
+    pub began_on: Vec<BeganOn>,
     /// What each run of the project's CI said of how long its tests and jobs took, in order (module [`timed`]).
     pub timed: Vec<Timed>,
     /// Each call of `run_tests` whose tests the budget of the fast workflow kept from their end, in order (module
@@ -135,6 +140,7 @@ impl Work {
             pinged,
             forked,
             fork_began,
+            began_on,
             timed,
             short_of_time,
             pulls,
@@ -168,6 +174,7 @@ impl Work {
             pinged: pinged.clone(),
             forked: forked.clone(),
             fork_began: fork_began.clone(),
+            began_on: began_on.clone(),
             timed: timed.clone(),
             short_of_time: short_of_time.clone(),
             pulls: pulls.clone(),
@@ -234,6 +241,7 @@ impl Work {
             .chain(self.pinged.iter().map(|p| p.at))
             .chain(self.forked.iter().map(|f| f.at))
             .chain(self.fork_began.iter().map(|f| f.at))
+            .chain(self.began_on.iter().map(|b| b.at))
             .chain(self.timed.iter().map(|t| t.at))
             .chain(self.short_of_time.iter().map(|s| s.at))
             .chain(self.pulls.iter().map(|p| p.at))

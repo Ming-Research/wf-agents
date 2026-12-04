@@ -161,6 +161,14 @@ pub enum Event {
     /// The program of the try of this number of the round of the run that is under way said the session it runs in by
     /// this id, its own.
     SaidSession { run: RunId, attempt: usize, id: String },
+    /// The round of this number of the run that is under way of a line that changes only the project's tests begins on
+    /// this head of the work, which the carrier says before the round's program is started; none where the branch holds
+    /// no change of its own. Kept with the work once for each round: what the round changed is counted from it.
+    BeganOn {
+        run: RunId,
+        round: usize,
+        head: Option<String>,
+    },
     /// A keep-warm ping of the session of this number of the line ended, having taken this, or failed for this
     /// reason, as [`Effect::Ping`] asked.
     Pinged {
