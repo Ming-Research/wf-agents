@@ -2,12 +2,15 @@
 //! it (property a-stop-changes-nothing; principle state-from-records): one history of seven items, some depending on
 //! others, is played to its end with no stop; then again, for each `n` up to the most calls a step of it makes of the
 //! store, once with the store failing at the `n`th call of every step that makes that many, and once with the process
-//! stopping right after it. So every call of every step is cut once in each way, and a play cuts many steps, each after
-//! the cuts of the steps before it. Each time the driver is opened anew on the same file, giving nothing that was not
-//! pending and beginning nothing; the owner lifts at once the pause it made, what it said was not kept is told again,
-//! what it gives is answered, and the history goes on. Each ends with the same works, each entry added at the same
-//! time, the same decisions, and the same rounds and calls given and answered, each once, as the history with no stop;
-//! and the driver says it kept what it was told exactly when the store holds it.
+//! stopping right after it. So every call of every step is cut once in each way. Where many steps make that many
+//! calls, a play cuts only some of them, every few-th, so that each play cuts steps after the cuts of earlier steps
+//! and none takes long; the plays are dealt out to the tests of the module
+//! `a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop` ([`cases`], [`share`]). Each time the
+//! driver is opened anew on the same file, giving nothing that was not pending and beginning nothing; the owner lifts
+//! at once the pause it made, what it said was not kept is told again, what it gives is answered, and the history goes
+//! on. Each ends with the same works, each entry added at the same time, the same decisions, and the same rounds and
+//! calls given and answered, each once, as the history with no stop; and the driver says it kept what it was told
+//! exactly when the store holds it.
 //!
 //! A store that fails from a call on stops the driver at that call, as one that fails there alone does, and is called
 //! no more (test `a_store_that_fails_from_some_call_on_stops_the_driver_at_the_first` of the module `stopped`); the
