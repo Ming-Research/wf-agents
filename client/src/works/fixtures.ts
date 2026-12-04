@@ -4,7 +4,7 @@
 // agree with themselves as the interface's would. Times are counted back from when the page loads them.
 //
 // The works, one for each item: one with a round under way; one waiting for the owner's answer to a question; one
-// with a run at its limit of returns sent back; one with a cell at its limit of ways round; one paused; one paused by
+// with a run at its limit of returns sent back; one with a cell at its limit of send-backs; one paused; one paused by
 // the engine because a round failed; one merged; one cancelled after a let-go; one with a fault; and one long history, waiting at the merge for the owner, with a
 // return sent back, tool calls and their results, a round with what it was told and returned, a run abandoned because
 // the owner wrote an opinion for an earlier cell, a review's opinions sending the implementation round twice, and a
@@ -853,14 +853,14 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
   }
 
   {
-    // A cell at its limit of ways round.
+    // A cell at its limit of send-backs.
     const h = new History(hours(12));
     upToReview(h, 'Draw the way back in the muted colour.', false);
     goRound(h, 3);
     h.ran('review', [{ block: 'opinions_implement', content: 'Finding 4: the arrow points the wrong way.' }, { block: 'content', content: '', value: 'no' }]);
     const limit: Wait = {
       key: 'limit',
-      why: 'The cell ran 3 times in a row for what a cell after it wrote, which is its limit.',
+      why: '`review` sent the cell back, 3 in a row, which is its limit.',
       ends: { kind: 'letGo', cell: 'implement' },
     };
     keep({
@@ -868,7 +868,7 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
         45,
         145,
         'Draw the way back',
-        { kind: 'waits', at: 'implement', on: [{ kind: 'limit', runs: 3 }] },
+        { kind: 'waits', at: 'implement', on: [{ kind: 'limit', runs: 3, by: 'review' }] },
         { waits: [limit] },
       ),
       history: h,
@@ -937,7 +937,7 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
   }
 
   {
-    // Cancelled, after a let-go at the limit of ways round.
+    // Cancelled, after a let-go at the limit of send-backs.
     const h = new History(hours(70));
     upToReview(h, 'Draw the chart in a canvas.', false);
     goRound(h, 3);
