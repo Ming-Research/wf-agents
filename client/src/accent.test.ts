@@ -205,7 +205,9 @@ describe('the tokens', () => {
     // What tells things of one kind apart and says how nothing stands: the lines of the flow in a chart of them, and the
     // kinds of the words of code. The accent keeps clear of the meanings alone.
     const kinds = ['flow-line-1', 'flow-line-2', 'flow-line-3', 'flow-line-4', 'flow-line-5', 'code-keyword', 'code-literal'];
-    const placed = new Set([...accent, ...neutral, ...meanings, ...kinds]);
+    // A mark of the owner's own, which says no state: the star of an item they follow.
+    const owners = ['follow-star'];
+    const placed = new Set([...accent, ...neutral, ...meanings, ...kinds, ...owners]);
     // A token is a colour where its value is one, in any of CSS's notations, or names a token that is one.
     const notation = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\(/i;
     const isColour = (block: Record<string, string>, v: string, depth = 0): boolean =>

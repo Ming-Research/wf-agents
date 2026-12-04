@@ -418,6 +418,35 @@ async fn the_system_says_what_the_works_waited_for_and_how_many_slots_they_held(
     );
 }
 
+// The load of each day gives the slots and works of that day from the works' records, over the days of every week
+// given, each counted from the week's start and the latest to now: the one day the work ran on holds what the week it is
+// in holds, and the other days of both weeks hold none, whichever week they are in. Fails where a day's window is the
+// week, a day of the earlier week is cut from the later week's start or is missing, or the days go on past now.
+#[tokio::test(start_paused = true)]
+async fn the_load_of_each_day_gives_the_slots_and_works_of_that_day_across_two_weeks() {
+    let running = merged().await;
+    let router = &running.router;
+    let (week, before) = (START - DAY, START - 8 * DAY);
+    let system = get_json(router, &format!("/api/v1/system?weeks={before},{week}")).await;
+    let days = system["load"]["days"].as_array().unwrap();
+    let starts: Vec<u64> = days.iter().map(|d| d["day"].as_u64().unwrap()).collect();
+    // The later week has its first day and the one the work ran on, up to now; the earlier has its seven days.
+    let mut expected = vec![START, week];
+    expected.extend((0..7).map(|n| before + (6 - n) * DAY));
+    assert_eq!(starts, expected, "{system}");
+    let latest = &system["weeks"][0]["waited"]["occupancy"];
+    assert!(latest["takingPeak"].as_u64().unwrap() >= 1, "{latest}");
+    let ran = &days[0]["occupancy"];
+    assert_eq!(ran["takingPeak"], latest["takingPeak"], "{days:?}");
+    assert_eq!(ran["runningPeak"], latest["runningPeak"], "{days:?}");
+    assert!(ran["slots"].as_u64().unwrap() >= 1, "{ran}");
+    for day in &days[1..] {
+        assert_eq!(day["occupancy"]["takingPeak"], 0, "{day}");
+        assert_eq!(day["occupancy"]["runningPeak"], 0, "{day}");
+        assert_eq!(day["occupancy"]["takingAvg"], 0, "{day}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_span_counts_only_what_happened_in_it() {
     let running = merged().await;

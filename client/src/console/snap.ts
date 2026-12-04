@@ -160,8 +160,14 @@ const GLOW_IN = 30;
 /// takes to fade, down and back up alike, in milliseconds; only what the pointer comes onto lights at once
 /// ([`dimmed`]).
 export const DIM = 0.35;
+/// How bright the items not followed are drawn while the owner holds `f`: darker than [`DIM`], so that those followed
+/// stand alone.
+const FOLLOW_DIM = 0.12;
 const DIM_LINKS = 0.4;
 const FADE_MS = 220;
+/// How fast the tree dims and comes back as the owner holds and lets go `f`: quicker than [`FADE_MS`], since the owner
+/// asks for it with a key and waits to see it.
+const FOLLOW_FADE_MS = 60;
 /// Everything the lit ways are drawn by, in one place, so that the look is read and set from one block and not
 /// from numbers strewn through the drawing.
 export const RUN = {
@@ -548,6 +554,8 @@ const LIGHT = {
   red: '#e5484d',
   /// What the owner may answer ahead, which holds the work at nothing yet: the page's orange.
   orange: '#f5840c',
+  /// The star of an item the owner follows: the page's gold.
+  followStar: '#f0b400',
   green: '#2f9e6e',
   /// The pointer's blue: the lines at the edges of the column under it, and the own colour of an item with no work of
   /// its own above a work, ringed and lit in it.
@@ -608,23 +616,24 @@ export function wayAims(
   parent: ArrayLike<number>,
   lit: Set<number>,
   dimming = lit.size > 0,
+  low = linksStrength(DIM),
 ): Map<number, number> {
   const aims = new Map<number, number>();
-  for (const i of ways) aims.set(i, !dimming || (lit.has(i) && lit.has(parent[i])) ? 1 : linksStrength(DIM));
+  for (const i of ways) aims.set(i, !dimming || (lit.has(i) && lit.has(parent[i])) ? 1 : low);
   return aims;
 }
 
 /// One frame's step, `step` milliseconds long, of a brightness from `was` towards `to`: about two thirds of the way in
 /// [`FADE_MS`], going down or up alike, so that nothing lit jumps as the light moves or goes out.
-export function eased(was: number, to: number, step: number): number {
-  const next = was + (to - was) * (1 - Math.exp(-step / FADE_MS));
+export function eased(was: number, to: number, step: number, ms = FADE_MS): number {
+  const next = was + (to - was) * (1 - Math.exp(-step / ms));
   return Math.abs(to - next) < SETTLED ? to : next;
 }
 
 /// One frame's step of a brightness from `was` towards `to`, going up at once and down as [`eased`] goes: what the
 /// pointer comes onto lights without waiting.
-export function dimmed(was: number, to: number, step: number): number {
-  return to >= was ? to : eased(was, to, step);
+export function dimmed(was: number, to: number, step: number, ms = FADE_MS): number {
+  return to >= was ? to : eased(was, to, step, ms);
 }
 
 /// How near its aim an eased value is taken to be there: nearer than this, it is set to its aim, so that what eases
@@ -807,6 +816,7 @@ export function themed(): typeof LIGHT {
     halted: token('--red', LIGHT.halted),
     red: token('--red', LIGHT.red),
     orange: token('--orange', LIGHT.orange),
+    followStar: token('--follow-star', LIGHT.followStar),
     green: token('--green', LIGHT.green),
     amber: token('--orange-text', LIGHT.amber),
     onTag: token('--on-colour', LIGHT.onTag),
@@ -1365,6 +1375,14 @@ export class SnapScene {
   private map = new Container();
   private mapFrame = new Graphics();
   private mapBars = new Graphics();
+  /// The pieces of the items the owner follows, drawn again over the others in gold, shown while the owner holds `f`.
+  private mapFollowed = new Graphics();
+  /// The part of the tree the screen shows, over the pieces, which does not dim while the owner holds `f`.
+  private mapView = new Graphics();
+  /// The pieces, the others and those followed, and the part shown, cut to the frame together.
+  private mapPieces = new Container();
+  /// How far the map has gone towards showing only what the owner follows, from 0 to 1, eased as the tree dims.
+  private mapSpot = 0;
   private mapMask = new Graphics();
   /// How large the tree is drawn, as a part of its full size in hundredths, at the map's bottom right, on a patch of the
   /// page's ground so that the pieces under it do not cross it.
@@ -1501,6 +1519,11 @@ export class SnapScene {
   /// While the console's search is open, the items it finds, by number: lit as the items in focus are, every other
   /// item dimmed, all of them while it finds nothing; none while it is closed.
   private found: number[] | null = null;
+  /// Whether the owner holds `f` with no item selected: the items they follow are lit and every other dimmed, as the
+  /// search does.
+  private followedLit = false;
+  /// Whether the tree still comes back from the dimming `f` asked for, which it does as quickly as it went.
+  private followedLeaving = false;
   /// Where the tree is shown ([`View`]); and the row at the middle of the screen the wheel has taken it to, which `at`
   /// glides towards.
   private zoom = 1;
@@ -3144,10 +3167,11 @@ export class SnapScene {
       .clear()
       .rect(MAP_PAD / 2, MAP_PAD / 2, wide - MAP_PAD, high - MAP_PAD)
       .fill(0xffffff);
-    this.mapBars.mask = this.mapMask;
+    this.mapPieces.addChild(this.mapBars, this.mapFollowed, this.mapView);
+    this.mapPieces.mask = this.mapMask;
     this.mapZoom?.destroy();
     this.mapZoom = this.styles === null ? null : new BitmapText({ text: '', style: this.styles.mono(PALETTE.muted) });
-    this.map.addChild(this.mapFrame, this.mapMask, this.mapBars, this.mapZoomGround);
+    this.map.addChild(this.mapFrame, this.mapMask, this.mapPieces, this.mapZoomGround);
     if (this.mapZoom !== null) this.map.addChild(this.mapZoom);
   }
 
@@ -3168,6 +3192,8 @@ export class SnapScene {
     const s = this.mapScale;
     const card = NODE_W * s;
     this.mapBars.clear();
+    this.mapFollowed.clear();
+    this.mapView.clear();
     const pieces: MapPiece[] = [];
     const unread: number[] = [];
     t.columns.forEach((col, d) => {
@@ -3177,6 +3203,9 @@ export class SnapScene {
         const gap = tall > 3 * MAP_GAP ? MAP_GAP : 0;
         const colour = this.mapColour(k);
         this.mapBars.rect(x, from, card, Math.max(0.5, tall - gap)).fill(colour);
+        if (this.shownItems[k].followed) {
+          this.mapFollowed.rect(x, from, card, Math.max(0.5, tall - gap)).fill(PALETTE.followStar);
+        }
         pieces.push({ id: this.ids[k], column: d, y: from, height: tall, colour });
       });
       // Level with an item with a message the owner has not read, a tick at the map's left edge.
@@ -3200,7 +3229,7 @@ export class SnapScene {
     // The part of the tree on the screen.
     const [fx, fy] = this.onMapAt(-this.left, this.at - height / ROW / 2);
     const frame = { x: fx, y: fy, width: width * s, height: height * s };
-    this.mapBars
+    this.mapView
       .rect(frame.x, frame.y, frame.width, frame.height)
       .fill({ color: PALETTE.ink, alpha: MAP_FRAME_FILL })
       .stroke({ color: PALETTE.faint, width: 1 });
@@ -3591,6 +3620,14 @@ export class SnapScene {
     this.found = ids;
   }
 
+  /// Lights the items the owner follows and dims every other, while `on`; lights and dims nothing again when not.
+  lightFollowed(on: boolean): void {
+    if (this.followedLit === on) return;
+    this.mark('followed');
+    this.followedLit = on;
+    this.followedLeaving = !on;
+  }
+
   /// Selects the item numbered `id`, or none.
   select(id: number | null): void {
     this.mark('select');
@@ -3959,14 +3996,25 @@ export class SnapScene {
       // default: no search is no items found.
       (this.found ?? []).flatMap((id) => (this.real.has(id) ? [this.real.get(id) as number] : [])),
     );
-    const aim = focus.size > 0 || chosen.size > 0 || searching ? DIM : 1;
-    this.dim = eased(this.dim, aim, step);
+    // While the owner holds `f`, every item is dimmed but those they follow, lit as the items found are.
+    const spot = this.followedLit;
+    const low = spot ? FOLLOW_DIM : DIM;
+    const aim = focus.size > 0 || chosen.size > 0 || searching || spot ? low : 1;
+    const fadeMs = spot || this.followedLeaving ? FOLLOW_FADE_MS : FADE_MS;
+    this.dim = eased(this.dim, aim, step, fadeMs);
     if (this.dim !== aim) easing = true;
-    const inLight = (i: number) => focus.has(i) || chosen.has(i) || finding.has(i);
+    else this.followedLeaving = false;
+    // On the map, while the owner holds `f`, every piece dims as the tree does and those followed show in gold.
+    this.mapSpot = eased(this.mapSpot, spot ? 1 : 0, step, FOLLOW_FADE_MS);
+    if (this.mapSpot !== (spot ? 1 : 0)) easing = true;
+    this.mapBars.alpha = 1 - this.mapSpot * (1 - FOLLOW_DIM);
+    this.mapFollowed.alpha = this.mapSpot;
+    const inLight = (i: number) =>
+      focus.has(i) || chosen.has(i) || finding.has(i) || (spot && this.shownItems[i].followed);
     for (const i of drawn) {
       const view = this.views[i];
-      const to = aim === 1 || inLight(i) ? 1 : DIM;
-      view.alpha = inLight(i) ? dimmed(view.alpha, to, step) : eased(view.alpha, to, step);
+      const to = aim === 1 || inLight(i) ? 1 : low;
+      view.alpha = inLight(i) ? dimmed(view.alpha, to, step, fadeMs) : eased(view.alpha, to, step, fadeMs);
       if (view.alpha !== to) easing = true;
     }
     // The way from each item whose work runs up to its root, lit in the colour of a running card's edge, with one
@@ -3974,14 +4022,17 @@ export class SnapScene {
     // drawn once, however many running items it is on. While something is lit, the links on its way stand at full
     // strength and the others dim with the items they join; each eases to its strength as the items do, so that none
     // jumps as the light moves or goes out.
-    const shining = new Set([...focus, ...chosen, ...finding]);
+    // While the owner holds `f`, a lit way between two items they follow stays lit and every other goes as dark as the
+    // items not followed.
+    const followedShown = spot ? drawn.filter((i) => this.shownItems[i].followed) : [];
+    const shining = new Set([...focus, ...chosen, ...finding, ...followedShown]);
     // A way's strength eases as its items' do, and what stands of it is drawn as strong by the alpha of its strokes,
     // and not built again. A root's dot is as strong as the ways from it are lit; another's as the way into its item.
-    for (const [i, to] of wayAims(this.runWays, t.parent, shining, aim !== 1)) {
+    for (const [i, to] of wayAims(this.runWays, t.parent, shining, aim !== 1, spot ? FOLLOW_DIM : linksStrength(DIM))) {
       const had = this.runStrength.get(i);
       const lights = shining.has(i) && shining.has(t.parent[i]);
       // default: a way not eased before starts at its aim.
-      this.runStrength.set(i, lights ? dimmed(had ?? to, to, step) : eased(had ?? to, to, step));
+      this.runStrength.set(i, lights ? dimmed(had ?? to, to, step, fadeMs) : eased(had ?? to, to, step, fadeMs));
     }
     const dotStrength = (k: number) =>
       t.parent[k] >= 0
@@ -4393,17 +4444,16 @@ export class SnapScene {
         lit.far.renderable = drawsAny(lit.far);
         lit.near.renderable = drawsAny(lit.near);
       }
-      // Each item the owner follows has a star at its card's top left corner, over everything, white with a grey edge
-      // and a faint glow, white where the page is dark and in the text's colour where it is light. It shrinks with the
-      // tree, slower than its card ([`FOLLOW_SHRINK`]).
+      // Each item the owner follows has a star at its card's top left corner, over everything, gold with a grey edge
+      // and a faint gold glow. It shrinks with the tree, slower than its card ([`FOLLOW_SHRINK`]).
       this.stars.clear();
       this.starsDrawn.clear();
       const shrunk = this.zoom ** FOLLOW_SHRINK;
       const onScreen = shrunk / this.zoom;
       const [r, edgeWidth] = [FOLLOW_STAR * onScreen, FOLLOW_EDGE * onScreen];
       let halos = 0;
-      const starFill = this.adds ? PALETTE.glowTo : PALETTE.card;
-      const starGlow = this.adds ? PALETTE.glowTo : PALETTE.ink;
+      const starFill = PALETTE.followStar;
+      const starGlow = PALETTE.followStar;
       for (const i of drawn) {
         if (!this.shownItems[i].followed || !isWhole(i)) continue;
         const b = cardBox(i);

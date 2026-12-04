@@ -34,6 +34,7 @@ const MEANINGS = [
   '--green-text',
   '--track-turn',
   '--mark-handed-in',
+  '--follow-star',
 ];
 
 describe('the tokens, with an accent picked', () => {

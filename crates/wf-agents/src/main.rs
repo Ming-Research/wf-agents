@@ -26,6 +26,7 @@ mod carried;
 mod installing;
 #[cfg(test)]
 mod names;
+mod processor;
 mod reference;
 mod running;
 #[cfg(test)]

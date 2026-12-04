@@ -840,6 +840,16 @@ export function ConsolePage({
         }
         return;
       }
+      // `f` held while no item is selected lights the items the owner follows and dims every other, until it is let
+      // go; with an item open in the window, the window's own `f` follows it. As the other keys, not in a field.
+      if (e.key === 'f') {
+        const to = e.target as HTMLElement | null;
+        if (e.ctrlKey || e.metaKey || e.altKey || selectedNow() !== null) return;
+        if (to && (to.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(to.tagName))) return;
+        e.preventDefault();
+        scene.current?.lightFollowed(true);
+        return;
+      }
       if (e.key === 'Escape' && overviewNow.current) {
         setOverviewNow.current(false);
         return;
@@ -894,8 +904,20 @@ export function ConsolePage({
         setWin({ open: false, byHand: false });
       } else scene.current?.select(null);
     };
+    // Letting `f` go, or the page losing the keyboard while it is held, lights and dims nothing again.
+    const up = (e: KeyboardEvent) => {
+      if (e.key === 'f') scene.current?.lightFollowed(false);
+    };
+    const lost = () => scene.current?.lightFollowed(false);
     window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', lost);
+    return () => {
+      window.removeEventListener('keydown', key);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', lost);
+      scene.current?.lightFollowed(false);
+    };
   }, [open, active]);
 
   // The item selected as the interface gives it, and its work's page, read when another is selected and again when
