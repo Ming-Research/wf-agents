@@ -98,6 +98,8 @@ unreviewed = "The work's head is {head}, which the review has not seen yet. The 
 # What the check says where a merge begun in the worktree is not committed: the check merges main into the branch, which
 # a merge under way would have taken back, and the engine takes back no merge it did not begin. It is shown to the owner,
 # whom the work waits for, and written into no block. Filled in a run: `{main}` the main branch's name; `{changes}` what
-# git says the worktree holds uncommitted.
+# git says the worktree holds uncommitted. `not_on_branch` is said where the worktree is not on the work's branch: `{dir}`
+# the worktree, `{at}` where it is (`no branch` where it is on none), `{branch}` the work's branch.
 [refused]
 merging = "A merge begun in the worktree is not committed. The check merges {main} into the branch, which that merge stands in the way of, and the engine takes back no merge it did not begin: finish the merge and commit it, or take it back, then let the work go on.\n{changes}"
+not_on_branch = "The worktree {dir} is on {at}, not on the work's branch {branch}, and the check commits on that branch, so it was not run. Put the worktree back on the branch, then let the work go on."

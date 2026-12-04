@@ -568,7 +568,7 @@ async fn a_run_that_uploads_no_junit_is_said_so_and_a_log_that_cannot_be_read_is
     assert!(
         said.contains(
             "The run uploaded no JUnit results the engine can read, so no test's result is known, and the engine reads \
-             no log to guess one: the run uploaded no artifact test-results."
+             no log to guess one: RUN-ARTIFACT-MISSING test-results."
         ),
         "{said}"
     );
@@ -780,6 +780,30 @@ async fn a_request_that_names_neither_a_test_nor_a_check_runs_nothing_and_pushes
     assert!(hub.trials().is_empty());
 }
 
+// A request from a worktree that is off the work's branch is refused before anything is read or pushed, in the tool's
+// words for it with where the worktree is and the branch it should be on, as a refusal and not as a check that could not
+// be run.
+#[tokio::test]
+async fn a_request_from_a_worktree_off_the_works_branch_runs_nothing_and_says_where_it_is() {
+    let hub = Hub::new();
+    hub.committed().await;
+    let place = hub.place();
+    crate::git::tests::run(&place.dir, &["switch", "-q", "-c", "elsewhere"]);
+    let said = hub
+        .named_check(&named(&["tools::tests::a"], &[]))
+        .await
+        .unwrap()
+        .expect("said");
+    let (dir, branch) = (place.dir.display().to_string(), place.reference());
+    let expected = flow::agents::fill(
+        &tool().github.expect("words").not_on_branch,
+        &[("dir", &dir), ("at", "refs/heads/elsewhere"), ("branch", &branch)],
+    );
+    assert_eq!(said, expected);
+    assert!(said.ends_with("Nothing was pushed."), "{said}");
+    assert!(hub.github().asked().is_empty(), "nothing was pushed or asked");
+}
+
 // A request that names nothing is told that a measurement may be named where the project declares one, in the words
 // the tool's own words use for it, and told nothing of measurements where it declares none.
 #[tokio::test]
@@ -923,15 +947,13 @@ async fn a_run_no_runner_took_is_cancelled_and_holds_what_asked() {
     tokio::time::resume();
     let failed = failed.expect_err("not run");
     assert!(
-        failed.why.starts_with(&format!(
-            "the run of fast.yml asked for on {head} never started: no runner took it after "
-        )),
+        failed.why.starts_with(&format!("RUN-NO-RUNNER fast.yml {head} after ")),
         "{failed}"
     );
     assert!(
-        failed.why.ends_with(
-            "(https://github.example/actions/runs/1000), none of 14900k is online, and the engine cancelled the run"
-        ),
+        failed
+            .why
+            .ends_with(" (https://github.example/actions/runs/1000) 14900k"),
         "{failed}"
     );
     assert_eq!(
@@ -963,9 +985,9 @@ async fn a_run_github_never_lists_holds_what_asked_as_a_fault_of_its_own() {
     tokio::time::resume();
     let failed = failed.expect_err("not run");
     assert!(
-        failed.why.starts_with(&format!(
-            "the run of fast.yml asked for on {head} never started: GitHub listed none after "
-        )),
+        failed
+            .why
+            .starts_with(&format!("RUN-NOT-LISTED fast.yml {head} after ")),
         "{failed}"
     );
     assert_eq!(
@@ -1043,6 +1065,26 @@ async fn results_githubs_fault_keeps_from_being_read_hold_what_asked_and_are_rea
         .await;
     assert!(said.expect("read").expect("run").contains("tools::tests::a"));
     assert_eq!(hub.dispatched().len(), 1, "one run on {head}");
+}
+
+// A run that ended, whose results GitHub refuses for a cause no wait mends, is said to have results that could not be
+// fetched, with what GitHub said: the run is not said to have uploaded none.
+#[tokio::test]
+async fn results_githubs_refusal_keeps_from_being_read_are_said_to_be_unfetched() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    hub.github().fast(&head, vec![], Some(("test-results", junit_green())));
+    hub.github().refuse_artifact(Some("HTTP 410: Gone"));
+    let said = hub
+        .named_check(&named(&["tools::tests::a"], &[]))
+        .await
+        .unwrap()
+        .expect("run");
+    assert!(
+        said.contains("RUN-ARTIFACT-NOT-FETCHED test-results: HTTP 410: Gone"),
+        "{said}"
+    );
+    assert!(!said.contains("RUN-ARTIFACT-MISSING"), "{said}");
 }
 
 // The log of a job that failed with nothing in the results to say why is read to say it: where GitHub cannot give it
@@ -1286,7 +1328,7 @@ async fn a_refusal_to_run_a_workflow_is_said_once_as_githubs() {
     let why = hub.named_check(&named(&["a"], &[])).await.expect_err("not run");
     assert_eq!(
         why,
-        format!("GitHub refused to run fast.yml on main for {head}: HTTP 422: No ref found for: main")
+        format!("RUN-DISPATCH-REFUSED fast.yml main {head}: HTTP 422: No ref found for: main")
     );
     assert_eq!(hub.dispatched().len(), 1, "asked once");
 }
@@ -1598,8 +1640,8 @@ async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_give
     );
     assert!(
         said.contains(
-            "What it measured is not known, and the engine reads no log to guess it: the run uploaded no \
-                       artifact measurement."
+            "What it measured is not known, and the engine reads no log to guess it: RUN-ARTIFACT-MISSING \
+             measurement."
         ),
         "{said}"
     );
@@ -1639,7 +1681,7 @@ async fn a_failed_measurement_is_said_with_its_step_and_a_file_not_as_declared_i
     let said = hub.named_check(&measured(&["compare"])).await.unwrap().expect("run");
     assert!(
         said.contains(
-            "What it measured is not known, and the engine reads no log to guess it: the artifact measurement: \
+            "What it measured is not known, and the engine reads no log to guess it: RUN-ARTIFACT-UNREAD measurement: \
              bench.csv has no column p99_ms, which the measurement's declaration names as a metric."
         ),
         "{said}"
@@ -2312,7 +2354,7 @@ async fn a_file_of_seconds_that_cannot_be_read_fails_the_reading_of_the_artifact
     )
     .await;
     assert!(
-        said.contains("the artifact test-results: test/rust.seconds.csv, line 3: the seconds"),
+        said.contains("RUN-ARTIFACT-UNREAD test-results: test/rust.seconds.csv, line 3: the seconds"),
         "{said}"
     );
     let [read] = timed_of(&events)[..] else {

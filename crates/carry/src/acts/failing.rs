@@ -159,6 +159,41 @@ mod tests {
         assert_eq!((refused.hindrance, refused.kind), (None, None));
     }
 
+    // The host's refusal to start a workflow is said in the tool's words, which hold what the host said: a refusal whose
+    // words are the network's, as the file's words give it, is still held as the network's, and any other is not.
+    #[test]
+    fn a_refusal_to_run_a_workflow_said_in_the_tools_words_is_still_told_by_what_the_host_said() {
+        let text = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../flow/agents/tools/run_tests.toml"
+        ));
+        let tool: flow::agents::Tool = toml::from_str(text).expect("the file of run_tests reads");
+        let words = tool.run.expect("the file says what it tells of a run").dispatch_refused;
+        let said = |why: &str| {
+            Failed::from(why.to_string()).said(|why| {
+                flow::agents::fill(
+                    &words,
+                    &[
+                        ("workflow", "fast.yml"),
+                        ("main", "main"),
+                        ("commit", "abc"),
+                        ("why", &why),
+                    ],
+                )
+            })
+        };
+        let gone = told(said("Post \"https://api.github.com\": net/http: TLS handshake timeout"));
+        assert_eq!(
+            gone.hindrance,
+            Some(Hindrance {
+                obstacle: Obstacle::Network,
+                retry: None
+            })
+        );
+        let refused = told(said("HTTP 422: No ref found for: main"));
+        assert_eq!((refused.hindrance, refused.kind), (None, None));
+    }
+
     // A push that git gives up on a connection too slow (the engine's own `http.lowSpeedLimit`) says so beside the lost
     // connection: it is the network's by words the list has already, as the engine's records of 2026-11-23 show it.
     #[test]

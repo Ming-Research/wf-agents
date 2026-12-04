@@ -828,7 +828,9 @@ pub(crate) async fn check(
     let (commit, took_in, set_aside, main) = {
         let _held = repository.lock().await;
         git::configuration(project, place).await?;
-        git::on_branch(place).await?;
+        if let Some(off) = git::on_branch(place).await? {
+            return Err(Failed::refused(fill(&words.refused.not_on_branch, &off.slots())));
+        }
         let main = host.main().await?;
         reads(&main);
         // The configuration is refused again after the host's read, a fetch on GitHub: what follows works out and makes
@@ -2734,10 +2736,17 @@ pub(crate) mod tests {
         let main = run(&repo.project.repo, &["rev-parse", "main"]);
         let started = start_with(&repo, &Fake::new(&main)).await.unwrap();
         run(&started.place.dir, &["switch", "-q", "-c", "elsewhere"]);
-        let failed = check_with(&repo, &Fake::new(&main), &mut Stop::never())
+        let host = Fake::new(&main);
+        let failed = check_failing(&repo, &host, &mut Stop::never())
             .await
             .expect_err("it fails");
-        assert!(failed.contains("not on the work's branch"), "{failed}");
+        let (dir, branch) = (started.place.dir.display().to_string(), started.place.reference());
+        let words = fill(
+            &words().check.refused.not_on_branch,
+            &[("dir", &dir), ("at", "refs/heads/elsewhere"), ("branch", &branch)],
+        );
+        assert_eq!(failed, Failed::refused(words));
+        assert!(host.asked().is_empty(), "the host is not asked: {:?}", host.asked());
     }
 
     #[tokio::test]

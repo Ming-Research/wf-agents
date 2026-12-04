@@ -883,7 +883,9 @@ impl<A: Api> GitHub<A> {
             .ok_or("the words of run_tests (agents/tools/run_tests.toml) have no [github]")?;
         git::worktree(place)?;
         git::configuration(&self.project, place).await?;
-        git::on_branch(place).await?;
+        if let Some(off) = git::on_branch(place).await? {
+            return Ok(Some(fill(&words.not_on_branch, &off.slots())));
+        }
         // Only what is named is run: a request that names nothing is the agent's to ask again, and the full workflows
         // are the check before the merge's.
         if named.is_empty() {

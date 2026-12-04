@@ -45,7 +45,7 @@ use std::time::Duration;
 
 use driver::red_main::{Known, RedCheck, RedTest};
 use driver::timed::{Judged, Merge, slower};
-use flow::agents::{Ci, CiFast, CiFull, Measurement, MeasurementWords, ResultWords, Tool, fill};
+use flow::agents::{Ci, CiFast, CiFull, Measurement, MeasurementWords, ResultWords, RunWords, Tool, fill};
 use store::WorkNumber;
 use uuid::Uuid;
 
@@ -837,6 +837,11 @@ impl<A: Api> GitHub<A> {
             .tool
             .as_ref()
             .ok_or_else(|| "the words of run_tests (agents/tools/run_tests.toml) are not given".to_string())
+    }
+
+    /// What is said where the run asked of the host cannot be had, as the tool's file gives it.
+    fn run_words(&self) -> Result<&RunWords, String> {
+        (self.tool()?.run.as_ref()).ok_or_else(|| "the words of run_tests have no [run]".to_string())
     }
 
     /// The budget of what asked, in whole seconds: for a call of `run_tests`, the project's `ci.fast.budget`, or else
@@ -1914,6 +1919,7 @@ impl<A: Api> GitHub<A> {
     ) -> Result<Option<Ran<R::Read>>, Failed> {
         let workflow = plan.workflow;
         let main = &self.project.main;
+        let said = self.run_words()?;
         let (fast, slow) = (self.config.fast_poll, self.config.slow_poll);
         let start = self.config.start;
         let Some((asked, _, _)) = self.runs_of(plan, Duration::ZERO, Seeking::Earlier, stop).await? else {
@@ -1923,7 +1929,17 @@ impl<A: Api> GitHub<A> {
         let cancelled: Vec<u64> = (asked.iter()).filter(|r| r.cancelled).map(|r| r.id).collect();
         if asked.len() == cancelled.len() {
             (self.api.dispatch(workflow, main, &plan.inputs).await).map_err(|failed| {
-                failed.said(|why| format!("GitHub refused to run {workflow} on {main} for {commit}: {why}"))
+                failed.said(|why| {
+                    fill(
+                        &said.dispatch_refused,
+                        &[
+                            ("workflow", workflow),
+                            ("main", main),
+                            ("commit", commit),
+                            ("why", &why),
+                        ],
+                    )
+                })
             })?;
         } else {
             // The run asked for before is found: it is followed by its number from here, which the latest runs may not
@@ -2002,10 +2018,11 @@ impl<A: Api> GitHub<A> {
                     break run;
                 }
                 None if began.elapsed() >= start => {
+                    let waited = super::span(start);
                     return Err(Failed::held(
-                        format!(
-                            "the run of {workflow} asked for on {commit} never started: GitHub listed none after {}",
-                            super::span(start)
+                        fill(
+                            &said.not_listed,
+                            &[("workflow", workflow), ("commit", commit), ("waited", &waited)],
                         ),
                         Obstacle::Fault,
                         None,
@@ -2021,26 +2038,30 @@ impl<A: Api> GitHub<A> {
                     let online = self.online(plan.runner).await;
                     waiting.asked(now, start, matches!(online, Online::Yes));
                     let (asked_of, waited) = (plan.runner, super::span(waiting.waited(now)));
-                    let never = format!("the run of {workflow} asked for on {commit} never started");
                     // Listed at once as queued where no runner is online: given up as never started, not waited for
                     // until the run would time out.
-                    let said = match online {
+                    let never = |text: &str, why: &str| {
+                        fill(
+                            text,
+                            &[
+                                ("workflow", workflow),
+                                ("commit", commit),
+                                ("waited", waited.as_str()),
+                                ("url", run.url.as_str()),
+                                ("runner", asked_of),
+                                ("why", why),
+                            ],
+                        )
+                    };
+                    let never = match online {
                         Online::Yes => None,
                         _ if under_way => None,
-                        Online::No => Some(format!(
-                            "{never}: no runner took it after {waited} ({}), none of {asked_of} is online, and the \
-                             engine cancelled the run",
-                            run.url
-                        )),
-                        Online::Unknown(why) => Some(format!(
-                            "{never}: no runner took it after {waited} ({}), the engine could not tell whether a \
-                             runner of {asked_of} is online ({why}), and cancelled the run",
-                            run.url
-                        )),
+                        Online::No => Some(never(&said.no_runner, "")),
+                        Online::Unknown(why) => Some(never(&said.runner_unknown, &why)),
                     };
-                    if let Some(said) = said {
+                    if let Some(never) = never {
                         self.api.cancel(run.id).await?;
-                        return Err(Failed::held(said, Obstacle::NoRunner, None));
+                        return Err(Failed::held(never, Obstacle::NoRunner, None));
                     }
                 }
                 // The run is cancelled once, and waited for: what its jobs say before the cancel takes effect is not
@@ -2074,6 +2095,7 @@ impl<A: Api> GitHub<A> {
             .result
             .as_ref()
             .ok_or("the words of run_tests have no [result]")?;
+        let artifact = |text: &str, why: &str| fill(text, &[("name", plan.results), ("why", why)]);
         // A run that ended cancelled by the engine, or that GitHub had not ended, found nothing: no result is known.
         let mut steps = Vec::new();
         let results = if cancelled_at.is_some() && (unended || run.cancelled) {
@@ -2086,20 +2108,20 @@ impl<A: Api> GitHub<A> {
                     // The seconds of the steps are read whether or not the tests' results are, as a run that only linted
                     // has none of the tests'; a file of seconds that cannot be read fails the reading of the artifact, as a
                     // JUnit file does.
-                    let read = (reader.read(&files)).map_err(|why| format!("the artifact {}: {why}", plan.results));
+                    let read = (reader.read(&files)).map_err(|why| artifact(&said.artifact_unread, &why));
                     match reader.seconds(&files) {
                         Ok(found) => {
                             steps = found;
                             read
                         }
-                        Err(why) => Err(format!("the artifact {}: {why}", plan.results)),
+                        Err(why) => Err(artifact(&said.artifact_unread, &why)),
                     }
                 }
-                Ok(None) => Err(format!("the run uploaded no artifact {}", plan.results)),
+                Ok(None) => Err(artifact(&said.artifact_missing, "")),
                 // GitHub's limit, or its own fault, keeps the results from being read for now: not a run without
                 // results.
                 Err(failed) if failed.hindrance.is_some() => return Err(failed),
-                Err(why) => Err(format!("the artifact {} could not be fetched: {why}", plan.results)),
+                Err(why) => Err(artifact(&said.artifact_not_fetched, &why.to_string())),
             }
         };
         let ends = self.step_ends(&jobs, &reader.unexplained(&jobs, &results)).await?;
@@ -2246,11 +2268,11 @@ impl<A: Api> GitHub<A> {
             mine.push(run);
         }
         if mine.is_empty() && !found.all && seeking == Seeking::Earlier {
+            let said = self.run_words()?;
             let Some(began) = stop.began_at() else {
-                return Err(Failed::refused(format!(
-                    "the runs of {} that GitHub lists first are not all of them, and the time the call began is not \
-                     known, so whether the run asked for on it was made cannot be told",
-                    plan.workflow
+                return Err(Failed::refused(fill(
+                    &said.runs_unknown_began,
+                    &[("workflow", plan.workflow)],
                 )));
             };
             let from = began.0.saturating_sub(RUN_CLOCK_MARGIN.as_millis() as u64);
@@ -2263,11 +2285,10 @@ impl<A: Api> GitHub<A> {
                     .filter(|r| r.title.contains(&plan.call))
                     .collect();
                 if mine.is_empty() && !window.complete {
-                    return Err(Failed::refused(format!(
-                        "GitHub lists at most the latest {WINDOW} runs of {} made since a time, and the call began \
-                         before the oldest of them ({}), so whether the run asked for on it was made cannot be told",
-                        plan.workflow,
-                        super::gh::stamp(began.0 / 1000)
+                    let (most, since) = (WINDOW.to_string(), super::gh::stamp(began.0 / 1000));
+                    return Err(Failed::refused(fill(
+                        &said.runs_window_passed,
+                        &[("workflow", plan.workflow), ("most", &most), ("since", &since)],
                     )));
                 }
             }

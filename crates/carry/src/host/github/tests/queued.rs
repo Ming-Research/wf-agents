@@ -117,15 +117,11 @@ async fn a_run_that_waits_where_no_runner_of_its_kind_is_online_is_cancelled_say
         tokio::time::resume();
         let why = why.expect_err("not run");
         assert!(
-            why.starts_with(&format!(
-                "the run of fast.yml asked for on {head} never started: no runner took it after "
-            )),
+            why.starts_with(&format!("RUN-NO-RUNNER fast.yml {head} after ")),
             "{runners:?}: {why}"
         );
         assert!(
-            why.ends_with(
-                "(https://github.example/actions/runs/1000), none of 14900k is online, and the engine cancelled the run"
-            ),
+            why.ends_with(" (https://github.example/actions/runs/1000) 14900k"),
             "{runners:?}: {why}"
         );
         assert_eq!(cancelled(&hub), [1000], "{runners:?}");
@@ -154,12 +150,7 @@ async fn two_full_runs_no_runner_takes_are_each_cancelled_as_never_started_after
     let took = began.elapsed();
     tokio::time::resume();
     let why = why.expect_err("not run");
-    assert!(
-        why.starts_with(&format!(
-            "the run of ci.yml asked for on {head} never started: no runner took it after "
-        )),
-        "{why}"
-    );
+    assert!(why.starts_with(&format!("RUN-NO-RUNNER ci.yml {head} after ")), "{why}");
     assert!(took >= window, "{took:?}");
     // Each run kept its own window: the two were cancelled together, not a window apart as they would be if the second's
     // window began once the first was cancelled.
@@ -187,12 +178,9 @@ async fn a_run_is_cancelled_saying_it_could_not_be_told_where_the_runners_cannot
     tokio::time::resume();
     let why = why.expect_err("not run");
     assert!(
-        why.contains(
-            "the engine could not tell whether a runner of 14900k is online (HTTP 403: Resource not accessible"
-        ),
+        why.contains(" 14900k (HTTP 403: Resource not accessible") && why.starts_with("RUN-RUNNER-UNKNOWN fast.yml "),
         "{why}"
     );
-    assert!(!why.contains("none of 14900k is online"), "{why}");
     assert_eq!(cancelled(&hub), [1000]);
     // A layer read that lists none, beside one refused, is no more known: the refused one may list one.
     let hub = on_14900k(Hub::new());
@@ -202,10 +190,7 @@ async fn a_run_is_cancelled_saying_it_could_not_be_told_where_the_runners_cannot
     let (why, ()) = tokio::join!(asking(&hub), stopped_once_asked(&hub, 1));
     tokio::time::resume();
     let why = why.expect_err("not run");
-    assert!(
-        why.contains("could not tell whether a runner of 14900k is online"),
-        "{why}"
-    );
+    assert!(why.starts_with("RUN-RUNNER-UNKNOWN fast.yml "), "{why}");
 }
 
 // GitHub's own machines are never offline: a run on them that waits is waited for, and the runners are not asked after.
@@ -348,7 +333,10 @@ async fn a_started_run_whose_jobs_wait_where_no_runner_is_online_is_timed_and_no
     let (said, ()) = tokio::join!(asking(&hub), stopped_once_asked(&hub, 1));
     tokio::time::resume();
     let said = said.expect("said").expect("nothing stopped it");
-    assert!(!said.contains("never started"), "{said}");
+    assert!(
+        !said.contains("RUN-NO-RUNNER") && !said.contains("RUN-RUNNER-UNKNOWN"),
+        "{said}"
+    );
     assert!(
         said.contains("the run did not complete within 1 second, the time it may take, and the engine cancelled it"),
         "{said}"
@@ -443,12 +431,10 @@ async fn a_queued_run_none_of_whose_jobs_started_is_cancelled_as_never_started()
     tokio::time::resume();
     let why = why.expect_err("not run");
     assert!(
-        why.starts_with(&format!(
-            "the run of fast.yml asked for on {head} never started: no runner took it after "
-        )),
+        why.starts_with(&format!("RUN-NO-RUNNER fast.yml {head} after ")),
         "{why}"
     );
-    assert!(why.contains("none of 14900k is online"), "{why}");
+    assert!(why.ends_with(" 14900k"), "{why}");
     assert_eq!(cancelled(&hub), [1000]);
     assert!(!hub.github().jobs_looked().is_empty(), "its jobs were read");
 }

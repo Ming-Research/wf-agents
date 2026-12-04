@@ -32,3 +32,7 @@ The time bar finds what a work waited for by looking at the two ends of a run of
 The time bar asks the engine's `held`, as the page does, whether another work's turn keeps a run at rest from its next round, at up to twice the time to draw a bar that mostly waits for the turn.
 - replaced: The time bar judging for itself whether another work's turn kept a run at rest from a round was on main; the owner changed it, because it could differ from the engine where the next step is not a round (data: `research/flow-versions/turn-bar-cost.md`).
 - rejected: an agent proposed `engine::held` taking records apart from the work, with the run's log not scanned for each failed round; the owner rejected it, because it could save only part of the cost, the run's log still being read, and how much was not measured.
+
+### decision the-version-keeps-the-words-the-flow-says-and-the-page-says-them-from-it
+A version keeps with the flow's own files every file beside the flows that the engine says words from; the engine and, beside an engine, the page say the words of those files, not the disk's.
+- replaced: The engine reading the files beside the flows from the disk apart from its version's files, and the page reading them from the disk at each request, was on main; the owner changed it, because the page said words the engine did not run (principle the-past-as-it-ran).

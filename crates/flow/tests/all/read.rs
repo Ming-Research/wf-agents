@@ -32,9 +32,13 @@ fn a_directory_with_cells_is_read_one_file_to_a_thing_with_what_it_may_use_besid
     write("../data/more/answers.toml", "shown = true");
     write("../triggers/on_main.toml", "not read with the flow");
     write("../agents/rules/rules.toml", "[general]\nfile = \"general.md\"");
-    write("../agents/rules/general.md", "not read with the flow");
+    // Every `.toml` and `.md` file beside the flows under `agents/`, as deep as it is: what the engine says is kept with
+    // the flow's version.
+    write("../agents/rules/general.md", "Be careful.");
     write("../agents/waits.toml", "[paused]");
-    write("../agents/session.toml", "not read with the flow");
+    write("../agents/session.toml", "parts = []");
+    write("../agents/return/fields/deep/more.toml", "words = \"deep\"");
+    write("../agents/notes.txt", "not toml or Markdown");
     write("../other/flow.toml", "another flow, not read with this one");
 
     let source = read(&dir);
@@ -49,7 +53,10 @@ fn a_directory_with_cells_is_read_one_file_to_a_thing_with_what_it_may_use_besid
     assert_eq!(
         source.files.keys().map(String::as_str).collect::<Vec<_>>(),
         [
+            "../agents/return/fields/deep/more.toml",
+            "../agents/rules/general.md",
             "../agents/rules/rules.toml",
+            "../agents/session.toml",
             "../agents/waits.toml",
             "../data/more/answers.toml",
             "../data/request.toml",
@@ -63,6 +70,45 @@ fn a_directory_with_cells_is_read_one_file_to_a_thing_with_what_it_may_use_besid
         ]
     );
     assert_eq!(source.files["../data/request.toml"], "from = \"owner\"");
+    assert_eq!(source.files["../agents/rules/general.md"], "Be careful.");
+}
+
+// A change of one word of a file beside the flows is a change of the flow's files, which a version is named by; and a
+// directory with no `agents/` beside it is read as before. Fails where the files under `agents/` that no flow reads
+// itself are left out of the files.
+#[test]
+fn a_word_changed_in_a_file_beside_the_flows_changes_the_files_of_the_flow() {
+    let base = std::env::temp_dir().join(format!("flow-read-beside-{}", std::process::id()));
+    let dir = base.join("one");
+    let write = |path: &str, text: &str| {
+        let path = dir.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write("flow.toml", "name = \"one\"");
+    let alone = read(&dir).unwrap().files();
+    assert_eq!(
+        alone.len(),
+        1,
+        "a directory with no `agents/` beside it holds only the flow's own files"
+    );
+    write(
+        "../agents/return/sent_back.toml",
+        "[faults]\nnot_a_test = \"`{block}` is not a test.\"",
+    );
+    let before = read(&dir).unwrap().files();
+    write(
+        "../agents/return/sent_back.toml",
+        "[faults]\nnot_a_test = \"`{block}` is no test.\"",
+    );
+    let after = read(&dir).unwrap().files();
+    fs::remove_dir_all(&base).unwrap();
+
+    let path = "../agents/return/sent_back.toml";
+    let text = |files: &[(String, String)]| files.iter().find(|(p, _)| p == path).map(|(_, t)| t.clone());
+    assert!(text(&before).is_some_and(|t| t.contains("is not a test")), "{before:?}");
+    assert!(text(&after).is_some_and(|t| t.contains("is no test")), "{after:?}");
+    assert_ne!(before, after);
 }
 
 #[test]
