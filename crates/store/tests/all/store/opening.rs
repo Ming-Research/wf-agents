@@ -42,9 +42,7 @@ fn a_file_made_before_is_opened_with_what_it_holds() {
                 "judged",
                 Time(START + 1),
                 &Work::default(),
-                &[],
-                None,
-                None,
+                Dependents::default(),
             )
             .expect("the item is added");
         store.save(work, &d.work).expect("the work is saved");
@@ -384,9 +382,7 @@ pub(crate) fn kept_in_flows(minute: &str, works: &[&Work], flows: &[store::KeptF
                     "judged",
                     Time(START + i as u64),
                     &Work::default(),
-                    &[],
-                    None,
-                    None,
+                    Dependents::default(),
                 )
                 .expect("the item is added");
             store.save(number, work).expect("the work is saved");
@@ -768,9 +764,7 @@ fn a_file_before_a_run_said_what_its_return_dealt_with_is_migrated_and_its_runs_
             "judged",
             Time(START),
             &Work::default(),
-            &[],
-            None,
-            None,
+            Dependents::default(),
         )
         .expect("the item is added");
     store.save(number, &new).expect("the work is saved");
@@ -1478,9 +1472,7 @@ fn an_item_kept_before_items_had_levels_is_opened_at_none() {
             "judged",
             Time(START),
             &Work::default(),
-            &[],
-            None,
-            None,
+            Dependents::default(),
         )
         .expect("the item is added");
     assert_eq!(store.items().unwrap()[1].level.as_deref(), Some("1"));
@@ -1515,8 +1507,7 @@ fn an_item_kept_before_items_had_projects_is_opened_with_none() {
             "judged",
             Time(START),
             &Work::default(),
-            &[],
-            None,
+            Dependents::default(),
         )
         .expect("the item is added, depending on the one kept before");
     let items = store.items().expect("the items are read");
@@ -1555,8 +1546,7 @@ fn an_item_kept_before_items_could_continue_anything_is_opened_continuing_nothin
             "judged",
             Time(START),
             &Work::default(),
-            &[],
-            None,
+            Dependents::default(),
         )
         .expect("the item is added");
     let items = store.items().expect("the items are read");

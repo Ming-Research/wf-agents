@@ -138,6 +138,15 @@ pub struct First {
     pub continues: Option<Continues>,
 }
 
+/// The items that come to depend on an item as it is added, with the change that makes them so: `why` is the reason for
+/// it and `by` who made it, each none where it is not known.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Dependents<'a> {
+    pub items: &'a [ItemNumber],
+    pub why: Option<&'a str>,
+    pub by: Option<&'a Actor>,
+}
+
 /// A change made to an item, at this time, and why, as whoever made it said; none for a change kept before changes
 /// said why. `by` is who made it; none for a change kept before who made it was kept.
 #[derive(Clone, Debug, PartialEq, Eq)]

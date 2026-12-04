@@ -162,8 +162,8 @@ use flow::agents::{Tool, fill};
 pub use outage::{Candidate, Check, Checked, Found, Limit, Move, Outage, OutsideSpan, Service, Until};
 pub use refused::{Lacks, Source, clause as refused_clause, no_one_clause};
 use store::{
-    AccountAct, AccountKind, AccountRecord, AccountTaker, Change, Continues, First, Item, ItemChange, ItemNumber,
-    Mains, NewObservation, StopAct, StopRecord, Storage, WorkHead, WorkNumber,
+    AccountAct, AccountKind, AccountRecord, AccountTaker, Change, Continues, Dependents, First, Item, ItemChange,
+    ItemNumber, Mains, NewObservation, StopAct, StopRecord, Storage, WorkHead, WorkNumber,
 };
 use turn::Turned;
 use versions::Installed;
@@ -1589,7 +1589,17 @@ impl Driver {
             }
         })?;
         let (item, number) = (self.store)
-            .add(&first, &new.flow, now, &work, &under, Some(ADDED_UNDER), Some(by))
+            .add(
+                &first,
+                &new.flow,
+                now,
+                &work,
+                Dependents {
+                    items: &under,
+                    why: Some(ADDED_UNDER),
+                    by: Some(by),
+                },
+            )
             .map_err(|fault| self.stop(Fault::Store(fault), false))?;
         let crowded = (crowded.into_iter())
             .map(|crowded| Crowded {

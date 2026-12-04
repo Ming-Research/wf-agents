@@ -67,11 +67,9 @@ impl Storage for Failing {
         flow: &str,
         at: Time,
         first: &Work,
-        under: &[ItemNumber],
-        why: Option<&str>,
-        by: Option<&work::Actor>,
+        dependents: store::Dependents<'_>,
     ) -> Result<(ItemNumber, WorkNumber), store::Fault> {
-        self.store.add(item, flow, at, first, under, why, by)
+        self.store.add(item, flow, at, first, dependents)
     }
 
     fn change(

@@ -34,7 +34,13 @@ fn items_and_their_works_are_numbered_from_one_in_the_order_they_are_added_with_
     assert_eq!(store.items(), Ok(vec![]));
     assert_eq!(store.works(), Ok(vec![]));
     assert_eq!(
-        store.add(&first("first", "2", &[]), "judged", Time(10), &nothing, &[], None, None),
+        store.add(
+            &first("first", "2", &[]),
+            "judged",
+            Time(10),
+            &nothing,
+            Dependents::default()
+        ),
         Ok((ItemNumber(1), WorkNumber(1)))
     );
     assert_eq!(
@@ -43,16 +49,20 @@ fn items_and_their_works_are_numbered_from_one_in_the_order_they_are_added_with_
             "other",
             Time(20),
             &nothing,
-            &[],
-            None,
-            None
+            Dependents::default()
         ),
         Ok((ItemNumber(2), WorkNumber(2)))
     );
     // What it depends on is kept in the order of the numbers, each once.
     let on = [ItemNumber(2), ItemNumber(1), ItemNumber(2)];
     assert_eq!(
-        store.add(&first("third", "2", &on), "judged", Time(30), &nothing, &[], None, None),
+        store.add(
+            &first("third", "2", &on),
+            "judged",
+            Time(30),
+            &nothing,
+            Dependents::default()
+        ),
         Ok((ItemNumber(3), WorkNumber(3)))
     );
     assert_eq!(
@@ -78,10 +88,22 @@ fn each_item_keeps_the_level_it_was_added_at() {
     let mut store = Store::in_memory().expect("the store opens");
     let nothing = Work::default();
     store
-        .add(&first("easy", "1", &[]), "judged", Time(10), &nothing, &[], None, None)
+        .add(
+            &first("easy", "1", &[]),
+            "judged",
+            Time(10),
+            &nothing,
+            Dependents::default(),
+        )
         .unwrap();
     store
-        .add(&first("hard", "3", &[]), "judged", Time(20), &nothing, &[], None, None)
+        .add(
+            &first("hard", "3", &[]),
+            "judged",
+            Time(20),
+            &nothing,
+            Dependents::default(),
+        )
         .unwrap();
     let levels =
         |store: &Store| -> Vec<Option<String>> { store.items().unwrap().into_iter().map(|i| i.level).collect() };
@@ -106,7 +128,13 @@ fn an_item_depending_on_one_the_store_does_not_have_is_refused_and_nothing_is_ad
     let mut store = Store::in_memory().expect("the store opens");
     let nothing = Work::default();
     store
-        .add(&first("first", "2", &[]), "judged", Time(10), &nothing, &[], None, None)
+        .add(
+            &first("first", "2", &[]),
+            "judged",
+            Time(10),
+            &nothing,
+            Dependents::default(),
+        )
         .expect("the item is added");
     // Its own number: the item would depend on itself.
     assert_eq!(
@@ -115,9 +143,7 @@ fn an_item_depending_on_one_the_store_does_not_have_is_refused_and_nothing_is_ad
             "judged",
             Time(20),
             &nothing,
-            &[],
-            None,
-            None
+            Dependents::default()
         ),
         Err(Fault::NoSuchDependency(ItemNumber(2)))
     );
@@ -128,9 +154,7 @@ fn an_item_depending_on_one_the_store_does_not_have_is_refused_and_nothing_is_ad
             "judged",
             Time(20),
             &nothing,
-            &[],
-            None,
-            None
+            Dependents::default()
         ),
         Err(Fault::NoSuchDependency(ItemNumber(3)))
     );
@@ -143,9 +167,7 @@ fn an_item_depending_on_one_the_store_does_not_have_is_refused_and_nothing_is_ad
             "judged",
             Time(30),
             &nothing,
-            &[],
-            None,
-            None
+            Dependents::default()
         ),
         Ok((ItemNumber(2), WorkNumber(2)))
     );
@@ -164,9 +186,7 @@ fn what_is_kept_of_a_work_from_its_start_is_added_with_its_item() {
                 "judged",
                 Time(START),
                 &started.work,
-                &[],
-                None,
-                None,
+                Dependents::default(),
             )
             .expect("the item is added");
         work
@@ -211,9 +231,7 @@ fn an_item_whose_work_cannot_be_kept_is_not_added() {
             "judged",
             Time(START),
             &wrong,
-            &[],
-            None,
-            None
+            Dependents::default()
         ),
         Err(Fault::Database(_))
     ));
@@ -228,9 +246,7 @@ fn an_item_whose_work_cannot_be_kept_is_not_added() {
             "judged",
             Time(START),
             &Work::default(),
-            &[],
-            None,
-            None
+            Dependents::default()
         ),
         Ok((ItemNumber(1), WorkNumber(1)))
     );
@@ -282,7 +298,7 @@ fn an_item_is_added_continuing_a_branch_or_a_pull_request_and_read_back_with_it_
         (30, None),
     ] {
         store
-            .add(&continuing(what), "judged", Time(at), &nothing, &[], None)
+            .add(&continuing(what), "judged", Time(at), &nothing, Dependents::default())
             .expect("the item is added");
     }
     let items = store.items().expect("the items are read");
@@ -324,10 +340,22 @@ fn an_item_added_under_items_is_depended_on_by_them_as_it_is_added() {
     let mut store = Store::in_memory().expect("the store opens");
     let nothing = Work::default();
     store
-        .add(&first("one", "2", &[]), "judged", Time(10), &nothing, &[], None, None)
+        .add(
+            &first("one", "2", &[]),
+            "judged",
+            Time(10),
+            &nothing,
+            Dependents::default(),
+        )
         .expect("the first is added");
     store
-        .add(&first("two", "2", &[]), "judged", Time(20), &nothing, &[], None, None)
+        .add(
+            &first("two", "2", &[]),
+            "judged",
+            Time(20),
+            &nothing,
+            Dependents::default(),
+        )
         .expect("the second is added");
     let added = store
         .add(
@@ -335,9 +363,11 @@ fn an_item_added_under_items_is_depended_on_by_them_as_it_is_added() {
             "judged",
             Time(30),
             &nothing,
-            &[ItemNumber(1), ItemNumber(2)],
-            Some("Added under it."),
-            None,
+            Dependents {
+                items: &[ItemNumber(1), ItemNumber(2)],
+                why: Some("Added under it."),
+                by: None,
+            },
         )
         .expect("the third is added under both");
     assert_eq!(added, (ItemNumber(3), WorkNumber(3)));
@@ -378,9 +408,11 @@ fn an_item_added_under_items_is_depended_on_by_them_as_it_is_added() {
                 "judged",
                 Time(40),
                 &nothing,
-                &[ItemNumber(9)],
-                None,
-                None
+                Dependents {
+                    items: &[ItemNumber(9)],
+                    why: None,
+                    by: None
+                }
             )
             .is_err()
     );

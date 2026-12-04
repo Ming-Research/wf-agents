@@ -14,7 +14,13 @@ fn each_change_of_an_item_is_kept_in_order_with_why_and_the_item_is_read_as_they
     let mut store = Store::in_memory().expect("the store opens");
     let nothing = Work::default();
     store
-        .add(&first("first", "2", &[]), "judged", Time(10), &nothing, &[], None, None)
+        .add(
+            &first("first", "2", &[]),
+            "judged",
+            Time(10),
+            &nothing,
+            Dependents::default(),
+        )
         .unwrap();
     store
         .add(
@@ -22,13 +28,17 @@ fn each_change_of_an_item_is_kept_in_order_with_why_and_the_item_is_read_as_they
             "judged",
             Time(20),
             &nothing,
-            &[],
-            None,
-            None,
+            Dependents::default(),
         )
         .unwrap();
     store
-        .add(&first("third", "1", &[]), "judged", Time(30), &nothing, &[], None, None)
+        .add(
+            &first("third", "1", &[]),
+            "judged",
+            Time(30),
+            &nothing,
+            Dependents::default(),
+        )
         .unwrap();
     let made = [
         (ItemNumber(2), ItemChange::Title("the second, narrowed".into()), 40),
@@ -75,7 +85,7 @@ fn an_item_is_added_with_its_tags_and_read_back_with_them_in_order() {
     let mut tagged = first("tagged", "2", &[]);
     tagged.tags = vec!["page".into(), "engine".into()];
     store
-        .add(&tagged, "judged", Time(10), &Work::default(), &[], None)
+        .add(&tagged, "judged", Time(10), &Work::default(), Dependents::default())
         .unwrap();
     let items = store.items().expect("the items are read");
     assert_eq!(items[0].tags, ["engine", "page"]);
@@ -93,9 +103,7 @@ fn changes_made_together_are_kept_with_the_works_they_grew_or_none_of_them() {
             "judged",
             Time(START),
             &Work::default(),
-            &[],
-            None,
-            None,
+            Dependents::default(),
         )
         .unwrap();
     let before = store.items().unwrap();
@@ -130,9 +138,7 @@ fn a_change_of_an_item_or_onto_an_item_the_store_does_not_have_is_refused_and_no
             "judged",
             Time(10),
             &Work::default(),
-            &[],
-            None,
-            None,
+            Dependents::default(),
         )
         .unwrap();
     let before = store.items().unwrap();
@@ -323,7 +329,13 @@ fn what_an_item_continues_changes_as_each_change_leaves_it_and_each_is_kept_with
     let mut store = Store::in_memory().expect("the store opens");
     let nothing = Work::default();
     store
-        .add(&first("only", "2", &[]), "judged", Time(10), &nothing, &[], None, None)
+        .add(
+            &first("only", "2", &[]),
+            "judged",
+            Time(10),
+            &nothing,
+            Dependents::default(),
+        )
         .unwrap();
     let made = [
         (Some(Continues::Branch("old".to_string())), 20),

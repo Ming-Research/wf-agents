@@ -36,7 +36,7 @@ use engine::{Ask, Came, Effect, Event, Given, Handed, Spent, Time, Took, Work, h
 use flow::{Compiled, Has, Source, compile};
 use rusqlite::Connection;
 use rusqlite::types::Value;
-use store::{Storage, Store, WorkNumber};
+use store::{Dependents, Storage, Store, WorkNumber};
 use tempfile::TempDir;
 use work::{Fill, Filled, Moment};
 
@@ -181,9 +181,7 @@ fn first_work(store: &mut Store) -> WorkNumber {
             "judged",
             Time(START),
             &Work::default(),
-            &[],
-            None,
-            None,
+            Dependents::default(),
         )
         .expect("the item is added");
     work

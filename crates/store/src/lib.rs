@@ -77,7 +77,9 @@ use work::{Actor, LaunchId, Time, Work};
 
 pub use backups::{Backups, Failure, Kept, Records};
 pub use flows::{KeptFlow, KeptOutline};
-pub use items::{Change, Continues, First, Item, ItemChange, ItemNumber, TAG_CHARS, WorkHead, WorkNumber, tag_is_bad};
+pub use items::{
+    Change, Continues, Dependents, First, Item, ItemChange, ItemNumber, TAG_CHARS, WorkHead, WorkNumber, tag_is_bad,
+};
 pub use launches::{EndHow, LaunchEnd, LaunchRecord};
 pub use main_readings::{MainReadings, OfProject};
 pub use mains::{Detour, Mains, detours, settled};
@@ -378,18 +380,16 @@ pub trait Storage {
     /// name and what is kept of that work from its start, and gives their numbers. The item, the work and what is kept
     /// of it are added in one transaction: all of them or none, with the main dependency of each item it depends on
     /// as the item leaves it ([`Storage::mains`]). Which version of the flow the work runs on is the work's first
-    /// entry, a version the store keeps already. Each item `under` names, which must be in the store, comes to depend on
-    /// the item added, as a change of it made at the same time, in the same transaction, for the reason `why` says and
-    /// by `by`, as the changes of items are kept with theirs ([`Storage::change`]).
+    /// entry, a version the store keeps already. Each of the items of `dependents`, which must be in the store, comes
+    /// to depend on the item added, as a change of it made at the same time, in the same transaction, for the reason
+    /// and by the maker `dependents` says, as the changes of items are kept with theirs ([`Storage::change`]).
     fn add(
         &mut self,
         item: &First,
         flow: &str,
         at: Time,
         first: &Work,
-        under: &[ItemNumber],
-        why: Option<&str>,
-        by: Option<&Actor>,
+        dependents: Dependents<'_>,
     ) -> Result<(ItemNumber, WorkNumber), Fault>;
 
     /// Keeps a version of a flow where it is not kept already, and each of its files where no version holds it.
@@ -682,15 +682,14 @@ impl Storage for Store {
         flow: &str,
         at: Time,
         first: &Work,
-        under: &[ItemNumber],
-        why: Option<&str>,
-        by: Option<&Actor>,
+        dependents: Dependents<'_>,
     ) -> Result<(ItemNumber, WorkNumber), Fault> {
         let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let item = items::add_item(&tx, item, at)?;
-        let depends: Vec<(ItemNumber, ItemChange)> =
-            under.iter().map(|on| (*on, ItemChange::DependsOn(item))).collect();
-        items::change(&tx, at, why, by, &depends)?;
+        let depends: Vec<(ItemNumber, ItemChange)> = (dependents.items.iter())
+            .map(|on| (*on, ItemChange::DependsOn(item)))
+            .collect();
+        items::change(&tx, at, dependents.why, dependents.by, &depends)?;
         let work = items::add_work(&tx, item, flow, at)?;
         tables::save(&tx, work, first)?;
         mains::settle(&tx, Some(at), &[])?;
