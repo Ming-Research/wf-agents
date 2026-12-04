@@ -1032,7 +1032,10 @@ fn past(run: &Value) -> Option<Past> {
 /// A self-hosted runner as GitHub's REST API lists it.
 fn runner(runner: &Value) -> Runner {
     Runner {
+        // default: a runner GitHub gives no name is named by nothing, and no job is taken to have run on it.
+        name: runner["name"].as_str().unwrap_or_default().to_string(),
         online: runner["status"].as_str() == Some("online"),
+        busy: runner["busy"].as_bool(),
         labels: (runner["labels"].as_array().into_iter().flatten())
             .filter_map(|label| label["name"].as_str().map(str::to_string))
             .collect(),
@@ -1088,6 +1091,12 @@ fn job(job: &Value) -> Option<Check> {
         labels: (job["labels"].as_array().into_iter().flatten())
             .filter_map(|label| label.as_str().map(str::to_string))
             .collect(),
+        // A runner that took a job names it; GitHub gives null before one has, and a name of nothing is none.
+        runner: job["runner_name"]
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .map(str::to_string),
+        created: job["created_at"].as_str().and_then(millis),
         unsettled: None,
     })
 }

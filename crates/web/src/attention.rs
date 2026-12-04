@@ -147,7 +147,8 @@ pub enum Line {
     },
     /// The engine added this observation, at this time, and it stands until an item takes it in or it is deleted: for
     /// the work, which had ended and could not take what happened to it, so that the engine could not pause it, or to
-    /// say that a step became slower. A step that became slower from a commit no work merged is of no work.
+    /// say that a step became slower or that a CI machine's load went past the line of its own history. A step that
+    /// became slower from a commit no work merged is of no work, and a machine's load is no work's.
     Observed {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         of: Option<Of>,

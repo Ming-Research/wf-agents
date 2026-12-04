@@ -73,6 +73,11 @@ pub struct Check {
     /// The labels of the runner the job asked for (`runs-on`), as GitHub gives them: `self-hosted` and the labels of a
     /// runner of the owner's own, or the name of a machine of GitHub's.
     pub labels: Vec<String>,
+    /// The name of the runner that took it, as GitHub gives it; none where no runner has taken it, and where GitHub gives
+    /// none.
+    pub runner: Option<String>,
+    /// When GitHub created it, in milliseconds since 1970, to the second; none where GitHub gives no usable time.
+    pub created: Option<u64>,
     /// How long the job has been listed as not ended after the run it is of was listed as completed, where the host
     /// waited the time the run may take for it and gave the jobs as they stood with this one still pending or queued;
     /// none for every other job.
@@ -210,8 +215,12 @@ pub enum Jobs {
 /// A self-hosted runner, as far as the host reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Runner {
+    /// The name GitHub gives it, which a job it took names it by.
+    pub name: String,
     /// Whether it is connected to GitHub, busy or not.
     pub online: bool,
+    /// Whether it is running a job; none where GitHub does not say, which is neither busy nor idle.
+    pub busy: Option<bool>,
     /// The labels a workflow's `runs-on` names it by.
     pub labels: Vec<String>,
 }

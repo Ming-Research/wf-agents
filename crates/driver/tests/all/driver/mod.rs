@@ -24,6 +24,7 @@ mod judged;
 mod kept;
 mod launches;
 mod lines;
+mod loads;
 mod moving_on;
 mod opening;
 mod outage;

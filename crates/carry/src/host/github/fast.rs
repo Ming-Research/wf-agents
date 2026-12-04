@@ -43,6 +43,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
+use driver::load::{RunnersSeen, Seen as OfMachine};
 use driver::red_main::{Known, RedCheck, RedTest};
 use driver::timed::{Judged, Merge, slower};
 use flow::agents::{Ci, CiFast, CiFull, Measurement, MeasurementWords, ResultWords, RunWords, Tool, fill};
@@ -104,6 +105,44 @@ pub(super) struct Seen {
 
 /// The shared readings of each head of main, with the head, oldest first.
 pub(super) type Flights = std::sync::Mutex<Vec<(String, Arc<tokio::sync::Mutex<Seen>>)>>;
+
+/// A measurement's turn on a machine, held until this is dropped, and said to the engine while it is: the stretch in which
+/// measurements hold the machine is told from it.
+struct Holding<'a> {
+    stop: &'a Stop,
+    machine: String,
+    _turn: super::machines::Turn,
+}
+
+impl Drop for Holding<'_> {
+    fn drop(&mut self) {
+        self.stop.machine(&self.machine, OfMachine::Holds(None));
+    }
+}
+
+/// A run that waits in a machine's gate behind a measurement, said to the engine while it does, and that it no longer does
+/// where the wait ends however it ends: the runs a stretch of measurements holds back are told from it.
+struct Behind<'a> {
+    stop: &'a Stop,
+    machine: &'a str,
+    said: bool,
+}
+
+impl Behind<'_> {
+    /// Says it where the run has begun, or stopped, waiting behind a measurement since the last look.
+    fn is(&mut self, behind: bool) {
+        if behind != self.said {
+            self.said = behind;
+            self.stop.machine(self.machine, OfMachine::Behind(behind));
+        }
+    }
+}
+
+impl Drop for Behind<'_> {
+    fn drop(&mut self) {
+        self.is(false);
+    }
+}
 
 /// The runner that is GitHub's own machines, which a workflow's `runner` names `github`: they are never offline, and
 /// each run has a machine of its own.
@@ -537,14 +576,26 @@ fn judged<'a>(ran: &'a [Ran], tests: &'a [String]) -> Option<Vec<results::Row<'a
     Some(results::rows(tests, run))
 }
 
-/// The machine the job that reported a test ran on: where it ran on a self-hosted runner, the project's declared runner
-/// name among the labels it asked for; none where it asked for none of that name; where it ran on a machine of the
-/// host's, what its results file says of it, which is none where the file says none.
+/// The machine a job ran on as the engine names one, the runner label the projects declare: where the job asked for a
+/// self-hosted runner, the project's declared runner among the labels it asked for, however its case is written, named as
+/// the declaration names it; where it asked for none of that name, none, which says only that it is not known. A job on
+/// machines of GitHub's own, where the workflow's declared runner is those, is on `github`.
+pub(super) fn job_machine(job: &Check, declared: &str) -> Option<String> {
+    if job.labels.iter().any(|label| label == "self-hosted") {
+        return (job.labels.iter())
+            .any(|label| label.eq_ignore_ascii_case(declared))
+            .then(|| declared.to_string());
+    }
+    (declared == HOSTED).then(|| HOSTED.to_string())
+}
+
+/// The machine the job that reported a test ran on: where it ran on a self-hosted runner, [`job_machine`], the one rule
+/// of which machine a self-hosted job ran on, whatever the case its label is written in (GitHub matches a job to its
+/// runner by label without regard to case); where it ran on a machine of the host's, what its results file says of it,
+/// which is none where the file says none.
 pub(super) fn machine_of(job: Option<&Check>, declared: &str, said: Option<&String>) -> Option<String> {
     match job {
-        Some(job) if job.labels.iter().any(|label| label == "self-hosted") => {
-            job.labels.iter().find(|label| *label == declared).cloned()
-        }
+        Some(job) if job.labels.iter().any(|label| label == "self-hosted") => job_machine(job, declared),
         _ => said.cloned(),
     }
 }
@@ -638,6 +689,9 @@ fn reading(
                 queued_millis: job.queued.map(|seconds| seconds * 1000),
                 passed,
                 named_check: named.contains(&job.name),
+                machine: job_machine(job, declared),
+                runner: job.runner.clone(),
+                created_at: job.created,
             })
         })
         .collect();
@@ -1080,10 +1134,19 @@ impl<A: Api> GitHub<A> {
                 }
             }
         };
+        // The engine says while the turn is held, and that it no longer is where this ends, however it ends.
+        let held = turn.map(|turn| {
+            stop.machine(&declared.runner, OfMachine::Holds(Some(measuring.name.to_string())));
+            Holding {
+                stop,
+                machine: declared.runner.clone(),
+                _turn: turn,
+            }
+        });
         let Some(ran) = self.execute(&plan, request.commit, stop, &Metrics(declared)).await? else {
             return Ok(None);
         };
-        drop(turn);
+        drop(held);
         Ok(Some(measured(words, said, measuring, request.commit, base, &ran)))
     }
 
@@ -1867,7 +1930,7 @@ impl<A: Api> GitHub<A> {
     /// says a run queued again when a job has run and the next waits for a runner, so the jobs of a run it says is
     /// queued are read where that decides what is done, once it has waited a window, and a run seen under way once is
     /// under way after. Once it has waited as long as the CI may take to start, the engine asks GitHub whether a
-    /// runner of the workflow's kind is online ([`GitHub::online`]), and asks again after each further such time.
+    /// runner of the workflow's kind is online ([`GitHub::online_seen`]), and asks again after each further such time.
     /// Where one is, busy or not, the run waits on, said to wait for that runner, and its wait is no time it is judged
     /// by. Where none is, or it cannot be told, a run no job of which has started is cancelled where it is listed, so
     /// that it does not run later for nothing, and holds what asked ([`Failed::held`]): what stops it is no work's
@@ -1951,6 +2014,11 @@ impl<A: Api> GitHub<A> {
         }
         let began = tokio::time::Instant::now();
         let mut waiting = Waiting::new(began);
+        let mut behind = Behind {
+            stop,
+            machine: plan.runner,
+            said: false,
+        };
         // Whether a job of the run has started, as GitHub's word for the run or, where that is queued, its jobs said.
         let mut under_way = false;
         // When the engine cancelled the run for taking longer than it may, and whether GitHub had not ended it a time the
@@ -1996,6 +2064,12 @@ impl<A: Api> GitHub<A> {
             // measurement's, not the run's: it is not timed, as a wait for a runner is not.
             let measured_beside = !plan.measures && self.config.machines.held(plan.runner);
             waiting.tick(now, queued || measured_beside);
+            behind.is(measured_beside && plan.runner != HOSTED);
+            // What the machine's load is judged by is said at every look: how long a run has waited for a runner of it,
+            // and, while a measurement runs on it, how long measurements have held it.
+            if plan.runner != HOSTED && (queued || plan.measures) {
+                stop.machine(plan.runner, OfMachine::Beat);
+            }
             // Once its run is found, the call or the act runs as it, at its link, and says the runner it waits for.
             if let Some(run) = &mine {
                 let along = Along::Runs {
@@ -2035,7 +2109,10 @@ impl<A: Api> GitHub<A> {
                         };
                         under_way = jobs.iter().any(|job| job.outcome.started());
                     }
-                    let online = self.online(plan.runner).await;
+                    let (online, listed) = self.online_seen(plan.runner).await;
+                    if let Some(listed) = listed {
+                        stop.machine(plan.runner, OfMachine::Runners(listed));
+                    }
                     waiting.asked(now, start, matches!(online, Online::Yes));
                     let (asked_of, waited) = (plan.runner, super::span(waiting.waited(now)));
                     // Listed at once as queued where no runner is online: given up as never started, not waited for
@@ -2137,28 +2214,49 @@ impl<A: Api> GitHub<A> {
     /// Whether a runner of this kind is online, as the repository's runners and its organisation's say: GitHub's own
     /// machines always are; any other is, where a layer lists an online runner, busy or not, with a label equal to it,
     /// ignoring the case; it cannot be told where no layer lists one and a layer could not be read, as a token that may
-    /// not read runners is refused.
-    pub(super) async fn online(&self, runner: &str) -> Online {
+    /// not read runners is refused. With it, what the lists said of how many runners of this kind are online and how
+    /// many of those are busy, each runner counted once by its name however many layers list it: none where a layer
+    /// could not be read, or a runner online says nothing of whether it is busy, since a count of what part of the lists
+    /// said is no count of the machine.
+    pub(super) async fn online_seen(&self, runner: &str) -> (Online, Option<RunnersSeen>) {
         if runner == HOSTED {
-            return Online::Yes;
+            return (Online::Yes, None);
         }
         let listed = self.api.runners().await;
         let mut unread = Vec::new();
         let mut online = false;
+        // The runners of the machine's label that are online, each once by its name: a runner the repository lists may
+        // be listed by the organisation too.
+        let mut of_machine: Vec<(String, Option<bool>)> = Vec::new();
         for layer in [Some(listed.repository), listed.organisation].into_iter().flatten() {
             match layer {
                 Ok(runners) => {
                     online |= (runners.iter())
                         .any(|r| r.online && r.labels.iter().any(|label| label.eq_ignore_ascii_case(runner)));
+                    for r in runners
+                        .iter()
+                        .filter(|r| r.online && r.labels.iter().any(|label| label.eq_ignore_ascii_case(runner)))
+                    {
+                        if r.name.is_empty() || !of_machine.iter().any(|(name, _)| *name == r.name) {
+                            of_machine.push((r.name.clone(), r.busy));
+                        }
+                    }
                 }
                 Err(why) => unread.push(why),
             }
         }
-        match (online, unread.is_empty()) {
+        let known = of_machine.iter().all(|(_, busy)| busy.is_some());
+        let busy = of_machine.iter().filter(|(_, busy)| *busy == Some(true)).count();
+        let seen = (unread.is_empty() && known).then_some(RunnersSeen {
+            online: of_machine.len(),
+            busy,
+        });
+        let online = match (online, unread.is_empty()) {
             (true, _) => Online::Yes,
             (false, true) => Online::No,
             (false, false) => Online::Unknown(unread.join("; ")),
-        }
+        };
+        (online, seen)
     }
 
     /// What the log of each job of a run that failed with nothing in what it uploaded to say why, by its id, says of
@@ -2765,6 +2863,8 @@ mod machines {
             took: Some(60),
             queued: Some(2),
             labels: labels.iter().map(|label| label.to_string()).collect(),
+            runner: None,
+            created: None,
             unsettled: None,
         }
     }
@@ -2784,6 +2884,19 @@ mod machines {
             millis: Some(100),
             machine: machine.map(str::to_string),
         }
+    }
+
+    // A job whose label differs from the declared runner only in case is on that machine, named as the declaration names
+    // it, for the job's own record and for the tests it reported alike, as the runners' list counts it. Fails where one
+    // of the two takes the label as written, or leaves the job on no machine.
+    #[test]
+    fn a_label_that_differs_only_in_case_is_the_same_machine_for_a_job_and_for_its_tests() {
+        let same = job("test", &["self-hosted", "14900K"]);
+        assert_eq!(job_machine(&same, "14900k"), Some("14900k".to_string()));
+        assert_eq!(machine_of(Some(&same), "14900k", None), Some("14900k".to_string()));
+        let other = job("elsewhere", &["self-hosted", "other"]);
+        assert_eq!(job_machine(&other, "14900k"), None);
+        assert_eq!(machine_of(Some(&other), "14900k", Some(&"said".to_string())), None);
     }
 
     // Reference: the file's convention (results.rs, header): a test is of the machine its job ran on: the declared runner

@@ -60,7 +60,9 @@ fn passed() -> Past {
 
 fn online(label: &str) -> Runner {
     Runner {
+        name: "runner".to_string(),
         online: true,
+        busy: Some(false),
         labels: vec![label.to_string()],
     }
 }
@@ -165,6 +167,8 @@ async fn the_newest_run_of_a_workflow_is_read_for_its_jobs() {
         took: None,
         queued: None,
         labels: Vec::new(),
+        runner: None,
+        created: None,
         unsettled: None,
     };
     github.ran("fast.yml", "main", vec![job(1), job(2)]);
@@ -289,7 +293,9 @@ async fn what_cannot_be_read_is_said_with_githubs_words_and_the_other_reads_are_
     // A runner that is listed and offline is no runner online.
     github.lists_runners(
         Ok(vec![Runner {
+            name: "runner".to_string(),
             online: false,
+            busy: Some(false),
             labels: vec!["14900k".to_string()],
         }]),
         None,
@@ -317,6 +323,48 @@ async fn what_cannot_be_read_is_said_with_githubs_words_and_the_other_reads_are_
             .expect_err("refused")
             .contains("404")
     );
+}
+
+// The read of a machine's runners says how many are online and how many of those are busy, each runner counted once
+// though the repository's list and the organisation's both have it and runners of another label left out; where GitHub
+// does not say whether a runner is busy, it says so and no count. Fails where a busy runner is counted idle, where a
+// runner both lists have is counted twice, or where a runner of another label is counted.
+#[tokio::test]
+async fn the_read_of_a_machines_runners_says_how_many_are_online_and_how_many_are_busy() {
+    let hub = hub();
+    let github = hub.github();
+    let named = |name: &str, label: &str, busy: Option<bool>| Runner {
+        name: name.to_string(),
+        online: true,
+        busy,
+        labels: vec![label.to_string()],
+    };
+    let runners_said = |looked: Vec<Looked>| {
+        looked
+            .into_iter()
+            .find(|read| read.what == "whether a runner labelled 14900k is online")
+            .expect("the runners are read")
+            .said
+    };
+    github.lists_runners(
+        Ok(vec![
+            named("one", "14900k", Some(true)),
+            named("two", "14900K", Some(false)),
+            named("three", "other", Some(true)),
+        ]),
+        Some(Ok(vec![
+            named("one", "14900k", Some(true)),
+            named("four", "14900k", Some(true)),
+        ])),
+    );
+    assert_eq!(
+        runners_said(hub.host.look(Time(NOW)).await),
+        Ok("3 online, 2 busy".to_string())
+    );
+    github.lists_runners(Ok(vec![named("one", "14900k", None)]), None);
+    let said = runners_said(hub.host.look(Time(NOW)).await).expect("one is online");
+    assert!(said.contains("how many are busy cannot be told"), "{said}");
+    assert!(!said.contains(" busy,"), "{said}");
 }
 
 // The reads of several projects are made together, each host's own as they are made of one host, and the App's requests,

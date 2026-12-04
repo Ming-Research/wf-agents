@@ -1538,6 +1538,9 @@ mod tests {
                     queued_millis: None,
                     passed: Some(true),
                     named_check: false,
+                    machine: None,
+                    runner: None,
+                    created_at: None,
                 }],
                 tests: (tests.iter())
                     .map(|(n, m)| Test {
@@ -1581,6 +1584,9 @@ mod tests {
                         queued_millis: None,
                         passed: Some(true),
                         named_check: false,
+                        machine: None,
+                        runner: None,
+                        created_at: None,
                     })
                     .collect(),
                 tests: (tests.iter())

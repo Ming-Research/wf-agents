@@ -140,6 +140,32 @@ fn how_long_a_job_waited_for_a_runner_is_read_from_its_stamps_for_a_job_a_runner
     }
 }
 
+// A job gives the runner that took it, by name, and when GitHub created it, in milliseconds, also where no runner has
+// taken it, which is when its wait for a runner began. GitHub gives null, or a name of nothing, before a runner has: none
+// is read as no runner, never as a runner of no name; a stamp in no usable form is no time. Fails where a job still
+// queued has no creation time, where a null name is read as a runner, or where the name is read from another field.
+#[test]
+fn a_job_gives_the_runner_that_took_it_and_when_it_was_created_also_where_no_runner_has_taken_it() {
+    let read = |status: &str, runner: Value, created: Value| {
+        job(&json!({
+            "id": 2, "name": "test", "status": status, "conclusion": null,
+            "created_at": created, "started_at": null, "completed_at": null,
+            "runner_name": runner, "runner_group_name": "not the name",
+        }))
+        .map(|j| (j.runner, j.created))
+    };
+    let created = json!("2026-11-14T10:00:00Z");
+    let at = Some(1_794_650_400_000);
+    assert_eq!(
+        read("in_progress", json!("runner-3"), created.clone()),
+        Some((Some("runner-3".to_string()), at))
+    );
+    assert_eq!(read("queued", json!(null), created.clone()), Some((None, at)));
+    assert_eq!(read("queued", json!(""), created.clone()), Some((None, at)));
+    assert_eq!(read("queued", json!(null), json!("not a time")), Some((None, None)));
+    assert_eq!(read("queued", json!(null), json!(null)), Some((None, None)));
+}
+
 // The seconds between two stamps hold over a day, a month, a year and a leap day, and none is lost at the March of a
 // leap year.
 #[test]
@@ -1212,6 +1238,8 @@ async fn a_look_at_the_jobs_sends_the_tag_it_is_given_and_reads_githubs_304_as_u
         took: None,
         queued: None,
         labels: labels.iter().map(|label| label.to_string()).collect(),
+        runner: None,
+        created: None,
         unsettled: None,
     };
     assert_eq!(
@@ -1451,11 +1479,15 @@ async fn the_runners_of_an_organisation_are_listed_beside_the_repositorys_each_w
     let runners = gh.runners().await;
     assert_eq!(runners.repository, Ok(Vec::new()));
     let busy = Runner {
+        name: "a".to_string(),
         online: true,
+        busy: Some(true),
         labels: vec!["self-hosted".to_string(), "14900k".to_string()],
     };
     let offline = Runner {
+        name: "b".to_string(),
         online: false,
+        busy: Some(false),
         labels: vec!["14900k".to_string()],
     };
     assert_eq!(runners.organisation, Some(Ok(vec![busy, offline])));

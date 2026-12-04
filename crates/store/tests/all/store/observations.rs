@@ -309,6 +309,73 @@ fn an_observation_that_says_a_step_became_slower_is_kept_with_the_step_it_said_a
     assert_eq!(nobody, [4], "the one of a commit that names no work has no work");
 }
 
+// A machine's load said in an observation is kept with the machine and kind it said, in one transaction, and no second
+// one is kept for the same machine and kind while the latest of them is not handled: an item whose work goes on has
+// taken it in, or it is deleted. Another machine or kind is another. The engine reads it as its own though it names no
+// work. Fails where one is kept while the latest is not handled, where one taken in by an item whose work was cancelled
+// counts as handled, or where a machine and kind block another.
+#[test]
+fn an_observation_that_says_a_machine_is_loaded_is_kept_once_for_its_machine_and_kind_until_it_is_handled() {
+    let (db, mut store, work) = with_an_item();
+    let observations = Observations::open(&db.path).expect("the observations open");
+    let say = |store: &mut Store, machine: &str, kind: &str, at: u64| {
+        store.add_load_observation(&adding(&format!("{machine} {kind} at {at}.")), Time(at), machine, kind)
+    };
+    assert_eq!(say(&mut store, "14900k", "queue", 2), Ok(Some(1)));
+    let own = store.engine_observations().expect("the engine's observations are read");
+    assert_eq!(own.len(), 1, "the engine reads it as its own, though it names no work");
+    assert_eq!((own[0].number, own[0].engine_work), (1, None));
+    // The same machine and kind, while the latest is not handled, keeps nothing.
+    assert_eq!(say(&mut store, "14900k", "queue", 3), Ok(None));
+    assert_eq!(store.engine_observations().expect("read").len(), 1);
+    // Another kind of the machine, and another machine, are others.
+    assert_eq!(say(&mut store, "14900k", "hold", 4), Ok(Some(2)));
+    assert_eq!(say(&mut store, "vps", "queue", 5), Ok(Some(3)));
+    let change = |observation: u64, change: ObservationChange, at: u64| {
+        assert_eq!(
+            observations.change("Handled.", &[(observation, change)], Time(at)),
+            Ok(Ok(vec![true]))
+        );
+    };
+    // An item whose work goes on takes the first in: the next of its machine and kind is kept, and stands in its turn.
+    change(1, ObservationChange::TakenIn(ItemNumber(1)), 6);
+    assert_eq!(say(&mut store, "14900k", "queue", 7), Ok(Some(4)));
+    assert_eq!(say(&mut store, "14900k", "queue", 8), Ok(None));
+    // The item's work is cancelled: what it took in is not handled, and nothing is kept while it stands.
+    change(4, ObservationChange::TakenIn(ItemNumber(1)), 9);
+    assert_eq!(say(&mut store, "14900k", "queue", 10), Ok(Some(5)));
+    change(5, ObservationChange::TakenIn(ItemNumber(1)), 11);
+    let mut d = Driver::new();
+    d.on(Event::Cancelled { why: None });
+    store.save(work, &d.work).expect("the work is saved");
+    assert_eq!(say(&mut store, "14900k", "queue", 12), Ok(None));
+    // Deleted, it is handled for good.
+    change(5, ObservationChange::Deleted, 13);
+    assert_eq!(say(&mut store, "14900k", "queue", 14), Ok(Some(6)));
+}
+
+// The stretches in which measurements held a machine, kept as they ended, are read back in the order they began, and one
+// kept twice is kept once: the engine that reads its history after it started again has each stretch once.
+#[test]
+fn the_stretches_a_machine_was_held_are_kept_once_each_and_read_back_in_the_order_they_began() {
+    let (_db, mut store, _) = with_an_item();
+    assert_eq!(store.machine_holds(), Ok(Vec::new()));
+    let hold = |machine: &str, began: u64, ended: u64| store::MachineHold {
+        machine: machine.to_string(),
+        began: Time(began),
+        ended: Time(ended),
+    };
+    store.keep_machine_hold(&hold("14900k", 5_000, 9_000)).expect("kept");
+    store.keep_machine_hold(&hold("vps", 1_000, 2_000)).expect("kept");
+    store
+        .keep_machine_hold(&hold("14900k", 5_000, 9_000))
+        .expect("kept again");
+    assert_eq!(
+        store.machine_holds(),
+        Ok(vec![hold("vps", 1_000, 2_000), hold("14900k", 5_000, 9_000)])
+    );
+}
+
 // What the engine reads of its own observations is read of them alone: their tags and their changes are theirs, an
 // architect's observation beside them changes nothing of them, and an item that took one in handles it until its work is
 // cancelled, as the page's read says. Fails where the narrower read leaves out a tag or a change of the engine's own, or

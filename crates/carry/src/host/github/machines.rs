@@ -176,6 +176,8 @@ impl Machines {
             if going.is_empty() {
                 return Ok(Some(turn));
             }
+            // The stretch this turn is in did not begin with the engine's own turns.
+            stop.machine(label, driver::load::Seen::Foreign);
             stop.say(Some(waits(None)));
             tokio::select! {
                 () = tokio::time::sleep(poll) => {}
@@ -288,6 +290,52 @@ mod tests {
         whitefoot.going.store(0, Ordering::SeqCst);
         assert!(waiting.await.unwrap().is_some());
         assert_eq!(elsewhere.looked.load(Ordering::SeqCst), 0);
+    }
+
+    // A turn the engine gives while a run it does not know is on the machine says so to the work's loop at each look, so
+    // that the stretch of holding the turn it begins is not taken for one the engine saw begin; a turn given with no such
+    // run says nothing of the kind. Its waits pass on the stopped clock; the one test of that report.
+    #[tokio::test(start_paused = true)]
+    async fn a_turn_given_beside_a_run_the_engine_does_not_know_says_so_at_each_look_and_one_given_clear_says_nothing()
+    {
+        let machines = Machines::new(Arc::new(Still(7)));
+        let whitefoot = Arc::new(Runs::default());
+        machines.share("14900k", Arc::downgrade(&whitefoot) as Weak<dyn Busy>);
+        let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
+        let reply = service::RoundReply::new(WorkNumber(1), decide::RunId(1), to);
+        let stop = Stop::never().hosting(reply.hosting());
+        let machine_said = |came: &mut tokio::sync::mpsc::UnboundedReceiver<service::Message>| {
+            let mut said = Vec::new();
+            while let Ok(message) = came.try_recv() {
+                if let service::Message::Machine { work, machine, seen } = message {
+                    said.push((work, machine, seen));
+                }
+            }
+            said
+        };
+        // A turn with no run on the machine says nothing.
+        let clear = machines.turn("14900k", WorkNumber(1), POLL, &stop).await.unwrap();
+        assert!(clear.is_some());
+        assert_eq!(machine_said(&mut came), []);
+        drop(clear);
+        // A run the engine does not know is on the machine: the turn waits for it, and says so at each look.
+        whitefoot.going.store(1, Ordering::SeqCst);
+        let waiting = machines.turn("14900k", WorkNumber(1), POLL, &stop);
+        tokio::pin!(waiting);
+        tokio::select! {
+            _ = &mut waiting => panic!("the turn is given while a run of whitefoot's is on the machine"),
+            () = tokio::time::sleep(Duration::from_millis(30)) => {}
+        }
+        let said = machine_said(&mut came);
+        assert!(said.len() >= 2, "said at each look: {said:?}");
+        assert!(
+            said.iter().all(|(work, machine, seen)| *work == WorkNumber(1)
+                && machine == "14900k"
+                && *seen == driver::load::Seen::Foreign),
+            "{said:?}"
+        );
+        whitefoot.going.store(0, Ordering::SeqCst);
+        assert!(waiting.await.unwrap().is_some());
     }
 
     // A request that waits says that it waits for the machine, since when and behind which work, and says it again as
