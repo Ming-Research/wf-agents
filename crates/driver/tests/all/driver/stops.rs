@@ -322,6 +322,17 @@ fn cut_share(shares: usize, i: usize) {
             "cut as {:?} at the call {} of each of its steps, other steps were cut",
             case.cut, case.n
         );
+        let stopped = match case.cut {
+            Cut::Fails => played.stops.kept + played.stops.not_kept,
+            Cut::Dies => played.stops.deaths,
+        };
+        assert_eq!(
+            stopped,
+            case.steps.len(),
+            "cut as {:?} at the call {} of its steps, the store stopped the driver other than once at each",
+            case.cut,
+            case.n
+        );
         assert_eq!(
             played.ending, expected,
             "the history cut as {:?} at the call {} of its steps {:?} ended otherwise",
@@ -330,46 +341,92 @@ fn cut_share(shares: usize, i: usize) {
     }
 }
 
-/// The tests that each play a share of the cases ([`cases`]): the names are the numbers of the shares, counted from
-/// nought, and a number out of order is refused as the file is built, so that no case is left to no test.
-macro_rules! shares {
-    ($($name:ident = $i:expr,)*) => {
-        const SHARES: usize = [$($i),*].len();
-        const _: () = {
-            let numbers = [$($i),*];
-            let mut at = 0;
-            while at < numbers.len() {
-                assert!(numbers[at] == at, "the shares are not numbered in order");
-                at += 1;
-            }
-        };
-        $(
-            #[test]
-            fn $name() {
-                cut_share(SHARES, $i);
-            }
-        )*
-    };
-}
+/// How many tests share the cases ([`cases`]), each a function of the module below that gives [`cut_share`] its own
+/// number; `every_share_of_the_cases_of_a_stopped_history_has_a_test` holds that none is missing.
+const SHARES: usize = 12;
 
 /// A history stopped at any call of the store ends as it does with no stop: each case of it, in a share of its own.
 mod a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop {
     use super::*;
 
-    shares! {
-        share_00 = 0,
-        share_01 = 1,
-        share_02 = 2,
-        share_03 = 3,
-        share_04 = 4,
-        share_05 = 5,
-        share_06 = 6,
-        share_07 = 7,
-        share_08 = 8,
-        share_09 = 9,
-        share_10 = 10,
-        share_11 = 11,
+    #[test]
+    fn share_00() {
+        cut_share(SHARES, 0);
     }
+
+    #[test]
+    fn share_01() {
+        cut_share(SHARES, 1);
+    }
+
+    #[test]
+    fn share_02() {
+        cut_share(SHARES, 2);
+    }
+
+    #[test]
+    fn share_03() {
+        cut_share(SHARES, 3);
+    }
+
+    #[test]
+    fn share_04() {
+        cut_share(SHARES, 4);
+    }
+
+    #[test]
+    fn share_05() {
+        cut_share(SHARES, 5);
+    }
+
+    #[test]
+    fn share_06() {
+        cut_share(SHARES, 6);
+    }
+
+    #[test]
+    fn share_07() {
+        cut_share(SHARES, 7);
+    }
+
+    #[test]
+    fn share_08() {
+        cut_share(SHARES, 8);
+    }
+
+    #[test]
+    fn share_09() {
+        cut_share(SHARES, 9);
+    }
+
+    #[test]
+    fn share_10() {
+        cut_share(SHARES, 10);
+    }
+
+    #[test]
+    fn share_11() {
+        cut_share(SHARES, 11);
+    }
+}
+
+#[test]
+fn every_share_of_the_cases_of_a_stopped_history_has_a_test() {
+    let source = include_str!("stops.rs");
+    let lines: Vec<&str> = source.lines().map(str::trim).collect();
+    for i in 0..SHARES {
+        let call = format!("cut_share(SHARES, {i});");
+        assert_eq!(
+            lines.iter().filter(|line| **line == call).count(),
+            1,
+            "the share {i} is not given to one test"
+        );
+    }
+    let given = lines
+        .iter()
+        .filter(|line| line.starts_with("cut_share(SHARES, "))
+        .count();
+    assert_eq!(given, SHARES, "a test plays a share that is not of the {SHARES}");
 }
 
 #[test]
@@ -383,42 +440,14 @@ fn the_history_with_no_stop_ends_the_same_checked_after_every_call_or_not() {
 }
 
 #[test]
-fn probe_the_kinds_of_stop() {
-    let mut out = String::new();
-    let (_, calls) = (play(None, false).ending, play(None, false).calls);
-    let all = cases(&calls);
-    let mut seen = std::collections::BTreeSet::new();
-    for case in &all {
-        if !seen.insert((format!("{:?}", case.cut), case.n)) {
-            continue;
-        }
-        let t = std::time::Instant::now();
-        let steps: BTreeSet<usize> = case
-            .steps
-            .iter()
-            .copied()
-            .take(if case.n == 1 { 12 } else { 99 })
-            .collect();
-        let probe = Case {
-            cut: case.cut,
-            n: case.n,
-            steps: steps.clone(),
-        };
-        let p = play(Some(&probe), false);
-        out += &format!(
-            "{:?} n={} steps={}: kept {} not_kept {} deaths {} in {:?}; ",
-            case.cut,
-            case.n,
-            steps.len(),
-            p.stops.kept,
-            p.stops.not_kept,
-            p.stops.deaths,
-            t.elapsed()
-        );
-    }
-    out += &format!("cases {}: ", all.len());
-    for c in &all {
-        out += &format!("({:?} n{} {}) ", c.cut, c.n, c.steps.len());
-    }
-    panic!("PROBE {out}");
+fn a_store_failing_at_the_second_call_of_steps_is_both_kept_and_not_kept_by_the_driver() {
+    let Played { calls, .. } = play(None, false);
+    let case = (cases(&calls).into_iter())
+        .find(|case| matches!(case.cut, Cut::Fails) && case.n == 2)
+        .expect("a step makes two calls");
+    let Played { stops, .. } = play(Some(&case), false);
+    assert!(
+        stops.kept > 0 && stops.not_kept > 0,
+        "a kind of stop never occurred: {stops:?}"
+    );
 }
