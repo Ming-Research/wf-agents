@@ -750,7 +750,7 @@ fn names_tests(spec: &str) -> bool {
     let mut parts = path.rsplit('/');
     matches!(
         (parts.next(), parts.next()),
-        (Some("tests.rs"), _) | (Some("**"), Some("tests"))
+        (Some("**"), Some("tests"))
     )
 }
 
