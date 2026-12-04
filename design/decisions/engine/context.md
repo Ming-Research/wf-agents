@@ -37,3 +37,7 @@ A block marked `names_tree_entries` is given as each entry it names, whole withi
 ### decision a-try-keeps-what-it-was-given
 Before its program starts, a try keeps what it runs on and what its message fills in a file beside it, and a later start records from there what the records lack.
 - rejected: an agent proposed having each try wait, before its program starts, until the store has kept what it fills; the owner rejected it, because every start would then wait on the engine, and with the agents on another machine every try would wait across machines.
+
+### decision a-cell-is-given-what-it-wrote-only-where-it-reads-it
+A cell is given the latest of a block it writes only where its file reads or watches it, in the kind its file gives it; the engine adds none.
+- replaced: Giving a cell the latest of each block it writes that its file did not read or watch, where its session lacked it, was on main; the owner changed it, because the flow's files and the matrix did not show it, and a cell that needs no earlier version was given it too.

@@ -12,7 +12,7 @@ read the tree for this work, as the tree's rules say. Hand in `tree_entries`: ev
 item. Read nothing else the `background` names in this run.
 '''
 watches = ["background"]
-reads = ["tree"]
+reads = ["tree", "tree_entries"]
 outputs = ["tree_entries"]
 must_write = ["tree_entries"]
 
@@ -25,3 +25,5 @@ background = """Look at what changed since the version you last worked from (all
 tree = "last_and_latest"
 # It says what the item asks for, and so where in the tree to look.
 background = "last_and_latest"
+# The entries it named last, whole, so that it hands them in as they now stand.
+tree_entries = "latest"
