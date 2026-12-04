@@ -14,7 +14,7 @@ fn each_change_of_an_item_is_kept_in_order_with_why_and_the_item_is_read_as_they
     let mut store = Store::in_memory().expect("the store opens");
     let nothing = Work::default();
     store
-        .add(&first("first", "2", &[]), "judged", Time(10), &nothing, &[], None)
+        .add(&first("first", "2", &[]), "judged", Time(10), &nothing, &[], None, None)
         .unwrap();
     store
         .add(
@@ -23,11 +23,11 @@ fn each_change_of_an_item_is_kept_in_order_with_why_and_the_item_is_read_as_they
             Time(20),
             &nothing,
             &[],
-            None,
+            None, None,
         )
         .unwrap();
     store
-        .add(&first("third", "1", &[]), "judged", Time(30), &nothing, &[], None)
+        .add(&first("third", "1", &[]), "judged", Time(30), &nothing, &[], None, None)
         .unwrap();
     let made = [
         (ItemNumber(2), ItemChange::Title("the second, narrowed".into()), 40),
@@ -41,7 +41,7 @@ fn each_change_of_an_item_is_kept_in_order_with_why_and_the_item_is_read_as_they
     ];
     for (item, change, at) in &made {
         let why = format!("why {at}");
-        (store.change(Time(*at), Some(&why), &[(*item, change.clone())], &[])).expect("the change is kept");
+        (store.change(Time(*at), Some(&why), &[(*item, change.clone())], &[], None)).expect("the change is kept");
     }
     let items = store.items().expect("the items are read");
     let second = &items[1];
@@ -93,7 +93,7 @@ fn changes_made_together_are_kept_with_the_works_they_grew_or_none_of_them() {
             Time(START),
             &Work::default(),
             &[],
-            None,
+            None, None,
         )
         .unwrap();
     let before = store.items().unwrap();
@@ -107,14 +107,14 @@ fn changes_made_together_are_kept_with_the_works_they_grew_or_none_of_them() {
         (ItemNumber(2), ItemChange::DependsOn(ItemNumber(9))),
     ];
     assert_eq!(
-        store.change(Time(50), Some("together"), &changes, &[(work, &d.work)]),
+        store.change(Time(50), Some("together"), &changes, &[(work, &d.work)], None),
         Err(Fault::NoSuchDependency(ItemNumber(9)))
     );
     assert_eq!(store.items().unwrap(), before);
     assert_eq!(db.open().load(work).unwrap(), Work::default());
     // Given whole, all of it is kept at once.
     let changes = [(ItemNumber(2), ItemChange::Title("kept".into()))];
-    (store.change(Time(60), Some("together"), &changes, &[(work, &d.work)])).expect("the changes are kept");
+    (store.change(Time(60), Some("together"), &changes, &[(work, &d.work)], None)).expect("the changes are kept");
     assert_eq!(store.items().unwrap()[1].title, "kept");
     assert_eq!(db.open().load(work).unwrap(), d.work);
 }
@@ -129,13 +129,13 @@ fn a_change_of_an_item_or_onto_an_item_the_store_does_not_have_is_refused_and_no
             Time(10),
             &Work::default(),
             &[],
-            None,
+            None, None,
         )
         .unwrap();
     let before = store.items().unwrap();
     let change = |item: u64, change: ItemChange| [(ItemNumber(item), change)];
     assert_eq!(
-        store.change(Time(20), Some("x"), &change(4, ItemChange::Title("x".into())), &[]),
+        store.change(Time(20), Some("x"), &change(4, ItemChange::Title("x".into())), &[], None),
         Err(Fault::NoSuchItem(ItemNumber(4)))
     );
     assert_eq!(
@@ -143,7 +143,7 @@ fn a_change_of_an_item_or_onto_an_item_the_store_does_not_have_is_refused_and_no
             Time(20),
             Some("x"),
             &change(1, ItemChange::DependsOn(ItemNumber(4))),
-            &[]
+            &[], None
         ),
         Err(Fault::NoSuchDependency(ItemNumber(4)))
     );
@@ -313,7 +313,7 @@ fn what_an_item_continues_changes_as_each_change_leaves_it_and_each_is_kept_with
     let mut store = Store::in_memory().expect("the store opens");
     let nothing = Work::default();
     store
-        .add(&first("only", "2", &[]), "judged", Time(10), &nothing, &[], None)
+        .add(&first("only", "2", &[]), "judged", Time(10), &nothing, &[], None, None)
         .unwrap();
     let made = [
         (Some(Continues::Branch("old".to_string())), 20),
@@ -324,7 +324,7 @@ fn what_an_item_continues_changes_as_each_change_leaves_it_and_each_is_kept_with
         let why = format!("why {at}");
         let change = ItemChange::Continues(what.clone());
         store
-            .change(Time(*at), Some(&why), &[(ItemNumber(1), change)], &[])
+            .change(Time(*at), Some(&why), &[(ItemNumber(1), change)], &[], None)
             .expect("the change is kept");
         let item = &store.items().unwrap()[0];
         assert_eq!(&item.continues, what, "the item stands as the change leaves it");

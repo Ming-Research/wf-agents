@@ -22,8 +22,8 @@ fn refuses_everything(h: &mut H, work: WorkNumber) {
     assert_eq!(d.happened(now, WorkNumber(99), Event::Look), Err(stopped.clone()));
     let bad = Event::LetGo { cell: "nowhere".into() };
     assert_eq!(d.happened(now, work, bad), Err(stopped.clone()));
-    assert_eq!(d.add(now, new_item("x", &[], "judged")), Err(stopped.clone()));
-    assert_eq!(d.add(now, new_item("x", &[], "nowhere")), Err(stopped));
+    assert_eq!(d.add(now, new_item("x", &[], "judged"), &work::Actor::Owner), Err(stopped.clone()));
+    assert_eq!(d.add(now, new_item("x", &[], "nowhere"), &work::Actor::Owner), Err(stopped));
     assert_eq!(d.fault(), Some(&fault()));
     assert_eq!(d.pending(), vec![]);
     assert_eq!(d.works().count(), 0);
@@ -74,7 +74,7 @@ fn an_add_that_fails_stops_the_driver_and_keeps_nothing() {
         on: false,
     });
     let now = h.now();
-    let got = h.dm().add(now, new);
+    let got = h.dm().add(now, new, &work::Actor::Owner);
     assert_eq!(
         got,
         Err(Failed::Stopped {

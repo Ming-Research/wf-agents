@@ -572,9 +572,10 @@ impl Storage for Failing {
         first: &Work,
         under: &[ItemNumber],
         why: Option<&str>,
+        by: Option<&work::Actor>,
     ) -> Result<(ItemNumber, WorkNumber), store::Fault> {
         self.call(Op::Add)?;
-        self.store.add(item, flow, at, first, under, why)
+        self.store.add(item, flow, at, first, under, why, by)
     }
 
     fn change(
@@ -583,9 +584,10 @@ impl Storage for Failing {
         why: Option<&str>,
         changes: &[(ItemNumber, ItemChange)],
         works: &[(WorkNumber, &Work)],
+        by: Option<&work::Actor>,
     ) -> Result<(), store::Fault> {
         self.call(Op::Change)?;
-        self.store.change(at, why, changes, works)
+        self.store.change(at, why, changes, works, by)
     }
 
     fn items(&self) -> Result<Vec<Item>, store::Fault> {
@@ -1089,7 +1091,7 @@ impl H {
     /// Adds a home for an item that a test adds with no place to stand under.
     fn home(&mut self, now: Time, project: &str) -> ItemNumber {
         let new = Self::home_new(project);
-        let (home, work, todos, _) = self.dm().add(now, new).expect("the home of the item is added");
+        let (home, work, todos, _) = self.dm().add(now, new, &work::Actor::Owner).expect("the home of the item is added");
         self.home_works.insert(work);
         self.given(&todos);
         home
@@ -1122,7 +1124,7 @@ impl H {
         let before = self.reader.items().expect("the items are read").len();
         // A home is added only to be stood under by the item added next, whose check holds the home to the same.
         let is_home = new.root && new.why.as_deref() == Some(HOME_WHY);
-        match self.dm().add(now, new) {
+        match self.dm().add(now, new, &work::Actor::Owner) {
             Ok((item, work, todos, _)) => {
                 if let Some(home) = home {
                     self.homes.insert(item, home);
@@ -1207,7 +1209,7 @@ impl H {
 
     /// The owner presses Pause all at this time, which the driver must take unless its store stops it.
     pub fn try_pause_all(&mut self, now: Time) -> Outcome<Vec<Todo>> {
-        self.try_all(|driver| driver.pause_all(now))
+        self.try_all(|driver| driver.pause_all(now, &work::Actor::Owner))
     }
 
     /// The owner presses Start all, which the driver must take; and gives what is to be done.
@@ -1221,7 +1223,7 @@ impl H {
 
     /// The owner presses Start all at this time, which the driver must take unless its store stops it.
     pub fn try_start_all(&mut self, now: Time) -> Outcome<Vec<Todo>> {
-        self.try_all(|driver| driver.start_all(now))
+        self.try_all(|driver| driver.start_all(now, &work::Actor::Owner))
     }
 
     /// A press of Pause all or of Start all, which the driver must take unless its store stops it: what it says it kept
@@ -2307,7 +2309,7 @@ impl H {
         asked: Vec<(ItemNumber, Asked)>,
     ) -> Result<(Vec<bool>, Vec<Todo>, Vec<Crowded>), Failed> {
         let now = self.now();
-        let (changed, todos, crowded) = self.dm().change(now, Some("the planner says why"), asked)?;
+        let (changed, todos, crowded) = self.dm().change(now, Some("the planner says why"), &work::Actor::Owner, asked)?;
         self.given(&todos);
         if self.checking {
             self.check();
@@ -2320,7 +2322,7 @@ impl H {
     pub fn add_crowding(&mut self, new: NewItem) -> (ItemNumber, WorkNumber, Vec<Crowded>) {
         let now = self.now();
         let (new, home) = self.placed(now, new);
-        let (item, work, todos, crowded) = self.dm().add(now, new).expect("the item is added");
+        let (item, work, todos, crowded) = self.dm().add(now, new, &work::Actor::Owner).expect("the item is added");
         if let Some(home) = home {
             self.homes.insert(item, home);
         }

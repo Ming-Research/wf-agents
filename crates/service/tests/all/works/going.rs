@@ -134,6 +134,7 @@ async fn a_work_whose_script_says_nothing_comes_to_its_merge_with_the_owners_opi
         block: "opinions".into(),
         content: "Keep it short.".to_string(),
         value: None,
+        why: Some("The writer wants it short.".to_string()),
     };
     trial.act(work, opinion).unwrap();
     assert_eq!(trial.drive(work).await, Decision::Ended(End::Merged));

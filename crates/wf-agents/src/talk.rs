@@ -2407,7 +2407,7 @@ fn who(by: Option<&work::Actor>) -> String {
     match by {
         Some(work::Actor::Owner) => "the owner".to_string(),
         Some(work::Actor::Session(name)) => format!("the session {name}"),
-        None => "someone not kept".to_string(),
+        None => "someone who was not kept".to_string(),
     }
 }
 
@@ -6883,10 +6883,10 @@ mod tests {
         let said = show_part(&page, Part::History, 1);
         let lines = [
             "Work W1, what happened to its item, 1 to 5 of 5:".to_string(),
-            format!("  {}: tagged t1, by someone not kept", utc(10)),
+            format!("  {}: tagged t1, by someone who was not kept", utc(10)),
             format!("  {}: cancelled, by the session assistant, no reason being given", utc(15)),
             format!(
-                "  {}: paused, by someone not kept, because \"Wait for the review.\"",
+                "  {}: paused, by someone who was not kept, because \"Wait for the review.\"",
                 utc(17)
             ),
             format!("  {}: tagged t2, by the session architect", utc(20)),

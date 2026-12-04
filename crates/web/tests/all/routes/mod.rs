@@ -560,13 +560,13 @@ pub fn add_under_home(
         root: true,
         ..driver::NewItem::default()
     };
-    let (home, _, _, _) = driver.add(at, home)?;
+    let (home, _, _, _) = driver.add(at, home, &work::Actor::Owner)?;
     driver.add(
         at,
         driver::NewItem {
             under: vec![home],
             ..new
-        },
+        }, &work::Actor::Owner,
     )
 }
 

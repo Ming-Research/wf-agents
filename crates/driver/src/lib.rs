@@ -4967,7 +4967,7 @@ mod tests {
             root: true,
             ..NewItem::default()
         };
-        driver.add(*now, new).expect("the home is added").0
+        driver.add(*now, new, &work::Actor::Owner).expect("the home is added").0
     }
 
     /// A writer that the owner's start runs, and the merge.
@@ -5043,7 +5043,7 @@ mod tests {
                 under: vec![home],
                 root: false,
             };
-            let (_, work, _, _) = driver.add(now, new).expect("the item is added");
+            let (_, work, _, _) = driver.add(now, new, &work::Actor::Owner).expect("the item is added");
             (driver.happened(now, work, Event::Resumed)).expect("the work is let on");
         }
         now.0 += 1_000;
@@ -5144,7 +5144,7 @@ mod tests {
             under: vec![home],
             root: false,
         };
-        let (_, work, _, _) = driver.add(*now, new).expect("the item is added");
+        let (_, work, _, _) = driver.add(*now, new, &work::Actor::Owner).expect("the item is added");
         (driver.happened(*now, work, Event::Resumed)).expect("the work is let on");
         work
     }
@@ -5352,7 +5352,7 @@ mod tests {
                 under: vec![home],
                 root: false,
             };
-            let (item, work, _, _) = driver.add(*now, new).expect("the item is added");
+            let (item, work, _, _) = driver.add(*now, new, &work::Actor::Owner).expect("the item is added");
             (item, work)
         };
         let asks = |driver: &mut Driver, now: &mut Time, work: WorkNumber| {
@@ -5459,7 +5459,7 @@ mod tests {
         let item = driver.work(work).expect("the work is kept").item.number;
         now.0 += 1_000;
         let ended = vec![(item, Asked::MergedOutside(559))];
-        (driver.change(now, Some("Done in a session."), &Actor::Owner, ended)).expect("the item is ended");
+        (driver.change(now, Some("Done in a session."), &work::Actor::Owner, ended)).expect("the item is ended");
         let returned = Event::Returned {
             run,
             came: engine::Came::default(),

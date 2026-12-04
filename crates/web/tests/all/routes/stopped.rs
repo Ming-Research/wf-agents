@@ -24,8 +24,9 @@ impl Storage for Failing {
         first: &Work,
         under: &[ItemNumber],
         why: Option<&str>,
+        by: Option<&work::Actor>,
     ) -> Result<(ItemNumber, WorkNumber), store::Fault> {
-        self.store.add(item, flow, at, first, under, why)
+        self.store.add(item, flow, at, first, under, why, by)
     }
 
     fn change(
@@ -34,8 +35,9 @@ impl Storage for Failing {
         why: Option<&str>,
         changes: &[(ItemNumber, ItemChange)],
         works: &[(WorkNumber, &Work)],
+        by: Option<&work::Actor>,
     ) -> Result<(), store::Fault> {
-        self.store.change(at, why, changes, works)
+        self.store.change(at, why, changes, works, by)
     }
 
     fn items(&self) -> Result<Vec<Item>, store::Fault> {

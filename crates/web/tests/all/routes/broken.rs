@@ -35,8 +35,9 @@ impl Storage for Unreadable {
         first: &Work,
         under: &[ItemNumber],
         why: Option<&str>,
+        by: Option<&work::Actor>,
     ) -> Result<(ItemNumber, WorkNumber), Fault> {
-        self.store.add(item, flow, at, first, under, why)
+        self.store.add(item, flow, at, first, under, why, by)
     }
 
     fn keep_flow(&mut self, kept: &KeptFlow) -> Result<(), Fault> {
@@ -53,8 +54,9 @@ impl Storage for Unreadable {
         why: Option<&str>,
         changes: &[(ItemNumber, ItemChange)],
         works: &[(WorkNumber, &Work)],
+        by: Option<&work::Actor>,
     ) -> Result<(), Fault> {
-        self.store.change(at, why, changes, works)
+        self.store.change(at, why, changes, works, by)
     }
 
     fn items(&self) -> Result<Vec<Item>, Fault> {

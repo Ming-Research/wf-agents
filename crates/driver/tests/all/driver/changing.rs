@@ -975,6 +975,6 @@ fn an_item_is_added_with_tags_and_a_tag_that_is_no_name_is_refused() {
     assert_eq!(h.d().work(wa).unwrap().item.tags, ["engine", "page"]);
     let mut bad = new_item("b", &[], "short");
     bad.tags = vec!["a,b".into()];
-    let refused = h.refused(|driver, now| driver.add(now, bad).map(drop));
+    let refused = h.refused(|driver, now| driver.add(now, bad, &work::Actor::Owner).map(drop));
     assert_eq!(refused, Failed::BadTag("a,b".into()));
 }

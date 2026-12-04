@@ -829,7 +829,7 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
         root: true,
         ..driver::NewItem::default()
     };
-    let (home, _, _, _) = driver.add(work::Time(START), home).unwrap();
+    let (home, _, _, _) = driver.add(work::Time(START), home, &work::Actor::Owner).unwrap();
     let mut held = Vec::new();
     for n in 1..=items {
         let new = driver::NewItem {
@@ -841,7 +841,7 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
             under: vec![home],
             ..driver::NewItem::default()
         };
-        held.push(driver.add(work::Time(START), new).unwrap().0);
+        held.push(driver.add(work::Time(START), new, &work::Actor::Owner).unwrap().0);
     }
     drop(driver);
     let mut store = Store::open(dir.join("store.sqlite")).unwrap();
@@ -854,7 +854,7 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
             work::Time(START),
             Some("Added before items needed a parent."),
             &lets_go,
-            &[],
+            &[], None,
         )
         .unwrap();
     store
@@ -888,7 +888,7 @@ fn cross_project_root(dir: &Path) -> Store {
             under,
             ..driver::NewItem::default()
         };
-        driver.add(work::Time(START), new).unwrap().0
+        driver.add(work::Time(START), new, &work::Actor::Owner).unwrap().0
     };
     let home = add("Home", "trial", "deliver", true, vec![]);
     let trial = add("Item of trial", "trial", "trial", false, vec![home]);
@@ -905,7 +905,7 @@ fn cross_project_root(dir: &Path) -> Store {
             work::Time(START),
             Some("Added before items needed a parent of their own project."),
             &changes,
-            &[],
+            &[], None,
         )
         .unwrap();
     store

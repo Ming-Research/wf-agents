@@ -227,7 +227,7 @@ fn reopened(s: &mut S, policy: Policy) -> Vec<Todo> {
     )
     .expect("the driver opens again");
     if driver.paused_together().by_engine > 0 {
-        todos.extend(driver.start_all(now).expect("the works are let on"));
+        todos.extend(driver.start_all(now, &work::Actor::Owner).expect("the works are let on"));
     }
     s.driver = driver;
     todos
@@ -327,7 +327,7 @@ impl S {
             root: true,
             ..NewItem::default()
         };
-        let (home, _, _, _) = driver.add(Time(START), home).unwrap();
+        let (home, _, _, _) = driver.add(Time(START), home, &work::Actor::Owner).unwrap();
         // A work before, whose one round, of the line `engineer`, said what its calls came to and failed with a
         // context of 500 tokens, pausing it: the line's history, whose one value gives a line of 500 tokens. It
         // took no tokens, so that its session is not kept warm. The rounds of the work the tests run
@@ -351,7 +351,7 @@ impl S {
             under: vec![home],
             root: false,
         };
-        let (_, before, _, _) = driver.add(Time(START), earlier).unwrap();
+        let (_, before, _, _) = driver.add(Time(START), earlier, &work::Actor::Owner).unwrap();
         let todos = driver.happened(Time(START), before, Event::Resumed).unwrap();
         let run = (todos.iter())
             .find_map(|t| match &t.effect {
@@ -408,7 +408,7 @@ impl S {
             under: vec![home],
             root: false,
         };
-        let (_, work, _, _) = driver.add(Time(START), new).unwrap();
+        let (_, work, _, _) = driver.add(Time(START), new, &work::Actor::Owner).unwrap();
         driver.happened(Time(START), work, Event::Resumed).unwrap();
         S {
             db,
@@ -450,7 +450,7 @@ impl S {
             root: false,
         };
         self.clock += 1000;
-        let (_, work, _, _) = self.driver.add(Time(self.clock), new).expect("the work is added");
+        let (_, work, _, _) = self.driver.add(Time(self.clock), new, &work::Actor::Owner).expect("the work is added");
         let todos = (self.driver)
             .happened(Time(self.clock), work, Event::Resumed)
             .expect("it is let on");
@@ -1291,7 +1291,7 @@ fn a_model_the_service_does_not_have_pauses_every_work_whose_rounds_run_on_it() 
             under: vec![s.home],
             root: false,
         };
-        let (_, work, _, _) = s.driver.add(Time(s.clock), new).expect("added");
+        let (_, work, _, _) = s.driver.add(Time(s.clock), new, &work::Actor::Owner).expect("added");
         s.driver.happened(Time(s.clock), work, Event::Resumed).expect("let on");
         work
     };
@@ -1751,7 +1751,7 @@ fn a_line_whose_item_was_put_at_another_model_is_kept_warm_no_more() {
     let item = s.driver.work(s.work).expect("the work").item.number;
     let level = driver::Asked::Item(store::ItemChange::Level("2".into()));
     s.driver
-        .change(Time(s.clock), None, vec![(item, level)])
+        .change(Time(s.clock), None, &work::Actor::Owner, vec![(item, level)])
         .expect("the level is changed");
     assert!(kept_warm_on(&s, &by_level()).is_empty(), "its session is to be left");
     assert_eq!(s.driver.wake(), None, "woken for a ping it will not give");
@@ -2441,7 +2441,7 @@ fn a_session_is_pinged_while_the_owners_pause_holds_the_work_in_a_batch_or_alone
     for together in [true, false] {
         let (mut s, at) = waiting(warm("opus"));
         if together {
-            s.driver.pause_all(Time(s.clock)).expect("the works are paused");
+            s.driver.pause_all(Time(s.clock), &work::Actor::Owner).expect("the works are paused");
         } else {
             s.on(Event::Paused {
                 by: Pauser::Person,
@@ -2625,7 +2625,7 @@ fn no_session_is_pinged_at_all_where_the_owner_switched_keeping_them_warm_off() 
         match hold {
             "the engine's as it opened" => opened_again(&mut s, warm("opus")),
             "every work" => {
-                s.driver.pause_all(Time(s.clock)).expect("the works are paused");
+                s.driver.pause_all(Time(s.clock), &work::Actor::Owner).expect("the works are paused");
             }
             "the work" => s.on(Event::Paused {
                 by: Pauser::Person,

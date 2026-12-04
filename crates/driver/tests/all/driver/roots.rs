@@ -12,7 +12,7 @@ use super::*;
 
 /// Why changes asked together are refused; the driver and the store are left as they were.
 fn refused(h: &mut H, asked: Vec<(ItemNumber, Asked)>) -> Failed {
-    h.refused(|driver, now| driver.change(now, Some("why not"), asked).map(drop))
+    h.refused(|driver, now| driver.change(now, Some("why not"), &work::Actor::Owner, asked).map(drop))
 }
 
 /// The refusal for these items left at a root, each that has not ended or has.

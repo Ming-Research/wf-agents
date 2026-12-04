@@ -46,7 +46,7 @@ fn two_works_are_kept_apart() {
             Time(START),
             &Work::default(),
             &[],
-            None,
+            None, None,
         )
         .expect("the item is added");
     store.save(earlier, &d.work).expect("the work is saved");

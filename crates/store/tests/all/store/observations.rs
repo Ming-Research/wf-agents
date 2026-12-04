@@ -488,7 +488,7 @@ fn an_item_takes_an_observation_in_and_a_later_taking_in_changes_it() {
             Time(START + 1),
             &Work::default(),
             &[],
-            None,
+            None, None,
         )
         .expect("the item is added");
     let observations = Observations::open(&db.path).expect("the observations open");

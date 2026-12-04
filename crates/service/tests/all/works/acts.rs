@@ -26,6 +26,7 @@ async fn a_write_of_a_block_people_do_not_write_is_refused() {
         block: "plan".into(),
         content: "A plan of my own.".to_string(),
         value: None,
+        why: Some("My own plan.".to_string()),
     };
     let refused = Refused::NotTheirs {
         block: "plan".into(),
@@ -70,7 +71,11 @@ async fn an_item_on_a_flow_there_is_none_of_is_refused() {
         root: false,
     };
     let (reply, mut answer) = oneshot::channel();
-    trial.take(Message::Add { item, reply });
+    trial.take(Message::Add {
+        item,
+        by: service::Actor::Owner,
+        reply,
+    });
     assert_eq!(
         answer.try_recv().unwrap(),
         Err(Refusal::Failed(Failed::NoSuchFlow("other".to_string())))

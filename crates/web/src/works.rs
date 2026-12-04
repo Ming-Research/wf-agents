@@ -6521,7 +6521,7 @@ pub(crate) mod tests {
             root: true,
             ..driver::NewItem::default()
         };
-        let (home, _, _, _) = driver.add(Time(1000), home).expect("the home is added");
+        let (home, _, _, _) = driver.add(Time(1000), home, &work::Actor::Owner).expect("the home is added");
         let new = driver::NewItem {
             title: "A work".to_string(),
             level: "1".to_string(),
@@ -6541,7 +6541,7 @@ pub(crate) mod tests {
             under: vec![home],
             root: false,
         };
-        let (_, number, _, _) = driver.add(Time(1000), new).expect("the item is added");
+        let (_, number, _, _) = driver.add(Time(1000), new, &work::Actor::Owner).expect("the item is added");
         let levels = Levels::new(
             [service::Level {
                 name: "1".to_string(),

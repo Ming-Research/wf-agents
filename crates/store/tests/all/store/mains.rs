@@ -90,7 +90,7 @@ impl Kept {
             .collect();
         (self
             .store
-            .change(Time(self.at), Some("as the owner said"), &changes, &[]))
+            .change(Time(self.at), Some("as the owner said"), &changes, &[], None))
         .expect("the change is kept");
     }
 
@@ -363,7 +363,7 @@ fn a_dependency_made_the_main_one_of_an_item_the_store_does_not_have_is_refused_
     let mut store = Store::in_memory().expect("the store opens");
     let nothing = Work::default();
     store
-        .add(&first("first", "2", &[]), "judged", Time(10), &nothing, &[], None)
+        .add(&first("first", "2", &[]), "judged", Time(10), &nothing, &[], None, None)
         .unwrap();
     store
         .add(
@@ -372,7 +372,7 @@ fn a_dependency_made_the_main_one_of_an_item_the_store_does_not_have_is_refused_
             Time(20),
             &nothing,
             &[],
-            None,
+            None, None,
         )
         .unwrap();
     let before = (store.items().unwrap(), store.mains().unwrap());
@@ -381,7 +381,7 @@ fn a_dependency_made_the_main_one_of_an_item_the_store_does_not_have_is_refused_
             Time(30),
             Some("x"),
             &[(ItemNumber(2), ItemChange::Main(ItemNumber(9)))],
-            &[]
+            &[], None
         ),
         Err(store::Fault::NoSuchDependency(ItemNumber(9)))
     );
@@ -514,13 +514,13 @@ fn a_stored_main_dependency_that_goes_round_is_kept_until_it_is_taken_away() {
                 Time(10 * number),
                 &nothing,
                 &[],
-                None,
+                None, None,
             )
             .expect("the item is added");
     }
     let change = |store: &mut Store, at: u64, item: u64, change: ItemChange| {
         store
-            .change(Time(at), Some("why"), &[(ItemNumber(item), change)], &[])
+            .change(Time(at), Some("why"), &[(ItemNumber(item), change)], &[], None)
             .expect("the change is kept");
     };
     // 2 comes to depend on 3, which depends on 1: 2, the main dependency of 1, goes round 3.
