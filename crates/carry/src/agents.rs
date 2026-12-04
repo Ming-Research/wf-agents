@@ -4031,6 +4031,101 @@ mod tests {
         RoundReply::new(WorkNumber(1), RunId(7), to).teller()
     }
 
+    /// A teller of the round of the run 7 whose loop is listened to: what it tells comes to the receiver.
+    fn listened_to() -> (Teller, tokio::sync::mpsc::UnboundedReceiver<service::Message>) {
+        let (to, told) = tokio::sync::mpsc::unbounded_channel();
+        (RoundReply::new(WorkNumber(1), RunId(7), to).teller(), told)
+    }
+
+    /// What a round says of the head it began on, from what the loop is told, answered as the work keeps it or not.
+    async fn says_began_on(
+        told: &mut tokio::sync::mpsc::UnboundedReceiver<service::Message>,
+        kept: bool,
+    ) -> (RunId, usize, Option<String>) {
+        let message = told.recv().await.expect("the round says the head it began on");
+        let service::Message::HappenedAndKept {
+            event: engine::Event::BeganOn { run, round, head },
+            kept: reply,
+            ..
+        } = message
+        else {
+            panic!("the round says something else");
+        };
+        reply.send(kept).expect("the round waits for the answer");
+        (run, round, head)
+    }
+
+    // A round of a line of tests begins on the branch as it stands, which no version of the head the records hold
+    // says while another cell's commits wait to be handed in; it says so to the loop, and goes on only once the work
+    // has kept it, so that a program's own commits are never counted into where it began.
+    #[tokio::test]
+    async fn a_first_round_of_a_line_of_tests_begins_on_the_branch_as_it_stands_and_waits_for_the_work_to_keep_it() {
+        use crate::git::tests::{commit, starts};
+        let repo = crate::git::tests::Repo::new("true");
+        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main").await;
+        let place = started.expect("the work starts").place;
+        commit(&place.dir, "src/lib.rs", "pub fn greet() {}\n");
+        let on_the_branch = head::now(&place, "main").await.expect("the head is read");
+        assert!(on_the_branch.is_some(), "another cell's commit is the work's head");
+        let (of, _) = of_repo(&repo);
+        let (teller, mut told) = listened_to();
+        let work = Work::default();
+        let at = (&work, RunId(7), 1);
+        let begins = kept_start(&of, &place, at, (true, true), &teller);
+        let both = async { tokio::join!(begins, says_began_on(&mut told, true)) };
+        let ((kept, said), starts) = starts::counted(&repo, both).await;
+        assert_eq!(kept, Ok(Some(on_the_branch.clone())));
+        assert_eq!(said, (RunId(7), 1, on_the_branch));
+        // The head is read once: 3 starts of git for a plain commit on it, the configuration refused by the caller.
+        starts::made(&starts, &[("git read", 3)]);
+        assert!(told.try_recv().is_err(), "it said it once");
+    }
+
+    // A round the work holds the head of already, as one given again after the engine ended, reads nothing and says
+    // nothing; a run that began before heads were kept has none; the work that does not keep it fails the round.
+    #[tokio::test]
+    async fn a_round_the_work_holds_the_head_of_reads_nothing_and_one_the_work_does_not_keep_is_refused() {
+        let repo = crate::git::tests::Repo::new("true");
+        let place = repo.place(WorkNumber(1));
+        let (of, _) = of_repo(&repo);
+        let (teller, mut told) = listened_to();
+        let mut work = Work::default();
+        work.records.rounds = vec![decide::Round {
+            run: RunId(7),
+            at: Seq(2),
+        }];
+        work.began_on = vec![work::BeganOn {
+            at: Seq(3),
+            run: RunId(7),
+            round: 1,
+            head: Some("abc".to_string()),
+        }];
+        let kept = kept_start(&of, &place, (&work, RunId(7), 1), (true, false), &teller).await;
+        assert_eq!(kept, Ok(Some(Some("abc".to_string()))), "the work's own entry");
+        assert!(told.try_recv().is_err(), "nothing is said of a round the work holds");
+        // The round after it of the same run, nothing of another run between: it goes on from the same head, which is
+        // said, without a start of git on a place no work was started in.
+        work.records.rounds.push(decide::Round {
+            run: RunId(7),
+            at: Seq(5),
+        });
+        let carried = kept_start(&of, &place, (&work, RunId(7), 2), (true, false), &teller);
+        let (carried, said) = tokio::join!(carried, says_began_on(&mut told, true));
+        assert_eq!(carried, Ok(Some(Some("abc".to_string()))));
+        assert_eq!(said, (RunId(7), 2, Some("abc".to_string())));
+        // The work does not keep it.
+        let refused = kept_start(&of, &place, (&work, RunId(7), 2), (true, false), &teller);
+        let (refused, _) = tokio::join!(refused, says_began_on(&mut told, false));
+        assert_eq!(refused, Err("the engine did not keep it".to_string()));
+        // A try the engine that ended left has its round's entry, or its run began before heads were kept: they say
+        // nothing.
+        let left = kept_start(&of, &place, (&work, RunId(7), 2), (false, false), &teller).await;
+        assert_eq!(left, Ok(None));
+        let before = kept_start(&of, &place, (&Work::default(), RunId(8), 2), (true, false), &teller).await;
+        assert_eq!(before, Ok(None), "a run that began before heads were kept");
+        assert!(told.try_recv().is_err());
+    }
+
     /// The work started in the repository, its branch's head a merge of main made by an agent, whose two parents each
     /// changed `greeting.txt`, the work's side these files too: the read of the work's head works out that merge with
     /// `merge-tree`.

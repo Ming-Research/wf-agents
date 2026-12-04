@@ -369,6 +369,94 @@ mod tests {
         );
     }
 
+    /// What the round of a run is counted from, where the run's first round began on `run`, this round on `round`, and
+    /// the run's earlier rounds were sent back for these files.
+    fn counted(round: &Option<String>, run: &Option<String>, sent_back: &[&str]) -> Counted {
+        Counted {
+            round: round.clone(),
+            run: run.clone(),
+            sent_back: sent_back.iter().map(|path| path.to_string()).collect(),
+        }
+    }
+
+    /// What the round changed outside the tests as it ends, counted from `counted`.
+    async fn found_in_run(repo: &Repo, place: &Place, counted: &Counted) -> Result<Vec<String>, String> {
+        let now = work_head(place).await;
+        outside_in_run(&repo.project, place, "main", counted, now.as_deref(), &tests()).await
+    }
+
+    // A round after a round of another run begins on the branch as it then stands: what that run committed is none of
+    // this round's, and the file the run's first round was sent back for is still named. Counted from where the run
+    // began, the other run's file would be named too.
+    #[tokio::test]
+    async fn what_another_run_committed_between_two_rounds_is_not_the_runs_and_what_it_was_sent_back_for_is() {
+        let (repo, place) = started().await;
+        let run = work_head(&place).await;
+        commits(&place.dir, "notes.md", "A note.\n");
+        commits(&place.dir, "crates/greeting/tests/names.rs", "#[test] fn greets() {}\n");
+        commits(&place.dir, "src/lib.rs", "pub fn greet() {}\n");
+        let round = work_head(&place).await;
+        commits(
+            &place.dir,
+            "crates/greeting/tests/more.rs",
+            "#[test] fn greets_more() {}\n",
+        );
+        let counted = counted(&round, &run, &["notes.md"]);
+        assert_eq!(
+            found_in_run(&repo, &place, &counted).await,
+            Ok(vec!["notes.md".to_string()])
+        );
+        let mut from_the_run = found(&repo, &place, run.as_deref()).await.unwrap();
+        from_the_run.sort();
+        assert_eq!(
+            from_the_run,
+            ["notes.md", "src/lib.rs"],
+            "counted from where the run began"
+        );
+    }
+
+    // The file the run was sent back for is named no longer once it is as the run began, and the other run's file is
+    // none of the run's however the round touches the files.
+    #[tokio::test]
+    async fn a_file_the_run_was_sent_back_for_is_named_no_longer_once_it_is_as_the_run_began() {
+        let (repo, place) = started().await;
+        let run = work_head(&place).await;
+        commits(&place.dir, "notes.md", "A note.\n");
+        commits(&place.dir, "src/lib.rs", "pub fn greet() {}\n");
+        let round = work_head(&place).await;
+        removes(&place.dir, "notes.md");
+        commits(&place.dir, "crates/greeting/tests/names.rs", "#[test] fn greets() {}\n");
+        let counted = counted(&round, &run, &["notes.md"]);
+        assert_eq!(found_in_run(&repo, &place, &counted).await, Ok(Vec::new()));
+        // A file the round itself changes beside the tests is named, with the one it was sent back for.
+        commits(&place.dir, "Cargo.lock", "# A lock.\n");
+        commits(&place.dir, "notes.md", "A note again.\n");
+        assert_eq!(
+            found_in_run(&repo, &place, &counted).await,
+            Ok(vec!["Cargo.lock".to_string(), "notes.md".to_string()])
+        );
+    }
+
+    // A round that begins where its run did, or whose run was sent back for nothing, is counted from where it began and
+    // looks once.
+    #[tokio::test]
+    async fn a_round_of_a_run_with_no_other_run_between_is_counted_from_where_it_began() {
+        let (repo, place) = started().await;
+        let run = work_head(&place).await;
+        commits(&place.dir, "notes.md", "A note.\n");
+        commits(&place.dir, "crates/greeting/tests/names.rs", "#[test] fn greets() {}\n");
+        let same = counted(&run, &run, &["notes.md"]);
+        let (named, starts) = crate::git::tests::starts::counted(&repo, found_in_run(&repo, &place, &same)).await;
+        assert_eq!(named, Ok(vec!["notes.md".to_string()]));
+        crate::git::tests::starts::made(&starts, &[("git read", 6)]);
+        // Where another run came between but the run was sent back for nothing, one look is made as well.
+        let later = work_head(&place).await;
+        let none = counted(&later, &run, &[]);
+        let (named, starts) = crate::git::tests::starts::counted(&repo, found_in_run(&repo, &place, &none)).await;
+        assert_eq!(named, Ok(Vec::new()));
+        crate::git::tests::starts::made(&starts, &[("git read", 6)]);
+    }
+
     #[tokio::test]
     async fn a_project_that_names_no_tests_is_no_look_that_can_be_made() {
         let (repo, place) = started().await;

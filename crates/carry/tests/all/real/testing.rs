@@ -8,7 +8,7 @@ use decide::run::{Failure, Unmet};
 use service::Act;
 use work::{Back, Given};
 
-use crate::real::{FORMED_FILE, Fake, On, Real, ended};
+use crate::real::{FORMED_FILE, Fake, On, Real, ended, git_in};
 
 /// The file the fake's build commits beside the project's tests, as the send-back names it.
 fn beside() -> Unmet {
@@ -83,6 +83,63 @@ async fn a_build_that_commits_beside_the_tests_and_then_asks_for_a_call_is_sent_
         kept.given.get(&(results, 2)),
         None,
         "the run entered for the results changed nothing"
+    );
+}
+
+// While a run of the line of tests waits for the results of its call, another cell may commit to the work's branch,
+// which no version of the head records: what it commits is none of the run entered for the results, which changed only
+// tests. The call is made and its result not yet taken as the other cell's file is committed.
+#[tokio::test]
+async fn what_another_cell_commits_while_the_build_waits_for_its_call_is_none_of_the_runs_change() {
+    let fake = Fake {
+        build_then_asks: true,
+        ..Fake::default()
+    };
+    let mut real = Real::open(On::Testing, fake, None, "true");
+    let work = real.add().await;
+    real.act(work, Act::Resume);
+    real.until(|real| !real.work(work).records.called.is_empty()).await;
+    let dir = real.place(work).dir;
+    std::fs::write(dir.join("other.txt"), "Another cell's file.\n").expect("the file is written");
+    git_in(&dir, &["add", "other.txt"]);
+    let who = ["-c", "user.name=Other", "-c", "user.email=other@example.com"];
+    git_in(
+        &dir,
+        &[
+            who[0],
+            who[1],
+            who[2],
+            who[3],
+            "commit",
+            "-q",
+            "-m",
+            "Another cell's file",
+        ],
+    );
+    real.until(|real| ended(&real.decision(work))).await;
+    let kept = real.work(work);
+    let runs: Vec<RunId> = (kept.records.started.iter())
+        .filter(|started| started.cell.as_str() == "build")
+        .map(|started| started.run)
+        .collect();
+    let [asked, results] = runs[..] else {
+        panic!("the build ran twice: {runs:?}");
+    };
+    assert_eq!(
+        kept.given.get(&(asked, 2)),
+        None,
+        "the run that asked changed only tests"
+    );
+    assert!(matches!(kept.given.get(&(results, 1)), Some(Given::Results(_))));
+    assert_eq!(
+        kept.given.get(&(results, 2)),
+        None,
+        "the run entered for the results changed nothing, and was not sent back for the other cell's file"
+    );
+    assert_eq!(
+        kept.began_on.iter().filter(|b| b.run == results).count(),
+        1,
+        "kept once"
     );
 }
 
