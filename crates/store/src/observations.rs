@@ -348,6 +348,7 @@ impl Observations {
             .filter(|o| selection.from.is_none_or(|from| o.number <= from))
             .collect();
         let counted = down.len();
+        // default: no limit asked means every observation down to `from` is given, which no count of them exceeds.
         let limit = selection.limit.unwrap_or(usize::MAX);
         let next = down.get(limit).map(|o| o.number);
         let given: Vec<Lean> = down.into_iter().take(limit).collect();
@@ -567,7 +568,7 @@ impl Observations {
                     })?;
                     let item_title = titles.get(&r.item).cloned().ok_or_else(|| Fault::Value {
                         table: "observations",
-                        message: format!("O{}: its item {} is not held", o.number, r.item.0),
+                        message: format!("O{}: its item {item} is not held", o.number, item = r.item.0),
                     })?;
                     let from = FromRound {
                         work: r.work,
