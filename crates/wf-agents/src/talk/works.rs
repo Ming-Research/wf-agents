@@ -1020,10 +1020,11 @@ mod tests {
         assert_eq!(runs.len(), SHOWN, "{shown}");
         assert!(runs[0].starts_with("  run 16 of plan: ") && runs[9].starts_with("  run 25 of plan: "));
         assert!(lines.contains(&"  And 15 earlier: wf-agents show 1 runs"), "{shown}");
-        // The latest of the item's history: the third change on.
+        // The latest of the item's history: the third change on, each with who made it where that was kept.
         let history = format!(
-            "; changed since:\n  And 2 earlier: wf-agents show 1 history\n  {}: tagged t3\n",
-            utc(30)
+            "; changed since:\n  And 2 earlier: wf-agents show 1 history\n  {}: tagged t3, by someone who was not kept\n  {}: tagged t4, by the session architect\n",
+            utc(30),
+            utc(40)
         );
         assert!(shown.contains(&history), "{shown}");
         let sessions = lines.iter().filter(|l| l.starts_with("  engineer at ")).count();
