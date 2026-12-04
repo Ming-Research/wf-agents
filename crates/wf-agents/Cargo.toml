@@ -16,6 +16,7 @@ codex = { path = "../codex" }
 clap = { workspace = true, features = ["derive"] }
 context = { path = "../context" }
 driver = { path = "../driver" }
+engine_log = { path = "../engine_log" }
 flow = { path = "../flow" }
 # The commands that talk to a running engine send their requests with the HTTP library the engine serves with.
 http-body-util.workspace = true
@@ -30,15 +31,18 @@ service = { path = "../service" }
 store = { path = "../store" }
 # The check of the settings makes a directory of its own, for the flows and the program's settings it reads, and removes it.
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal"] }
 web = { path = "../web" }
 
 [dev-dependencies]
 # The guard of defaults (`src/silent.rs`) reads each source with a Rust parser, with the line of each token, and the
 # project's declaration for which files are tests.
 proc-macro2 = { workspace = true, features = ["span-locations"] }
-# The test of the check makes a store as it was before a migration, which no function of the store's makes.
+# The tests of the engine as a program read the launches it kept from its store's file, and the test of the check makes a
+# store as it was before a migration, which no function of the store's makes.
 rusqlite.workspace = true
+# The tests of the engine as a program send it a signal.
+rustix = { workspace = true, features = ["process"] }
 syn = { workspace = true, features = ["full", "visit"] }
 test_support = { path = "../test_support" }
 third-party = { path = "../third-party" }

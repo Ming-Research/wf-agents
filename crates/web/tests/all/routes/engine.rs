@@ -41,6 +41,7 @@ async fn the_engine_says_its_slots_and_how_many_works_go_on_and_stand_paused_tog
     assert_eq!(
         get_json(router, "/api/v1/engine").await,
         json!({
+            "running": { "program": "test", "since": START },
             "slots": 2,
             "taken": 0,
             "going": 0,
@@ -213,6 +214,7 @@ async fn started_on_a_work_going_on_the_engine_pauses_it_and_says_so_until_the_o
             None,
             None,
             work::Time(START),
+            driver::Launch::new("test"),
         )
         .unwrap();
         let new = driver::NewItem {
@@ -285,6 +287,23 @@ async fn started_on_a_work_going_on_the_engine_pauses_it_and_says_so_until_the_o
     );
     // Let on, nothing of it is left to wait for.
     assert_eq!(get_json(router, "/api/v1/items").await["waits"], json!([]));
+}
+
+// The engine says which program it runs and since when, as the launch it kept says them, which `wf-agents list` reads
+// and says. Fails where the engine leaves the program out, or says the time of another event than the launch.
+#[tokio::test(start_paused = true)]
+async fn the_engine_says_the_program_it_runs_and_since_when() {
+    let running = running();
+    let engine = get_json(&running.router, "/api/v1/engine").await;
+    assert_eq!(
+        engine["running"],
+        json!({ "program": "test", "since": START }),
+        "{engine}"
+    );
+    // Later time does not move it: it is the start of the launch, not the time of the answer.
+    tokio::time::advance(std::time::Duration::from_secs(90)).await;
+    let engine = get_json(&running.router, "/api/v1/engine").await;
+    assert_eq!(engine["running"]["since"], START, "{engine}");
 }
 
 // The program says the commit it was built from on a route of its own, beside the interface that has a catch-all for

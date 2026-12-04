@@ -15,6 +15,9 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+# The engine writes its log through the crate `engine_log`, which gives every line its time and leaves out a line said
+# again within the hour; only the command line prints to standard error itself, where its functions say so.
+print_stderr = "deny"
 
 # The version of every third-party crate the workspace uses, set once; each crate takes it with `workspace = true`.
 # Where the crates turn off a crate's default features, this table turns them off once, for every crate. The crate

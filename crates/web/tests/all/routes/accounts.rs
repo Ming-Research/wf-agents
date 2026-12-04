@@ -173,7 +173,14 @@ fn serving_holding(tokens: Arc<KeptTokens>, records: &[AccountRecord]) -> (Route
     carriers.outside = outside;
     let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
     let clock = Arc::new(TokioClock::new(work::Time(START)));
-    let (service, inbox) = Service::open(Box::new(store), vec![flow], carriers, clock).unwrap();
+    let (service, inbox) = Service::open(
+        Box::new(store),
+        vec![flow],
+        carriers,
+        clock,
+        driver::Launch::new("test"),
+    )
+    .unwrap();
     let handle = service.handle();
     tokio::spawn(service.run(inbox));
     let file = dir.path().join("install.toml");

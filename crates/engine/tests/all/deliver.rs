@@ -103,7 +103,7 @@ fn a_work_waits_at_its_cell_until_its_items_have_merged_then_runs_it_once_and_ha
     let mut at = 1_800_000_000_000;
     let mut take = |work: &mut Work, event| {
         at += 1000;
-        handle(&flow, work, Time(at), event).expect("the event is taken")
+        handle(&flow, work, Time(at).into(), event).expect("the event is taken")
     };
     assert_eq!(
         take(&mut work, wrote(&deps, Outsider::Outside, Some("waiting"))),
@@ -178,7 +178,7 @@ impl Delivering {
     /// Takes the event, which the loop must take, and gives what is to be done.
     fn take(&mut self, event: Event) -> Vec<Effect> {
         self.at += 1000;
-        handle(&self.flow, &mut self.work, Time(self.at), event).expect("the event is taken")
+        handle(&self.flow, &mut self.work, Time(self.at).into(), event).expect("the event is taken")
     }
 
     fn decision(&self) -> Decision {

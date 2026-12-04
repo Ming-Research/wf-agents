@@ -44,14 +44,14 @@ fn after_choosing(value: &str) -> String {
     let flow = forked();
     let mut work = Work::default();
     let request = wrote("request", Outsider::Person, true, None);
-    let (ask, cell, ..) = round(&handle(&flow, &mut work, Time(START), request).expect("taken"));
+    let (ask, cell, ..) = round(&handle(&flow, &mut work, Time(START).into(), request).expect("taken"));
     assert_eq!(cell, "ask");
     let returned = Event::Returned {
         run: ask,
         came: hands_in(&[("choice", Some(value))]),
         spent: spent(1),
     };
-    let effects = handle(&flow, &mut work, Time(START + 1000), returned).expect("taken");
+    let effects = handle(&flow, &mut work, Time(START + 1000).into(), returned).expect("taken");
     assert_eq!(work.records.finished.len(), 1, "the asker's run finished");
     round(&effects).1
 }
