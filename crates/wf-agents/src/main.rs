@@ -853,6 +853,10 @@ enum FlowCommand {
         /// out where none is given.
         #[arg(long)]
         project: Option<PathBuf>,
+        /// Only the situation each cell is first entered in, and how many words and characters it is first sent: the
+        /// search ends once each cell was entered, and a cell it found no first entry of is said and fails the command.
+        #[arg(long)]
+        first: bool,
     },
 }
 
@@ -884,12 +888,15 @@ fn main() -> ExitCode {
             out,
             cell,
             project,
+            first,
         }) => {
             let asked = situations::Asked {
                 dir: &dir,
                 out: &out,
                 cell: cell.as_deref(),
                 project: project.as_deref(),
+                first,
+                bounds: context::witness::BOUNDS,
             };
             match situations::write(&asked, &has(&dir)) {
                 Ok(said) => {

@@ -85,3 +85,33 @@ fn scripts_run_together_carry_out_the_rounds_each_carries_out_alone() {
         assert_eq!(seen(&ran), seen(&alone), "{} actions", script.len());
     }
 }
+
+// A search that looks for each cell's first entry ends as soon as every agent's cell was entered for the first time, with
+// a witness of each such entry, which the first situation of a cell is, and not at the bounds of the search of every
+// line; one bounded too tightly to enter a cell has no first situation of it, which is said, not made up. Fails where it
+// runs on to the bounds, finds a cell's first entry as another entry, or gives a situation for a cell it did not
+// enter. The small flow: a few dozen rounds.
+#[test]
+fn a_search_for_first_entries_ends_once_each_cell_was_entered_and_gives_a_situation_only_for_a_cell_it_entered() {
+    let sim = support::small();
+    let found = witness::search_firsts(&sim.flow, &sim.words, &sim.compared, None, &witness::BOUNDS);
+    assert_eq!(found.ended, "each cell was entered for the first time");
+    let agents: Vec<_> = sim.flow.cells.iter().filter(|c| c.kind == flow::Kind::Agent).collect();
+    assert!(!agents.is_empty());
+    for cell in &agents {
+        let named = context::situations::first(&found, cell).expect("the cell's first entry was found");
+        assert_eq!(named.entry, Entry::First, "{}", cell.id);
+        assert_eq!(found.witnesses[named.witness].cell, cell.id);
+    }
+    let tight = witness::Bounds {
+        rounds: 2,
+        plateau: 2,
+        archive: 10,
+        draws: 1,
+    };
+    let short = witness::search_firsts(&sim.flow, &sim.words, &sim.compared, None, &tight);
+    let missing: Vec<_> = (agents.iter())
+        .filter(|cell| context::situations::first(&short, cell).is_none())
+        .collect();
+    assert!(!missing.is_empty(), "two rounds do not enter every cell");
+}
