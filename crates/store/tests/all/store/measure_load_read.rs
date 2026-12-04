@@ -1,14 +1,17 @@
 //! One measurement, run once and removed in the change that records its numbers: what each part of a read of eight weeks
 //! of the samples takes in a store that holds a year of them, and what a change of the tables or of the SQL would take
-//! off it.
+//! off it. Each test builds its own rows, so that none is near the time one test is given.
 
 use std::time::Instant;
 
-use store::{LaunchRecord, Samples};
+use store::LaunchRecord;
 
 use super::*;
 
 const DAY: u64 = 86_400_000;
+/// The minutes of the year before the eight weeks that are read: the weeks are the last 56 days of the year.
+const BEFORE: u64 = 309 * 1440;
+const YEAR: u64 = 365 * 1440;
 
 /// The SQL of the day a `time` falls in, as the store cuts it from these week starts.
 fn day_of(weeks: &[u64]) -> String {
@@ -22,8 +25,48 @@ fn day_of(weeks: &[u64]) -> String {
     sql
 }
 
+/// The week starts of the eight weeks that are read.
+fn weeks() -> Vec<u64> {
+    (0..8).map(|k| START + (309 + 7 * k) * DAY).collect()
+}
+
+/// A store with a launch, ten routes, and a sample of each minute from `first` to the end of the year, each with a row
+/// of requests for every route.
+fn built(db: &Db, first: u64) -> (Connection, String) {
+    let mut store = db.open();
+    let record = LaunchRecord {
+        at: Time(START),
+        program: "0.1.0".to_string(),
+        settings: None,
+        flows: Vec::new(),
+    };
+    store.keep_launch(&record).expect("the launch is kept");
+    drop(store);
+    let began = Instant::now();
+    let conn = Connection::open(&db.path).expect("the database opens");
+    conn.execute_batch(
+        "INSERT INTO request_routes (method, route) VALUES ('GET','/a'),('GET','/b'),('GET','/c'),('GET','/d'),('GET','/e'),\
+         ('GET','/f'),('GET','/g'),('GET','/h'),('POST','/a'),('POST','/b');",
+    )
+    .expect("the routes are kept");
+    conn.execute_batch(&format!(
+        "WITH RECURSIVE n(i) AS (SELECT {first} UNION ALL SELECT i + 1 FROM n WHERE i < {}) \
+         INSERT INTO load_samples (time, launch, span_ms, cpu_ms, loop_busy_ms, loop_longest_ms) \
+         SELECT {START} + i * 60000, 1, 60000, 20000, 10000, 500 FROM n;",
+        YEAR - 1
+    ))
+    .expect("the samples are kept");
+    conn.execute_batch(
+        "INSERT INTO request_samples (time, route, requests, failures, aborted, total_ms, max_ms) \
+         SELECT l.time, r.id, 5, 0, 0, 500, 300 FROM load_samples l, request_routes r;",
+    )
+    .expect("the requests are kept");
+    (conn, format!("building the rows took {:?}", began.elapsed()))
+}
+
 /// Runs a query three times and gives how long each took and how many rows it gave.
-fn timed(db: &Connection, sql: &str, from: u64) -> Vec<(u128, usize)> {
+fn timed(db: &Connection, sql: &str) -> Vec<(u128, usize)> {
+    let from = weeks()[0];
     (0..3)
         .map(|_| {
             let began = Instant::now();
@@ -37,37 +80,72 @@ fn timed(db: &Connection, sql: &str, from: u64) -> Vec<(u128, usize)> {
         .collect()
 }
 
+fn load_per_day(day: &str) -> String {
+    format!(
+        "SELECT day, count(*), sum(span_ms), sum(cpu_ms), max(cpu_ms * 1000 / span_ms), sum(loop_busy_ms), \
+         max(loop_longest_ms) FROM (SELECT {day} AS day, span_ms, cpu_ms, loop_busy_ms, loop_longest_ms \
+         FROM load_samples WHERE time >= ?1) GROUP BY day"
+    )
+}
+
+fn requests_per_day(day: &str, table: &str) -> String {
+    format!(
+        "SELECT day, sum(requests), sum(failures), sum(aborted), sum(total_ms) FROM (SELECT {day} AS day, \
+         requests, failures, aborted, total_ms FROM {table} WHERE time >= ?1) GROUP BY day"
+    )
+}
+
+fn routes_joined(table: &str) -> String {
+    format!(
+        "SELECT r.method, r.route, sum(s.requests), sum(s.failures), sum(s.aborted), sum(s.total_ms), \
+         max(s.max_ms) FROM {table} s JOIN request_routes r ON r.id = s.route WHERE s.time >= ?1 \
+         GROUP BY s.route ORDER BY r.method, r.route"
+    )
+}
+
+fn routes_grouped_then_joined(table: &str) -> String {
+    format!(
+        "SELECT r.method, r.route, s.requests, s.failures, s.aborted, s.total_ms, s.max_ms FROM \
+         (SELECT route, sum(requests) AS requests, sum(failures) AS failures, sum(aborted) AS aborted, \
+         sum(total_ms) AS total_ms, max(max_ms) AS max_ms FROM {table} WHERE time >= ?1 GROUP BY route) s \
+         JOIN request_routes r ON r.id = s.route ORDER BY r.method, r.route"
+    )
+}
+
 #[test]
-fn measure_the_read_of_eight_weeks_in_a_year_of_samples() {
+fn measure_the_days_of_eight_weeks_in_a_year_of_samples() {
     let db = Db::new();
-    let mut store = db.open();
-    let record = LaunchRecord {
-        at: Time(START),
-        program: "0.1.0".to_string(),
-        settings: None,
-        flows: Vec::new(),
-    };
-    store.keep_launch(&record).expect("the launch is kept");
-    drop(store);
-    let built = Instant::now();
-    let conn = Connection::open(&db.path).expect("the database opens");
-    conn.execute_batch(
-        "INSERT INTO request_routes (method, route) VALUES ('GET','/a'),('GET','/b'),('GET','/c'),('GET','/d'),('GET','/e'),\
-         ('GET','/f'),('GET','/g'),('GET','/h'),('POST','/a'),('POST','/b');",
-    )
-    .expect("the routes are kept");
-    conn.execute_batch(&format!(
-        "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 525599) \
-         INSERT INTO load_samples (time, launch, span_ms, cpu_ms, loop_busy_ms, loop_longest_ms) \
-         SELECT {START} + i * 60000, 1, 60000, 20000, 10000, 500 FROM n;"
-    ))
-    .expect("the samples are kept");
-    conn.execute_batch(
-        "INSERT INTO request_samples (time, route, requests, failures, aborted, total_ms, max_ms) \
-         SELECT l.time, r.id, 5, 0, 0, 500, 300 FROM load_samples l, request_routes r;",
-    )
-    .expect("the requests are kept");
-    // The variants: the requests in a table clustered by time, and a sum of each minute's requests kept beside it.
+    let (conn, building) = built(&db, 0);
+    let day = day_of(&weeks());
+    let said = [
+        ("load per day (now)", timed(&conn, &load_per_day(&day))),
+        (
+            "requests per day (now)",
+            timed(&conn, &requests_per_day(&day, "request_samples")),
+        ),
+    ];
+    panic!("(ms, rows) of three runs each: {said:?}; {building}");
+}
+
+#[test]
+fn measure_the_routes_of_eight_weeks_in_a_year_of_samples() {
+    let db = Db::new();
+    let (conn, building) = built(&db, 0);
+    let said = [
+        ("routes joined (now)", timed(&conn, &routes_joined("request_samples"))),
+        (
+            "routes grouped then joined (now)",
+            timed(&conn, &routes_grouped_then_joined("request_samples")),
+        ),
+    ];
+    panic!("(ms, rows) of three runs each: {said:?}; {building}");
+}
+
+#[test]
+fn measure_the_fixes_on_the_eight_weeks_alone() {
+    let db = Db::new();
+    let (conn, building) = built(&db, BEFORE);
+    let copying = Instant::now();
     conn.execute_batch(
         "CREATE TABLE rs2 (time INTEGER NOT NULL, route INTEGER NOT NULL, requests INTEGER NOT NULL, \
          failures INTEGER NOT NULL, aborted INTEGER NOT NULL, total_ms INTEGER NOT NULL, max_ms INTEGER NOT NULL, \
@@ -81,74 +159,39 @@ fn measure_the_read_of_eight_weeks_in_a_year_of_samples() {
          GROUP BY l.time ORDER BY l.time;",
     )
     .expect("the variants are kept");
-    let building = built.elapsed();
-    let weeks: Vec<u64> = (0..8).map(|k| START + (309 + 7 * k) * DAY).collect();
-    let from = weeks[0];
-    let day = day_of(&weeks);
-    let mut said = Vec::new();
-    let mut sql = |label: &str, text: String| {
-        said.push(format!("{label}: {:?}", timed(&conn, &text, from)));
-    };
-    sql(
-        "load per day (now)",
-        format!(
-            "SELECT day, count(*), sum(span_ms), sum(cpu_ms), max(cpu_ms * 1000 / span_ms), sum(loop_busy_ms), \
-             max(loop_longest_ms) FROM (SELECT {day} AS day, span_ms, cpu_ms, loop_busy_ms, loop_longest_ms \
-             FROM load_samples WHERE time >= ?1) GROUP BY day"
+    let copied = copying.elapsed();
+    let day = day_of(&weeks());
+    let said = [
+        (
+            "requests per day (now)",
+            timed(&conn, &requests_per_day(&day, "request_samples")),
         ),
-    );
-    sql(
-        "requests per day (now)",
-        format!(
-            "SELECT day, sum(requests), sum(failures), sum(aborted), sum(total_ms) FROM (SELECT {day} AS day, \
-             requests, failures, aborted, total_ms FROM request_samples WHERE time >= ?1) GROUP BY day"
+        (
+            "requests per day (clustered)",
+            timed(&conn, &requests_per_day(&day, "rs2")),
         ),
-    );
-    sql(
-        "requests per day (clustered)",
-        format!(
-            "SELECT day, sum(requests), sum(failures), sum(aborted), sum(total_ms) FROM (SELECT {day} AS day, \
-             requests, failures, aborted, total_ms FROM rs2 WHERE time >= ?1) GROUP BY day"
-        ),
-    );
-    sql(
-        "load and requests per day (summed beside)",
-        format!(
-            "SELECT day, count(*), sum(span_ms), sum(cpu_ms), max(cpu_ms * 1000 / span_ms), sum(loop_busy_ms), \
-             max(loop_longest_ms), sum(requests), sum(failures), sum(aborted), sum(total_ms) FROM (SELECT {day} AS day, \
-             span_ms, cpu_ms, loop_busy_ms, loop_longest_ms, requests, failures, aborted, total_ms \
-             FROM ls2 WHERE time >= ?1) GROUP BY day"
-        ),
-    );
-    for (label, table) in [("now", "request_samples"), ("clustered", "rs2")] {
-        sql(
-            &format!("routes (joined, {label})"),
-            format!(
-                "SELECT r.method, r.route, sum(s.requests), sum(s.failures), sum(s.aborted), sum(s.total_ms), \
-                 max(s.max_ms) FROM {table} s JOIN request_routes r ON r.id = s.route WHERE s.time >= ?1 \
-                 GROUP BY s.route ORDER BY r.method, r.route"
+        (
+            "load and requests per day (summed beside)",
+            timed(
+                &conn,
+                &format!(
+                    "SELECT day, count(*), sum(span_ms), sum(cpu_ms), max(cpu_ms * 1000 / span_ms), \
+                     sum(loop_busy_ms), max(loop_longest_ms), sum(requests), sum(failures), sum(aborted), sum(total_ms) \
+                     FROM (SELECT {day} AS day, span_ms, cpu_ms, loop_busy_ms, loop_longest_ms, requests, failures, \
+                     aborted, total_ms FROM ls2 WHERE time >= ?1) GROUP BY day"
+                ),
             ),
-        );
-        sql(
-            &format!("routes (grouped then joined, {label})"),
-            format!(
-                "SELECT r.method, r.route, s.requests, s.failures, s.aborted, s.total_ms, s.max_ms FROM \
-                 (SELECT route, sum(requests) AS requests, sum(failures) AS failures, sum(aborted) AS aborted, \
-                 sum(total_ms) AS total_ms, max(max_ms) AS max_ms FROM {table} WHERE time >= ?1 GROUP BY route) s \
-                 JOIN request_routes r ON r.id = s.route ORDER BY r.method, r.route"
-            ),
-        );
-    }
-    drop(sql);
-    let samples = Samples::open(&db.path).expect("the samples open");
-    let mut took = Vec::new();
-    for _ in 0..3 {
-        let began = Instant::now();
-        let read = samples.read(&weeks).expect("the samples are read");
-        took.push((began.elapsed().as_millis(), read.days.len(), read.routes.len()));
-    }
-    panic!(
-        "(ms, rows) of three runs each:\n{}\nthe whole read (ms, days, routes): {took:?}; building the rows took {building:?}",
-        said.join("\n")
-    );
+        ),
+        ("routes joined (now)", timed(&conn, &routes_joined("request_samples"))),
+        ("routes joined (clustered)", timed(&conn, &routes_joined("rs2"))),
+        (
+            "routes grouped then joined (now)",
+            timed(&conn, &routes_grouped_then_joined("request_samples")),
+        ),
+        (
+            "routes grouped then joined (clustered)",
+            timed(&conn, &routes_grouped_then_joined("rs2")),
+        ),
+    ];
+    panic!("(ms, rows) of three runs each: {said:?}; {building}; making the variants took {copied:?}");
 }
