@@ -76,6 +76,6 @@ The tree change follows from the owner's choice. Update every entry the change m
 things that no longer exist.
 
 In a `rejected` line, `<who>` is whoever proposed the approach: the owner, an agent or a reviewer agent. The reason is
-the one given at the time the choice was made. If it rests on data, end it with the repository file that holds the data,
-as in "(data: `<path>`)". A line says only what happened when the choice was made. It names no work, item or date: the
-file's history keeps those.
+the one given at the time the choice was made, or the gains and costs of its question's options. If it rests on data,
+end it with the repository file that holds the data, as in "(data: `<path>`)". A line says only what happened when the
+choice was made. It names no work, item or date: the file's history keeps those.

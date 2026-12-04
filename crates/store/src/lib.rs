@@ -252,9 +252,8 @@ fn read_only(path: &Path) -> Result<Connection, Fault> {
     )?)
 }
 
-/// The migration that made the accounts keep the kind of their credential. A database that lacks it was made by a program
-/// from before an account could be a login, and every account in it is a token.
-pub const ACCOUNT_KINDS_MIGRATION: &str = "202611302100-keep-the-kind-of-each-account-added.sql";
+/// The name of the copy of a database that [`Store::read_accounts`] migrates in the directory it is given.
+const MIGRATED_COPY: &str = "store-to-migrate.sqlite";
 
 /// Why the store did not do what it was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -309,14 +308,6 @@ pub enum Divergence {
     Changed,
     /// The work lacks the entry.
     Missing,
-}
-
-impl Fault {
-    /// Whether the store was refused for lacking the migration that made the accounts keep their kind: its accounts are
-    /// all tokens, though it is not one this program reads.
-    pub fn lacks_account_kinds(&self) -> bool {
-        matches!(self, Fault::MigrationsNotDone(lacking) if lacking.iter().any(|name| name == ACCOUNT_KINDS_MIGRATION))
-    }
 }
 
 /// Why the store failed, as a clause.
@@ -601,13 +592,36 @@ impl Store {
     }
 
     /// The accounts the store at this path keeps, in the order they were kept, read without changing the store: the file
-    /// is opened for reading alone, so that it is neither made nor migrated, and one whose migrations done are not the
-    /// program's is refused, as the store's other readers of the file refuse it, because the table of accounts of
-    /// another schema may not be this one's. No file is made beside it where no process has it open.
-    pub fn read_accounts(path: impl AsRef<Path>) -> Result<Vec<AccountRecord>, Fault> {
+    /// is opened for reading alone, so that it is neither made nor migrated. A store that lacks migrations the program
+    /// has is read as the program's opening would leave it: it is copied whole into `scratch`, the lacking migrations
+    /// are done to the copy as the opening does them, the accounts are read from the copy, and the copy is removed. A
+    /// store that holds a migration the program does not have, or none of the record of them, is refused, as the
+    /// store's other readers of the file refuse it, because the table of accounts of another schema may not be this
+    /// one's. No file is made beside the store where no process has it open.
+    pub fn read_accounts(path: impl AsRef<Path>, scratch: &Path) -> Result<Vec<AccountRecord>, Fault> {
         let db = read_only(path.as_ref())?;
-        migrate::check_current(&db)?;
-        Store { db }.accounts()
+        if migrate::to_do(&db, &known())?.is_none() {
+            migrate::check_current(&db)?;
+            return Store { db }.accounts();
+        }
+        let copy = scratch.join(MIGRATED_COPY);
+        let read = Store::migrated_copy(&db, &copy).and_then(|migrated| migrated.accounts());
+        let removed = std::fs::remove_file(&copy);
+        let accounts = read?;
+        removed.map_err(|e| Fault::Database(format!("{}: {e}", copy.display())))?;
+        Ok(accounts)
+    }
+
+    /// A copy of the database as one snapshot at this path, which must not exist, brought to the schema by the
+    /// migrations it lacks, in one transaction as the opening does it.
+    fn migrated_copy(db: &Connection, copy: &Path) -> Result<Store, Fault> {
+        db.execute("VACUUM INTO ?1", [copy.to_string_lossy()])?;
+        // Set up as every connection of the store is, as the opening's is before it migrates.
+        let mut migrated = connect(copy)?;
+        let tx = migrated.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        bring(&tx, &known(), None)?;
+        tx.commit()?;
+        Ok(Store { db: migrated })
     }
 
     /// A store kept in memory alone, for tests.

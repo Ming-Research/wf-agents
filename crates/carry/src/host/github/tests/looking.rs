@@ -164,6 +164,7 @@ async fn the_newest_run_of_a_workflow_is_read_for_its_jobs() {
         took: None,
         queued: None,
         labels: Vec::new(),
+        unsettled: None,
     };
     github.ran("fast.yml", "main", vec![job(1), job(2)]);
     github.lists_runners(Ok(vec![online("14900k")]), None);

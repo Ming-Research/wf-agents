@@ -767,7 +767,7 @@ fn checking_in(data: &Path, flows: &Flows, settings: &Path, account: Option<&str
         return checked;
     };
     let account = match account {
-        Some(name) => match account_named(data, name) {
+        Some(name) => match account_named(data, name, temp) {
             Named::Added(account) => Account::Named(account),
             Named::Assumed(account, why) => {
                 checked.found.push(format!(
@@ -780,7 +780,7 @@ fn checking_in(data: &Path, flows: &Flows, settings: &Path, account: Option<&str
                 Account::Unread
             }
         },
-        None => match account_in_use(data) {
+        None => match account_in_use(data, temp) {
             Ok(Some(account)) => Account::Named(account),
             Ok(None) => Account::NoneInUse,
             Err(why) => {
@@ -815,14 +815,15 @@ fn checking_in(data: &Path, flows: &Flows, settings: &Path, account: Option<&str
     checked
 }
 
-/// The accounts the store of the data directory records, read without opening the store to write; none where the
-/// directory holds no store yet.
-fn accounts_recorded(data: &Path) -> Result<Option<driver::Accounts>, store::Fault> {
+/// The accounts the store of the data directory records, read without opening the store to write, as the program's
+/// opening would leave them where the store lacks migrations the program has (the copy is made in `temp`); none where
+/// the directory holds no store yet.
+fn accounts_recorded(data: &Path, temp: &Path) -> Result<Option<driver::Accounts>, store::Fault> {
     let file = data.join(store::FILE);
     if !file.exists() {
         return Ok(None);
     }
-    Ok(Some(driver::Accounts::new(Store::read_accounts(&file)?)))
+    Ok(Some(driver::Accounts::new(Store::read_accounts(&file, temp)?)))
 }
 
 /// The refusal of the store of the data directory, said in words.
@@ -838,16 +839,16 @@ fn accounts_unread(data: &Path, fault: &store::Fault) -> String {
 enum Named {
     /// An account the store says was added and not removed.
     Added(service::Account),
-    /// An account of which the store says nothing, with why: the directory holds no store, or its store is from before
-    /// an account could be a login, in which every account is a token, so its credential is taken to be a token.
+    /// An account of which the store says nothing, with why: the directory holds no store, so its credential is taken
+    /// to be a token.
     Assumed(service::Account, String),
     /// No account of the name is added, or the store that says so cannot be read, said in words.
     Wrong(String),
 }
 
 /// The account of this name, as the store of the data directory says it was added.
-fn account_named(data: &Path, name: &str) -> Named {
-    named(data, name, accounts_recorded(data))
+fn account_named(data: &Path, name: &str, temp: &Path) -> Named {
+    named(data, name, accounts_recorded(data, temp))
 }
 
 /// The account of this name, as what was read of the store of the data directory says.
@@ -872,19 +873,14 @@ fn named(data: &Path, name: &str, recorded: Result<Option<driver::Accounts>, sto
             token(),
             "the data directory holds no store that says what it was added as".to_string(),
         ),
-        // A store of a program from before an account could be a login keeps no kind, and every account in it is a token.
-        Err(fault) if fault.lacks_account_kinds() => Named::Assumed(
-            token(),
-            format!("the store of the data directory is from before an account could be a login: {fault}"),
-        ),
         Err(fault) => Named::Wrong(accounts_unread(data, &fault)),
     }
 }
 
 /// The account the agents run under as the store of the data directory says, with what its credential is; none where
 /// the directory holds no store yet or none is in use.
-fn account_in_use(data: &Path) -> Result<Option<service::Account>, String> {
-    in_use(data, accounts_recorded(data))
+fn account_in_use(data: &Path, temp: &Path) -> Result<Option<service::Account>, String> {
+    in_use(data, accounts_recorded(data, temp))
 }
 
 /// The account the agents run under, as what was read of the store of the data directory says.
@@ -892,18 +888,7 @@ fn in_use(
     data: &Path,
     recorded: Result<Option<driver::Accounts>, store::Fault>,
 ) -> Result<Option<service::Account>, String> {
-    let recorded = recorded.map_err(|fault| {
-        let unread = accounts_unread(data, &fault);
-        if fault.lacks_account_kinds() {
-            // Only a store from before an account could be a login can be given the account by its name: it is a token.
-            format!(
-                "{unread}; name the account the agents' program is asked under with --account, whose credential is then \
-                 taken to be a token"
-            )
-        } else {
-            unread
-        }
-    })?;
+    let recorded = recorded.map_err(|fault| accounts_unread(data, &fault))?;
     let Some(accounts) = recorded else {
         return Ok(None);
     };
@@ -1673,34 +1658,55 @@ mod tests {
         }
     }
 
-    // A store of a program from before an account could be a login says no account's kind, and every account in it is a
-    // token: the account named is taken to be one and the check says why, and an account in use is not read and naming
-    // one is offered. A store that is refused for anything else, a migration this program does not have or one it has
-    // that is not that, is a fault said with the migrations, taking no account for a token and offering none. Fails
-    // where either is read as the other.
+    // A store that lacks migrations the program has gives its accounts as the program's opening would leave them: the
+    // account named and the account in use are read, with no word of a credential taken to be a token or of naming the
+    // account, the store and the data directory are as they were, and the check's own directory holds no copy of the
+    // store afterwards. A store that holds a migration this program does not have, or has no record of them, is a fault
+    // said with the migrations, with no account taken and none offered. Fails where a store a migration behind is a fault,
+    // where either read changes the data directory, or where a refusal is read as an account.
     #[test]
-    fn a_store_from_before_an_account_could_be_a_login_gives_the_account_named_a_token_and_any_other_refusal_is_a_fault()
-     {
+    fn a_store_that_lacks_a_migration_gives_its_accounts_and_any_other_refusal_is_a_fault() {
         let dir = tempfile::tempdir().expect("a directory");
-        let before_kinds = || {
-            store::Fault::MigrationsNotDone(vec![
-                store::ACCOUNT_KINDS_MIGRATION.to_string(),
-                "209912312359-a-later-migration.sql".to_string(),
-            ])
+        let temp = tempfile::tempdir().expect("a directory for the check");
+        let record = |what: store::AccountAct, kind: Option<store::AccountKind>, at: u64| store::AccountRecord {
+            name: "work".to_string(),
+            what,
+            kind,
+            at: work::Time(1_795_000_000_000 + at),
+            taker: store::AccountTaker::Owner,
+            left_resets: None,
         };
-        let Named::Assumed(account, why) = named(dir.path(), "work", Err(before_kinds())) else {
-            panic!("a store from before the kinds says no kind");
+        let mut kept = Store::open(dir.path().join(store::FILE)).unwrap();
+        kept.keep_account(&record(store::AccountAct::Added, Some(store::AccountKind::Login), 0))
+            .unwrap();
+        kept.keep_account(&record(store::AccountAct::Taken, None, 1000))
+            .unwrap();
+        drop(kept);
+        // The store as it was before the migration that made the table `began_on`, the program's newest when this test
+        // was written; a migration, once merged, is not changed.
+        const BEHIND: &str = "202612040137-keep-the-head-each-round-of-a-line-of-tests-began-on.sql";
+        let file = rusqlite::Connection::open(dir.path().join(store::FILE)).unwrap();
+        file.execute_batch("DROP TABLE began_on").unwrap();
+        file.execute("DELETE FROM migrations WHERE name = ?1", [BEHIND])
+            .unwrap();
+        drop(file);
+        let before = held_by(dir.path());
+        let login = service::Account {
+            name: "work".to_string(),
+            kind: store::AccountKind::Login,
         };
-        assert_eq!(account.kind, store::AccountKind::Token);
-        assert!(why.contains("from before an account could be a login"), "{why}");
-        assert!(why.contains("209912312359-a-later-migration.sql"), "{why}");
-        let said = in_use(dir.path(), Err(before_kinds())).unwrap_err();
-        assert!(
-            said.contains("the accounts cannot be read") && said.contains("--account"),
-            "{said}"
+        assert_eq!(
+            account_named(dir.path(), "work", temp.path()),
+            Named::Added(login.clone())
+        );
+        assert_eq!(account_in_use(dir.path(), temp.path()), Ok(Some(login)));
+        assert_eq!(held_by(dir.path()), before, "the read changed the data directory");
+        assert_eq!(
+            held_by(temp.path()),
+            Vec::new(),
+            "the copy was left in the directory of the check"
         );
         for fault in [
-            store::Fault::MigrationsNotDone(vec!["209912312359-a-later-migration.sql".to_string()]),
             store::Fault::UnknownMigrations(vec!["209912312359-from-a-later-program.sql".to_string()]),
             store::Fault::NoMigrationRecord,
         ] {
@@ -1777,7 +1783,8 @@ mod tests {
     #[test]
     fn the_account_in_use_is_read_from_the_store_and_a_directory_with_no_store_has_none() {
         let dir = tempfile::tempdir().expect("a directory");
-        assert_eq!(account_in_use(dir.path()), Ok(None));
+        let temp = tempfile::tempdir().expect("a directory for the check");
+        assert_eq!(account_in_use(dir.path(), temp.path()), Ok(None));
         assert!(!dir.path().join(store::FILE).exists(), "the read made a store");
         let mut kept = Store::open(dir.path().join(store::FILE)).unwrap();
         let record = |name: &str, what: store::AccountAct, at: u64| store::AccountRecord {
@@ -1794,7 +1801,7 @@ mod tests {
         drop(kept);
         let before = held_by(dir.path());
         assert_eq!(
-            account_in_use(dir.path()),
+            account_in_use(dir.path(), temp.path()),
             Ok(Some(service::Account {
                 name: "work".to_string(),
                 kind: store::AccountKind::Login,
@@ -1812,12 +1819,13 @@ mod tests {
     #[test]
     fn an_account_is_named_as_the_store_says_it_was_added_and_a_directory_with_no_store_has_a_token() {
         let dir = tempfile::tempdir().expect("a directory");
+        let temp = tempfile::tempdir().expect("a directory for the check");
         let account = |name: &str, kind| service::Account {
             name: name.to_string(),
             kind,
         };
         let token = |name: &str| account(name, store::AccountKind::Token);
-        let Named::Assumed(assumed, why) = account_named(dir.path(), "work") else {
+        let Named::Assumed(assumed, why) = account_named(dir.path(), "work", temp.path()) else {
             panic!("a directory with no store says nothing of the account");
         };
         assert_eq!(assumed, token("work"));
@@ -1843,11 +1851,11 @@ mod tests {
         drop(kept);
         let before = held_by(dir.path());
         assert_eq!(
-            account_named(dir.path(), "plan"),
+            account_named(dir.path(), "plan", temp.path()),
             Named::Added(account("plan", store::AccountKind::Login))
         );
         for gone in ["key", "never"] {
-            let Named::Wrong(why) = account_named(dir.path(), gone) else {
+            let Named::Wrong(why) = account_named(dir.path(), gone, temp.path()) else {
                 panic!("{gone} is no account added");
             };
             assert!(why.contains(&format!("no account named {gone} is added")), "{why}");
@@ -1855,7 +1863,7 @@ mod tests {
         assert_eq!(held_by(dir.path()), before, "the read changed the data directory");
         // A file that is no store is a fault, not an account of no kind.
         std::fs::write(dir.path().join(store::FILE), "not a database").unwrap();
-        let Named::Wrong(why) = account_named(dir.path(), "plan") else {
+        let Named::Wrong(why) = account_named(dir.path(), "plan", temp.path()) else {
             panic!("a file that is no store says no account");
         };
         assert!(why.contains("the accounts cannot be read"), "{why}");
