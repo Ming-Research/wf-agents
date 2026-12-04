@@ -874,8 +874,9 @@ fn a_test_only_cfg_of_seventeen_atoms_is_a_test_cfg() {
     let lib = format!("#[cfg(all(test, {}))]\nmod helper;\n", features.join(", "));
     let (dir, paths) = written(&[("src/lib.rs", lib.as_str()), ("src/helper.rs", BARE)]);
     let failures = test_module_failures(dir.path(), &paths, &paths, &[]);
+    // The guard reports one block: a line that counts the modules, then one line for each.
     assert_eq!(failures.len(), 1, "{failures:?}");
-    assert!(failures[0].starts_with("src/helper.rs:"), "{failures:?}");
+    assert!(failures[0].contains("src/helper.rs:"), "{failures:?}");
 }
 
 #[test]
