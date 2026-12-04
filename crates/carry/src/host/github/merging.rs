@@ -170,9 +170,10 @@ impl<A: Api> GitHub<A> {
                 let args = ["log", "--first-parent", "--reverse", format, "--end-of-options", &range];
                 let line = git::git(Git::Read, repo, &args).await?;
                 let tree = git::git(Git::Read, repo, &["rev-parse", &format!("{checked}^{{tree}}")]).await?;
-                let next: Vec<&str> = line.lines().next().unwrap_or_default().split(' ').collect();
-                Ok(match next.as_slice() {
-                    [commit, landed_tree, parent] if *parent == base && *landed_tree == tree => {
+                // Where main's line holds no commit after the head the check took in, none landed.
+                let next = line.lines().next().map(|commit| commit.split(' ').collect::<Vec<_>>());
+                Ok(match next.as_deref() {
+                    Some([commit, landed_tree, parent]) if *parent == base && *landed_tree == tree => {
                         Some(commit.to_string())
                     }
                     _ => None,

@@ -182,11 +182,17 @@ fn parse(log: &str, head: &str, identity: &str) -> Result<Read, String> {
         let seconds: u64 = time
             .parse()
             .map_err(|_| format!("git log gave {time:?} as the time of the commit {sha}"))?;
+        // The author's name alone, as the page names who made a commit. Git gives a name with no `<` in it, so the
+        // first ` <` is the one the format puts before the address.
+        let Some((name, _)) = author.split_once(" <") else {
+            return Err(format!(
+                "git log gave {author:?} as the author of the commit {sha}, with no address"
+            ));
+        };
         let commit = MainCommit {
             sha: sha.to_string(),
             time: seconds * 1000,
-            // The author's name alone, as the page names who made a commit.
-            author: author.rsplit_once(" <").map_or(*author, |(name, _)| name).to_string(),
+            author: name.to_string(),
             subject: subject.to_string(),
             pulls: Vec::new(),
         };
@@ -266,8 +272,8 @@ mod tests {
 
     // A line of git's log gives the whole name, the parents, the time in milliseconds, the author and committer and the
     // subject, and a subject may hold the separator; the first-parent line is followed from the head, the earliest first,
-    // with each author's name alone. A line that lacks a part or a time that is no number is refused, saying which. Well
-    // under a second: no repository.
+    // with each author's name alone. A line that lacks a part, a time that is no number or an author with no address
+    // is refused, saying which. Well under a second: no repository.
     #[test]
     fn the_logs_lines_are_read_as_commits_and_a_line_that_cannot_be_is_refused() {
         let log = format!(
@@ -290,6 +296,8 @@ mod tests {
         assert!(parse(&five, "aa", OURS).expect_err("five parts").contains("six parts"));
         let late = format!("aa\x1f\x1fsoon\x1f{OURS}\x1f{OURS}\x1fOne");
         assert!(parse(&late, "aa", OURS).expect_err("no time").contains("soon"));
+        let bare = format!("aa\x1f\x1f10\x1fTester\x1f{OURS}\x1fOne");
+        assert!(parse(&bare, "aa", OURS).expect_err("no address").contains("\"Tester\""));
     }
 
     // Main's line is its first parents from its head, and a commit a merge brought in by its second parent is off it; a
