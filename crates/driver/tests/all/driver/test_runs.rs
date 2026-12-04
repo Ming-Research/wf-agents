@@ -136,7 +136,12 @@ a passed."#;
         "the result's end of whitespace is left off"
     );
     calls(&mut h, work, "query", r#"{"sql":"select 1"}"#, "1");
-    assert_eq!(versions(&h, work), [first], "a call of another tool is no version");
+    calls(&mut h, work, driver::timed::FORK, "{}", "found:\nTwo.");
+    assert_eq!(
+        versions(&h, work),
+        [first],
+        "a call of another tool, `fork` among them, is no version"
+    );
     calls(&mut h, work, driver::timed::RUN_TESTS, "{}", "Nothing was run: {n}");
     let second = "Call 2, asked as {}. It gave:\nNothing was run: {n}";
     assert_eq!(

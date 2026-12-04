@@ -27,7 +27,8 @@ fn fork_tool() -> flow::agents::Tool {
 
 // A call of the tool that asks a fork is written as it ends, as it was asked and with what it gave; each call after it is
 // a version of its own, counted among the calls of `fork` alone, and a call of another tool, `run_tests` among them, is
-// none. Fails where a call writes no version, or where another tool's call is counted.
+// none; and the engine starting again writes no version a call already has. Fails where a call writes no version, where
+// another tool's call is counted, or where a call is written twice or not at all after the engine starts again.
 #[test]
 fn each_call_of_fork_is_a_version_with_what_it_asked_for_and_gave_and_no_other_tool_is() {
     let mut h = H::with(vec![runs()]);
@@ -104,23 +105,5 @@ fn a_result_over_the_tools_bound_is_cut_in_the_version_with_the_datums_words() {
     assert!(
         kept.results.values().any(|r| r == &long),
         "the whole result is kept in the work's records"
-    );
-}
-
-// The engine starting again writes no version a call already has: the next call is the next version.
-#[test]
-fn a_call_of_fork_is_written_once_however_often_the_engine_starts_again() {
-    let mut h = H::with(vec![runs()]);
-    let (_, work) = h.add_let_on(new_item("Greet", &[], "runs"));
-    calls(&mut h, work, driver::timed::FORK, "{}", "one");
-    h.restart();
-    calls(&mut h, work, driver::timed::FORK, "{}", "two");
-    h.restart();
-    assert_eq!(
-        versions(&h, work),
-        [
-            "Call 1 of `fork`, asked as {}. It gave:\none",
-            "Call 2 of `fork`, asked as {}. It gave:\ntwo",
-        ]
     );
 }
