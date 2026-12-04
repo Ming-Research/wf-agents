@@ -74,3 +74,30 @@ fn value(headers: &HeaderMap, name: impl header::AsHeaderName) -> Option<&str> {
     // for Sec-Fetch-Site means a caller that is no browser.
     headers.get(name).and_then(|v| v.to_str().ok())
 }
+
+/// The header that names who makes a request that changes an item or a work: `owner` for the owner's page, or
+/// `session:NAME` for a session, such as the architect's, which gives itself the name.
+pub const ACTOR: &str = "x-wf-actor";
+
+/// Reads who makes the request from [`ACTOR`] and hands it to the route as an extension; refuses a request that names
+/// nobody, or names an actor that cannot be: a thing a person does to an item or a work is kept with who did it, and
+/// one that names no one would be kept as the owner's or as no one's.
+pub(crate) async fn actor(mut request: Request, next: Next) -> Response {
+    let named = match value(request.headers(), ACTOR) {
+        Some(text) => work::Actor::named(text.trim()),
+        None => Err(format!(
+            "the request names nobody: it carries no `{ACTOR}` header, which says `owner` or `session:NAME`; the command \
+             line takes the name from the environment variable `WF_AGENTS_SESSION`"
+        )),
+    };
+    match named {
+        Ok(actor) => {
+            request.extensions_mut().insert(actor);
+            next.run(request).await
+        }
+        Err(why) => fail(
+            StatusCode::BAD_REQUEST,
+            format!("Who makes this request is not said: {why}."),
+        ),
+    }
+}

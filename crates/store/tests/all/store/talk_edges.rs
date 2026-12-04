@@ -269,7 +269,7 @@ fn a_file_before_the_merges_outside_or_the_places_of_messages_is_migrated_with_e
         });
         second.on(talk(Who::Architect, 0, "A question."));
         second.on(Event::Paused {
-            by: Pauser::Owner,
+            by: Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: None,

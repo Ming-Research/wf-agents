@@ -26,12 +26,13 @@ use std::collections::BTreeSet;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::rejection::{PathRejection, QueryRejection};
-use axum::extract::{Path, Query, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
-use axum::routing::get;
+use axum::middleware::from_fn;
+use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
-use service::{Act, Handle};
+use service::{Act, Actor, Handle};
 use store::{ItemNumber, TalkListed, TalkStanding, Who};
 
 use crate::fail;
@@ -91,6 +92,14 @@ impl Side {
         match who {
             Who::Owner => Side::Owner,
             Who::Architect => Side::Architect,
+        }
+    }
+
+    /// The side of the talk a person who makes a request is on: the owner's own, or, for a session, the architect's.
+    fn of_actor(actor: &Actor) -> Side {
+        match actor {
+            Actor::Owner => Side::Owner,
+            Actor::Session(_) => Side::Architect,
         }
     }
 
@@ -190,12 +199,11 @@ pub struct TalkMessage {
     pub answered: bool,
 }
 
-/// What is said in an item's talk: by whom, as having read the talk up to the message of this number (none, 0), and
-/// what.
+/// What is said in an item's talk, as having read the talk up to the message of this number (none, 0), and what. By
+/// whom is who makes the request: the owner says it on the owner's side, a session on the architect's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewTalkMessage {
-    pub from: Side,
     pub after: u64,
     pub text: String,
 }
@@ -224,7 +232,10 @@ struct Inner {
 pub fn router(handle: Handle, talks: Talks) -> Router {
     Router::new()
         .route("/api/v1/talks", get(all))
-        .route("/api/v1/items/{item}/talk", get(one).post(say))
+        .route(
+            "/api/v1/items/{item}/talk",
+            get(one).merge(post(say).layer(from_fn(crate::guard::actor))),
+        )
         .with_state(Inner { handle, talks })
 }
 
@@ -356,7 +367,12 @@ async fn one(State(inner): State<Inner>, path: Result<Path<String>, PathRejectio
     }
 }
 
-async fn say(State(inner): State<Inner>, path: Result<Path<String>, PathRejection>, body: Bytes) -> Response {
+async fn say(
+    State(inner): State<Inner>,
+    Extension(by): Extension<Actor>,
+    path: Result<Path<String>, PathRejection>,
+    body: Bytes,
+) -> Response {
     let item = match named(path) {
         Ok(item) => item,
         Err(response) => return *response,
@@ -384,11 +400,11 @@ async fn say(State(inner): State<Inner>, path: Result<Path<String>, PathRejectio
         Err(refusal) => return refused(&refusal),
     };
     let act = Act::Talk {
-        who: new.from.taken(),
+        who: Side::of_actor(&by).taken(),
         after: new.after,
         text: new.text,
     };
-    match inner.handle.act(work, act).await {
+    match inner.handle.act(work, act, by).await {
         Ok(service::Acted { said: Some(n), .. }) => Json(TalkAdded { n }).into_response(),
         Ok(_) => fail(
             StatusCode::INTERNAL_SERVER_ERROR,

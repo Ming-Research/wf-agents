@@ -2107,6 +2107,10 @@ pub enum Act {
         content: String,
         /// The block's value, where it is a choice.
         value: Option<String>,
+        /// Why the text is written, which a text written needs: a version of what the item is about is not rewritten
+        /// with no reason. A choice written by its value alone needs none.
+        #[serde(default)]
+        why: Option<String>,
     },
     /// Lets the cell go on at its limit.
     LetGo { cell: String },
@@ -3429,7 +3433,7 @@ fn key_of(kept: &Kept<'_>, key: &Applies) -> Result<CellKey, Broken> {
 impl Pauser {
     pub(crate) fn of(by: PauserOf) -> Pauser {
         match by {
-            PauserOf::Owner => Pauser::Owner,
+            PauserOf::Person => Pauser::Owner,
             PauserOf::Engine => Pauser::Engine,
         }
     }
@@ -3863,10 +3867,16 @@ impl Act {
     /// The act as the loop takes it.
     pub fn taken(self) -> service::Act {
         match self {
-            Act::Write { block, content, value } => service::Act::Write {
+            Act::Write {
+                block,
+                content,
+                value,
+                why,
+            } => service::Act::Write {
                 block: BlockId(block),
                 content,
                 value,
+                why,
             },
             Act::LetGo { cell } => service::Act::LetGo { cell: CellId(cell) },
             Act::GoOn { call } => service::Act::GoOn { call: CallId(call) },
@@ -5967,7 +5977,7 @@ pub(crate) mod tests {
         let mut work = Work::default();
         let free = decide::Room::FREE;
         let paused = Event::Paused {
-            by: decide::Pauser::Owner,
+            by: decide::Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: None,

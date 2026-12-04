@@ -73,7 +73,7 @@ use std::time::Duration;
 use decide::{BlockId, CallId, Pauser, RunId, Seq};
 use rusqlite::config::DbConfig;
 use rusqlite::{CachedStatement, Connection, OptionalExtension, Params, TransactionBehavior};
-use work::{LaunchId, Time, Work};
+use work::{Actor, LaunchId, Time, Work};
 
 pub use backups::{Backups, Failure, Kept, Records};
 pub use flows::{KeptFlow, KeptOutline};
@@ -378,8 +378,8 @@ pub trait Storage {
     /// of it are added in one transaction: all of them or none, with the main dependency of each item it depends on
     /// as the item leaves it ([`Storage::mains`]). Which version of the flow the work runs on is the work's first
     /// entry, a version the store keeps already. Each item `under` names, which must be in the store, comes to depend on
-    /// the item added, as a change of it made at the same time, in the same transaction, and for the reason `why` says,
-    /// as the changes of items are kept with theirs ([`Storage::change`]).
+    /// the item added, as a change of it made at the same time, in the same transaction, for the reason `why` says and
+    /// by `by`, as the changes of items are kept with theirs ([`Storage::change`]).
     fn add(
         &mut self,
         item: &First,
@@ -388,6 +388,7 @@ pub trait Storage {
         first: &Work,
         under: &[ItemNumber],
         why: Option<&str>,
+        by: Option<&Actor>,
     ) -> Result<(ItemNumber, WorkNumber), Fault>;
 
     /// Keeps a version of a flow where it is not kept already, and each of its files where no version holds it.
@@ -399,15 +400,16 @@ pub trait Storage {
     /// Keeps changes of items made together, at one time and for one reason, each after its item's earlier changes and
     /// in the order given, with what each of these works has that the store does not hold yet, in one transaction: all
     /// of it or none, with the main dependencies as they leave them ([`Storage::mains`]), each main one chosen among
-    /// them taking the place of the one before in the order given. Each item, and any item one comes to depend on, must
-    /// be in the store, and each work saved as [`Storage::save`] saves it. Whether the changes may be made is not the
-    /// store's to judge.
+    /// them taking the place of the one before in the order given. Each change is kept with who made it, `by`; none for
+    /// one whose maker is not known. Each item, and any item one comes to depend on, must be in the store, and each
+    /// work saved as [`Storage::save`] saves it. Whether the changes may be made is not the store's to judge.
     fn change(
         &mut self,
         at: Time,
         why: Option<&str>,
         changes: &[(ItemNumber, ItemChange)],
         works: &[(WorkNumber, &Work)],
+        by: Option<&Actor>,
     ) -> Result<(), Fault>;
 
     /// Every item, in the order of their numbers, each as it stands after its changes.
@@ -593,7 +595,16 @@ impl Store {
         execute(
             &self.db,
             "INSERT INTO switches (switch, is_on, by, time) VALUES (?1, ?2, ?3, ?4)",
-            rusqlite::params![switch.name(), on, tables::name("switches", &by)?, at.0],
+            // A switch row names the owner, who turns it, as `Owner`: the table's own check allows nothing else.
+            rusqlite::params![
+                switch.name(),
+                on,
+                match by {
+                    Pauser::Person => "Owner",
+                    Pauser::Engine => "Engine",
+                },
+                at.0
+            ],
         )?;
         Ok(())
     }
@@ -672,12 +683,13 @@ impl Storage for Store {
         first: &Work,
         under: &[ItemNumber],
         why: Option<&str>,
+        by: Option<&Actor>,
     ) -> Result<(ItemNumber, WorkNumber), Fault> {
         let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let item = items::add_item(&tx, item, at)?;
         let depends: Vec<(ItemNumber, ItemChange)> =
             under.iter().map(|on| (*on, ItemChange::DependsOn(item))).collect();
-        items::change(&tx, at, why, &depends)?;
+        items::change(&tx, at, why, by, &depends)?;
         let work = items::add_work(&tx, item, flow, at)?;
         tables::save(&tx, work, first)?;
         mains::settle(&tx, Some(at), &[])?;
@@ -702,9 +714,10 @@ impl Storage for Store {
         why: Option<&str>,
         changes: &[(ItemNumber, ItemChange)],
         works: &[(WorkNumber, &Work)],
+        by: Option<&Actor>,
     ) -> Result<(), Fault> {
         let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        items::change(&tx, at, why, changes)?;
+        items::change(&tx, at, why, by, changes)?;
         for (work, given) in works {
             items::known(&tx, *work)?;
             tables::save(&tx, *work, given)?;
@@ -786,7 +799,7 @@ impl Storage for Store {
     }
 
     fn keep_warm(&mut self, warm: bool, at: Time) -> Result<(), Fault> {
-        self.keep_switch(Switch::KeepWarm, warm, Pauser::Owner, at)
+        self.keep_switch(Switch::KeepWarm, warm, Pauser::Person, at)
     }
 
     fn moving_on(&self) -> Result<bool, Fault> {
@@ -797,7 +810,7 @@ impl Storage for Store {
     }
 
     fn set_moving_on(&mut self, moving: bool, at: Time) -> Result<(), Fault> {
-        self.keep_switch(Switch::MovingOn, moving, Pauser::Owner, at)
+        self.keep_switch(Switch::MovingOn, moving, Pauser::Person, at)
     }
 
     fn accounts(&self) -> Result<Vec<AccountRecord>, Fault> {

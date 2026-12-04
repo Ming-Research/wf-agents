@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use work::Time;
+use work::{Actor, Time};
 
 use crate::{Fault, cached, execute};
 
@@ -139,12 +139,13 @@ pub struct First {
 }
 
 /// A change made to an item, at this time, and why, as whoever made it said; none for a change kept before changes
-/// said why.
+/// said why. `by` is who made it; none for a change kept before who made it was kept.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
     pub at: Time,
     pub what: ItemChange,
     pub why: Option<String>,
+    pub by: Option<Actor>,
 }
 
 /// What a change of an item does to it.
@@ -296,8 +297,17 @@ pub(crate) fn change(
     db: &Connection,
     at: Time,
     why: Option<&str>,
+    by: Option<&Actor>,
     changes: &[(ItemNumber, ItemChange)],
 ) -> Result<(), Fault> {
+    let by = by
+        .map(|by| {
+            serde_json::to_string(by).map_err(|e| Fault::Value {
+                table: "item_changes",
+                message: e.to_string(),
+            })
+        })
+        .transpose()?;
     for (item, change) in changes {
         if !exists(db, "SELECT 1 FROM items WHERE number = ?1", item.0)? {
             return Err(Fault::NoSuchItem(*item));
@@ -315,8 +325,8 @@ pub(crate) fn change(
             cached(db, "SELECT count(*) FROM item_changes WHERE item = ?1")?.query_row([item.0], |row| row.get(0))?;
         execute(
             db,
-            "INSERT INTO item_changes (item, n, at, change, why) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![item.0, n + 1, at.0, what, why],
+            "INSERT INTO item_changes (item, n, at, change, why, by) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![item.0, n + 1, at.0, what, why, by],
         )?;
     }
     Ok(())
@@ -339,7 +349,7 @@ pub(crate) fn items_of(db: &Connection, only: Option<&[u64]>) -> Result<Vec<Item
     };
     let mut changes: BTreeMap<u64, Vec<Change>> = BTreeMap::new();
     let mut query = db.prepare(&format!(
-        "SELECT item, at, change, why FROM item_changes{} ORDER BY item, n",
+        "SELECT item, at, change, why, by FROM item_changes{} ORDER BY item, n",
         among("item")
     ))?;
     let rows = query.query_map([], |row| {
@@ -348,10 +358,18 @@ pub(crate) fn items_of(db: &Connection, only: Option<&[u64]>) -> Result<Vec<Item
             row.get::<_, u64>(1)?,
             row.get::<_, String>(2)?,
             row.get::<_, Option<String>>(3)?,
+            row.get::<_, Option<String>>(4)?,
         ))
     })?;
     for row in rows {
-        let (item, at, what, why) = row?;
+        let (item, at, what, why, by) = row?;
+        let by = by
+            .map(|by| serde_json::from_str(&by))
+            .transpose()
+            .map_err(|e| Fault::Value {
+                table: "item_changes",
+                message: e.to_string(),
+            })?;
         let what = serde_json::from_str(&what).map_err(|e| Fault::Value {
             table: "item_changes",
             message: e.to_string(),
@@ -360,6 +378,7 @@ pub(crate) fn items_of(db: &Connection, only: Option<&[u64]>) -> Result<Vec<Item
             at: Time(at),
             what,
             why,
+            by,
         });
     }
     let mut depends: BTreeMap<u64, Vec<ItemNumber>> = BTreeMap::new();

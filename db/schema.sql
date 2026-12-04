@@ -63,7 +63,9 @@ CREATE TABLE tagged (
 -- A change made to an item since it was added, its nth counting from one, at this time (JSON), and why, as whoever
 -- made it said: it was given a title, put at a level, came to depend on an item or no longer depends on one, came to
 -- carry a tag or no longer carries one, or came to continue a branch or a pull request or to continue none. Changes
--- made together have one time and one reason. `why` is null for a change kept before changes said why. What an item is
+-- made together have one time, one reason and one maker. `why` is null for a change kept before changes said why. `by`
+-- is who made it, as the name of the owner (`"Owner"`) or of a session (`{"Session":"architect"}`), JSON; it is null for a
+-- change kept before who made it was kept, which says only that it is not known. What an item is
 -- as it stands is what it was added as with each of its changes made in turn: its latest title and level, or those it
 -- was added with where it has none, the items it was added depending on with each it came to depend on, but those it no
 -- longer depends on, and so its tags and what it continues.
@@ -73,6 +75,7 @@ CREATE TABLE item_changes (
     at INTEGER NOT NULL,
     change TEXT NOT NULL,
     why TEXT,
+    by TEXT,
     PRIMARY KEY (item, n)
 );
 
@@ -385,8 +388,9 @@ CREATE TABLE pause_batches (
     time INTEGER NOT NULL
 );
 
--- The work was paused (1) or let on again (0), by `pauser` (`Owner` or `Engine`), and why where it was paused with a
--- reason: the engine always gives one, the owner where they will. `batch` is the batch the pause was written in, where
+-- The work was paused (1) or let on again (0), by `pauser` (`Person` or `Engine`; a row kept before who paused was
+-- kept says `Owner`, which means the same as `Person`: a person, who is in `acted`), and why where it was paused with a
+-- reason: the engine always gives one, a person where they will. `batch` is the batch the pause was written in, where
 -- it was one of the pauses of a press of Pause all or of the engine's pause as it started; none for a pause of the work
 -- alone and for a letting on.
 CREATE TABLE pauses (
@@ -1012,6 +1016,22 @@ CREATE TABLE moments (
     place INTEGER NOT NULL,
     time INTEGER NOT NULL,
     launch INTEGER REFERENCES launches (n),
+    PRIMARY KEY (work, place)
+);
+
+-- Who did a thing that a person did to the work, the thing being the one the moment that begins at `place` took: the
+-- owner on the owner's page (`"Owner"`) or a session, such as the architect's or the assistant's, by the name it gave
+-- itself (`{"Session":"architect"}`), JSON. `why` is the reason given with a text written to a block, which has none
+-- among the work's records; every other thing keeps its reason in its own table. The entries a person made in the thing
+-- are theirs: a pause with `pauser` `Person`, a version written by a `Person`, an answer, a remark, a letting go, a
+-- follow, a clear, a cancel, a reopen, an end as merged outside the engine and a message of the talk. A thing the
+-- engine did has no row, and neither has one a person did before who did it was kept, which says only that it is not
+-- known; a pause with `pauser` `Owner` was kept so, and says only that a person paused it.
+CREATE TABLE acted (
+    work INTEGER NOT NULL REFERENCES works (number),
+    place INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    why TEXT,
     PRIMARY KEY (work, place)
 );
 

@@ -303,7 +303,7 @@ fn a_notes_round_that_failed_in_passing_over_its_budget_waits_and_is_then_held_f
     let (judge, ..) = round(&w.returns(write, hands_in(&[("text", None)])));
     assert_eq!(w.returns(judge, hands_in(&[("verdict", Some("yes"))])), vec![]);
     w.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,

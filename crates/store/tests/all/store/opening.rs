@@ -236,7 +236,7 @@ pub(crate) fn all_migrations() -> Vec<String> {
 fn kept_before() -> Work {
     let mut d = Driver::new();
     d.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,

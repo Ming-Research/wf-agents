@@ -123,13 +123,13 @@ mod tests {
         assert_eq!(BUDGET.bar(&work(&rounds, &[])), 1_000_000, "never paused");
         // A work added paused by the owner, let on with nothing spent yet, and one the owner paused and let on again
         // over its budget: neither letting-on is after a pause of the engine's.
-        let owners = [(1, Pauser::Owner, true), (2, Pauser::Owner, false)];
+        let owners = [(1, Pauser::Person, true), (2, Pauser::Person, false)];
         assert_eq!(BUDGET.bar(&work(&rounds, &owners)), 1_000_000);
-        let later = [(25, Pauser::Owner, true), (26, Pauser::Owner, false)];
+        let later = [(25, Pauser::Person, true), (26, Pauser::Person, false)];
         assert_eq!(BUDGET.bar(&work(&rounds, &later)), 1_000_000);
         // A pause of the engine's where the work had spent no more than it might, as of a round that failed: the
         // letting-on after it allows nothing more.
-        let failed = [(15, Pauser::Engine, true), (16, Pauser::Owner, false)];
+        let failed = [(15, Pauser::Engine, true), (16, Pauser::Person, false)];
         assert_eq!(BUDGET.bar(&work(&rounds, &failed)), 1_000_000, "$0.60 of its dollar");
     }
 
@@ -138,20 +138,20 @@ mod tests {
         // Two rounds of sixty cents, then two of thirty, with the engine pausing the work as one took it over what it
         // then might spend and the owner letting it on after.
         let rounds = [(10, 600_000), (20, 600_000), (30, 300_000), (40, 300_000)];
-        let once = [(21, Pauser::Engine, true), (22, Pauser::Owner, false)];
+        let once = [(21, Pauser::Engine, true), (22, Pauser::Person, false)];
         assert_eq!(
             BUDGET.bar(&work(&rounds, &once)),
             1_700_000,
             "$1.20 spent, and fifty cents more"
         );
         // Its third round, at thirty cents, leaves it under the $1.70 it may now spend, and its fourth takes it over.
-        let under = [once[0], once[1], (31, Pauser::Engine, true), (32, Pauser::Owner, false)];
+        let under = [once[0], once[1], (31, Pauser::Engine, true), (32, Pauser::Person, false)];
         assert_eq!(
             BUDGET.bar(&work(&rounds, &under)),
             1_700_000,
             "$1.50 of its $1.70: no pause for the budget"
         );
-        let twice = [once[0], once[1], (41, Pauser::Engine, true), (42, Pauser::Owner, false)];
+        let twice = [once[0], once[1], (41, Pauser::Engine, true), (42, Pauser::Person, false)];
         assert_eq!(
             BUDGET.bar(&work(&rounds, &twice)),
             2_300_000,
@@ -168,7 +168,7 @@ mod tests {
         // fifty cents a letting-on allows. Counted from the bar it was paused at, the work would still be over its
         // new bar as it was let on, and paused again at the end of its next round.
         let rounds = [(10, 600_000), (20, 1_500_000)];
-        let paused = [(21, Pauser::Engine, true), (22, Pauser::Owner, false)];
+        let paused = [(21, Pauser::Engine, true), (22, Pauser::Person, false)];
         let bar = BUDGET.bar(&work(&rounds, &paused));
         assert_eq!(bar, 2_600_000, "$2.10 spent, and fifty cents more");
         assert!(bar > 2_100_000, "room to go on");
@@ -179,7 +179,7 @@ mod tests {
         // The work spent $1.20 of its dollar as it went on, and the engine paused it with every work as it started:
         // Start all after it is no letting-on of a work the engine paused for spending more than it may.
         let rounds = [(10, 600_000), (20, 600_000)];
-        let mut batch = work(&rounds, &[(21, Pauser::Engine, true), (22, Pauser::Owner, false)]);
+        let mut batch = work(&rounds, &[(21, Pauser::Engine, true), (22, Pauser::Person, false)]);
         assert_eq!(
             BUDGET.bar(&batch),
             1_700_000,
@@ -218,7 +218,7 @@ mod tests {
             },
         );
         assert_eq!(BUDGET.bar(&work), 1_000_000, "its pause holding");
-        work.records.pauses.push(pause(false, 4, Pauser::Owner));
+        work.records.pauses.push(pause(false, 4, Pauser::Person));
         assert_eq!(BUDGET.bar(&work), 1_700_000, "$1.20 spent, and fifty cents more");
     }
 
@@ -228,7 +228,7 @@ mod tests {
         // dollar, and the letting-on after allows fifty cents beyond the $1.10 spent.
         let mut work = work(
             &[(10, 900_000)],
-            &[(21, Pauser::Engine, true), (22, Pauser::Owner, false)],
+            &[(21, Pauser::Engine, true), (22, Pauser::Person, false)],
         );
         work.pinged.push(Pinged {
             at: Seq(20),
@@ -249,7 +249,7 @@ mod tests {
         // for a fork that ended after the pause.
         let mut work = work(
             &[(10, 900_000)],
-            &[(21, Pauser::Engine, true), (22, Pauser::Owner, false)],
+            &[(21, Pauser::Engine, true), (22, Pauser::Person, false)],
         );
         let fork = |at, usd_micros| Forked {
             at: Seq(at),

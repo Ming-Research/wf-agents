@@ -69,7 +69,7 @@ impl Standing {
                 .filter(|p| p.batch.is_none())
                 .map(|p| p.by)
             {
-                Some(Pauser::Owner) => Standing::Paused,
+                Some(Pauser::Person) => Standing::Paused,
                 Some(Pauser::Engine) => Standing::Held,
                 None => Standing::Going,
             },

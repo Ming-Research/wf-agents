@@ -49,7 +49,7 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
         "no pause of the engine's with its reason"
     );
     assert!(
-        (r.pauses.iter()).any(|p| p.paused && p.by == Pauser::Owner && p.why.is_none()),
+        (r.pauses.iter()).any(|p| p.paused && p.by == Pauser::Person && p.why.is_none()),
         "no pause of the owner's"
     );
 

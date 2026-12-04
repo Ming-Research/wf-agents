@@ -13,7 +13,7 @@ fn ran_and_paused() -> (W, Seq, Seq) {
     assert_eq!(w.returns(judge, hands_in(&[("verdict", Some("yes"))])), vec![]);
     assert_eq!(
         w.on(Event::Paused {
-            by: Pauser::Owner,
+            by: Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: None,
@@ -103,7 +103,7 @@ fn a_failed_round_of_a_run_for_what_a_person_wrote_is_given_again_only_once_the_
 fn a_note_written_to_a_cell_while_its_first_round_is_under_way_during_a_pause_runs_it_again_at_once() {
     let (mut w, write, request) = W::requested();
     w.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,
@@ -136,7 +136,7 @@ fn a_run_for_what_a_person_wrote_that_started_before_the_pause_has_its_next_roun
     let (again, ..) = round(&effects);
     let call = calls_of(&w.returns(again, Came::asks(vec![tool("a")])))[0].0;
     w.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,
@@ -156,7 +156,7 @@ fn a_cell_entered_for_its_results_and_no_note_is_held_while_a_later_cell_has_wha
     let (mut w, write, _) = W::requested();
     let call = calls_of(&w.returns(write, Came::asks(vec![tool("a")])))[0].0;
     w.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,

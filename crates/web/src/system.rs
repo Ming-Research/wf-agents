@@ -2724,7 +2724,7 @@ mod tests {
         let mut work = Work::default();
         let free = decide::Room::FREE;
         let paused = Event::Paused {
-            by: decide::Pauser::Owner,
+            by: decide::Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: None,

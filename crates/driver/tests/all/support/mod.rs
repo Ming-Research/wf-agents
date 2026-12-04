@@ -1717,7 +1717,7 @@ impl H {
                 .get(&batch)
                 .expect("a pause of a batch is of a batch the store holds");
             let (count, since) = match pause.by {
-                Pauser::Owner => (&mut together.by_owner, &mut together.owner_since),
+                Pauser::Person => (&mut together.by_owner, &mut together.owner_since),
                 Pauser::Engine => (&mut together.by_engine, &mut together.engine_since),
             };
             *count += 1;

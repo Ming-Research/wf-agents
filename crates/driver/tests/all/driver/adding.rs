@@ -396,7 +396,7 @@ fn an_item_is_added_paused_with_its_reason_and_the_items_the_pause_waits_for() {
     let pause = decide::pause(&kept.work.records).expect("the work is paused");
     assert_eq!(
         (pause.by, pause.why.as_deref(), pause.waits_for.clone()),
-        (Pauser::Owner, Some("after a and b"), vec![a.0, b.0])
+        (Pauser::Person, Some("after a and b"), vec![a.0, b.0])
     );
     let nowhere = NewItem {
         waits_for: vec![ItemNumber(9)],

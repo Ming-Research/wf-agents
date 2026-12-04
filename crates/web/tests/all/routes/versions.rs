@@ -64,7 +64,7 @@ fn kept(path: &Path) {
     };
     let plan = round(&driver.happened(at(1000), first, Event::Resumed).unwrap());
     let paused = Event::Paused {
-        by: decide::Pauser::Owner,
+        by: decide::Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,

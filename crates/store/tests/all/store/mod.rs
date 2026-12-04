@@ -571,7 +571,7 @@ fn history(d: &mut Driver) {
     // The judge asks for a tool during a pause that says why and the items it waits for: the call is made, and entering
     // it again waits for the resume.
     d.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: Some("After the base.".to_string()),
         waits_for: vec![12, 14],
         batch: None,

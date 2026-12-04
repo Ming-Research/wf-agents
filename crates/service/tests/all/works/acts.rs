@@ -236,7 +236,7 @@ async fn pause_all_and_start_all_pause_and_let_on_the_work_in_a_batch() {
     let pause = decide::pause(&trial.work(work).records)
         .cloned()
         .expect("the work is paused");
-    assert_eq!((pause.by, pause.batch), (decide::Pauser::Owner, Some(1)));
+    assert_eq!((pause.by, pause.batch), (decide::Pauser::Person, Some(1)));
     assert_eq!(trial.service.driver().paused_together().by_owner, 1);
     // Pressed again, it pauses nothing more: the work is paused already.
     let paused = trial.work(work).records.pauses.len();

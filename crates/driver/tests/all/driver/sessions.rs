@@ -2444,7 +2444,7 @@ fn a_session_is_pinged_while_the_owners_pause_holds_the_work_in_a_batch_or_alone
             s.driver.pause_all(Time(s.clock)).expect("the works are paused");
         } else {
             s.on(Event::Paused {
-                by: Pauser::Owner,
+                by: Pauser::Person,
                 why: None,
                 waits_for: Vec::new(),
                 batch: None,
@@ -2628,7 +2628,7 @@ fn no_session_is_pinged_at_all_where_the_owner_switched_keeping_them_warm_off() 
                 s.driver.pause_all(Time(s.clock)).expect("the works are paused");
             }
             "the work" => s.on(Event::Paused {
-                by: Pauser::Owner,
+                by: Pauser::Person,
                 why: None,
                 waits_for: Vec::new(),
                 batch: None,
@@ -2712,7 +2712,7 @@ fn no_ping_of_a_line_the_work_passed_for_good_while_its_pause_holds_it_at_anothe
     // The owner pauses the work while the build's round is under way: having handed in, the work stands paused at the
     // look, a cell of the review's line, and nothing the review's cells write runs a cell of the engineer's.
     s.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,

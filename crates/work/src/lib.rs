@@ -114,6 +114,68 @@ pub struct Work {
     pub talked: Vec<Talked>,
     /// Each remark of the architect's on a question put to the owner, in order (module [`remark`]).
     pub remarks: Vec<Remark>,
+    /// Who did each thing a person did to the work, and why where they gave a reason of the thing's own, by the place
+    /// its moment begins at ([`Moment::from`]): a thing the engine did has none, and so has one a person did before who
+    /// did it was kept. Read an entry's by [`Work::acted_for`].
+    pub acted: BTreeMap<Seq, Acted>,
+}
+
+/// Who does a thing to a work that a person does: the owner, on the owner's page, or a session, such as the architect's
+/// or the assistant's, by the name it gave itself to the command line.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Actor {
+    Owner,
+    Session(String),
+}
+
+/// The names a session may not give itself: `owner`, which says the owner's page, and the engine's own.
+const NOT_A_SESSION: [&str; 2] = ["owner", "engine"];
+
+impl Actor {
+    /// The actor a request names: `owner`, or `session:<name>`. A name that is `owner` or the engine's, that is empty,
+    /// or that holds a space or a control character, is refused, with why.
+    pub fn named(text: &str) -> Result<Actor, String> {
+        if text == "owner" {
+            return Ok(Actor::Owner);
+        }
+        let Some(name) = text.strip_prefix("session:") else {
+            return Err(format!(
+                "`{text}` names neither the owner (`owner`) nor a session (`session:NAME`)"
+            ));
+        };
+        if name.is_empty() || name.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(format!(
+                "the session's name `{name}` is empty or holds a space or a control character"
+            ));
+        }
+        if NOT_A_SESSION.iter().any(|not| name.eq_ignore_ascii_case(not)) {
+            return Err(format!("`{name}` is not a name a session may give itself"));
+        }
+        Ok(Actor::Session(name.to_string()))
+    }
+
+    /// The way a request names the actor ([`Actor::named`]).
+    pub fn header(&self) -> String {
+        match self {
+            Actor::Owner => "owner".to_string(),
+            Actor::Session(name) => format!("session:{name}"),
+        }
+    }
+}
+
+/// Who did a thing to a work that a person did, and why where the thing has no reason of its own among the work's
+/// records: a text written to a block carries the reason given for it here, and every other thing keeps its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Acted {
+    pub by: Actor,
+    pub why: Option<String>,
+}
+
+impl Acted {
+    /// A thing done by this actor, with no reason of its own to keep here.
+    pub fn by(by: Actor) -> Acted {
+        Acted { by, why: None }
+    }
 }
 
 impl Work {
@@ -154,6 +216,7 @@ impl Work {
             kept_time,
             talked,
             remarks,
+            acted,
         } = self;
         Work {
             records,
@@ -188,7 +251,16 @@ impl Work {
             kept_time: kept_time.clone(),
             talked: talked.clone(),
             remarks: remarks.clone(),
+            acted: acted.clone(),
         }
+    }
+
+    /// Who did the thing the entry at this place belongs to, and why where a reason was kept with it: none for a thing
+    /// the engine did, and for one a person did before who did it was kept.
+    pub fn acted_for(&self, place: Seq) -> Option<&Acted> {
+        let after = self.moments.partition_point(|m| m.from <= place);
+        let moment = &self.moments[after.checked_sub(1)?];
+        self.acted.get(&moment.from)
     }
 
     /// The next place in the order of what happened to the work: one after the latest entry of its records. Whoever
