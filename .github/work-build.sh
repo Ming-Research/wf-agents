@@ -15,9 +15,9 @@
 # run go on at once, so each has a directory of its own.
 #
 # The directory is $HOME/work-builds/wf-agents/NAME/ROLE: a checkout of the repository with cargo's `target`, the page's
-# `node_modules` and its build in it. Beside it, `NAME/ROLE.used` was touched when a job last took it, `NAME/ROLE.from`
-# names the commit of main's it was copied at, and main's `ROLE.built` was touched when main's build last ended. git,
-# which moves it to a commit, writes only the files that differ: cargo takes a file newer than its build for changed.
+# `node_modules` and its build in it. Beside it, `NAME/ROLE.used` was touched when a job last took it, and
+# `NAME/ROLE.from` names the commit of main's it was copied at. git, which moves it to a commit, writes only the files
+# that differ: cargo takes a file newer than its build for changed.
 #
 # What rustc and cargo keep of a build is good only at the path it was made at: a compiled test reads the files of the
 # checkout it was built in (`CARGO_MANIFEST_DIR`), and rustc ignores its cache of a crate built at another path. So every
@@ -33,7 +33,8 @@
 # is none such, main's own is moved to the merge and builds it. Main keeps only what its own job makes (prune), so that
 # what a work's tests and requests kept in its directory is not copied into every new work.
 #
-# It runs on Linux, with util-linux's flock, rsync, python3, and bubblewrap allowed to make a user namespace.
+# It runs on Linux, with util-linux's flock, GNU cp, python3, and bubblewrap allowed to make a user namespace, on a file
+# system that clones files (Btrfs), which the runners' home must be on.
 set -euo pipefail
 
 root="$HOME/work-builds/wf-agents"
@@ -62,89 +63,34 @@ fetch() {
 }
 
 # Makes TO a copy of the checkout and the build FROM holds, each file with its times, so that cargo takes for changed
-# only what a later checkout writes. A file that nothing writes into is linked, which costs the disk nothing: git's
-# objects, the page's dependencies, and what rustc and the linker make (libraries, programs, the caches rustc keeps of a
-# crate), which each put a new file in the place of an old one. Every other file is copied, as a build writes into it
-# where it stands: cargo's records of what is built (`.fingerprint`), the build scripts' outputs (`build`), the list of a
-# crate's sources rustc writes beside it (`*.d`), the locks of rustc's caches, and the checkout itself. So is what rustc
-# keeps in its caches for the optimised crates' ThinLTO (`*.bc`, `thin-lto-past-keys.bin`), which it writes where it
-# stands: shared, main's next build wrote into a work's, and the work's test programs no longer linked (undefined
-# symbols). So is the metadata of a crate that rustc keeps in its cache (`metadata.rmeta`): where the crate's metadata
-# did not change, rustc puts a link to that file in the place of the crate's `.rmeta`, and after a check, as clippy's,
-# cargo sets the time of the `.rmeta`; linked, the file is main's, and a work's lint sets the time of main's. A kind
-# written so that is missing here stops the next copy (written_into).
-#
-# The links are made first and one rsync then copies what is to be copied. It starts once: rsync 3.5.2 waits two 20 ms
-# polls for its own child at the end of every start, about 44 ms, however little it copies, where `cp` takes 1.5 ms
-# (research/work-build-test-times-measured.md). A linked file has the times of the one it stands for, so rsync is told
-# to copy whatever the times say; it puts a new file in the place of the link, and main's file is left as it was. The
-# rules are read in order: the directories are entered first, so that the files a linked directory holds that are to be
-# copied are reached; what else a linked directory holds is left to its link.
+# only what a later checkout writes. Every file is a clone of the file system's (copy on write): the two share the disk's
+# blocks until one of them writes, and a write into a file, a new file in its place or a new time of it is the writer's
+# alone, so what a tool does to a work's directory never reaches main's, whatever the tool is. Where the file system
+# cannot clone, as one that is not Btrfs, the copy stops the job and says so: a copy of every file would take the disk
+# and the time that the clones are made to save, and a hard link would share what a tool writes into.
 copy_build() {
-    local from=$1 to=$2 profile made
-    mkdir -p "$to/.git"
-    cp -al "$from/.git/objects" "$to/.git/"
-    if [ -d "$from/client/node_modules" ]; then
-        mkdir -p "$to/client"
-        cp -al "$from/client/node_modules" "$to/client/"
+    local from=$1 to=$2 said
+    if ! said=$(cp -a --reflink=always -T "$from" "$to" 2>&1); then
+        rm -rf "$to"
+        echo "::error::$from could not be cloned to $to (a new directory is made by cloning main's, so the file" \
+            "system must clone files, as Btrfs does): ${said:-cp failed and said nothing}"
+        return 1
     fi
-    for profile in "$from"/target/*/; do
-        profile=${profile%/}
-        profile=${profile#"$from/"}
-        [ -d "$from/$profile" ] || continue
-        mkdir -p "$to/$profile"
-        for made in deps incremental; do
-            [ -d "$from/$profile/$made" ] || continue
-            cp -al "$from/$profile/$made" "$to/$profile/"
-        done
-    done
-    rsync -a --ignore-times --exclude=/.git/objects --exclude=/client/node_modules --include='*/' \
-        --include='*.d' --include='*.lock' --include='*.bc' --include='thin-lto-past-keys.bin' \
-        --include='metadata.rmeta' --exclude='/target/*/deps/**' --exclude='/target/*/incremental/**' \
-        "$from/" "$to/"
-}
-
-# Stops the job, naming them, where files of main's directory DIR that a copy links were written into after main's own
-# build of them ended (DIR.built, touched as main's job gives the directory back). A linked file is shared by main's
-# build and every work's, so a tool must only ever put a new file in its place, which leaves the old one's time as it
-# was; one that wrote into it where it stands, or set its time, has changed every one of those builds, as cargo takes a
-# file newer than its build for changed. Making the linked files read-only would stop such a write at once, but rustc
-# refuses to build an output (a library, a test program, an object file it keeps) that cannot be written, though it
-# puts a new file in its place. git's objects are left out: git never writes into one, whose name is its content's
-# hash, but sets its time anew when it is fetched again. The list is cut by sed, which reads it whole: head would end
-# before find, which would then be stopped, and the job with it, with no word of why.
-written_into() {
-    local dir=$1 profile linked=() found
-    [ -f "$dir.built" ] || return 0
-    for profile in "$dir/client/node_modules" "$dir"/target/*/deps "$dir"/target/*/incremental; do
-        [ ! -d "$profile" ] || linked+=("$profile")
-    done
-    [ ${#linked[@]} -gt 0 ] || return 0
-    found=$(find "${linked[@]}" -type f ! -name '*.d' ! -name '*.lock' ! -name '*.bc' ! -name thin-lto-past-keys.bin \
-        ! -name metadata.rmeta -newer "$dir.built" | sed -n 1,5p)
-    [ -n "$found" ] || return 0
-    echo "::error::Files of $dir, which every work's directory links, were written into or given a new time after" \
-        "its build:" \
-        "$(echo "$found" | paste -sd ' ')." \
-        "Every build that links them has changed: remove $dir, and its job builds it again."
-    return 1
 }
 
 # Makes a directory anew: a copy of main's (copy_build), or with nothing where there is no main's. The commit of main's
 # it was copied at is kept beside it, in DIR.from.
 make() {
     local dir=$1 role=$2 new="$1.new" main="$root/main/$2" from=$SECONDS
-    rm -rf "$new" "$dir.from"
+    rm -rf "$new" "$new.from" "$dir.from"
     if [ "$dir" != "$main" ] && [ -d "$main/.git" ]; then
         # Main's job holds its directory until main's build is whole.
         (
             flock -s 9
-            written_into "$main"
-            git -C "$main" rev-parse HEAD > "$new.from"
             copy_build "$main" "$new"
+            git -C "$main" rev-parse HEAD > "$new.from"
         ) 9> "$(lock_of main "$role")"
-        # du counts a linked file once, in the first directory it is given, so the second line is the copy's own.
-        echo "Made from $main in $((SECONDS - from)) s; its own files take $(du -sh "$main" "$new" | sed -n 2p | cut -f1)"
+        echo "Made from $main in $((SECONDS - from)) s"
     else
         git init --quiet "$new"
         git -C "$new" remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
@@ -173,9 +119,9 @@ behind() {
 # and at the path main's job builds with, so main's build of COMMIT is what the check built. Says which it took, or why it
 # took none, and ends well only where it took one. The two directories are exchanged by one call, renameat2 with
 # RENAME_EXCHANGE, through python3, as this machine's mv may lack the option and util-linux's exch is packaged apart: at
-# no time is main's directory missing, and no file is written, so the files the two share with other works' directories
-# by their links stay as they are. Main's old directory takes the work's place, and goes with it when `clean` finds the
-# work merged. The work's directory is taken only where no job holds it, as main's job does not wait for a work's.
+# no time is main's directory missing, and no file is written, so each file of both keeps its inode, its content and
+# its time. Main's old directory takes the work's place, and goes with it when `clean` finds the work merged. The work's
+# directory is taken only where no job holds it, as main's job does not wait for a work's.
 adopt() {
     local dir=$1 role=$2 commit=$3 tree n work
     # Called where a failure ends nothing (`||`), so each step that can fail says so itself.
@@ -224,12 +170,11 @@ if libc.renameat2(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2])
 }
 
 # Removes from main's directory DIR what main's own job does not make, saying what, so that a new work's copy does not
-# take it: in `target`, each directory that is not one cargo builds a profile in (which holds `.fingerprint`), such as
-# what tests keep in `tmp`, nextest's records and those of the fast checks; and in the page's `node_modules`, each
-# directory named with a dot but npm's `.bin`, which is a tool's cache, as Vite's and Vitest's `.vite`. A cache there is
-# written where it stands, and main's `node_modules` is linked into every work's whole: a work's tool would write into
-# main's file. Main's job makes none of these, but a directory it took from a work holds them. An empty one holds
-# nothing a copy could take, and is left.
+# start with what another work's tests and requests kept: in `target`, each directory that is not one cargo builds a
+# profile in (which holds `.fingerprint`), such as what tests keep in `tmp`, nextest's records of the tests that ran and
+# those of the fast checks; and in the page's `node_modules`, each directory named with a dot but npm's `.bin`, which is
+# a tool's cache, as Vite's and Vitest's `.vite`. Main's job makes none of these, but a directory it took from a work
+# holds them. An empty one holds nothing a copy could take, and is left.
 prune() {
     local dir=$1 kept removed=()
     for kept in "$dir"/target/* "$dir"/target/.[!.]* "$dir"/client/node_modules/.[!.]*; do
@@ -288,8 +233,8 @@ take)
     fi
     dir="$root/$name/$role"
     mkdir -p "$root"
-    holder="$RUNNER_TEMP/work-build-$role" held="$RUNNER_TEMP/work-build-$role-held" built="$RUNNER_TEMP/work-build-$role-built"
-    rm -f "$holder" "$held" "$built"
+    holder="$RUNNER_TEMP/work-build-$role" held="$RUNNER_TEMP/work-build-$role-held"
+    rm -f "$holder" "$held"
     mkfifo "$held"
     # Held by a process of its own, since the job's later steps are others than this one: it says it holds the lock, and
     # sleeps until a step gives the directory back, or the runner ends it with the job.
@@ -300,11 +245,6 @@ take)
     echo "Took $dir after $SECONDS s"
     mkdir -p "$root/$name"
     touch "$dir.used"
-    if [ "$name" = main ]; then
-        written_into "$dir"
-        # Main's build ends when the job gives the directory back, which marks the time.
-        echo "$dir.built" > "$built"
-    fi
     if [ -d "$dir/.git" ] && behind "$dir" "$role" "$commit"; then
         echo "$commit holds main's head, which $dir was not made from: it is made again from main's"
         rm -rf "$dir"
@@ -341,7 +281,6 @@ box)
 release)
     [ $# -eq 2 ] || { echo "usage: work-build.sh release ROLE" >&2; exit 2; }
     # There is none where `take` did not come to hold the lock.
-    if [ -f "$RUNNER_TEMP/work-build-$2-built" ]; then touch "$(cat "$RUNNER_TEMP/work-build-$2-built")"; fi
     if [ -f "$RUNNER_TEMP/work-build-$2" ]; then kill "$(cat "$RUNNER_TEMP/work-build-$2")"; fi
     ;;
 clean)
@@ -358,15 +297,14 @@ clean)
         else
             continue
         fi
-        # What removing it frees: its own files, as `make` says them.
-        size=$(du -sh "$root/main" "$dir" | sed -n 2p | cut -f1)
         if flock -n "$(lock_of "$name" test)" flock -n "$(lock_of "$name" lint)" rm -rf "$dir"; then
-            echo "Removed $dir, $size: $why"
+            echo "Removed $dir: $why"
         else
-            echo "Left $dir, $size, which a job holds: $why"
+            echo "Left $dir, which a job holds: $why"
         fi
     done
-    du -sh "$root"/*/ 2> /dev/null | sort -rh || :
+    # What the disk holds: the directories share blocks, so a size counted by directory would count each block of main's
+    # in every work's.
     df -h "$root"
     ;;
 *)

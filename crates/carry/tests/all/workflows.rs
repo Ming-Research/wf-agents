@@ -2650,11 +2650,19 @@ mod work_build {
     }
 
     impl Machine {
-        /// A machine whose runners have kept nothing, and the repository, `owner/repository` on the host.
+        /// A machine whose runners have kept nothing, and the repository, `owner/repository` on the host. It stands in the
+        /// test's own target directory, which is where the jobs' builds are and so on a file system that clones files.
         fn new() -> Machine {
-            let machine = Machine {
-                dir: tempfile::tempdir().unwrap(),
-            };
+            Machine::in_dir(tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap())
+        }
+
+        /// The same on a file system that cannot clone files: Linux's tmpfs.
+        fn where_files_cannot_be_cloned() -> Machine {
+            Machine::in_dir(tempfile::tempdir_in("/dev/shm").expect("/dev/shm, a tmpfs, to stand the machine in"))
+        }
+
+        fn in_dir(dir: tempfile::TempDir) -> Machine {
+            let machine = Machine { dir };
             create_dir_all(machine.repository()).unwrap();
             create_dir_all(machine.builds()).unwrap();
             create_dir_all(machine.dir.path().join("bin")).unwrap();
@@ -2845,14 +2853,46 @@ cd "$dir" && exec "$@"
         }
     }
 
+    /// What a file holds, when it was changed and who may write it: what a work must leave of main's as it was.
+    fn state(dir: &Path, file: &str) -> (Vec<u8>, SystemTime, u32) {
+        let meta = dir.join(file).metadata().unwrap();
+        (
+            std::fs::read(dir.join(file)).unwrap(),
+            meta.modified().unwrap(),
+            meta.mode(),
+        )
+    }
+
+    /// An object of the directory's git repository, as a path from the directory.
+    fn an_object(dir: &Path) -> String {
+        let objects = dir.join(".git/objects");
+        let sub = (std::fs::read_dir(&objects).unwrap().flatten())
+            .find(|e| e.file_name().len() == 2)
+            .expect("an object's directory");
+        let object = std::fs::read_dir(sub.path())
+            .unwrap()
+            .flatten()
+            .next()
+            .expect("an object");
+        object.path().strip_prefix(dir).unwrap().to_str().unwrap().to_string()
+    }
+
+    /// Files of a build of main's, of the kinds a tool writes into where they stand, replaces by a new file, or gives a
+    /// new time: libraries, cargo's records, rustc's caches, the page's packages.
+    const BUILT: [&str; 6] = [
+        "target/ci/deps/libdependency-1.rlib",
+        "target/ci/deps/libdependency-1.d",
+        "target/ci/incremental/all-3/s-4/query-cache.bin",
+        "target/ci/incremental/all-3/s-4/metadata.rmeta",
+        "target/ci/.fingerprint/dependency-1/invoked.timestamp",
+        "client/node_modules/package/index.js",
+    ];
+
     // A new work's directory is a copy of main's at the commit: its checkout, its origin, the page's dependencies and
-    // cargo's whole build, each file with the time it has in main's, by which cargo takes it for built. What nothing writes
-    // into is linked to main's file (git's objects, the page's dependencies, what rustc and the linker make, which each put
-    // a new file in the place of an old one); every other file is the work's own copy, so that what one work's build
-    // writes into, cargo's records of it, the build scripts' outputs, rustc's lists of a crate's sources and the locks of
-    // its caches, is never another's; so is the metadata rustc keeps in its caches, which rustc links in the place of a
-    // crate's `.rmeta` and cargo then sets the time of. Main's directory is made as its job makes it, by the script: a
-    // clone of it once checked out the branch the script fetches into, and git then refused every fetch of the new work.
+    // cargo's whole build, each file with the time it has in main's, by which cargo takes it for built, and a file of its
+    // own: a clone, whose writes are the work's alone (the next test). Main's directory is made as its job makes it, by
+    // the script: a clone of it once checked out the branch the script fetches into, and git then refused every fetch of
+    // the new work.
     #[test]
     fn a_new_work_starts_as_a_copy_of_mains_whole_build() {
         let machine = Machine::new();
@@ -2860,31 +2900,9 @@ cd "$dir" && exec "$@"
         // What main's build makes, while its job holds the directory.
         machine.run("main", &["take", "main", "test", &commit]);
         let main = machine.builds().join("main/test");
-        let linked = [
-            "client/node_modules/package/index.js",
-            "target/ci/deps/libdependency-1.rlib",
-            "target/ci/deps/libdependency-1.rmeta",
-            "target/ci/deps/all-2",
-            "target/ci/incremental/all-3/s-4/query-cache.bin",
-        ];
-        let copied = [
-            "target/ci/deps/libdependency-1.d",
-            "target/ci/incremental/all-3/s-4.lock",
-            "target/ci/incremental/all-3/s-4/metadata.rmeta",
-            "target/ci/.fingerprint/dependency-1/invoked.timestamp",
-            "target/ci/build/dependency-5/output",
-            "target/ci/wf-agents",
-        ];
         let long_ago = SystemTime::now() - Duration::from_secs(1000);
-        for file in linked.iter().chain(&copied) {
-            create_dir_all(main.join(file).parent().unwrap()).unwrap();
-            write(main.join(file), "main's").unwrap();
-            File::options()
-                .write(true)
-                .open(main.join(file))
-                .unwrap()
-                .set_modified(long_ago)
-                .unwrap();
+        for file in BUILT {
+            machine.put(&main, file, "main's", long_ago);
         }
         File::options()
             .write(true)
@@ -2901,99 +2919,85 @@ cd "$dir" && exec "$@"
         let origin = format!("url = {}\n", machine.repository().display());
         assert!(read(&work.join(".git/config")).contains(&origin));
         let inode = |dir: &Path, file: &str| dir.join(file).metadata().unwrap().ino();
-        let time = |dir: &Path, file: &str| dir.join(file).metadata().unwrap().modified().unwrap();
-        for file in linked {
-            assert_eq!(read(&work.join(file)), "main's", "{file}");
-            assert_eq!(inode(&work, file), inode(&main, file), "{file} is not linked");
-        }
-        let object = std::fs::read_dir(work.join(".git/objects")).unwrap();
-        let object = (object.flatten())
-            .find(|e| e.file_name().len() == 2)
-            .expect("an object's directory")
-            .path();
-        let object = std::fs::read_dir(object)
-            .unwrap()
-            .flatten()
-            .next()
-            .expect("an object")
-            .path();
-        let object = object.strip_prefix(&work).unwrap().to_str().unwrap().to_string();
-        assert_eq!(
-            inode(&work, &object),
-            inode(&main, &object),
-            "git's objects are not linked"
-        );
-        for file in copied.iter().chain(&["source"]) {
-            assert_eq!(
-                time(&work, file),
-                time(&main, file),
-                "{file} has not the time it has in main's"
-            );
+        for file in BUILT.iter().chain(&["source"]) {
+            assert_eq!(state(&work, file), state(&main, file), "{file} is not main's");
             assert_ne!(inode(&work, file), inode(&main, file), "{file} is not the work's own");
-            write(work.join(file), "the work's").unwrap();
-            assert_ne!(read(&main.join(file)), "the work's", "{file} is main's file");
         }
+        let object = an_object(&main);
+        assert_eq!(state(&work, &object).0, state(&main, &object).0, "{object}");
+        assert_ne!(inode(&work, &object), inode(&main, &object), "git's objects are shared");
     }
 
-    // A file a copy links from main's directory, which every work's directory shares, may only be replaced by a new one. One
-    // written into where it stands, or given a new time, after main's build of it, which has changed every build that
-    // links it, stops the next copy and main's own next build, each saying the file and what to do, however many files
-    // there are; one put in its place by a new file does not.
+    // Whatever a tool does to a file of the work's directory, main's is as it was: written into where it stands, cut
+    // short, given a new time or another mode, or replaced by a new file. A file system that clones keeps the two apart
+    // for every kind of file; a copy that shared files would have to know which kinds are only ever replaced.
     #[test]
-    fn a_shared_file_written_into_after_mains_build_stops_the_next_copy_and_mains_build() {
+    fn a_work_that_writes_into_or_replaces_a_file_leaves_mains_as_it_was() {
         let machine = Machine::new();
         let commit = machine.commit(&[("source", "one")]);
         machine.run("main", &["take", "main", "test", &commit]);
         let main = machine.builds().join("main/test");
-        let shared = "target/ci/deps/libdependency-1.rlib";
-        let timed = "target/ci/deps/libdependency-1.rmeta";
-        create_dir_all(main.join("target/ci/deps")).unwrap();
-        write(main.join(shared), "main's").unwrap();
-        write(main.join(timed), "main's").unwrap();
-        machine.run("main", &["release", "test"]);
-        machine.run("first", &["take", "205", "test", &commit]);
-        let work = machine.taken("first");
-        // A new file in the place of a linked one leaves main's as it was, and stops nothing.
-        write(work.join("new"), "the work's").unwrap();
-        std::fs::rename(work.join("new"), work.join(shared)).unwrap();
-        assert_eq!(read(&main.join(shared)), "main's");
-        machine.run("second", &["take", "206", "test", &commit]);
-        machine.run("second", &["release", "test"]);
-        // A write into a file of main's where it stands, as by a link a work's tool wrote into, and a new time of another,
-        // as cargo gives a crate's metadata after a check.
-        File::options()
-            .append(true)
-            .open(main.join(shared))
-            .unwrap()
-            .set_len(0)
-            .unwrap();
-        File::options()
-            .write(true)
-            .open(main.join(timed))
-            .unwrap()
-            .set_modified(SystemTime::now())
-            .unwrap();
-        let (ok, said) = machine.said("third", &["take", "207", "test", &commit]);
-        assert!(
-            !ok && said.contains("::error::Files of") && said.contains(shared) && said.contains(timed),
-            "{said}"
-        );
-        assert!(
-            said.contains("remove") && !machine.builds().join("207/test").exists(),
-            "{said}"
-        );
-        let (ok, said) = machine.said("main", &["take", "main", "test", &commit]);
-        assert!(!ok && said.contains(shared), "main's build went on: {said}");
-        // Main's job gives its directory back, as it does when a step failed, so that the next copy does not wait for it.
-        machine.run("main", &["release", "test"]);
-        // So many that their list is longer than a pipe holds, and the job still says why it stops: a list cut short
-        // where it is made would stop the program that makes it, and the job with it, with no word of why.
-        for n in 0..2000 {
-            let file = format!("target/ci/deps/written-after-main-s-build-{n:04}");
-            write(main.join(file), "").unwrap();
+        let long_ago = SystemTime::now() - Duration::from_secs(1000);
+        for file in BUILT {
+            machine.put(&main, file, "main's", long_ago);
         }
-        let (ok, said) = machine.said("fourth", &["take", "208", "test", &commit]);
-        assert!(!ok && said.contains("::error::Files of"), "{said}");
+        let object = an_object(&main);
+        let files: Vec<&str> = BUILT.iter().copied().chain([object.as_str()]).collect();
+        let before: Vec<_> = files.iter().map(|file| state(&main, file)).collect();
+        machine.run("main", &["release", "test"]);
+        machine.run("tests", &["take", "205", "test", &commit]);
+        let work = machine.taken("tests");
+        let main_is_as_it_was = |what: &str| {
+            for (file, before) in files.iter().zip(&before) {
+                assert_eq!(&state(&main, file), before, "main's {file} after {what}");
+            }
+        };
+        main_is_as_it_was("the copy");
+        for file in &files {
+            use std::io::Write as _;
+            let path = work.join(file);
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+            File::options()
+                .append(true)
+                .open(&path)
+                .unwrap()
+                .write_all(b" and the work's")
+                .unwrap();
+            let written = File::options().write(true).open(&path).unwrap();
+            written.set_modified(SystemTime::now()).unwrap();
+            written.set_len(3).unwrap();
+        }
+        main_is_as_it_was("writes where the files stand");
+        for file in &files {
+            write(work.join("new"), "the work's").unwrap();
+            std::fs::rename(work.join("new"), work.join(file)).unwrap();
+            assert_eq!(read(&work.join(file)), "the work's");
+        }
+        main_is_as_it_was("new files in their places");
+    }
+
+    // Where the file system cannot clone, a new work's directory is not made, and the job says so: a copy of every file
+    // in its place would take the disk and the time that clones are used to save. Nothing of it is left, as the next job
+    // of the work would find a directory that is not whole, and main's is as it was.
+    #[test]
+    fn a_disk_that_cannot_clone_stops_the_take_and_leaves_no_directory() {
+        let machine = Machine::where_files_cannot_be_cloned();
+        let commit = machine.commit(&[("source", "one")]);
+        machine.run("main", &["take", "main", "test", &commit]);
+        let main = machine.builds().join("main/test");
+        machine.put(&main, BUILT[0], "main's", SystemTime::now() - Duration::from_secs(1000));
+        let before = state(&main, BUILT[0]);
+        machine.run("main", &["release", "test"]);
+        let (ok, said) = machine.said("tests", &["take", "205", "test", &commit]);
+        assert!(
+            !ok && said.contains("::error::") && said.contains("could not be cloned"),
+            "{said}"
+        );
+        let work = machine.builds().join("205");
+        for left in ["test", "test.new", "test.new.from", "test.from"] {
+            assert!(!work.join(left).exists(), "{left} was left");
+        }
+        assert_eq!(state(&main, BUILT[0]), before);
     }
 
     // A lint job is given, as LINT_BASE, the newest commit of main's its checkout builds on: the merge base of the commit
@@ -3084,7 +3088,7 @@ cd "$dir" && exec "$@"
     }
 
     /// A repository whose main is at a first commit, `source` one, which main's directory for the tests is at, holding
-    /// a build of main's (`MAINS`, as the files a copy links and one it copies, long ago); and work 205's directory for
+    /// a build of main's (`MAINS`, long ago); and work 205's directory for
     /// the tests, at the work's commit on a branch of its own, `source` two, holding a build of the work's own (`the
     /// work's` in a record of cargo's, a profile's). Returns the work's commit. Every directory is given back.
     fn main_and_a_checked_work(machine: &Machine) -> String {
@@ -3105,8 +3109,7 @@ cd "$dir" && exec "$@"
         checked
     }
 
-    /// Files of main's build: one a copy links, a library; the page's packages and npm's `.bin`, linked too; and a
-    /// record of cargo's, which a copy copies.
+    /// Files of main's build: a library; the page's packages and npm's `.bin`; and a record of cargo's.
     const MAINS: [&str; 4] = [
         "target/ci/deps/libdependency-1.rlib",
         "client/node_modules/package/index.js",
@@ -3119,13 +3122,12 @@ cd "$dir" && exec "$@"
 
     // After a merge, main's directory becomes the merged work's, which its check built at the tree the merge landed:
     // the two are exchanged, and main's old directory stands where the work's stood, until the work's directories are
-    // removed as merged. Nothing is written: each file of both keeps its inode, its content and its time, so the files
-    // that other works' directories link are as they were. What main's job does not make is removed from it and said,
-    // so that a new work, copied from it, does not take it: what tests keep in `target/tmp`, nextest's records, those
-    // of the fast checks, and Vitest's cache in `node_modules`, which a work's tool would write into where main's copy
-    // links it. A run that finds main at the tree already, as the daily one and a run sent again, says so and takes
-    // nothing, and still removes what main's job does not make, as a job stopped after the exchange leaves it; an empty
-    // directory, as cargo makes `target/tmp` in every build, is left.
+    // removed as merged. Nothing is written: each file of both keeps its inode, its content and its time. What main's job
+    // does not make is removed from it and said, so that a new work, copied from it, does not take it: what tests keep in
+    // `target/tmp`, nextest's records, those of the fast checks, and Vitest's cache in `node_modules`. A run that finds
+    // main at the tree already, as the daily one and a run sent again, says so and takes nothing, and still removes what
+    // main's job does not make, as a job stopped after the exchange leaves it; an empty directory, as cargo makes
+    // `target/tmp` in every build, is left.
     #[test]
     fn a_merged_works_directory_becomes_mains_without_a_file_written() {
         let machine = Machine::new();
@@ -3150,6 +3152,11 @@ cd "$dir" && exec "$@"
         let works = seen(&work, WORKS);
         let merge = machine.commit_saying(&[("source", "two")], "Do a thing\n\nItem: 10\nWork: W205");
         let said = machine.run("main", &["take", "main", "test", &merge]);
+        // The line that says what was removed: the machine stands in `target/tmp`, which the other lines name too.
+        let removed = |said: &str| {
+            let line = said.lines().find(|l| l.starts_with("Removed from main's directory"));
+            line.unwrap_or("").to_string()
+        };
         let tree = machine.git(&machine.repository(), &["rev-parse", &format!("{checked}^{{tree}}")]);
         assert!(
             said.contains(&format!("Took W205's directory, which its check built at {tree}")),
@@ -3160,7 +3167,7 @@ cd "$dir" && exec "$@"
         assert_eq!(seen(&main, WORKS), works, "the work's build was written");
         for (dir, _) in kept {
             assert!(!main.join(dir).exists(), "main keeps {dir}");
-            assert!(said.contains(dir), "{dir} is not said removed: {said}");
+            assert!(removed(&said).contains(dir), "{dir} is not said removed: {said}");
         }
         assert!(
             said.contains("Removed from main's directory what main's job does not make: "),
@@ -3174,23 +3181,17 @@ cd "$dir" && exec "$@"
             "one",
             "main's old checkout is not where the work's was"
         );
-        for file in &MAINS[1..3] {
-            assert_eq!(seen(&main, file).0, seen(&work, file).0, "{file} is not linked");
-        }
         machine.run("main", &["release", "test"]);
 
-        // A new work starts from it, the work's build and the packages, without what was removed, and passes the check
-        // of main's files written into after a Vitest of its own writes its cache.
+        // A new work starts from it, the work's build and the packages, without what was removed.
         let said = machine.run("new", &["take", "206", "test", &merge]);
         assert!(said.contains("Made from"), "{said}");
         let new = machine.taken("new");
         assert_eq!(read(&new.join(WORKS)), "the work's");
-        assert_eq!(seen(&new, MAINS[1]).0, seen(&main, MAINS[1]).0, "not linked");
+        assert_eq!(read(&new.join(MAINS[1])), "main's");
         for (dir, _) in kept {
             assert!(!new.join(dir).exists(), "the new work has {dir}");
         }
-        let (vite, results) = kept[4];
-        machine.put(&new, &format!("{vite}/{results}"), "the new work's", SystemTime::now());
         machine.run("new", &["release", "test"]);
 
         // Main at the tree already; what a job stopped after the exchange left, from before main's build ended.
@@ -3209,7 +3210,7 @@ cd "$dir" && exec "$@"
             "{said}"
         );
         assert!(
-            main.join("target/tmp").is_dir() && !said.contains("target/tmp"),
+            main.join("target/tmp").is_dir() && !removed(&said).contains("target/tmp"),
             "{said}"
         );
         assert_eq!(read(&main.join(WORKS)), "the work's");
@@ -3485,10 +3486,16 @@ cd "$dir" && exec "$@"
             .collect();
         left.sort();
         assert_eq!(left, ["10", "102", "14900k-2", "main"], "{said}");
+        let builds = machine.builds().display().to_string();
         assert!(
-            said.contains("/104, ") && said.contains(": its work has merged"),
+            said.contains(&format!("Removed {builds}/104: its work has merged")),
             "{said}"
         );
-        assert!(said.contains("/102, ") && said.contains("which a job holds"), "{said}");
+        assert!(
+            said.contains(&format!(
+                "Left {builds}/102, which a job holds: no job has taken it for a day"
+            )),
+            "{said}"
+        );
     }
 }

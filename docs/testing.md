@@ -31,7 +31,8 @@ of each part.
    `the-seconds-of-each-step-are-judged-by-the-history-of-the-same-step-and-unit`).
 
    The tests are compiled and run on the owner's machine, in a checkout and a build it keeps for the work, begun as a
-   copy of main's whole build and seen at one path in a box (`.github/work-build.sh`, decision
+   clone of main's whole build (the file system's copy on write, so that the work cannot change main's) and seen at one
+   path in a box (`.github/work-build.sh`, decision
    a-work-has-a-checkout-and-a-build-of-its-own). After a merge, main's build becomes the merged work's, which the
    check before the merge built at the tree the merge landed, kept to what main's own job makes; where there is none,
    main builds the merge again (decision after-a-merge-main-takes-the-build-its-check-made). The script has tests of
