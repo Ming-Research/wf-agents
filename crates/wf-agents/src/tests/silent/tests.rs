@@ -390,7 +390,7 @@ fn a_path_module_declared_in_a_test_statement_is_checked() {
 #[test]
 fn a_path_module_declared_in_a_fn_of_a_test_impl_or_trait_item_is_checked() {
     // A function of an impl or a trait that a test attribute marks is compiled only in test builds, as a test function
-    // is: a `mod` in its body is a test module. The one in each whose `#[path]` leaves the test paths is named.
+    // is: a `mod` in its body is a test module. Each whose `#[path]` leaves the test paths is named, in one block.
     let (dir, paths) = written(&[
         (
             "src/lib.rs",
@@ -403,9 +403,9 @@ fn a_path_module_declared_in_a_fn_of_a_test_impl_or_trait_item_is_checked() {
     ]);
     let sources = vec![paths[0].clone(), paths[1].clone(), paths[2].clone()];
     let failures = test_module_failures(dir.path(), &paths, &sources, &[]);
-    assert_eq!(failures.len(), 2, "{failures:?}");
-    assert!(failures.iter().any(|f| f.contains("src/lib.rs: `p`")), "{failures:?}");
-    assert!(failures.iter().any(|f| f.contains("src/lib.rs: `q`")), "{failures:?}");
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].contains("src/lib.rs: `p`"), "{failures:?}");
+    assert!(failures[0].contains("src/lib.rs: `q`"), "{failures:?}");
 }
 
 #[test]
