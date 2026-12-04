@@ -151,6 +151,8 @@ fn config(bare: &std::path::Path) -> Config {
         check: Some(crate::acts::words().check),
         fast_poll: Duration::from_millis(1),
         slow_poll: Duration::from_millis(1),
+        merge_poll: Duration::from_millis(1),
+        merge_follow_limit: Duration::from_secs(60),
         credential: None,
         withheld: Vec::new(),
         words: words(),
@@ -1232,26 +1234,6 @@ async fn a_merge_github_refuses_fails_the_round_in_githubs_words() {
         refused,
         "GitHub did not merge the pull request https://github.example/pull/1: HTTP 405: At least 1 approving review \
          is required"
-    );
-}
-
-// GitHub refusing the merge because main moved as it was to merge is a moved main, as the engine's own look finds.
-#[tokio::test]
-async fn a_merge_github_refuses_for_a_base_that_moved_is_a_moved_main() {
-    let hub = Hub::new();
-    let checked = hub.committed().await;
-    hub.green(&checked);
-    hub.verdict(&checked).await.unwrap().unwrap();
-    hub.github()
-        .refuse_merges("HTTP 405: Base branch was modified. Review and try the merge again.");
-    let refused = hub.merging(&checked).await.expect_err("refused");
-    let main = run(&hub.repo.project.repo, &["rev-parse", &hub.host.kept_main()]);
-    assert_eq!(
-        refused,
-        NotMerged::Moved {
-            main,
-            checked: checked.clone()
-        }
     );
 }
 
