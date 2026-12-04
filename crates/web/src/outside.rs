@@ -2,24 +2,32 @@
 //! main does not hold: worked out for one project from the first-parent commits of its main, each with the pull
 //! requests the host says it came in by (crate `driver`, module `main_line`), and from the records of its works.
 //!
-//! A commit came in through the flow where the pull request it came in by is a pull request of a work of the project that
-//! the engine merged. Any other commit did not: one a person merged by hand, one pushed to main alone, one of a work
-//! that was ended as merged outside the engine. A merge is not on main where the pull request of a work ended as merged,
-//! by the engine or outside it, is the pull request of no commit of main. Both are read from the host's own word of how
-//! each commit came in, so that they hold for the past as for the present, and for the squash, the merge commit and the
-//! rebase alike; nothing is read of what a commit's message says, which anyone may write.
+//! A commit came in through the flow where the pull request it came in by is a pull request of a work of the project
+//! that the engine merged, or where it is the commit the engine's merge of such a work landed, which the engine made
+//! and pushed itself and which the host need not tie to the pull request. Any other commit did not: one a person merged
+//! by hand, one pushed to main alone, one of a work that was ended as merged outside the engine. A merge is not on main
+//! where the pull request of a work ended as merged, by the engine or outside it, is the pull request of no commit of
+//! main, and main does not hold the commit the engine's merge of it landed. Both are read from the host's own word of
+//! how each commit came in and from the engine's own record of what its merges landed, so that they hold for the past
+//! as for the present, and for the squash, the merge commit and the rebase alike; nothing is read of what a commit's
+//! message says, which anyone may write.
 //!
 //! Commits are counted only from a time ([`Reading::since`]): the engine has no pull request for the works it merged
 //! before it kept them, so that the commits of those cannot be told, and the latest of those works ends the stretch that
 //! cannot be counted. The works are named in [`Reading::untold`], not left out. A project with no work has no time to
 //! count from, and no commit is counted.
 //!
+//! A commit main holds by any parent whose author or committer is not the installation's identity is said beside them
+//! ([`NotByCommit`]), from the same time, by when it came into main: every commit of the works is by that identity
+//! (decision every-commit-is-by-the-installations-identity), so one by another came in by a hand outside the engine's,
+//! or by GitHub's own merge, however it came.
+//!
 //! A project whose commits could not be read, or whose host has no pull requests to say how a commit came in, is said
 //! with why ([`Cannot`]), never read as having no commit outside the flow.
 
 use std::collections::BTreeSet;
 
-use driver::main_line::{Line, MainCommit};
+use driver::main_line::{Line, MainCommit, NotByIdentity};
 use serde::{Deserialize, Serialize};
 
 /// How a work was merged: by the engine, or ended as merged outside it by this pull request, with why where whoever
@@ -42,6 +50,8 @@ pub struct Work {
     pub pull: Option<u64>,
     /// How it was merged, and when, where it was.
     pub merged: Option<(MergedBy, u64)>,
+    /// The commit the engine's merge of it landed on main, where the engine kept one.
+    pub landed: Option<String>,
 }
 
 /// Why the engine cannot say which commits of a project's main came in through the flow.
@@ -76,6 +86,33 @@ impl OutsideCommit {
             author: commit.author.clone(),
             subject: commit.subject.clone(),
             pulls: commit.pulls.clone(),
+        }
+    }
+}
+
+/// A commit main holds, by any parent, whose author or committer is not the installation's identity.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotByCommit {
+    pub sha: String,
+    /// When it came into main, in milliseconds since the start of 1970.
+    pub time: u64,
+    /// Its author, as git writes it: `Name <email>`.
+    pub author: String,
+    /// Its committer, as git writes it.
+    pub committer: String,
+    /// The first line of its message.
+    pub subject: String,
+}
+
+impl NotByCommit {
+    fn of(commit: &NotByIdentity) -> NotByCommit {
+        NotByCommit {
+            sha: commit.sha.clone(),
+            time: commit.time,
+            author: commit.author.clone(),
+            committer: commit.committer.clone(),
+            subject: commit.subject.clone(),
         }
     }
 }
@@ -136,6 +173,10 @@ pub struct OutsideMain {
     /// The merges of the span that main does not hold, the latest first.
     #[serde(default)]
     pub unreachable: Vec<UnreachableMerge>,
+    /// The commits that came into main in the span, by any parent, and that are not by the installation's identity, the
+    /// latest first.
+    #[serde(default)]
+    pub not_by: Vec<NotByCommit>,
 }
 
 /// What can be said of a project's main.
@@ -151,13 +192,16 @@ pub struct Reading {
     pub commits: Vec<OutsideCommit>,
     /// The merges main does not hold, the latest first.
     pub unreachable: Vec<UnreachableMerge>,
+    /// The commits that came into main from `since` on, by any parent, and that are not by the installation's identity,
+    /// the latest first.
+    pub not_by: Vec<NotByCommit>,
 }
 
 /// What can be said of the project's main, from what the watch of main last said of its commits and from the project's
 /// works.
 pub fn read(line: &Line, works: &[Work]) -> Reading {
-    let commits = match line {
-        Line::Read(commits) => commits,
+    let read = match line {
+        Line::Read(read) => read,
         Line::Without => return cannot(Cannot::Without),
         Line::Unread { since, why } => {
             return cannot(Cannot::Unread {
@@ -166,11 +210,14 @@ pub fn read(line: &Line, works: &[Work]) -> Reading {
             });
         }
     };
-    // The pull requests of the works the engine merged, and the works it merged and kept none for.
+    // The pull requests of the works the engine merged and the commits their merges landed, and the works it merged and
+    // kept no pull request for.
     let mut through = BTreeSet::new();
+    let mut landed = BTreeSet::new();
     let mut untold = Vec::new();
     for work in works {
         if let Some((MergedBy::Engine, at)) = &work.merged {
+            landed.extend(work.landed.as_deref());
             match work.pull {
                 Some(pull) => {
                     through.insert(pull);
@@ -186,17 +233,24 @@ pub fn read(line: &Line, works: &[Work]) -> Reading {
     untold.sort_by_key(|u| u.work);
     let since = (untold.iter().map(|u| u.at).max()).or_else(|| works.iter().map(|work| work.added).min());
     let outside = |commit: &&MainCommit| {
-        since.is_some_and(|since| commit.time >= since) && !commit.pulls.iter().any(|pull| through.contains(pull))
+        since.is_some_and(|since| commit.time >= since)
+            && !commit.pulls.iter().any(|pull| through.contains(pull))
+            && !landed.contains(commit.sha.as_str())
     };
+    let commits = &read.commits;
     let mut commits_outside: Vec<OutsideCommit> = commits.iter().filter(outside).map(OutsideCommit::of).collect();
     commits_outside.sort_by_key(|c| std::cmp::Reverse(c.time));
-    // The pull requests main holds, whichever commit and however old.
+    // The pull requests main holds, whichever commit and however old, and its commits.
     let held: BTreeSet<u64> = commits.iter().flat_map(|commit| commit.pulls.iter().copied()).collect();
+    let on_main: BTreeSet<&str> = commits.iter().map(|commit| commit.sha.as_str()).collect();
     let mut unreachable = Vec::new();
     for work in works {
         let Some((by, at)) = &work.merged else {
             continue;
         };
+        if matches!(by, MergedBy::Engine) && work.landed.as_deref().is_some_and(|commit| on_main.contains(commit)) {
+            continue;
+        }
         let (pull, by, why): (Option<u64>, By, Option<String>) = match by {
             MergedBy::Engine => (work.pull, By::Engine, None),
             MergedBy::Outside { pull, why } => (Some(*pull), By::Outside, why.clone()),
@@ -213,12 +267,18 @@ pub fn read(line: &Line, works: &[Work]) -> Reading {
         }
     }
     unreachable.sort_by(|a, b| b.at.cmp(&a.at).then(a.work.cmp(&b.work)).then(a.pull.cmp(&b.pull)));
+    let mut not_by: Vec<NotByCommit> = (read.not_by.iter())
+        .filter(|commit| since.is_some_and(|since| commit.time >= since))
+        .map(NotByCommit::of)
+        .collect();
+    not_by.sort_by(|a, b| b.time.cmp(&a.time).then(a.sha.cmp(&b.sha)));
     Reading {
         cannot: None,
         since,
         untold,
         commits: commits_outside,
         unreachable,
+        not_by,
     }
 }
 
@@ -229,6 +289,7 @@ fn cannot(why: Cannot) -> Reading {
         untold: Vec::new(),
         commits: Vec::new(),
         unreachable: Vec::new(),
+        not_by: Vec::new(),
     }
 }
 
@@ -237,6 +298,14 @@ mod tests {
     use work::Time;
 
     use super::*;
+
+    /// The line of these first-parent commits, with no commit by another than the installation's identity.
+    fn lined(commits: Vec<MainCommit>) -> Line {
+        Line::Read(driver::main_line::Read {
+            commits,
+            not_by: Vec::new(),
+        })
+    }
 
     fn commit(sha: &str, time: u64, pulls: &[u64]) -> MainCommit {
         MainCommit {
@@ -255,6 +324,7 @@ mod tests {
             added,
             pull,
             merged: Some((MergedBy::Engine, at)),
+            landed: None,
         }
     }
 
@@ -271,6 +341,7 @@ mod tests {
                 },
                 at,
             )),
+            landed: None,
         }
     }
 
@@ -293,9 +364,10 @@ mod tests {
                 added: 10,
                 pull: Some(7),
                 merged: None,
+                landed: None,
             },
         ];
-        let line = Line::Read(vec![
+        let line = lined(vec![
             commit("through", 50, &[5]),
             commit("by-hand", 60, &[8]),
             commit("pushed", 70, &[]),
@@ -321,7 +393,7 @@ mod tests {
     #[test]
     fn a_rebase_of_three_commits_is_all_through_the_flow_and_so_is_a_commit_of_two_pull_requests() {
         let works = [engine(1, 10, Some(5), 100), engine(2, 10, Some(9), 100)];
-        let line = Line::Read(vec![
+        let line = lined(vec![
             commit("a", 50, &[5]),
             commit("b", 51, &[5]),
             commit("c", 52, &[5]),
@@ -335,7 +407,7 @@ mod tests {
     #[test]
     fn commits_before_the_first_work_are_not_counted() {
         let works = [engine(1, 100, Some(5), 200)];
-        let line = Line::Read(vec![commit("old", 99, &[]), commit("new", 100, &[])]);
+        let line = lined(vec![commit("old", 99, &[]), commit("new", 100, &[])]);
         let reading = read(&line, &works);
         assert_eq!(reading.since, Some(100));
         assert_eq!(shas(&reading), ["new"]);
@@ -350,7 +422,7 @@ mod tests {
             engine(2, 20, None, 300),
             engine(3, 400, Some(5), 600),
         ];
-        let line = Line::Read(vec![
+        let line = lined(vec![
             commit("its-own-commit", 499, &[]),
             commit("after", 500, &[]),
             commit("flow", 650, &[5]),
@@ -380,10 +452,63 @@ mod tests {
         );
     }
 
+    // The commit the engine's merge of a work landed is through the flow though the host ties it to no pull request, as it
+    // need not tie a commit the engine pushed to main itself, and the work's merge is held by main where main holds that
+    // commit. Fails where a pull request alone tells the flow's commits. Well under a second.
+    #[test]
+    fn the_commit_the_engines_merge_landed_is_through_the_flow_though_no_pull_request_is_tied_to_it() {
+        let works = [
+            Work {
+                landed: Some("landed".to_string()),
+                ..engine(1, 10, Some(5), 100)
+            },
+            engine(2, 10, Some(6), 100),
+        ];
+        let line = lined(vec![commit("landed", 50, &[]), commit("other", 60, &[])]);
+        let reading = read(&line, &works);
+        assert_eq!(shas(&reading), ["other"]);
+        assert_eq!(
+            reading.unreachable,
+            [UnreachableMerge {
+                work: 2,
+                item: 102,
+                at: 100,
+                pull: 6,
+                by: By::Engine,
+                why: None
+            }]
+        );
+    }
+
+    // A commit main holds that is not by the installation's identity is said where it came into main from the time
+    // commits are counted from, the latest first, with who wrote and who committed it, whatever pull request it came in
+    // by; one that came in before that time is not. Fails where one is left out for coming in through the flow, or where
+    // the history before is said. Well under a second.
+    #[test]
+    fn a_commit_not_by_the_identity_is_said_from_the_time_commits_are_counted_from() {
+        let works = [engine(1, 100, Some(5), 200)];
+        let by = |sha: &str, time: u64| NotByIdentity {
+            sha: sha.to_string(),
+            time,
+            author: "Ada <ada@example.org>".to_string(),
+            committer: "GitHub <noreply@github.com>".to_string(),
+            subject: format!("Commit {sha}"),
+        };
+        let line = Line::Read(driver::main_line::Read {
+            commits: vec![commit("through", 150, &[5])],
+            not_by: vec![by("before", 99), by("through", 150), by("later", 160)],
+        });
+        let reading = read(&line, &works);
+        assert_eq!(shas(&reading), Vec::<&str>::new());
+        let said: Vec<&str> = reading.not_by.iter().map(|c| c.sha.as_str()).collect();
+        assert_eq!(said, ["later", "through"]);
+        assert_eq!(reading.not_by[0], NotByCommit::of(&by("later", 160)));
+    }
+
     // A project with no work has no time to count from: nothing is counted, and no commit is called outside.
     #[test]
     fn a_project_with_no_work_counts_no_commit() {
-        let reading = read(&Line::Read(vec![commit("a", 1, &[])]), &[]);
+        let reading = read(&lined(vec![commit("a", 1, &[])]), &[]);
         assert_eq!((reading.since, reading.commits), (None, Vec::new()));
     }
 
@@ -398,7 +523,7 @@ mod tests {
             outside_work(3, 10, 7, 200),
             outside_work(4, 10, 8, 400),
         ];
-        let line = Line::Read(vec![commit("a", 1, &[5]), commit("b", 2, &[8])]);
+        let line = lined(vec![commit("a", 1, &[5]), commit("b", 2, &[8])]);
         let reading = read(&line, &works);
         assert_eq!(
             reading.unreachable,

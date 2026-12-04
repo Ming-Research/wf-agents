@@ -1,10 +1,13 @@
-//! The watch of main's first-parent commits: every so often and right after each merge it reads the first-parent
-//! commits of the kept head of main from git, asks the host which pull requests each came in by, and says what it found,
-//! for the loop to keep for the owner's page ([`MainCommit`]). Nothing is stored: a commit's answer from the host is
-//! kept only in memory, so that a commit is asked about once, and a restart asks again.
+//! The watch of main's first-parent commits: every so often and right after each merge it reads the commits of the kept
+//! head of main from git, asks the host which pull requests each first-parent commit came in by, and says what it found,
+//! for the loop to keep for the owner's page ([`MainCommit`]), with each commit main holds by any parent whose author or
+//! committer is not the installation's identity ([`NotByIdentity`]; decision
+//! every-commit-is-by-the-installations-identity). Nothing is stored: a commit's answer from the host is kept only in
+//! memory, so that a commit is asked about once, and a restart asks again.
 //!
-//! The first-parent commits are read from git with the repository held, as the watch of main's head reads it, and the
-//! host is asked with it let go, so that a slow answer holds no act. A commit answered with no pull request is asked
+//! The commits are read from git with the repository held, as the watch of main's head reads it, in one log of them all
+//! with their parents, from which the first-parent line is followed; the host is asked with it let go, so that a slow
+//! answer holds no act. A commit answered with no pull request is asked
 //! about again while it is as young as [`RECENT`], for the host may not have tied it to its pull request yet; one older
 //! is answered for good.
 
@@ -14,7 +17,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex as Std};
 use std::time::Duration;
 
-use driver::main_line::MainCommit;
+use driver::main_line::{MainCommit, NotByIdentity, Read};
 use service::Clock;
 
 use super::{Acts, Host, Inner};
@@ -26,9 +29,10 @@ use crate::programs::Git;
 /// takes to tie a commit to its pull request (not yet read of a real merge, as `research/commit-pulls-read.md` says).
 pub const RECENT: Duration = Duration::from_secs(5 * 60);
 
-/// What one look of the line watch found: the first-parent commits with the pull requests each came in by, none where
-/// the host has no pull requests to say, or why they could not be read.
-pub type Line = Result<Option<Vec<MainCommit>>, String>;
+/// What one look of the line watch found: the first-parent commits with the pull requests each came in by and the
+/// commits not by the installation's identity, none where the host has no pull requests to say, or why they could not be
+/// read.
+pub type Line = Result<Option<Read>, String>;
 
 /// What the line watch says what it found to.
 type SayLine = Box<dyn Fn(Line) + Send + Sync>;
@@ -60,8 +64,9 @@ impl<H: Host> Acts<H> {
 /// What the watch keeps between its looks.
 #[derive(Default)]
 pub(super) struct Kept {
-    /// The head the commits were read at, and the first-parent commits as git gave them, the earliest first.
-    read: Std<Option<(String, Vec<MainCommit>)>>,
+    /// The head the commits were read at, and what git gave of them: the first-parent commits, with no pull request said
+    /// of them, and the commits not by the installation's identity, each the earliest first.
+    read: Std<Option<(String, Read)>>,
     /// The pull requests the host said each commit came in by.
     answered: Std<BTreeMap<String, Vec<u64>>>,
 }
@@ -84,13 +89,14 @@ impl<H: Host> Inner<H> {
         }
     }
 
-    /// One look: the commits git holds at the kept head of main, each with the pull requests the host says it came in by.
+    /// One look: the first-parent commits git holds at the kept head of main, each with the pull requests the host says
+    /// it came in by, and the commits not by the installation's identity.
     async fn look_at_line(&self, clock: &dyn Clock) -> Line {
         let now = clock.now()?.0;
-        let commits = {
+        let Read { commits, not_by } = {
             let _held = self.repository.lock().await;
             git::repository_configuration(&self.project).await?;
-            self.first_parents().await?
+            self.main_commits().await?
         };
         let wanted: Vec<String> = {
             let answered = held(&self.line.answered);
@@ -124,89 +130,234 @@ impl<H: Host> Inner<H> {
                 )),
             })
             .collect();
-        said.map(Some)
+        said.map(|commits| Some(Read { commits, not_by }))
     }
 
-    /// The first-parent commits of the kept head of main, the earliest first, with no pull request said of them: read
-    /// again only where the head is not the one they were last read at. The repository is held.
-    async fn first_parents(&self) -> Result<Vec<MainCommit>, String> {
+    /// The commits of the kept head of main, with no pull request said of them: read again only where the head is not the
+    /// one they were last read at. The repository is held.
+    async fn main_commits(&self) -> Result<Read, String> {
         let reference = self.host.kept_main();
         let spec = format!("{reference}^{{commit}}");
         let repo = &self.project.repo;
         let head = git::git(Git::Read, repo, &["rev-parse", "--verify", "--end-of-options", &spec]).await?;
-        if let Some((read_at, commits)) = &*held(&self.line.read)
+        if let Some((read_at, read)) = &*held(&self.line.read)
             && *read_at == head
         {
-            return Ok(commits.clone());
+            return Ok(read.clone());
         }
-        let format = "--format=%H%x1f%ct%x1f%an%x1f%s";
-        let log = git::git(
-            Git::Read,
-            repo,
-            &["log", "--first-parent", "--reverse", format, &head, "--"],
-        )
-        .await?;
-        let commits = parse(&log)?;
-        *held(&self.line.read) = Some((head, commits.clone()));
-        Ok(commits)
+        let log = git::git(Git::Read, repo, &["log", "--reverse", FORMAT, &head, "--"]).await?;
+        let read = parse(&log, &head, &self.project.identity.written())?;
+        *held(&self.line.read) = Some((head, read.clone()));
+        Ok(read)
     }
 }
 
-/// The commits `git log --format=%H%x1f%ct%x1f%an%x1f%s` gives, one to a line, as commits with no pull request said of
-/// them; why where a line is not of that form.
-fn parse(log: &str) -> Result<Vec<MainCommit>, String> {
-    log.lines()
-        .map(|line| {
-            let mut parts = line.splitn(4, '\x1f');
-            let (Some(sha), Some(time), Some(author), Some(subject)) =
-                (parts.next(), parts.next(), parts.next(), parts.next())
-            else {
-                return Err(format!(
-                    "git log gave a line of a commit that has not four parts: {line:?}"
-                ));
+/// How the watch has git write each commit of main: its whole name, its parents, its time, its author and committer, each
+/// as `Name <email>`, and its first line, apart by a byte no name and no time holds.
+const FORMAT: &str = "--format=%H%x1f%P%x1f%ct%x1f%an <%ae>%x1f%cn <%ce>%x1f%s";
+
+/// What `git log` with [`FORMAT`] gives of the commits `head` holds, one to a line: the commits on the line of first
+/// parents from `head`, with no pull request said of them, and each commit whose author or committer is not `identity`,
+/// as git writes it, each the earliest first in the log's order; why where a line is not of that form.
+///
+/// A commit not by `identity` is timed by when it came into main: the time of the commit of main's line that brought it
+/// in, its own for one on the line. Git keeps the time a commit was made, which for one a merge brings in by another
+/// parent may be long before main took it in, and the page counts the commits main took in from a time.
+fn parse(log: &str, head: &str, identity: &str) -> Result<Read, String> {
+    struct Logged<'a> {
+        parents: Vec<&'a str>,
+        commit: MainCommit,
+        /// Its author and committer, where either is not `identity`.
+        by_another: Option<(&'a str, &'a str)>,
+    }
+    let mut logged = std::collections::HashMap::new();
+    let mut order = Vec::new();
+    for line in log.lines() {
+        let parts: Vec<&str> = line.splitn(6, '\x1f').collect();
+        let [sha, parents, time, author, committer, subject] = parts.as_slice() else {
+            return Err(format!(
+                "git log gave a line of a commit that has not six parts: {line:?}"
+            ));
+        };
+        let seconds: u64 = time
+            .parse()
+            .map_err(|_| format!("git log gave {time:?} as the time of the commit {sha}"))?;
+        // The author's name alone, as the page names who made a commit. Git gives a name with no `<` in it, so the
+        // first ` <` is the one the format puts before the address.
+        let Some((name, _)) = author.split_once(" <") else {
+            return Err(format!(
+                "git log gave {author:?} as the author of the commit {sha}, with no address"
+            ));
+        };
+        let commit = MainCommit {
+            sha: sha.to_string(),
+            time: seconds * 1000,
+            author: name.to_string(),
+            subject: subject.to_string(),
+            pulls: Vec::new(),
+        };
+        let by_another = (*author != identity || *committer != identity).then_some((*author, *committer));
+        let parents = parents.split(' ').filter(|p| !p.is_empty()).collect();
+        logged.insert(
+            *sha,
+            Logged {
+                parents,
+                commit,
+                by_another,
+            },
+        );
+        order.push(*sha);
+    }
+    let mut line = Vec::new();
+    let mut at = Some(head);
+    while let Some(sha) = at {
+        let Some(found) = logged.get(sha) else {
+            return Err(format!(
+                "git log gave no line of the commit {sha}, a first parent of main"
+            ));
+        };
+        line.push(sha);
+        at = found.parents.first().copied();
+    }
+    line.reverse();
+    // Each commit of the line, the earliest first, brings in what its other parents hold that is not in already: what
+    // its first parent holds came in before it.
+    let mut came_in: std::collections::HashMap<&str, u64> = std::collections::HashMap::new();
+    for first in &line {
+        let time = logged[first].commit.time;
+        came_in.insert(first, time);
+        let mut brought: Vec<&str> = logged[first].parents.iter().skip(1).copied().collect();
+        while let Some(sha) = brought.pop() {
+            if came_in.contains_key(sha) {
+                continue;
+            }
+            let Some(found) = logged.get(sha) else {
+                return Err(format!("git log gave no line of the commit {sha}, which main holds"));
             };
-            let seconds: u64 = time
-                .parse()
-                .map_err(|_| format!("git log gave {time:?} as the time of the commit {sha}"))?;
-            Ok(MainCommit {
-                sha: sha.to_string(),
-                time: seconds * 1000,
-                author: author.to_string(),
-                subject: subject.to_string(),
-                pulls: Vec::new(),
-            })
-        })
-        .collect()
+            came_in.insert(sha, time);
+            brought.extend(found.parents.iter().copied());
+        }
+    }
+    let mut not_by = Vec::new();
+    for sha in order {
+        let found = &logged[sha];
+        let Some((author, committer)) = found.by_another else {
+            continue;
+        };
+        let Some(time) = came_in.get(sha) else {
+            return Err(format!(
+                "git log gave the commit {sha}, which no commit of main's line brings in"
+            ));
+        };
+        not_by.push(NotByIdentity {
+            sha: sha.to_string(),
+            time: *time,
+            author: author.to_string(),
+            committer: committer.to_string(),
+            subject: found.commit.subject.clone(),
+        });
+    }
+    let commits = (line.iter())
+        .filter_map(|sha| logged.remove(sha))
+        .map(|found| found.commit)
+        .collect();
+    Ok(Read { commits, not_by })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // A line of git's log gives the whole name, the time in milliseconds, the author and the subject, and a subject may
-    // hold the separator; a line that lacks a part or a time that is no number is refused, saying which. Well under a
-    // second: no repository.
+    const OURS: &str = "Tester <tester@example.com>";
+
+    // A line of git's log gives the whole name, the parents, the time in milliseconds, the author and committer and the
+    // subject, and a subject may hold the separator; the first-parent line is followed from the head, the earliest first,
+    // with each author's name alone. A line that lacks a part, a time that is no number or an author with no address
+    // is refused, saying which. Well under a second: no repository.
     #[test]
     fn the_logs_lines_are_read_as_commits_and_a_line_that_cannot_be_is_refused() {
-        let log = "aa\x1f10\x1fAda\x1fOne (#4)\nbb\x1f20\x1fBo\x1fTwo \x1f three";
-        let read = parse(log).expect("two commits");
-        assert_eq!(read.len(), 2);
+        let log = format!(
+            "aa\x1f\x1f10\x1f{OURS}\x1f{OURS}\x1fOne (#4)\nbb\x1faa\x1f20\x1f{OURS}\x1f{OURS}\x1fTwo \x1f three"
+        );
+        let read = parse(&log, "bb", OURS).expect("two commits");
+        assert_eq!(read.commits.len(), 2);
         assert_eq!(
             (
-                read[0].sha.as_str(),
-                read[0].time,
-                read[0].author.as_str(),
-                read[0].subject.as_str()
+                read.commits[0].sha.as_str(),
+                read.commits[0].time,
+                read.commits[0].author.as_str(),
+                read.commits[0].subject.as_str()
             ),
-            ("aa", 10_000, "Ada", "One (#4)")
+            ("aa", 10_000, "Tester", "One (#4)")
         );
-        assert_eq!(read[1].subject, "Two \x1f three");
-        assert!(
-            parse("aa\x1f10\x1fAda")
-                .expect_err("three parts")
-                .contains("four parts")
-        );
-        assert!(parse("aa\x1fsoon\x1fAda\x1fOne").expect_err("no time").contains("soon"));
-        assert_eq!(parse("").expect("none"), Vec::new());
+        assert_eq!(read.commits[1].subject, "Two \x1f three");
+        assert_eq!(read.not_by, Vec::new());
+        let five = format!("aa\x1f\x1f10\x1f{OURS}\x1f{OURS}");
+        assert!(parse(&five, "aa", OURS).expect_err("five parts").contains("six parts"));
+        let late = format!("aa\x1f\x1fsoon\x1f{OURS}\x1f{OURS}\x1fOne");
+        assert!(parse(&late, "aa", OURS).expect_err("no time").contains("soon"));
+        let bare = format!("aa\x1f\x1f10\x1fTester\x1f{OURS}\x1fOne");
+        assert!(parse(&bare, "aa", OURS).expect_err("no address").contains("\"Tester\""));
+    }
+
+    // Main's line is its first parents from its head, and a commit a merge brought in by its second parent is off it; a
+    // commit by another, as author or as committer, is named wherever main holds it, on the line or off it, and one by
+    // the identity is not. Fails where the line takes in a second parent, or where a commit off the line or one with
+    // another committer alone is not named. Well under a second: no repository.
+    #[test]
+    fn the_line_is_main_s_first_parents_and_every_commit_by_another_is_named_wherever_it_is() {
+        let other = "Other <other@example.com>";
+        let github = "GitHub <noreply@github.com>";
+        let line = |sha: &str, parents: &str, author: &str, committer: &str| {
+            format!("{sha}\x1f{parents}\x1f1\x1f{author}\x1f{committer}\x1fCommit {sha}")
+        };
+        let log = [
+            line("base", "", OURS, OURS),
+            line("side", "base", other, other),
+            line("ours", "base", OURS, OURS),
+            line("merge", "ours side", OURS, github),
+        ]
+        .join("\n");
+        let read = parse(&log, "merge", OURS).expect("four commits");
+        let on_line: Vec<&str> = read.commits.iter().map(|c| c.sha.as_str()).collect();
+        assert_eq!(on_line, ["base", "ours", "merge"]);
+        let named: Vec<(&str, &str, &str)> = (read.not_by.iter())
+            .map(|c| (c.sha.as_str(), c.author.as_str(), c.committer.as_str()))
+            .collect();
+        assert_eq!(named, [("side", other, other), ("merge", OURS, github)]);
+    }
+
+    // A commit by another is timed by when it came into main: one a merge brought in by its second parent takes the
+    // merge's time, however long before it was made, one a later merge brings in takes that merge's time and not the
+    // earlier one's, and one on main's line keeps its own. A log holding a commit main's head does not hold, or missing
+    // one it holds, is refused.
+    // Fails where a commit keeps the time it was made, which may fall before the time the page counts commits from
+    // although main took it in after it, or where it takes the time of a merge that did not bring it in. Well under a
+    // second: no repository.
+    #[test]
+    fn a_commit_by_another_is_timed_by_the_commit_of_main_s_line_that_brought_it_in() {
+        let other = "Other <other@example.com>";
+        let line = |sha: &str, parents: &str, seconds: u64, author: &str| {
+            format!("{sha}\x1f{parents}\x1f{seconds}\x1f{author}\x1f{author}\x1fCommit {sha}")
+        };
+        let log = [
+            line("base", "", 10, OURS),
+            line("old", "base", 11, other),
+            line("older", "old", 12, other),
+            line("ours", "base", 20, OURS),
+            line("merge", "ours old", 30, OURS),
+            line("again", "merge older", 40, OURS),
+            line("pushed", "again", 50, other),
+        ]
+        .join("\n");
+        let read = parse(&log, "pushed", OURS).expect("seven commits");
+        let timed: Vec<(&str, u64)> = read.not_by.iter().map(|c| (c.sha.as_str(), c.time)).collect();
+        assert_eq!(timed, [("old", 30_000), ("older", 40_000), ("pushed", 50_000)]);
+        let stray = format!("{log}\n{}", line("stray", "base", 60, other));
+        let refused = parse(&stray, "pushed", OURS).expect_err("a commit main does not hold");
+        assert!(refused.contains("stray"), "{refused}");
+        let ghost = format!("{log}\n{}", line("last", "pushed ghost", 70, OURS));
+        let refused = parse(&ghost, "last", OURS).expect_err("a parent the log does not give");
+        assert!(refused.contains("ghost"), "{refused}");
     }
 }

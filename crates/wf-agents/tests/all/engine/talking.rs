@@ -230,14 +230,15 @@ fn the_list_and_a_talk_are_cut_at_their_limits_and_say_how_to_get_the_rest() {
     assert!(from.contains("Message 5,") && from.contains("Message 6,"), "{from}");
 }
 
-// Reference: #556 as the owner settled it, taken through the running programs: `talks` lists only the items the owner
-// follows; the owner's word in an item's talk follows it; the architect's message in a followed item is new in it, as
-// `show` says, until `clear` clears it. What it shows that the tests of the routes and the driver do not is that the
-// program's own commands read the one definition of what is new, the talk's messages among it. Fails where `talks` gives
-// an item not followed, where the owner's word does not bring it back into the list, or where `show` does not name the
-// architect's message as new or still names it after the clear.
+// Reference: #556 as the owner settled it, and #696 for what is read: taken through the running programs, `talks` lists
+// only the items the owner follows; the owner's word in an item's talk follows it; the architect's message in a followed
+// item is unread, as `show` says, until the owner says something after it, and `clear`, which is of the card's
+// sections, does not read it. What it shows that the tests of the routes and the driver do not is that the program's own
+// commands read the one definition of what is unread, the talk's messages among it. Fails where `talks` gives an item
+// not followed, where the owner's word does not bring it back into the list, where `show` does not name the architect's
+// message as unread, where a `clear` reads it, or where the owner's words after it leave it unread.
 #[test]
-fn the_list_holds_only_followed_items_and_the_architects_message_is_new_until_cleared() {
+fn the_list_holds_only_followed_items_and_the_architects_message_is_unread_until_the_owner_says_something_after_it() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
     add(&engine, "Greet the user");
@@ -265,7 +266,15 @@ fn the_list_holds_only_followed_items_and_the_architects_message_is_new_until_cl
         shown.contains("\n  message 2 of the architect in the item's talk\n"),
         "{shown}"
     );
+    // A clear is of the sections of the card: the message stays unread.
     engine.says(&["clear", "2"]);
+    let shown = engine.says(&["show", "2"]);
+    assert!(
+        shown.contains("\n  message 2 of the architect in the item's talk\n"),
+        "{shown}"
+    );
+    // The owner's next words in the talk read it.
+    assert_eq!(owner_says(&engine, 2, 2, "Thanks.").0, 200);
     let shown = engine.says(&["show", "2"]);
     assert!(shown.contains("\nFollowed: yes, and nothing is new.\n"), "{shown}");
 }

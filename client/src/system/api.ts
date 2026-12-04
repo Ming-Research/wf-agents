@@ -296,6 +296,17 @@ export interface OutsideCommit {
   pulls: number[];
 }
 
+/// A commit main holds, by any parent, that is not by the installation's identity, which every commit of the works is
+/// by: who wrote it and who committed it, each as git writes them, `Name <email>`.
+export interface NotByCommit {
+  sha: string;
+  /// When it came into main: when the commit of main's first-parent line that brought it in was committed.
+  time: number;
+  author: string;
+  committer: string;
+  subject: string;
+}
+
 /// A work the engine merged and kept no pull request for, so that the commit it put on main cannot be told.
 export interface Untold {
   work: number;
@@ -323,6 +334,8 @@ export interface OutsideMain {
   untold: Untold[];
   commits: OutsideCommit[];
   unreachable: UnreachableMerge[];
+  /// The commits main holds that are not by the installation's identity; absent from an engine that does not say.
+  notBy?: NotByCommit[];
 }
 
 /// The main branch of a project is red: the tests and checks that fail on its head, since when the earliest of those

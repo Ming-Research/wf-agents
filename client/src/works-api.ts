@@ -302,10 +302,8 @@ export interface Spent {
   rounds: number;
 }
 
-/// Whether an item is new to the owner, or has changed since they read it.
-export type Fresh = 'none' | 'new' | 'changed';
-
-/// One area of what is new to the owner in an item.
+/// One area of what is new to the owner in an item: a section of its card (`Summary.news`), or an unread message of its
+/// conversation, a reply of a cell or a message of the architect (`Summary.unreadMessages`).
 export type Region =
   /// A section of the item's card, by its block, that has a new version. `read` is the place of the entry that wrote
   /// the version of the block the engine counts as read, which the section is compared with; none where nothing is
@@ -316,6 +314,9 @@ export type Region =
   | { kind: 'reply'; block: string; at: number; version: number }
   /// A message the architect said in the item's talk, an answer or a question alike, by its number in the talk.
   | { kind: 'talk'; n: number };
+
+/// A message of an item's conversation, as an act names it.
+export type MessageOf = { kind: 'reply'; block: string; at: number } | { kind: 'talk'; n: number };
 
 /// A work in brief.
 export interface Summary {
@@ -374,14 +375,17 @@ export interface Summary {
   /// Whether the owner follows the item. Only a followed item has news. Absent from an engine that does not give it yet,
   /// as not followed.
   followed?: boolean;
-  /// What is new to the owner in the item, by area, as the engine's one definition of it says: each section of its card
-  /// with a new version, each new reply of a cell and each new message of the architect in the item's talk. Empty where
-  /// the item is not followed.
+  /// What is new in the item's card, as the engine's one definition of it says: each section with a new version. The item's
+  /// window lights it while the item is open; nothing counts it. Empty where the item is not followed.
   /// Absent from an engine that does not give it yet, as none.
   news?: Region[];
-  /// The latest place the work has, a message of the item's talk among its entries: the owner clears what is new up to
-  /// it (`{ kind: 'clear', upto: seen }`), and what is written after they looked stays new. Absent from an engine that
-  /// does not give it yet.
+  /// The messages of the item's conversation the owner has not read, as the engine's one definition of it says: each reply
+  /// of a cell and each message of the architect in the item's talk. The page's blue counts are of these. Empty where the
+  /// item is not followed. Absent from an engine that does not give it yet, as none.
+  unreadMessages?: Region[];
+  /// The latest place the work has, a message of the item's talk among its entries: the owner clears what is new in the
+  /// card up to it (`{ kind: 'clear', upto: seen }`), and what is written after they looked stays new. Absent from an
+  /// engine that does not give it yet.
   seen?: number;
   /// The level its rounds run at, by the engine's rule that gives a round its level: its item's, or the default where
   /// its item has none; none where the rule refuses it, the item's level being none an item may be at. Absent from
@@ -1088,8 +1092,11 @@ export type Act =
   | { kind: 'follow'; why?: string | null }
   /// Stops following the work's item: nothing is new in it any more.
   | { kind: 'unfollow'; why?: string | null }
-  /// Clears what is new in the work's item: all that was written up to this place is read.
+  /// Clears what is new in the sections of the work's item's card: all that was written up to this place is read.
   | { kind: 'clear'; upto: number }
+  /// Marks a message of the work's item's conversation read or unread: a cell's reply by its block and the place of the
+  /// entry that wrote it, or a message of the architect by its number in the item's talk.
+  | { kind: 'mark'; of: MessageOf; read: boolean }
   /// Has the line begin a new session at its next round.
   /// Says words to a cell of the work's flow, or to a line of it: to the cell the engine chooses, which the work's page
   /// shows (`speaking`).

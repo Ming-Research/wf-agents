@@ -17,8 +17,8 @@
 //! - `looking`: what the check of the settings reads of GitHub for a project, which changes nothing there.
 //! - `looks`: what the waits for runs of a workflow cost GitHub's limit on requests.
 //! - `measured`: the file this repository's measure workflow writes, read as the engine reads a measurement's file.
-//! - `merging`: the merge request the host sends, which the engine keeps before it is sent and learns the answer of once
-//!   the host knows it for certain.
+//! - `merging`: the merge the host lands on main by a push of its own, which the engine keeps before it is sent and
+//!   settles by what main holds.
 //! - `nightly`: the nightly workflows of the project, whose latest runs on main the engine reads.
 //! - `nightly_steps`: the steps the runs of a nightly workflow measured at commits of main, which the watch reads from
 //!   each run's artifact, once for each run.
@@ -147,7 +147,7 @@ fn ci() -> flow::agents::Ci {
 /// come from the declaration.
 fn merging() -> flow::agents::Merging {
     flow::agents::Merging {
-        merge_method: "rebase".to_string(),
+        merge_method: "merge".to_string(),
         delete_branch: true,
     }
 }
@@ -174,8 +174,6 @@ fn config(bare: &std::path::Path) -> Config {
         check: Some(crate::acts::words().check),
         fast_poll: Duration::from_millis(1),
         slow_poll: Duration::from_millis(1),
-        merge_poll: Duration::from_millis(1),
-        merge_follow_limit: Duration::from_secs(60),
         credential: None,
         withheld: Vec::new(),
         words: words(),
@@ -956,6 +954,63 @@ async fn a_push_github_refuses_fails_the_round_and_overwrites_nothing() {
     assert_eq!(hub.opened(), 0);
 }
 
+// The host pushes no commit whose history holds a commit main does not by another than the installation's identity,
+// wherever it is in that history: the round fails naming it and who made it, and GitHub keeps nothing of the work.
+// Fails where the push goes out whoever made the commits it carries.
+#[tokio::test]
+async fn a_commit_whose_history_holds_one_by_another_is_not_pushed() {
+    let hub = Hub::new();
+    hub.committed().await;
+    let dir = hub.place().dir;
+    let as_other = ["-c", "user.name=Other", "-c", "user.email=other@example.com"];
+    run(
+        &dir,
+        &[&as_other[..], &["commit", "-q", "--allow-empty", "-m", "Another's"]].concat(),
+    );
+    let theirs = run(&dir, &["rev-parse", "HEAD"]);
+    let head = commit(&dir, "after.txt", "After.\n");
+    hub.green(&head);
+    let failed = hub.verdict(&head).await.expect_err("the round fails");
+    let other = "Other <other@example.com>";
+    let named = format!("{theirs} by {other}, committed by {other}");
+    assert!(failed.contains(&named), "{failed}");
+    let reference = hub.place().reference();
+    let on_github = run(&hub.github().bare, &["for-each-ref", "--format=%(refname)", &reference]);
+    assert_eq!(on_github, "", "the work's branch was pushed");
+    assert_eq!(hub.opened(), 0);
+}
+
+// A replacement reference (`git replace`, which an agent can write in the repository its worktree shares) makes git show
+// another commit in place of one by another, but a push sends the commit as it is stored: git-replace(1) says
+// replacement references are not used by "pack transfer". So the look before the push judges the commit stored, and the
+// push of a history that holds one by another is refused, naming it, whatever a replacement shows in its place. Fails
+// where the look reads the replacement, and the commit by another goes to GitHub.
+#[tokio::test]
+async fn a_commit_by_another_hidden_behind_a_replacement_is_not_pushed() {
+    let hub = Hub::new();
+    hub.committed().await;
+    let dir = hub.place().dir;
+    let as_other = ["-c", "user.name=Other", "-c", "user.email=other@example.com"];
+    run(
+        &dir,
+        &[&as_other[..], &["commit", "-q", "--allow-empty", "-m", "Another's"]].concat(),
+    );
+    let theirs = run(&dir, &["rev-parse", "HEAD"]);
+    // The same tree, parent and message, made by the repository's configured identity, the tests' installation's.
+    let shown = run(&dir, &["commit-tree", "-p", "HEAD^", "-m", "Another's", "HEAD^{tree}"]);
+    run(&dir, &["replace", &theirs, &shown]);
+    let head = commit(&dir, "after.txt", "After.\n");
+    hub.green(&head);
+    let failed = hub.verdict(&head).await.expect_err("the round fails");
+    let other = "Other <other@example.com>";
+    let named = format!("{theirs} by {other}, committed by {other}");
+    assert!(failed.contains(&named), "{failed}");
+    let reference = hub.place().reference();
+    let on_github = run(&hub.github().bare, &["for-each-ref", "--format=%(refname)", &reference]);
+    assert_eq!(on_github, "", "the work's branch was pushed");
+    assert_eq!(hub.opened(), 0);
+}
+
 #[tokio::test]
 async fn a_pull_request_closed_on_github_fails_the_round() {
     let hub = Hub::new();
@@ -1075,34 +1130,28 @@ async fn the_merge_merges_the_pull_request_only_at_the_commit_the_check_passed_a
         refused.contains("not at") && refused.contains("checked again"),
         "{refused}"
     );
-    let merges = |hub: &Hub| {
-        (hub.github().asked().into_iter())
-            .filter(|a| matches!(a, Asked::Merge { .. }))
-            .collect::<Vec<_>>()
-    };
-    assert!(merges(&hub).is_empty(), "nothing was merged");
+    let before = hub.main_on_github();
+    assert_eq!(hub.main_on_github(), before, "nothing was merged");
     // At what was checked, it merges, by the method set; merged already, it is not merged again.
     let merged = hub.merge(&later).await.expect("it merges");
-    assert_eq!(
-        merged,
-        run(&hub.github().bare, &["rev-parse", "main"]),
-        "main is the squash"
-    );
-    assert_eq!(hub.merge(&later).await, Ok(merged));
+    assert_eq!(merged, hub.main_on_github(), "main is the squash");
+    assert_eq!(hub.merge(&later).await, Ok(merged.clone()));
+    assert_eq!(hub.main_on_github(), merged, "merged once");
     assert_eq!(
         run(&hub.github().bare, &["log", "-1", "--format=%B", "main"]),
         "Greet the user (#1)\n\nGreets the user by name.\n\nItem: 36\nWork: W1",
         "the squash names the item and the work"
     );
+    let (parents, tree) = (format!("{merged}^@"), format!("{merged}^{{tree}}"));
     assert_eq!(
-        merges(&hub),
-        [Asked::Merge {
-            number: 1,
-            head: later,
-            method: "squash".to_string(),
-            title: "Greet the user (#1)".to_string(),
-            message: "Greets the user by name.\n\nItem: 36\nWork: W1".to_string(),
-        }]
+        run(&hub.github().bare, &["rev-parse", &parents]),
+        before,
+        "one parent, main as it was"
+    );
+    assert_eq!(
+        run(&hub.github().bare, &["rev-parse", &tree]),
+        run(&hub.github().bare, &["rev-parse", &format!("{later}^{{tree}}")]),
+        "the tree judged"
     );
     assert!(
         !hub.github().asked().iter().any(|a| matches!(a, Asked::Delete(_))),
@@ -1188,11 +1237,14 @@ async fn the_merge_refuses_a_main_that_moved_on_github_since_the_check() {
     let moved = commit(&other, "weather.txt", "Sunny.\n");
     run(&other, &["push", "-q", "origin", "main"]);
     let refused = hub.merging(&checked).await.expect_err("refused");
-    assert_eq!(refused, NotMerged::Moved { main: moved, checked });
-    assert!(
-        !hub.github().asked().iter().any(|a| matches!(a, Asked::Merge { .. })),
-        "nothing was merged"
+    assert_eq!(
+        refused,
+        NotMerged::Moved {
+            main: moved.clone(),
+            checked
+        }
     );
+    assert_eq!(hub.main_on_github(), moved, "nothing was merged");
 }
 
 // GitHub's limit on its requests, met as the check asks for the project's full workflows, only keeps the check from
@@ -1219,38 +1271,43 @@ async fn a_limit_met_as_the_full_workflows_are_asked_for_holds_the_check_with_th
     }
 }
 
-// What GitHub's answer to a merge tells is its kind: a fault of GitHub's own passes, a refusal waits for the owner.
+// What GitHub answers the push of a merge tells its kind: a fault of GitHub's own (it could not write a file) passes and
+// settles nothing, and a refusal, as a rule of the branch's, waits for the owner. Main is as it was either way, the push
+// being atomic. Fails where a fault is taken for a refusal, or the other way round.
 #[tokio::test]
 async fn a_merge_github_fails_in_passing_or_refuses_is_of_the_kind_its_answer_tells() {
     for (said, kind) in [
-        ("HTTP 502: Bad Gateway", Failure::Held),
-        ("HTTP 405: At least 1 approving review is required", Failure::Other),
+        ("error: unable to write file objects/ab/cd", Failure::Held),
+        ("At least 1 approving review is required", Failure::Other),
     ] {
         let hub = Hub::new();
         let checked = hub.committed().await;
         hub.green(&checked);
         hub.verdict(&checked).await.unwrap().unwrap();
-        hub.github().refuse_merges(said);
+        let before = hub.main_on_github();
+        hub.github().refuse_pushes(said);
         match hub.merging(&checked).await {
-            Err(NotMerged::Failed(failed)) => assert_eq!(failed.kind, Some(kind), "{said}"),
+            Err(NotMerged::Failed(failed)) => assert_eq!(failed.kind, Some(kind), "{said}: {}", failed.why),
             other => panic!("{said}: {other:?}"),
         }
+        assert_eq!(hub.main_on_github(), before, "{said}: nothing landed");
     }
 }
 
+// A push of the merge GitHub refuses fails the round in its words, saying which pull request's merge it was.
 #[tokio::test]
 async fn a_merge_github_refuses_fails_the_round_in_githubs_words() {
     let hub = Hub::new();
     let checked = hub.committed().await;
     hub.green(&checked);
     hub.verdict(&checked).await.unwrap().unwrap();
-    hub.github()
-        .refuse_merges("HTTP 405: At least 1 approving review is required");
+    hub.github().refuse_pushes("At least 1 approving review is required");
     let refused = hub.merge(&checked).await.expect_err("refused");
-    assert_eq!(
-        refused,
-        "GitHub did not merge the pull request https://github.example/pull/1: HTTP 405: At least 1 approving review \
-         is required"
+    assert!(
+        refused.starts_with("GitHub refused the push of ")
+            && refused.contains(", the merge of the pull request https://github.example/pull/1, to main: ")
+            && refused.contains("At least 1 approving review is required"),
+        "{refused}"
     );
 }
 
@@ -1411,7 +1468,7 @@ fn github_as_the_settings_say_needs_the_engines_app() {
     assert_eq!(config.start, Duration::from_secs(600));
     assert_eq!(
         (config.merge_method.as_str(), config.delete_branch),
-        ("rebase", true),
+        ("merge", true),
         "how a pull request is merged is the project's declaration"
     );
     assert_eq!(

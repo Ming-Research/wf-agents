@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { OutsideMain } from './api';
-import { byWords, cannotWords, commitRows, mergeRows, outsideTotals, pullsWords, untoldWords } from './outside';
+import { byWords, cannotWords, commitRows, mergeRows, notByRows, outsideTotals, pullsWords, untoldWords } from './outside';
 
 const AT = Date.UTC(2026, 10, 25, 14, 3);
 
@@ -11,15 +11,28 @@ function main(over: Partial<OutsideMain> = {}): OutsideMain {
 
 const commit = (sha: string, time: number, pulls: number[] = []) => ({ sha, time, author: 'Ada', subject: 'Fix', pulls });
 const merge = (work: number, at: number, by: 'engine' | 'outside' = 'outside') => ({ work, item: work, at, pull: 9, by });
+const notBy = (sha: string, time: number) => ({
+  sha,
+  time,
+  author: 'Ada <ada@example.org>',
+  committer: 'GitHub <noreply@github.com>',
+  subject: 'Merge',
+});
 
 describe('what the System view says of the commits outside the flow', () => {
-  it('sums the commits and the merges over the projects the engine can say them of, and names the ones it cannot', () => {
+  it('sums the commits, the merges and the commits not by the identity over the projects the engine can say them of, and names the ones it cannot', () => {
     const totals = outsideTotals([
-      main({ commits: [commit('a', 1), commit('b', 2)], unreachable: [merge(1, 1)] }),
+      main({ commits: [commit('a', 1), commit('b', 2)], unreachable: [merge(1, 1)], notBy: [notBy('d', 1)] }),
       main({ project: 'Other', commits: [commit('c', 3)] }),
       main({ project: 'Local', cannot: { kind: 'without' } }),
     ]);
-    expect([totals.commits, totals.merges, totals.cannot.map((m) => m.project)]).toEqual([3, 1, ['Local']]);
+    expect([totals.commits, totals.merges, totals.notBy, totals.cannot.map((m) => m.project)]).toEqual([3, 1, 1, ['Local']]);
+  });
+
+  it('puts the latest commit not by the identity first over the projects, and counts none of an engine that does not say', () => {
+    const rows = notByRows([main({ notBy: [notBy('a', 1), notBy('b', 5)] }), main({ project: 'Other', notBy: [notBy('c', 3)] }), main({ project: 'Old' })]);
+    expect(rows.map((r) => `${r.project}/${r.commit.sha}`)).toEqual(['Firn-wf/b', 'Other/c', 'Firn-wf/a']);
+    expect(outsideTotals([main({ project: 'Old' })]).notBy).toBe(0);
   });
 
   it('says why a project cannot be said of, and the works the count does not reach back past', () => {

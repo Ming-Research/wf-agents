@@ -273,8 +273,9 @@ fn waited_said(waited: &WaitedFor) -> Vec<String> {
 }
 
 /// What the system says of the main branch of each project it reads the commits of: how many commits did not come in
-/// through the flow and how many merges it records that main does not hold, from when it counts, each listed, at most
-/// `limit` of each, the latest first; or why it cannot say. `more` says how many are left out and how to see them.
+/// through the flow, how many merges it records that main does not hold and how many commits main holds that are not
+/// by the installation's identity, from when it counts, each listed, at most `limit` of each, the latest first; or why
+/// it cannot say. `more` says how many are left out and how to see them.
 fn outside_said(system: &System, limit: usize, more: &dyn Fn(usize) -> String) -> Vec<String> {
     let mut lines = Vec::new();
     for main in &system.outside_main {
@@ -298,10 +299,11 @@ fn outside_said(system: &System, limit: usize, more: &dyn Fn(usize) -> String) -
         // default: a project with no work has no time to count from, and is said so in words, not given a time.
         let from = main.since.map_or_else(|| "no time".to_string(), utc);
         lines.push(format!(
-            "The main branch of {project}, counted from {from}: {} commits did not come in through the flow, and {} merges \
-             are recorded that main does not hold.",
+            "The main branch of {project}, counted from {from}: {} commits did not come in through the flow, {} merges are \
+             recorded that main does not hold, and {} commits are not by the installation's identity.",
             main.commits.len(),
-            main.unreachable.len()
+            main.unreachable.len(),
+            main.not_by.len()
         ));
         for untold in main.untold.iter().take(limit) {
             lines.push(format!(
@@ -352,6 +354,19 @@ fn outside_said(system: &System, limit: usize, more: &dyn Fn(usize) -> String) -
         }
         if main.unreachable.len() > limit {
             lines.push(more(main.unreachable.len() - limit));
+        }
+        for commit in main.not_by.iter().take(limit) {
+            lines.push(format!(
+                "  {} came into main {}, by {}, committed by {}: {}",
+                &commit.sha[..commit.sha.len().min(9)],
+                utc(commit.time),
+                commit.author,
+                commit.committer,
+                commit.subject
+            ));
+        }
+        if main.not_by.len() > limit {
+            lines.push(more(main.not_by.len() - limit));
         }
     }
     lines
@@ -1048,7 +1063,7 @@ mod tests {
     // a list is not cut at the limit, or a project that cannot say is read as having none.
     #[test]
     fn the_commits_outside_the_flow_are_said_bounded_and_a_project_that_cannot_say_is_said_why() {
-        use web::outside::{OutsideCommit, OutsideMain, UnreachableMerge, Untold};
+        use web::outside::{NotByCommit, OutsideCommit, OutsideMain, UnreachableMerge, Untold};
         let system = |outside_main: Vec<OutsideMain>| System {
             now: 0,
             from: Some(0),
@@ -1084,6 +1099,13 @@ mod tests {
             subject: format!("Fix {n}"),
             pulls: if n == 1 { vec![4] } else { Vec::new() },
         };
+        let not_by = |n: u64| NotByCommit {
+            sha: format!("{n}{}", "1".repeat(39)),
+            time: n * 60_000,
+            author: "Ada <ada@example.org>".to_string(),
+            committer: "GitHub <noreply@github.com>".to_string(),
+            subject: format!("Merge {n}"),
+        };
         let merge = |n: u64| UnreachableMerge {
             work: n,
             item: n + 100,
@@ -1105,6 +1127,7 @@ mod tests {
                 .collect(),
             commits: (1..=5).rev().map(commit).collect(),
             unreachable: (1..=3).rev().map(merge).collect(),
+            not_by: (1..=3).rev().map(not_by).collect(),
         };
         let said = system_said(&system(vec![main]), &[], 7, 2);
         let lines: Vec<&str> = said.lines().collect();
@@ -1114,8 +1137,8 @@ mod tests {
             .expect("the project is said");
         assert_eq!(
             lines[at],
-            "The main branch of Firn-wf, counted from 1970-01-01 00:01 UTC: 5 commits did not come in through the flow, \
-             and 3 merges are recorded that main does not hold."
+            "The main branch of Firn-wf, counted from 1970-01-01 00:01 UTC: 5 commits did not come in through the flow, 3 \
+             merges are recorded that main does not hold, and 3 commits are not by the installation's identity."
         );
         assert_eq!(
             lines[at + 1],
@@ -1136,6 +1159,12 @@ mod tests {
         );
         assert!(lines[at + 8].starts_with("  W2 of #102, "), "{said}");
         assert_eq!(lines[at + 9], "  And 1 more: wf-agents system --days 7 --limit 3");
+        assert_eq!(
+            lines[at + 10],
+            "  311111111 came into main 1970-01-01 00:03 UTC, by Ada <ada@example.org>, committed by GitHub <noreply@github.com>: Merge 3"
+        );
+        assert!(lines[at + 11].starts_with("  211111111 "), "{said}");
+        assert_eq!(lines[at + 12], "  And 1 more: wf-agents system --days 7 --limit 3");
         // One that cannot be said is said with why, and no count.
         let unread = OutsideMain {
             project: "Firn-wf".to_string(),
@@ -1147,6 +1176,7 @@ mod tests {
             untold: Vec::new(),
             commits: Vec::new(),
             unreachable: Vec::new(),
+            not_by: Vec::new(),
         };
         let said = system_said(&system(vec![unread]), &[], 7, 2);
         assert!(
@@ -1165,6 +1195,7 @@ mod tests {
                 untold: Vec::new(),
                 commits: Vec::new(),
                 unreachable: Vec::new(),
+                not_by: Vec::new(),
             }
         };
         let said = system_said(&system(vec![without]), &[], 7, 2);

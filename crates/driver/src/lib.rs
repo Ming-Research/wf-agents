@@ -344,6 +344,8 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("refused_why.no_such_version", &waits.refused_why.no_such_version),
         ("refused_why.not_an_option", &waits.refused_why.not_an_option),
         ("refused_why.no_such_place", &waits.refused_why.no_such_place),
+        ("refused_why.not_followed", &waits.refused_why.not_followed),
+        ("refused_why.no_such_message", &waits.refused_why.no_such_message),
         ("refused_why.says_nothing", &waits.refused_why.says_nothing),
         ("refused_why.read_too_far", &waits.refused_why.read_too_far),
         ("refused_why.not_cancelled", &waits.refused_why.not_cancelled),
@@ -3423,7 +3425,7 @@ impl Driver {
     /// Takes what the watch of the main branch of the project of this name read of its first-parent commits at the
     /// time the caller's clock gives, or why it could not ([`main_line::Line::after`]): it holds back no work and
     /// writes nothing.
-    pub fn main_line(&mut self, now: Time, project: &str, read: Result<Option<Vec<main_line::MainCommit>>, String>) {
+    pub fn main_line(&mut self, now: Time, project: &str, read: Result<Option<main_line::Read>, String>) {
         let line = main_line::Line::after(self.main_lines.get(project), now, read);
         self.main_lines.insert(project.to_string(), line);
     }

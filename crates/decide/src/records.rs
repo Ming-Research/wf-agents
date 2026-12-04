@@ -95,6 +95,10 @@ pub struct Records {
     /// Records kept before the engine kept clears have none, and read so.
     #[serde(default)]
     pub clears: Vec<Cleared>,
+    /// Each time the owner marked a message of the item's conversation read or unread, in order. Records kept before the
+    /// engine kept marks have none, and read so. Whether a message is read is worked out beside the records, from these and the messages' own places.
+    #[serde(default)]
+    pub read_marks: Vec<ReadMark>,
 }
 
 impl Records {
@@ -173,6 +177,7 @@ impl Records {
             releases: kept(&self.releases, |at| *at, place),
             follows: kept(&self.follows, |e| e.at, place),
             clears: kept(&self.clears, |e| e.at, place),
+            read_marks: kept(&self.read_marks, |e| e.at, place),
         }
     }
 
@@ -209,6 +214,7 @@ impl Records {
             .chain(self.pauses.iter().map(|e| e.at))
             .chain(self.follows.iter().map(|e| e.at))
             .chain(self.clears.iter().map(|e| e.at))
+            .chain(self.read_marks.iter().map(|e| e.at))
             .chain(self.cancels.iter().copied())
             .chain(self.reopens.iter().copied())
             .chain(self.outside_merges.iter().map(|e| e.at))
@@ -537,6 +543,8 @@ pub enum FollowCause {
     Upgraded,
     /// The owner said something in the item's talk.
     Talked,
+    /// The owner said something to one of the work's cells.
+    Said,
 }
 
 /// The work's item came to be followed, or ceased to be.
@@ -559,11 +567,40 @@ pub struct OutsideMerge {
     pub why: Option<String>,
 }
 
-/// The owner cleared what was new in the work's item: all that was written up to this place is read.
+/// What the owner's clear reached.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Reach {
+    /// Everything written up to the place: the sections of the item's card and the conversation alike. Every clear kept
+    /// before the engine told the two apart reads so, and the engine writes no other one now.
+    #[default]
+    Everything,
+    /// The sections of the item's card alone: the conversation is read message by message ([`ReadMark`]).
+    Sections,
+}
+
+/// The owner cleared what was new in the work's item: all that was written up to this place is read, of what `reach` says.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cleared {
     pub at: Seq,
     pub upto: Seq,
+    #[serde(default)]
+    pub reach: Reach,
+}
+
+/// A message of the item's conversation: a cell's reply to the owner's words, by its words block and the place of the
+/// entry that wrote it, or a message the architect said in the item's talk, by its number in the talk.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Heard {
+    Reply { block: BlockId, at: Seq },
+    Talk { n: u64 },
+}
+
+/// The owner marked a message of the item's conversation read or unread, as of this place.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadMark {
+    pub at: Seq,
+    pub of: Heard,
+    pub read: bool,
 }
 
 /// The work was paused, or let on again.

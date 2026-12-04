@@ -622,9 +622,9 @@ describe('reasons said one after another', () => {
 });
 
 describe('what the owner has not read of an item, in words', () => {
-  it('counts the replies not read in one way, in the singular for one', () => {
-    expect(unreadCount(1)).toBe('1 reply you have not read');
-    expect(unreadCount(3)).toBe('3 replies you have not read');
+  it('counts the messages not read in one way, in the singular for one', () => {
+    expect(unreadCount(1)).toBe('1 message you have not read');
+    expect(unreadCount(3)).toBe('3 messages you have not read');
   });
 });
 

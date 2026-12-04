@@ -944,13 +944,13 @@ export function stateItems(start = Date.now()): {
     over(root, parts);
   }
   // What the owner follows, each with a star on its card, as the page is looked at with the mocks, whose made-up body
-  // the areas new name (`MOCK_SECTIONS`, `MOCK_REPLY`): a work under way with a section and a reply new, counted on its
-  // card and drawn new in its window; one merged with a section new and one cancelled, which stand whatever the boxes
+  // the areas new name (`MOCK_SECTIONS`, `MOCK_REPLY`): a work under way with a section new and a reply unread, the reply
+  // counted on its card, both drawn in its window; one merged with a section new and one cancelled, which stand whatever the boxes
   // tick; the two items with a talk; and under one item that does not move a followed item that does not either, which
   // keeps `o` from folding it, beside one with nothing followed under it, which `o` folds.
-  const follow = (n: number, news: Region[] = []): number => {
+  const follow = (n: number, news: Region[] = [], unread: Region[] = []): number => {
     const w = (items.find((i) => i.number === n) as Item).work;
-    Object.assign(w, { followed: true, news, seen: FOLLOWED_SEEN });
+    Object.assign(w, { followed: true, news, unreadMessages: unread, seen: FOLLOWED_SEEN });
     return n;
   };
   // Two talks with the architect, each in an item the owner spoke in, which follows it: in one the owner asked and the
@@ -958,7 +958,7 @@ export function stateItems(start = Date.now()): {
   // answer, and nothing is new. Every other item has no talk.
   const talks = new Map<number, TalkSaid[]>();
   const ago = (minutes: number) => start - minutes * MINUTE;
-  const answered = follow(add('架构师回答了你的问题', states['代理这一轮在跑']), [{ kind: 'talk', n: 2 }]);
+  const answered = follow(add('架构师回答了你的问题', states['代理这一轮在跑']), [], [{ kind: 'talk', n: 2 }]);
   talks.set(answered, [
     { n: 1, at: ago(50), from: 'owner', after: 0, text: '这个条目为什么又回到了实现？' },
     {
@@ -982,10 +982,11 @@ export function stateItems(start = Date.now()): {
   ]);
   const [, , plan] = MOCK_SECTIONS;
   over('跟进的条目', [
-    follow(s('代理这一轮在跑'), [
-      { kind: 'section', block: plan, read: FOLLOWED_READ },
-      { kind: 'reply', block: MOCK_REPLY.block, at: MOCK_REPLY.at, version: MOCK_REPLY.version },
-    ]),
+    follow(
+      s('代理这一轮在跑'),
+      [{ kind: 'section', block: plan, read: FOLLOWED_READ }],
+      [{ kind: 'reply', block: MOCK_REPLY.block, at: MOCK_REPLY.at, version: MOCK_REPLY.version }],
+    ),
     follow(s('合并了'), [{ kind: 'section', block: plan, read: null }]),
     follow(s('取消了')),
     answered,
@@ -996,8 +997,8 @@ export function stateItems(start = Date.now()): {
   return { items, talks, questions, cancels };
 }
 
-/// The latest place of each made-up work the owner follows: the areas new in it stand before it, and a clear up to it
-/// clears them all.
+/// The latest place of each made-up work the owner follows: the sections new in its card stand before it, and a clear up
+/// to it clears them all.
 const FOLLOWED_SEEN = 20;
 
 /// The place of the version of the made-up plan that a made-up work counts as read: the plan of the work under way is
@@ -1235,12 +1236,14 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
           throw new Error(`People do not write ${what.block}`);
         s.waits = (s.waits ?? []).filter((w) => w.key !== `write-${what.block}`);
         return;
-      // A follow, a letting go and a clear each take the work's next place, as the engine keeps them; nothing is new in
-      // an item from its follow on, nor in one let go, nor up to a clear, and nothing is written to these after.
+      // A follow, a letting go, a clear and a mark each take the work's next place, as the engine keeps them; nothing is
+      // new in an item's card or unread in its conversation from its follow on, nor in one let go, nothing is new in
+      // the card up to a clear, and a mark sets a message read or unread, and nothing is written to these after.
       case 'follow':
       case 'unfollow':
         s.followed = what.kind === 'follow';
         s.news = [];
+        s.unreadMessages = [];
         s.seen = (s.seen ?? 0) + 1;
         return;
       case 'clear':
@@ -1248,6 +1251,21 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
         s.news = [];
         s.seen = (s.seen ?? 0) + 1;
         return;
+      case 'mark': {
+        if (s.followed !== true) throw new Error(`The item of ${workName(s.number)} is not followed`);
+        const same = (r: Region): boolean =>
+          what.of.kind === 'talk'
+            ? r.kind === 'talk' && r.n === what.of.n
+            : r.kind === 'reply' && r.block === what.of.block && r.at === what.of.at;
+        const rest = (s.unreadMessages ?? []).filter((r) => !same(r));
+        // default: a message marked unread that was not so is a reply by the place the act names, its version unknown to
+        // the made-up work, which the page does not read from this list.
+        s.unreadMessages = what.read
+          ? rest
+          : [...rest, what.of.kind === 'talk' ? { kind: 'talk', n: what.of.n } : { kind: 'reply', block: what.of.block, at: what.of.at, version: 0 }];
+        s.seen = (s.seen ?? 0) + 1;
+        return;
+      }
       default:
         throw new Error(`The made-up items do not take ${what.kind}`);
     }
@@ -1318,9 +1336,13 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
         if (said.from === 'owner' && s.followed !== true) {
           s.followed = true;
           s.news = [];
+          s.unreadMessages = [];
           s.seen += 1;
         }
-        if (said.from === 'architect' && s.followed === true) s.news = [...(s.news ?? []), { kind: 'talk', n }];
+        // The owner's words read the architect's messages before them.
+        if (said.from === 'owner') s.unreadMessages = (s.unreadMessages ?? []).filter((r) => r.kind !== 'talk');
+        if (said.from === 'architect' && s.followed === true)
+          s.unreadMessages = [...(s.unreadMessages ?? []), { kind: 'talk', n }];
         s.last = Date.now();
         told(s.number);
         return Promise.resolve({ n });

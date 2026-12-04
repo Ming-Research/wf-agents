@@ -106,15 +106,7 @@ async fn what_another_cell_commits_while_the_build_waits_for_its_call_is_none_of
     let dir = real.place(work).dir;
     std::fs::write(dir.join("other.txt"), "Another cell's file.\n").expect("the file is written");
     git_in(&dir, &["add", "other.txt"]);
-    let by = [
-        "-c",
-        "user.name=Other",
-        "-c",
-        "user.email=other@example.com",
-        "commit",
-        "-q",
-        "-m",
-    ];
+    let by = ["commit", "-q", "-m"];
     git_in(&dir, &[&by[..], &["Another cell's file"]].concat());
     // Until the work ends, or the run entered for the results is sent back, which is what the test looks for.
     let builds = |real: &Real| -> Vec<RunId> {
@@ -292,15 +284,7 @@ fn build_runs(real: &Real, work: store::WorkNumber) -> Vec<RunId> {
 fn commit_as_another_cell(dir: &std::path::Path, file: &str) -> String {
     std::fs::write(dir.join(file), "Another cell's file.\n").expect("the file is written");
     git_in(dir, &["add", file]);
-    let by = [
-        "-c",
-        "user.name=Other",
-        "-c",
-        "user.email=other@example.com",
-        "commit",
-        "-q",
-        "-m",
-    ];
+    let by = ["commit", "-q", "-m"];
     git_in(dir, &[&by[..], &["Another cell's file"]].concat());
     git_in(dir, &["rev-parse", "HEAD"])
 }

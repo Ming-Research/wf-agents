@@ -18,8 +18,8 @@ use tokio::io::AsyncWriteExt;
 
 use super::Credential;
 use super::api::{
-    Api, COMMITS, Check, File, Jobs, Latest, Layer, Listed, Merging, OPEN_PULLS, One, Outcome, Past, Pull, RateLimit,
-    Run, Runner, Runners, State, WINDOW, Window,
+    Api, COMMITS, Check, File, Jobs, Latest, Layer, Listed, OPEN_PULLS, One, Outcome, Past, Pull, RateLimit, Run,
+    Runner, Runners, State, WINDOW, Window,
 };
 use crate::acts::failing::told_by_its_words;
 use crate::host::Failed;
@@ -352,25 +352,6 @@ impl Api for Gh {
         Ok(pull(&self.json(method, &path, Some(asked), &[201]).await?)?)
     }
 
-    async fn merge(
-        &self,
-        number: u64,
-        head: &str,
-        method: &str,
-        title: &str,
-        message: &str,
-    ) -> Result<Merging, Failed> {
-        let (put, path, asked) = merging(&self.repository, number, head, method, title, message);
-        let answer = self.ask(put, &path, Some(asked)).await?;
-        merge_asked(&answer)
-    }
-
-    async fn merge_result(&self, number: u64, uuid: &str) -> Result<Merging, Failed> {
-        let path = merge_resulting(&self.repository, number, uuid);
-        let answer = self.ask("GET", &path, None).await?;
-        merge_found(&answer)
-    }
-
     async fn runs(&self, workflow: &str, branch: &str, tag: Option<&str>) -> Result<Listed, Failed> {
         let path = format!(
             "repos/{}/actions/workflows/{workflow}/runs?branch={branch}&event=workflow_dispatch&per_page=100",
@@ -680,91 +661,6 @@ pub(crate) fn opening(repository: &str, branch: &str, base: &str, title: &str, b
     let path = format!("repos/{repository}/pulls");
     let asked = json!({ "title": title, "body": body, "head": branch, "base": base, "draft": true });
     ("POST", path, asked)
-}
-
-/// The request that has GitHub merge the pull request in the background, directly and not through a merge queue, by the
-/// method, provided its head is the commit, the commit the merge makes titled so and with this message under its
-/// title: given no title or message, GitHub would take its own, which the repository's settings choose.
-pub(crate) fn merging(repository: &str, number: u64, head: &str, method: &str, title: &str, message: &str) -> Request {
-    let path = format!("repos/{repository}/pulls/{number}/merge-async");
-    let asked = json!({
-        "sha": head,
-        "merge_method": method,
-        "merge_action": "direct_merge",
-        "commit_title": title,
-        "commit_message": message,
-    });
-    ("PUT", path, asked)
-}
-
-/// The path that asks what became of the request to merge the pull request that GitHub named by this id.
-pub(crate) fn merge_resulting(repository: &str, number: u64, uuid: &str) -> String {
-    format!("repos/{repository}/pulls/{number}/merge-async/{uuid}")
-}
-
-/// What GitHub says of a merge request, as it states it in `status` and `details`; or why the body is not that.
-fn merge_said(body: &str) -> Result<Merging, Failed> {
-    let value = read_json(body, |e| format!("GitHub's answer about the merge is not JSON: {e}"))?;
-    let status = (value["status"].as_str()).ok_or("GitHub's answer about the merge has no `status`")?;
-    let detail = |key: &str| -> Result<String, Failed> {
-        (value["details"][key].as_str())
-            .map(str::to_string)
-            .ok_or_else(|| format!("GitHub's answer about the merge, `{status}`, has no `details.{key}`").into())
-    };
-    match status {
-        "pending" => Ok(Merging::Pending {
-            uuid: detail("uuid")?,
-            head: detail("expected_head_sha")?,
-        }),
-        "merged" => Ok(Merging::Merged { commit: detail("sha")? }),
-        "enqueued" => Ok(Merging::Enqueued),
-        "failed" => Ok(Merging::Failed {
-            why: detail("message")?,
-        }),
-        other => {
-            Err(format!("GitHub's answer about the merge has the status `{other}`, which it does not give").into())
-        }
-    }
-}
-
-/// What GitHub answered the request to merge: it took it (202), another is pending (409), or the pull request is merged
-/// or in a queue already (200). Any other answer is a refusal, as GitHub's words give it, and one that has a status
-/// of the answers above and a body that does not say what that status does is not read as any of them.
-pub(super) fn merge_asked(answer: &Answer) -> Result<Merging, Failed> {
-    let said = |expected: &str| -> Result<Merging, Failed> {
-        let merging = merge_said(&answer.body)?;
-        let fits = matches!(
-            (&merging, expected),
-            (Merging::Pending { .. }, "pending") | (Merging::Merged { .. } | Merging::Enqueued, "merged")
-        );
-        if fits {
-            Ok(merging)
-        } else {
-            Err(format!(
-                "GitHub answered the request to merge with {}, and {merging:?}",
-                answer.status
-            )
-            .into())
-        }
-    };
-    match answer.status {
-        202 => match said("pending")? {
-            Merging::Pending { uuid, .. } => Ok(Merging::Accepted { uuid }),
-            other => Ok(other),
-        },
-        // Another 409 is GitHub's refusal of a head that changed: it has no `status`.
-        409 if serde_json::from_str::<Value>(&answer.body).is_ok_and(|v| v["status"].is_string()) => said("pending"),
-        200 => said("merged"),
-        _ => Err(refused(answer)),
-    }
-}
-
-/// What GitHub answered the question what became of a merge request: it says so (200), or has no such request (404).
-pub(super) fn merge_found(answer: &Answer) -> Result<Merging, Failed> {
-    match answer.status {
-        200 => merge_said(&answer.body),
-        _ => Err(refused(answer)),
-    }
 }
 
 /// The request that gives the pull request this title and body.

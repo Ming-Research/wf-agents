@@ -1,7 +1,7 @@
 //! What the loop does with the word of the watch of a project's main about its first-parent commits: it keeps the commits
 //! the watch read, or why it could not, for the owner's pages; no work is written to or held for it.
 
-use driver::main_line::{Line, MainCommit};
+use driver::main_line::{Line, MainCommit, NotByIdentity, Read};
 use service::Message;
 
 use crate::works::Trial;
@@ -28,10 +28,20 @@ fn the_commits_the_watch_read_are_kept_and_a_failed_look_is_kept_since_its_first
             read,
         });
     };
-    say(&mut trial, Ok(Some(vec![commit("a"), commit("b")])));
+    let read = Read {
+        commits: vec![commit("a"), commit("b")],
+        not_by: vec![NotByIdentity {
+            sha: "c".to_string(),
+            time: 1_000,
+            author: "Ada <ada@example.org>".to_string(),
+            committer: "GitHub <noreply@github.com>".to_string(),
+            subject: "Fix it".to_string(),
+        }],
+    };
+    say(&mut trial, Ok(Some(read.clone())));
     assert_eq!(
         trial.service.driver().main_lines().get("trial"),
-        Some(&Line::Read(vec![commit("a"), commit("b")]))
+        Some(&Line::Read(read))
     );
     for why in ["git failed", "GitHub answered 502"] {
         say(&mut trial, Err(why.to_string()));

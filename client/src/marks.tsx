@@ -300,15 +300,15 @@ export const MARKS: Record<MarkKey, Entry> = {
     ),
   },
   unreadReplies: {
-    name: 'new to you',
+    name: 'messages you have not read',
     draw: () => (
       <span className="tag legend-unread" aria-hidden="true">
         1
       </span>
     ),
   },
-  notTakenIn: { name: 'not read or taken yet', draw: () => <ReceiptMark taken={false} words={REPLY_READ.unread} /> },
-  takenIn: { name: 'read or taken', draw: () => <ReceiptMark taken words={REPLY_READ.read} /> },
+  notTakenIn: { name: 'not read or taken yet; a click on a message marks it read', draw: () => <ReceiptMark taken={false} words={REPLY_READ.unread} /> },
+  takenIn: { name: 'read or taken; a click on a message marks it not read', draw: () => <ReceiptMark taken words={REPLY_READ.read} /> },
   sentBack: { name: 'sent back', draw: () => <SentBackMark count={2} /> },
   level: { name: 'level', draw: () => <LevelMark level="2" raise={0} /> },
   cells: {
@@ -347,7 +347,7 @@ export const MARKS: Record<MarkKey, Entry> = {
   },
   stillWay: { name: 'way to a work paused after it began', draw: () => <JoinSample look="lit" tone="grey" /> },
   map: {
-    name: 'map; a tick at its left is something new to you',
+    name: 'map; a tick at its left is a message you have not read',
     draw: () => <span className="legend-map" aria-hidden="true" />,
   },
 };
@@ -402,6 +402,22 @@ export function ReceiptMark({ taken, words }: { taken: boolean; words: string })
         </>
       )}
     </svg>
+  );
+}
+
+/// Whether the owner has read a message of the architect or a reply of a cell, drawn as `ReceiptMark` draws it and pressed to
+/// turn it: a click marks an unread message read, and a read one unread. `words` says on pointing which it is and what a
+/// press does, or, where the item is not followed and the engine marks none of its messages, why nothing does.
+export function ReadMark({ read, words, disabled, onToggle }: {
+  read: boolean;
+  words: string;
+  disabled: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button type="button" className="cw-read" aria-pressed={read} disabled={disabled} title={words} onClick={onToggle}>
+      <ReceiptMark taken={read} words={words} />
+    </button>
   );
 }
 

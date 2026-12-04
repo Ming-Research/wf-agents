@@ -61,7 +61,7 @@ import {
 
 import { linkItemNumbers, useItemTitles } from '../itemNumbers';
 import { CHOICE_KEYS, useKept } from '../kept';
-import { LevelMark, LinesChanged, ReceiptMark } from '../marks';
+import { LevelMark, LinesChanged, ReadMark, ReceiptMark } from '../marks';
 import { mocksShown } from '../mock-data';
 import { Button, Coded, Confirm, Fold, FoldLine, ListRow, NewMark, Switch, SwitchTaken, TICK, Tabs } from '../parts';
 import {
@@ -71,6 +71,7 @@ import {
   type FileChange,
   type Item,
   loadVersion as loadVersionOf,
+  type MessageOf,
   type NewTalkMessage,
   type Question,
   type Region,
@@ -103,6 +104,7 @@ import {
   TALK_WORDS,
   type Tone as WorkTone,
   UNREAD,
+  UNREAD_WORD,
   WINDOW_SECTIONS,
   WRITE_WORDS,
   count,
@@ -135,11 +137,13 @@ import {
   messagesAbout,
   type Part,
   type Pointing,
+  afterWords,
   quoteOf,
-  replyIsNew,
+  replyIsUnread,
   sectionIsNew,
   shutAtFirst,
-  talkIsNew,
+  talkIsUnread,
+  turned,
   type Who,
 } from './window';
 
@@ -325,11 +329,12 @@ export type ItemPanelProps = {
   /// given there.
   loadTalk: (item: number) => Promise<TalkPage>;
   sayInTalk: (item: number, said: NewTalkMessage) => Promise<TalkAdded | null>;
-  /// Whether the window is out, which lets R mark the item read and F follow it.
+  /// Whether the window is out, which lets F follow the item.
   open?: boolean;
-  /// Tells that the owner marked the item read, up to the latest place of its work the window had seen; told again with
-  /// none where the engine refused it.
-  onRead?: (upto: number | null) => void;
+  /// Tells the messages of the item's conversation that are unread once the owner turned one, by a press on its mark or
+  /// by words said to the one who wrote it, to stand in the page until the engine says them too; told again with none
+  /// where the engine refused it.
+  onUnread?: (unread: Region[] | null) => void;
   /// Tells that the owner followed the item, or stopped following it, as `followed` says; told again with what it was
   /// where the engine refused it.
   onFollow?: (followed: boolean) => void;
@@ -352,20 +357,21 @@ export type ItemPanelProps = {
   stop?: { at: number; seq: number };
   /// Told that the owner chose the stop at `at` by a click on its frame, from which the walk goes on.
   onStopChosen?: (at: number) => void;
-  /// The area new to the owner that the page asks the window to bring into view, as m and M walk: the first (`way` 1) or
-  /// the last (`way` -1) of the item's areas new where `begin`, else the next after, or before, the one brought last; asked
+  /// The unread message that the page asks the window to bring into view, as m and M walk: the first (`way` 1) or the last
+  /// (`way` -1) of the item's unread messages where `begin`, else the next after, or before, the one brought last; asked
   /// again each time `seq` changes.
   area?: { way: 1 | -1; begin: boolean; seq: number };
-  /// Told, for each ask of `area`, whether the window brought an area into view; it brings none where the item has no
-  /// other area new, from which the walk goes on to the next item.
+  /// Told, for each ask of `area`, whether the window brought a message into view; it brings none where the item has no
+  /// other unread message, from which the walk goes on to the next item.
   onArea?: (found: boolean) => void;
 };
 
 /// What names a reply among the item's, as the engine does: its block and the number of its version.
 const replyKey = (r: { block: string; version: number }): string => `${r.block}/${r.version}`;
 
-/// What the window draws as new to the owner: a section of the card, or a reply, each as one area the engine names.
-const NEW_AREA = '[data-new]';
+/// What the window draws as a message of the conversation the owner has not read: a reply of a cell or a message of the
+/// architect, which m and M walk. What is new in the card is lit but not walked.
+const UNREAD_MESSAGE = '[data-unread]';
 
 /// What of the page shows an element drawn in the window: the nearest ancestor that scrolls, that is, whose content is
 /// taller than it and which scrolls it, else the page's own view, each cut to the screen. The window stands in the
@@ -469,7 +475,7 @@ function ItemView({
   loadTalk,
   sayInTalk,
   open = true,
-  onRead,
+  onUnread,
   onFollow,
   onTitle,
   titleHref,
@@ -539,11 +545,15 @@ function ItemView({
       alive = false;
     };
   }, [read, loadVersion]);
-  // The place the owner last cleared the item up to from this window: until the item read again stands past it, which
-  // the clear itself makes it do, nothing in it is new, and then the engine's word of it holds again.
-  const [cleared, setCleared] = useState<number | null>(null);
-  // default: a work with no seen number has not been read, so no cleared mark is newer than it.
-  const news: Region[] = cleared !== null && !((work.seen ?? -Infinity) > cleared) ? [] : mock.news;
+  // The sections of the item's card that are new to the owner, which the window lights while it is open; the item is
+  // cleared as the owner leaves it. And the messages of its conversation the owner has not read.
+  const news: Region[] = mock.news;
+  const unread: Region[] = mock.unreadMessages;
+  // What the unread messages are as the latest draw has them, for the words said after it.
+  const unreadNow = useRef(unread);
+  useEffect(() => {
+    unreadNow.current = unread;
+  });
   // What the owner last asked of following the item from this window, until the item read says the same.
   const [followAsked, setFollowAsked] = useState<boolean | null>(null);
   // default: no ask made from this window leaves what the item read says is followed.
@@ -586,11 +596,14 @@ function ItemView({
       setFollowAsked(true);
       onFollow?.(true);
     }
+    // The engine reads the architect's messages as it takes the owner's words to the architect.
+    const stands = unreadNow.current;
+    if (stands.some((r) => r.kind === 'talk')) onUnread?.(afterWords(stands, [], { architect: true, cells: [] }));
   };
   // What starts folded as the window opens the item, decided once then, and the sections of it the owner opened since,
   // which stay open from tab to tab.
   const [shut] = useState(() =>
-    shutAtFirst(news, waitsOf(work).length > 0 || aheadOf(work) > 0),
+    shutAtFirst(news, unread, waitsOf(work).length > 0 || aheadOf(work) > 0),
   );
   const [unshut, setUnshut] = useState<ReadonlySet<string>>(new Set());
   const folds = (title: string, starts: boolean) => ({
@@ -723,25 +736,60 @@ function ItemView({
   // it does not hold yet.
   const messages = said.length === 0 ? body.messages : [...body.messages, ...said];
   const about = (c: Choice) => messagesAbout(messages, c);
-  // Whether a message is a reply the engine says is new to the owner.
-  const isNew = (m: Message): boolean => m.reply !== undefined && replyIsNew(news, m.reply);
-  // Clears what is new in the item up to the latest place the page saw, which the engine keeps, and takes it as read here
-  // at once. Nothing else reads an item: not its being in view.
+  // Whether a message is a reply the engine says the owner has not read.
+  const isUnread = (m: Message): boolean => m.reply !== undefined && replyIsUnread(unread, m.reply);
+  // The latest place of the item's work the page saw, up to which what is new in its card is cleared as the owner leaves
+  // the item, so that what was written after the window looked stays new.
   // default: an item not read yet is seen as far as the list says.
   const seen = read?.summary.seen ?? work.seen;
   const [actRefused, setActRefused] = useState<string | null>(null);
-  const markAsRead = useCallback(() => {
-    if (seen === undefined) return;
-    setCleared(seen);
+  // Turns a message of the conversation read or not read, and takes it so here and on the console at once.
+  const mark = (of: MessageOf, region: Region, readNow: boolean) => {
     setActRefused(null);
-    onRead?.(seen);
-    // default: the refusal is said to the owner by `setActRefused`, and the cleared mark is taken back.
-    act(work.number, { kind: 'clear', upto: seen }).catch((e: unknown) => {
-      setCleared(null);
-      onRead?.(null);
+    onUnread?.(turned(unread, of, region, readNow));
+    // default: the refusal is said to the owner by `setActRefused`, and the mark is taken back.
+    act(work.number, { kind: 'mark', of, read: readNow }).catch((e: unknown) => {
+      onUnread?.(null);
       setActRefused(refusal(e));
     });
-  }, [act, onRead, seen, work.number]);
+  };
+  // The item is read as the window shows it and the owner shuts the window or goes to another item: what is new in its
+  // card is cleared then, and not before, so that it stays lit as long as the item is open. What the window shows is
+  // what it held the last time it was out: a window never out has shown nothing to read, and what arrives while it is
+  // shut is not read. Once cleared up to a place, it is not cleared again up to that place.
+  // default: nothing was shown, so no place was seen and no section was new.
+  const shown = useRef<{ seen: number | undefined; sections: number }>({ seen: undefined, sections: 0 });
+  useEffect(() => {
+    if (open) shown.current = { seen, sections: news.length };
+  });
+  const clearedTo = useRef<number | null>(null);
+  const clearNew = useCallback(() => {
+    const { seen: upto, sections } = shown.current;
+    // default: nothing was cleared yet, so no place is cleared up to.
+    if (upto === undefined || sections === 0 || (clearedTo.current ?? -Infinity) >= upto) return;
+    clearedTo.current = upto;
+    // default: a refused clear leaves the sections new, which the window lights again as the item is opened.
+    act(work.number, { kind: 'clear', upto }).catch(() => {
+      clearedTo.current = null;
+    });
+  }, [act, work.number]);
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (wasOpen.current && !open) clearNew();
+    wasOpen.current = open;
+  }, [open, clearNew]);
+  // The clear for the window going is sent once it is gone for good, not where it is mounted again at once, as strict
+  // mode does.
+  const stays = useRef(false);
+  useEffect(() => {
+    stays.current = true;
+    return () => {
+      stays.current = false;
+      setTimeout(() => {
+        if (!stays.current) clearNew();
+      }, 0);
+    };
+  }, [clearNew]);
   // Follows the item, or stops following it, and takes it so here and on the console at once.
   const follow = useCallback(() => {
     const to = !followed;
@@ -755,41 +803,38 @@ function ItemView({
       setActRefused(refusal(e));
     });
   }, [act, followed, onFollow, work.number]);
-  const fresh = news.length > 0;
   useEffect(() => {
     if (!open) return;
     const key = (e: KeyboardEvent) => {
-      if ((e.key !== 'r' && e.key !== 'f') || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key !== 'f' || e.ctrlKey || e.metaKey || e.altKey) return;
       const to = e.target as HTMLElement | null;
       if (to && (to.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(to.tagName))) return;
-      if (e.key === 'r' && !fresh) return;
       e.preventDefault();
-      if (e.key === 'r') markAsRead();
-      else follow();
+      follow();
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [open, fresh, markAsRead, follow]);
-  // The area new to the owner that the page asks for, as m and M walk, is brought into view: the first or the last of
-  // the item's, or the next one after the one brought last, once they are drawn, once each time it is asked. Where a
-  // reply or a message of the architect is new and its section is folded away, the section is opened, which draws its
-  // messages.
+  }, [open, follow]);
+  // The message the owner has not read that the page asks for, as m and M walk, is brought into view: the first or the last
+  // of the item's, or the next one after (or before) the one brought last, once they are drawn, once each time it is
+  // asked. Where a reply or a message of the architect is unread and its section is folded away, the section is opened,
+  // which draws its messages.
   const lastArea = useRef<HTMLElement | null>(null);
   const shownArea = useRef(0);
   const opened = useRef(0);
   const [redrawn, setRedrawn] = useState(0);
-  const newReplies = news.filter((r) => r.kind === 'reply').length;
-  const newTalk = news.filter((r) => r.kind === 'talk').length;
+  const unreadReplies = unread.filter((r) => r.kind === 'reply').length;
+  const unreadTalk = unread.filter((r) => r.kind === 'talk').length;
   useEffect(() => {
     if (area === undefined || shownArea.current === area.seq) return;
     if (tab !== 'item') {
       if (chosenTab === undefined) setOwnTab('item');
       return;
     }
-    if (!bodyRead || (newTalk > 0 && !talkRead)) return;
+    if (!bodyRead || (unreadTalk > 0 && !talkRead)) return;
     const folded = [
-      { drawn: '[data-reply]', count: newReplies, section: agents },
-      { drawn: '[data-talk]', count: newTalk, section: talkSection },
+      { drawn: '[data-reply]', count: unreadReplies, section: agents },
+      { drawn: '[data-talk]', count: unreadTalk, section: talkSection },
     ]
       // default: no element yet has nothing drawn.
       .filter((s) => s.count > 0 && (inner.current?.querySelectorAll(s.drawn).length ?? 0) === 0)
@@ -801,11 +846,18 @@ function ItemView({
       setRedrawn((n) => n + 1);
       return;
     }
-    // default: no element yet has no new areas.
-    const all = [...(inner.current?.querySelectorAll<HTMLElement>(NEW_AREA) ?? [])];
-    const last = lastArea.current === null ? -1 : all.indexOf(lastArea.current);
-    const from = area.begin || last < 0 ? (area.way > 0 ? -1 : all.length) : last;
-    const to = all[from + area.way];
+    // default: no element yet has no unread messages.
+    const all = [...(inner.current?.querySelectorAll<HTMLElement>(UNREAD_MESSAGE) ?? [])];
+    // The message brought last may have been marked read since, so the next is found by where it stands in the window.
+    const from = lastArea.current;
+    const toward = area.way > 0 ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING;
+    const beyond = (el: HTMLElement) => from !== null && (from.compareDocumentPosition(el) & toward) !== 0;
+    const to =
+      area.begin || from === null || !from.isConnected
+        ? all.at(area.way > 0 ? 0 : -1)
+        : area.way > 0
+          ? all.find(beyond)
+          : all.findLast(beyond);
     shownArea.current = area.seq;
     if (to === undefined) {
       onArea?.(false);
@@ -815,7 +867,7 @@ function ItemView({
     const view = viewOf(to);
     to.scrollIntoView({ block: to.getBoundingClientRect().height > view.bottom - view.top ? 'start' : 'center' });
     onArea?.(true);
-  }, [area, tab, chosenTab, setOwnTab, bodyRead, talkRead, newReplies, newTalk, redrawn, onArea]);
+  }, [area, tab, chosenTab, setOwnTab, bodyRead, talkRead, unreadReplies, unreadTalk, redrawn, onArea]);
   // The sections the card of the version the work runs on names: as read, or, until the body is read, each with nothing
   // in it yet.
   const sections: BodySection[] = bodyRead
@@ -948,6 +1000,14 @@ function ItemView({
   const sent = (message: Message) => {
     setSaid((was) => [...was, message]);
     setQuote(null);
+    // The engine follows the item as it takes the owner's words, and reads the replies of the cells they are to.
+    if (!followed) {
+      setFollowAsked(true);
+      onFollow?.(true);
+    }
+    const stands = unreadNow.current;
+    const left = afterWords(stands, messages, { architect: false, cells: message.to });
+    if (left.length !== stands.length) onUnread?.(left);
   };
   return (
     <StopsContext.Provider value={{ ...walk, answers: answersToSend }}>
@@ -1074,7 +1134,9 @@ function ItemView({
                 messages={talkShown}
                 read={talk !== null}
                 failed={talkFailed}
-                isNew={(m) => m.from === 'architect' && talkIsNew(news, m.n)}
+                isUnread={(m) => m.from === 'architect' && talkIsUnread(unread, m.n)}
+                followed={followed}
+                mark={(m, readNow) => mark({ kind: 'talk', n: m.n }, { kind: 'talk', n: m.n }, readNow)}
               >
                 <TalkBox
                   item={item.number}
@@ -1085,7 +1147,13 @@ function ItemView({
                 />
               </Talk>
               <Agents
-                isNew={isNew}
+                isUnread={isUnread}
+                followed={followed}
+                mark={(m, readNow) => {
+                  if (m.reply === undefined) return;
+                  const { block, at } = m.reply;
+                  mark({ kind: 'reply', block, at }, { kind: 'reply', ...m.reply }, readNow);
+                }}
                 section={agents}
                 {...folds(WINDOW_SECTIONS.agents, shut.agents)}
                 work={work}
@@ -1796,12 +1864,16 @@ function RulingBox({ ruling, act, links }: {
 /// picked at first is the line the work stands at, else the one it reached last; where none takes them, none is picked,
 /// no box is drawn, and why is said once, under the lines. The line under the box names the cell the words reach by its
 /// title.
-function Agents({ work, page, messages, isNew, section, shut, onTurn, pointers, messageTo, setMessageTo, quote, unquote, box, act, sent }: {
+function Agents({ work, page, messages, isUnread, followed, mark, section, shut, onTurn, pointers, messageTo, setMessageTo, quote, unquote, box, act, sent }: {
   work: Summary;
   page: PageState;
   messages: Message[];
-  /// Whether a message is a reply the engine says is new to the owner.
-  isNew: (m: Message) => boolean;
+  /// Whether a message is a reply the engine says the owner has not read.
+  isUnread: (m: Message) => boolean;
+  /// Whether the owner follows the item: a reply of an item not followed is unread to none, and cannot be marked.
+  followed: boolean;
+  /// Marks a reply read or not read.
+  mark: (m: Message, read: boolean) => void;
   /// The section's element, for the one that opens it where the owner is taken to a reply in it.
   section: RefObject<HTMLElement | null>;
   /// Whether it is drawn folded at first, and what is told of each press of its head (`Fold`).
@@ -1866,19 +1938,24 @@ function Agents({ work, page, messages, isNew, section, shut, onTurn, pointers, 
           key={i}
           id={messageId(work.number, i)}
           className={
-            n.who === 'owner' ? 'cw-message cw-message-owner' : isNew(n) ? 'cw-message cw-message-new' : 'cw-message'
+            n.who === 'owner' ? 'cw-message cw-message-owner' : isUnread(n) ? 'cw-message cw-message-unread' : 'cw-message'
           }
           data-reply={n.reply === undefined ? undefined : replyKey(n.reply)}
-          data-new={isNew(n) ? '' : undefined}
+          data-unread={isUnread(n) ? '' : undefined}
         >
           <div className="status-line">
             <span className="status-word">{writerOf(n.who, read)}</span>
-            {isNew(n) && <NewMark />}
+            {isUnread(n) && <NewMark word={UNREAD_WORD} />}
             <span className="muted">to {n.to.map((x) => writerOf(x, read)).join(', ')}</span>
             <span className="mono muted">{ago(n.at)} ago</span>
             {n.taken !== undefined && <TakenMark taken={n.taken} to={n.to.map((x) => writerOf(x, read)).join(', ')} />}
             {n.reply !== undefined && (
-              <ReceiptMark taken={!isNew(n)} words={isNew(n) ? REPLY_READ.unread : REPLY_READ.read} />
+              <ReadMark
+                read={!isUnread(n)}
+                words={!followed ? REPLY_READ.notFollowed : isUnread(n) ? REPLY_READ.unread : REPLY_READ.read}
+                disabled={!followed}
+                onToggle={() => mark(n, isUnread(n))}
+              />
             )}
           </div>
           {n.quote !== null ? <blockquote className="cw-quote">{n.quote}</blockquote> : null}
@@ -2052,9 +2129,10 @@ const talkDraftKey = (item: number) => `wf-agents.console-talk.${item}`;
 /// The talk between the owner and the architect in the item, which no agent is given, drawn with the parts of Agents:
 /// each message a block across the window, its writer and when on its first line, the owner's on the accent's tint
 /// with a clock until the architect has answered it, then a tick; the architect's as a cell's reply is, on the ground
-/// of what is new with the word New after its writer while the engine says it is new, with a clock until the owner
-/// clears the item, then a tick. Under them, the box to say something to the architect (`TalkBox`).
-function Talk({ section, shut, onTurn, messages, read, failed, isNew, children }: {
+/// of what is unread with the word Unread after its writer while the engine says it is unread, with a clock until the
+/// owner marks it read, a click on the mark turning it either way, then a tick. Under them, the box to say something to
+/// the architect (`TalkBox`).
+function Talk({ section, shut, onTurn, messages, read, failed, isUnread, followed, mark, children }: {
   /// The section's element, for the one that opens it where the owner is taken to a message in it.
   section: RefObject<HTMLElement | null>;
   /// Whether it is drawn folded at first, and what is told of each press of its head (`Fold`).
@@ -2065,8 +2143,12 @@ function Talk({ section, shut, onTurn, messages, read, failed, isNew, children }
   /// Whether the talk was read; and why it could not be, where it could not.
   read: boolean;
   failed: string | null;
-  /// Whether a message is one of the architect's that the engine says is new to the owner.
-  isNew: (m: TalkMessage) => boolean;
+  /// Whether a message is one of the architect's that the engine says the owner has not read.
+  isUnread: (m: TalkMessage) => boolean;
+  /// Whether the owner follows the item: a message of an item not followed is unread to none, and cannot be marked.
+  followed: boolean;
+  /// Marks a message of the architect read or not read.
+  mark: (m: TalkMessage, read: boolean) => void;
   children: ReactNode;
 }) {
   return (
@@ -2077,22 +2159,29 @@ function Talk({ section, shut, onTurn, messages, read, failed, isNew, children }
         <p className="muted">{TALK_WORDS.reading}</p>
       ) : null}
       {messages.map((m) => {
-        const fresh = isNew(m);
+        const unreadNow = isUnread(m);
         return (
           <div
             key={m.n}
-            className={m.from === 'owner' ? 'cw-message cw-message-owner' : fresh ? 'cw-message cw-message-new' : 'cw-message'}
+            className={
+              m.from === 'owner' ? 'cw-message cw-message-owner' : unreadNow ? 'cw-message cw-message-unread' : 'cw-message'
+            }
             data-talk={m.n}
-            data-new={fresh ? '' : undefined}
+            data-unread={unreadNow ? '' : undefined}
           >
             <div className="status-line">
               <span className="status-word">{WRITER[m.from]}</span>
-              {fresh && <NewMark />}
+              {unreadNow && <NewMark word={UNREAD_WORD} />}
               <span className="mono muted">{ago(m.at)} ago</span>
               {m.from === 'owner' ? (
                 <ReceiptMark taken={m.answered} words={m.answered ? TALK_WORDS.answered : TALK_WORDS.waiting} />
               ) : (
-                <ReceiptMark taken={!fresh} words={fresh ? REPLY_READ.unread : REPLY_READ.read} />
+                <ReadMark
+                  read={!unreadNow}
+                  words={!followed ? REPLY_READ.notFollowed : unreadNow ? REPLY_READ.unread : REPLY_READ.read}
+                  disabled={!followed}
+                  onToggle={() => mark(m, unreadNow)}
+                />
               )}
             </div>
             <Markdown text={m.text} />

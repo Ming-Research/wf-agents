@@ -571,7 +571,7 @@ async fn the_pull_request_is_named_as_the_works_merge_is_and_follows_it_to_the_c
     );
     let titles: Vec<String> = (hub.github().asked().into_iter())
         .filter_map(|asked| match asked {
-            Asked::Open { title, .. } | Asked::Edit { title, .. } | Asked::Merge { title, .. } => Some(title),
+            Asked::Open { title, .. } | Asked::Edit { title, .. } => Some(title),
             _ => None,
         })
         .collect();
@@ -581,7 +581,6 @@ async fn the_pull_request_is_named_as_the_works_merge_is_and_follows_it_to_the_c
             "Work W1".to_string(),
             "Greet the user by name".to_string(),
             name.to_string(),
-            format!("{name} (#1)"),
         ]
     );
 }
@@ -688,15 +687,13 @@ async fn the_draft_is_made_ready_as_it_merges() {
     let checked = hub.committed().await;
     hub.green(&checked);
     hub.verdict(&checked).await.unwrap().unwrap();
-    hub.merge(&checked).await.expect("it merges");
+    let merged = hub.merge(&checked).await.expect("it merges");
     let asked: Vec<Asked> = (hub.github().asked().into_iter())
-        .filter(|a| matches!(a, Asked::Ready(_) | Asked::Merge { .. }))
+        .filter(|a| matches!(a, Asked::Ready(_)))
         .collect();
-    assert!(
-        matches!(asked.as_slice(), [Asked::Ready(_), Asked::Merge { .. }]),
-        "{asked:?}"
-    );
+    assert!(matches!(asked.as_slice(), [Asked::Ready(_)]), "{asked:?}");
     assert!(!hub.github().pull_requests()[0].draft);
+    assert_eq!(hub.main_on_github(), merged);
 }
 
 #[tokio::test]
@@ -877,6 +874,7 @@ fn hub_with_other_words() -> Hub {
         cut: "CUT".to_string(),
         merged: "MERGED {name} no.{number}".to_string(),
         closed: "CLOSED".to_string(),
+        landed: "LANDED AS {commit}".to_string(),
         superseded: "SUPERSEDED BY {url}".to_string(),
         withheld: flow::agents::Withheld {
             data: "<D>".to_string(),

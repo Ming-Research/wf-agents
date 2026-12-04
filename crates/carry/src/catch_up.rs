@@ -143,7 +143,7 @@ async fn tried(project: &Project, place: &Place, main: &str, run: RunId, whose: 
         .ok
     {
         // This run's merge, made before the engine stopped and before what came of it was kept.
-        if let Some((merge, _)) = git::merged_as(&dir, &main, &message, &project.commits).await? {
+        if let Some((merge, _)) = git::merged_as(&dir, &main, &message).await? {
             let set_aside = git::set_aside_for(&dir, &main)?;
             return Ok(Outcome::TookIn { main, merge, set_aside });
         }
@@ -153,7 +153,7 @@ async fn tried(project: &Project, place: &Place, main: &str, run: RunId, whose: 
         let files = conflict.files.lines().map(str::to_string).collect();
         return Ok(Outcome::Conflict { main, files });
     }
-    let merge = git::merge_as(&dir, &main, &message, &project.commits).await?;
+    let merge = git::merge_as(&dir, &main, &message, &project.identity).await?;
     let set_aside = git::set_aside_for(&dir, &main)?;
     Ok(Outcome::TookIn { main, merge, set_aside })
 }
@@ -368,7 +368,7 @@ mod tests {
             &place.dir,
             &main,
             &taking_in(&repo.project, &main, RUN, WHOSE),
-            &repo.project.commits,
+            &repo.project.identity,
         )
         .await
         .unwrap();

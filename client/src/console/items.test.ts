@@ -10,13 +10,14 @@ import {
   NO_PROJECT,
   projectsIn,
   shownTree,
-  somethingNew,
+  hasUnread,
+  sameUnread,
   STANDINGS,
   type ItemStanding,
   type Shown,
   walkOrder,
   withFollows,
-  withReads,
+  withUnread,
 } from './items';
 import { keyed } from '../testing';
 import { indexTree } from './tree';
@@ -450,8 +451,11 @@ describe('the folds of the keys o and O', () => {
 });
 
 describe('what the owner follows, in the tree', () => {
-  /// The item, which the owner follows, with these areas new in it.
-  const followed = (i: Item, news: Region[] = []): Item => ({ ...i, work: { ...i.work, followed: true, news } });
+  /// The item, which the owner follows, with these sections of its card new in it and these messages of it not read.
+  const followed = (i: Item, news: Region[] = [], unreadMessages: Region[] = []): Item => ({
+    ...i,
+    work: { ...i.work, followed: true, news, unreadMessages },
+  });
   // 1, open, depends on 2, done, and 3, cancelled, both followed. 4, done, depends on 5, done and followed. 6, done,
   // depends on 7, done, neither followed.
   const data: Items = {
@@ -535,9 +539,10 @@ describe('what the owner follows, in the tree', () => {
     ]);
   });
 
-  it('draws at once what the owner asked of following an item, nothing new in one let go, and leaves alone what the engine already says', () => {
+  it('draws at once what the owner asked of following an item, nothing new or unread in one let go, and leaves alone what the engine already says', () => {
     const news: Region[] = [{ kind: 'section', block: 'plan', read: null }];
-    const read: Items = { items: [followed(item(1, 'open'), news), item(2, 'open')] };
+    const unread: Region[] = [{ kind: 'talk', n: 1 }];
+    const read: Items = { items: [followed(item(1, 'open'), news, unread), item(2, 'open')] };
     const asked = withFollows(
       read,
       new Map([
@@ -545,27 +550,42 @@ describe('what the owner follows, in the tree', () => {
         [2, true],
       ]),
     );
-    expect(asked.items.map((i) => [i.number, i.work.followed, i.work.news ?? []])).toEqual([
-      [1, false, []],
-      [2, true, []],
+    expect(asked.items.map((i) => [i.number, i.work.followed, i.work.news ?? [], i.work.unreadMessages ?? []])).toEqual([
+      [1, false, [], []],
+      [2, true, [], []],
     ]);
     expect(withFollows(read, new Map([[1, true]])).items[0]).toBe(read.items[0]);
     expect(withFollows(read, new Map())).toBe(read);
   });
 
-  it('draws at once nothing new in an item the owner marked as read, until the item read stands past the place marked, and leaves alone what the engine already says', () => {
-    const news: Region[] = [{ kind: 'reply', block: 'words', at: 7, version: 1 }];
-    const at = (i: Item, seen: number): Item => ({ ...i, work: { ...i.work, seen } });
-    const read: Items = { items: [at(followed(item(1, 'open'), news), 7), at(followed(item(2, 'open'), news), 7)] };
-    const marked = withReads(read, new Map([[1, 7]]));
-    expect(marked.items.map((i) => [i.number, i.work.news ?? []])).toEqual([
-      [1, []],
-      [2, news],
+  it('draws at once the unread messages the owner turned, while the engine still says what it said when they were turned, and leaves alone what it says otherwise', () => {
+    const one: Region = { kind: 'reply', block: 'words', at: 7, version: 1 };
+    const two: Region = { kind: 'talk', n: 3 };
+    const read: Items = { items: [followed(item(1, 'open'), [], [one, two]), followed(item(2, 'open'), [], [one])] };
+    // Item 1's owner read the reply; item 2's was turned from an earlier read, which the engine has moved past.
+    const turned = withUnread(
+      read,
+      new Map([
+        [1, { base: [two, one], now: [two] }],
+        [2, { base: [], now: [] }],
+      ]),
+    );
+    expect(turned.items.map((i) => [i.number, i.work.unreadMessages])).toEqual([
+      [1, [two]],
+      [2, [one]],
     ]);
-    // Once the item read stands past the place marked, what the engine says is new holds again.
-    const later: Items = { items: [at(followed(item(1, 'open'), news), 9)] };
-    expect(withReads(later, new Map([[1, 7]])).items[0]).toBe(later.items[0]);
-    expect(withReads(read, new Map())).toBe(read);
+    expect(turned.items[1]).toBe(read.items[1]);
+    expect(withUnread(read, new Map())).toBe(read);
+  });
+
+  it('says two lists of messages are the same whatever their order, and that an absent list is an empty one', () => {
+    const one: Region = { kind: 'reply', block: 'words', at: 7, version: 1 };
+    const two: Region = { kind: 'talk', n: 3 };
+    expect(sameUnread([one, two], [two, one])).toBe(true);
+    expect(sameUnread([one], [two])).toBe(false);
+    expect(sameUnread([one], [one, two])).toBe(false);
+    expect(sameUnread(undefined, [])).toBe(true);
+    expect(sameUnread(undefined, [two])).toBe(false);
   });
 });
 
@@ -714,48 +734,53 @@ describe('what a card shows of an item', () => {
   });
 });
 
-describe('what is new to the owner in an item', () => {
-  /// An open item whose work the engine says this many areas are new in, of an item it follows.
-  const unread = (number: number, areas: number): Item => ({
+describe('what the owner has not read in an item', () => {
+  /// An open item the owner follows, with this many messages of its conversation not read, and the sections of its card
+  /// that are new, which no count of the card reads.
+  const unread = (number: number, messages: number, sections = 0): Item => ({
     ...item(number, 'open'),
     work: {
       ...work(number, NOW.open),
       followed: true,
-      news: Array.from({ length: areas }, (_, at): Region => ({ kind: 'section', block: `section_${at}`, read: null })),
+      news: Array.from({ length: sections }, (_, at): Region => ({ kind: 'section', block: `section_${at}`, read: null })),
+      unreadMessages: Array.from({ length: messages }, (_, n): Region => ({ kind: 'talk', n })),
     },
   });
-  const items = [unread(1, 0), unread(2, 1), unread(3, 2), unread(4, 3), item(5, 'open')];
+  const items = [unread(1, 0), unread(2, 1), unread(3, 2, 1), unread(4, 3), unread(5, 0, 2), item(6, 'open')];
 
-  it("is the engine's word, as the card shows it: whether any area is new, and how many are, none where it says nothing", () => {
+  it("is the engine's word, as the card shows it: how many messages are not read, none where it says nothing, and the new sections of the card counted by nothing", () => {
     const shown = markedTree({ items });
-    expect(shown.map((s) => [s.id, s.fresh, s.areasNew])).toEqual([
-      [1, 'none', 0],
-      [2, 'changed', 1],
-      [3, 'changed', 2],
-      [4, 'changed', 3],
-      [5, 'none', 0],
-    ]);
-  });
-
-  it('has something unread where an area is new, and not where none is', () => {
-    expect(markedTree({ items }).map((s) => [s.id, somethingNew(s)])).toEqual([
-      [1, false],
-      [2, true],
-      [3, true],
-      [4, true],
-      [5, false],
-    ]);
-  });
-
-  it('walks the items by how many areas each has new, in the order of the tree, as it walks the stops', () => {
-    const tree = markedTree({ items });
-    expect(walkOrder(tree).map((o) => [o.id, o.stops])).toEqual([[1, 0], [2, 0], [3, 0], [4, 0], [5, 0]]);
-    expect(walkOrder(tree, (s) => s.areasNew).map((o) => [o.id, o.stops])).toEqual([
+    expect(shown.map((s) => [s.id, s.unread])).toEqual([
       [1, 0],
       [2, 1],
       [3, 2],
       [4, 3],
       [5, 0],
+      [6, 0],
+    ]);
+  });
+
+  it('has something unread where a message is not read, and not where only a section of the card is new', () => {
+    expect(markedTree({ items }).map((s) => [s.id, hasUnread(s)])).toEqual([
+      [1, false],
+      [2, true],
+      [3, true],
+      [4, true],
+      [5, false],
+      [6, false],
+    ]);
+  });
+
+  it('walks the items by how many messages each has not read, in the order of the tree, as it walks the stops', () => {
+    const tree = markedTree({ items });
+    expect(walkOrder(tree).map((o) => [o.id, o.stops])).toEqual([[1, 0], [2, 0], [3, 0], [4, 0], [5, 0], [6, 0]]);
+    expect(walkOrder(tree, (s) => s.unread).map((o) => [o.id, o.stops])).toEqual([
+      [1, 0],
+      [2, 1],
+      [3, 2],
+      [4, 3],
+      [5, 0],
+      [6, 0],
     ]);
   });
 });

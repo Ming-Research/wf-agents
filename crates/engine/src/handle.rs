@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::run::{self, Answer, Failure, Pausing, Requires, Step, Told, Unmet};
 use decide::{
-    Abandoned, BlockId, CallId, Called, CellId, Cleared, Decision, Done, End, Finished, Follow, FollowCause, Held,
-    LetGo, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn, Retry, Returned, Room, Round, RunId, Seq, Started,
-    Waited, Who, Write, Written, decide, decide_in, hold_in, told,
+    Abandoned, BlockId, CallId, Called, CellId, Cleared, Decision, Done, End, Finished, Follow, FollowCause, Heard,
+    Held, LetGo, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn, Reach, ReadMark, Retry, Returned, Room, Round,
+    RunId, Seq, Started, Waited, Who, Write, Written, decide, decide_in, hold_in, told,
 };
 use flow::{Compiled, Kind};
 
@@ -413,6 +413,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::Followed { .. }
         | Event::Unfollowed { .. }
         | Event::Cleared { .. }
+        | Event::Marked { .. }
         | Event::Talked { .. }
         | Event::Resumed
         | Event::Done { .. }
@@ -840,7 +841,29 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             // What was cleared already is not cleared again.
             if work.records.clears.iter().all(|c| c.upto < upto) {
                 let at = work.tick();
-                work.records.clears.push(Cleared { at, upto });
+                work.records.clears.push(Cleared {
+                    at,
+                    upto,
+                    reach: Reach::Sections,
+                });
+            }
+        }
+        Event::Marked { of, read } => {
+            if !work.records.followed() {
+                return Err(Refused::NotFollowed);
+            }
+            let there = match &of {
+                Heard::Talk { n } => (work.talked.iter()).any(|m| m.n == *n && m.who == work::talk::Who::Architect),
+                Heard::Reply { block, at } => (work.records.finished.iter())
+                    .any(|f| f.at == *at && f.writes.iter().any(|w| &w.block == block && !w.empty)),
+            };
+            if !there {
+                return Err(Refused::NoSuchMessage);
+            }
+            // A message that stands as the mark says is not marked again.
+            if work::conversation::is_read(work, &of) != read {
+                let at = work.tick();
+                work.records.read_marks.push(ReadMark { at, of, read });
             }
         }
         Event::Talked { who, after, text } => {
@@ -861,14 +884,8 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             });
             // The owner's words follow the item where it is not followed, from this follow on: what the architect
             // answers after them is new to the owner. One followed already keeps the follow that stands.
-            if who == work::talk::Who::Owner && !work.records.followed() {
-                let at = work.tick();
-                work.records.follows.push(Follow {
-                    at,
-                    followed: true,
-                    cause: FollowCause::Talked,
-                    baseline: Some(at),
-                });
+            if who == work::talk::Who::Owner {
+                spoken::follow_by_words(work, FollowCause::Talked);
             }
         }
         Event::Resumed => {

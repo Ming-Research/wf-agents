@@ -534,12 +534,12 @@ fn pull_line(pull: &OpenPull, now: u64) -> String {
 }
 
 /// How a work is followed, as a part of its line in a list: nothing where its item is not followed, else that it is and
-/// how many areas are new to the owner in it.
+/// how many messages of its conversation the owner has not read.
 fn followed_said(work: &web::works::Summary) -> String {
-    match (work.followed, work.news.len()) {
+    match (work.followed, work.unread_messages.len()) {
         (false, _) => String::new(),
         (true, 0) => ", followed".to_string(),
-        (true, areas) => format!(", followed with {areas} new"),
+        (true, unread) => format!(", followed with {unread} unread"),
     }
 }
 
@@ -954,7 +954,7 @@ mod tests {
         );
     }
 
-    // The items the owner follows are given with how many areas are new in each, those that ended among them, and an item
+    // The items the owner follows are given with how many messages are unread in each, those that ended among them, and an item
     // that is not followed is left out; the others say nothing of it.
     #[test]
     fn a_list_of_the_followed_gives_the_items_that_ended_too_and_says_how_much_is_new_in_each() {
@@ -962,16 +962,13 @@ mod tests {
         ended.work.followed = true;
         let mut open = item(2, false, &[], &[]);
         open.work.followed = true;
-        open.work.news = vec![
+        open.work.unread_messages = vec![
             Region::Reply {
                 block: "plan_words".to_string(),
                 at: 7,
                 version: 2,
             },
-            Region::Section {
-                block: "plan".to_string(),
-                read: None,
-            },
+            Region::Talk { n: 2 },
         ];
         let other = item(3, false, &[], &[]);
         let some = items(vec![ended, open, other]);
@@ -988,7 +985,7 @@ mod tests {
             "{said}"
         );
         assert!(
-            lines[2].starts_with("#2 ") && lines[2].contains(", followed with 2 new: "),
+            lines[2].starts_with("#2 ") && lines[2].contains(", followed with 2 unread: "),
             "{said}"
         );
         // A list of everything not ended says nothing of what is followed: it is for what the works do.

@@ -163,6 +163,8 @@ pub fn clause(waits: &Waits, refused: &Refused) -> String {
             &[("question", question), ("option", &option.to_string())],
         ),
         Refused::NoSuchPlace { upto } => fill(&w.no_such_place, &[("place", &upto.to_string())]),
+        Refused::NotFollowed => w.not_followed.clone(),
+        Refused::NoSuchMessage => w.no_such_message.clone(),
         Refused::SaysNothing => w.says_nothing.clone(),
         Refused::ReadTooFar { after, latest } => fill(
             &w.read_too_far,

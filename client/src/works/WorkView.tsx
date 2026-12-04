@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ItemPanel, WINDOW_TABS, type WindowTab } from '../console/ItemWindow';
+import { useUnreadAsked } from '../console/unread-asked';
 import { Legend } from '../marks';
 import { Drawer } from '../parts';
 import { CHOICE_KEYS, keptChoice, useKept, write } from '../kept';
@@ -82,7 +83,9 @@ export function WorkScreen({ page, failed = null, onActed, run, round, active = 
   const work = summary.number;
   const rows = useMemo(() => placeSteps(page), [page]);
   const items = useItems();
-  const item = items.value?.items.find((i) => i.work.number === work);
+  // What the owner marks read or unread in the window stands at once, before the items are read again.
+  const { data: itemsShown, ask: askUnread } = useUnreadAsked(items.value);
+  const item = itemsShown?.items.find((i) => i.work.number === work);
   // The row chosen, by its step's place among the steps; and the choice of the window's switch.
   const [chosen, setChosen] = useState<number | null>(() => stepOfRun(page, run));
   // The window's tab and whether the window is out, as the owner last left them, kept in this browser; a run the address
@@ -247,6 +250,7 @@ export function WorkScreen({ page, failed = null, onActed, run, round, active = 
                 loadTalk={source.loadTalk}
                 sayInTalk={source.sayInTalk}
                 open={win.open && active}
+                onUnread={(unread) => askUnread(item.number, unread)}
                 titleHref={hashOf({ view: 'console', item: item.number })}
                 row={row}
                 tab={tab}

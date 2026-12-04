@@ -200,10 +200,11 @@ pub enum Message {
     /// The steps a run of a nightly workflow measured at commits of main.
     MainReadings { run: store::MainReadings },
     /// What the watch of a project's main read of its first-parent commits, with the pull requests the host says they came
-    /// in by; none where the host has no pull requests; or why it could not.
+    /// in by, and of its commits not by the installation's identity; none where the host has no pull requests; or why it
+    /// could not.
     MainLine {
         project: String,
-        read: Result<Option<Vec<driver::main_line::MainCommit>>, String>,
+        read: Result<Option<driver::main_line::Read>, String>,
     },
     /// The nightly workflows a project's declaration names, as the engine starts.
     NightlyDeclared { project: String, workflows: Vec<String> },
@@ -358,10 +359,16 @@ pub enum Act {
     Unfollow {
         why: Option<String>,
     },
-    /// Clears what is new in the work's item: all that was written up to this place is read. A place the work has not
-    /// reached is refused.
+    /// Clears what is new in the sections of the work's item's card: all that was written up to this place is read. A
+    /// place the work has not reached is refused.
     Clear {
         upto: u64,
+    },
+    /// Marks a message of the work's item's conversation read or unread. An item not followed, and a message the work
+    /// does not have, are refused.
+    Mark {
+        of: decide::Heard,
+        read: bool,
     },
     /// Says this in the work's item's talk, as the owner or the architect, as having read it up to the message numbered
     /// `after` (none, 0).
@@ -1382,6 +1389,7 @@ impl Service {
             Act::Follow { why } => Event::Followed { added: false, why },
             Act::Unfollow { why } => Event::Unfollowed { why },
             Act::Clear { upto } => Event::Cleared { upto: Seq(upto) },
+            Act::Mark { of, read } => Event::Marked { of, read },
             Act::Talk { who, after, text } => {
                 // The message is the talk's next, and is read back once the driver has kept it: a work held at fault
                 // keeps nothing more of what happens to it.
@@ -1965,7 +1973,7 @@ impl Handle {
 
     /// Says what the watch of the main branch of the project of this name read of its first-parent commits, or why it
     /// could not, for the loop to keep; nothing where the loop has ended.
-    pub fn main_line(&self, project: &str, read: Result<Option<Vec<driver::main_line::MainCommit>>, String>) {
+    pub fn main_line(&self, project: &str, read: Result<Option<driver::main_line::Read>, String>) {
         let message = Message::MainLine {
             project: project.to_string(),
             read,

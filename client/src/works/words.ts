@@ -510,22 +510,24 @@ export const waitCount = (n: number): string => `${n} ${waitCounted(n)}`;
 export const aheadCount = (n: number): string =>
   `${n} ${n === 1 ? 'question' : 'questions'} you may answer ahead`;
 
-/// How many replies of the cells the owner has not read, said one way wherever it is said.
-export const unreadCount = (n: number): string => `${n} ${n === 1 ? 'reply' : 'replies'} you have not read`;
+/// How many messages of the conversations the owner has not read, the architect's and the cells' replies, said one way
+/// wherever it is said.
+export const unreadCount = (n: number): string => `${n} ${n === 1 ? 'message' : 'messages'} you have not read`;
 
-/// How many areas are new to the owner in an item followed, each section of its card with a new version, each new
-/// reply of a cell and each new message of the architect in the item's talk, said one way wherever it is said: the
-/// strip over the item's body, where the card counts them too.
-
-/// The word beside the title of an area new to the owner in an item's window: a section of its card, a reply, or a
-/// message of the architect.
+/// The word beside the title of a section of an item's card that is new to the owner while the item is open.
 export const NEW_WORD = 'New';
 
+/// The word beside the writer of a message of an item's conversation that the owner has not read: the architect's, or a
+/// cell's reply.
+export const UNREAD_WORD = 'Unread';
+
 /// What pointing at the mark of a cell's reply, or of a message of the architect in the item's talk, says: whether the
-/// owner read it, in the words that say whether the one a message is for has taken it in.
+/// owner read it and what a click does, or why a click does nothing. A message of an item the owner does not follow is
+/// unread to none, and the engine marks none of them.
 export const REPLY_READ = {
-  unread: 'New to you: it stays new until you mark the item as read',
-  read: 'You have read it',
+  unread: 'Not read: a click marks it read',
+  read: 'Read: a click marks it not read',
+  notFollowed: 'Follow the item to mark its messages read or not read',
 } as const;
 
 /// The names of the sections of an item's window that are no datum of its card: the talk between the owner and the

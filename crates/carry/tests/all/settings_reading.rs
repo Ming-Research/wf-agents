@@ -130,3 +130,117 @@ fn a_value_fault_and_an_unknown_key_are_said_together() {
     assert!(says(&faults, "stray_top: "), "{faults:?}");
     assert!(says(&faults, "agents.slots: "), "{faults:?}");
 }
+
+// Who every commit of the works is by has no default: settings with no `[commits]`, or with its name or its email
+// empty, are refused naming the key, and a value git could not write as a commit's author is refused saying so. Fails
+// where a missing identity is read as none, or a commit would be made as whoever git is configured as.
+#[test]
+fn the_identity_of_the_commits_is_required_and_named_where_it_is_missing() {
+    let table = "[commits]\nname = \"The Owner\"\nemail = \"owner@example.com\"\n";
+    assert!(SAMPLE.contains(table), "the sample writes the table");
+    assert!(!says(&faults_of(SAMPLE), "commits."), "{:?}", faults_of(SAMPLE));
+    let faults = faults_of(&SAMPLE.replace(table, ""));
+    assert!(says(&faults, "commits.name: missing."), "{faults:?}");
+    assert!(says(&faults, "commits.email: missing."), "{faults:?}");
+    let faults = faults_of(&SAMPLE.replace("email = \"owner@example.com\"", "email = \" \""));
+    assert!(says(&faults, "commits.email: missing."), "{faults:?}");
+    assert!(!says(&faults, "commits.name"), "{faults:?}");
+    let faults = faults_of(&SAMPLE.replace("name = \"The Owner\"", "name = \"The <Owner>\""));
+    assert!(
+        says(&faults, "commits.name: \"The <Owner>\" is not what git would write"),
+        "{faults:?}"
+    );
+}
+
+/// What git writes as a commit's author and its committer, `(name, email)` each, where its four variables of who makes
+/// a commit say `name` and `email`: the oracle of whether git writes an identity as it is.
+fn written_by_git(name: &str, email: &str) -> [(String, String); 2] {
+    let dir = tempfile::tempdir().expect("a directory");
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_AUTHOR_NAME", name)
+            .env("GIT_AUTHOR_EMAIL", email)
+            .env("GIT_COMMITTER_NAME", name)
+            .env("GIT_COMMITTER_EMAIL", email)
+            .output()
+            .expect("git runs");
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+        String::from_utf8(output.stdout).expect("git writes text")
+    };
+    git(&["init", "-q"]);
+    // The empty tree, which git always holds.
+    let commit = git(&["commit-tree", "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "-m", "One"]);
+    let said = git(&["log", "-1", "--format=%an%x00%ae%x00%cn%x00%ce", commit.trim()]);
+    let parts: Vec<&str> = said.trim_end_matches('\n').split('\0').collect();
+    [
+        (parts[0].to_string(), parts[1].to_string()),
+        (parts[2].to_string(), parts[3].to_string()),
+    ]
+}
+
+// A `[commits]` the settings take is one git writes as it is, as author and as committer: the look at each round's end
+// and before each push compares the commits git made with the identity as written, so an identity git writes otherwise
+// would send back every round, the engine's own merges too. Git is the reference: it drops some characters at the ends
+// of a name and an address, beyond spaces (here a comma, a semicolon, a quote, a backslash and a control character).
+// Each value below is either refused, naming its key, or written by git as it is. Fails where the settings take a value
+// git changes.
+#[test]
+fn a_commits_identity_the_settings_take_is_one_git_writes_as_it_is() {
+    let (name, email) = ("The Owner", "owner@example.com");
+    let table = format!("[commits]\nname = \"{name}\"\nemail = \"{email}\"\n");
+    assert!(SAMPLE.contains(&table), "the sample writes the table");
+    let names = [
+        "The Owner,",
+        "The Owner;",
+        "\"The Owner\"",
+        "'The Owner'",
+        "The Owner\\",
+        "The Owner\u{1f}",
+    ];
+    let emails = ["owner@example.com,", "owner@example.com;", "owner@example.com\u{1f}"];
+    let tried = (names.iter().map(|n| (*n, email)))
+        .chain(emails.iter().map(|e| (name, *e)))
+        .chain([(name, email), ("O'Neil, Ann", email)]);
+    let mut taken_and_changed = Vec::new();
+    for (name, email) in tried {
+        let value = toml::Value::Table(toml::map::Map::from_iter([
+            ("name".to_string(), toml::Value::String(name.to_string())),
+            ("email".to_string(), toml::Value::String(email.to_string())),
+        ]));
+        let written = format!("[commits]\n{}", toml::to_string(&value).expect("a table"));
+        let faults = faults_of(&SAMPLE.replace(&table, &written));
+        if says(&faults, "commits.") {
+            continue;
+        }
+        let by_git = written_by_git(name, email);
+        let wanted = (name.to_string(), email.to_string());
+        if by_git != [wanted.clone(), wanted] {
+            taken_and_changed.push(format!("{name:?} <{email:?}> is written by git as {by_git:?}"));
+        }
+    }
+    assert_eq!(taken_and_changed, Vec::<String>::new());
+}
+
+// Git's variables of who makes a commit are the engine's to give every round, from `[commits]`: kept of the engine's
+// environment in `agents.env`, each is refused as the carrier's own. Fails where one may be kept, which would make the
+// round's commits as the engine's environment says.
+#[test]
+fn gits_variables_of_who_makes_a_commit_are_refused_in_agents_env() {
+    let at = "slots = 2\n";
+    assert!(SAMPLE.contains(at), "the sample writes the slots");
+    for variable in [
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_COMMITTER_NAME",
+        "GIT_COMMITTER_EMAIL",
+    ] {
+        let faults = faults_of(&SAMPLE.replacen(at, &format!("{at}env = [\"{variable}\"]\n"), 1));
+        let said = format!("agents.env: {variable} is the carrier's own");
+        assert!(says(&faults, &said), "{variable}: {faults:?}");
+    }
+}

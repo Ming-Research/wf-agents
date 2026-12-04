@@ -1,8 +1,6 @@
-# The commits the engine makes in the project's repository, which the agents see in its history: who they are by, and
-# the words of each. The engine knows a merge of main as its own by this address and its whole message, so that a merge
-# made before it stopped is not made again.
-name = "wf-agents"
-email = "wf-agents@localhost"
+# The words of the commits the engine makes in the project's repository, which the agents see in its history. Who they
+# are by is the installation's `[commits]`, as every commit of the works is. The engine knows a run's merge of main as
+# its own by its parents and its whole message, so that a merge made before it stopped is not made again.
 
 # The words of each. Filled in a run: `{main}` the main branch's name, `{head}` the head of main merged, `{run}` the
 # run's number, `{branch}` the work's branch, `{name}` the name of the work's merge.

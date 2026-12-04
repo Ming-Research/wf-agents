@@ -21,7 +21,7 @@
 
 use std::borrow::Cow;
 
-use decide::{BlockId, CellId, Decision, Hurried, Outsider, PutIn, RunId, Seq, Written, decide};
+use decide::{BlockId, CellId, Decision, Follow, FollowCause, Hurried, Outsider, PutIn, RunId, Seq, Written, decide};
 use flow::Compiled;
 use flow::agents::fill;
 use work::Work;
@@ -125,6 +125,21 @@ pub fn receiver(flow: &Compiled, work: &Work, to: &To) -> Result<CellId, NoOne> 
     Ok(cell)
 }
 
+/// The owner's words follow the item where it is not followed, from this follow on, whoever they were said to: what comes
+/// back after them is new to the owner, and what stood before is not. One followed already keeps the follow that stands.
+pub(crate) fn follow_by_words(work: &mut Work, cause: FollowCause) {
+    if work.records.followed() {
+        return;
+    }
+    let at = work.tick();
+    work.records.follows.push(Follow {
+        at,
+        followed: true,
+        cause,
+        baseline: Some(at),
+    });
+}
+
 /// Takes the owner's words: written as the module says, to the cell [`receiver`] chooses, and, where a round of that
 /// cell is under way, given to be told it; or why no cell can take them.
 pub(crate) fn said(
@@ -141,6 +156,7 @@ pub(crate) fn said(
     let entry = fill(flow.blocks[&block].writes.must(OWNER), &[("words", words.as_str())]);
     let number = work.records.next_number([&block]);
     let at = write(work, &block, entry.clone());
+    follow_by_words(work, FollowCause::Said);
     // A round of the cell under way is told of them as it runs; they are put into it once it was.
     if let Some(run) = work.run_under_way(&cell) {
         let watched = (flow.cells.iter())

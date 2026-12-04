@@ -288,7 +288,8 @@ async fn the_look_at_whether_a_branch_merges() {
     made(&starts, &[("git read", 6)]);
 }
 
-/// The merge of a checked work into main by the local host, and the read of main's head after it.
+/// The merge of a checked work into main by the local host, with the look at who the commits it brings are by, and the
+/// read of main's head after it.
 #[tokio::test]
 async fn the_merge_on_the_local_host() {
     let repo = Repo::new("true");
@@ -311,7 +312,7 @@ async fn the_merge_on_the_local_host() {
     )
     .await;
     merged.expect("the work merges");
-    made(&starts, &[("git read", 10), ("git change", 1)]);
+    made(&starts, &[("git read", 11), ("git change", 1)]);
 }
 
 /// The worktree of an ended work taken away.

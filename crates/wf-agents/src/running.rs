@@ -301,8 +301,9 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                     move |run| steps.main_readings(run),
                 ));
             }
-            // The first-parent commits of main, with the pull requests each came in by, are kept in memory for the owner's
-            // page: what the engine merged is told from what it did not by them.
+            // The first-parent commits of main, with the pull requests each came in by, and the commits of main not by the
+            // installation's identity, are kept in memory for the owner's page: what the engine merged is told from what
+            // it did not by them.
             let lines = handle.clone();
             let named = project.clone();
             tokio::spawn(line.run(move |read| lines.main_line(&named, read)));

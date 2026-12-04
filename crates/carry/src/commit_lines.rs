@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use flow::agents::Commits;
 use store::{ItemNumber, WorkNumber};
 
+use crate::settings::Identity;
+
 /// The directory of the data directory that holds the hook.
 pub const HOOKS: &str = "hooks";
 
@@ -99,11 +101,13 @@ fn make_executable(_: &Path) -> Result<(), String> {
 }
 
 /// What a round's command line is given beside the engine's environment, so that the git of its agents runs the hook
-/// for this work: the hook's directory as git's `core.hooksPath`, by git's own variables, which change no configuration
-/// of the repository, and the two lines.
-pub fn environment(data: &Path, commits: &Commits, whose: Whose) -> Vec<(String, String)> {
+/// for this work and commits by the installation's identity: the hook's directory as git's `core.hooksPath`, by git's
+/// own variables, which change no configuration of the repository; the two lines; and the identity as the commit's
+/// author and committer, by git's variables that stand above every configuration and `-c`
+/// (decision every-commit-is-by-the-installations-identity).
+pub fn environment(data: &Path, commits: &Commits, identity: &Identity, whose: Whose) -> Vec<(String, String)> {
     let (item, work) = whose.lines(commits);
-    vec![
+    let mut environment = vec![
         ("GIT_CONFIG_COUNT".to_string(), "1".to_string()),
         ("GIT_CONFIG_KEY_0".to_string(), "core.hooksPath".to_string()),
         (
@@ -112,7 +116,9 @@ pub fn environment(data: &Path, commits: &Commits, whose: Whose) -> Vec<(String,
         ),
         (ITEM_LINE.to_string(), item),
         (WORK_LINE.to_string(), work),
-    ]
+    ];
+    environment.extend(crate::git::identity_variables(identity));
+    environment
 }
 
 /// The message of the squash that merges a work: what the work wrote of itself (`about`), with every line left out that

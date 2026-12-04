@@ -116,7 +116,11 @@ fn two_entries_at_one_place_are_a_fault() {
 fn a_clear_or_a_follow_at_the_place_of_another_entry_or_of_another_clear_is_a_fault() {
     let mut w = World::with_gate(vec![cell("a", &["p"], &[])]);
     let at = w.person_writes("p");
-    w.records.clears.push(decide::Cleared { at, upto: at });
+    w.records.clears.push(decide::Cleared {
+        at,
+        upto: at,
+        reach: decide::Reach::Everything,
+    });
     assert_eq!(w.decide(), Decision::Fault(RecordFault::PlaceTwice(at)));
     let moved = w.tick();
     w.records.clears[0].at = moved;
@@ -139,7 +143,11 @@ fn the_place_after_the_last_clear_is_the_next_place() {
     let mut w = World::with_gate(vec![cell("a", &["p"], &[])]);
     let version = w.person_writes("p");
     let at = w.tick();
-    w.records.clears.push(decide::Cleared { at, upto: version });
+    w.records.clears.push(decide::Cleared {
+        at,
+        upto: version,
+        reach: decide::Reach::Everything,
+    });
     assert_eq!(w.records.next_place(), Seq(at.0 + 1));
 }
 

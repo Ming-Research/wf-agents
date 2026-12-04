@@ -326,13 +326,7 @@ async fn prepare(
         work: request.branch.work,
     };
     let message = whose.ending(commits, &commits.lock);
-    let with = With {
-        settings: vec![
-            format!("user.name={}", commits.name),
-            format!("user.email={}", commits.email),
-        ],
-        env: Vec::new(),
-    };
+    let with = With::by(&request.project.identity);
     git::git_with(Git::Change, checkout, &with, &["commit", "-m", &message]).await?;
     Ok(Prepared::Commit(
         git::git(Git::Read, checkout, &["rev-parse", "HEAD"]).await?,
@@ -539,12 +533,15 @@ mod tests {
         );
     }
 
-    // The commands of two entries each write their own declared file, and one commit holds both: the engine's identity,
-    // the lines that name the item and the work, and the worktree takes it as its branch's head.
+    // The commands of two entries each write their own declared file, and one commit holds both: by the installation's
+    // identity whatever the repository is configured with, with the lines that name the item and the work, and the
+    // worktree takes it as its branch's head.
     #[tokio::test]
     async fn the_declared_files_of_every_command_are_committed_as_one_commit_by_the_engine_and_taken_in() {
         let repo = Repo::new("true");
         let place = made(&repo).await;
+        run(&repo.project.repo, &["config", "user.name", "Someone"]);
+        run(&repo.project.repo, &["config", "user.email", "someone@example.com"]);
         let before = head(&place);
         let commands = locking(vec![
             entry("echo one > a.lock", &["a.lock"]),
@@ -559,8 +556,9 @@ mod tests {
         let changed = run(&place.dir, &["show", "--name-only", "--format=", "HEAD"]);
         assert_eq!(changed.lines().collect::<Vec<_>>(), ["a.lock", "b.lock"]);
         let commits = &repo.project.commits;
-        let by = run(&place.dir, &["log", "-1", "--format=%an <%ae>"]);
-        assert_eq!(by, format!("{} <{}>", commits.name, commits.email));
+        let by = run(&place.dir, &["log", "-1", "--format=%an <%ae>|%cn <%ce>"]);
+        let identity = repo.project.identity.written();
+        assert_eq!(by, format!("{identity}|{identity}"));
         let message = run(&place.dir, &["log", "-1", "--format=%B"]);
         assert!(message.starts_with(&commits.lock), "{message}");
         assert!(message.ends_with("\n\nItem: 36\nWork: W1"), "{message}");

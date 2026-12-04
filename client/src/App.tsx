@@ -13,7 +13,7 @@ import { LazyConsolePage } from './console/lazy';
 import { type BarItems, Engine, useBarItems } from './Engine';
 import { FlowsList, InstalledVersion } from './FlowsList';
 import { ItemTitlesProvider } from './itemNumbers';
-import { aheadCount, installationWaits, areasNewCount, waitingCount } from './works/waiting';
+import { aheadCount, installationWaits, unreadTotal, waitingCount } from './works/waiting';
 import { aheadCount as aheadWords, unreadCount, waitCount } from './works/words';
 import { LazyFlowChart } from './graph/lazy';
 import { FLOWCHART_OWN, chartOf } from './graph/model';
@@ -248,7 +248,7 @@ export function Shell({ route, serves = 'all', children }: {
   // the engine paused together as it started, which the engine says in the items it gives.
   const waiting = waitingCount(works) + installationWaits(bar.items).length;
   const ahead = aheadCount(works);
-  const unread = areasNewCount(works);
+  const unread = unreadTotal(works);
   // Each tab leads back to where it was last, kept in this browser, as a work open in the works or an item selected in
   // the console; the tab shown leads to its own first view, as the list of works from a work.
   const here = tabOf(route);

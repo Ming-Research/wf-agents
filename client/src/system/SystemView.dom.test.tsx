@@ -383,7 +383,7 @@ describe('the System view', () => {
     expect(said('Other')?.textContent).not.toContain('fails on its head');
   });
 
-  it('counts the commits that came into main outside the flow and the merges main does not hold in two tiles, each unfolding its list, and says the projects it cannot say it of', async () => {
+  it('counts the commits that came into main outside the flow, the merges main does not hold and the commits not by the identity in three tiles, each unfolding its list, and says the projects it cannot say it of', async () => {
     const s = sources();
     const at = Date.UTC(2026, 10, 25, 14, 3);
     s.system.loadSystem = async (weeks) => ({
@@ -398,6 +398,15 @@ describe('the System view', () => {
             { sha: 'b1b2c3d4e5f60718293a4b5c6d7e8f9012345678', time: at - 60_000, author: 'Bo', subject: 'Merge by hand', pulls: [479] },
           ],
           unreachable: [{ work: 5, item: 105, at, pull: 44, by: 'outside', why: 'done in a session' }],
+          notBy: [
+            {
+              sha: 'c1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
+              time: at,
+              author: 'Ada <ada@example.org>',
+              committer: 'GitHub <noreply@github.com>',
+              subject: 'Merge by GitHub',
+            },
+          ],
         },
         { project: 'Local', untold: [], commits: [], unreachable: [], cannot: { kind: 'without' } },
         { project: 'Down', untold: [], commits: [], unreachable: [], cannot: { kind: 'unread', since: at, why: 'git failed' } },
@@ -433,6 +442,13 @@ describe('the System view', () => {
     expect(merges[0][4]).toBe('its item was ended as merged outside the engine');
     expect(merges[0][5]).toBe('44');
     expect([...produced.querySelectorAll('tbody td')].some((td) => td.getAttribute('title') === 'done in a session')).toBe(true);
+    const notBy = tile('Commits not by the identity');
+    expect(notBy.querySelector('.tile-value')?.textContent?.trim()).toBe('1');
+    act(() => notBy.click());
+    const made = [...produced.querySelectorAll('tbody tr')].map((tr) => texts(tr, 'td'));
+    expect(made.map((r) => [r[0], r[1], r[3], r[4], r[5]])).toEqual([
+      ['Firn-wf', 'c1b2c3d4e', 'Ada <ada@example.org>', 'GitHub <noreply@github.com>', 'Merge by GitHub'],
+    ]);
   });
 
   it('cuts the list of merges main does not hold at the rows a list draws, as the lists beside it, and says how many it left out and what the mark of the projects not said means', async () => {
@@ -470,6 +486,7 @@ describe('the System view', () => {
     const labels = texts(part(container, 'Produced'), '.tile .label');
     expect(labels).not.toContain('Commits outside the flow');
     expect(labels).not.toContain('Merges not on main');
+    expect(labels).not.toContain('Commits not by the identity');
   });
 
   it('says, of a nightly workflow that failed on main, its commit, jobs and tests in red with a link to its run and the end of its failed step a click away; of one the engine cannot say, why, in orange but for what GitHub refused', async () => {

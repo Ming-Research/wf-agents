@@ -1063,6 +1063,17 @@ impl Build<'_> {
             Unmet::Unexplained { path } => vec![("path", path.clone())],
             Unmet::UnexplainedExpected { path } => vec![("path", path.clone())],
             Unmet::NotATest { path } => vec![("path", path.clone())],
+            Unmet::NotByIdentity {
+                commit,
+                author,
+                committer,
+                identity,
+            } => vec![
+                ("commit", commit.clone()),
+                ("author", author.clone()),
+                ("committer", committer.clone()),
+                ("identity", identity.clone()),
+            ],
             Unmet::Uncommitted { changes } => vec![("changes", changes.clone())],
             Unmet::Merging { changes } => vec![("changes", changes.clone())],
             Unmet::TreeUnchanged { name, .. } => vec![("name", name.clone())],

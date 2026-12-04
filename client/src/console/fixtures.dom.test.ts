@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Item } from '../works-api';
-import { areasNewCount, waitingCount } from '../works/waiting';
+import { unreadTotal, waitingCount } from '../works/waiting';
 import { fixtureSource } from './fixtures';
 import { changedSince } from './markdown';
 import { bodyMock, MOCK_SECTIONS, PLAN_BEFORE, PLAN_NOW } from './mock';
@@ -19,11 +19,11 @@ async function stated() {
 }
 
 describe("the made-up items' talks with the architect", () => {
-  it('give an item where the architect answered the owner and its answer is new, counted as new and not as a wait', async () => {
+  it('give an item where the architect answered the owner and its answer is unread, counted as unread and not as a wait', async () => {
     const { source, titled } = await stated();
     const item = titled('架构师回答了你的问题');
-    expect([item.work.followed, item.work.news]).toEqual([true, [{ kind: 'talk', n: 2 }]]);
-    expect(areasNewCount([item.work])).toBe(1);
+    expect([item.work.followed, item.work.news, item.work.unreadMessages]).toEqual([true, [], [{ kind: 'talk', n: 2 }]]);
+    expect(unreadTotal([item.work])).toBe(1);
     expect(waitingCount([item.work])).toBe(0);
     const talk = await source.loadTalk(item.number);
     expect(talk.messages.map((m) => [m.n, m.from, m.after, m.answered])).toEqual([
@@ -32,10 +32,10 @@ describe("the made-up items' talks with the architect", () => {
     ]);
   });
 
-  it("give an item where the owner's last words wait for the architect's answer, with nothing new, and items with no talk", async () => {
+  it("give an item where the owner's last words wait for the architect's answer, with nothing unread, and items with no talk", async () => {
     const { source, titled } = await stated();
     const item = titled('你的话架构师还没回答');
-    expect([item.work.followed, item.work.news]).toEqual([true, []]);
+    expect([item.work.followed, item.work.unreadMessages]).toEqual([true, []]);
     const talk = await source.loadTalk(item.number);
     expect(talk.messages.map((m) => [m.n, m.from, m.answered])).toEqual([
       [1, 'architect', true],
@@ -53,7 +53,7 @@ describe("the made-up items' talks with the architect", () => {
       n: 1,
     });
     const read = (await source.items.loadItems()).items.find((i) => i.number === item.number) as Item;
-    expect([read.work.followed, read.work.news]).toEqual([true, []]);
+    expect([read.work.followed, read.work.news, read.work.unreadMessages]).toEqual([true, [], []]);
     expect((read.work.seen ?? 0) > (item.work.seen ?? 0)).toBe(true);
     expect((await source.loadTalk(item.number)).messages.map((m) => [m.n, m.from, m.text, m.answered])).toEqual([
       [1, 'owner', 'Start it after the base.', false],

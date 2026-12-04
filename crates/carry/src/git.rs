@@ -12,8 +12,8 @@ use uuid::Uuid;
 use crate::commit_lines::Whose;
 use crate::host::NotMerged;
 use crate::programs::Git;
-use crate::settings::Project;
-use flow::agents::{Commits, fill};
+use crate::settings::{Identity, Project};
+use flow::agents::fill;
 
 /// What every git command of the engine's is given before its own arguments, as the entry gives it.
 pub use crate::programs::SAFE;
@@ -111,6 +111,82 @@ pub const LIMIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 pub(crate) struct With {
     pub(crate) settings: Vec<String>,
     pub(crate) env: Vec<(String, String)>,
+}
+
+impl With {
+    /// What has git make a commit by the identity, as author and as committer: git's own four variables, which stand
+    /// above every configuration and every `-c`, as every round's git is given them
+    /// ([`crate::commit_lines::environment`]).
+    pub(crate) fn by(identity: &Identity) -> With {
+        With {
+            settings: Vec::new(),
+            env: identity_variables(identity),
+        }
+    }
+}
+
+/// A commit whose author or committer is not the installation's identity, each as git writes it, `Name <email>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotBy {
+    pub commit: String,
+    pub author: String,
+    pub committer: String,
+}
+
+/// Each commit that `tip` holds and `base` does not whose author or committer is not the `identity`, newest first;
+/// none where every one is by it (decision every-commit-is-by-the-installations-identity). One start of git reads them
+/// all. `base` and `tip` are any names git takes for a commit.
+pub(crate) async fn not_by(dir: &Path, base: &str, tip: &str, identity: &Identity) -> Result<Vec<NotBy>, String> {
+    let range = format!("{base}..{tip}");
+    let format = "--format=%H%x00%an <%ae>%x00%cn <%ce>";
+    let listed = git(Git::Read, dir, &["log", format, "--end-of-options", &range]).await?;
+    let written = identity.written();
+    let mut found = Vec::new();
+    for line in listed.lines().filter(|line| !line.is_empty()) {
+        let fields: Vec<&str> = line.split('\0').collect();
+        let [commit, author, committer] = fields.as_slice() else {
+            return Err(format!(
+                "git log said {line:?} of a commit, which is not its three fields"
+            ));
+        };
+        if *author != written || *committer != written {
+            found.push(NotBy {
+                commit: commit.to_string(),
+                author: author.to_string(),
+                committer: committer.to_string(),
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// Why the commits are refused, where any is: each with who wrote and who committed it, and whom every commit is by.
+pub(crate) fn refused_not_by(what: &str, found: &[NotBy], identity: &Identity) -> Option<String> {
+    if found.is_empty() {
+        return None;
+    }
+    let each: Vec<String> = (found.iter())
+        .map(|c| format!("{} by {}, committed by {}", c.commit, c.author, c.committer))
+        .collect();
+    Some(format!(
+        "{what} holds commits not on main that are not by {}, whom every commit of the works is by: {}",
+        identity.written(),
+        each.join("; ")
+    ))
+}
+
+/// Git's variables that name a commit's author and its committer, each the identity
+/// (decision every-commit-is-by-the-installations-identity).
+pub fn identity_variables(identity: &Identity) -> Vec<(String, String)> {
+    let [author_name, author_email, committer_name, committer_email] = crate::cli::COMMIT_IDENTITY;
+    [
+        (author_name, &identity.name),
+        (author_email, &identity.email),
+        (committer_name, &identity.name),
+        (committer_email, &identity.email),
+    ]
+    .map(|(name, value)| (name.to_string(), value.clone()))
+    .into()
 }
 
 /// Runs git for the purpose in the directory as [`said`] does, with what is given beside its arguments.
@@ -678,47 +754,37 @@ fn taking_in(project: &Project, main: &str, whose: Whose) -> String {
 /// done before the engine stopped is not done again.
 pub(crate) async fn take_in(dir: &Path, main: &str, project: &Project, whose: Whose) -> Result<(String, bool), String> {
     let message = taking_in(project, main, whose);
-    let commits = &project.commits;
     if said(Git::Read, dir, &["merge-base", "--is-ancestor", main, "HEAD"])
         .await?
         .ok
     {
         // The check's own merge of this main, made by a check that stopped before it was recorded, is still its own.
-        let (head, ours) = head_merged_as(dir, main, &message, commits).await?;
+        let (head, ours) = head_merged_as(dir, main, &message).await?;
         return Ok((head, ours.is_some()));
     }
-    Ok((merge_as(dir, main, &message, commits).await?, true))
+    Ok((merge_as(dir, main, &message, &project.identity).await?, true))
 }
 
 /// The head of the branch checked out in the worktree and its first parent, where the head is the engine's merge of
-/// main's head at `main` made with this message, whole and not its first line alone, by the address `commits` gives;
-/// none where it is not. It says only that a run, or the check, made the merge before the engine stopped, which what
+/// main's head at `main` made with this message, whole and not its first line alone; none where it is not. Every
+/// commit of a work is by the installation's identity, so who made it tells nothing: the message names the run, or
+/// the check, that made it. It says only that a run, or the check, made the merge before the engine stopped, which what
 /// the round is told of it rests on: whether a merge brings only main's code is known by its content alone
 /// (`crate::head`).
-pub(crate) async fn merged_as(
-    dir: &Path,
-    main: &str,
-    message: &str,
-    commits: &Commits,
-) -> Result<Option<(String, String)>, String> {
-    Ok(head_merged_as(dir, main, message, commits).await?.1)
+pub(crate) async fn merged_as(dir: &Path, main: &str, message: &str) -> Result<Option<(String, String)>, String> {
+    Ok(head_merged_as(dir, main, message).await?.1)
 }
 
 /// The head of the branch checked out in the worktree, and what [`merged_as`] says of it, read in one start of git.
-async fn head_merged_as(
-    dir: &Path,
-    main: &str,
-    message: &str,
-    commits: &Commits,
-) -> Result<(String, Option<(String, String)>), String> {
-    let head = git(Git::Read, dir, &["log", "-1", "--format=%H%x00%ae%x00%P%x00%B", "HEAD"]).await?;
-    let fields: Vec<&str> = head.splitn(4, '\0').collect();
-    let [commit, email, parents, body] = fields.as_slice() else {
-        return Err(format!("git log said {head:?} of HEAD, which is not its four fields"));
+async fn head_merged_as(dir: &Path, main: &str, message: &str) -> Result<(String, Option<(String, String)>), String> {
+    let head = git(Git::Read, dir, &["log", "-1", "--format=%H%x00%P%x00%B", "HEAD"]).await?;
+    let fields: Vec<&str> = head.splitn(3, '\0').collect();
+    let [commit, parents, body] = fields.as_slice() else {
+        return Err(format!("git log said {head:?} of HEAD, which is not its three fields"));
     };
     let parents: Vec<&str> = parents.split(' ').collect();
     let ours = match parents.as_slice() {
-        [first, merged] if *email == commits.email && *merged == main && body.trim_end() == message.trim_end() => {
+        [first, merged] if *merged == main && body.trim_end() == message.trim_end() => {
             Some((commit.to_string(), first.to_string()))
         }
         _ => None,
@@ -746,18 +812,11 @@ fn with_abort(why: String, abort: Result<String, String>) -> String {
 }
 
 /// Merges main's head at `main` into the branch checked out in the worktree, which merges it without a conflict, as a
-/// commit of the engine's made with these words, by whom `commits` says, and with main's attributes
-/// ([`attributes_of`]), and gives the branch's head after it; a merge that fails is taken back. A file git does not
-/// track that stands where the merge writes a file is set aside first (`aside`), and put back where the merge fails;
-/// [`set_aside_for`] says which.
-pub(crate) async fn merge_as(dir: &Path, main: &str, message: &str, commits: &Commits) -> Result<String, String> {
-    let with = With {
-        settings: vec![
-            format!("user.name={}", commits.name),
-            format!("user.email={}", commits.email),
-        ],
-        env: Vec::new(),
-    };
+/// commit of the engine's made with these words, by the `identity`, and with main's attributes ([`attributes_of`]), and
+/// gives the branch's head after it; a merge that fails is taken back. A file git does not track that stands where the
+/// merge writes a file is set aside first (`aside`), and put back where the merge fails; [`set_aside_for`] says which.
+pub(crate) async fn merge_as(dir: &Path, main: &str, message: &str, identity: &Identity) -> Result<String, String> {
+    let with = With::by(identity);
     let attributes = attributes_of(main);
     let args = [
         attributes.as_str(),
@@ -933,8 +992,9 @@ pub(crate) async fn work_messages(repo: &Path, base: &str, head: &str) -> Result
 
 /// Merges the work's branch into the main branch in the repository's own checkout, which must be on the main branch,
 /// hold no uncommitted change and no merge under way, by a commit named `name` in the words of the project's
-/// `commits` and ending with the lines that name the item and the work, and gives the head of the main branch after
-/// it: the merge commit, or, where the branch holds nothing the main branch does not, the head as it was. Where
+/// `commits` and ending with the lines that name the item and the work, by the installation's identity, and gives the
+/// head of the main branch after it: the merge commit, or, where the branch holds nothing the main branch does not, the
+/// head as it was. A branch that holds a commit not on main by anyone else is refused. Where
 /// `checked` names the commit the check passed, the branch's head must be that commit, and it is what is merged. A
 /// merge is refused while the repository's own configuration names a program git could run ([`configuration`]), as
 /// every act is. Where the merge fails, the merge it began is taken back.
@@ -1009,10 +1069,16 @@ pub async fn merge(
         let main = git(Git::Read, repo, &["rev-parse", "HEAD"]).await?;
         return Err(NotMerged::Moved { main, checked: head });
     }
+    // No commit by another than the installation's identity goes into main (decision
+    // every-commit-is-by-the-installations-identity).
+    let found = not_by(repo, "HEAD", &head, &project.identity).await?;
+    if let Some(why) = refused_not_by(&format!("the branch {}", place.reference()), &found, &project.identity) {
+        return Err(NotMerged::refused(why));
+    }
     let words = fill(&project.commits.merge, &[("branch", &place.branch), ("name", name)]);
     let message = whose.ending(&project.commits, &words);
     let args = ["merge", "--no-ff", "-m", &message, &head];
-    if let Err(mut why) = git(Git::Change, repo, &args).await {
+    if let Err(mut why) = git_with(Git::Change, repo, &With::by(&project.identity), &args).await {
         if merging().await? {
             why = with_abort(why, git(Git::Change, repo, &["merge", "--abort"]).await);
         }
