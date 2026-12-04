@@ -21,7 +21,9 @@ async fn each_act_is_taken_as_what_happened_to_the_work() {
     assert_eq!(post(router, ACTS, &json!({ "kind": "pause" })).await, done);
     assert_eq!(get_json(router, "/api/v1/works/2").await["summary"]["paused"], "owner");
     assert_eq!(post(router, ACTS, &json!({ "kind": "resume" })).await, done);
-    let opinion = json!({ "kind": "write", "block": "opinions", "content": "Keep it short.", "value": null });
+    let opinion = json!({
+        "kind": "write", "block": "opinions", "content": "Keep it short.", "value": null, "why": "The writer wants it short.",
+    });
     assert_eq!(post(router, ACTS, &opinion).await, done);
     let page = get_json(router, "/api/v1/works/2").await;
     let kinds: Vec<&str> = (page["steps"].as_array().unwrap().iter())
@@ -65,7 +67,9 @@ async fn an_act_that_cannot_be_taken_is_refused_with_why() {
         post(router, "/api/v1/works/9/acts", &json!({ "kind": "pause" })).await,
         (StatusCode::NOT_FOUND, error("There is no work W9."))
     );
-    let write = json!({ "kind": "write", "block": "code", "content": "fn main() {}", "value": null });
+    let write = json!({
+        "kind": "write", "block": "code", "content": "fn main() {}", "value": null, "why": "The code is ready.",
+    });
     assert_eq!(
         post(router, ACTS, &write).await,
         (unprocessable, error("People do not write the block `code`."))
@@ -251,7 +255,7 @@ async fn a_follow_an_unfollow_and_a_clear_are_taken_and_the_page_marks_what_is_n
     let router = &running.router;
     greeted(router).await;
     let done = (StatusCode::NO_CONTENT, Value::Null);
-    let opinion = |content: &str| json!({ "kind": "write", "block": "opinions", "content": content, "value": null });
+    let opinion = |content: &str| json!({ "kind": "write", "block": "opinions", "content": content, "value": null, "why": "A test writes it." });
     let reads = |page: &Value| -> Vec<Value> {
         (page["blocks"].as_array().unwrap().iter())
             .find(|b| b["name"] == "opinions")

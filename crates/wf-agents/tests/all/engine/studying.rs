@@ -133,6 +133,8 @@ fn a_clear_with_no_place_clears_all_that_is_new_and_one_up_to_a_place_leaves_wha
         "background",
         "--text",
         "What is to be studied, said more exactly.",
+        "--why",
+        "The first words left out a case.",
     ]);
     let shown = engine.says(&["show", "2"]);
     assert!(shown.contains(new), "{shown}");
