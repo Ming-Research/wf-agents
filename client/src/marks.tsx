@@ -405,22 +405,6 @@ export function ReceiptMark({ taken, words }: { taken: boolean; words: string })
   );
 }
 
-/// Whether the owner has read a message of the architect or a reply of a cell, drawn as `ReceiptMark` draws it and pressed to
-/// turn it: a click marks an unread message read, and a read one unread. `words` says on pointing which it is and what a
-/// press does, or, where the item is not followed and the engine marks none of its messages, why nothing does.
-export function ReadMark({ read, words, disabled, onToggle }: {
-  read: boolean;
-  words: string;
-  disabled: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <button type="button" className="cw-read" aria-pressed={read} disabled={disabled} title={words} onClick={onToggle}>
-      <ReceiptMark taken={read} words={words} />
-    </button>
-  );
-}
-
 /// A mark's name.
 export const markName = (key: MarkKey): string => MARKS[key].name;
 
