@@ -575,3 +575,35 @@ async fn only_the_workflows_that_report_steps_are_read_for_them() {
     assert!(!hub.github().calls().contains(&"artifact"), "no artifact was fetched");
     running.abort();
 }
+
+// A time in a file of seconds that the store cannot keep (the store's integers are signed 64-bit, SQLite's own: a step
+// of more than 9.2e15 seconds is none a clock measured) is a fault of the run's file, said by the reading of the
+// workflow as the other faults of a file are, and never passed on to the store, where keeping it would fail and stop
+// the engine. Reference: SQLite's INTEGER is a signed 64-bit integer (sqlite.org/datatype3.html); the engine keeps a
+// step's time in milliseconds. Fails where such a row is read as steps. Milliseconds.
+#[tokio::test]
+async fn a_time_the_store_cannot_keep_is_a_fault_of_the_file_and_no_steps_are_said() {
+    let unknown = "0123456789abcdef0123456789abcdef01234567";
+    for (what, seconds) in [("1e16 seconds", "1e16"), ("1e300 seconds", "1e300")] {
+        let hub = Hub::new().with(declaring(&[WORKFLOW]));
+        let file = format!("commit,command,step,unit,seconds\n{unknown},whole-rebuild,total,,{seconds}\n");
+        hub.github().scheduled(
+            WORKFLOW,
+            "main",
+            run_of(5, "success", 0),
+            vec![measuring_job(41)],
+            Some(("test-results", artifact(&file))),
+        );
+        let mut watched = watching(&hub, &[]);
+        let read = watched.reads.recv().await.unwrap();
+        assert_eq!(read.state, NightlyState::Unreadable, "{what}");
+        assert!(!read.held, "{what}: no wait mends it");
+        let said = read.why.as_deref().unwrap_or_default();
+        assert!(said.starts_with("run 5: ") && said.contains("seconds"), "{what}: {said}");
+        assert!(
+            watched.steps.try_recv().is_err(),
+            "{what}: nothing was said of its steps"
+        );
+        watched.running.abort();
+    }
+}

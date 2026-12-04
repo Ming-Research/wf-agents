@@ -443,6 +443,17 @@ class Verdict(Fixture):
     def test_a_file_that_cannot_be_read_is_red_too(self):
         self.assertEqual(wn.verdict(self.options("verdict")), 1)
 
+    # The reason of a failed case is the end of what a program printed, which may hold a character XML 1.0 does not allow
+    # (its production `Char`: the control characters but tab, line feed and carriage return), such as the escape of a
+    # coloured compiler message. The file must stay well-formed, or the one bad reason hides every other case: the
+    # verdict could not say which commits were not measured, nor the engine's reading of the failed run.
+    def test_a_reason_with_a_character_xml_does_not_allow_leaves_the_file_well_formed_and_each_case_named(self):
+        reason = "error: \x1b[31mred\x1b[0m\x00 and \x08 and \x0c in the output"
+        wn.write_results(self.out, [("a", 1.0, None), ("whole rebuild of x", 0.0, reason)])
+        root = ET.parse(self.out / wn.JOB / wn.JUNIT).getroot()
+        self.assertEqual([c.get("name") for c in root.iter("testcase")], ["a", "whole rebuild of x"])
+        self.assertEqual(wn.verdict(self.options("verdict")), 1)
+
 
 class Rows(unittest.TestCase):
     def test_two_units_of_one_name_add_up_and_a_value_under_nothing_is_nothing(self):
