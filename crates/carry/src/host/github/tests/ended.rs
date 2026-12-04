@@ -10,8 +10,8 @@ use super::*;
 
 // GitHub's list of jobs may say a job of a completed run is in progress, and then that it waits for a runner, as it does
 // for a run no machine has taken, and say so for good: neither is an end, so the jobs are waited for in both states, as
-// long as the time the run may take, and the run is then given back with the job as it stands, not said to have been
-// cancelled, since the engine cancelled nothing. The reference is the time the project's declaration gives (`too_long`),
+// long as the time the run may take, and the run is then given back with the job as it stands, said as GitHub lists it and
+// how long after the run it did, not said to have been cancelled, since the engine cancelled nothing. The reference is the time the project's declaration gives (`too_long`),
 // not the code's own. One run for both states: a wait that counts only one of them is given back when the job passes to
 // the other, or at the first read, and is below the lower bound.
 #[tokio::test]
@@ -45,11 +45,48 @@ async fn a_completed_run_whose_job_never_ends_is_given_back_after_the_time_it_ma
     });
     tokio::time::resume();
     let said = said.expect("said").expect("run");
-    assert!(said.contains("- lint: not complete"), "{said}");
+    assert!(
+        said.contains(
+            "- lint: GitHub still lists it as waiting for a runner, 1 second after it listed the run as completed"
+        ),
+        "{said}"
+    );
     assert!(!said.contains("did not complete within"), "{said}");
     // The jobs were waited for the time the run may take, not given back at the first read or when the job changed.
     assert!(began.elapsed() >= Duration::from_millis(900), "{:?}", began.elapsed());
     assert!(began.elapsed() < Duration::from_secs(30), "{:?}", began.elapsed());
+}
+
+// A job GitHub still lists as not ended when the wait for its run's jobs gave up says the state it is listed in and how
+// long after the run was listed as completed that was, in the words of run_tests (`job_unsettled`, `state_pending`,
+// `state_queued`); one not ended that no wait gave up on says it is not complete as before. Fails where the two states are
+// said alike, the time is left out, or a job no wait gave up on takes the new words.
+#[test]
+fn a_job_listed_as_not_ended_says_its_state_and_for_how_long_and_a_job_no_wait_gave_up_on_says_not_complete() {
+    let tool = tool();
+    let words = tool.result.as_ref().expect("the words of the result");
+    let line = |outcome, unsettled| {
+        super::super::fast::job_line(
+            words,
+            &Check {
+                unsettled,
+                ..check("lint", outcome)
+            },
+        )
+    };
+    let link = "https://github.example/checks/lint";
+    assert_eq!(
+        line(Outcome::Pending, Some(Duration::from_secs(5))),
+        format!("- lint: GitHub still lists it as in progress, 5 seconds after it listed the run as completed {link}")
+    );
+    assert_eq!(
+        line(Outcome::Queued, Some(Duration::from_secs(0))),
+        format!(
+            "- lint: GitHub still lists it as waiting for a runner, 0 seconds after it listed the run as completed {link}"
+        )
+    );
+    assert_eq!(line(Outcome::Pending, None), format!("- lint: not complete {link}"));
+    assert_eq!(line(Outcome::Queued, None), format!("- lint: not complete {link}"));
 }
 
 // A call withdrawn while the jobs of a completed run are read again, to wait for them to end, stops at once and gives
