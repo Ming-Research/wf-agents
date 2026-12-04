@@ -293,9 +293,9 @@ fn unchangeable_words(item: ItemNumber, why: &Unchangeable) -> String {
         ),
         Unchangeable::MergeInDoubt => format!(
             "the engine sent the request to merge the work of {item} and does not know whether it landed: the merge may \
-             be on main, so the work is not cancelled now. Its next round of the merge reads the pull request and finds \
-             out, so let the work go on; to keep it from merging, close its pull request on GitHub first, let the work \
-             go on so that the merge reads that, and cancel it then"
+             be on main, so the work is not cancelled now. Its next round of the merge asks GitHub what became of \
+             the request, so let the work go on; to keep it from merging, close its pull request on GitHub first, let the \
+             work go on so that the merge reads that, and cancel it then"
         ),
         Unchangeable::MergeLanded => format!(
             "the merge of the work of {item} has landed on main, so it is neither cancelled nor ended as merged outside \

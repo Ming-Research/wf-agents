@@ -308,8 +308,8 @@ fn a_merge_the_engine_made_is_kept_once_for_each_pair_of_commits_and_starts_noth
 }
 
 // A merge request the engine is about to send is kept at a place and a moment of its own for each request, and runs no
-// cell; its answer is kept for the latest request of the pull request that has none, which asked to merge the commit
-// where one is named, and for none where there is no such request: said again, it is not kept twice.
+// cell; its answer is kept for the latest request of the pull request that has none and asked to merge the commit
+// named, and for none where there is no such request: said again, it is not kept twice.
 #[test]
 fn a_merge_request_and_its_answer_are_kept_each_at_a_place_of_its_own_and_an_answer_with_no_request_is_kept_for_none() {
     let (mut w, ..) = W::requested();
@@ -317,16 +317,16 @@ fn a_merge_request_and_its_answer_are_kept_each_at_a_place_of_its_own_and_an_ans
         pull,
         checked: checked.to_string(),
     };
-    let settled = |pull: u64, checked: Option<&str>, landed: bool| Event::MergeSettled {
+    let settled = |pull: u64, checked: &str, landed: bool| Event::MergeSettled {
         pull,
-        checked: checked.map(str::to_string),
+        checked: checked.to_string(),
         landed,
     };
     let started = w.work.records.started.len();
     let moments = w.work.moments.len();
     // An answer with no request is kept for none.
     let before = w.work.clone();
-    assert_eq!(w.on(settled(7, None, false)), vec![]);
+    assert_eq!(w.on(settled(7, "c0ffee", false)), vec![]);
     assert!(w.work.merge_settled.is_empty());
     assert_eq!(w.work.merge_sent, before.merge_sent);
     assert_eq!(w.on(sent(7, "c0ffee")), vec![]);
@@ -334,13 +334,13 @@ fn a_merge_request_and_its_answer_are_kept_each_at_a_place_of_its_own_and_an_ans
     assert_eq!(w.work.moments.len(), moments + 1, "kept as a moment of its own");
     assert!(w.work.merge_may_have_landed(), "the request has no answer");
     // An answer for another commit, or another pull request, is the answer of no request.
-    w.on(settled(7, Some("beef"), true));
-    w.on(settled(8, None, true));
+    w.on(settled(7, "beef", true));
+    w.on(settled(8, "c0ffee", true));
     assert!(w.work.merge_settled.is_empty());
-    // A refusal answers the latest request of the pull request whatever commit it asked for, once.
-    w.on(settled(7, None, false));
+    // An answer for the commit the request asked for answers it, once.
+    w.on(settled(7, "c0ffee", false));
     let answered = w.work.tick().0 - 1;
-    w.on(settled(7, None, true));
+    w.on(settled(7, "c0ffee", true));
     assert_eq!(w.work.tick().0 - 1, answered, "answered once");
     let kept: Vec<(u64, u64, bool)> = (w.work.merge_settled.iter())
         .map(|s| (s.at.0, s.sent.0, s.landed))
@@ -349,9 +349,99 @@ fn a_merge_request_and_its_answer_are_kept_each_at_a_place_of_its_own_and_an_ans
     assert!(!w.work.merge_may_have_landed(), "answered as not landed");
     // A second request is another request, and its answer says it landed.
     w.on(sent(7, "c0ffee"));
-    w.on(settled(7, Some("c0ffee"), true));
+    w.on(settled(7, "c0ffee", true));
     assert!(w.work.merge_landed());
     assert_eq!(w.work.records.started.len(), started, "no cell runs for it");
+}
+
+// What the GitHub host says as it finds out what became of requests whose answers were cut off, in the order it says it,
+// leaves each request with the answer GitHub's account gives it, and a work holds the merge in doubt until every
+// request is answered. `MergesNotLanded` answers each request of the pull request that has no answer, one entry each, and
+// none of another pull request's; said where none waits, it keeps nothing. Fails where a request is left unanswered
+// or answered the other way, or where an answer is kept for the wrong request.
+#[test]
+fn what_the_host_says_of_requests_with_cut_answers_leaves_each_request_with_its_own_answer() {
+    let (mut w, ..) = W::requested();
+    let sent = |pull: u64| Event::MergeSent {
+        pull,
+        checked: "c0ffee".to_string(),
+    };
+    let settled = |landed: bool| Event::MergeSettled {
+        pull: 7,
+        checked: "c0ffee".to_string(),
+        landed,
+    };
+    let answers = |w: &W| -> Vec<(u64, bool)> { (w.work.merge_settled.iter()).map(|s| (s.sent.0, s.landed)).collect() };
+    // Said where no request waits, nothing is kept.
+    let before = w.work.clone();
+    assert_eq!(w.on(Event::MergesNotLanded { pull: 7 }), vec![]);
+    assert_eq!(w.work, before);
+    // The first request's answer was cut off; the next round sent a second, which GitHub answered with the pending
+    // first: the second is not taken, and the first merged the pull request.
+    w.on(sent(7));
+    let first = w.work.tick().0 - 1;
+    w.on(sent(7));
+    let second = w.work.tick().0 - 1;
+    w.on(sent(8));
+    let other = w.work.tick().0 - 1;
+    w.on(settled(false));
+    assert_eq!(
+        answers(&w),
+        [(second, false)],
+        "the latest request with no answer is the second"
+    );
+    assert!(w.work.merge_may_have_landed());
+    w.on(settled(true));
+    assert_eq!(answers(&w), [(second, false), (first, true)], "then the first");
+    assert!(w.work.merge_landed());
+    // A pull request merges once: no other request of it landed, and a request of another pull request is its own.
+    w.on(sent(7));
+    let third = w.work.tick().0 - 1;
+    w.on(Event::MergesNotLanded { pull: 7 });
+    assert_eq!(
+        answers(&w),
+        [(second, false), (first, true), (third, false)],
+        "one entry for each request that had none, and none for the other pull request's"
+    );
+    assert!(w.work.merge_sent.iter().any(|m| m.at.0 == other));
+    assert_eq!(w.on(Event::MergesNotLanded { pull: 7 }), vec![]);
+    assert_eq!(answers(&w).len(), 3, "said again, it keeps nothing");
+}
+
+// A request whose answer was cut off and one lost before GitHub, then a request that merges: the work is in doubt till
+// the merging request says the earlier ones did not land, and then holds the merge as landed. The same events, with
+// the earlier request that landed shown merged late: the failed request is answered by its own failure, the earlier
+// one by the read. Fails where the earlier request is left unanswered or taken for not landed where it landed.
+#[test]
+fn a_request_that_merges_answers_the_earlier_requests_of_the_pull_request_as_not_landed() {
+    let (mut w, ..) = W::requested();
+    let sent = Event::MergeSent {
+        pull: 7,
+        checked: "c0ffee".to_string(),
+    };
+    let settled = |landed: bool| Event::MergeSettled {
+        pull: 7,
+        checked: "c0ffee".to_string(),
+        landed,
+    };
+    w.on(sent.clone());
+    w.on(sent.clone());
+    assert!(w.work.merge_may_have_landed());
+    w.on(settled(true));
+    w.on(Event::MergesNotLanded { pull: 7 });
+    let kept: Vec<(bool, u64)> = (w.work.merge_settled.iter()).map(|s| (s.landed, s.sent.0)).collect();
+    let (first, second) = (w.work.merge_sent[0].at.0, w.work.merge_sent[1].at.0);
+    assert_eq!(kept, [(true, second), (false, first)]);
+    // Late shown: the request that failed is answered not landed, then the earlier one landed.
+    let (mut w, ..) = W::requested();
+    w.on(sent.clone());
+    w.on(sent);
+    w.on(settled(false));
+    w.on(settled(true));
+    w.on(Event::MergesNotLanded { pull: 7 });
+    let kept: Vec<(bool, u64)> = (w.work.merge_settled.iter()).map(|s| (s.landed, s.sent.0)).collect();
+    let (first, second) = (w.work.merge_sent[0].at.0, w.work.merge_sent[1].at.0);
+    assert_eq!(kept, [(false, second), (true, first)]);
 }
 
 // A fork of a round's session that ended is kept with the run and the round it was asked of and what it took, at a place

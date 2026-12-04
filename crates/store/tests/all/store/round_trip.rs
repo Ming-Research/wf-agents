@@ -1028,7 +1028,7 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
     d.on(sent());
     d.on(Event::MergeSettled {
         pull: 7,
-        checked: Some("0123abc".to_string()),
+        checked: "0123abc".to_string(),
         landed: false,
     });
     d.on(sent());
