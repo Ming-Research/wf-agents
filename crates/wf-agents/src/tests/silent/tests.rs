@@ -670,3 +670,78 @@ fn a_result_inside_other_patterns_is_not_found_where_every_other_case_is_matched
     ];
     assert_eq!(flagged(&matched), Vec::<String>::new());
 }
+
+#[test]
+fn a_cfg_of_test_inside_any_on_its_own_is_a_test_cfg() {
+    // `any(test)` holds in a test build and in no other build, as `test` does, so `helper` is a test module and its file
+    // is named. The Rust Reference gives `any` with one predicate the meaning of that predicate.
+    let (dir, paths) = written(&[
+        ("src/lib.rs", "#[cfg(any(test))]\nmod helper;\n"),
+        ("src/helper.rs", BARE),
+    ]);
+    let failures = test_module_failures(dir.path(), &paths, &paths, &[]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].contains("src/helper.rs"), "{failures:?}");
+}
+
+#[test]
+fn a_cfg_of_test_under_two_nots_is_a_test_cfg() {
+    // `not(not(test))` holds exactly in a test build, so `helper` is a test module and its file is named.
+    let (dir, paths) = written(&[
+        ("src/lib.rs", "#[cfg(not(not(test)))]\nmod helper;\n"),
+        ("src/helper.rs", BARE),
+    ]);
+    let failures = test_module_failures(dir.path(), &paths, &paths, &[]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].contains("src/helper.rs"), "{failures:?}");
+}
+
+#[test]
+fn a_cfg_that_can_hold_outside_a_test_build_is_no_test_cfg() {
+    // Control: each of these holds in a build that is not a test build, so none of the three modules is a test module.
+    let (dir, paths) = written(&[
+        (
+            "src/lib.rs",
+            "#[cfg(not(test))]\nmod prod;\n#[cfg(any(test, feature = \"x\"))]\nmod either;\n#[cfg(feature = \"test\")]\nmod named;\n",
+        ),
+        ("src/prod.rs", BARE),
+        ("src/either.rs", BARE),
+        ("src/named.rs", BARE),
+    ]);
+    let failures = test_module_failures(dir.path(), &paths, &paths, &[]);
+    assert_eq!(failures, Vec::<String>::new());
+}
+
+#[test]
+fn a_test_module_of_a_file_in_a_directory_named_examples_nested_in_src_is_named_under_that_file() {
+    // Cargo's `examples` directory is at the package root, not inside `src`, so `net/examples/x.rs` is an ordinary module
+    // whose modules lie in `net/examples/x/`. Its test module `helper` is therefore `net/examples/x/helper.rs`, which
+    // follows neither name and is named.
+    let (dir, paths) = written(&[
+        ("src/lib.rs", "fn main() {}\n"),
+        ("src/net/examples/x.rs", "#[cfg(test)]\nmod helper;\n"),
+        ("src/net/examples/x/helper.rs", BARE),
+    ]);
+    let failures = test_module_failures(dir.path(), &paths, &paths, &[]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].contains("src/net/examples/x/helper.rs"), "{failures:?}");
+}
+
+#[test]
+fn a_path_in_an_inline_module_of_a_file_in_a_tests_directory_nested_in_src_is_taken_from_that_file() {
+    // `net/tests/x.rs` is an ordinary module, not a target, so a `#[path]` in its inline module `inner` is taken from
+    // `net/tests/x/inner/`: `../z.rs` is `net/tests/x/z.rs`, which the declaration names. The guard reads the file as
+    // a mod-rs file and takes `net/tests/z.rs`, which the declaration does not name, and so it fails a test path.
+    let (dir, paths) = written(&[
+        ("src/lib.rs", "fn main() {}\n"),
+        (
+            "src/net/tests/x.rs",
+            "mod inner {\n    #[cfg(test)]\n    #[path = \"../z.rs\"]\n    mod helper;\n}\n",
+        ),
+        ("src/net/tests/x/z.rs", BARE),
+    ]);
+    let sources = vec![paths[0].clone()];
+    let declared = vec![paths[2].clone()];
+    let failures = test_module_failures(dir.path(), &paths, &sources, &declared);
+    assert_eq!(failures, Vec::<String>::new());
+}
