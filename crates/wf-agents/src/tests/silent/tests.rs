@@ -358,8 +358,8 @@ fn a_module_under_a_cfg_that_holds_only_in_test_builds_is_a_test_module() {
 #[test]
 fn the_check_on_a_git_repository_names_what_its_declaration_leaves_out() {
     // The one sample that runs the whole line: the declaration, the files git lists under its pathspecs, and the
-    // judgment. The others hand `test_module_failures` a table of files, so only this one shows that `test_module_check`
-    // takes each table from the right place. It runs git because `ls-files` is how the check lists files, with the same
+    // judgment. The others hand `test_module_failures` a table of files, so only this one shows that
+    // `test_module_check` takes each table from the right place. It runs git because `ls-files` is how the check lists files, with the same
     // pathspec rules as the engine's check of a `tests_only` change; a matcher written here would drift from those.
     let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
     let root = dir.path();
@@ -382,8 +382,8 @@ fn the_check_on_a_git_repository_names_what_its_declaration_leaves_out() {
         "wf-agents.toml",
         "[tests]\npaths = [\":(glob)crates/**/tests.rs\", \":(glob)crates/**/tests/**\"]\n",
     );
-    // `helper` follows no name, so its file is named. `tests.rs` is a test path, and its `#[path]` to `prod.rs` leaves the
-    // test paths, so it is named too.
+    // `helper` follows no name, so its file is named. `tests.rs` is a test path, and its `#[path]` to `prod.rs`
+    // leaves the test paths, so it is named too.
     write(
         "crates/a/src/lib.rs",
         "#[cfg(test)]\nmod helper;\n#[cfg(test)]\nmod tests;\n",
