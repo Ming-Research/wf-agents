@@ -873,12 +873,12 @@ fn mod_rs(path: &Path) -> bool {
     let (dir, outer) = (dir_name(path, 1), dir_name(path, 2));
     // A file directly in a target directory: `bin` inside `src`, or `examples`, `benches` or `tests` outside it.
     let target = |dir: &str, outer: &str| {
-        (dir == "bin" && outer == "src") || (matches!(dir, "examples" | "benches" | "tests") && outer != "src")
+        (dir == "bin" && outer == "lib") || (matches!(dir, "benches" | "tests") && outer != "src")
     };
     match name {
         "mod.rs" | "build.rs" => true,
         "lib.rs" => dir == "src" || target(dir, outer),
-        "main.rs" => dir == "src" || target(dir, outer) || target(outer, dir_name(path, 3)),
+        "main.rs" => dir == "src" || target(dir, outer),
         _ => target(dir, outer),
     }
 }
