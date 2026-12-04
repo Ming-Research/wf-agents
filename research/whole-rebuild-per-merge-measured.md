@@ -174,3 +174,36 @@ line of the history of the same step and unit (decisions `a-line-comes-from-the-
 measurement reports, for the total and for each unit of 0.5 s or more, its largest reading over its median. That says
 how far above the usual readings the line drawn from the history will stand, so it says which rises the nightly
 measurement can show.
+
+## What the third measurement found
+
+Run 47235424808, 3 December 2026, on a commit whose `measure/rust-build` ran `research/whole-rebuild-gated.py` (not
+kept), on one runner of the build machine (32 processors), under the gate (`measure-gate: the machine is quiet after 0
+s of waiting`). Main's commit d208ac79d was built from nothing in the prepare phase in each of the three checkouts of the
+measure workflow, and measured once in each of the 15 runs of the time phase (five pairs, three sides): fifteen
+readings of one commit, in three build directories. Before each reading the load average of one minute was 2.1 at the
+median (5.9 at most) and 6 runner jobs were running, as they were held off only from starting. No measured build
+compiled a third-party crate. One measurement took 14.8 s by the clock and 37.8 processor seconds at the median.
+
+The totals, in the order taken: 11.27, 11.28, 11.36, 11.33, 11.30, 11.30, 11.37, 11.59, 11.30, 11.32, 11.33, 11.36,
+11.33, 11.41, 11.39. Their median is 11.33 s, their swing 2.8 in a hundred and the largest over the median 2.3.
+
+Seven units have a median of 0.5 s or more:
+
+| Unit | Median (s) | Swing | Largest over the median |
+|---|---|---|---|
+| carry's tests in its sources | 2.02 | 3.7 | 2.7 |
+| web's tests in its sources | 1.27 | 1.4 | 0.5 |
+| web's test program `all` | 0.81 | 8.4 | 7.6 |
+| the binary's tests in its sources | 0.69 | 10.2 | 8.4 |
+| driver's tests in its sources | 0.62 | 1.3 | 0.7 |
+| carry's test program `all` | 0.57 | 11.7 | 10.2 |
+| driver's test program `all` | 0.56 | 1.8 | 0.7 |
+
+Of the 23 other units, the largest swing is 8.7 in a hundred (the binary's test program `all`, 0.33 s) and, from 0.1 s
+up, the largest over the median is 6.2 (decide's test program `all`, 0.25 s).
+
+By the criterion: the total passes, 2.8 in a hundred against 5, where one build without the gate swung 25.4 and the
+smallest of five 9.0. The units do not: two of the seven units of 0.5 s or more swing by more than 10 in a hundred (the
+binary's tests in its sources, 10.2, and carry's test program `all`, 11.7), against at most one in ten, which is none
+of seven. So one build under the gate is rejected by the rule as it is written, for its units.
