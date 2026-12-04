@@ -179,8 +179,9 @@ impl Looks {
     }
 
     /// The jobs of the run as a look sent now finds them, sent without the entity tag of the last answer: an answer is
-    /// always the list GitHub gives now, never GitHub's word that the list the last answer gave has not changed. The
-    /// answer is kept as the last look's, so that the polls of a wait after it read from it.
+    /// always the list GitHub gives now, never GitHub's word that the list the last answer gave has not changed, and an
+    /// answer that says so is refused. The answer is kept as the last look's, so that the polls of a wait after it read
+    /// from it.
     pub(super) async fn jobs_afresh(&self, api: &impl Api, run: u64) -> Result<Vec<Check>, Failed> {
         let seen = {
             // default: a poisoned lock is taken over because the map of looks it guards is still sound.
@@ -194,9 +195,13 @@ impl Looks {
                 seen.jobs = jobs;
                 seen.tag = tag;
             }
-            // Sent with no tag, GitHub has nothing to say it has not changed since; an answer that says so keeps what
-            // the last look found, which is the best that can be said.
-            Jobs::Unchanged => {}
+            // Sent with no tag, GitHub has nothing to say it has not changed since: the list kept from the last look may
+            // be none, which would read as every job ended.
+            Jobs::Unchanged => {
+                return Err(Failed::from(format!(
+                    "GitHub answered the look at the jobs of run {run} as unchanged, though it was sent no entity tag"
+                )));
+            }
         }
         seen.at = Some(sent);
         Ok(seen.jobs.clone())

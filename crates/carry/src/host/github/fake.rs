@@ -89,6 +89,9 @@ struct Kept {
     /// Whether each look at the jobs of a run that sends an entity tag is answered as unchanged, whatever the jobs are
     /// now, as an old answer GitHub keeps confirming is.
     confirms_jobs: bool,
+    /// Whether each look at the jobs of a run is answered as unchanged, one that sends no entity tag too, as GitHub
+    /// never does.
+    confirms_every_look_at_jobs: bool,
     /// How many looks at the jobs of a run were sent with no entity tag.
     jobs_afresh: usize,
     /// The looks at a run by its number, in order.
@@ -634,6 +637,12 @@ impl Fake {
         self.kept().confirms_jobs = true;
     }
 
+    /// Has each look at the jobs of a run from now on be answered as unchanged, one that sends no entity tag too, which
+    /// GitHub never does.
+    pub(crate) fn confirm_every_look_at_the_jobs_as_unchanged(&self) {
+        self.kept().confirms_every_look_at_jobs = true;
+    }
+
     /// How many looks at the jobs of a run were sent with no entity tag.
     pub(crate) fn jobs_looked_afresh(&self) -> usize {
         self.kept().jobs_afresh
@@ -1133,7 +1142,8 @@ impl Api for Fake {
         if tag.is_none() {
             kept.jobs_afresh += 1;
         }
-        let counted = tag != Some(now.as_str()) && !(kept.confirms_jobs && tag.is_some());
+        let counted =
+            tag != Some(now.as_str()) && !(kept.confirms_jobs && tag.is_some()) && !kept.confirms_every_look_at_jobs;
         kept.jobs_looked.push(Looked {
             counted,
             at: tokio::time::Instant::now(),

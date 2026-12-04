@@ -178,6 +178,24 @@ async fn an_old_answer_confirmed_unchanged_does_not_hold_back_the_result_of_a_co
     );
 }
 
+// A look at a completed run's jobs sends no entity tag, so GitHub cannot say it is unchanged: an answer that says so is
+// refused and said, never taken as the jobs of the last look, which may be none and so read as every job ended.
+// Reference: GitHub's conditional requests answer 304 only to a request that carries an entity tag.
+#[tokio::test]
+async fn an_answer_of_unchanged_to_a_look_at_a_completed_runs_jobs_that_sent_no_entity_tag_is_refused() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    hub.github()
+        .fast(&head, vec![passed("lint")], Some(("test-results", junit_green())));
+    hub.github().confirm_every_look_at_the_jobs_as_unchanged();
+    let asked = named(&["tools::tests::a"], &["lint"]);
+    let refused = hub.named_check(&asked).await.expect_err("refused");
+    assert!(
+        refused.contains("as unchanged, though it was sent no entity tag"),
+        "{refused}"
+    );
+}
+
 // Where the line of the history is nought, as it is where the list is hardly ever behind, a run whose job is listed as
 // not ended is given back after one more read, and the result says so in the words of the job's state; asked again, the
 // job ended, it says it passed. Reference: the words of run_tests (flow/agents/tools/run_tests.toml, `job_unsettled`).
