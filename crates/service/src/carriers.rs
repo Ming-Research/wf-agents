@@ -30,7 +30,7 @@ use engine::{Came, Event};
 use flow::{CellSpec, Compiled, Kind};
 use store::{AccountKind, Item, WorkNumber};
 use tokio::sync::{mpsc, oneshot, watch};
-use work::{Fill, Given, Left, Measures, RanOn, Spent, Time, Why, Work};
+use work::{Fill, Given, Left, Measures, RanOn, Spent, Time, Took, Why, Work};
 
 use crate::Message;
 
@@ -135,8 +135,8 @@ pub trait Rounds: Send + Sync {
     /// process of the engine that ended, and what it took is what its stream says, as far as the carrier kept it; not
     /// known where that cannot be read. It is called off the loop, as [`Rounds::fork`] is, once as the engine starts for
     /// each such fork. Rounds carried out in no session have no fork, and say what they took is not known, as by default.
-    fn fork_left(&self, _left: ForkLeft) -> Pin<Box<dyn Future<Output = Spent> + Send + '_>> {
-        Box::pin(async { Spent::not_known() })
+    fn fork_left(&self, _left: ForkLeft) -> Pin<Box<dyn Future<Output = Took> + Send + '_>> {
+        Box::pin(async { Took::not_known() })
     }
 
     /// Sends the session a keep-warm ping, which only keeps its prompt cache from letting it go while its line waits:
@@ -253,14 +253,14 @@ pub struct ForkLeft {
     pub n: usize,
 }
 
-/// Why a fork could not be asked or gave no answer, what its program cost where it ran, and how many processes it
+/// Why a fork could not be asked or gave no answer, what its program took where it ran, and how many processes it
 /// left running in its group as it ended, which were stopped: a fork that ran spent money whether or not it answered,
 /// and that is recorded with the work, as what it left is. A fork refused before its program ran cost nothing and has
 /// none, and left nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ForkFailed {
     pub why: String,
-    pub spent: Option<Spent>,
+    pub took: Option<Took>,
     pub left: usize,
 }
 
@@ -268,7 +268,7 @@ impl From<String> for ForkFailed {
     fn from(why: String) -> Self {
         ForkFailed {
             why,
-            spent: None,
+            took: None,
             left: 0,
         }
     }
@@ -283,31 +283,31 @@ impl From<&str> for ForkFailed {
 impl std::fmt::Display for ForkFailed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.why)?;
-        match &self.spent {
-            Some(spent) if spent.unpriced => write!(
+        match &self.took {
+            Some(took) if took.unpriced => write!(
                 f,
                 " It cost more than ${:.4}: what some of its calls cost is not known.",
-                spent.usd_micros as f64 / 1e6
+                took.usd_micros as f64 / 1e6
             ),
-            Some(spent) => write!(f, " It cost ${:.4}.", spent.usd_micros as f64 / 1e6),
+            Some(took) => write!(f, " It cost ${:.4}.", took.usd_micros as f64 / 1e6),
             None => Ok(()),
         }
     }
 }
 
 /// What a fork answered: its return, as JSON, where it wrote one, and what its program said at its end; what the fork
-/// cost and its tokens; what its first call read from the cache, and what the session held as the fork
-/// began, the context the round it begins at ended with, in tokens, where each is known; how many minutes before the
-/// cache had let go what the fork begins with, where it had: the last call that read it was more than the cache's life
-/// before; the round asked of, by run and number; the later rounds of the session, which the fork leaves out, beginning
-/// at that round's end; the file the answer is kept in; the account the fork ran under, and why that is the account in
-/// use and not the session's, where it is; and what the service said of the usage of that account, none where
-/// it named none.
+/// took, its cost and tokens, which are all of a round's spend that a fork keeps; what its first call read from the
+/// cache, and what the session held as the fork began, the context the round it begins at ended with, in tokens, where
+/// each is known; how many minutes before the cache had let go what the fork begins with, where it had: the last call
+/// that read it was more than the cache's life before; the round asked of, by run and number; the later rounds of the
+/// session, which the fork leaves out, beginning at that round's end; the file the answer is kept in; the account the
+/// fork ran under, and why that is the account in use and not the session's, where it is; and what the service said of
+/// the usage of that account, none where it named none.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Forked {
     pub answer: Option<String>,
     pub text: String,
-    pub spent: Spent,
+    pub took: Took,
     pub read: Option<u64>,
     pub held: Option<u64>,
     pub expired: Option<u64>,
@@ -1681,6 +1681,65 @@ mod tests {
         let told = |kind| messages(carriers.told(Some(kind), WorkNumber(1), RunId(1), 1).unwrap());
         assert_eq!(told(Kind::Agent), ["an agent's"]);
         assert_eq!(told(Kind::Engine), ["an act's"]);
+    }
+
+    /// Rounds in which, of every round, an agent did these things, read from the mark on, the mark counting what was
+    /// read; or where reading them fails.
+    struct Did(Result<Vec<(usize, Doing)>, &'static str>);
+
+    impl Rounds for Did {
+        fn give(&self, _: Round, _: RoundReply) {}
+
+        fn stop(&self, _: Round, _: RoundReply) {}
+
+        fn doing(&self, _: WorkNumber, _: RunId, _: usize, from: Mark) -> Result<Doings, String> {
+            let done = self.0.clone().map_err(str::to_string)?;
+            let read = usize::try_from(from.at).unwrap();
+            Ok(Doings {
+                next: Mark {
+                    attempt: 1,
+                    at: done.len() as u64,
+                },
+                done: done[read..].to_vec(),
+            })
+        }
+    }
+
+    fn did(
+        agents: Result<Vec<(usize, Doing)>, &'static str>,
+        acts: Result<Vec<(usize, Doing)>, &'static str>,
+    ) -> Carriers {
+        let mut carriers = carriers(None, None);
+        carriers.agents = Arc::new(Did(agents));
+        carriers.acts = Arc::new(Did(acts));
+        carriers
+    }
+
+    // What the agent of a round did is read from the carrier of its cell's kind; for a cell of no kind known, from the
+    // first carrier that has anything of it from the mark on, the agents' carrier before the acts'; and a carrier that
+    // cannot read what it kept says why, which the first carrier that has something does not hide. Fails where the kind
+    // is not looked at, where a carrier with something is passed over for the next, or where one that fails is.
+    #[test]
+    fn what_the_agent_of_a_round_did_is_read_from_the_carrier_of_its_cells_kind_or_the_first_that_has_something() {
+        let said = |text: &str| (1, Doing::Said(text.to_string()));
+        let key = (WorkNumber(1), RunId(1), 1);
+        let things = |carriers: &Carriers, kind| carriers.doing(kind, key, Mark::default()).map(|d| d.done);
+        let both = did(Ok(vec![said("agent")]), Ok(vec![said("act")]));
+        assert_eq!(things(&both, Some(Kind::Agent)), Ok(vec![said("agent")]));
+        assert_eq!(things(&both, Some(Kind::Engine)), Ok(vec![said("act")]));
+        assert_eq!(things(&both, None), Ok(vec![said("agent")]));
+        let acts_alone = did(Ok(Vec::new()), Ok(vec![said("act")]));
+        assert_eq!(things(&acts_alone, None), Ok(vec![said("act")]));
+        assert_eq!(things(&acts_alone, Some(Kind::Agent)), Ok(Vec::new()));
+        let none = did(Ok(Vec::new()), Ok(Vec::new()));
+        assert_eq!(things(&none, None), Ok(Vec::new()));
+        let broken = did(Err("rounds/1/1-1.stream.jsonl: Is a directory"), Ok(vec![said("act")]));
+        assert_eq!(
+            things(&broken, None),
+            Err("rounds/1/1-1.stream.jsonl: Is a directory".to_string())
+        );
+        let after = did(Ok(vec![said("agent")]), Err("never read"));
+        assert_eq!(things(&after, None), Ok(vec![said("agent")]));
     }
 
     #[test]

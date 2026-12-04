@@ -5,6 +5,7 @@
 use driver::history::Scope;
 use driver::judged::Judged;
 use engine::RanOn;
+use flow::Compiled;
 use work::Measures;
 
 use super::*;
@@ -67,7 +68,10 @@ fn ends(h: &mut H, work: WorkNumber, ms: u64, usd: u64, came: Came) -> Vec<Todo>
     );
     h.clock = began + ms - 1000;
     let spent = Spent {
-        usd_micros: usd,
+        took: Took {
+            usd_micros: usd,
+            ..Took::NOTHING
+        },
         ..Spent::NOTHING
     };
     h.on(work, Event::Returned { run, came, spent })
@@ -588,4 +592,85 @@ fn a_cell_asking_for_calls_a_second_time_waits_at_the_line_of_the_history_and_th
         kept.work.records.returned[0].calls_line, line,
         "the row of two that was let go on is not a third row of the history"
     );
+}
+
+/// The flow `plain` as a first version, with its cells numbered.
+fn plain_numbered() -> Compiled {
+    plain_as(["W1", "M1"], "")
+}
+
+/// The flow `plain` as a later version, whose two cells are renumbered to stages of their own and nothing else differs.
+fn plain_renumbered() -> Compiled {
+    plain_as(["V1", "N1"], r#"earlier_ids = [{ ids = { W1 = "V1", M1 = "N1" } }]"#)
+}
+
+/// The cell of the flow with this id.
+fn cell_of<'a>(compiled: &'a Compiled, id: &str) -> &'a flow::CellSpec {
+    (compiled.cells.iter()).find(|c| c.id.as_str() == id).expect("the cell")
+}
+
+// What works that ended on an earlier version add to the histories their flow's lines are drawn from is counted for the
+// cells they are now, read through the renumbering since (decision `a-move-is-read-through-the-renumberings`, principle
+// the-past-as-it-ran): the rounds each of them was judged by, the rows of runs that only asked for calls, and the rounds
+// of the engine's act that came back. Three works go through the writer, which asks for a tool once, and the merge; the
+// flow then gets a version that renumbers both cells. Reference: what each read gave as the works were on the version
+// they ran, and the line of the history by hand: three merges of four seconds are a line of four seconds, and a row of
+// one run each is a line of one. Fails where a cell is read under the id the work recorded, which the flow installed has
+// no longer: the third work is judged by nothing, the writer has no line of calls, and the merge has no line of time.
+#[test]
+fn what_works_ended_on_an_earlier_version_add_to_the_histories_counts_for_the_cells_they_are_now() {
+    let mut h = H::with_policy(vec![plain_numbered()], SLOTS, Some(policy));
+    // The works are built as the other tests of this module build theirs, and what this one is about is what a start
+    // makes of them: the harness checks all the store holds once, as the engine starts on the later version, and not
+    // after each of the calls that build the works.
+    h.checking = false;
+    let mut third = None;
+    for (ms, usd) in [(10_000, 1_000), (20_000, 2_000), (100_000, 50_000)] {
+        let (work, _) = call(&mut h, Some((2_000, "result".to_string())));
+        ends(&mut h, work, ms, usd, hands_in(&[("text", None)]));
+        merges(&mut h, work, 4_000);
+        assert_eq!(h.decision(work), Decision::Ended(End::Merged));
+        third = Some(work);
+    }
+    let third = third.expect("a work");
+    let (_, fresh) = h.add_let_on(new_item("a", &[], "plain"));
+    let now = Time(h.clock);
+    let judged_of = |h: &H| -> Vec<String> {
+        (h.d().judged(None, now).rounds.iter())
+            .filter(|((work, ..), _)| *work == third)
+            .map(|(key, round)| format!("{key:?} {round:?}"))
+            .collect()
+    };
+    let before = judged_of(&h);
+    assert!(
+        before.len() >= 3 && before.iter().any(|round| round.contains("Some(Against")),
+        "the third work's writer rounds and merge are judged by those before it: {before:?}"
+    );
+    let line = decide::CallsLine {
+        allowed: 1,
+        samples: 3,
+        whole_flow: false,
+    };
+    assert_eq!(h.d().calls_line(fresh, &"W1".into()), Some(line));
+    let numbered = plain_numbered();
+    assert_eq!(h.d().lines(fresh, cell_of(&numbered, "M1")).act_time, Some(4_000.0));
+
+    h.checking = true;
+    h.install(vec![plain_renumbered()]);
+    // The work every other stands under is of the flow that is the same in both versions, and stays on it.
+    let ended: Vec<_> = (h.d().works())
+        .filter(|k| k.head.flow == "plain" && k.head.number != fresh)
+        .collect();
+    assert_eq!(ended.len(), 3, "the three works that merged");
+    for work in ended {
+        assert!(!work.on.installed(), "work {} ended on its version", work.head.number.0);
+    }
+    assert_eq!(
+        judged_of(&h),
+        before,
+        "the third work is judged as it was by the rounds of the same cells"
+    );
+    assert_eq!(h.d().calls_line(fresh, &"V1".into()), Some(line));
+    let renumbered = plain_renumbered();
+    assert_eq!(h.d().lines(fresh, cell_of(&renumbered, "N1")).act_time, Some(4_000.0));
 }

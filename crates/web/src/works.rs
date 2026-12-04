@@ -2218,7 +2218,7 @@ impl ForkPage {
         ForkPage {
             answer: forked.answer,
             text: forked.text,
-            usd_micros: forked.spent.usd_micros,
+            usd_micros: forked.took.usd_micros,
             read: forked.read,
             held: forked.held,
             expired: forked.expired,
@@ -3457,7 +3457,8 @@ impl Spent {
     /// What a round, a keep-warm ping or a fork took as its record says it, counted as one round that was under way
     /// this long. A record that says it wrote more tokens to the cache than it sent and did not read from it is
     /// broken.
-    pub(crate) fn of(took: &work::Spent, working_ms: u64) -> Result<Spent, Broken> {
+    pub(crate) fn of(spent: &work::Spent, working_ms: u64) -> Result<Spent, Broken> {
+        let took = &spent.took;
         let (input_tokens, cache_written_tokens, unsplit_tokens) = match took.cache_written_tokens {
             Some(written) => match took.uncached_tokens.checked_sub(written) {
                 Some(fresh) => (fresh, written, 0),
@@ -5755,11 +5756,14 @@ pub(crate) mod tests {
     #[test]
     fn a_record_tells_the_cache_written_from_the_sent_fresh_only_where_it_says_and_a_wrong_one_is_refused() {
         let took = |uncached_tokens, cache_written_tokens| work::Spent {
-            usd_micros: 7,
-            uncached_tokens,
-            cache_written_tokens,
-            cached_tokens: 100,
-            output_tokens: 3,
+            took: work::Took {
+                usd_micros: 7,
+                uncached_tokens,
+                cache_written_tokens,
+                cached_tokens: 100,
+                output_tokens: 3,
+                ..work::Took::NOTHING
+            },
             ..work::Spent::NOTHING
         };
         let told = |spent: Spent| {
@@ -5805,11 +5809,14 @@ pub(crate) mod tests {
             session: 0,
             // Kept before the tokens written to the cache were kept apart: its 5 are sent fresh or written, not told.
             spent: work::Spent {
-                usd_micros: 20_000,
-                uncached_tokens: 5,
-                cache_written_tokens: None,
-                cached_tokens: 100,
-                output_tokens: 1,
+                took: work::Took {
+                    usd_micros: 20_000,
+                    uncached_tokens: 5,
+                    cache_written_tokens: None,
+                    cached_tokens: 100,
+                    output_tokens: 1,
+                    ..work::Took::NOTHING
+                },
                 ..work::Spent::NOTHING
             },
             failed: None,
@@ -5818,12 +5825,14 @@ pub(crate) mod tests {
             at: decide::Seq(11),
             run: decide::RunId(1),
             round: 1,
-            usd_micros: 300_000,
-            unpriced: false,
-            uncached_tokens: 120,
-            cache_written_tokens: Some(100),
-            cached_tokens: 18_100,
-            output_tokens: 30,
+            took: work::Took {
+                usd_micros: 300_000,
+                unpriced: false,
+                uncached_tokens: 120,
+                cache_written_tokens: Some(100),
+                cached_tokens: 18_100,
+                output_tokens: 30,
+            },
         });
         let each =
             |usd_micros, (input_tokens, cache_written_tokens, unsplit_tokens), cached_tokens, output_tokens| Spent {

@@ -133,7 +133,7 @@ use store::WorkNumber;
 use tokio::process::Command;
 use tokio::sync::oneshot;
 use uuid::Uuid;
-use work::{Back, Fill, Measures, RanOn, Spent, Why, Work};
+use work::{Back, Fill, Measures, RanOn, Spent, Took, Why, Work};
 
 use crate::account::Credential;
 use crate::catch_up::{self, CaughtUp};
@@ -569,7 +569,7 @@ impl Rounds for Agents {
         Box::pin(async move { self.inner.fork(&fork).await })
     }
 
-    fn fork_left(&self, left: ForkLeft) -> std::pin::Pin<Box<dyn std::future::Future<Output = Spent> + Send + '_>> {
+    fn fork_left(&self, left: ForkLeft) -> std::pin::Pin<Box<dyn std::future::Future<Output = Took> + Send + '_>> {
         Box::pin(async move { self.inner.fork_spent(&left).await })
     }
 
@@ -1530,13 +1530,13 @@ impl Inner {
     /// A fork has the files of each of its starts, one after another from the number it began at, so that one that ran
     /// again under another account counts both. Nothing where no start of it had begun its files, its program not having
     /// been started; not known where what it kept cannot be read, or is of the program that is not the one in use.
-    async fn fork_spent(&self, left: &ForkLeft) -> Spent {
+    async fn fork_spent(&self, left: &ForkLeft) -> Took {
         let base = kept::base(&self.data, left.work, left.run, left.round);
         // default: a base path always has a file name, which only shapes the names of the files beside it.
         let name = base.file_name().unwrap_or_default().to_string_lossy().to_string();
         let program = self.programs.in_use();
         let learned = self.learned_in(&left.outline, &left.kept, program.as_ref());
-        let mut took = Spent::NOTHING;
+        let mut took = Took::NOTHING;
         for n in left.n.. {
             let at = |what: &str| base.with_file_name(format!("{name}.fork.{n}.{what}"));
             if !at("message.md").exists() {
@@ -1547,7 +1547,7 @@ impl Inner {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(e) => {
                     engine_log::say!("{}: what the fork {n} took was not read: {e}", left.work);
-                    return Spent::not_known();
+                    return Took::not_known();
                 }
             };
             let mut stream = cli::Stream::of(program);
@@ -1566,7 +1566,7 @@ impl Inner {
                         left.work,
                         calls_at.display()
                     );
-                    return Spent::not_known();
+                    return Took::not_known();
                 }
             };
             let kept_lines: std::collections::BTreeSet<&[u8]> = lines().collect();
@@ -1575,7 +1575,7 @@ impl Inner {
                     stream.line(&call);
                 }
             }
-            took = plus(took, stream.what_it_took());
+            took = plus(took, stream.what_it_took().took);
         }
         took
     }
@@ -1692,7 +1692,7 @@ impl Inner {
         let work = &round.kept;
         let since = stretch(work);
         let ended = |at: decide::Seq| at > since;
-        let mut usd = spent.usd_micros;
+        let mut usd = spent.took.usd_micros;
         let mut ms = 0u64;
         let mut counted: Vec<RunId> = Vec::new();
         for r in &work.records.rounds {
@@ -1704,14 +1704,14 @@ impl Inner {
             };
             // default: a round with no spend record yet has taken nothing known, and an unread cost is marked unpriced
             // on the Spent itself.
-            usd += work.spent.get(&(r.run, k)).map_or(0, |s| s.usd_micros);
+            usd += work.spent.get(&(r.run, k)).map_or(0, |s| s.took.usd_micros);
             if let (Some(from), Some(to)) = (work.time_of(r.at), work.time_of(end.at)) {
                 ms += to.0.saturating_sub(from.0);
             }
         }
         usd += (work.spent_beside_rounds().iter())
             .filter(|call| ended(call.at))
-            .map(|call| call.spent.usd_micros)
+            .map(|call| call.spent.took.usd_micros)
             .sum::<u64>();
         // The round under way, from its beginning to now; where the clock cannot be read the time is not known, and a
         // work that a line of time judges waits for the owner for it.
@@ -1767,8 +1767,8 @@ impl Inner {
     fn unpriced(&self, round: &Round, spent: &Spent) -> Option<String> {
         let work = &round.kept;
         let since = stretch(work);
-        let beside = (work.spent_beside_rounds().iter()).any(|call| call.at > since && call.spent.unpriced);
-        if !spent.unpriced && !beside {
+        let beside = (work.spent_beside_rounds().iter()).any(|call| call.at > since && call.spent.took.unpriced);
+        if !spent.took.unpriced && !beside {
             return None;
         }
         // Where the project's words are not there, the work waits all the same, saying why they are not.
@@ -1791,9 +1791,9 @@ impl Inner {
         // pings of its other lines that ended meanwhile are not in what the round was given, and count at the next
         // round's judgment: at most as many as a wait of each other session is worth.
         let beside = (round.kept.spent_beside_rounds().iter())
-            .map(|call| call.spent.usd_micros)
+            .map(|call| call.spent.took.usd_micros)
             .sum::<u64>();
-        let total = round.kept.spent.values().map(|s| s.usd_micros).sum::<u64>() + spent.usd_micros + beside;
+        let total = round.kept.spent.values().map(|s| s.took.usd_micros).sum::<u64>() + spent.took.usd_micros + beside;
         let dollars = |micros: u64| format!("{:.2}", micros as f64 / 1_000_000.0);
         let of = crate::projects::of(&self.projects, &round.item);
         (total > bar).then(|| {
@@ -1996,8 +1996,11 @@ impl Inner {
         let priced = || {
             let spent = stream.spent();
             Spent {
+                took: Took {
+                    unpriced: spent.took.unpriced || unread.is_some(),
+                    ..spent.took
+                },
                 compactions: marks,
-                unpriced: spent.unpriced || unread.is_some(),
                 ..spent
             }
         };
@@ -2020,7 +2023,7 @@ impl Inner {
             compactions: marks,
             ..spent
         };
-        let spent_any = spent.uncached_tokens + spent.cached_tokens + spent.output_tokens > 0;
+        let spent_any = spent.took.uncached_tokens + spent.took.cached_tokens + spent.took.output_tokens > 0;
         if status.success() || spent_any {
             return Ok(spent);
         }
@@ -2290,12 +2293,12 @@ impl Inner {
             asked = match asked {
                 Ok(mut forking) => {
                     // default: a first ask that failed before its program ran has no spend, and took nothing.
-                    forking.2 = plus(first.spent.unwrap_or(Spent::NOTHING), forking.2);
+                    forking.2 = plus(first.took.unwrap_or(Took::NOTHING), forking.2);
                     forking.6 += first.left;
                     Ok(forking)
                 }
                 Err(mut second) => {
-                    second.failed.spent = match (first.spent, second.failed.spent) {
+                    second.failed.took = match (first.took, second.failed.took) {
                         (Some(a), Some(b)) => Some(plus(a, b)),
                         (a, b) => a.or(b),
                     };
@@ -2307,7 +2310,7 @@ impl Inner {
         if let Some(stand_in) = stand_in.as_mut() {
             stand_in.take_away().await;
         }
-        let (answer, text, spent, read, kept, usage, left) = asked.map_err(|unforked| unforked.failed)?;
+        let (answer, text, took, read, kept, usage, left) = asked.map_err(|unforked| unforked.failed)?;
         let last = match until {
             Some(_) => (fork.run, fork.round),
             None => (made.run, made.number),
@@ -2352,7 +2355,7 @@ impl Inner {
         Ok(Forked {
             answer,
             text,
-            spent,
+            took,
             read,
             held,
             expired,
@@ -2480,14 +2483,18 @@ impl Inner {
         }
         write(&at("stream.jsonl"), &lines.bytes).await?;
         // What the calls it could not read cost is not known, stopped or ended.
+        // A fork keeps what its calls took, not the context or the compactions of the session ([`work::Forked`]).
         let took = || match &unread {
-            None => stream.took_or_not_known(),
+            None => stream.took_or_not_known().map(|spent| spent.took),
             Some(_) => Some(
                 stream
                     .took()
                     // default: with no call read, what the calls in the file it could not read took is not known, and
                     // `not_known` says so; the calls it read are counted, their cost not known whole.
-                    .map_or_else(Spent::not_known, |took| Spent { unpriced: true, ..took }),
+                    .map_or_else(Took::not_known, |spent| Took {
+                        unpriced: true,
+                        ..spent.took
+                    }),
             ),
         };
         let Ran::Ended {
@@ -2501,7 +2508,7 @@ impl Inner {
                     limited: *kind == Failure::UsageLimit,
                     failed: ForkFailed {
                         why: flow::agents::fill(&of.beside.cost.program.stopped, &[("said", said.as_str())]),
-                        spent: took(),
+                        took: took(),
                         left: 0,
                     },
                 });
@@ -2509,7 +2516,7 @@ impl Inner {
             return Err(ForkFailed {
                 why: "The fork's program was stopped before it ended: whoever asked it gave the request up."
                     .to_string(),
-                spent: took(),
+                took: took(),
                 left: 0,
             }
             .into());
@@ -2517,7 +2524,7 @@ impl Inner {
         if let Some(why) = &unread {
             return Err(ForkFailed {
                 why: why.clone(),
-                spent: took(),
+                took: took(),
                 left,
             }
             .into());
@@ -2543,7 +2550,7 @@ impl Inner {
                 limited: limited(),
                 failed: ForkFailed {
                     why: format!("{why}."),
-                    spent: stream.took_or_not_known(),
+                    took: stream.took_or_not_known().map(|spent| spent.took),
                     left,
                 },
             });
@@ -2555,8 +2562,8 @@ impl Inner {
         // Read whole again, at the prices the stream was read at.
         let mut whole = cli::whole(self.programs.in_use(), &lines.bytes);
         whole.learned = stream.learned.clone();
-        let (answer, spent) = match whole.read(&of.beside.cost.program) {
-            Ok(read) => (Some(read.structured.to_string()), read.spent),
+        let (answer, took) = match whole.read(&of.beside.cost.program) {
+            Ok(read) => (Some(read.structured.to_string()), read.spent.took),
             // Neither a return nor words: why is what the stream and the program's end say.
             Err(no) if text.is_empty() => {
                 // What the stream says is a sentence of the words beside the flows, which ends in a stop: the program's
@@ -2571,18 +2578,18 @@ impl Inner {
                     limited: limited(),
                     failed: ForkFailed {
                         why: flow::agents::sentence(&format!("The fork wrote no answer: {why}")),
-                        spent: no.spent.or_else(|| stream.took_or_not_known()),
+                        took: no.spent.or_else(|| stream.took_or_not_known()).map(|spent| spent.took),
                         left,
                     },
                 });
             }
             // default: a refusal with no spend of its own takes the spend the stream counted.
-            Err(no) => (None, no.spent.unwrap_or_else(|| stream.spent())),
+            Err(no) => (None, no.spent.unwrap_or_else(|| stream.spent()).took),
         };
         // default: where the program gave no structured answer, its text is what is kept as the answer.
         let kept = answer.clone().unwrap_or_else(|| text.clone());
         write(&at("answer"), kept.as_bytes()).await?;
-        Ok((answer, text, spent, read, at("answer"), stream.usage().cloned(), left))
+        Ok((answer, text, took, read, at("answer"), stream.usage().cloned(), left))
     }
 }
 
@@ -2626,9 +2633,9 @@ fn limit_met(
 }
 
 /// What two calls of a program took together: their costs and tokens added, some of the cost not known where some of
-/// either's is, and the context the second ended with.
-fn plus(first: Spent, second: Spent) -> Spent {
-    Spent {
+/// either's is.
+fn plus(first: Took, second: Took) -> Took {
+    Took {
         usd_micros: first.usd_micros + second.usd_micros,
         unpriced: first.unpriced || second.unpriced,
         uncached_tokens: first.uncached_tokens + second.uncached_tokens,
@@ -2638,8 +2645,6 @@ fn plus(first: Spent, second: Spent) -> Spent {
         },
         cached_tokens: first.cached_tokens + second.cached_tokens,
         output_tokens: first.output_tokens + second.output_tokens,
-        context_tokens: second.context_tokens,
-        compactions: first.compactions + second.compactions,
     }
 }
 
@@ -2649,7 +2654,7 @@ fn plus(first: Spent, second: Spent) -> Spent {
 type Forking = (
     Option<String>,
     String,
-    Spent,
+    Took,
     Option<u64>,
     PathBuf,
     Option<driver::Said>,
@@ -4533,10 +4538,13 @@ mod tests {
     /// first round having sent a thousand tokens and read none, the second having read a hundred thousand and sent none.
     fn with_reports(mut work: Work) -> Work {
         let report = |usd_micros, uncached_tokens, cached_tokens| Spent {
-            usd_micros,
-            uncached_tokens,
-            cache_written_tokens: Some(0),
-            cached_tokens,
+            took: Took {
+                usd_micros,
+                uncached_tokens,
+                cache_written_tokens: Some(0),
+                cached_tokens,
+                ..Took::NOTHING
+            },
             ..Spent::NOTHING
         };
         for (round, at, spent) in [(1, 21, report(3_000, 1_000, 0)), (2, 22, report(30_000, 0, 100_000))] {
@@ -4836,7 +4844,7 @@ mod tests {
         };
         let refused = agents.inner.fork(&none).await.expect_err("no account is in use");
         assert_eq!(refused.why, "No account is in use: choose one on the Settings view.");
-        assert_eq!(refused.spent, None, "nothing was run, and nothing cost");
+        assert_eq!(refused.took, None, "nothing was run, and nothing cost");
         assert!(!data.join("token").exists(), "nothing was run");
     }
 
@@ -4887,7 +4895,7 @@ mod tests {
             (forked.account.as_str(), forked.instead),
             ("work", Some(Instead::AtLimit("home".to_string())))
         );
-        assert_eq!(forked.spent.usd_micros, 500_000, "the refused one cost nothing");
+        assert_eq!(forked.took.usd_micros, 500_000, "the refused one cost nothing");
         let answer: serde_json::Value =
             serde_json::from_str(forked.answer.as_deref().expect("a return")).expect("JSON");
         assert_eq!(answer["outcome"]["observations"][0], "The task reads two ways.");
@@ -4927,7 +4935,7 @@ mod tests {
             serde_json::from_str(forked.answer.as_deref().expect("a return")).expect("JSON");
         assert_eq!(answer["outcome"]["observations"][0], "The task reads two ways.");
         assert_eq!(forked.read, Some(9000));
-        assert_eq!(forked.spent.usd_micros, 500_000);
+        assert_eq!(forked.took.usd_micros, 500_000);
         // It was sent two messages, the first the same for every fork and the second its question, and it took the
         // tokens of both.
         let input = std::fs::read_to_string(data.join("input")).expect("what it was sent");
@@ -4948,9 +4956,9 @@ mod tests {
         assert_eq!(said, [first.clone(), fork.question.clone()]);
         assert_eq!(
             (
-                forked.spent.uncached_tokens,
-                forked.spent.cached_tokens,
-                forked.spent.output_tokens
+                forked.took.uncached_tokens,
+                forked.took.cached_tokens,
+                forked.took.output_tokens
             ),
             (100 + 20, 9000 + 9100, 10 + 20)
         );
@@ -5022,7 +5030,10 @@ mod tests {
             why: Why::Owner,
         });
         let spent = |usd_micros, context_tokens| Spent {
-            usd_micros,
+            took: Took {
+                usd_micros,
+                ..Took::NOTHING
+            },
             context_tokens,
             ..Spent::NOTHING
         };
@@ -5039,7 +5050,7 @@ mod tests {
             ..fork.clone()
         };
         let forked = agents.inner.fork(&again).await.expect("asked again");
-        assert_eq!(forked.spent.usd_micros, 500_000);
+        assert_eq!(forked.took.usd_micros, 500_000);
         assert_eq!(forked.held, Some(10_000));
         assert_eq!(forked.expired, Some(6));
         assert!(forked.later.is_empty());
@@ -5104,12 +5115,12 @@ mod tests {
             failed.why,
             "The fork's question was not answered: its program ended 1 of the fork's 2 messages."
         );
-        let spent = failed.spent.expect("what its call cost");
+        let took = failed.took.expect("what its call cost");
         assert_eq!(
-            (spent.uncached_tokens, spent.cached_tokens, spent.output_tokens),
+            (took.uncached_tokens, took.cached_tokens, took.output_tokens),
             (100, 9000, 10)
         );
-        assert!(spent.usd_micros > 0);
+        assert!(took.usd_micros > 0);
         assert!(failed.to_string().contains(" It cost $"), "{failed}");
         assert_eq!(failed.left, 1, "what the fork's program left is counted");
     }
@@ -5138,16 +5149,14 @@ mod tests {
         let failed = agents.inner.fork(&fork).await.expect_err("no answer");
         assert!(failed.why.starts_with("The fork wrote no answer: "), "{}", failed.why);
         assert_eq!(
-            failed.spent,
-            Some(Spent {
+            failed.took,
+            Some(Took {
                 usd_micros: 400_000,
                 unpriced: false,
                 uncached_tokens: 120,
                 cache_written_tokens: Some(0),
                 cached_tokens: 18_100,
-                output_tokens: 30,
-                context_tokens: None,
-                compactions: 0,
+                output_tokens: 30
             })
         );
         assert_eq!(failed.left, 1, "what the fork's program left is counted");
@@ -5207,14 +5216,14 @@ mod tests {
         assert_eq!(began, (RunId(7), 1, 1));
         let failed = asked.expect_err("the fork was stopped");
         assert!(failed.why.contains("stopped before it ended"), "{}", failed.why);
-        let spent = failed.spent.expect("what its call cost");
+        let took = failed.took.expect("what its call cost");
         assert_eq!(
-            (spent.uncached_tokens, spent.cached_tokens, spent.output_tokens),
+            (took.uncached_tokens, took.cached_tokens, took.output_tokens),
             (100, 9000, 10)
         );
         // A hundred tokens sent and ten that came back, at five times the price of one sent, and nine thousand read.
         assert_eq!(
-            (spent.usd_micros, spent.unpriced),
+            (took.usd_micros, took.unpriced),
             (3 * (100 + 5 * 10) + 9000 * 3 / 10, false)
         );
     }
@@ -5243,7 +5252,7 @@ mod tests {
             n: 2,
         };
         // None of the starts of fork 2 was begun: nothing.
-        assert_eq!(agents.inner.fork_spent(&left()).await, Spent::NOTHING);
+        assert_eq!(agents.inner.fork_spent(&left()).await, Took::NOTHING);
         // Its first start was stopped after the first message's call.
         std::fs::write(at(2, "message.md"), "Why?").unwrap();
         std::fs::write(at(2, "stream.jsonl"), format!("{}\n{FIRST_CALL}\n", FORK_STREAM[0])).unwrap();
@@ -5256,9 +5265,9 @@ mod tests {
         // number has none: the fork before it, 1, is none of it.
         std::fs::write(at(1, "message.md"), "Before?").unwrap();
         std::fs::write(at(1, "stream.jsonl"), format!("{}\n{SECOND_CALL}\n", FORK_STREAM[0])).unwrap();
-        let spent = agents.inner.fork_spent(&left()).await;
+        let took = agents.inner.fork_spent(&left()).await;
         assert_eq!(
-            (spent.uncached_tokens, spent.cached_tokens, spent.output_tokens),
+            (took.uncached_tokens, took.cached_tokens, took.output_tokens),
             (100 + 20, 9000 + 9100, 10 + 20)
         );
     }
@@ -5440,7 +5449,10 @@ mod tests {
         };
         work.records.returned.extend([ended(7, 6), ended(8, 12)]);
         let spent = |usd_micros, context_tokens| Spent {
-            usd_micros,
+            took: Took {
+                usd_micros,
+                ..Took::NOTHING
+            },
             context_tokens,
             ..Spent::NOTHING
         };
@@ -5499,7 +5511,7 @@ mod tests {
         assert_eq!(forked.held, Some(4_000));
         assert_eq!(forked.round, (RunId(7), 1));
         assert_eq!(forked.later, [(RunId(8), 1)]);
-        assert_eq!(forked.spent.usd_micros, 500_000);
+        assert_eq!(forked.took.usd_micros, 500_000);
         // The first ping, at two thousand seconds, read what the round left from the cache, and the cache kept it an
         // hour after; the second read the first's.
         assert_eq!(forked.expired, Some(73));
@@ -5973,7 +5985,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (agents, round) = given_round_of(dir.path(), Work::default(), Default::default());
         let spent = Spent {
-            usd_micros: 1_000_000,
+            took: Took {
+                usd_micros: 1_000_000,
+                ..Took::NOTHING
+            },
             ..Spent::NOTHING
         };
         assert_eq!(agents.inner.over_budget(&round, &spent), None);
@@ -5982,12 +5997,10 @@ mod tests {
             at: Seq(3),
             run: RunId(7),
             round: 1,
-            usd_micros: 6_000_000,
-            unpriced: false,
-            uncached_tokens: 0,
-            cache_written_tokens: None,
-            cached_tokens: 0,
-            output_tokens: 0,
+            took: Took {
+                usd_micros: 6_000_000,
+                ..Took::NOTHING
+            },
         });
         let round = Round {
             kept: Arc::new(kept),
@@ -6024,17 +6037,18 @@ mod tests {
                     at: Seq(*at),
                     run: RunId(7),
                     round: 1,
-                    usd_micros: 3_000_000,
-                    unpriced: false,
-                    uncached_tokens: 0,
-                    cache_written_tokens: None,
-                    cached_tokens: 0,
-                    output_tokens: 0,
+                    took: Took {
+                        usd_micros: 3_000_000,
+                        ..Took::NOTHING
+                    },
                 });
             }
             let (agents, round) = given_round_of(dir.path(), kept, lines.clone());
             let spent = Spent {
-                usd_micros: 1_000_000,
+                took: Took {
+                    usd_micros: 1_000_000,
+                    ..Took::NOTHING
+                },
                 ..Spent::NOTHING
             };
             agents.inner.past_history(&round, &spent)
@@ -6099,8 +6113,11 @@ mod tests {
             calls_line: None,
         });
         let spent = Spent {
-            usd_micros: 10_000,
-            uncached_tokens: 100,
+            took: Took {
+                usd_micros: 10_000,
+                uncached_tokens: 100,
+                ..Took::NOTHING
+            },
             ..Spent::NOTHING
         };
         work.spent.insert((RunId(6), 1), spent);
@@ -6207,7 +6224,7 @@ mod tests {
         };
         // No report of the work prices its call's model: what the call cost is not known, and said so, never nothing.
         assert_eq!(
-            (failure, spent.usd_micros, spent.unpriced, spent.compactions),
+            (failure, spent.took.usd_micros, spent.took.unpriced, spent.compactions),
             (Failure::Passing, 0, true, 2)
         );
     }
@@ -6229,7 +6246,7 @@ mod tests {
         /// The left try's number and the tokens its calls gave back.
         async fn took(base: &Path) -> (usize, u64) {
             let (n, stream) = (left_try(base, &programs()).await).unwrap().expect("a left try");
-            (n, stream.took().expect("calls").output_tokens)
+            (n, stream.took().expect("calls").took.output_tokens)
         }
         assert_eq!(
             took(&base).await,
@@ -6355,12 +6372,12 @@ mod tests {
         });
         std::fs::write(kept::entered_at(&agents.inner.kept(&round), 1), entered.to_string()).unwrap();
         let spent = agents.inner.left_spent(&round, None).await;
-        assert_eq!((spent.usd_micros, spent.unpriced), (0, true));
+        assert_eq!((spent.took.usd_micros, spent.took.unpriced), (0, true));
         // A round that left no try took nothing, and that is known.
         let dir = tempfile::tempdir().unwrap();
         let (agents, round) = given_round_of(dir.path(), left_work(), Default::default());
         let spent = agents.inner.left_spent(&round, None).await;
-        assert_eq!((spent.usd_micros, spent.unpriced), (0, false));
+        assert_eq!((spent.took.usd_micros, spent.took.unpriced), (0, false));
     }
 
     // A work whose project's words are not there waits for the owner for a cost not known, and for a failure that took
@@ -6449,7 +6466,7 @@ mod tests {
             panic!("the round did not fail");
         };
         assert_eq!(
-            (spent.usd_micros, spent.unpriced),
+            (spent.took.usd_micros, spent.took.unpriced),
             (0, true),
             "no report prices its call's model"
         );
@@ -6486,7 +6503,7 @@ mod tests {
         };
         assert!(measured, "its measures are told");
         assert_eq!(
-            (spent.usd_micros, spent.unpriced),
+            (spent.took.usd_micros, spent.took.unpriced),
             (0, true),
             "no report prices its call's model"
         );
@@ -6526,7 +6543,10 @@ mod tests {
             }
         };
         assert_eq!(told, 0, "what came of its try was told again");
-        assert_eq!((spent.usd_micros, spent.unpriced, spent.compactions), (0, true, 1));
+        assert_eq!(
+            (spent.took.usd_micros, spent.took.unpriced, spent.compactions),
+            (0, true, 1)
+        );
     }
 
     /// What the loop is told of the round, until it is told one of these.
@@ -6565,7 +6585,7 @@ mod tests {
         })
         .await;
         // What the result says it spent, $0.03, whatever the session cost in all, and all of it known.
-        assert_eq!((spent.usd_micros, spent.unpriced), (30_000, false));
+        assert_eq!((spent.took.usd_micros, spent.took.unpriced), (30_000, false));
     }
 
     // The kind of a failed round and when its usage limit resets are told by what the program reported, and no word of

@@ -2750,6 +2750,15 @@ pub fn sentence(text: &str) -> String {
     }
 }
 
+/// A text with its first letter a capital, to begin a sentence; the empty text stays empty.
+pub fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
 /// A text with each place these give filled by its value; a place they do not give stays as it is written. What fills
 /// a place is sent as it is: a place in it is not filled again.
 pub fn fill(text: &str, slots: &[(&str, &str)]) -> String {
