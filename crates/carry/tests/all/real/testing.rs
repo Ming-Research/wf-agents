@@ -308,8 +308,11 @@ fn commit_as_another_cell(dir: &std::path::Path, file: &str) -> String {
 // The run entered for the results of a call that commits a file of its own beside the tests is sent back for that file
 // and for no other: not for the file another cell committed while the call was awaited, which was already there as the
 // run began (git's own list of the commit's files is the oracle: `results.txt` is the only file of the run's commit).
-// Counted from the records' latest head, the other cell's file would be named as well. Fails where the other cell's file
-// is the run's, and where the run's own file is missed because the count began after it.
+// The head the work keeps as that run began on is the commit the other cell made, as git's `rev-parse` of the worktree
+// says as the commit is made: no version of the head the records hold names it, and it is not the branch's as the run
+// ended, the run's own file being committed after it. Fails where the count begins on the records' latest head (the
+// other cell's file is named as well), where it begins after the run's own file (that is missed), and where the head
+// kept is any other.
 #[tokio::test]
 async fn the_run_entered_for_the_results_is_sent_back_for_its_own_file_and_not_for_one_another_cell_committed() {
     let fake = Fake {
@@ -323,17 +326,17 @@ async fn the_run_entered_for_the_results_is_sent_back_for_its_own_file_and_not_f
     real.act(work, Act::Resume);
     real.until(|real| !real.work(work).records.called.is_empty()).await;
     let dir = real.place(work).dir;
-    commit_as_another_cell(&dir, "other.txt");
+    let other = commit_as_another_cell(&dir, "other.txt");
     let sent_back = |real: &Real| {
         let kept = real.work(work);
         build_runs(real, work)
             .get(1)
             .is_some_and(|run| kept.given.contains_key(&(*run, 2)))
     };
-    real.until(sent_back).await;
+    real.until(|real| sent_back(real) || ended(&real.decision(work))).await;
     let kept = real.work(work);
     let runs = build_runs(&real, work);
-    let [_, results] = runs[..] else {
+    let [asked, results] = runs[..] else {
         panic!("the build ran twice: {runs:?}");
     };
     assert!(matches!(kept.given.get(&(results, 1)), Some(Given::Results(_))));
@@ -343,47 +346,15 @@ async fn the_run_entered_for_the_results_is_sent_back_for_its_own_file_and_not_f
             path: "results.txt".to_string()
         }]))
     );
-}
-
-// The head the work keeps as a round began on is the branch's head as git says it when the round begins. The run entered
-// for the results begins on the commit another cell made while the call was awaited, which no version of the head the
-// records hold names; git's `rev-parse` of the worktree as that commit is made is the oracle. Fails where the head kept
-// is the records' latest, or the branch's as the round ended.
-#[tokio::test]
-async fn the_head_kept_for_the_run_entered_for_the_results_is_the_commit_another_cell_made_while_the_call_was_awaited()
-{
-    let fake = Fake {
-        build_beside_tests: true,
-        build_then_asks: true,
-        ..Fake::default()
-    };
-    let mut real = Real::open(On::Testing, fake, None, "true");
-    let work = real.add().await;
-    real.act(work, Act::Resume);
-    real.until(|real| !real.work(work).records.called.is_empty()).await;
-    let dir = real.place(work).dir;
-    let other = commit_as_another_cell(&dir, "other.txt");
-    real.until(|real| {
-        let kept = real.work(work);
-        build_runs(real, work)
-            .get(1)
-            .is_some_and(|run| kept.began_on.iter().any(|b| b.run == *run))
-    })
-    .await;
-    let kept = real.work(work);
-    let runs = build_runs(&real, work);
-    let [asked, results] = runs[..] else {
-        panic!("the build ran twice: {runs:?}");
-    };
-    let on = |run: RunId| -> Vec<(usize, Option<String>)> {
+    let began = |run: RunId| -> Vec<(usize, Option<String>)> {
         (kept.began_on.iter())
             .filter(|b| b.run == run)
             .map(|b| (b.round, b.head.clone()))
             .collect()
     };
-    assert_eq!(on(results), [(1, Some(other.clone()))]);
+    assert_eq!(began(results).first(), Some(&(1, Some(other.clone()))));
     // The run that asked began before the other cell's commit was made, on none of its rounds.
-    let first = on(asked);
+    let first = began(asked);
     assert!(!first.is_empty());
     assert!(
         first.iter().all(|(_, head)| head.as_deref() != Some(other.as_str())),
