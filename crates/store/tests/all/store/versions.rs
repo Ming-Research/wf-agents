@@ -311,6 +311,35 @@ fn a_file_before_the_forks_were_kept_is_migrated_with_no_fork_kept() {
     assert_eq!(count(&old.path, "forked"), 0, "a work kept before has no fork");
 }
 
+// A fork kept before the tokens written to the cache were kept apart says no count of them, and reads back as saying
+// none, not as none written; a later fork keeps its count. Fails where the count is read back as 0 for a fork that says
+// none, or the shared columns of a fork are read at other places than they were written.
+#[test]
+fn a_fork_that_says_no_count_of_the_tokens_written_to_the_cache_reads_back_as_saying_none() {
+    let db = Db::new();
+    let mut store = db.open();
+    let number = first_work(&mut store);
+    let mut d = Driver::new();
+    history(&mut d);
+    let run = d.work.records.rounds[0].run;
+    let took = |cache_written_tokens| Took {
+        usd_micros: 7,
+        unpriced: true,
+        uncached_tokens: 3,
+        cache_written_tokens,
+        cached_tokens: 5,
+        output_tokens: 11,
+    };
+    for took in [took(None), took(Some(2))] {
+        d.on(Event::ForkBegan { run, round: 1, n: 1 });
+        d.on(Event::Forked { run, round: 1, took });
+    }
+    store.save(number, &d.work).expect("the work is saved with its forks");
+    let loaded = db.open().load(number).expect("the work loads");
+    let read: Vec<Took> = loaded.forked.iter().map(|f| f.took).collect();
+    assert_eq!(read, [took(None), took(Some(2))]);
+}
+
 #[test]
 fn the_forks_of_a_work_read_back_as_written_each_with_its_round_and_what_it_took() {
     let db = Db::new();
