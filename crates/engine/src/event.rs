@@ -195,13 +195,13 @@ pub enum Event {
     /// request.
     MergeSent { pull: u64, checked: String },
     /// The engine learned for certain whether a merge request it sent for this pull request landed: the latest that has
-    /// no answer kept, and that asked to merge `checked` where that is named. Kept with the work as that request's
-    /// answer; said where there is no such request, it is kept for none.
-    MergeSettled {
-        pull: u64,
-        checked: Option<String>,
-        landed: bool,
-    },
+    /// no answer kept, and that asked to merge the commit `checked`. Kept with the work as that request's answer; said
+    /// where there is no such request, it is kept for none.
+    MergeSettled { pull: u64, checked: String, landed: bool },
+    /// The engine learned for certain that no merge request it sent for this pull request landed or can: every request
+    /// for it that has no answer kept is answered as not landed, each in an entry of its own. Said where none waits, it
+    /// is kept for none.
+    MergesNotLanded { pull: u64 },
     /// The host of the work's repository read a run of the project's CI, which a call of `run_tests` or a round of the
     /// check asked for, and says how long its tests and jobs took, or that it gives no time: kept with the work where
     /// the same run is not kept already.

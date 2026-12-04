@@ -425,6 +425,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::Merged { .. }
         | Event::MergeSent { .. }
         | Event::MergeSettled { .. }
+        | Event::MergesNotLanded { .. }
         | Event::Timed { .. }
         | Event::ShortOfTime { .. }
         | Event::NotReleased { .. }
@@ -1047,18 +1048,30 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             work.merge_sent.push(MergeSent { at, pull, checked });
         }
         Event::MergeSettled { pull, checked, landed } => {
-            // The latest request for this pull request that has no answer, and that asked to merge the commit where one is
-            // named, is the one answered: said where there is none, nothing is kept.
+            // The latest request for this pull request that has no answer and asked to merge the commit is the one
+            // answered: said where there is none, nothing is kept.
             let unanswered = (work.merge_sent.iter().rev())
-                .find(|m| {
-                    m.pull == pull
-                        && checked.as_ref().is_none_or(|checked| *checked == m.checked)
-                        && !work.merge_settled.iter().any(|s| s.sent == m.at)
-                })
+                .find(|m| m.pull == pull && m.checked == checked && !work.merge_settled.iter().any(|s| s.sent == m.at))
                 .map(|m| m.at);
             if let Some(sent) = unanswered {
                 let at = work.tick();
                 work.merge_settled.push(MergeSettled { at, sent, landed });
+            }
+        }
+        Event::MergesNotLanded { pull } => {
+            // Each request for this pull request that has no answer is answered, the earliest first, in an entry of its
+            // own: said where none waits, nothing is kept.
+            let unanswered: Vec<Seq> = (work.merge_sent.iter())
+                .filter(|m| m.pull == pull && !work.merge_settled.iter().any(|s| s.sent == m.at))
+                .map(|m| m.at)
+                .collect();
+            for sent in unanswered {
+                let at = work.tick();
+                work.merge_settled.push(MergeSettled {
+                    at,
+                    sent,
+                    landed: false,
+                });
             }
         }
         Event::Timed { reading } => {

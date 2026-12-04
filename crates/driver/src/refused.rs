@@ -67,6 +67,7 @@ impl Source {
             | Event::Merged { .. }
             | Event::MergeSent { .. }
             | Event::MergeSettled { .. }
+            | Event::MergesNotLanded { .. }
             | Event::Timed { .. } => Source::Host,
             _ => Source::Carrier,
         }
