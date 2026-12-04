@@ -77,7 +77,7 @@ pub fn run_began_on(work: &Work, run: RunId) -> Option<Option<String>> {
 }
 
 /// The path of each file the returns of the run's rounds before this number said was changed outside the project's
-/// tests, in the order they were said, each once.
+/// tests, in the order they were said, each once. A round that failed has no return and names none.
 pub fn sent_back_for(work: &Work, run: RunId, round: usize) -> Vec<String> {
     let mut paths: Vec<String> = Vec::new();
     for number in 1..round {

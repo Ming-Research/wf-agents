@@ -16,6 +16,9 @@
 //! ends, a file put back as main has it is a change, and what other lines committed before the run is not the run's.
 //! After a round of another run, what that run committed is not the run's: the round begins on the branch as it then
 //! stands, and the files the run was sent back for stay its own until they are as the run began ([`outside_in_run`]).
+//! A round that failed has no return to send back, so no file it left changed outside the tests is held to the run:
+//! where a round of another run came after it, the next round begins on a branch that holds that file, and no record
+//! says where the failed round ended, which alone would tell the file from what the other run committed.
 //! A return that asks for calls is held to it as well: taken, it ends its run, and the run entered for the results
 //! begins on the branch as it stands.
 //!
@@ -138,7 +141,8 @@ impl Counted {
 /// were sent back for stays named while it is not as the run began (`outside` from the run's own start), and is named no
 /// longer once it is, and what the round itself changed is named as it is found. A file that the run was sent back for
 /// and another cell changed too is named however the run answers: the run began on a head from which only its own
-/// start tells the two apart.
+/// start tells the two apart. What a round that failed left changed is not held to the run there, as the account of
+/// this module says.
 pub(crate) async fn outside_in_run(
     project: &Project,
     place: &Place,
