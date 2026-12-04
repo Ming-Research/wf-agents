@@ -569,3 +569,76 @@ async fn a_pull_request_merged_at_another_head_settles_the_request_for_that_head
     assert!(failed.why.contains("was merged at c0ffee, not at"), "{failed:?}");
     assert_eq!(told, [settled(pull, "c0ffee", true), not_landed(pull)]);
 }
+
+// A request that GitHub took at one head is still pending when the work has been checked again at another: GitHub's
+// answer to the new request names it with the head it was made for. That request ends as failed, and the pull request is
+// not merged: the request that failed is settled at the head GitHub named, the new request that GitHub refused at its
+// own, and every other request with no answer is settled as not landed, before the round sends its own. Reference:
+// GitHub's description of `PUT .../merge-async`, whose 409 gives `expected_head_sha` of the pending request, and the
+// plan's rule that the followed request is the one settled at the head GitHub gave it. Fails where the failed request
+// is settled at the commit the round checked, which answers no request.
+#[tokio::test]
+async fn a_pending_request_made_for_an_earlier_head_that_fails_is_settled_at_that_head() {
+    let (hub, first, pull) = checked().await;
+    hub.github()
+        .put(Put::Cut(Fate::Fails("Head branch was modified".to_string())));
+    let (merged, told) = merged_told(&hub, &first, true).await;
+    assert!(merged.is_err(), "the answer was cut off");
+    assert_eq!(told, [sent(pull, &first)]);
+    // The work is checked again at a new head, while the first request is still pending at GitHub.
+    let second = commit(&hub.place().dir, "again.txt", "Again.\n");
+    hub.green(&second);
+    hub.verdict(&second).await.unwrap().unwrap();
+    let (merged, told) = merged_told(&hub, &second, true).await;
+    merged.expect("the round's own request merges");
+    assert_eq!(
+        told,
+        [
+            sent(pull, &second),
+            settled(pull, &second, false),
+            settled(pull, &first, false),
+            not_landed(pull),
+            sent(pull, &second),
+            settled(pull, &second, true),
+            not_landed(pull)
+        ]
+    );
+}
+
+// A request whose answer was cut off lands, GitHub says the pull request is merged to the next request while it still
+// shows it open, and the round after that finds it merged: the third round says the first request landed, and no round
+// said a request did not land that did. Reference: the plan's rule that nothing is said not to have landed on a read
+// that GitHub's lag may belie, and acceptance 19, that no request is sent after GitHub says it is merged. Fails where
+// the round that was told "merged" and read the pull request open says the earlier request did not land, or sends one
+// more.
+#[tokio::test]
+async fn a_request_that_landed_unseen_is_said_landed_by_the_round_that_finds_the_pull_request_merged_at_last() {
+    let (hub, head, pull) = checked().await;
+    hub.github().put(Put::Cut(Fate::Stays));
+    let (merged, told) = merged_told(&hub, &head, true).await;
+    assert!(merged.is_err());
+    assert_eq!(told, [sent(pull, &head)]);
+    hub.github().lands_unseen(pull);
+    hub.github().put(Put::MergedWhileOpen);
+    let (merged, told) = merged_told(&hub, &head, true).await;
+    assert!(
+        matches!(merged, Err(NotMerged::Failed(ref f)) if f.kind == Some(Failure::Passing)),
+        "{merged:?}"
+    );
+    assert_eq!(told, [sent(pull, &head), settled(pull, &head, false)]);
+    assert_eq!(
+        merges_asked(&hub),
+        2,
+        "the round sent nothing after the answer that said merged"
+    );
+    // GitHub shows the merge at last.
+    hub.github().merged_by_a_person(pull, &head);
+    let (merged, told) = merged_told(&hub, &head, true).await;
+    merged.expect("the pull request is found merged");
+    assert_eq!(told, [settled(pull, &head, true), not_landed(pull)]);
+    assert_eq!(
+        merges_asked(&hub),
+        2,
+        "no request is sent where the pull request is merged"
+    );
+}
