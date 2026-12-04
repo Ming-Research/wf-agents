@@ -202,23 +202,14 @@ fn is_test(attrs: &[Attribute]) -> bool {
 /// assignment of the atoms is a build. `test`, `any(test)`, `not(not(test))` and `all(test, ..)` hold only in a test
 /// build; `not(test)`, `any(test, ..)`, and a predicate that holds in no build, do not.
 fn test_only(predicate: &Meta) -> bool {
-    // The atom `test` is bit 0 of a build, so a build has the bit set exactly when it is a test build.
+    // The atom `test` is the first atom, so a build has it set exactly when it is a test build.
     let mut atoms = vec!["test".to_string()];
     atom_names(predicate, &mut atoms);
-    // A predicate with more than 16 atoms is taken as no test cfg: the guard then checks more code, not less.
-    if atoms.len() > 16 {
-        return false;
-    }
-    let mut in_test = false;
-    for build in 0..(1u32 << atoms.len()) {
-        if holds(predicate, &atoms, build) {
-            if build & 1 == 0 {
-                return false;
-            }
-            in_test = true;
-        }
-    }
-    in_test
+    let mut known = vec![None; atoms.len()];
+    known[0] = Some(true);
+    let in_test = can_be(predicate, true, &atoms, &known);
+    known[0] = Some(false);
+    in_test && !can_be(predicate, true, &atoms, &known)
 }
 
 /// The operator of a `cfg` predicate and its operands: `not` of one predicate, or `all` or `any` of any number. Any
@@ -277,18 +268,59 @@ fn path_name(path: &syn::Path) -> String {
         .join("::")
 }
 
-/// Whether a predicate holds in the build whose atoms are `atoms`: bit `i` of `build` is the value of `atoms[i]`.
-fn holds(predicate: &Meta, atoms: &[String], build: u32) -> bool {
+/// The value of a predicate when some atoms have values: `Some` when every build that gives the known atoms their
+/// values gives the predicate that value, and `None` when an unknown atom can decide it. `known` has one entry per
+/// atom.
+fn value(predicate: &Meta, atoms: &[String], known: &[Option<bool>]) -> Option<bool> {
     match operands(predicate) {
-        Some(("not", args)) => args.first().is_some_and(|arg| !holds(arg, atoms, build)),
-        Some(("all", args)) => args.iter().all(|arg| holds(arg, atoms, build)),
-        Some((_, args)) => args.iter().any(|arg| holds(arg, atoms, build)),
+        Some(("not", args)) => args.first().and_then(|arg| value(arg, atoms, known)).map(|v| !v),
+        Some(("all", args)) => {
+            let values = operand_values(&args, atoms, known);
+            if values.contains(&Some(false)) {
+                Some(false)
+            } else if values.iter().all(|v| *v == Some(true)) {
+                Some(true)
+            } else {
+                None
+            }
+        }
+        Some((_, args)) => {
+            let values = operand_values(&args, atoms, known);
+            if values.contains(&Some(true)) {
+                Some(true)
+            } else if values.iter().all(|v| *v == Some(false)) {
+                Some(false)
+            } else {
+                None
+            }
+        }
         None => {
             let name = atom_name(predicate);
-            atoms
-                .iter()
-                .position(|atom| *atom == name)
-                .is_some_and(|i| build & (1u32 << i) != 0)
+            atoms.iter().position(|atom| *atom == name).and_then(|i| known[i])
+        }
+    }
+}
+
+/// The values of the operands of an `all` or `any`, each by `value`.
+fn operand_values(args: &[Meta], atoms: &[String], known: &[Option<bool>]) -> Vec<Option<bool>> {
+    args.iter().map(|arg| value(arg, atoms, known)).collect()
+}
+
+/// Whether some build that gives the known atoms their values makes the predicate hold as `want`. An unknown atom is
+/// tried both ways, and a branch stops as soon as the value is known, so the answer is exact over every build. The
+/// cost is at most two to the power of the atoms, and less where a value is decided early.
+fn can_be(predicate: &Meta, want: bool, atoms: &[String], known: &[Option<bool>]) -> bool {
+    match value(predicate, atoms, known) {
+        Some(v) => v == want,
+        None => {
+            let Some(i) = known.iter().position(Option::is_none) else {
+                return false;
+            };
+            [false, true].into_iter().any(|v| {
+                let mut branch = known.to_vec();
+                branch[i] = Some(v);
+                can_be(predicate, want, atoms, &branch)
+            })
         }
     }
 }
