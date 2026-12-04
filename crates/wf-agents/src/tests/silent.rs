@@ -44,8 +44,9 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, Block, Expr, ExprAssign, ExprCall, ExprIf, ExprLet, ExprLit, ExprMatch, ExprMethodCall, ExprPath,
-    ExprWhile, ImplItem, Item, ItemMod, Lit, Local, Macro, Meta, MetaNameValue, Pat, Stmt, Token, TraitItem, Type,
+    Arm, Attribute, Block, Expr, ExprAssign, ExprCall, ExprIf, ExprLet, ExprLit, ExprMatch, ExprMethodCall, ExprPath,
+    ExprWhile, FieldValue, ImplItem, Item, ItemMod, Lit, Local, Macro, Meta, MetaNameValue, Pat, Stmt, Token,
+    TraitItem, Type, Variant,
 };
 
 use crate::names::{root, text_of};
@@ -245,6 +246,52 @@ fn trait_item_attrs(item: &TraitItem) -> &[Attribute] {
         TraitItem::Fn(x) => &x.attrs,
         TraitItem::Type(x) => &x.attrs,
         TraitItem::Macro(x) => &x.attrs,
+        _ => &[],
+    }
+}
+
+/// The attributes of an expression, which every variant has except `Verbatim`: the tokens syn keeps without parsing.
+fn expr_attrs(expr: &Expr) -> &[Attribute] {
+    match expr {
+        Expr::Array(x) => &x.attrs,
+        Expr::Assign(x) => &x.attrs,
+        Expr::Async(x) => &x.attrs,
+        Expr::Await(x) => &x.attrs,
+        Expr::Binary(x) => &x.attrs,
+        Expr::Block(x) => &x.attrs,
+        Expr::Break(x) => &x.attrs,
+        Expr::Call(x) => &x.attrs,
+        Expr::Cast(x) => &x.attrs,
+        Expr::Closure(x) => &x.attrs,
+        Expr::Const(x) => &x.attrs,
+        Expr::Continue(x) => &x.attrs,
+        Expr::Field(x) => &x.attrs,
+        Expr::ForLoop(x) => &x.attrs,
+        Expr::Group(x) => &x.attrs,
+        Expr::If(x) => &x.attrs,
+        Expr::Index(x) => &x.attrs,
+        Expr::Infer(x) => &x.attrs,
+        Expr::Let(x) => &x.attrs,
+        Expr::Lit(x) => &x.attrs,
+        Expr::Loop(x) => &x.attrs,
+        Expr::Macro(x) => &x.attrs,
+        Expr::Match(x) => &x.attrs,
+        Expr::MethodCall(x) => &x.attrs,
+        Expr::Paren(x) => &x.attrs,
+        Expr::Path(x) => &x.attrs,
+        Expr::Range(x) => &x.attrs,
+        Expr::RawAddr(x) => &x.attrs,
+        Expr::Reference(x) => &x.attrs,
+        Expr::Repeat(x) => &x.attrs,
+        Expr::Return(x) => &x.attrs,
+        Expr::Struct(x) => &x.attrs,
+        Expr::Try(x) => &x.attrs,
+        Expr::TryBlock(x) => &x.attrs,
+        Expr::Tuple(x) => &x.attrs,
+        Expr::Unary(x) => &x.attrs,
+        Expr::Unsafe(x) => &x.attrs,
+        Expr::While(x) => &x.attrs,
+        Expr::Yield(x) => &x.attrs,
         _ => &[],
     }
 }
@@ -583,6 +630,39 @@ impl<'ast> Visit<'ast> for Finder {
             self.in_test(|finder| visit::visit_stmt(finder, i));
         } else {
             visit::visit_stmt(self, i);
+        }
+    }
+
+    /// An expression that a test attribute marks, such as a block statement, is a test context, as a statement is.
+    fn visit_expr(&mut self, i: &'ast Expr) {
+        if is_test(expr_attrs(i)) {
+            self.in_test(|finder| visit::visit_expr(finder, i));
+        } else {
+            visit::visit_expr(self, i);
+        }
+    }
+
+    fn visit_arm(&mut self, i: &'ast Arm) {
+        if is_test(&i.attrs) {
+            self.in_test(|finder| visit::visit_arm(finder, i));
+        } else {
+            visit::visit_arm(self, i);
+        }
+    }
+
+    fn visit_field_value(&mut self, i: &'ast FieldValue) {
+        if is_test(&i.attrs) {
+            self.in_test(|finder| visit::visit_field_value(finder, i));
+        } else {
+            visit::visit_field_value(self, i);
+        }
+    }
+
+    fn visit_variant(&mut self, i: &'ast Variant) {
+        if is_test(&i.attrs) {
+            self.in_test(|finder| visit::visit_variant(finder, i));
+        } else {
+            visit::visit_variant(self, i);
         }
     }
 
