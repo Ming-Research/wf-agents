@@ -580,10 +580,9 @@ impl<'ast> Visit<'ast> for Finder {
             _ => false,
         };
         if test {
-            self.in_test(|finder| visit::visit_stmt(finder, i));
-        } else {
-            visit::visit_stmt(self, i);
+            return;
         }
+        visit::visit_stmt(self, i);
     }
 
     fn visit_local(&mut self, i: &'ast Local) {
