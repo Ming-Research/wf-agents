@@ -639,17 +639,25 @@ mod tests {
         follow(&mut work, 1, true, FollowCause::Added, None);
         talked(&mut work, 2, Side::Architect);
         let talk = Heard::Talk { n: 1 };
-        assert_eq!(news_of(&work).unread, [talk.clone()], "a new message is unread");
+        assert_eq!(
+            news_of(&work).unread,
+            std::slice::from_ref(&talk),
+            "a new message is unread"
+        );
         mark(&mut work, 3, talk.clone(), true);
         assert!(news_of(&work).unread.is_empty(), "marked read");
         mark(&mut work, 4, talk.clone(), false);
-        assert_eq!(news_of(&work).unread, [talk.clone()], "marked unread again");
+        assert_eq!(
+            news_of(&work).unread,
+            std::slice::from_ref(&talk),
+            "marked unread again"
+        );
         // What stood before the follow's baseline is read, and a mark made after it still sets it unread.
         follow(&mut work, 5, false, FollowCause::Asked { why: None }, None);
         follow(&mut work, 6, true, FollowCause::Asked { why: None }, Some(6));
         assert!(news_of(&work).unread.is_empty(), "before the baseline is read");
         mark(&mut work, 7, talk.clone(), false);
-        assert_eq!(news_of(&work).unread, [talk.clone()]);
+        assert_eq!(news_of(&work).unread, std::slice::from_ref(&talk));
         // A clear of everything, as one kept before reads it, reads what stood before it; a mark after it decides.
         clear_everything(&mut work, 8, 7);
         assert!(news_of(&work).unread.is_empty(), "read by a clear of everything");
@@ -669,12 +677,12 @@ mod tests {
         assert_eq!(news_of(&work).unread, [replied.clone(), said.clone()]);
         // Words to the architect read the architect's messages and no cell's reply.
         talked(&mut work, 5, Side::Owner);
-        assert_eq!(news_of(&work).unread, [replied.clone()]);
+        assert_eq!(news_of(&work).unread, std::slice::from_ref(&replied));
         // Marked unread after them, a message stays so, until the owner speaks again.
         mark(&mut work, 6, said.clone(), false);
         assert_eq!(news_of(&work).unread, [replied.clone(), said.clone()]);
         talked(&mut work, 7, Side::Owner);
-        assert_eq!(news_of(&work).unread, [replied.clone()]);
+        assert_eq!(news_of(&work).unread, std::slice::from_ref(&replied));
         // Words to the cell read its replies, which came before them, and not what the architect said.
         talked(&mut work, 8, Side::Architect);
         spoken(&mut work, "r1_words", 9, false);
