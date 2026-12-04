@@ -216,7 +216,7 @@ fn an_item_is_added_under_an_item_which_comes_to_depend_on_it_or_as_a_root_on_a_
 fn an_item_added_with_no_place_or_two_or_a_root_of_a_flow_that_does_work_is_refused() {
     let mut h = H::new();
     let top = leaf(&mut h, "top");
-    let attempt = |h: &mut H, new: NewItem| h.refused(|d, now| d.add(now, new).map(drop));
+    let attempt = |h: &mut H, new: NewItem| h.refused(|d, now| d.add(now, new, &work::Actor::Owner).map(drop));
     assert_eq!(
         attempt(&mut h, new_item("nowhere", &[], "short")),
         Failed::NoPlace(Placing::Nowhere)
@@ -266,7 +266,7 @@ fn an_item_added_under_an_item_is_held_to_what_that_leaves_as_a_change_of_it_is(
         under: vec![home],
         ..new_item("between", &[below], "short")
     };
-    let failed = h.refused(|d, now| d.add(now, new).map(drop));
+    let failed = h.refused(|d, now| d.add(now, new, &work::Actor::Owner).map(drop));
     assert_eq!(
         failed,
         Failed::Detour(vec![Detour {
@@ -289,7 +289,7 @@ fn an_item_is_not_added_under_an_item_that_has_ended() {
         ..new_item("late", &[], "short")
     };
     assert_eq!(
-        h.refused(|d, now| d.add(now, new).map(drop)),
+        h.refused(|d, now| d.add(now, new, &work::Actor::Owner).map(drop)),
         Failed::NotChanged {
             asked: 1,
             refused: vec![NotMade {
@@ -324,7 +324,7 @@ fn an_item_added_under_an_item_of_another_project_is_refused_as_it_would_stand_a
             project: project.to_string(),
             ..new_item(title, &[], "short")
         };
-        let failed = h.refused(|d, now| d.add(now, new).map(drop));
+        let failed = h.refused(|d, now| d.add(now, new, &work::Actor::Owner).map(drop));
         assert_eq!(
             failed,
             Failed::Orphaned(vec![Orphan {
@@ -495,7 +495,7 @@ fn an_item_added_under_an_item_it_depends_on_is_refused_as_a_circle() {
         under: vec![below],
         ..new_item("round", &[below], "short")
     };
-    let failed = h.refused(|d, now| d.add(now, new).map(drop));
+    let failed = h.refused(|d, now| d.add(now, new, &work::Actor::Owner).map(drop));
     let Failed::NotChanged { refused, .. } = &failed else {
         panic!("{failed:?}")
     };

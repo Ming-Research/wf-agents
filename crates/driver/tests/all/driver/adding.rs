@@ -121,7 +121,7 @@ fn an_item_depending_on_one_the_driver_does_not_have_is_refused_and_nothing_chan
     let mut h = H::new();
     let (a, _) = h.add(new_item("a", &[], "judged"));
     let new = h.in_place(new_item("b", &[a, ItemNumber(7)], "judged"));
-    let why = h.refused(|d, now| d.add(now, new).map(drop));
+    let why = h.refused(|d, now| d.add(now, new, &work::Actor::Owner).map(drop));
     assert_eq!(why, Failed::NoSuchItem(ItemNumber(7)));
     // The home the refused item was to stand under is item 3, and the home of the next is item 4.
     assert_eq!(h.add(new_item("b", &[a], "judged")), (ItemNumber(5), WorkNumber(5)));
@@ -131,7 +131,7 @@ fn an_item_depending_on_one_the_driver_does_not_have_is_refused_and_nothing_chan
 fn an_item_whose_title_has_no_words_is_refused_and_nothing_changes() {
     let mut h = H::new();
     for title in ["", "  "] {
-        let why = h.refused(|d, now| d.add(now, new_item(title, &[], "judged")).map(drop));
+        let why = h.refused(|d, now| d.add(now, new_item(title, &[], "judged"), &work::Actor::Owner).map(drop));
         assert_eq!(why, Failed::BlankTitle);
     }
 }
@@ -139,7 +139,7 @@ fn an_item_whose_title_has_no_words_is_refused_and_nothing_changes() {
 #[test]
 fn an_item_on_a_flow_the_driver_was_not_given_is_refused_and_nothing_changes() {
     let mut h = H::new();
-    let why = h.refused(|d, now| d.add(now, new_item("a", &[], "nowhere")).map(drop));
+    let why = h.refused(|d, now| d.add(now, new_item("a", &[], "nowhere"), &work::Actor::Owner).map(drop));
     assert_eq!(why, Failed::NoSuchFlow("nowhere".into()));
     assert_eq!(h.add(new_item("a", &[], "short")), (ItemNumber(2), WorkNumber(2)));
 }
@@ -196,7 +196,7 @@ fn a_first_write_the_flow_does_not_allow_is_refused_and_nothing_changes() {
             under: under.clone(),
             ..new_item("b", &[], "judged")
         };
-        let why = h.refused(|d, now| d.add(now, new).map(drop));
+        let why = h.refused(|d, now| d.add(now, new, &work::Actor::Owner).map(drop));
         assert_eq!(refusal(why), refused);
     }
     assert_eq!(h.add(new_item("b", &[], "judged")), (ItemNumber(5), WorkNumber(5)));
@@ -403,6 +403,6 @@ fn an_item_is_added_paused_with_its_reason_and_the_items_the_pause_waits_for() {
         ..new_item("d", &[], "plain")
     };
     let nowhere = h.in_place(nowhere);
-    let failed = h.refused(|d, now| d.add(now, nowhere).map(|_| ()));
+    let failed = h.refused(|d, now| d.add(now, nowhere, &work::Actor::Owner).map(|_| ()));
     assert_eq!(failed, Failed::NoSuchItem(ItemNumber(9)));
 }
