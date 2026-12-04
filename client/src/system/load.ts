@@ -117,6 +117,7 @@ export function failedWords(failures: number, aborted: number): string {
 /// The routes with the slowest on average first, which is the one to look at; those with the same mean in the order of
 /// their method and route. A route with no answered request has no mean and comes last.
 export function slowestFirst(routes: RouteLoad[]): RouteLoad[] {
+  // default: a route with no answered request has no mean, and -1 puts it below every mean, which is never negative.
   const mean = (r: RouteLoad) => meanMs(r.totalMs, r.requests) ?? -1;
   return [...routes].sort(
     (a, b) => mean(b) - mean(a) || a.route.localeCompare(b.route) || a.method.localeCompare(b.method),

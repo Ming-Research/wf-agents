@@ -36,6 +36,7 @@ fn days_of(weeks: &[u64], now: u64, besides: &[u64]) -> Vec<u64> {
     starts.dedup();
     let until = now.saturating_add(1);
     for (i, start) in starts.iter().enumerate() {
+        // default: the latest week has no week after it, and its days run to now.
         let end = starts.get(i + 1).map_or(until, |next| (*next).min(until));
         let mut day = *start;
         while day < end {
