@@ -3,6 +3,7 @@
 //! over a data directory of its own. The tests are kept in modules by subject, so that a new test goes into the module
 //! of what it tests.
 
+mod actors;
 mod changing;
 mod delivering;
 mod failing;
@@ -324,13 +325,22 @@ impl Engine {
         self.says(&args)
     }
 
-    /// Runs a command against the engine.
+    /// Runs a command against the engine, in the session named `session`, which the engine keeps of what the command
+    /// does to an item or a work; none, a command run with no session named.
+    pub fn command_in(&self, session: Option<&str>, args: &[&str]) -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_wf-agents"));
+        command.args(args).args(["--port", &self.port.to_string()]);
+        match session {
+            Some(name) => command.env("WF_AGENTS_SESSION", name),
+            // The environment of the test may name a session of its own, which a command run with none must not have.
+            None => command.env_remove("WF_AGENTS_SESSION"),
+        };
+        command.output().expect("the command runs")
+    }
+
+    /// Runs a command against the engine, in the session the tests name `architect`.
     pub fn command(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_wf-agents"))
-            .args(args)
-            .args(["--port", &self.port.to_string()])
-            .output()
-            .expect("the command runs")
+        self.command_in(Some("architect"), args)
     }
 
     /// What a command that succeeds prints.

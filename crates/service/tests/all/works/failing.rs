@@ -214,7 +214,7 @@ async fn a_round_that_fails_in_passing_is_given_again_once_its_wait_is_over_and_
         again_at.0 >= failed_at.0 + decide::run::FIRST_WAIT,
         "given again before its wait was over"
     );
-    assert!(kept.records.pauses.iter().all(|p| p.by == Pauser::Owner));
+    assert!(kept.records.pauses.iter().all(|p| p.by == Pauser::Person));
 }
 
 // The engine's wait before such a round is tried again ends with the result the carriers' words give it, and only
@@ -322,6 +322,7 @@ async fn a_round_that_ends_with_its_work_to_wait_is_taken_and_no_round_begins_af
         tokens: Arc::new(service::KeptTokens::new()),
         calls: service::Scripted::calls(),
         tests_tool: None,
+        fork_tool: None,
     };
     let clock = Arc::new(TokioClock::new(START));
     let (mut service, mut inbox) = Service::open(

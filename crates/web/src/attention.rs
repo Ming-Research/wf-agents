@@ -1061,7 +1061,7 @@ fn unexplained(driver: &Driver, work: u64) -> Option<Time> {
     let kept = driver.work(WorkNumber(work))?;
     let pause = decide::pause(&kept.work.records)?;
     let said = pause.why.as_deref().is_some_and(|why| !why.trim().is_empty());
-    (pause.by == decide::Pauser::Owner && !said)
+    (pause.by == decide::Pauser::Person && !said)
         .then(|| kept.work.time_of(pause.at))
         .flatten()
 }

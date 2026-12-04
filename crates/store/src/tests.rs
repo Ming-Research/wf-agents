@@ -4,7 +4,7 @@ use std::cell::Cell;
 
 use work::{Time, Work};
 
-use crate::{First, Storage, Store};
+use crate::{Dependents, First, Storage, Store};
 
 thread_local! {
     /// How often SQLite compiled again, at a run, a statement the store keeps ([`crate::cached`]), on this thread.
@@ -31,10 +31,10 @@ fn item(title: &str) -> First {
 #[test]
 fn a_load_of_another_work_compiles_none_of_the_statements_the_store_keeps_again() {
     let mut store = Store::in_memory().expect("the store opens");
-    let (_, one) =
-        (store.add(&item("one"), "a flow", Time(1), &Work::default(), &[], None)).expect("the first is added");
-    let (_, two) =
-        (store.add(&item("two"), "a flow", Time(2), &Work::default(), &[], None)).expect("the second is added");
+    let (_, one) = (store.add(&item("one"), "a flow", Time(1), &Work::default(), Dependents::default()))
+        .expect("the first is added");
+    let (_, two) = (store.add(&item("two"), "a flow", Time(2), &Work::default(), Dependents::default()))
+        .expect("the second is added");
     RECOMPILED.with(|count| count.set(0));
     for work in [one, two, one, two, one] {
         store.load(work).expect("the work loads");

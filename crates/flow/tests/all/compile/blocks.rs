@@ -398,12 +398,13 @@ fn the_blocks_entries_are_added_to_are_each_cell_s_own_questions_and_words() {
             "head",
             "test_times",
             "expected_files",
+            "fork_runs",
             "test_runs",
             "tree",
             "words",
         ]),
         acts: names(&["start", "check", "mergeable", "merge"]),
-        tools: names(&["query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version"]),
         ..Default::default()
     };
     let compiled = flow::compile(&source, &has).expect("the engineer's flow compiles");
@@ -446,12 +447,13 @@ fn a_datum_of_a_cell_s_own_named_only_in_a_condition_is_made_for_that_cell() {
             "head",
             "test_times",
             "expected_files",
+            "fork_runs",
             "test_runs",
             "tree",
             "words",
         ]),
         acts: names(&["start", "check", "mergeable", "merge"]),
-        tools: names(&["query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version"]),
         ..Default::default()
     };
     let compiled = flow::compile(&source, &has).expect("the engineer's flow compiles");
@@ -486,12 +488,13 @@ fn the_engineers_flow_is_refused_where_a_cell_that_asks_cannot_be_spoken_to() {
             "head",
             "test_times",
             "expected_files",
+            "fork_runs",
             "test_runs",
             "tree",
             "words",
         ]),
         acts: names(&["start", "check", "mergeable", "merge"]),
-        tools: names(&["query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version"]),
         ..Default::default()
     };
     let compiled = flow::compile(&source, &has);

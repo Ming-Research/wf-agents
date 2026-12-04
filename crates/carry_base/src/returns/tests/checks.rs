@@ -312,7 +312,7 @@ fn entered(flow: &Compiled, spoken: bool) -> (Work, RunId) {
     let mut effects = Vec::new();
     for event in [
         Event::Paused {
-            by: Pauser::Owner,
+            by: Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: None,

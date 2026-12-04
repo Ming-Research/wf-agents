@@ -77,6 +77,7 @@ async fn a_work_that_has_run_waits_where_it_stands_for_an_item_it_comes_to_depen
     trial.take(Message::Change {
         why: "The goodbye needs the greeting.".to_string(),
         changes: vec![(second_item, Asked::Item(ItemChange::DependsOn(first_item)))],
+        by: service::Actor::Owner,
         reply,
     });
     assert_eq!(

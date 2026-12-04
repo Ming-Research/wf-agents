@@ -27,6 +27,7 @@ pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str])
                 depends_on: depends_on.to_vec(),
                 tags: Vec::new(),
                 continues: None,
+                by: None,
             },
             changes: Vec::new(),
         },
@@ -37,6 +38,7 @@ pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str])
             delivers: false,
             added: 0,
             paused: None,
+            paused_by: None,
             batch: None,
             state: if merged { State::Merged } else { State::Halted },
             now: if merged {
@@ -104,6 +106,7 @@ pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open:
         .map(|n| web::works::ItemChange {
             time: n * 10,
             why: None,
+            by: (n % 2 == 0).then(|| service::Actor::Session("architect".to_string())),
             what: ItemChanged::Tagged { tag: format!("t{n}") },
         })
         .collect();
@@ -144,6 +147,7 @@ pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open:
                 option: 1,
                 at: n,
                 why: None,
+                actor: None,
             }),
             remark: None,
             skipped: None,

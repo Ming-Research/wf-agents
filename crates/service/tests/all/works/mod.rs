@@ -9,6 +9,7 @@
 
 mod accounts;
 mod acts;
+mod asking_forks;
 mod cancelling;
 mod continuing;
 mod contract;
@@ -77,7 +78,12 @@ pub fn act_on(
     act: Act,
 ) -> (Result<Acted, Refusal>, Result<(), service::Fault>) {
     let (reply, mut answer) = oneshot::channel();
-    let taken = service.take(Message::Act { work, act, reply });
+    let taken = service.take(Message::Act {
+        work,
+        act,
+        by: service::Actor::Owner,
+        reply,
+    });
     (answer.try_recv().expect("the loop answers at once"), taken)
 }
 
@@ -99,7 +105,13 @@ pub fn add_to(service: &mut Service, item: NewItem) -> (ItemNumber, WorkNumber) 
 /// Adds the item, which has its place, through the loop, which must take it.
 fn add_placed(service: &mut Service, item: NewItem) -> (ItemNumber, WorkNumber) {
     let (reply, mut answer) = oneshot::channel();
-    service.take(Message::Add { item, reply }).expect("the loop takes it");
+    service
+        .take(Message::Add {
+            item,
+            by: service::Actor::Owner,
+            reply,
+        })
+        .expect("the loop takes it");
     let (item, work, _) = answer
         .try_recv()
         .expect("the loop answers at once")
@@ -215,6 +227,8 @@ type Pings = Arc<Mutex<Vec<(Ping, PingReply)>>>;
 /// with them and with those the engine ended on.
 #[derive(Clone, Default)]
 struct Forks {
+    /// The words of the tool `fork`, where a cell of the work may ask a fork by it.
+    tool: Option<flow::agents::Tool>,
     answers: Arc<Mutex<std::collections::VecDeque<Result<service::Forked, service::ForkFailed>>>>,
     asked: Arc<Mutex<Vec<service::Fork>>>,
     script: Arc<Mutex<ForkScript>>,
@@ -337,14 +351,23 @@ impl Trial {
     /// The loop as [`Trial::opened`] opens it, the result of a call the engine ends itself being these words.
     fn opened_with(
         script: Script,
+        carried: (Option<Pings>, Option<Arc<dyn service::Outside>>),
+        calls: flow::agents::Calls,
+    ) -> Trial {
+        Trial::opened_by(script, carried, calls, Forks::default())
+    }
+
+    /// The loop as [`Trial::opened_with`] opens it, its forks being these.
+    fn opened_by(
+        script: Script,
         (pings, outside): (Option<Pings>, Option<Arc<dyn service::Outside>>),
         calls: flow::agents::Calls,
+        forks: Forks,
     ) -> Trial {
         let dir = tempfile::tempdir().expect("a directory for the store");
         let path = dir.path().join("store.sqlite");
         let clock = Arc::new(TokioClock::new(START));
         let handed = Arc::new(Mutex::new(BTreeSet::new()));
-        let forks = Forks::default();
         let carried = (pings.as_ref(), outside.as_ref(), &forks);
         let (service, inbox) = open(&path, &script, &clock, &handed, carried, &calls);
         let trial = Trial {
@@ -434,7 +457,11 @@ impl Trial {
     /// The owner presses Pause all (`pause`) or Start all.
     pub fn together(&mut self, pause: bool) {
         let (reply, mut answer) = oneshot::channel();
-        self.take(Message::Together { pause, reply });
+        self.take(Message::Together {
+            pause,
+            by: service::Actor::Owner,
+            reply,
+        });
         self.steps += 1;
         (answer.try_recv())
             .expect("the loop answers at once")
@@ -452,7 +479,11 @@ impl Trial {
             Message::Happened { work, event } => (work, event),
             // The time a wait was for has come: the loop takes it as it comes, and nothing more is said of it.
             // So is what a look or a call said of an account's usage.
-            message @ (Message::Due { .. } | Message::Tick { .. } | Message::Looked { .. } | Message::Usage { .. }) => {
+            message @ (Message::Due { .. }
+            | Message::Tick { .. }
+            | Message::Looked { .. }
+            | Message::Usage { .. }
+            | Message::ForkBegins { .. }) => {
                 self.service.take(message).expect("the loop takes it");
                 self.steps += 1;
                 self.check();
@@ -518,7 +549,11 @@ impl Trial {
     /// Adds an item, which has its place.
     fn add_placed(&mut self, item: NewItem) -> (ItemNumber, WorkNumber) {
         let (reply, mut answer) = oneshot::channel();
-        self.take(Message::Add { item, reply });
+        self.take(Message::Add {
+            item,
+            by: service::Actor::Owner,
+            reply,
+        });
         let (item, work, _) = answer
             .try_recv()
             .expect("the loop answers at once")
@@ -529,7 +564,12 @@ impl Trial {
     /// Does what the owner does to the work.
     pub fn act(&mut self, work: WorkNumber, act: Act) -> Result<Acted, Refusal> {
         let (reply, mut answer) = oneshot::channel();
-        self.take(Message::Act { work, act, reply });
+        self.take(Message::Act {
+            work,
+            act,
+            by: service::Actor::Owner,
+            reply,
+        });
         self.steps += 1;
         answer.try_recv().expect("the loop answers at once")
     }
@@ -678,13 +718,21 @@ fn carried(driver: &driver::Driver, todo: &Todo) -> Option<Unit> {
                 kept.work.records.rounds.iter().filter(|r| r.run == *run).count(),
             ))
         }
+        // The loop carries out a call of the tool `fork` itself, so that no carrier is handed it, or its withdrawing.
+        Effect::Call {
+            what: Call::Asked(Ask::Tool { name, .. }),
+            ..
+        } if name == driver::timed::FORK => None,
         Effect::Call {
             call,
             what: Call::Asked(Ask::Tool { .. }),
             ..
         } => Some(Unit::Call(work, *call)),
         Effect::Call { .. } => None,
-        Effect::Withdraw { call } => Some(Unit::Call(work, *call)),
+        Effect::Withdraw { call } => match driver.work(work)?.work.calls.get(call) {
+            Some(Call::Asked(Ask::Tool { name, .. })) if name == driver::timed::FORK => None,
+            _ => Some(Unit::Call(work, *call)),
+        },
         Effect::Release { .. } => Some(Unit::Release(work)),
         // A ping is carried out beside the rounds, and is no unit of one.
         Effect::Ping { .. } => None,
@@ -730,6 +778,7 @@ fn open(
         tokens: Arc::new(service::KeptTokens::new()),
         calls: calls.clone(),
         tests_tool: None,
+        fork_tool: forks.tool.clone(),
     };
     let clock: Arc<dyn service::Clock> = clock.clone();
     Service::open(
@@ -947,17 +996,21 @@ impl Tools for Recording {
 
 /// Everything kept of the work, told as a text that says the same whether or not the process stopped and started again
 /// while the work went on and the owner let it on at once: the pause the engine wrote as it started, in a batch, and the
-/// letting on after it, are left out, and the places of the other entries are told by their order and time.
+/// letting on after it, are left out together with who did them, and the places of the other entries are told by their
+/// order and time.
 pub fn as_kept_by_time(work: &Work) -> String {
     let mut kept = work.clone();
     let mut letting_on_follows = false;
+    let mut left_out = Vec::new();
     kept.records.pauses = (work.records.pauses.iter())
         .filter(|pause| {
             if pause.paused && pause.by == decide::Pauser::Engine && pause.batch.is_some() {
                 letting_on_follows = true;
+                left_out.push(pause.at);
                 false
             } else if !pause.paused && letting_on_follows {
                 letting_on_follows = false;
+                left_out.push(pause.at);
                 false
             } else {
                 true
@@ -965,6 +1018,14 @@ pub fn as_kept_by_time(work: &Work) -> String {
         })
         .cloned()
         .collect();
+    // The owner's Start all is kept with the owner, in a moment of its own: it goes with the letting on it made.
+    let moments_left_out: std::collections::BTreeSet<decide::Seq> = (left_out.iter())
+        .filter_map(|at| {
+            let after = work.moments.partition_point(|moment| moment.from <= *at);
+            after.checked_sub(1).map(|moment| work.moments[moment].from)
+        })
+        .collect();
+    kept.acted.retain(|from, _| !moments_left_out.contains(from));
     // Which time each place belongs to is read from the moments the work was kept with, which are left out of the text.
     kept.moments = Vec::new();
     test_support::by_rank(&format!("{kept:?}"), |place| {

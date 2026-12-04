@@ -14,9 +14,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work::timed::{Base, Job, Reading, Short, ShortHow, ShortOfTime, Source, Step, Test};
 use work::{
-    BeganOn, Filled, ForkBegan, Forked, KeptTime, LaunchId, LeftBehind, Measured, Measures, MergeSent, MergeSettled,
-    Merged, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn, Remark, SaidSession, Session, Spent, Talked, Time,
-    Timed, Took, Work,
+    Acted, BeganOn, Filled, ForkBegan, Forked, KeptTime, LaunchId, LeftBehind, Measured, Measures, MergeSent,
+    MergeSettled, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn, Remark, SaidSession, Session, Spent,
+    Talked, Time, Timed, Took, Work,
 };
 
 use crate::{Divergence, Entry, Fault, WorkNumber, cached, execute};
@@ -941,6 +941,28 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             })
         },
     )?;
+    // Who did each thing a person did, by the place its moment begins at.
+    let acted = rows(
+        db,
+        "SELECT place, by, why FROM acted WHERE work = ?1 ORDER BY place",
+        w,
+        |row| {
+            Ok((
+                row.get::<_, u64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        },
+    )?;
+    for (place, by, why) in acted {
+        out.acted.insert(
+            Seq(place),
+            Acted {
+                by: parse("acted", &by)?,
+                why,
+            },
+        );
+    }
     // The messages of the talk of the work's item, which are entries of the work's.
     let talked = rows(
         db,
@@ -1062,6 +1084,7 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     let results = gained("results", &held.results, &given.results, |c| Entry::Call(*c))?;
     let spent = gained("spent", &held.spent, &given.spent, round_entry)?;
     let moments = grown("moments", &held.moments, &given.moments, |m| Entry::At(m.from))?;
+    let acted = gained("acted", &held.acted, &given.acted, |place| Entry::At(*place))?;
     let sessions = grown("sessions", &held.sessions, &given.sessions, |s| Entry::At(s.at))?;
     let ran = grown("ran", &held.ran, &given.ran, |r| Entry::At(r.at))?;
     let observed = grown("observations", &held.observed, &given.observed, |o| Entry::Round {
@@ -1693,6 +1716,17 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
             db,
             "INSERT INTO moments (work, place, time, launch) VALUES (?1, ?2, ?3, ?4)",
             params![w, m.from.0, m.at.0, m.launch.map(|launch| launch.0)],
+        )?;
+    }
+    for (place, acted) in acted {
+        let by = serde_json::to_string(&acted.by).map_err(|e| Fault::Value {
+            table: "acted",
+            message: e.to_string(),
+        })?;
+        execute(
+            db,
+            "INSERT INTO acted (work, place, by, why) VALUES (?1, ?2, ?3, ?4)",
+            params![w, place.0, by, acted.why],
         )?;
     }
     Ok(())

@@ -2044,7 +2044,7 @@ describe('the talk with the architect in the window', () => {
     type(box, '  Merge it after the review.  ');
     act(() => button(architect(el), 'Send').click());
     act(() => button(architect(el), 'Send').click());
-    expect(t.said).toEqual([[2, { from: 'owner', after: 3, text: 'Merge it after the review.' }]]);
+    expect(t.said).toEqual([[2, { after: 3, text: 'Merge it after the review.' }]]);
     expect(button(architect(el), 'Send').disabled).toBe(true);
     await act(async () => t.answers[0].yes());
     const last = talkMessages(el).at(-1) as HTMLElement;
@@ -2080,7 +2080,7 @@ describe('the talk with the architect in the window', () => {
     expect(t.said).toEqual([]);
     press({ metaKey: true });
     await act(async () => {});
-    expect(t.said).toEqual([[2, { from: 'owner', after: 3, text: 'Merge it after the review.' }]]);
+    expect(t.said).toEqual([[2, { after: 3, text: 'Merge it after the review.' }]]);
     type(box, 'And the tests?');
     press({ ctrlKey: true });
     await act(async () => {});

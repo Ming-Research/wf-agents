@@ -1,6 +1,8 @@
 //! `wf-agents flow situations`: what each agent's cell of a definition is sent in every situation a search of works of
 //! the flow found an entry of it in (`context::witness`, `context::situations`), a file for each situation in a
-//! directory for the cell. A file holds the situation,
+//! directory for the cell; or, where only each cell's first entry is asked for, the one file of its first, from a
+//! search that ends once each cell was entered, with how many words and characters the system prompt and the message
+//! are. A file holds the situation,
 //! as its keys write it; the system prompt of the cell's line, made as the engine makes it (`flow::system`); the
 //! message, built by the builder the engine sends it with (`context::message`); and the form of a return, made as the
 //! engine gives it to the agents' program (`flow::form`). What a run fills is left open as `{name}`, and a setting a
@@ -27,6 +29,10 @@ pub struct Asked<'a> {
     pub cell: Option<&'a str>,
     /// The project's checkout, whose declaration and files the system prompt holds.
     pub project: Option<&'a Path>,
+    /// Only the situation of each cell's first entry, the search ending once each was found.
+    pub first: bool,
+    /// What bounds the search.
+    pub bounds: witness::Bounds,
 }
 
 /// Writes each agent's cell's situations, as the module says, the definition compiled against what the engine has;
@@ -71,29 +77,52 @@ pub fn write(asked: &Asked, has: &flow::Has) -> Result<Vec<String>, String> {
     // The works of the flow the search runs, which the situations are the rounds of; of the one cell asked for, the
     // lines of that cell alone are sought.
     let focus = asked.cell.and(cells.first()).map(|c| c.id.clone());
-    let found = witness::search(&compiled, &beside, &compared, focus.as_ref(), &witness::BOUNDS);
+    let search = if asked.first {
+        witness::search_firsts
+    } else {
+        witness::search
+    };
+    let found = search(&compiled, &beside, &compared, focus.as_ref(), &asked.bounds);
     let mut said = Vec::new();
+    let mut lacking = Vec::new();
     for cell in cells {
         let at = asked.out.join(cell.id.as_str());
         std::fs::create_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
         // default: a cell of the agent kind always has a line, as a flow with none does not compile.
         let form = flow::form::form(&compiled, &beside, cell.line.as_deref().unwrap_or_default())?;
         let system = system(&beside, declaration.as_ref(), &compiled, cell, asked.project, &named)?;
-        let all = situations::situations(&found, cell);
+        let all = match asked.first {
+            true => situations::first(&found, cell).into_iter().collect(),
+            false => situations::situations(&found, cell),
+        };
+        if asked.first && all.is_empty() {
+            lacking.push(cell.id.as_str().to_string());
+        }
         for (n, situation) in all.iter().enumerate() {
             let sent = context::message(&compiled, &beside, cell, &situation.situation, Values::Slots(&named));
             let message = context::message::text(&sent);
             let path = at.join(format!("{:03}-{}.md", n + 1, situation.name));
             let text = file(situation, &system, &message, &form);
             std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+            if asked.first {
+                said.push(format!(
+                    "{}: the system prompt is {}, the first message {}, in {}",
+                    cell.id.as_str(),
+                    size(&system),
+                    size(&message),
+                    path.display()
+                ));
+            }
         }
-        said.push(format!(
-            "{}: {} situations, in {}; {} lines of what a round stands in were found",
-            cell.id.as_str(),
-            all.len(),
-            at.display(),
-            situations::witnessed(&found, cell)
-        ));
+        if !asked.first {
+            said.push(format!(
+                "{}: {} situations, in {}; {} lines of what a round stands in were found",
+                cell.id.as_str(),
+                all.len(),
+                at.display(),
+                situations::witnessed(&found, cell)
+            ));
+        }
     }
     said.push(format!(
         "the search carried out {} rounds and kept {} states of works, {} of its histories were dropped",
@@ -101,7 +130,25 @@ pub fn write(asked: &Asked, has: &flow::Has) -> Result<Vec<String>, String> {
         found.kept,
         found.faults.len()
     ));
+    if !lacking.is_empty() {
+        said.push(format!(
+            "the search found no first entry of {}, so what {} first sent is not given",
+            lacking.join(", "),
+            if lacking.len() == 1 { "it is" } else { "they are" }
+        ));
+        return Err(said.join("\n"));
+    }
     Ok(said)
+}
+
+/// How much a text is, in words and in characters, as it is written: what a place the engine fills is left open as
+/// `{name}` and counts as the one word it is written as.
+fn size(text: &str) -> String {
+    format!(
+        "{} words ({} characters)",
+        text.split_whitespace().count(),
+        text.chars().count()
+    )
 }
 
 /// The declaration of the project, read from the root of its checkout as the engine reads one from a project's main;
@@ -179,7 +226,7 @@ fn holds_files(dir: &Path) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::holds_files;
+    use super::{Asked, holds_files, write};
 
     // A directory that cannot be read is why, and is not one that holds nothing, which would be written over: here a file
     // stands where it would be. A directory that is not there, and an empty one, hold nothing. Fails where a read that
@@ -201,5 +248,69 @@ mod tests {
         assert_eq!(holds_files(&empty), Ok(false), "an empty directory holds none");
         std::fs::write(empty.join("one"), "x").expect("a file");
         assert_eq!(holds_files(&empty), Ok(true), "a directory with a file holds one");
+    }
+
+    fn engineer() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../flow/engineer")
+    }
+
+    // The first entry of a cell is written alone, from a search that ends once the cell was entered, with how big the
+    // system prompt and the message are: one file for the cell, a line of sizes, and the files of no other cell. Fails
+    // where the search runs on to its bounds (more rounds than its bound), where more than the first entry is written,
+    // or where a size is not said. The engineer's flow, one cell asked: a few rounds of the search.
+    #[test]
+    fn a_cells_first_entry_is_written_alone_with_the_size_of_what_it_is_sent() {
+        let out = tempfile::tempdir().expect("a directory");
+        let asked = Asked {
+            dir: &engineer(),
+            out: out.path(),
+            cell: Some("R1"),
+            project: None,
+            first: true,
+            bounds: context::witness::BOUNDS,
+        };
+        let said = write(&asked, &crate::has(&engineer())).expect("the first entry of R1 is found");
+        let files: Vec<_> = std::fs::read_dir(out.path().join("R1"))
+            .expect("R1's directory")
+            .map(|e| e.expect("an entry").file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(files[0].contains("first"), "the file names the entry: {files:?}");
+        let line = said.iter().find(|l| l.starts_with("R1: ")).expect("a line for R1");
+        assert!(
+            line.contains("the system prompt is ") && line.contains(" words (") && line.contains("the first message"),
+            "{line}"
+        );
+        let rounds = said.last().expect("the search's line");
+        let carried: usize = (rounds.split(' ').nth(4))
+            .and_then(|n| n.parse().ok())
+            .expect("a number of rounds");
+        assert!(
+            carried < context::witness::BOUNDS.rounds / 10,
+            "the search ended once R1 was entered: {rounds}"
+        );
+    }
+
+    // A cell the search did not enter within its bounds fails the command, naming it, after the lines of what was
+    // written; the size of what it is sent is not given. Fails where a cell it found no first entry of is only named
+    // and the command succeeds.
+    #[test]
+    fn a_cell_the_search_did_not_enter_fails_the_command_naming_it() {
+        let out = tempfile::tempdir().expect("a directory");
+        let asked = Asked {
+            dir: &engineer(),
+            out: out.path(),
+            cell: Some("T4"),
+            project: None,
+            first: true,
+            bounds: context::witness::Bounds {
+                rounds: 3,
+                plateau: 3,
+                archive: 10,
+                draws: 1,
+            },
+        };
+        let why = write(&asked, &crate::has(&engineer())).expect_err("T4 is not reached in three rounds");
+        assert!(why.contains("found no first entry of T4"), "{why}");
     }
 }

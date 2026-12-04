@@ -157,7 +157,7 @@ pub trait Rounds: Send + Sync {
 
 /// A fork of a round's session, asked a question: the work as it is kept, the outline of the version of its flow it is
 /// on, by which its rounds are placed in their sessions whichever version is installed, its item, the run and the round
-/// of it whose session is forked, the question, whether the work has ended, and the accounts and the usage limits that
+/// of it whose session is forked, the question, the block of its return the fork writes its answer in, whether the work has ended, and the accounts and the usage limits that
 /// stand as they are, by which the fork runs under its session's account, or the one in use where that one was removed,
 /// the session ran under none, or that one is at its usage limit ([`Accounts::of_session`]).
 #[derive(Clone, Debug)]
@@ -169,6 +169,8 @@ pub struct Fork {
     pub run: RunId,
     pub round: usize,
     pub question: String,
+    /// The block of the return of the session's form that the fork is told to write its answer in.
+    pub into: String,
     pub ended: bool,
     pub accounts: Accounts,
     pub limits: BTreeMap<String, Limit>,
@@ -305,6 +307,8 @@ impl std::fmt::Display for ForkFailed {
 /// the usage of that account, none where it named none.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Forked {
+    /// The block of its return the fork was told to write its answer in.
+    pub into: String,
     pub answer: Option<String>,
     pub text: String,
     pub took: Took,
@@ -973,6 +977,9 @@ pub struct Carriers {
     /// each test said cut, and the result cut at its bound. The datum of the calls of that tool gives a result as a
     /// round is given it too. With none, a result is given whole.
     pub tests_tool: Option<flow::agents::Tool>,
+    /// The tool `fork` as the words beside the flows say it: the texts of its results. With none, a call of it is given
+    /// to the tools like any other.
+    pub fork_tool: Option<flow::agents::Tool>,
 }
 
 impl Carriers {
@@ -1634,6 +1641,7 @@ mod tests {
             tokens: Arc::new(KeptTokens::new()),
             calls: crate::Scripted::calls(),
             tests_tool: None,
+            fork_tool: None,
         }
     }
 

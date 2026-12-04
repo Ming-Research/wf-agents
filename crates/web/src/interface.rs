@@ -15,13 +15,14 @@ use axum::body::Bytes;
 use axum::extract::rejection::{ExtensionRejection, PathRejection, QueryRejection};
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::from_fn;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use decide::RunId;
 use driver::Failed;
 use serde::{Deserialize, Serialize};
-use service::{Handle, Levels, Mark, Projects};
+use service::{Actor, Handle, Levels, Mark, Projects};
 use store::WorkNumber;
 use tokio::sync::broadcast::error::RecvError;
 
@@ -76,8 +77,11 @@ pub fn router_over(
     let work = move |handle: State<Handle>, path: Result<Path<u64>, PathRejection>| {
         work(handle, cache.clone(), to_show.clone(), path)
     };
-    let add = move |handle: State<Handle>, body: Bytes| add(handle, to_add.clone(), projects.clone(), body);
-    let change = move |handle: State<Handle>, body: Bytes| change(handle, levels.clone(), body);
+    let add = move |handle: State<Handle>, by: Extension<Actor>, body: Bytes| {
+        add(handle, by, to_add.clone(), projects.clone(), body)
+    };
+    let change =
+        move |handle: State<Handle>, by: Extension<Actor>, body: Bytes| change(handle, by, levels.clone(), body);
     let parts = std::sync::Arc::new(std::sync::Mutex::new(crate::system::Parts::default()));
     let system_now = move |handle: State<Handle>,
                            span: Result<Query<crate::system::Span>, QueryRejection>,
@@ -85,8 +89,14 @@ pub fn router_over(
         crate::system::system(handle, parts.clone(), span, samples)
     };
     Router::new()
-        .route("/api/v1/items", get(items).post(add))
-        .route("/api/v1/items/changes", post(change))
+        .route(
+            "/api/v1/items",
+            get(items).merge(post(add).layer(from_fn(crate::guard::actor))),
+        )
+        .route(
+            "/api/v1/items/changes",
+            post(change).layer(from_fn(crate::guard::actor)),
+        )
         .route("/api/v1/plan/changes", get(plan_changes))
         .route("/api/v1/plan/candidates", get(candidates))
         .route("/api/v1/plan/search", get(search))
@@ -110,13 +120,19 @@ pub fn router_over(
             get(system),
         )
         .route("/api/v1/works/{work}/calls/{call}", get(call))
-        .route("/api/v1/works/{work}/acts", post(act))
+        .route(
+            "/api/v1/works/{work}/acts",
+            post(act).layer(from_fn(crate::guard::actor)),
+        )
         .route("/api/v1/works/{work}/runs/{run}/forks", post(fork))
         .route("/api/v1/attention", get(attention))
         .route("/api/v1/system", get(system_now))
         .route("/api/v1/system/under-way", get(crate::system::under_way))
         .route("/api/v1/engine", get(engine))
-        .route("/api/v1/engine/acts", post(engine_act))
+        .route(
+            "/api/v1/engine/acts",
+            post(engine_act).layer(from_fn(crate::guard::actor_where_asked)),
+        )
         .route("/api/v1/changes", get(changes))
         .with_state(handle)
         .merge(talking)
@@ -129,16 +145,21 @@ async fn engine(State(handle): State<Handle>) -> Response {
     }
 }
 
-async fn engine_act(State(handle): State<Handle>, body: Bytes) -> Response {
+/// An act on the engine. Pause all and Start all keep who pressed them, for each work, and so need the request to say;
+/// the switches and the stop keep no one, and need none.
+async fn engine_act(State(handle): State<Handle>, by: Option<Extension<Actor>>, body: Bytes) -> Response {
     let act: EngineAct = match serde_json::from_slice(&body) {
         Ok(act) => act,
         Err(e) => return fail(StatusCode::BAD_REQUEST, format!("The act cannot be read: {e}.")),
     };
-    let done = match act {
-        EngineAct::Pause {} => handle.pause_all().await,
-        EngineAct::Resume {} => handle.start_all().await,
-        EngineAct::KeepWarm { on } => handle.keep_warm(on).await,
-        EngineAct::Stop { now } => handle.stop(now).await,
+    let done = match (act, by) {
+        (EngineAct::Pause {}, Some(Extension(by))) => handle.pause_all(by).await,
+        (EngineAct::Resume {}, Some(Extension(by))) => handle.start_all(by).await,
+        (EngineAct::Pause {} | EngineAct::Resume {}, None) => {
+            return fail(StatusCode::BAD_REQUEST, crate::guard::names_nobody());
+        }
+        (EngineAct::KeepWarm { on }, _) => handle.keep_warm(on).await,
+        (EngineAct::Stop { now }, _) => handle.stop(now).await,
     };
     match done {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
@@ -209,6 +230,7 @@ async fn pulls(
 
 async fn add(
     State(handle): State<Handle>,
+    Extension(by): Extension<Actor>,
     levels: std::sync::Arc<Levels>,
     projects: std::sync::Arc<Projects>,
     body: Bytes,
@@ -221,7 +243,7 @@ async fn add(
         Ok(item) => item,
         Err(why) => return fail(StatusCode::UNPROCESSABLE_ENTITY, format!("{why}.")),
     };
-    match handle.add(item).await {
+    match handle.add(item, by).await {
         Ok((item, work, crowded)) => Json(Added {
             item: item.0,
             work: work.0,
@@ -235,7 +257,12 @@ async fn add(
 /// Changes items, as whoever plans the work asks, for the one reason given, all of the changes or none: a level is
 /// one of the levels, at most the highest an item may be at. Answers whether each changed its item, or why they were
 /// refused, each change refused named by its place among them.
-async fn change(State(handle): State<Handle>, levels: std::sync::Arc<Levels>, body: Bytes) -> Response {
+async fn change(
+    State(handle): State<Handle>,
+    Extension(by): Extension<Actor>,
+    levels: std::sync::Arc<Levels>,
+    body: Bytes,
+) -> Response {
     let asked: ItemChanges = match serde_json::from_slice(&body) {
         Ok(asked) => asked,
         Err(e) => return fail(StatusCode::BAD_REQUEST, format!("The changes cannot be read: {e}.")),
@@ -274,7 +301,7 @@ async fn change(State(handle): State<Handle>, levels: std::sync::Arc<Levels>, bo
             ),
         );
     }
-    match handle.change(asked.why, changes).await {
+    match handle.change(asked.why, changes, by).await {
         Ok((changed, crowded)) => Json(ItemsChanged {
             changed,
             warnings: warnings(&crowded),
@@ -647,7 +674,12 @@ async fn call(State(handle): State<Handle>, path: Result<Path<(u64, u64)>, PathR
     found(page.await, number, missing)
 }
 
-async fn act(State(handle): State<Handle>, path: Result<Path<u64>, PathRejection>, body: Bytes) -> Response {
+async fn act(
+    State(handle): State<Handle>,
+    Extension(by): Extension<Actor>,
+    path: Result<Path<u64>, PathRejection>,
+    body: Bytes,
+) -> Response {
     let number = match path {
         Ok(Path(number)) => WorkNumber(number),
         Err(rejection) => return unreadable(&rejection),
@@ -656,6 +688,17 @@ async fn act(State(handle): State<Handle>, path: Result<Path<u64>, PathRejection
         Ok(act) => act,
         Err(e) => return fail(StatusCode::BAD_REQUEST, format!("The act cannot be read: {e}.")),
     };
+    if let Act::Write { content, why, .. } = &act
+        && !content.trim().is_empty()
+        && why.as_deref().is_none_or(|why| why.trim().is_empty())
+    {
+        return fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "A text written to an item says why it is written, and this one says nothing: give a reason in a sentence \
+             (`wf-agents write --why`). A choice written by its value alone needs none."
+                .to_string(),
+        );
+    }
     if let Act::Cancel { why: Some(why) } = &act
         && why.trim().is_empty()
     {
@@ -664,7 +707,7 @@ async fn act(State(handle): State<Handle>, path: Result<Path<u64>, PathRejection
             "A cancel's reason says nothing: give one that says why, or none.".to_string(),
         );
     }
-    match handle.act(number, act.taken()).await {
+    match handle.act(number, act.taken(), by).await {
         // Words said answer with the cell the engine gave them to; a cancel that left an item with more open children
         // than the warning with what it says of each; every other act with nothing.
         Ok(service::Acted {
@@ -693,13 +736,10 @@ async fn fork(State(handle): State<Handle>, path: Result<Path<(u64, u64)>, PathR
         Ok(asked) => asked,
         Err(e) => return fail(StatusCode::BAD_REQUEST, format!("The fork asked cannot be read: {e}.")),
     };
-    if asked.question.trim().is_empty() {
-        return fail(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "The question says nothing.".to_string(),
-        );
-    }
-    match handle.fork(number, run, asked.round, asked.question).await {
+    match handle
+        .fork(number, run, asked.round, (asked.question, asked.into))
+        .await
+    {
         Ok(Some(Ok(forked))) => Json(ForkPage::of(forked)).into_response(),
         Ok(Some(Err(why))) => fail(StatusCode::UNPROCESSABLE_ENTITY, why),
         Ok(None) => fail(StatusCode::NOT_FOUND, format!("There is no work {number}.")),

@@ -99,7 +99,7 @@ fn with_no_slot_free_the_engines_own_act_runs() {
 /// The owner pauses the work.
 fn owners_pause() -> Event {
     Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,

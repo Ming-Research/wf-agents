@@ -4,6 +4,8 @@
 //! that a new test goes into the module of what it tests.
 
 mod accounts;
+mod actors;
+mod actors_edges;
 mod acts;
 mod attention;
 mod broken;
@@ -501,9 +503,15 @@ pub fn projects() -> service::Projects {
     service::Projects::new(["trial".to_string(), "other".to_string()])
 }
 
-/// The answer to a POST of this JSON: its status, and its body as JSON, or null where it has none.
+/// The answer to a POST of this JSON, made as the owner's page makes it: its status, and its body as JSON, or null where it
+/// has none.
 pub async fn post(router: &Router, path: &str, body: &Value) -> (StatusCode, Value) {
     post_text(router, path, &body.to_string()).await
+}
+
+/// The answer to a POST of this JSON that names this actor ([`post_text_as`]).
+pub async fn post_as(router: &Router, path: &str, body: &Value, actor: Option<&str>) -> (StatusCode, Value) {
+    post_text_as(router, path, &body.to_string(), actor).await
 }
 
 /// A home for items to stand under, a root of the tree added as the page adds it, of this project: its number.
@@ -561,13 +569,14 @@ pub fn add_under_home(
         root: true,
         ..driver::NewItem::default()
     };
-    let (home, _, _, _) = driver.add(at, home)?;
+    let (home, _, _, _) = driver.add(at, home, &work::Actor::Owner)?;
     driver.add(
         at,
         driver::NewItem {
             under: vec![home],
             ..new
         },
+        &work::Actor::Owner,
     )
 }
 
@@ -579,12 +588,20 @@ pub fn not_homes(read: &Value) -> Vec<&Value> {
 
 /// The answer to a POST of this text: its status, and its body as JSON, or null where it has none.
 pub async fn post_text(router: &Router, path: &str, body: &str) -> (StatusCode, Value) {
-    let request = Request::builder()
+    post_text_as(router, path, body, Some("owner")).await
+}
+
+/// The answer to a POST of this JSON text that names this actor, as the page names `owner` and the command line names
+/// `session:NAME`; none, a request that names nobody.
+pub async fn post_text_as(router: &Router, path: &str, body: &str, actor: Option<&str>) -> (StatusCode, Value) {
+    let mut request = Request::builder()
         .method(Method::POST)
         .uri(path)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
+        .header(header::CONTENT_TYPE, "application/json");
+    if let Some(actor) = actor {
+        request = request.header("x-wf-actor", actor);
+    }
+    let request = request.body(Body::from(body.to_string())).unwrap();
     let response = router.clone().oneshot(request).await.unwrap();
     let status = response.status();
     let body = response.into_body().collect().await.unwrap().to_bytes();

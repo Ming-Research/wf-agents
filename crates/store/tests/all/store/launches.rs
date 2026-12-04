@@ -181,7 +181,7 @@ fn the_end_of_a_launch_is_kept_once_and_only_for_a_launch_kept() {
 fn a_moment_keeps_the_launch_that_took_it_and_loads_back_with_it() {
     let mut d = Driver::saved();
     d.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,
@@ -302,7 +302,7 @@ fn a_moment_naming_a_launch_the_store_does_not_hold_is_refused_and_the_work_stay
     // A launch the store holds: the moment is kept, and the work loads back as it is.
     d.launch = Some(LaunchId(1));
     d.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,

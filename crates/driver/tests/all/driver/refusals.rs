@@ -123,7 +123,7 @@ fn a_work_already_paused_is_given_no_second_pause_for_what_it_refused() {
     h.on(
         w,
         Event::Paused {
-            by: Pauser::Owner,
+            by: Pauser::Person,
             why: Some("Wait for me.".to_string()),
             waits_for: Vec::new(),
             batch: None,
@@ -133,7 +133,7 @@ fn a_work_already_paused_is_given_no_second_pause_for_what_it_refused() {
     let paused = refused_round(&mut h, w, RunId(7), &Refused::NoRoundUnderWay(RunId(7)));
     assert_eq!(paused, Paused::default());
     assert_eq!(pauses(&h, w), before);
-    assert_eq!(pause_of(&h, w), Some((Pauser::Owner, "Wait for me.".to_string())));
+    assert_eq!(pause_of(&h, w), Some((Pauser::Person, "Wait for me.".to_string())));
 }
 
 #[test]
@@ -434,7 +434,7 @@ fn a_save_the_store_did_not_take_as_the_work_was_held_pauses_that_work_and_the_d
     h.arm(Plan::Diverge { n: 1 });
     let now = h.now();
     let event = Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: Some("Wait for me.".to_string()),
         waits_for: Vec::new(),
         batch: None,
@@ -520,7 +520,7 @@ fn a_save_the_store_failed_to_make_still_stops_the_driver() {
     });
     let now = h.now();
     let event = Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,

@@ -1997,7 +1997,7 @@ fn a_judge_s_point_the_owner_ruled_on_is_held_as_no_change_to_its_maker() {
     let entered = sim.enter(&round, sim.begins(&round));
     sim.tries(&round, 1, entered.fills);
     sim.take(Event::Paused {
-        by: decide::Pauser::Owner,
+        by: decide::Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,

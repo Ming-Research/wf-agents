@@ -2153,6 +2153,16 @@ impl Inner {
             )
             .into());
         }
+        // The fork writes its answer in a block of the return its session had, which holds a text.
+        let texts = text_blocks(&made.form);
+        if !texts.contains(&fork.into) {
+            return Err(format!(
+                "`{}` is no block of the return the session had that holds a text. The blocks that do: {}.",
+                fork.into,
+                texts.iter().map(|b| format!("`{b}`")).collect::<Vec<_>>().join(", ")
+            )
+            .into());
+        }
         // The later rounds of the session, which the fork leaves out, beginning at the end of the round asked of.
         let asked_at = work::sessions::start(work, fork.run, fork.round);
         let mut later: Vec<(RunId, usize)> = Vec::new();
@@ -2353,6 +2363,7 @@ impl Inner {
             _ => None,
         };
         Ok(Forked {
+            into: fork.into.clone(),
             answer,
             text,
             took,
@@ -2412,10 +2423,16 @@ impl Inner {
         let calls_at = at("calls");
         // A fork's compaction gives the session nothing again.
         write(&compacted.again, b"").await?;
-        write(&at("message.md"), fork.question.as_bytes()).await?;
+        let of = crate::projects::of(&self.projects, &fork.item)?;
+        // The question, and after it where the answer is written.
+        let question = format!(
+            "{}\n\n{}",
+            fork.question,
+            flow::agents::fill(&of.beside.cost.fork.into, &[("block", fork.into.as_str())])
+        );
+        write(&at("message.md"), question.as_bytes()).await?;
         // The stream is kept as it comes, so that what a fork the engine ended on took is read from it.
         write(&at("stream.jsonl"), b"").await?;
-        let of = crate::projects::of(&self.projects, &fork.item)?;
         let round = RoundStart {
             model: &made.on.model,
             effort: made.on.effort.as_deref(),
@@ -2432,7 +2449,7 @@ impl Inner {
         let start = self
             .programs
             .in_use()
-            .fork(&round, begins, &of.beside.cost.fork.first, &fork.question);
+            .fork(&round, begins, &of.beside.cost.fork.first, &question);
         write_files(&start.files).await?;
         let command = self.started(&start, dir, of, credential, &[]);
         let messages = start.messages;
@@ -3689,6 +3706,25 @@ async fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// The blocks of a form of return, as the program is given it (`flow::form`), that hold a text: those of the outcome's
+/// outputs whose shape is a string with no values to choose among. A form that cannot be read has none.
+fn text_blocks(form: &str) -> Vec<String> {
+    // default: a form that cannot be read holds no text block, so each block asked for is refused, naming none.
+    let Ok(form) = serde_json::from_str::<serde_json::Value>(form) else {
+        return Vec::new();
+    };
+    let outputs = form.pointer("/properties/outcome/properties/outputs/properties");
+    let Some(serde_json::Value::Object(blocks)) = outputs else {
+        return Vec::new();
+    };
+    (blocks.iter())
+        .filter(|(_, shape)| {
+            shape.get("type").and_then(|t| t.as_str()) == Some("string") && shape.get("enum").is_none()
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use decide::{Pause, Returned, Round as Began, Seq};
@@ -3782,11 +3818,11 @@ mod tests {
     fn a_works_spend_is_counted_from_where_it_was_last_let_on_after_the_engine_paused_it() {
         let mut work = Work::default();
         assert_eq!(stretch(&work), Seq(0), "from its start");
-        work.records.pauses = vec![pause(3, true, Pauser::Owner), pause(4, false, Pauser::Owner)];
+        work.records.pauses = vec![pause(3, true, Pauser::Person), pause(4, false, Pauser::Person)];
         assert_eq!(stretch(&work), Seq(0), "the owner's own pause starts nothing anew");
         work.records
             .pauses
-            .extend([pause(6, true, Pauser::Engine), pause(8, false, Pauser::Owner)]);
+            .extend([pause(6, true, Pauser::Engine), pause(8, false, Pauser::Person)]);
         assert_eq!(stretch(&work), Seq(8));
     }
 
@@ -3795,7 +3831,7 @@ mod tests {
     #[test]
     fn a_work_let_on_from_a_pause_written_in_a_batch_is_counted_from_where_it_was() {
         let mut work = Work::default();
-        work.records.pauses = vec![batched(6, true, Pauser::Engine), pause(8, false, Pauser::Owner)];
+        work.records.pauses = vec![batched(6, true, Pauser::Engine), pause(8, false, Pauser::Person)];
         assert_eq!(
             stretch(&work),
             Seq(0),
@@ -3804,7 +3840,7 @@ mod tests {
         // A pause of the engine's for a failure laid over it and let on does.
         work.records
             .pauses
-            .extend([pause(10, true, Pauser::Engine), pause(12, false, Pauser::Owner)]);
+            .extend([pause(10, true, Pauser::Engine), pause(12, false, Pauser::Person)]);
         assert_eq!(stretch(&work), Seq(12));
     }
 
@@ -3814,7 +3850,7 @@ mod tests {
         let (run, guard) = (RunId(1), Failure::Guarded);
         let stopped = failed(
             &[Some(guard), Some(guard)],
-            vec![batched(50, true, Pauser::Engine), pause(60, false, Pauser::Owner)],
+            vec![batched(50, true, Pauser::Engine), pause(60, false, Pauser::Person)],
         );
         assert!(
             !let_run(&stopped, run, 3, guard),
@@ -3854,7 +3890,7 @@ mod tests {
     #[test]
     fn a_round_after_the_guard_stopped_its_run_and_the_owner_let_the_work_on_runs_past_the_guard() {
         let (run, guard) = (RunId(1), Failure::Guarded);
-        let let_on = || vec![pause(50, true, Pauser::Engine), pause(60, false, Pauser::Owner)];
+        let let_on = || vec![pause(50, true, Pauser::Engine), pause(60, false, Pauser::Person)];
         let stopped = failed(&[Some(guard), Some(guard)], Vec::new());
         assert!(!let_run(&stopped, run, 3, guard), "not let on since");
         let stopped = failed(&[Some(guard), Some(guard)], let_on());
@@ -3938,12 +3974,13 @@ mod tests {
                 "head",
                 "test_times",
                 "expected_files",
+                "fork_runs",
                 "test_runs",
                 "tree",
                 "words",
             ]),
             acts: names(&["start", "check", "mergeable", "merge", "deliver"]),
-            tools: names(&["query", "run_tests", "version"]),
+            tools: names(&["fork", "query", "run_tests", "version"]),
             ..Default::default()
         };
         let source = flow::read(&root.join("engineer")).expect("the flow is read");
@@ -4734,7 +4771,7 @@ mod tests {
             std::fs::write(at, text).expect("kept");
         };
         keep(system::Begun::System, "THE SYSTEM PROMPT");
-        keep(system::Begun::Form, "{\"type\":\"object\"}");
+        keep(system::Begun::Form, FORK_FORM);
         let place = git::place(data, &git::tag(&Uuid::nil()), WorkNumber(3));
         std::fs::create_dir_all(&place.dir).expect("the worktree");
         let first = store::First {
@@ -4767,6 +4804,7 @@ mod tests {
             run: RunId(7),
             round: 1,
             question: "Which words can be read two ways?".to_string(),
+            into: "found".to_string(),
             ended: false,
             accounts: driver::Accounts::new(accounts(&[
                 ("work", AccountAct::Added),
@@ -4778,6 +4816,45 @@ mod tests {
             cut: tokio::sync::watch::channel(false).1,
         };
         (agents, repo, fork)
+    }
+
+    /// The form of return a forked session began with: the blocks `found` and `notes` hold a text, `verdict` is a choice,
+    /// `questions` a list.
+    const FORK_FORM: &str = concat!(
+        r#"{"type":"object","properties":{"outcome":{"type":"object","properties":{"outputs":{"type":"object","#,
+        r#""properties":{"found":{"type":"string"},"notes":{"type":"string"},"verdict":{"type":"object","#,
+        r#""properties":{"value":{"type":"string","enum":["yes","no"]},"why":{"type":"string"}}},"#,
+        r#""questions":{"type":"array","items":{"type":"string"}}}}}}}}"#
+    );
+
+    // A fork writes its answer in a block of the form its session had that holds a text: one that is a choice, a list, or
+    // no block of the form at all is refused before any program runs, naming the blocks that hold a text; a form that
+    // cannot be read has none. Fails where a name is taken as it is given.
+    #[tokio::test]
+    async fn a_fork_asked_to_write_in_a_block_that_holds_no_text_is_refused_naming_the_blocks_that_do() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = forking(&data);
+        for into in ["verdict", "questions", "plan_owner", ""] {
+            let asked = Fork {
+                into: into.to_string(),
+                ..fork.clone()
+            };
+            let refused = agents.inner.fork(&asked).await.expect_err("refused");
+            assert!(
+                refused.why.contains(&format!("`{into}` is no block"))
+                    && refused.why.contains("`found`")
+                    && refused.why.contains("`notes`")
+                    && !refused.why.contains("`verdict`,")
+                    && !refused.why.contains("`questions`."),
+                "{into}: {}",
+                refused.why
+            );
+            assert!(!data.join("args").exists(), "no program ran for {into}");
+        }
+        assert_eq!(text_blocks(FORK_FORM), ["found", "notes"]);
+        assert!(text_blocks("not a form").is_empty());
+        assert!(text_blocks("{\"type\":\"object\"}").is_empty());
     }
 
     /// The records of what was done to the accounts, in order, a millisecond apart.
@@ -5008,7 +5085,10 @@ mod tests {
             .expect("the project is carried");
         let first = &carried.beside.cost.fork.first;
         assert!(!first.is_empty(), "the flow's words give the first message");
-        assert_eq!(said, [first.clone(), fork.question.clone()]);
+        // The question is followed by the flow's words that say where the answer is written.
+        let into = flow::agents::fill(&carried.beside.cost.fork.into, &[("block", "found")]);
+        assert!(into.contains("outputs.found"), "{into}");
+        assert_eq!(said, [first.clone(), format!("{}\n\n{into}", fork.question)]);
         assert_eq!(
             (
                 forked.took.uncached_tokens,
@@ -5025,7 +5105,7 @@ mod tests {
         let args: Vec<&str> = args.lines().collect();
         let after = |flag: &str| args.iter().position(|a| *a == flag).map(|i| args[i + 1]);
         assert_eq!(after("--append-system-prompt"), Some("THE SYSTEM PROMPT"));
-        assert_eq!(after("--json-schema"), Some("{\"type\":\"object\"}"));
+        assert_eq!(after("--json-schema"), Some(FORK_FORM));
         assert_eq!(after("--model"), Some("claude-sonnet-5-5"));
         assert_eq!(after("--effort"), Some("high"));
         assert_eq!(after("--resume"), Some(session.to_string().as_str()));
@@ -5065,7 +5145,7 @@ mod tests {
         };
         assert_eq!(
             std::fs::read_to_string(kept(1, "message.md")).expect("kept"),
-            fork.question
+            format!("{}\n\n{into}", fork.question)
         );
         assert!(
             std::fs::read_to_string(kept(1, "answer"))
@@ -6086,7 +6166,7 @@ mod tests {
         let past = |forks: &[u64]| {
             let dir = tempfile::tempdir().unwrap();
             let mut kept = Work::default();
-            kept.records.pauses = vec![pause(4, true, Pauser::Engine), pause(5, false, Pauser::Owner)];
+            kept.records.pauses = vec![pause(4, true, Pauser::Engine), pause(5, false, Pauser::Person)];
             for at in forks {
                 kept.forked.push(work::Forked {
                     at: Seq(*at),
