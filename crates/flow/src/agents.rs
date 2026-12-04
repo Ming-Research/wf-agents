@@ -168,6 +168,8 @@ pub struct RefusedWhy {
     pub not_an_option: String,
     pub run_lacks: String,
     pub no_such_place: String,
+    pub not_followed: String,
+    pub no_such_message: String,
     pub says_nothing: String,
     pub read_too_far: String,
     pub not_cancelled: String,

@@ -1,7 +1,7 @@
-// The replies of the cells that are new to the owner, in a real browser (Chromium), where layout and the page's
-// visibility are the browser's own: m and M walk the items by the areas new in them and bring a reply into view of the
-// item's window; a reply stays new however long it stands in full view of the window, and clearing the item is what
-// reads it, told to the engine as a clear up to the place the page saw.
+// The replies of the cells that the owner has not read, in a real browser (Chromium), where layout and the page's
+// visibility are the browser's own: m and M walk the items by the messages not read in them and bring a reply into view
+// of the item's window; a reply stays unread however long it stands in full view of the window, and a press on its mark
+// is what reads it, told to the engine as a mark of that reply.
 
 import '../styles/tokens.css';
 import '../styles/parts.css';
@@ -43,8 +43,8 @@ const CONTENT = (number: number): string => (number === 1 ? 'Please check the pl
 /// The place the page saw, which the made-up work says as its latest.
 const SEEN = 99;
 
-/// The made-up items with replies of the research's cell, which the owner clears one item at a time: what they have
-/// cleared is kept, the news of the items follows it, and each act of clearing is kept for the test to see.
+/// The made-up items with replies of the research's cell, which the owner reads one reply at a time: what they have
+/// marked is kept, the unread messages of the items follow it, and each act is kept for the test to see.
 function repliesSource(): { source: Source; acts: [number, Act][] } {
   const base = fixtureSource();
   const read = new Set<string>();
@@ -86,7 +86,8 @@ function repliesSource(): { source: Source; acts: [number, Act][] } {
               ...i.work,
               followed: true,
               seen: SEEN,
-              news: versionsOf(i.work.number)
+              news: [],
+              unreadMessages: versionsOf(i.work.number)
                 .filter((v) => v.reply && !v.read)
                 .map((v): Region => ({ kind: 'reply', block: 'research_words', at: v.at, version: v.number })),
             },
@@ -109,8 +110,12 @@ function repliesSource(): { source: Source; acts: [number, Act][] } {
     loadVersion: (_work, block, number) => Promise.resolve({ block, number, content: CONTENT(number) }),
     act: (work, what) => {
       acts.push([work, what]);
-      if (what.kind !== 'clear') return base.act(work, what);
-      for (const v of versionsOf(work)) read.add(`${work}/${v.number}`);
+      if (what.kind !== 'mark') return base.act(work, what);
+      const marked = versionsOf(work).find((v) => what.of.kind === 'reply' && v.at === what.of.at);
+      if (marked !== undefined) {
+        if (what.read) read.add(`${work}/${marked.number}`);
+        else read.delete(`${work}/${marked.number}`);
+      }
       told(work);
       return Promise.resolve(null);
     },
@@ -148,7 +153,7 @@ describe('the replies the owner has not read, in the console', () => {
   /// What scrolls the item's window on the console.
   const pane = () => container.querySelector<HTMLElement>('.cw-inner');
   const replies = () => [...container.querySelectorAll<HTMLElement>('.cw-message[data-reply]')];
-  const unread = () => replies().filter((r) => r.hasAttribute('data-new'));
+  const unread = () => replies().filter((r) => r.hasAttribute('data-unread'));
   /// How far the top of a reply is below the top of the window's pane.
   const below = (el: HTMLElement) => el.getBoundingClientRect().top - (pane()?.getBoundingClientRect().top ?? 0);
   const drawn = () =>
@@ -174,9 +179,9 @@ describe('the replies the owner has not read, in the console', () => {
   /// seconds or more after the reply stood in view, so a wait just past the second would not find it.
   const LONG_IN_VIEW_MS = 2000;
 
-  it('does not read a reply for its standing in view, however long, and reads every reply of an item once it is cleared, told as a clear up to the place the page saw', async () => {
+  it('does not read a reply for its standing in view, however long, and reads each reply by a press on its mark, told as a mark of that reply', async () => {
     await drawn();
-    // m goes to the first item with replies new and brings its first into view.
+    // m goes to the first item with replies not read and brings its first into view.
     key('m');
     await expect.poll(inAddress).toBe(1);
     await expect.poll(() => replies().length).toBe(2);
@@ -184,8 +189,8 @@ describe('the replies the owner has not read, in the console', () => {
     // The first reply is longer than the window, and brought to its top.
     await expect.poll(() => Math.abs(below(unread()[0]))).toBeLessThan(4);
     // m goes on to the second, which is short, and brings it into view; with the window then read on to its end, the end
-    // of the first and the whole of the second stand in view together. The page being seen, both stay new for as long as
-    // they are in view, and nothing is told to the engine.
+    // of the first and the whole of the second stand in view together. The page being seen, both stay unread for as long
+    // as they are in view, and nothing is told to the engine.
     key('m');
     await expect.poll(() => whole(unread()[1])).toBe(true);
     (pane() as HTMLElement).scrollTop = (pane() as HTMLElement).scrollHeight;
@@ -194,10 +199,18 @@ describe('the replies the owner has not read, in the console', () => {
     await sleep(LONG_IN_VIEW_MS);
     expect(unread()).toHaveLength(2);
     expect(acts).toEqual([]);
-    // Cleared with r, both are read, and the engine is told one clear up to what the page saw.
+    // A press on the mark of each reply reads it, and the engine is told each mark; r reads nothing.
     key('r');
+    expect(acts).toEqual([]);
+    const [first, second] = unread();
+    first.querySelector<HTMLButtonElement>('button.cw-read')?.click();
+    await expect.poll(() => unread().length, { timeout: 10_000 }).toBe(1);
+    second.querySelector<HTMLButtonElement>('button.cw-read')?.click();
     await expect.poll(() => unread().length, { timeout: 10_000 }).toBe(0);
-    expect(acts).toEqual([[expect.any(Number), { kind: 'clear', upto: SEEN }]]);
+    expect(acts).toEqual([
+      [expect.any(Number), { kind: 'mark', of: { kind: 'reply', block: 'research_words', at: 11 }, read: true }],
+      [expect.any(Number), { kind: 'mark', of: { kind: 'reply', block: 'research_words', at: 12 }, read: true }],
+    ]);
     // With nothing left in this item, m goes on to the next item that has a reply not read.
     key('m');
     await expect.poll(inAddress).toBe(7);

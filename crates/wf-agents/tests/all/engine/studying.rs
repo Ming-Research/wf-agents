@@ -113,13 +113,13 @@ fn a_clear_with_no_place_clears_all_that_is_new_and_one_up_to_a_place_leaves_wha
         "--write",
         "background=What is to be studied.",
     ]);
-    let new = "\nFollowed: yes, and 1 area is new (clear with `wf-agents clear 2`):\n  section background\n";
+    let new = "\nFollowed: yes, with 0 unread messages and 1 new section of the card (clear the sections with `wf-agents clear 2`):\n  section background\n";
     let shown = engine.says(&["show", "2"]);
     assert!(shown.contains(new), "{shown}");
     let cleared = engine.says(&["clear", "2"]);
-    let said = "Cleared what was new in work W2 up to place ";
+    let said = "Cleared what was new in the card of work W2 up to place ";
     assert!(
-        cleared.starts_with(said) && cleared.ends_with(": 1 area was new.\n"),
+        cleared.starts_with(said) && cleared.ends_with(": 1 section was new.\n"),
         "{cleared}"
     );
     let upto = cleared[said.len()..].split(':').next().expect("the place");
@@ -140,6 +140,6 @@ fn a_clear_with_no_place_clears_all_that_is_new_and_one_up_to_a_place_leaves_wha
     let shown = engine.says(&["show", "2"]);
     assert!(shown.contains(new), "{shown}");
     let cleared = engine.says(&["clear", "2"]);
-    assert!(cleared.ends_with(": 1 area was new.\n"), "{cleared}");
+    assert!(cleared.ends_with(": 1 section was new.\n"), "{cleared}");
     assert!(engine.says(&["show", "2"]).contains(nothing));
 }

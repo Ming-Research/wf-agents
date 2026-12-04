@@ -322,8 +322,8 @@ enum Command {
         /// The items that ended, merged or cancelled, as well.
         #[arg(long)]
         all: bool,
-        /// Only the items the owner follows, those that ended among them: each says how many areas are new to the
-        /// owner in it.
+        /// Only the items the owner follows, those that ended among them: each says how many messages of its
+        /// conversation the owner has not read.
         #[arg(long)]
         followed: bool,
         #[command(flatten)]
@@ -617,8 +617,9 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Clears what is new in a work's item: everything written up to the place given, or up to what the work holds now
-    /// where none is, is read. What is written after stays new.
+    /// Clears what is new in the sections of a work's item's card: everything written up to the place given, or up to
+    /// what the work holds now where none is, is read. What is written after stays new. The conversation of the item is
+    /// read message by message on the owner's page, and no clear reads it.
     Clear {
         work: u64,
         /// The place to clear up to, as `wf-agents show` says the work's latest.

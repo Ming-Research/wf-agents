@@ -46,8 +46,8 @@
 // A card's second row draws the level the work's cell runs at, the works page's strip of the work's cells, and the
 // lines the work changed; a cancelled item's one row, the lines its work changed. An item the owner follows has a
 // glowing star at its card's top left corner, over everything, which shrinks slower than its card as the tree is drawn
-// smaller (`FOLLOW_STAR`). What is new to the owner in an item, and whether they follow it, is the engine's word
-// (`Summary.news`, the areas new in it, and `Summary.followed`); what the interface
+// smaller (`FOLLOW_STAR`). What of an item's conversation the owner has not read, and whether they follow it, is the engine's word
+// (`Summary.unreadMessages`, the messages of its conversation not read, and `Summary.followed`); what the interface
 // has nothing for yet is read from the console's made-up data (`mock.ts`). The colours are read
 // from the page's tokens, so that the canvas follows light and dark; the canvas follows the size of what holds it,
 // besides the window's; the links dim with the items they join while an item is lit (`DIM_LINKS`); and the way from
@@ -80,7 +80,7 @@ import {
   stoppedAt,
   waitsItsTurn,
 } from '../works/words';
-import { type Fold, STANDINGS, type Shown, type Went, age, somethingNew } from './items';
+import { type Fold, STANDINGS, type Shown, type Went, age, hasUnread } from './items';
 import { indexTree, type Tree } from './tree';
 
 // A font the canvas builds as it meets each new character measures, unless told not to, the kerning of that character
@@ -117,7 +117,7 @@ const MAP_CORNER = 6;
 /// ground is in the frame of what the screen shows.
 const MAP_GAP = 0.5;
 const MAP_FRAME_FILL = 0.06;
-/// On the map, the tick of an item new to the owner at the map's left edge, in the accent as the card's count is: this
+/// On the map, the tick of an item with a message the owner has not read at the map's left edge, in the accent as the card's count is: this
 /// wide and this tall, in pixels.
 const MAP_TICK_WIDE = 6;
 const MAP_TICK_HIGH = 2;
@@ -1499,8 +1499,8 @@ export class SnapScene {
   private measures = { side: 0, gap: 0 };
   private looks = {} as Record<RunState, CellLook>;
   private drawnStrips = new Map<number, DrawnStrip>();
-  /// For each column, the ranks of its items new to the owner, or with one under them folded away, which the map marks.
-  private fresh: number[][] = [];
+  /// For each column, the ranks of its items with a message the owner has not read, or with one under them folded away, which the map marks.
+  private unreadRows: number[][] = [];
   private shown = new Set<Container>();
   /// The column under the pointer, or none, found each frame.
   private hovered = -1;
@@ -1976,8 +1976,8 @@ export class SnapScene {
       i.work === null || i.work.from === null ? 1 : 1 + WORK_ROW,
     );
     this.shape();
-    this.fresh = tree.columns.map((col) =>
-      col.flatMap((i, r) => (somethingNew(items[i]) || hides(i, somethingNew) ? [r] : [])),
+    this.unreadRows = tree.columns.map((col) =>
+      col.flatMap((i, r) => (hasUnread(items[i]) || hides(i, hasUnread) ? [r] : [])),
     );
     // Each item's tone, and whether its own work moves.
     // default: an item the tones do not list, a shadow, is the grey of what moves nothing.
@@ -2340,7 +2340,7 @@ export class SnapScene {
             : PALETTE.edge;
     view.addChild(card.fill(fill).stroke({ color: edge, width: EDGE_WIDTH }));
     this.cardsDrawn.set(item.id, { rows: this.base[k], fill, edge });
-    // What is new to the owner is said once, by the number at the card's right; no line at its left.
+    // The messages the owner has not read are said once, by the number at the card's right; no line at its left.
     const x = CARD_INSET;
     const number = new BitmapText({
       text: itemName(item.id),
@@ -2371,11 +2371,11 @@ export class SnapScene {
       view.addChild(g, t);
       right -= 6;
     };
-    // What waits for the owner in red, the strongest, as the engine's one list counts it; then the replies the owner has
+    // What waits for the owner in red, the strongest, as the engine's one list counts it; then the messages the owner has
     // not read, in the colour the map marks what is not read in.
     if (item.asks > 0) tag(String(item.asks), PALETTE.red);
     if (item.ahead > 0) tag(String(item.ahead), PALETTE.orange);
-    if (item.areasNew > 0) tag(String(item.areasNew), PALETTE.unseen);
+    if (item.unread > 0) tag(String(item.unread), PALETTE.unseen);
     this.tagsDrawn.set(item.id, tags);
     // Of an item whose work has ended and which draws none of it, how long it went on, muted, at the right where a
     // running card's age stands, before the tags, in a room as wide on every card.
@@ -3183,7 +3183,7 @@ export class SnapScene {
 
   /// Draws the whole tree on the map, each item where it stands on the tree: a piece as wide as its card and as tall as
   /// its rows, a hairline apart where there is room, in the colour of how its card stands ([`mapColour`]); at the map's
-  /// left edge, level with an item new to the owner, a tick in the accent, as the card's count of what is new is; and
+  /// left edge, level with an item with a message the owner has not read, a tick in the accent, as the card's count is; and
   /// where the item selected stands, the accent over every other mark.
   /// Over them, in a thin light line round a faint ground that they show through, the part of the tree the screen
   /// shows. What it drew is kept, for the tests.
@@ -3208,9 +3208,9 @@ export class SnapScene {
         }
         pieces.push({ id: this.ids[k], column: d, y: from, height: tall, colour });
       });
-      // Level with an item new to the owner, a tick at the map's left edge.
+      // Level with an item with a message the owner has not read, a tick at the map's left edge.
       // default: a column with no item new in it has none.
-      for (const r of this.fresh[d] ?? []) {
+      for (const r of this.unreadRows[d] ?? []) {
         unread.push(this.ids[col[r]]);
         const [, at] = this.onMapAt(d * PITCH, this.middle(d, r));
         this.mapBars

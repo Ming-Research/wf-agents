@@ -49,7 +49,7 @@ describe('a passage drawn with the blocks that changed lit', () => {
       ['LI', 'two, changed', true],
       ['P', 'quoted, changed', true],
     ]);
-    // What the owner is walked to is the section, never a block of it.
+    // Only the section that holds the blocks stands as new, never a block of it.
     expect(el.querySelectorAll('[data-new]')).toHaveLength(0);
     // Nothing is lit where nothing is given.
     const none = drawn('Stays.', 'Stays.');
