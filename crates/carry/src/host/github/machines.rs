@@ -176,6 +176,8 @@ impl Machines {
             if going.is_empty() {
                 return Ok(Some(turn));
             }
+            // The stretch this turn is in did not begin with the engine's own turns.
+            stop.machine(label, driver::load::Seen::Foreign);
             stop.say(Some(waits(None)));
             tokio::select! {
                 () = tokio::time::sleep(poll) => {}

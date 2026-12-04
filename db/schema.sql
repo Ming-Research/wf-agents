@@ -868,7 +868,13 @@ CREATE TABLE timed (
 -- for a job kept before that was kept), whether it passed (`passed`, 1 for passed, 0 for failed, NULL where it came to
 -- neither, as one cancelled or skipped, and for a job kept before its conclusion was kept: not known), and whether its
 -- name was one of the checks the project's fast workflow runs by name when the host read it (`named_check`, a fact apart
--- from `passed`, 0 for a job kept before it was kept).
+-- from `passed`, 0 for a job kept before it was kept). Where it ran is told by three columns, each NULL where it is not
+-- known, which is all they are for a job kept before they were kept: `machine` is the machine as the engine names one,
+-- the runner label the projects declare, one name for one machine however many projects share it, or `github` for a
+-- machine of GitHub's own, where the job's labels or its workflow's declared runner say so; `runner` is the name GitHub
+-- gives the one runner of that machine that took the job (a machine has many runners); `created_at` is when the host
+-- created the job, in milliseconds since 1970, so that the job held its runner from `created_at + queued_millis` for
+-- `millis`. `machine` is no row of `machines`, which names the machine a test's results say it ran on.
 CREATE TABLE timed_jobs (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -877,6 +883,9 @@ CREATE TABLE timed_jobs (
     queued_millis INTEGER,
     passed INTEGER,
     named_check INTEGER NOT NULL DEFAULT 0,
+    machine TEXT,
+    runner TEXT,
+    created_at INTEGER,
     PRIMARY KEY (work, at, name),
     FOREIGN KEY (work, at) REFERENCES timed (work, at)
 );
@@ -924,6 +933,29 @@ CREATE TABLE reported_slow_steps (
     machine TEXT NOT NULL,
     observation INTEGER NOT NULL REFERENCES observations (number),
     PRIMARY KEY (base, command, step, unit, machine)
+);
+
+-- A stretch of time in which a measurement of some work held the turn on a machine that one measurement at a time runs on,
+-- or waited for it, with no moment in it in which none did: the machine (the runner label the projects declare), when it
+-- began and when it ended, in milliseconds since 1970. A stretch is kept only where the engine saw it begin and end: one
+-- under way as the engine started, or that began with a measurement run on the machine that the engine's turns did not
+-- know, is not here, since its beginning is not known. The line a stretch under way is judged by is drawn from these.
+CREATE TABLE machine_holds (
+    machine TEXT NOT NULL,
+    began INTEGER NOT NULL,
+    ended INTEGER NOT NULL,
+    PRIMARY KEY (machine, began)
+);
+
+-- What the engine said in an observation of a machine's load that went past the line of its own history: the machine,
+-- what kind it was (`queue`: a run waited for a runner longer than the machine's jobs usually do; `hold`: the machine
+-- was held by measurements longer than it usually is) and the observation that said it. The engine adds no second
+-- observation of a machine and kind while the latest of them is not handled.
+CREATE TABLE reported_loads (
+    machine TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('queue', 'hold')),
+    observation INTEGER NOT NULL REFERENCES observations (number),
+    PRIMARY KEY (observation)
 );
 
 -- A merge the engine made of the work's branch: the commit the check before the merge judged (`checked`) and the commit

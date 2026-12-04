@@ -91,6 +91,15 @@ pub use observations::{
 };
 pub use talks::{Message, Talk, TalkListed, TalkStanding, Talks, Unanswered, Who};
 
+/// A stretch of time in which measurements held a machine, or waited for it, the engine saw begin and end: the machine as
+/// the projects declare its runner, and when it began and ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MachineHold {
+    pub machine: String,
+    pub began: Time,
+    pub ended: Time,
+}
+
 /// The name of the store's file in the data directory.
 pub const FILE: &str = "store.sqlite";
 
@@ -482,6 +491,23 @@ pub trait Storage {
 
     /// Every step the engine said became slower.
     fn slow_steps_said(&self) -> Result<std::collections::BTreeSet<SlowStep>, Fault>;
+
+    /// Adds an observation that says the load of a machine went past the line of its own history, of this kind (`queue`
+    /// or `hold`), and keeps that it was said, in one transaction, and gives its number; none, and nothing added, where
+    /// the latest observation kept for this machine and kind is not handled yet.
+    fn add_load_observation(
+        &mut self,
+        new: &NewObservation,
+        at: Time,
+        machine: &str,
+        kind: &str,
+    ) -> Result<Option<u64>, Fault>;
+
+    /// Every stretch in which measurements held a machine that the engine saw begin and end, the earliest first.
+    fn machine_holds(&self) -> Result<Vec<MachineHold>, Fault>;
+
+    /// Keeps a stretch in which measurements held a machine, which ended.
+    fn keep_machine_hold(&mut self, hold: &MachineHold) -> Result<(), Fault>;
 
     /// Every observation the engine added, as [`Observations::all`] gives them: those not deleted, the newest first.
     /// Nothing but those is read.
@@ -888,6 +914,44 @@ impl Storage for Store {
 
     fn slow_steps_said(&self) -> Result<std::collections::BTreeSet<SlowStep>, Fault> {
         Observations::said_slow(&self.db)
+    }
+
+    fn add_load_observation(
+        &mut self,
+        new: &NewObservation,
+        at: Time,
+        machine: &str,
+        kind: &str,
+    ) -> Result<Option<u64>, Fault> {
+        Observations::insert_loading(&mut self.db, new, at, machine, kind)
+    }
+
+    fn machine_holds(&self) -> Result<Vec<MachineHold>, Fault> {
+        let mut query = cached(
+            &self.db,
+            "SELECT machine, began, ended FROM machine_holds ORDER BY began, machine",
+        )?;
+        let rows = query.query_map([], |row| {
+            Ok(MachineHold {
+                machine: row.get(0)?,
+                began: Time(row.get(1)?),
+                ended: Time(row.get(2)?),
+            })
+        })?;
+        let mut holds = Vec::new();
+        for row in rows {
+            holds.push(row?);
+        }
+        Ok(holds)
+    }
+
+    fn keep_machine_hold(&mut self, hold: &MachineHold) -> Result<(), Fault> {
+        execute(
+            &self.db,
+            "INSERT OR IGNORE INTO machine_holds (machine, began, ended) VALUES (?1, ?2, ?3)",
+            rusqlite::params![hold.machine, hold.began.0, hold.ended.0],
+        )?;
+        Ok(())
     }
 
     fn engine_observations(&self) -> Result<Vec<Observation>, Fault> {

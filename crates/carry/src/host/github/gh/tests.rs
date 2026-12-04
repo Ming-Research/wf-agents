@@ -1229,6 +1229,8 @@ async fn a_look_at_the_jobs_sends_the_tag_it_is_given_and_reads_githubs_304_as_u
         took: None,
         queued: None,
         labels: labels.iter().map(|label| label.to_string()).collect(),
+        runner: None,
+        created: None,
         unsettled: None,
     };
     assert_eq!(
@@ -1468,11 +1470,15 @@ async fn the_runners_of_an_organisation_are_listed_beside_the_repositorys_each_w
     let runners = gh.runners().await;
     assert_eq!(runners.repository, Ok(Vec::new()));
     let busy = Runner {
+        name: "a".to_string(),
         online: true,
+        busy: Some(true),
         labels: vec!["self-hosted".to_string(), "14900k".to_string()],
     };
     let offline = Runner {
+        name: "b".to_string(),
         online: false,
+        busy: Some(false),
         labels: vec!["14900k".to_string()],
     };
     assert_eq!(runners.organisation, Some(Ok(vec![busy, offline])));

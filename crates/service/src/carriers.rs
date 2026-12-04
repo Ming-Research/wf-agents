@@ -1343,6 +1343,18 @@ impl Hosting {
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 
+    /// A wait of the work says this of the machine whose runner label this is, which the projects' CI runs on: that a run
+    /// still waits for a runner of it, that its runners were listed, or that a measurement of the work holds the turn on
+    /// it. Said again at every look of the wait; what it says goes to no record of the work.
+    pub fn machine(&self, machine: &str, seen: driver::load::Seen) {
+        // default: where the loop has ended, the process is stopping: what is given again says it again.
+        let _ = self.to.send(Message::Machine {
+            work: self.work,
+            machine: machine.to_string(),
+            seen,
+        });
+    }
+
     /// The project's check the host ran for the work, for a round of an act or a call, ended by itself and left these
     /// many processes running in its group, which the host stopped: said before the round's end or the call's result.
     pub fn left_behind(&self, of: Left, processes: usize) {

@@ -1069,6 +1069,9 @@ mod tests {
             queued_millis: None,
             passed: Some(passed),
             named_check,
+            machine: None,
+            runner: None,
+            created_at: None,
         }
     }
 

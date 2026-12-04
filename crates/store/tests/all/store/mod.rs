@@ -629,6 +629,9 @@ fn history(d: &mut Driver) {
                 queued_millis: Some(4_000),
                 passed: None,
                 named_check: false,
+                machine: None,
+                runner: None,
+                created_at: None,
             },
             work::timed::Job {
                 name: "lint".to_string(),
@@ -636,6 +639,9 @@ fn history(d: &mut Driver) {
                 queued_millis: None,
                 passed: None,
                 named_check: false,
+                machine: None,
+                runner: None,
+                created_at: None,
             },
         ],
         tests: vec![
@@ -667,6 +673,9 @@ fn history(d: &mut Driver) {
             queued_millis: None,
             passed: None,
             named_check: false,
+            machine: None,
+            runner: None,
+            created_at: None,
         }],
         tests: Vec::new(),
         ..reading.clone()

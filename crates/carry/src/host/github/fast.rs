@@ -43,6 +43,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
+use driver::load::{RunnersSeen, Seen as OfMachine};
 use driver::red_main::{Known, RedCheck, RedTest};
 use driver::timed::{Judged, Merge, slower};
 use flow::agents::{Ci, CiFast, CiFull, Measurement, MeasurementWords, ResultWords, RunWords, Tool, fill};
@@ -104,6 +105,20 @@ pub(super) struct Seen {
 
 /// The shared readings of each head of main, with the head, oldest first.
 pub(super) type Flights = std::sync::Mutex<Vec<(String, Arc<tokio::sync::Mutex<Seen>>)>>;
+
+/// A measurement's turn on a machine, held until this is dropped, and said to the engine while it is: the stretch in which
+/// measurements hold the machine is told from it.
+struct Holding<'a> {
+    stop: &'a Stop,
+    machine: String,
+    _turn: super::machines::Turn,
+}
+
+impl Drop for Holding<'_> {
+    fn drop(&mut self) {
+        self.stop.machine(&self.machine, OfMachine::Holds(None));
+    }
+}
 
 /// The runner that is GitHub's own machines, which a workflow's `runner` names `github`: they are never offline, and
 /// each run has a machine of its own.
@@ -537,6 +552,19 @@ fn judged<'a>(ran: &'a [Ran], tests: &'a [String]) -> Option<Vec<results::Row<'a
     Some(results::rows(tests, run))
 }
 
+/// The machine a job ran on as the engine names one, the runner label the projects declare: where the job asked for a
+/// self-hosted runner, the project's declared runner among the labels it asked for, however its case is written, named as
+/// the declaration names it; where it asked for none of that name, none, which says only that it is not known. A job on
+/// machines of GitHub's own, where the workflow's declared runner is those, is on `github`.
+pub(super) fn job_machine(job: &Check, declared: &str) -> Option<String> {
+    if job.labels.iter().any(|label| label == "self-hosted") {
+        return (job.labels.iter())
+            .any(|label| label.eq_ignore_ascii_case(declared))
+            .then(|| declared.to_string());
+    }
+    (declared == HOSTED).then(|| HOSTED.to_string())
+}
+
 /// The machine the job that reported a test ran on: where it ran on a self-hosted runner, the project's declared runner
 /// name among the labels it asked for; none where it asked for none of that name; where it ran on a machine of the
 /// host's, what its results file says of it, which is none where the file says none.
@@ -638,6 +666,9 @@ fn reading(
                 queued_millis: job.queued.map(|seconds| seconds * 1000),
                 passed,
                 named_check: named.contains(&job.name),
+                machine: job_machine(job, declared),
+                runner: job.runner.clone(),
+                created_at: job.created,
             })
         })
         .collect();
@@ -1080,10 +1111,19 @@ impl<A: Api> GitHub<A> {
                 }
             }
         };
+        // The engine says while the turn is held, and that it no longer is where this ends, however it ends.
+        let held = turn.map(|turn| {
+            stop.machine(&declared.runner, OfMachine::Holds(Some(measuring.name.to_string())));
+            Holding {
+                stop,
+                machine: declared.runner.clone(),
+                _turn: turn,
+            }
+        });
         let Some(ran) = self.execute(&plan, request.commit, stop, &Metrics(declared)).await? else {
             return Ok(None);
         };
-        drop(turn);
+        drop(held);
         Ok(Some(measured(words, said, measuring, request.commit, base, &ran)))
     }
 
@@ -1996,6 +2036,11 @@ impl<A: Api> GitHub<A> {
             // measurement's, not the run's: it is not timed, as a wait for a runner is not.
             let measured_beside = !plan.measures && self.config.machines.held(plan.runner);
             waiting.tick(now, queued || measured_beside);
+            // What the machine's load is judged by is said at every look: how long a run has waited for a runner of it,
+            // and, while a measurement runs on it, how long measurements have held it.
+            if plan.runner != HOSTED && (queued || plan.measures) {
+                stop.machine(plan.runner, OfMachine::Beat);
+            }
             // Once its run is found, the call or the act runs as it, at its link, and says the runner it waits for.
             if let Some(run) = &mine {
                 let along = Along::Runs {
@@ -2035,7 +2080,10 @@ impl<A: Api> GitHub<A> {
                         };
                         under_way = jobs.iter().any(|job| job.outcome.started());
                     }
-                    let online = self.online(plan.runner).await;
+                    let (online, listed) = self.online_seen(plan.runner).await;
+                    if let Some(listed) = listed {
+                        stop.machine(plan.runner, OfMachine::Runners(listed));
+                    }
                     waiting.asked(now, start, matches!(online, Online::Yes));
                     let (asked_of, waited) = (plan.runner, super::span(waiting.waited(now)));
                     // Listed at once as queued where no runner is online: given up as never started, not waited for
@@ -2139,26 +2187,47 @@ impl<A: Api> GitHub<A> {
     /// ignoring the case; it cannot be told where no layer lists one and a layer could not be read, as a token that may
     /// not read runners is refused.
     pub(super) async fn online(&self, runner: &str) -> Online {
+        self.online_seen(runner).await.0
+    }
+
+    /// [`GitHub::online`], and with it what the lists said of how many runners of this kind are online and how many of
+    /// those are busy: none where a layer could not be read, or a runner online says nothing of whether it is busy, since
+    /// a count of what part of the lists said is no count of the machine.
+    pub(super) async fn online_seen(&self, runner: &str) -> (Online, Option<RunnersSeen>) {
         if runner == HOSTED {
-            return Online::Yes;
+            return (Online::Yes, None);
         }
         let listed = self.api.runners().await;
         let mut unread = Vec::new();
         let mut online = false;
+        let (mut count, mut busy, mut known) = (0usize, 0usize, true);
         for layer in [Some(listed.repository), listed.organisation].into_iter().flatten() {
             match layer {
                 Ok(runners) => {
                     online |= (runners.iter())
                         .any(|r| r.online && r.labels.iter().any(|label| label.eq_ignore_ascii_case(runner)));
+                    for r in runners
+                        .iter()
+                        .filter(|r| r.online && r.labels.iter().any(|label| label.eq_ignore_ascii_case(runner)))
+                    {
+                        count += 1;
+                        match r.busy {
+                            Some(true) => busy += 1,
+                            Some(false) => {}
+                            None => known = false,
+                        }
+                    }
                 }
                 Err(why) => unread.push(why),
             }
         }
-        match (online, unread.is_empty()) {
+        let seen = (unread.is_empty() && known).then_some(RunnersSeen { online: count, busy });
+        let online = match (online, unread.is_empty()) {
             (true, _) => Online::Yes,
             (false, true) => Online::No,
             (false, false) => Online::Unknown(unread.join("; ")),
-        }
+        };
+        (online, seen)
     }
 
     /// What the log of each job of a run that failed with nothing in what it uploaded to say why, by its id, says of
@@ -2765,6 +2834,8 @@ mod machines {
             took: Some(60),
             queued: Some(2),
             labels: labels.iter().map(|label| label.to_string()).collect(),
+            runner: None,
+            created: None,
             unsettled: None,
         }
     }

@@ -29,7 +29,9 @@ pub(super) fn on_14900k(hub: Hub) -> Hub {
 
 fn runner(online: bool, labels: &[&str]) -> Runner {
     Runner {
+        name: "runner".to_string(),
         online,
+        busy: Some(false),
         labels: labels.iter().map(|label| label.to_string()).collect(),
     }
 }

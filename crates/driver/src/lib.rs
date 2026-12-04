@@ -117,6 +117,8 @@ pub mod history;
 
 pub mod judged;
 
+pub mod load;
+
 pub mod main_line;
 
 pub mod nightly;
@@ -386,6 +388,12 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("observed.slower_title", &waits.observed.slower_title),
         ("observed.slower_text", &waits.observed.slower_text),
         ("observed.slower_text_unowned", &waits.observed.slower_text_unowned),
+        ("observed.queue_title", &waits.observed.queue_title),
+        ("observed.queue_text", &waits.observed.queue_text),
+        ("observed.hold_title", &waits.observed.hold_title),
+        ("observed.hold_text", &waits.observed.hold_text),
+        ("observed.load_runners", &waits.observed.load_runners),
+        ("observed.load_runners_unread", &waits.observed.load_runners_unread),
         ("paused.cache_miss_fault", &waits.paused.cache_miss_fault),
         ("paused.cache_miss_unknown", &waits.paused.cache_miss_unknown),
         ("paused.batch_owner", &waits.paused.batch_owner),
@@ -541,6 +549,10 @@ pub struct Driver {
     /// last did not: the time by the loop's clock, with the runner. Kept only in memory with [`Driver::along`]: lost in
     /// a stop, it is taken again from the first time it is said after.
     queued: BTreeMap<(WorkNumber, Under), (String, Time)>,
+    /// What the waits say of the machines the projects' CI runs on, and the stretches measurements held them
+    /// ([`load`]): the stretches as the store keeps them, and the rest what the outside says at a moment, kept only in
+    /// memory and lost in a stop, said again as what is given again goes on.
+    loads: load::Loads,
     /// Each project whose main's head its watch could not read at its latest look, with the time of the first look of
     /// the run of looks that could not, and why the latest could not: what the outside says at a moment, kept only in
     /// memory and read by nothing that decides. A head read ends it ([`Driver::outside`]); lost in a stop, it is said
@@ -1163,6 +1175,7 @@ impl Driver {
         }
         let nightly = nightly::Nightly::new(store.nightly_reads().map_err(Fault::Store)?);
         let main_readings = store.main_readings(timed::STEP_HISTORY).map_err(Fault::Store)?;
+        let loads = load::Loads::new(store.machine_holds().map_err(Fault::Store)?);
         // The launch is kept as the last step that can fail before the driver is made, and before any moment of the
         // works is taken, so that every moment of this run names it and a launch kept is one the driver can end below.
         let record = store::LaunchRecord {
@@ -1208,6 +1221,7 @@ impl Driver {
             pinging: BTreeSet::new(),
             along: BTreeMap::new(),
             queued: BTreeMap::new(),
+            loads,
             usage: Usages::default(),
             checks: RefCell::default(),
             stood: RefCell::default(),
@@ -3666,6 +3680,157 @@ impl Driver {
             self.add_observed(now, work, project, said, engine_project)?;
         }
         Ok(noted)
+    }
+
+    /// Takes what a wait of the work says of a machine now ([`load::Seen`]), and then takes the machines as they stand
+    /// ([`Driver::note_machines`]). Gives how many observations it added.
+    pub fn machine_seen(
+        &mut self,
+        now: Time,
+        engine_project: &str,
+        work: WorkNumber,
+        machine: &str,
+        seen: load::Seen,
+    ) -> Result<usize, Fault> {
+        self.loads.seen(now, machine, work, seen);
+        self.note_machines(now, engine_project)
+    }
+
+    /// Takes the stretches in which measurements hold a machine or wait for its turn as they stand, keeping each that
+    /// ended, and says, in one observation of the engine's own project for each machine and kind, a machine whose load is
+    /// past the line of its own history ([`load`]): runs that wait for a runner longer than the machine's jobs usually
+    /// do, and measurements that hold it longer than its earlier stretches. A machine is judged once in half a minute, and
+    /// no observation is added of a machine and kind whose latest is not handled. Gives how many it added.
+    pub fn note_machines(&mut self, now: Time, engine_project: &str) -> Result<usize, Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        // Who waits for the turn on each machine, since when, among the waits that are under way.
+        let mut waiting: BTreeMap<String, Vec<(Time, WorkNumber)>> = BTreeMap::new();
+        for ((work, under), along) in &self.along {
+            let Along::WaitsForMachine { machine, since, .. } = along else {
+                continue;
+            };
+            if self
+                .works
+                .get(work)
+                .is_some_and(|held| under.under_way(&held.work.records))
+            {
+                waiting.entry(machine.clone()).or_default().push((Time(*since), *work));
+            }
+        }
+        let machines: BTreeSet<String> = waiting.keys().cloned().collect();
+        for hold in self.loads.stretches(now, &machines) {
+            if let Err(fault) = self.store.keep_machine_hold(&hold) {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                return Err(fault);
+            }
+        }
+        let mut added = 0;
+        // Each machine a run under way waits for a runner of, with how long each has waited, the longest first.
+        let mut queues: BTreeMap<String, Vec<(WorkNumber, u64)>> = BTreeMap::new();
+        for ((work, under), (machine, since)) in &self.queued {
+            if self
+                .works
+                .get(work)
+                .is_some_and(|held| under.under_way(&held.work.records))
+            {
+                queues
+                    .entry(machine.clone())
+                    .or_default()
+                    .push((*work, now.0.saturating_sub(since.0)));
+            }
+        }
+        for (machine, mut waits) in queues {
+            waits.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+            let longest = waits.first().map_or(0, |(_, wait)| *wait);
+            if !self.loads.due(now, &format!("queue/{machine}")) {
+                continue;
+            }
+            let readings = self
+                .works
+                .values()
+                .flat_map(|held| held.work.timed.iter().map(|timed| &timed.reading));
+            let history = load::queue_waits(readings, &machine);
+            let Some(line) = load::over_line(longest, &history) else {
+                continue;
+            };
+            let queue = load::Queue {
+                machine: machine.clone(),
+                waiting: waits,
+                line: line as u64,
+            };
+            let Some(words) = self.works.values().next().map(|held| held.flow.waits.observed.clone()) else {
+                continue;
+            };
+            let said = load::say_queue(&words, now, self.loads.runners_of(&machine), &queue);
+            added += self.say_load(now, engine_project, &machine, "queue", said)?;
+        }
+        let stretching: Vec<(String, Time)> = (machines.iter().cloned())
+            .chain(self.loads.holders_machines())
+            .collect::<BTreeSet<String>>()
+            .into_iter()
+            .filter_map(|machine| self.loads.stretch_of(&machine).map(|began| (machine, began)))
+            .collect();
+        for (machine, began) in stretching {
+            if !self.loads.due(now, &format!("hold/{machine}")) {
+                continue;
+            }
+            let Some(line) = load::over_line(now.0.saturating_sub(began.0), &self.loads.hold_history(&machine)) else {
+                continue;
+            };
+            let holding: Vec<(WorkNumber, Time, String)> = (self.loads.holders_of(&machine).into_iter())
+                .map(|(work, since, name)| (work, since, name.to_string()))
+                .collect();
+            let mut behind: Vec<(Time, WorkNumber)> = (waiting.get(&machine).cloned().unwrap_or_default())
+                .into_iter()
+                .filter(|(_, work)| !holding.iter().any(|(holder, _, _)| holder == work))
+                .collect();
+            behind.sort();
+            let hold = load::Hold {
+                machine: machine.clone(),
+                began,
+                holding,
+                waiting: behind.into_iter().map(|(_, work)| work).collect(),
+                line: line as u64,
+            };
+            let Some(words) = self.works.values().next().map(|held| held.flow.waits.observed.clone()) else {
+                continue;
+            };
+            let said = load::say_hold(&words, now, self.loads.runners_of(&machine), &hold);
+            added += self.say_load(now, engine_project, &machine, "hold", said)?;
+        }
+        Ok(added)
+    }
+
+    /// Adds the observation, of the engine's own project, that a machine's load is past its line, of this kind, unless the
+    /// latest of the machine and kind is not handled yet. Gives how many it added. Where the store fails, the driver
+    /// stops.
+    fn say_load(
+        &mut self,
+        now: Time,
+        engine_project: &str,
+        machine: &str,
+        kind: &str,
+        (title, text): (String, String),
+    ) -> Result<usize, Fault> {
+        let new = NewObservation {
+            text,
+            title: Some(title),
+            tags: Vec::new(),
+            project: engine_project.to_string(),
+            reported_by: engine_project.to_string(),
+            engine_work: None,
+        };
+        match self.store.add_load_observation(&new, now, machine, kind) {
+            Ok(added) => Ok(usize::from(added.is_some())),
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                Err(fault)
+            }
+        }
     }
 
     /// Says, in one observation of the engine's own project for each, every step of the work's last fast run that became

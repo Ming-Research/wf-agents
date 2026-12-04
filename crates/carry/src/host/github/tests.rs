@@ -367,6 +367,8 @@ fn check(name: &str, outcome: Outcome) -> Check {
         took,
         queued,
         labels: Vec::new(),
+        runner: None,
+        created: None,
         unsettled: None,
     }
 }

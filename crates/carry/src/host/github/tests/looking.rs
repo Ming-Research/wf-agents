@@ -60,7 +60,9 @@ fn passed() -> Past {
 
 fn online(label: &str) -> Runner {
     Runner {
+        name: "runner".to_string(),
         online: true,
+        busy: Some(false),
         labels: vec![label.to_string()],
     }
 }
@@ -165,6 +167,8 @@ async fn the_newest_run_of_a_workflow_is_read_for_its_jobs() {
         took: None,
         queued: None,
         labels: Vec::new(),
+        runner: None,
+        created: None,
         unsettled: None,
     };
     github.ran("fast.yml", "main", vec![job(1), job(2)]);
@@ -289,7 +293,9 @@ async fn what_cannot_be_read_is_said_with_githubs_words_and_the_other_reads_are_
     // A runner that is listed and offline is no runner online.
     github.lists_runners(
         Ok(vec![Runner {
+            name: "runner".to_string(),
             online: false,
+            busy: Some(false),
             labels: vec!["14900k".to_string()],
         }]),
         None,
