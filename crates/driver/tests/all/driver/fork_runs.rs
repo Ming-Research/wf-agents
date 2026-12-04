@@ -1,6 +1,7 @@
 //! The datum of the calls of `fork`, written as that of the calls of `run_tests` is (`test_runs`): a version for each
-//! call as it ends, with what it asked for and the result it gave, as the cell that asked was given it, and once however
-//! often the engine starts again.
+//! call as it ends, with what it asked for and the result it gave, as the cell that asked was given it. How many versions
+//! a call has after the engine starts again is counted from the records for every source alike, and
+//! `test_runs::a_call_is_written_once_however_often_the_engine_starts_again` is its test.
 
 use flow::Compiled;
 
@@ -27,8 +28,7 @@ fn fork_tool() -> flow::agents::Tool {
 
 // A call of the tool that asks a fork is written as it ends, as it was asked and with what it gave; each call after it is
 // a version of its own, counted among the calls of `fork` alone, and a call of another tool, `run_tests` among them, is
-// none; and the engine starting again writes no version a call already has. Fails where a call writes no version, where
-// another tool's call is counted, or where a call is written twice or not at all after the engine starts again.
+// none. Fails where a call writes no version, or where another tool's call is counted.
 #[test]
 fn each_call_of_fork_is_a_version_with_what_it_asked_for_and_gave_and_no_other_tool_is() {
     let mut h = H::with(vec![runs()]);
