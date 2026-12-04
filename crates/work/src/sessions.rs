@@ -198,7 +198,7 @@ pub fn number_at(work: &Work, line: &str, at: Seq) -> u32 {
 
 /// Whether the round took tokens: it reached the model.
 fn spent(s: &Spent) -> bool {
-    s.uncached_tokens + s.cached_tokens + s.output_tokens > 0
+    s.took.uncached_tokens + s.took.cached_tokens + s.took.output_tokens > 0
 }
 
 /// Whether the round of this number of the run put its message into its session: it reached the model, or its last
@@ -264,6 +264,7 @@ mod tests {
     use decide::{Returned, Round};
 
     use super::*;
+    use crate::Took;
 
     /// A work whose one run has rounds begun at these places, each ended after it with these tokens, and these
     /// sessions recorded.
@@ -280,7 +281,10 @@ mod tests {
                 calls_line: None,
             });
             let spent = Spent {
-                uncached_tokens: *tokens,
+                took: Took {
+                    uncached_tokens: *tokens,
+                    ..Took::NOTHING
+                },
                 ..Spent::NOTHING
             };
             work.spent.insert((RunId(1), n), spent);
@@ -388,7 +392,10 @@ mod tests {
             });
         }
         let tokens = Spent {
-            uncached_tokens: 10,
+            took: Took {
+                uncached_tokens: 10,
+                ..Took::NOTHING
+            },
             ..Spent::NOTHING
         };
         for key in [(one, 1), (one, 2), (two, 1)] {
