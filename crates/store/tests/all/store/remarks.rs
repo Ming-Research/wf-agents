@@ -159,6 +159,7 @@ fn a_remark_on_a_version_the_work_has_no_question_of_is_refused_and_nothing_is_k
     stray.moments.push(Moment {
         from: at,
         at: Time(START + 60_000),
+        launch: None,
     });
     assert!(
         matches!(store.save(work, &stray), Err(Fault::Database(_))),

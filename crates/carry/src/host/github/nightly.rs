@@ -400,7 +400,7 @@ impl<A: Api> GitHub<A> {
                     }
                 }
                 Err(why) if failing.as_ref() != Some(&why) => {
-                    eprintln!("The nightly workflows of {project} could not be read: {why}");
+                    engine_log::say!("The nightly workflows of {project} could not be read: {why}");
                     failing = Some(why);
                 }
                 // default: a failure of the clock the same as the one said last is said once, and not again each hour.

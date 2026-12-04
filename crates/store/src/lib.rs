@@ -50,6 +50,7 @@ mod backups;
 pub mod before_migration;
 mod flows;
 mod items;
+mod launches;
 mod main_readings;
 mod mains;
 mod migrate;
@@ -72,11 +73,12 @@ use std::time::Duration;
 use decide::{BlockId, CallId, Pauser, RunId, Seq};
 use rusqlite::config::DbConfig;
 use rusqlite::{CachedStatement, Connection, OptionalExtension, Params, TransactionBehavior};
-use work::{Time, Work};
+use work::{LaunchId, Time, Work};
 
 pub use backups::{Backups, Failure, Kept, Records};
 pub use flows::{KeptFlow, KeptOutline};
 pub use items::{Change, Continues, First, Item, ItemChange, ItemNumber, TAG_CHARS, WorkHead, WorkNumber, tag_is_bad};
+pub use launches::{EndHow, LaunchEnd, LaunchRecord};
 pub use main_readings::{MainReadings, OfProject};
 pub use mains::{Detour, Mains, detours, settled};
 pub use migrate::{LEGACY_LAST, Migration, Step, bring, known, names as migration_names};
@@ -490,6 +492,14 @@ pub trait Storage {
     /// Keeps that the slots were set to this number at this time.
     fn keep_slots(&mut self, record: &SlotsRecord) -> Result<(), Fault>;
 
+    /// Keeps that the engine runs on the store from this time, with the program, the settings text and the flow versions
+    /// it runs with, in one transaction, and gives the launch its number, counting from one in the order they were kept.
+    fn keep_launch(&mut self, record: &LaunchRecord) -> Result<LaunchId, Fault>;
+
+    /// Keeps how a launch ended. A launch whose end is kept already keeps the first, and a store that was not told of an
+    /// end has none for it: the launch ended without the engine saying how.
+    fn keep_launch_end(&mut self, end: &LaunchEnd) -> Result<(), Fault>;
+
     /// Every reading of a nightly workflow of a project that was kept, in the order they were kept; none in a store that
     /// never kept one.
     fn nightly_reads(&self) -> Result<Vec<NightlyRead>, Fault>;
@@ -901,6 +911,17 @@ impl Storage for Store {
             rusqlite::params![record.slots, record.at.0],
         )?;
         Ok(())
+    }
+
+    fn keep_launch(&mut self, record: &LaunchRecord) -> Result<LaunchId, Fault> {
+        let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let launch = launches::keep(&tx, record)?;
+        tx.commit()?;
+        Ok(launch)
+    }
+
+    fn keep_launch_end(&mut self, end: &LaunchEnd) -> Result<(), Fault> {
+        launches::keep_end(&self.db, end)
     }
 
     fn nightly_reads(&self) -> Result<Vec<NightlyRead>, Fault> {

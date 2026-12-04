@@ -64,10 +64,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use decide::{BlockId, CallId, CellId, Outsider, Pauser, RunId, Seq};
-use driver::{Asked, Driver, Failed, Found, Lacks, NewItem, Source, Todo, Wake};
+use driver::{Asked, Driver, Failed, Found, Lacks, Launch, NewItem, Source, Todo, Wake};
 use engine::{Effect, Event};
 use flow::{CellSpec, Compiled, Kind};
-use store::{AccountAct, AccountKind, ItemNumber, Storage, WorkNumber};
+use store::{AccountAct, AccountKind, EndHow, ItemNumber, Storage, WorkNumber};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use work::{Ask, Call, RanOn, Time};
 
@@ -187,6 +187,9 @@ pub enum Message {
         pause: bool,
         reply: oneshot::Sender<Result<(), Refusal>>,
     },
+    /// The launch the loop runs for ends, and with it the loop, at once: the signal the program was sent, the fault that
+    /// stopped it or the server that ended; `why` says which, in words.
+    Ending { how: EndHow, why: String },
     /// The engine is asked to stop: once what is under way has ended, or, where `at_once`, at once.
     Stop {
         at_once: bool,
@@ -478,24 +481,39 @@ impl Service {
         flows: Vec<Compiled>,
         carriers: Carriers,
         clock: Arc<dyn Clock>,
+        launch: Launch,
     ) -> Result<(Service, Inbox), Fault> {
         let now = clock.now().map_err(Fault::Clock)?;
         let by_name = (flows.iter())
             .map(|flow| (flow.name.clone(), Arc::new(flow.clone())))
             .collect();
         let policy = carriers.agents.policy();
-        let (mut driver, todos) = Driver::open(store, flows, carriers.slots, policy, carriers.tests_tool.clone(), now)
-            .map_err(Fault::Driver)?;
+        let (mut driver, todos) = Driver::open(
+            store,
+            flows,
+            carriers.slots,
+            policy,
+            carriers.tests_tool.clone(),
+            now,
+            launch,
+        )
+        .map_err(Fault::Driver)?;
         if let Some(children) = carriers.children {
             driver.hold_children(children);
         }
         // What the engine could not hold of a work's records as it started is told the architect beside the others.
-        let observed = driver
-            .note_unreadable(now, &carriers.engine_project)
-            .map_err(Fault::Driver)?;
+        // From here a failure of opening ends the launch the driver kept as a fault, as one of the driver's own does.
+        let observed = match driver.note_unreadable(now, &carriers.engine_project) {
+            Ok(observed) => observed,
+            Err(fault) => {
+                let fault = Fault::Driver(fault);
+                end_launch_as_fault(&mut driver, now, fault.to_string());
+                return Err(fault);
+            }
+        };
         // The tokens of the accounts removed are let go of until they are, a removal before a stop among them.
         if let Some(failed) = let_go_of(&*carriers.tokens, &driver.accounts().removed()) {
-            eprintln!("The tokens of accounts removed could not be let go of, and are tried again: {failed}");
+            engine_log::say!("The tokens of accounts removed could not be let go of, and are tried again: {failed}");
         }
         let (to, inbox) = mpsc::unbounded_channel();
         let (changed, _) = broadcast::channel(CHANGES);
@@ -515,7 +533,10 @@ impl Service {
             adding: Arc::default(),
             limits,
         };
-        service.hand(now, todos)?;
+        if let Err(fault) = service.hand(now, todos) {
+            end_launch_as_fault(&mut service.driver, now, fault.to_string());
+            return Err(fault);
+        }
         service.set_wake();
         Ok((service, Inbox(inbox)))
     }
@@ -537,16 +558,48 @@ impl Service {
 
     /// Takes what comes, in order, until something stops the loop, or the stop the engine was asked for lets it end:
     /// at once where it was asked to stop at once, else once nothing is under way and the end of what was is kept
-    /// ([`Driver::may_end`]).
-    pub async fn run(mut self, mut inbox: Inbox) -> Result<(), Fault> {
-        self.recover_forks().await?;
+    /// ([`Driver::may_end`]). It gives how the launch ended, as it kept it.
+    pub async fn run(mut self, mut inbox: Inbox) -> Result<EndHow, Fault> {
+        if let Err(fault) = self.recover_forks().await {
+            self.fail_launch(fault.to_string());
+            return Err(fault);
+        }
         while let Some(message) = inbox.recv().await {
-            self.take(message)?;
-            if self.driver.may_end() {
-                return Ok(());
+            let ending = match &message {
+                Message::Ending { how, .. } => Some(*how),
+                _ => None,
+            };
+            if let Err(fault) = self.take(message) {
+                self.fail_launch(fault.to_string());
+                return Err(fault);
+            }
+            if let Some(how) = ending {
+                return Ok(how);
+            }
+            if let Some(stop) = self.driver.stopping()
+                && self.driver.may_end()
+            {
+                let why = match stop.at_once {
+                    true => "the owner asked the engine to stop at once",
+                    false => "the owner asked the engine to stop once what was under way had ended",
+                };
+                let now = self.now()?;
+                (self.driver.end_launch(now, EndHow::Stopped, why.to_string()))
+                    .map_err(|e| Fault::Driver(driver::Fault::Store(e)))?;
+                return Ok(EndHow::Stopped);
             }
         }
         unreachable!("the loop holds a way into its own channel, which therefore never closes")
+    }
+
+    /// Keeps that the launch ended as a fault, for this reason, where the store can still keep it; where it cannot, the
+    /// fault the process gives is what is left to say. It is what a process that fails after the loop was opened and
+    /// before it was run says, as the loop says it for its own fault.
+    pub fn fail_launch(&mut self, why: String) {
+        // default: a clock that fails cannot time the end, and the fault given is what is left to say.
+        if let Ok(now) = self.now() {
+            end_launch_as_fault(&mut self.driver, now, why);
+        }
     }
 
     /// Records what each fork took that began and was not recorded as ended ([`work::unended_forks`]): the process of
@@ -578,7 +631,7 @@ impl Service {
             let spent = match left {
                 Ok(left) => self.carriers.agents.fork_left(left).await,
                 Err(why) => {
-                    eprintln!("{number}: what a fork the engine ended on took is not known: {why}");
+                    engine_log::say!("{number}: what a fork the engine ended on took is not known: {why}");
                     work::Spent::not_known()
                 }
             };
@@ -896,6 +949,11 @@ impl Service {
                         }
                     }
                 }
+            }
+            Message::Ending { how, why } => {
+                let now = self.now()?;
+                (self.driver.end_launch(now, how, why)).map_err(|e| Fault::Driver(driver::Fault::Store(e)))?;
+                return Ok(());
             }
             Message::Stop { at_once, reply } => {
                 let now = self.now()?;
@@ -1816,6 +1874,12 @@ impl Handle {
         let _ = self.to.send(Message::MainReadings { run });
     }
 
+    /// Says that the launch ends, as the loop is to end at once, and how: nothing where the loop has ended already.
+    pub fn ending(&self, how: EndHow, why: String) {
+        // default: the send fails only where the loop has ended, and then the end is kept or cannot be.
+        let _ = self.to.send(Message::Ending { how, why });
+    }
+
     /// Says the nightly workflows a project's declaration names, as the engine starts; nothing where the loop has ended.
     pub fn nightly_declared(&self, project: &str, workflows: Vec<String>) {
         let message = Message::NightlyDeclared {
@@ -2377,6 +2441,12 @@ impl Handle {
     }
 }
 
+/// Keeps that the launch the driver runs on ended as a fault, for this reason, where the store can still keep it.
+fn end_launch_as_fault(driver: &mut Driver, now: Time, why: String) {
+    // default: a store that fails is what may have stopped the engine, and the fault it gives says so.
+    let _ = driver.end_launch(now, EndHow::Fault, why);
+}
+
 /// Lets go of the token of each account of these names, which are removed, a token not found being let go of: gives
 /// each that could not be, by its name, with why; none where every one was.
 fn let_go_of(tokens: &dyn Tokens, accounts: &[(String, AccountKind)]) -> Option<String> {
@@ -2520,7 +2590,7 @@ async fn looked(look: impl FnOnce() -> bool + Send + 'static) -> bool {
     match tokio::task::spawn_blocking(look).await {
         Ok(reached) => reached,
         Err(e) => {
-            eprintln!("the look at the acts' host failed, so it is taken as not reached: {e}");
+            engine_log::say!("the look at the acts' host failed, so it is taken as not reached: {e}");
             false
         }
     }
@@ -2833,8 +2903,14 @@ mod tests {
                 ..Has::default()
             };
             let deliver = flow::compile(&source, &has).expect("the deliver flow compiles");
-            let (mut service, inbox) =
-                Service::open(Box::new(store), vec![trial, deliver], carriers, clock).expect("it opens");
+            let (mut service, inbox) = Service::open(
+                Box::new(store),
+                vec![trial, deliver],
+                carriers,
+                clock,
+                Launch::new("test"),
+            )
+            .expect("it opens");
             let home = NewItem {
                 title: "Home".to_string(),
                 level: "1".to_string(),

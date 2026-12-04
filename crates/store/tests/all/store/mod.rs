@@ -9,6 +9,7 @@ mod diverged;
 mod everything;
 mod incremental;
 mod items;
+mod launches;
 mod machines;
 mod main_readings;
 mod mains;
@@ -238,6 +239,8 @@ struct Driver {
     ended: u64,
     /// Where the work is saved after each thing that happens, when it is.
     saving: Option<Saving>,
+    /// The launch of the engine that takes what happens, none where no launch is kept.
+    launch: Option<work::LaunchId>,
 }
 
 /// A work saved after each thing that happens to it, and loaded back each time from a store opened anew on the file.
@@ -256,6 +259,7 @@ impl Driver {
             clock: START,
             ended: 0,
             saving: None,
+            launch: None,
         }
     }
 
@@ -281,7 +285,10 @@ impl Driver {
     /// Gives the engine the event at the driver's next second, saving nothing.
     fn take(&mut self, event: Event) -> Vec<Effect> {
         self.clock += 1000;
-        let now = Time(self.clock);
+        let now = work::Taken {
+            at: Time(self.clock),
+            launch: self.launch,
+        };
         handle(&self.flow, &mut self.work, now, event).expect("the event is taken")
     }
 
@@ -822,6 +829,7 @@ fn of_the_new_form() -> Work {
     b.w.moments.push(Moment {
         from: Seq(1),
         at: Time(START),
+        launch: None,
     });
     b.w
 }

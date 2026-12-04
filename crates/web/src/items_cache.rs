@@ -215,7 +215,7 @@ impl ItemsCache {
                 // A work whose state or summary cannot be worked out is given as such; saying why here, where the entry
                 // is worked out and not where it is read, says it once for each time it is worked out.
                 if let Now::Broken { words } = &base.work.now {
-                    eprintln!("{number} cannot be shown as it is: {words}");
+                    engine_log::say!("{number} cannot be shown as it is: {words}");
                 }
                 self.built.fetch_add(1, Ordering::Relaxed);
                 let (looked, looking, rev, old) = match inner.entries.remove(&item) {

@@ -383,7 +383,7 @@ fn an_unscripted_trial_whose_review_must_write_its_opinions_reaches_the_merge() 
     let mut clock = 0;
     let mut take = |work: &mut Work, event: Event| {
         clock += 1000;
-        handle(&flow, work, Time(clock), event).expect("the loop takes it")
+        handle(&flow, work, Time(clock).into(), event).expect("the loop takes it")
     };
     let wrote = |block: &str, by, value: Option<&str>| Event::Wrote {
         block: block.into(),

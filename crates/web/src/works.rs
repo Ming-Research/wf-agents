@@ -2285,10 +2285,13 @@ pub struct NewItem {
     pub root: bool,
 }
 
-/// The engine as a whole: its slots, the works paused together, and the stop it was asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The engine as a whole: the program it runs, its slots, the works paused together, and the stop it was asked for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Engine {
+    /// The launch of the engine that answers: none where an engine too old to say answers.
+    #[serde(default)]
+    pub running: Option<Running>,
     /// How many rounds of agents may go on at once.
     pub slots: u64,
     /// How many are under way; more than there are slots where the slots were fewer when the engine started again.
@@ -2304,6 +2307,16 @@ pub struct Engine {
     /// is under way has, or at once.
     #[serde(default)]
     pub stopping: Option<Stopping>,
+}
+
+/// The launch of the engine that answers: the program it runs, as the program says its version and the commit it was
+/// built from, and since when it has run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Running {
+    pub program: String,
+    /// When the launch began, in milliseconds.
+    pub since: u64,
 }
 
 /// A stop of the engine that stands: since when it was asked for, and whether at once.
@@ -3941,7 +3954,12 @@ impl Engine {
     /// The engine as the driver holds it.
     pub fn of(driver: &Driver) -> Engine {
         let slots = driver.slots();
+        let launched = driver.launched();
         Engine {
+            running: Some(Running {
+                program: launched.program.clone(),
+                since: launched.at.0,
+            }),
             slots: slots.slots as u64,
             taken: slots.taken as u64,
             going: driver.works_going_on() as u64,
@@ -5560,6 +5578,7 @@ pub(crate) mod tests {
             .map(|place| Moment {
                 from: Seq(place),
                 at: Time((place - 1) * 1000),
+                launch: None,
             })
             .collect();
         work.ran.push(Ran {
@@ -5647,6 +5666,7 @@ pub(crate) mod tests {
         work.moments.push(Moment {
             from: Seq(1),
             at: Time(0),
+            launch: None,
         });
         (flow(), earlier(outline), work)
     }
@@ -5776,6 +5796,7 @@ pub(crate) mod tests {
             work.moments.push(work::Moment {
                 from: decide::Seq(from),
                 at: Time(at),
+                launch: None,
             });
         }
         work.pinged.push(work::Pinged {
@@ -5872,7 +5893,7 @@ pub(crate) mod tests {
                 _ => None,
             })
         };
-        let effects = engine::handle(&flow, &mut work, Time(0), wrote).expect("the request is taken");
+        let effects = engine::handle(&flow, &mut work, Time(0).into(), wrote).expect("the request is taken");
         let mut run = round(&effects).expect("the writer's round begins");
         let mut retired = Vec::new();
         let mut t = 0;
@@ -5886,17 +5907,18 @@ pub(crate) mod tests {
                 hindrance: None,
                 spent: work::Spent::NOTHING,
             };
-            engine::handle(&flow, &mut work, Time(t), failed).expect("the round fails");
+            engine::handle(&flow, &mut work, Time(t).into(), failed).expect("the round fails");
             t += 400 + 90 * i;
             let free = decide::Room::FREE;
-            engine::handle_held(&flow, &mut work, Time(t), Event::Resumed, free, Gate::Agents).expect("it is let on");
+            engine::handle_held(&flow, &mut work, Time(t).into(), Event::Resumed, free, Gate::Agents)
+                .expect("it is let on");
             retired.push(driver::Span {
                 from: Time(t + 150),
                 until: Some(Time(t + 350 + 50 * i)),
             });
             t += 600 + 70 * i;
-            let effects =
-                engine::handle_held(&flow, &mut work, Time(t), Event::Look, free, Gate::Open).expect("it is looked at");
+            let effects = engine::handle_held(&flow, &mut work, Time(t).into(), Event::Look, free, Gate::Open)
+                .expect("it is looked at");
             run = round(&effects).expect("the round begins again");
         }
         let now = Time(t + 500);
@@ -5950,7 +5972,7 @@ pub(crate) mod tests {
             waits_for: Vec::new(),
             batch: None,
         };
-        engine::handle_held(&flow, &mut work, Time(0), paused, free, Gate::Open).expect("the owner pauses it");
+        engine::handle_held(&flow, &mut work, Time(0).into(), paused, free, Gate::Open).expect("the owner pauses it");
         let wrote = Event::Wrote {
             block: "request".into(),
             by: Outsider::Person,
@@ -5958,10 +5980,12 @@ pub(crate) mod tests {
             matters: true,
             value: None,
         };
-        engine::handle_held(&flow, &mut work, Time(1000), wrote, free, Gate::Open).expect("the request is taken");
-        engine::handle_held(&flow, &mut work, Time(3000), Event::Resumed, free, Gate::Agents).expect("it is let on");
-        let effects =
-            engine::handle_held(&flow, &mut work, Time(9000), Event::Look, free, Gate::Open).expect("it is looked at");
+        engine::handle_held(&flow, &mut work, Time(1000).into(), wrote, free, Gate::Open)
+            .expect("the request is taken");
+        engine::handle_held(&flow, &mut work, Time(3000).into(), Event::Resumed, free, Gate::Agents)
+            .expect("it is let on");
+        let effects = engine::handle_held(&flow, &mut work, Time(9000).into(), Event::Look, free, Gate::Open)
+            .expect("it is looked at");
         let run = effects
             .iter()
             .find_map(|effect| match effect {
@@ -5977,7 +6001,7 @@ pub(crate) mod tests {
             hindrance: None,
             spent: work::Spent::NOTHING,
         };
-        engine::handle(&flow, &mut work, Time(12_000), failed).expect("the round fails");
+        engine::handle(&flow, &mut work, Time(12_000).into(), failed).expect("the round fails");
         let span = |from: u64, until: u64, failure| driver::OutsideSpan {
             service: driver::Service::Agents,
             from: Time(from),
@@ -6063,7 +6087,7 @@ pub(crate) mod tests {
             matters: true,
             value: None,
         };
-        let effects = engine::handle(&flow, &mut work, Time(0), wrote).expect("the request is taken");
+        let effects = engine::handle(&flow, &mut work, Time(0).into(), wrote).expect("the request is taken");
         let run = effects
             .iter()
             .find_map(|effect| match effect {
@@ -6091,7 +6115,7 @@ pub(crate) mod tests {
                 spent: work::Spent::NOTHING,
             };
             let at = Time(1_000 * (n as u64 + 1));
-            let effects = engine::handle(&flow, &mut work, at, failed).expect("the round fails");
+            let effects = engine::handle(&flow, &mut work, at.into(), failed).expect("the round fails");
             let wait = effects
                 .iter()
                 .find_map(|effect| match effect {
@@ -6111,7 +6135,7 @@ pub(crate) mod tests {
                 call: wait,
                 result: String::new(),
             };
-            engine::handle(&flow, &mut work, Time(at.0 + 1_000_000), over).expect("the wait is over");
+            engine::handle(&flow, &mut work, Time(at.0 + 1_000_000).into(), over).expect("the wait is over");
         }
     }
 
@@ -6133,7 +6157,7 @@ pub(crate) mod tests {
             matters: true,
             value: None,
         };
-        let effects = engine::handle(&flow, &mut work, Time(0), wrote).expect("the request is taken");
+        let effects = engine::handle(&flow, &mut work, Time(0).into(), wrote).expect("the request is taken");
         let run = effects
             .iter()
             .find_map(|effect| match effect {
@@ -6149,11 +6173,13 @@ pub(crate) mod tests {
             hindrance: None,
             spent: work::Spent::NOTHING,
         };
-        engine::handle(&flow, &mut work, Time(1000), failed()).expect("the round fails");
+        engine::handle(&flow, &mut work, Time(1000).into(), failed()).expect("the round fails");
         let free = decide::Room::FREE;
-        engine::handle_held(&flow, &mut work, Time(3000), Event::Resumed, free, Gate::Agents).expect("it is let on");
-        engine::handle_held(&flow, &mut work, Time(6000), Event::Look, free, Gate::Open).expect("it is looked at");
-        engine::handle(&flow, &mut work, Time(7000), failed()).expect("the round fails again");
+        engine::handle_held(&flow, &mut work, Time(3000).into(), Event::Resumed, free, Gate::Agents)
+            .expect("it is let on");
+        engine::handle_held(&flow, &mut work, Time(6000).into(), Event::Look, free, Gate::Open)
+            .expect("it is looked at");
+        engine::handle(&flow, &mut work, Time(7000).into(), failed()).expect("the round fails again");
         let held = |turns| HeldAll {
             retired: Vec::new(),
             stops: Vec::new(),
@@ -6327,6 +6353,7 @@ pub(crate) mod tests {
         work.moments.push(work::Moment {
             from: Seq(1),
             at: Time(1500),
+            launch: None,
         });
         work.pulls.push(work::Pulled {
             at: Seq(1),
@@ -6397,8 +6424,16 @@ pub(crate) mod tests {
     fn a_summary_whose_state_cannot_be_worked_out_is_given_with_every_other_part_as_worked_out() {
         let flow = flow_with("takes_turn = true\n");
         let store = store::Store::in_memory().expect("the store is made");
-        let (mut driver, _) = Driver::open(Box::new(store), vec![flow, only_delivers()], 2, None, None, Time(1000))
-            .expect("the driver opens");
+        let (mut driver, _) = Driver::open(
+            Box::new(store),
+            vec![flow, only_delivers()],
+            2,
+            None,
+            None,
+            Time(1000),
+            driver::Launch::new("test"),
+        )
+        .expect("the driver opens");
         let home = driver::NewItem {
             title: "Home".to_string(),
             level: "1".to_string(),

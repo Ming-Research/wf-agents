@@ -309,7 +309,7 @@ mod tests {
             matters: true,
             value: None,
         };
-        engine::handle(&flow, &mut work, Time(1000), wrote).expect("the request is taken");
+        engine::handle(&flow, &mut work, Time(1000).into(), wrote).expect("the request is taken");
         let head = WorkHead {
             number: WorkNumber(1),
             item: ItemNumber(1),
@@ -326,7 +326,7 @@ mod tests {
         };
         let item = Item::new(ItemNumber(1), Time(0), first, Vec::new());
         let on = On::installed_flow(&flow);
-        Held::new(head, item, Arc::new(flow), on, Vec::new(), work, None).expect("the held work is made")
+        Held::new(head, item, Arc::new(flow), on, Vec::new(), work, (None, None)).expect("the held work is made")
     }
 
     // A work the driver holds at fault, as it does where the deciding code goes round on its records without end, is

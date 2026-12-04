@@ -198,7 +198,12 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 }
                 let engine: Engine = send(address, Method::GET, "/api/v1/engine", None::<&()>).await?;
                 let items: Items = send(address, Method::GET, "/api/v1/items", None::<&()>).await?;
-                Ok(format!("{}\n{}", standing(&engine), list(&items, &listing, clock())))
+                Ok(format!(
+                    "{}\n{}\n{}",
+                    running(&engine),
+                    standing(&engine),
+                    list(&items, &listing, clock())
+                ))
             }
             Asked::Change { why, changes } => {
                 let asked = ItemChanges {
@@ -991,6 +996,15 @@ fn pressed(pausing: bool, before: &Engine, after: &Engine) -> String {
         false => format!("Started {moved} {works}."),
     };
     format!("{said}\n{}", standing(after))
+}
+
+/// The program the engine runs and since when, in a line, as `wf-agents --version` says the program; or that the engine
+/// does not say, where it is too old to.
+fn running(engine: &Engine) -> String {
+    match &engine.running {
+        Some(running) => format!("Runs wf-agents {} since {}.", running.program, utc(running.since)),
+        None => "The engine does not say which program it runs.".to_string(),
+    }
 }
 
 /// The engine as a whole, in a line: whether it is stopping, how many works are paused together and by whom, and its
@@ -4389,6 +4403,28 @@ mod tests {
         let said = stopped.expect_err("the command stops");
         let said = said.downcast_ref::<String>().cloned().unwrap_or_default();
         assert!(said.contains("set before 1970"), "{said}");
+    }
+
+    // The first line of `list` says the program the engine runs and since when; the answer of an engine that is too old to
+    // say it has no such field, is read as one that does not say, and the line says so. Fails where the missing field is
+    // not read as none, or the line then names a program or says nothing.
+    #[test]
+    fn the_program_the_engine_runs_is_said_and_an_engine_that_does_not_say_it_is_said_not_to() {
+        let answer = r#"{"slots":3,"taken":1,"going":0,"pausedTogether":{"byOwner":0,"byEngine":0,"since":null},"keepWarm":true}"#;
+        let old: Engine = serde_json::from_str(answer).expect("an old engine's answer is read");
+        assert_eq!(old.running, None);
+        assert_eq!(running(&old), "The engine does not say which program it runs.");
+        let new = Engine {
+            running: Some(web::works::Running {
+                program: "0.1.0 (abc1234)".to_string(),
+                since: 1_796_285_743_000,
+            }),
+            ..old
+        };
+        assert_eq!(
+            running(&new),
+            "Runs wf-agents 0.1.0 (abc1234) since 2026-12-03 08:15 UTC."
+        );
     }
 
     // What rounds took is said with the part of it that is not known, never as if what is known were all of it.

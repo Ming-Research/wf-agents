@@ -2447,6 +2447,7 @@ mod tests {
         work.moments.push(work::Moment {
             from: decide::Seq(1),
             at: Time(1_000),
+            launch: None,
         });
         work.pinged.push(work::Pinged {
             at: decide::Seq(2),
@@ -2492,6 +2493,7 @@ mod tests {
             work.moments.push(work::Moment {
                 from: decide::Seq(1),
                 at: Time(1_000),
+                launch: None,
             });
         }
         work.left_behind.push(work::LeftBehind {
@@ -2586,6 +2588,7 @@ mod tests {
         work.moments.push(work::Moment {
             from: decide::Seq(1),
             at: Time(1_000),
+            launch: None,
         });
         assert_eq!(
             short_of_time_of(stored.kept(&installed, &on, &work)).expect("the part is made"),
@@ -2726,7 +2729,7 @@ mod tests {
             waits_for: Vec::new(),
             batch: None,
         };
-        engine::handle_held(&flow, &mut work, Time(0), paused, free, Gate::Open).expect("the owner pauses it");
+        engine::handle_held(&flow, &mut work, Time(0).into(), paused, free, Gate::Open).expect("the owner pauses it");
         let wrote = Event::Wrote {
             block: "request".into(),
             by: decide::Outsider::Person,
@@ -2734,10 +2737,12 @@ mod tests {
             matters: true,
             value: None,
         };
-        engine::handle_held(&flow, &mut work, Time(1000), wrote, free, Gate::Open).expect("the request is taken");
-        engine::handle_held(&flow, &mut work, Time(3000), Event::Resumed, free, Gate::Agents).expect("it is let on");
-        let effects =
-            engine::handle_held(&flow, &mut work, Time(9000), Event::Look, free, Gate::Open).expect("it is looked at");
+        engine::handle_held(&flow, &mut work, Time(1000).into(), wrote, free, Gate::Open)
+            .expect("the request is taken");
+        engine::handle_held(&flow, &mut work, Time(3000).into(), Event::Resumed, free, Gate::Agents)
+            .expect("it is let on");
+        let effects = engine::handle_held(&flow, &mut work, Time(9000).into(), Event::Look, free, Gate::Open)
+            .expect("it is looked at");
         let run = effects
             .iter()
             .find_map(|effect| match effect {
@@ -2753,7 +2758,7 @@ mod tests {
             hindrance: None,
             spent: work::Spent::NOTHING,
         };
-        engine::handle(&flow, &mut work, Time(12_000), failed).expect("the round fails");
+        engine::handle(&flow, &mut work, Time(12_000).into(), failed).expect("the round fails");
         let held = HeldAll {
             retired: Vec::new(),
             stops: Vec::new(),

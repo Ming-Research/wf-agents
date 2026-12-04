@@ -319,7 +319,7 @@ fn entered(flow: &Compiled, spoken: bool) -> (Work, RunId) {
         },
         written("request"),
     ] {
-        effects.extend(handle(flow, &mut work, Time(0), event).expect("the loop takes it"));
+        effects.extend(handle(flow, &mut work, Time(0).into(), event).expect("the loop takes it"));
     }
     // The plan has a version before the run, which a return may leave unchanged in meaning; the choice has none.
     let at = work.tick();
@@ -345,7 +345,7 @@ fn entered(flow: &Compiled, spoken: bool) -> (Work, RunId) {
             at,
         });
     }
-    effects.extend(handle(flow, &mut work, Time(0), Event::Resumed).expect("the loop takes it"));
+    effects.extend(handle(flow, &mut work, Time(0).into(), Event::Resumed).expect("the loop takes it"));
     let run = (effects.iter())
         .find_map(|e| match e {
             Effect::Round { run, number: 1, .. } => Some(*run),
@@ -365,7 +365,7 @@ fn returned(flow: &Compiled, words: &flow::agents::Agents, work: &mut Work, run:
         came,
         spent: Spent::NOTHING,
     };
-    handle(flow, work, Time(0), event).expect("the loop takes it")
+    handle(flow, work, Time(0).into(), event).expect("the loop takes it")
 }
 
 /// Each thing, in words, in an order of their own.
