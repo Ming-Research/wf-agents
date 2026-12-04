@@ -339,8 +339,8 @@ def prepare(options, host=None):
 
 
 def measure_commit(commit, ws, scratch, repo, core):
-    """The rows of the whole rebuild at `commit` and the seconds the measurement took by the clock; raises `Failure`
-    saying why it could not be measured."""
+    """The rows of the whole rebuild at `commit`, the seconds the measurement took by the clock and the tool's line
+    on what bringing the build up to the commit compiled; raises `Failure` saying why it could not be measured."""
     code, said = run(["git", "checkout", "-q", "-f", "--detach", commit], cwd=ws)
     if code != 0:
         raise Failure(f"the checkout of the commit failed: {tail(said)}")
@@ -373,7 +373,9 @@ def measure_commit(commit, ws, scratch, repo, core):
         raise Failure(f"ci/whole_rebuild.py wrote no results this program reads ({why!r}): {tail(said)}")
     if crate["third_party"]:
         raise Failure("the measured build compiled crates from outside the workspace: " + ", ".join(crate["third_party"]))
-    return rows, took
+    # What the tool says it compiled to bring the build up to the commit, before the measured build.
+    caught_up = next((line for line in said.splitlines() if line.startswith("Bringing the build up to date")), "")
+    return rows, took, caught_up
 
 
 def measure(options):
@@ -385,13 +387,13 @@ def measure(options):
     for commit in plan["commits"]:
         name = f"whole rebuild of {commit}"
         try:
-            rows, took = measure_commit(commit, ws, scratch, repo, options.core)
+            rows, took, caught_up = measure_commit(commit, ws, scratch, repo, options.core)
         except Failure as why:
             print(f"{commit[:12]}: not measured: {why}", flush=True)
             cases.append((name, 0.0, str(why)))
             continue
         total = next(seconds for step, unit, seconds in rows if step == "total")
-        print(f"{commit[:12]}: {total:.2f} s in {len(rows)} rows, {took:.1f} s by the clock", flush=True)
+        print(f"{commit[:12]}: {total:.2f} s in {len(rows)} rows, {took:.1f} s by the clock. {caught_up}", flush=True)
         measured.append((commit, rows))
         cases.append((name, took, None))
     write_results(out, cases, measured)

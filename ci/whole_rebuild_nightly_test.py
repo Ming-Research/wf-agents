@@ -5,7 +5,9 @@ stand-in for `npm` on the path and a stand-in for the host's API, so that no Car
 `python3 ci/whole_rebuild_nightly_test.py` from any directory.
 """
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -44,6 +46,7 @@ if words[0] == "fail":
 if words[0] == "nojson":
     sys.exit(0)
 total = float(words[1]) if words[0] == "ok" else 1.0
+print(f"Bringing the build up to date with the tool's wrappers compiled 3 crates and test programs (1.0 s of wall-clock time).")
 unit = lambda package, crate, kind, compile, links, link: {
     "package": package, "crate": crate, "kind": kind, "compile": compile, "links": links, "link_seconds": link}
 result = {"crates": [{
@@ -310,6 +313,22 @@ class Measure(Fixture):
         # Only the commits measured have seconds.
         self.assertEqual(seconds[0], wn.SECONDS_HEADER)
         self.assertEqual({row.split(",")[0] for row in seconds[1:]}, {self.shas[1], self.shas[6]})
+
+    def test_the_log_says_what_bringing_the_build_up_to_each_commit_compiled(self):
+        measure = self.prepared(["ok 10.5", "fail", "ok 11"])
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            self.assertEqual(wn.measure(measure), 0)
+        lines = said.getvalue().splitlines()
+        # The second commit's failure is said over two lines, the tool's own last two.
+        self.assertEqual(len(lines), 4, lines)
+        for line, sha in ((lines[0], self.shas[1]), (lines[3], self.shas[3])):
+            self.assertTrue(line.startswith(f"{sha[:12]}: "), line)
+            self.assertTrue(
+                line.endswith(". Bringing the build up to date with the tool's wrappers compiled 3 crates and test programs (1.0 s of wall-clock time)."),
+                line,
+            )
+        self.assertIn("not measured", lines[1], "a commit that was not measured says so, with no catch-up")
 
     def test_the_seconds_file_has_the_total_cargo_and_each_unit_with_its_compile_and_its_links(self):
         measure = self.prepared(["ok 10.5"])

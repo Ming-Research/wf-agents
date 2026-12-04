@@ -198,6 +198,7 @@ fn an_added_observation_is_numbered_after_the_kept_ones_and_says_which_project_i
             reported_by: Some("two".to_string()),
             round: None,
             engine_work: None,
+            slow_step: false,
             kept: Time(7_000),
             taken_in_by: None,
             handled: false,

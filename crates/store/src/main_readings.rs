@@ -69,7 +69,10 @@ pub(crate) fn keep(db: &mut Connection, run: &MainReadings) -> Result<Vec<Readin
         if known {
             continue;
         }
-        let base = reading.base.as_ref().ok_or_else(|| refuse("a reading of main has no base".to_string()))?;
+        let base = reading
+            .base
+            .as_ref()
+            .ok_or_else(|| refuse("a reading of main has no base".to_string()))?;
         execute(
             &tx,
             "INSERT INTO timed (project, asking, source, commit_id, workflow, again, base_commit, base_time, base_work) \
@@ -88,7 +91,11 @@ pub(crate) fn keep(db: &mut Connection, run: &MainReadings) -> Result<Vec<Readin
         let number = tx.last_insert_rowid();
         for step in &reading.steps {
             if let Some(machine) = &step.machine {
-                execute(&tx, "INSERT OR IGNORE INTO machines (name) VALUES (?1)", params![machine])?;
+                execute(
+                    &tx,
+                    "INSERT OR IGNORE INTO machines (name) VALUES (?1)",
+                    params![machine],
+                )?;
             }
             execute(
                 &tx,
@@ -149,7 +156,8 @@ pub(crate) fn newest(db: &Connection, commits: usize) -> Result<Vec<OfProject>, 
     let mut out = Vec::new();
     for row in rows {
         let (number, project, asking, source, commit, workflow, again, base_commit, base_time, base_work) = row?;
-        let source = Source::named(&source).ok_or_else(|| refuse(format!("{source:?} is no source of a run's times")))?;
+        let source =
+            Source::named(&source).ok_or_else(|| refuse(format!("{source:?} is no source of a run's times")))?;
         let base = base_commit.zip(base_time).map(|(commit, time)| Base {
             commit,
             time,

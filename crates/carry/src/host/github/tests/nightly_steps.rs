@@ -2,7 +2,7 @@
 //! a reading for each commit, with when the commit was made, the work whose merge made it, and the machine each step ran
 //! on; each run read once; and what cannot be read said by the reading of the workflow, as a fault or as a hindrance.
 
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 use service::{Clock, TokioClock};
@@ -19,6 +19,9 @@ const HOUR: u64 = 3_600_000;
 const DAY: u64 = 24 * HOUR;
 const NIGHT: u64 = 1_795_000_000_000;
 const WORKFLOW: &str = "whole-rebuild.yml";
+/// How often the watch reads in these tests, which run git and so cannot run on a paused clock: git's time limit would
+/// pass as soon as the runtime waited for it.
+const EVERY: Duration = Duration::from_millis(20);
 
 /// A run of the workflow that ended `how` an hour after it began, on the night this many days before `NIGHT`.
 fn run_of(id: u64, how: &str, days_before: u64) -> Past {
@@ -87,13 +90,27 @@ fn holds(hub: &Hub, commit: &str) -> bool {
         .arg("-C")
         .arg(&hub.repo.project.repo)
         .args(["cat-file", "-e", &format!("{commit}^{{commit}}")])
+        .stderr(Stdio::null())
         .status()
         .expect("git runs")
         .success()
 }
 
+/// The files of an artifact, each by its path.
+type Files = Vec<(String, Vec<u8>)>;
+
+/// The next reading of the watch that is not of a workflow that cannot be read.
+async fn first_readable(reads: &mut UnboundedReceiver<NightlyRead>) -> NightlyRead {
+    loop {
+        let read = reads.recv().await.expect("the watch goes on reading");
+        if read.state != NightlyState::Unreadable {
+            return read;
+        }
+    }
+}
+
 /// The file of seconds a run uploads, with this header and these rows, in the directory of its job, beside its JUnit.
-fn artifact(seconds: &str) -> Vec<(String, Vec<u8>)> {
+fn artifact(seconds: &str) -> Files {
     let xml =
         r#"<testsuites><testsuite name="whole-rebuild"><testcase name="measure" time="1.0"/></testsuite></testsuites>"#;
     vec![
@@ -127,8 +144,7 @@ struct Watched {
 /// workflow.
 fn watching(hub: &Hub, kept: &[(&str, u64)]) -> Watched {
     let clock: Arc<dyn Clock> = Arc::new(TokioClock::new(Time(NIGHT)));
-    let nightly =
-        GitHub::nightly(&hub.host, "wf", clock, NIGHTLY_EVERY).expect("the project declares nightly workflows");
+    let nightly = GitHub::nightly(&hub.host, "wf", clock, EVERY).expect("the project declares nightly workflows");
     let (said, reads) = unbounded_channel();
     let (steps_said, steps) = unbounded_channel();
     let kept = kept
@@ -163,7 +179,7 @@ fn step(name: &str, unit: &str, millis: u64) -> Step {
 // The same run at the next reading is not read again. Fails where a commit, a time, a work, a machine or a step is lost
 // or made up, where the commits are not found after the fetch, or where the run is read twice. Milliseconds: a
 // repository on disk, GitHub in memory.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn the_steps_a_run_measured_are_read_once_for_each_commit_with_its_time_its_work_and_its_machine() {
     let hub = Hub::new().with(declaring(&[WORKFLOW]));
     let made = merged(&hub, &["Add the first\n\nWork: W11", "Add the second"]);
@@ -218,7 +234,6 @@ async fn the_steps_a_run_measured_are_read_once_for_each_commit_with_its_time_it
     let jobs_before = (hub.github().calls().iter()).filter(|call| **call == "jobs").count();
     // The run at the next reading, and the next, is not read again.
     for _ in 0..2 {
-        tokio::time::advance(Duration::from_secs(3600)).await;
         let again = watched.reads.recv().await.unwrap();
         assert!(again.same_as(&read), "the reading says the same");
         assert!(watched.steps.try_recv().is_err(), "the run is read once");
@@ -236,7 +251,7 @@ async fn the_steps_a_run_measured_are_read_once_for_each_commit_with_its_time_it
 // A run the store holds the steps of, and every run before it, is not read; a newer one is, and a run that has not ended
 // is not read until it has. Fails where the runs the store holds are read again after the engine starts, or where a
 // run that is still going is read. Milliseconds.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn the_runs_the_store_holds_are_not_read_again_and_a_run_that_has_not_ended_waits() {
     let hub = Hub::new().with(declaring(&[WORKFLOW]));
     let made = merged(&hub, &["Add the first", "Add the second"]);
@@ -269,7 +284,7 @@ async fn the_runs_the_store_holds_are_not_read_again_and_a_run_that_has_not_ende
 // is measured whatever the run's red says of the ones that were not; a run that failed and uploaded no file of seconds is
 // passed over, since its red says why; the next run is read. Fails where the rows of a failed run are dropped, or where a
 // failed run with no file of seconds is taken for a fault of the reading. Milliseconds.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn the_rows_a_run_that_failed_uploaded_are_kept_and_a_failed_run_with_none_is_passed_over() {
     let hub = Hub::new().with(declaring(&[WORKFLOW]));
     let made = merged(&hub, &["Add the first\n\nWork: W3", "Add the second\n\nWork: W4"]);
@@ -331,14 +346,14 @@ async fn the_rows_a_run_that_failed_uploaded_are_kept_and_a_failed_run_with_none
 // declaration names. The reading names the run and the cause, and the run is not read again. Fails where such a run is
 // taken for one that measured nothing, where the cause is not said, or where the same run is read each hour.
 // Milliseconds.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn what_a_run_that_passed_uploaded_and_cannot_be_read_is_said_as_a_fault_of_its_reading_and_read_once() {
     let unknown = "0123456789abcdef0123456789abcdef01234567";
     let hosted = Check {
         labels: vec!["ubuntu-latest".to_string()],
         ..job("whole-rebuild", Outcome::Passed, 41)
     };
-    let cases: Vec<(&str, Option<Vec<(String, Vec<u8>)>>, Check, &str)> = vec![
+    let cases: Vec<(&str, Option<Files>, Check, &str)> = vec![
         ("no artifact", None, measuring_job(41), "uploaded no artifact"),
         (
             "no file of seconds",
@@ -391,7 +406,6 @@ async fn what_a_run_that_passed_uploaded_and_cannot_be_read_is_said_as_a_fault_o
             watched.steps.try_recv().is_err(),
             "{what}: nothing was said of its steps"
         );
-        tokio::time::advance(Duration::from_secs(3600)).await;
         let again = watched.reads.recv().await.unwrap();
         assert!(again.same_as(&read), "{what}: it says the same at the next reading");
         let fetched = (hub.github().calls().iter())
@@ -406,7 +420,7 @@ async fn what_a_run_that_passed_uploaded_and_cannot_be_read_is_said_as_a_fault_o
 // reading: the workflow is said unreadable and held for now, and read as it is once GitHub gives the artifact, with the
 // steps said then. Fails where a hindrance is kept as the run's own fault, or where the run is never read again.
 // Milliseconds.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn what_a_fault_of_github_kept_from_being_read_of_a_run_is_read_again_at_the_next_reading() {
     let hub = Hub::new().with(declaring(&[WORKFLOW]));
     let made = merged(&hub, &["Add the first"]);
@@ -426,8 +440,7 @@ async fn what_a_fault_of_github_kept_from_being_read_of_a_run_is_read_again_at_t
     assert!(said.starts_with("run 5: ") && said.contains("502"), "{said}");
     assert!(watched.steps.try_recv().is_err());
     hub.github().refuse_artifact(None);
-    tokio::time::advance(Duration::from_secs(3600)).await;
-    let read = watched.reads.recv().await.unwrap();
+    let read = first_readable(&mut watched.reads).await;
     assert_eq!(
         read.state,
         NightlyState::CadenceUnknown,
@@ -446,7 +459,7 @@ async fn what_a_fault_of_github_kept_from_being_read_of_a_run_is_read_again_at_t
 // started with no place to say them reads none of any workflow: the declaration says which workflows report. Fails where
 // every nightly workflow is read for steps, or where a watch that has nowhere to say them still fetches the artifacts.
 // Milliseconds.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn only_the_workflows_that_report_steps_are_read_for_them() {
     let hub = Hub::new().with(declaring(&["other.yml", WORKFLOW]));
     let made = merged(&hub, &["Add the first"]);
@@ -487,7 +500,7 @@ async fn only_the_workflows_that_report_steps_are_read_for_them() {
         Some(("test-results", artifact(&rows(&[&made[0].0], 4.0)))),
     );
     let clock: Arc<dyn Clock> = Arc::new(TokioClock::new(Time(NIGHT)));
-    let nightly = GitHub::nightly(&hub.host, "wf", clock, NIGHTLY_EVERY).expect("the project declares workflows");
+    let nightly = GitHub::nightly(&hub.host, "wf", clock, EVERY).expect("the project declares workflows");
     let (said, mut reads) = unbounded_channel();
     let running = tokio::spawn(nightly.run(move |read| {
         let _ = said.send(read);

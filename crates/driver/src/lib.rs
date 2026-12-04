@@ -3598,7 +3598,10 @@ impl Driver {
             let project = held.item.project.as_deref();
             held.work.timed.iter().map(move |t| (project, &t.reading))
         });
-        let mains = self.main_readings.iter().map(|(project, reading)| (Some(project.as_str()), reading));
+        let mains = self
+            .main_readings
+            .iter()
+            .map(|(project, reading)| (Some(project.as_str()), reading));
         works.chain(mains)
     }
 
@@ -3607,12 +3610,7 @@ impl Driver {
     /// where the commit names one the engine has; else it is shaped as an architect's, with no work, and the engine's
     /// own `wait` lists it all the same. What it said is kept with it, in the same transaction, so that it is not said
     /// again. Where the store fails, the driver stops.
-    fn say_slower(
-        &mut self,
-        now: Time,
-        engine_project: &str,
-        slower: Vec<timed::StepSlower>,
-    ) -> Result<usize, Fault> {
+    fn say_slower(&mut self, now: Time, engine_project: &str, slower: Vec<timed::StepSlower>) -> Result<usize, Fault> {
         if slower.is_empty() {
             return Ok(0);
         }
