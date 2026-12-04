@@ -891,7 +891,7 @@ impl Storage for Store {
     }
 
     fn engine_observations(&self) -> Result<Vec<Observation>, Fault> {
-        Observations::read_kept(&self.db, true)
+        Observations::read_kept(&self.db, true, &crate::Selection::everything()).map(|listing| listing.shown)
     }
 
     fn slots_set(&self) -> Result<Vec<SlotsRecord>, Fault> {

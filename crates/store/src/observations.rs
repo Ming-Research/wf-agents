@@ -229,7 +229,34 @@ pub struct Observations {
     path: PathBuf,
 }
 
-/// A row of the observations, before its text is read out of what came back.
+/// What is read of an observation before its text and the title of its item are: a row of the observations, with what
+/// each change made to it comes to.
+struct Lean {
+    number: u64,
+    title: Option<String>,
+    tags: Vec<String>,
+    project: Option<String>,
+    reported_by: Option<String>,
+    /// Where a run kept it, none for one added.
+    round: Option<LeanRound>,
+    engine_work: Option<WorkNumber>,
+    kept: Time,
+    taken_in_by: Option<ItemNumber>,
+    handled: bool,
+}
+
+/// Where a run kept an observation, before its text and the title of its item are read: the work's item, the cell, the
+/// run and the round whose return carried it, and the place of its text among the observations of that return.
+struct LeanRound {
+    work: WorkNumber,
+    item: ItemNumber,
+    cell: String,
+    run: RunId,
+    round: usize,
+    n: usize,
+}
+
+/// A row of the observations, as the first read has it: all but its text and what came back.
 struct Row {
     number: u64,
     work: Option<u64>,
@@ -238,9 +265,9 @@ struct Row {
     run: Option<u64>,
     round: Option<usize>,
     n: Option<usize>,
-    back: Option<String>,
+    /// Whether what came back of its round is kept.
+    has_back: bool,
     kept: Option<u64>,
-    text: Option<String>,
     project: Option<String>,
     reported_by: Option<String>,
     title: Option<String>,
@@ -270,14 +297,43 @@ impl Observations {
 
     /// Every observation not deleted, the newest first: in the order they were kept, the last first.
     pub fn all(&self) -> Result<Vec<Observation>, Fault> {
-        Observations::read_kept(&self.connect()?, false)
+        Ok(self.list(&Selection::everything())?.shown)
     }
 
-    /// The observations this selection gives, with the counts that say what it left out.
+    /// The observations this selection gives, with the counts that say what it left out. What came back is read, and
+    /// the title of an item, only for the observations given.
     pub fn list(&self, selection: &Selection) -> Result<Listing, Fault> {
-        let all = Observations::read_kept(&self.connect()?, false)?;
-        let kept = all.len();
-        let matching: Vec<Observation> = (all.into_iter())
+        Observations::read_kept(&self.connect()?, false, selection)
+    }
+
+    /// [`Observations::list`] on a connection of the caller's, the store's own, through which the engine reads the
+    /// observations it added: only those, as `engine` says, which are not read at all where there are none.
+    ///
+    /// It reads in two passes. The first reads what every observation not deleted is: its row, its tags and its changes,
+    /// and the project of its item, with which the selection is made. The second reads, for the observations the
+    /// selection gives alone, the text of each and the title of its item: what came back of a round is decoded once for
+    /// the observations given that it carries.
+    pub(crate) fn read_kept(db: &Connection, engine: bool, selection: &Selection) -> Result<Listing, Fault> {
+        let empty = Listing {
+            shown: Vec::new(),
+            kept: 0,
+            matching: 0,
+            down: 0,
+            next: None,
+        };
+        if engine {
+            let any: bool = db.query_row(
+                &format!("SELECT EXISTS (SELECT 1 FROM observations WHERE {ENGINE_OBSERVATION})"),
+                [],
+                |row| row.get(0),
+            )?;
+            if !any {
+                return Ok(empty);
+            }
+        }
+        let lean = Observations::read_lean(db, engine)?;
+        let kept = lean.len();
+        let matching: Vec<Lean> = (lean.into_iter())
             .filter(|o| selection.all || !o.handled)
             .filter(|o| selection.tag.as_ref().is_none_or(|tag| o.tags.contains(tag)))
             .filter(|o| {
@@ -288,14 +344,15 @@ impl Observations {
             })
             .collect();
         let matched = matching.len();
-        let down: Vec<Observation> = (matching.into_iter())
+        let down: Vec<Lean> = (matching.into_iter())
             .filter(|o| selection.from.is_none_or(|from| o.number <= from))
             .collect();
         let counted = down.len();
         let limit = selection.limit.unwrap_or(usize::MAX);
         let next = down.get(limit).map(|o| o.number);
+        let given: Vec<Lean> = down.into_iter().take(limit).collect();
         Ok(Listing {
-            shown: down.into_iter().take(limit).collect(),
+            shown: Observations::fill(db, given)?,
             kept,
             matching: matched,
             down: counted,
@@ -303,27 +360,9 @@ impl Observations {
         })
     }
 
-    /// [`Observations::all`] on a connection of the caller's, the store's own, through which the engine reads the
-    /// observations it added: only those, as `engine` says, which are not read at all where there are none.
-    pub(crate) fn read_kept(db: &Connection, engine: bool) -> Result<Vec<Observation>, Fault> {
-        if engine {
-            let any: bool = db.query_row(
-                &format!("SELECT EXISTS (SELECT 1 FROM observations WHERE {ENGINE_OBSERVATION})"),
-                [],
-                |row| row.get(0),
-            )?;
-            if !any {
-                return Ok(Vec::new());
-            }
-        }
-        // What the engine added is no run's, and says no item: the items are read for the observations of runs alone, and
-        // the tags and changes of the engine's own only, so that reading them costs what they are, not what is kept.
-        let items: BTreeMap<ItemNumber, (String, Option<String>)> = match engine {
-            true => BTreeMap::new(),
-            false => (crate::items::items(db)?.into_iter())
-                .map(|item| (item.number, (item.title, item.project)))
-                .collect(),
-        };
+    /// What every observation not deleted is, the newest first, but its text and the title of its item: the first pass
+    /// of [`Observations::read_kept`].
+    fn read_lean(db: &Connection, engine: bool) -> Result<Vec<Lean>, Fault> {
         let mut cancelled: Option<BTreeSet<u64>> = None;
         let mut tags: BTreeMap<u64, BTreeSet<String>> = BTreeMap::new();
         let mut query = db.prepare(&format!(
@@ -345,12 +384,12 @@ impl Observations {
             changes.entry(observation).or_default().push(parse(&change)?);
         }
         let mut query = db.prepare(
-            "SELECT o.number, o.work, w.item, s.cell, o.run, o.round, o.n, b.back,
+            "SELECT o.number, o.work, w.item, s.cell, o.run, o.round, o.n, b.round IS NOT NULL,
                  CASE WHEN o.work IS NULL THEN o.added_at
                       ELSE (SELECT m.time FROM moments m WHERE m.work = o.work AND m.place <= f.at
                             ORDER BY m.place DESC LIMIT 1)
                  END,
-                 o.text, o.project, o.reported_by, o.title, o.engine_work
+                 o.project, o.reported_by, o.title, o.engine_work
              FROM observations o
              LEFT JOIN works w ON w.number = o.work
              LEFT JOIN started s ON s.work = o.work AND s.run = o.run
@@ -369,18 +408,18 @@ impl Observations {
                     run: row.get(4)?,
                     round: row.get(5)?,
                     n: row.get(6)?,
-                    back: row.get(7)?,
+                    has_back: row.get(7)?,
                     kept: row.get(8)?,
-                    text: row.get(9)?,
-                    project: row.get(10)?,
-                    reported_by: row.get(11)?,
-                    title: row.get(12)?,
-                    engine_work: row.get(13)?,
+                    project: row.get(9)?,
+                    reported_by: row.get(10)?,
+                    title: row.get(11)?,
+                    engine_work: row.get(12)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
-        // What came back is read once, however many observations it carries.
-        let mut backs: BTreeMap<(u64, u64, usize), Vec<String>> = BTreeMap::new();
+        // What the engine added is no run's, and says no item: the projects of the items are read for the observations
+        // of runs alone, and only where there is one, and each is read as the item's row holds it.
+        let mut projects: Option<BTreeMap<u64, Option<String>>> = None;
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
             let mut standing = Standing {
@@ -397,68 +436,55 @@ impl Observations {
             if standing.deleted {
                 continue;
             }
-            let (text, round, project, reported_by, kept) = match row.work {
-                None => {
-                    let text = row.text.clone().ok_or_else(|| Fault::Value {
-                        table: "observations",
-                        message: format!("O{}: it is no run's and has no text", row.number),
-                    })?;
-                    let kept = row.kept.ok_or_else(|| Fault::Value {
-                        table: "observations",
-                        message: format!("O{}: it is no run's and has no time it was added", row.number),
-                    })?;
-                    (text, None, row.project.clone(), row.reported_by.clone(), kept)
-                }
-                Some(work) => {
-                    let (Some(item), Some(cell), Some(run), Some(round), Some(n), Some(back)) =
-                        (row.item, row.cell.clone(), row.run, row.round, row.n, row.back.clone())
-                    else {
-                        return Err(Fault::Value {
+            let (round, project, reported_by, kept) =
+                match row.work {
+                    None => {
+                        let kept = row.kept.ok_or_else(|| Fault::Value {
+                            table: "observations",
+                            message: format!("O{}: it is no run's and has no time it was added", row.number),
+                        })?;
+                        (None, row.project.clone(), row.reported_by.clone(), kept)
+                    }
+                    Some(work) => {
+                        let (Some(item), Some(cell), Some(run), Some(round), Some(n), true) =
+                            (row.item, row.cell.clone(), row.run, row.round, row.n, row.has_back)
+                        else {
+                            return Err(Fault::Value {
+                                table: "observations",
+                                message: format!(
+                                    "O{}: {} holds no item, run or return it is of",
+                                    row.number,
+                                    WorkNumber(work)
+                                ),
+                            });
+                        };
+                        let kept = row.kept.ok_or_else(|| Fault::Value {
                             table: "observations",
                             message: format!(
-                                "O{}: {} holds no item, run or return it is of",
+                                "O{}: {} has no time for its run {run}'s finish",
                                 row.number,
                                 WorkNumber(work)
                             ),
-                        });
-                    };
-                    let texts = match backs.entry((work, run, round)) {
-                        Entry::Occupied(texts) => texts.into_mut(),
-                        Entry::Vacant(texts) => texts.insert(said(&back)?),
-                    };
-                    let text = (n.checked_sub(1).and_then(|i| texts.get(i)).cloned()).ok_or_else(|| Fault::Value {
-                        table: "observations",
-                        message: format!(
-                            "O{} is the text {n} of the observations of what came back of {}, run {run}, round \
-                             {round}, which has fewer",
-                            row.number,
-                            WorkNumber(work)
-                        ),
-                    })?;
-                    let kept = row.kept.ok_or_else(|| Fault::Value {
-                        table: "observations",
-                        message: format!(
-                            "O{}: {} has no time for its run {run}'s finish",
-                            row.number,
-                            WorkNumber(work)
-                        ),
-                    })?;
-                    let item = ItemNumber(item);
-                    let (item_title, project) = items.get(&item).cloned().ok_or_else(|| Fault::Value {
-                        table: "observations",
-                        message: format!("O{}: its item {item} is not held", row.number, item = item.0),
-                    })?;
-                    let from = FromRound {
-                        work: WorkNumber(work),
-                        item,
-                        item_title,
-                        cell,
-                        run: RunId(run),
-                        round,
-                    };
-                    (text, Some(from), project.clone(), project, kept)
-                }
-            };
+                        })?;
+                        if projects.is_none() {
+                            projects = Some(Observations::item_projects(db)?);
+                        }
+                        let project = (projects.as_ref().and_then(|projects| projects.get(&item)).cloned())
+                            .ok_or_else(|| Fault::Value {
+                                table: "observations",
+                                message: format!("O{}: its item {item} is not held", row.number),
+                            })?;
+                        let from = LeanRound {
+                            work: WorkNumber(work),
+                            item: ItemNumber(item),
+                            cell,
+                            run: RunId(run),
+                            round,
+                            n,
+                        };
+                        (Some(from), project.clone(), project, kept)
+                    }
+                };
             // Which items are cancelled is read once, and only where an observation was taken in.
             let handled = match standing.taken_in_by {
                 None => false,
@@ -469,9 +495,8 @@ impl Observations {
                     !cancelled.as_ref().is_some_and(|cancelled| cancelled.contains(&item.0))
                 }
             };
-            out.push(Observation {
+            out.push(Lean {
                 number: row.number,
-                text,
                 title: standing.title,
                 tags: standing.tags.into_iter().collect(),
                 project,
@@ -481,6 +506,96 @@ impl Observations {
                 kept: Time(kept),
                 taken_in_by: standing.taken_in_by,
                 handled,
+            });
+        }
+        Ok(out)
+    }
+
+    /// The project each item's row holds, which is the project of the observations a run of its work kept.
+    fn item_projects(db: &Connection) -> Result<BTreeMap<u64, Option<String>>, Fault> {
+        let mut query = db.prepare("SELECT number, project FROM items")?;
+        let projects = query
+            .query_map([], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, Option<String>>(1)?)))?
+            .collect::<Result<BTreeMap<_, _>, _>>()?;
+        Ok(projects)
+    }
+
+    /// These observations with their text and the title of their items: the second pass of
+    /// [`Observations::read_kept`]. What came back of a round is read and decoded once, however many of them it carries.
+    fn fill(db: &Connection, lean: Vec<Lean>) -> Result<Vec<Observation>, Fault> {
+        let items: Vec<u64> = (lean.iter())
+            .filter_map(|o| o.round.as_ref().map(|r| r.item.0))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let titles: BTreeMap<ItemNumber, String> = match items.is_empty() {
+            true => BTreeMap::new(),
+            false => (crate::items::items_of(db, Some(&items))?.into_iter())
+                .map(|item| (item.number, item.title))
+                .collect(),
+        };
+        let mut backs: BTreeMap<(u64, u64, usize), Vec<String>> = BTreeMap::new();
+        let mut out = Vec::with_capacity(lean.len());
+        for o in lean {
+            let (text, round) = match o.round {
+                None => {
+                    let text: Option<String> =
+                        db.query_row("SELECT text FROM observations WHERE number = ?1", [o.number], |row| {
+                            row.get(0)
+                        })?;
+                    let text = text.ok_or_else(|| Fault::Value {
+                        table: "observations",
+                        message: format!("O{}: it is no run's and has no text", o.number),
+                    })?;
+                    (text, None)
+                }
+                Some(r) => {
+                    let texts = match backs.entry((r.work.0, r.run.0, r.round)) {
+                        Entry::Occupied(texts) => texts.into_mut(),
+                        Entry::Vacant(texts) => {
+                            let back: String = db.query_row(
+                                "SELECT back FROM back WHERE work = ?1 AND run = ?2 AND round = ?3",
+                                params![r.work.0, r.run.0, r.round],
+                                |row| row.get(0),
+                            )?;
+                            texts.insert(said(&back)?)
+                        }
+                    };
+                    let text = (r.n.checked_sub(1).and_then(|i| texts.get(i)).cloned()).ok_or_else(|| Fault::Value {
+                        table: "observations",
+                        message: format!(
+                            "O{} is the text {} of the observations of what came back of {}, run {}, round {}, which \
+                             has fewer",
+                            o.number, r.n, r.work, r.run.0, r.round
+                        ),
+                    })?;
+                    let item_title = titles.get(&r.item).cloned().ok_or_else(|| Fault::Value {
+                        table: "observations",
+                        message: format!("O{}: its item {} is not held", o.number, r.item.0),
+                    })?;
+                    let from = FromRound {
+                        work: r.work,
+                        item: r.item,
+                        item_title,
+                        cell: r.cell,
+                        run: r.run,
+                        round: r.round,
+                    };
+                    (text, Some(from))
+                }
+            };
+            out.push(Observation {
+                number: o.number,
+                text,
+                title: o.title,
+                tags: o.tags,
+                project: o.project,
+                reported_by: o.reported_by,
+                round,
+                engine_work: o.engine_work,
+                kept: o.kept,
+                taken_in_by: o.taken_in_by,
+                handled: o.handled,
             });
         }
         Ok(out)

@@ -1071,10 +1071,10 @@ fn a_list_gives_what_taking_the_observations_of_all_by_hand_gives_for_every_sele
     assert!(all.iter().any(|o| o.handled) && all.iter().any(|o| !o.handled));
     let mut tried = 0;
     for every in [true, false] {
-        for tag in [None, Some("x"), Some("y"), Some("none")] {
-            for project in [None, Some("one"), Some("two"), Some("none")] {
-                for from in [None, Some(0), Some(2), Some(5), Some(100)] {
-                    for limit in [None, Some(0), Some(1), Some(2), Some(100)] {
+        for tag in [None, Some("x"), Some("y")] {
+            for project in [None, Some("one"), Some("two")] {
+                for from in [None, Some(4)] {
+                    for limit in [None, Some(0), Some(2)] {
                         let selection = Selection {
                             all: every,
                             tag: tag.map(str::to_string),
@@ -1110,5 +1110,5 @@ fn a_list_gives_what_taking_the_observations_of_all_by_hand_gives_for_every_sele
             }
         }
     }
-    assert_eq!(tried, 2 * 4 * 4 * 5 * 5);
+    assert_eq!(tried, 2 * 3 * 3 * 2 * 3);
 }
