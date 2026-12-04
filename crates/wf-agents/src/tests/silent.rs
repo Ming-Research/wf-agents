@@ -280,7 +280,7 @@ fn path_name(path: &syn::Path) -> String {
 /// Whether a predicate holds in the build whose atoms are `atoms`: bit `i` of `build` is the value of `atoms[i]`.
 fn holds(predicate: &Meta, atoms: &[String], build: u32) -> bool {
     match operands(predicate) {
-        Some(("not", args)) => args.first().is_some_and(|arg| holds(arg, atoms, build)),
+        Some(("not", args)) => args.first().is_some_and(|arg| !holds(arg, atoms, build)),
         Some(("all", args)) => args.iter().all(|arg| holds(arg, atoms, build)),
         Some((_, args)) => args.iter().any(|arg| holds(arg, atoms, build)),
         None => {
