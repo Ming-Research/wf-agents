@@ -670,3 +670,42 @@ fn a_result_inside_other_patterns_is_not_found_where_every_other_case_is_matched
     ];
     assert_eq!(flagged(&matched), Vec::<String>::new());
 }
+
+// TEMPORARY PROBE, reverted by the next commit: each test times one phase of the test-module check in the same CI run.
+#[test]
+fn probe_a_git_lists_all_sources() {
+    let all = tracked(&root(), &[":(glob)crates/**/*.rs".to_string()]);
+    assert!(!all.is_empty());
+}
+
+#[test]
+fn probe_b_reads_and_prefilters_all_sources() {
+    let all = tracked(&root(), &[":(glob)crates/**/*.rs".to_string()]);
+    let passed = all
+        .iter()
+        .filter(|path| may_declare_test_module(&text_of(path.as_path())))
+        .count();
+    assert!(passed > 0);
+}
+
+#[test]
+fn probe_c_parses_the_candidates() {
+    let all = tracked(&root(), &[":(glob)crates/**/*.rs".to_string()]);
+    let candidates: Vec<PathBuf> = all
+        .iter()
+        .filter(|path| may_declare_test_module(&text_of(path.as_path())))
+        .cloned()
+        .collect();
+    let scanned = read_with(&candidates, read_declarations);
+    assert!(!scanned.is_empty());
+}
+
+#[test]
+fn probe_d_reads_the_declaration_and_lists_the_sources() {
+    let root = root();
+    let declaration = text_of(&root.join("wf-agents.toml"));
+    let specs = declared_tests(&declaration).unwrap_or_else(|why| panic!("{why}"));
+    let files = sources_of(&root, &specs);
+    let declared = tracked(&root, &specs);
+    assert!(!files.is_empty() && !declared.is_empty());
+}
