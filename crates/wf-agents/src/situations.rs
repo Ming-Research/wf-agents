@@ -313,4 +313,45 @@ mod tests {
         let why = write(&asked, &crate::has(&engineer())).expect_err("T4 is not reached in three rounds");
         assert!(why.contains("found no first entry of T4"), "{why}");
     }
+
+    // Every agent's cell of the repository's engineer flow has a first entry the search finds within its bounds, so that
+    // what each is first sent can be counted: the command succeeds, writes one file for each agent's cell and says the
+    // size of each; the search ends well before its bound. Fails where a change of the flow, or of how a search enters
+    // the cells, leaves a cell none of whose first entry the search reaches.
+    #[test]
+    fn the_search_finds_the_first_entry_of_every_agent_cell_of_the_engineers_flow() {
+        let out = tempfile::tempdir().expect("a directory");
+        let asked = Asked {
+            dir: &engineer(),
+            out: out.path(),
+            cell: None,
+            project: None,
+            first: true,
+            bounds: context::witness::BOUNDS,
+        };
+        let said = write(&asked, &crate::has(&engineer())).unwrap_or_else(|why| panic!("{why}"));
+        let source = flow::read(&engineer()).expect("the engineer's flow is read");
+        let compiled = flow::compile(&source, &crate::has(&engineer())).expect("the engineer's flow compiles");
+        let agents: Vec<&str> = (compiled.cells.iter())
+            .filter(|c| c.kind == flow::Kind::Agent)
+            .map(|c| c.id.as_str())
+            .collect();
+        assert!(agents.len() > 1, "the engineer's flow has agents' cells");
+        for id in &agents {
+            let sized = format!("{id}: the system prompt is ");
+            assert!(said.iter().any(|l| l.starts_with(&sized)), "no size of {id}: {said:#?}");
+            let files = std::fs::read_dir(out.path().join(id))
+                .expect("the cell's directory")
+                .count();
+            assert_eq!(files, 1, "one file for {id}");
+        }
+        let rounds = said.last().expect("the search's line");
+        let carried: usize = (rounds.split(' ').nth(4))
+            .and_then(|n| n.parse().ok())
+            .expect("a number of rounds");
+        assert!(
+            carried < context::witness::BOUNDS.rounds / 2,
+            "the search ended once each cell was entered: {rounds}"
+        );
+    }
 }
