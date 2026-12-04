@@ -1435,6 +1435,8 @@ fn the_sources_the_guard_reads_are_the_crates_less_what_the_declaration_names_as
     ] {
         assert!(relative.iter().any(|p| p == read), "{read} is not read by the guard");
     }
+    // The first two are test files that a pattern of the declaration names; the third is outside the crates, which
+    // the guard does not read at all.
     for left_out in [
         "crates/wf-agents/tests/all/check.rs",
         "crates/carry/src/host/github/tests.rs",
@@ -1442,7 +1444,7 @@ fn the_sources_the_guard_reads_are_the_crates_less_what_the_declaration_names_as
     ] {
         assert!(
             !relative.iter().any(|p| p == left_out),
-            "{left_out} is read by the guard, though the declaration names it as a test"
+            "{left_out} is read by the guard"
         );
     }
 }
