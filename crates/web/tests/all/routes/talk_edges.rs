@@ -5,7 +5,7 @@
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
-use crate::routes::{START, add_item, get_json, pass, post, post_text, refused, running};
+use crate::routes::{START, add_item, get_json, pass, post, post_as, post_text, refused, running};
 
 /// An item of the trial flow, of this project, added held: no work of it is going on.
 fn item(title: &str) -> Value {
@@ -20,8 +20,10 @@ fn item(title: &str) -> Value {
 
 /// Says this in the item's talk, from this side, as having read up to this message; the answer.
 async fn says(router: &axum::Router, item: u64, from: &str, after: u64, text: &str) -> (StatusCode, Value) {
-    let body = json!({ "from": from, "after": after, "text": text });
-    post(router, &format!("/api/v1/items/{item}/talk"), &body).await
+    let body = json!({ "after": after, "text": text });
+    // The side is not said: it follows from who says it, the owner on the owner's, a session on the architect's.
+    let actor = if from == "owner" { "owner" } else { "session:architect" };
+    post_as(router, &format!("/api/v1/items/{item}/talk"), &body, Some(actor)).await
 }
 
 /// The lines of an answer of `wait` that are about a talk.
@@ -191,17 +193,17 @@ async fn numbers_past_what_the_store_holds_are_no_item_and_no_message_read() {
             format!("No item is numbered {huge}.")
         };
         assert_eq!((status, words.as_str()), (StatusCode::NOT_FOUND, said.as_str()));
-        let body = json!({ "from": "owner", "after": 0, "text": "Hello." }).to_string();
+        let body = json!({ "after": 0, "text": "Hello." }).to_string();
         let (status, answer) = post_text(router, &format!("/api/v1/items/{huge}/talk"), &body).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{huge}: {answer}");
     }
     for after in ["9223372036854775808", "18446744073709551615"] {
-        let body = format!(r#"{{"from":"owner","after":{after},"text":"Hello."}}"#);
+        let body = format!(r#"{{"after":{after},"text":"Hello."}}"#);
         let (status, answer) = post_text(router, "/api/v1/items/2/talk", &body).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "after {after}: {answer}");
     }
     for after in ["-1", "1.5", "\"1\"", "null"] {
-        let body = format!(r#"{{"from":"owner","after":{after},"text":"Hello."}}"#);
+        let body = format!(r#"{{"after":{after},"text":"Hello."}}"#);
         let (status, answer) = post_text(router, "/api/v1/items/2/talk", &body).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "after {after}: {answer}");
     }

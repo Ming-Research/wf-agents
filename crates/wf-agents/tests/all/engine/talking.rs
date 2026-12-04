@@ -12,8 +12,8 @@ use crate::engine::{Engine, Place, SCRIPT};
 fn post(engine: &Engine, path: &str, body: &str) -> (u16, String) {
     let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, engine.port)).expect("the engine is there");
     let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nConnection: close\r\n\
-         Content-Length: {}\r\n\r\n{body}",
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nX-Wf-Actor: owner\r\n\
+         Connection: close\r\nContent-Length: {}\r\n\r\n{body}",
         engine.port,
         body.len()
     );
@@ -28,9 +28,10 @@ fn post(engine: &Engine, path: &str, body: &str) -> (u16, String) {
     (status, answer.split("\r\n\r\n").nth(1).unwrap_or_default().to_string())
 }
 
-/// What the owner says in an item's talk, as having read up to this message.
+/// What the owner says in an item's talk, as having read up to this message: the request names the owner, as the page's
+/// does, and the side of the message follows from it.
 fn owner_says(engine: &Engine, item: u64, after: u64, text: &str) -> (u16, String) {
-    let body = serde_json::json!({ "from": "owner", "after": after, "text": text }).to_string();
+    let body = serde_json::json!({ "after": after, "text": text }).to_string();
     post(engine, &format!("/api/v1/items/{item}/talk"), &body)
 }
 

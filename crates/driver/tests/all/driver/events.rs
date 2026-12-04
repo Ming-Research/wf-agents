@@ -252,7 +252,7 @@ fn a_pause_holds_back_only_what_would_begin_a_round() {
         h.on(
             w,
             Event::Paused {
-                by: Pauser::Owner,
+                by: Pauser::Person,
                 why: None,
                 waits_for: Vec::new(),
                 batch: None,
@@ -278,7 +278,7 @@ fn a_pause_holds_back_only_what_would_begin_a_round() {
         h.on(
             w,
             Event::Paused {
-                by: Pauser::Owner,
+                by: Pauser::Person,
                 why: None,
                 waits_for: Vec::new(),
                 batch: None,
@@ -336,7 +336,7 @@ fn a_round_sent_back_for_leaving_the_work_stalled_is_held_by_the_pause() {
     let (_, w) = h.add_let_on(new_item("a", &[], "plain"));
     let (write, ..) = h.round(w);
     let paused = Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,

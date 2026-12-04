@@ -973,7 +973,7 @@ mod tests {
     #[test]
     fn a_pause_the_engine_made_is_the_owners_and_a_stalled_work_is_nobodys() {
         assert_eq!(waited_on(&requested(Some(Pauser::Engine)), false), Went::Owner);
-        assert_eq!(waited_on(&requested(Some(Pauser::Owner)), false), Went::Paused);
+        assert_eq!(waited_on(&requested(Some(Pauser::Person)), false), Went::Paused);
         // Nothing runs a cell of a work nothing was written to: it is stalled, which waits on no one.
         assert_eq!(waited_on(&Work::default(), false), Went::Other);
     }
@@ -1005,7 +1005,7 @@ mod tests {
         // again: a work in a batch waits on the owner for nothing of its own (module `owner`), the one wait of the
         // installation saying it. The retired pause of everything, which the installation kept before the batches, is
         // drawn the same where a work lived through it.
-        for by in [Pauser::Engine, Pauser::Owner] {
+        for by in [Pauser::Engine, Pauser::Person] {
             assert_eq!(
                 waited_on(&requested_in(Some(by), Some(3)), false),
                 Went::Paused,
@@ -1190,7 +1190,7 @@ mod tests {
         // The owner pauses the work after the reading: what the stretch from the pause on waited for is read anew, and what
         // came before it is as it was.
         let paused = Event::Paused {
-            by: Pauser::Owner,
+            by: Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: None,
@@ -1957,7 +1957,7 @@ mod tests {
             engine::handle_held(&flow, work, Time(at).into(), event, decide::Room::FREE, gate).expect("it is taken")
         };
         let paused = Event::Paused {
-            by: Pauser::Owner,
+            by: Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: None,

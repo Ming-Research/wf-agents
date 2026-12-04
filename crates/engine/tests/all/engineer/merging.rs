@@ -192,7 +192,7 @@ fn checked_under_a_pause() -> W {
     let mut w = reviewed_at_c1();
     assert_eq!(w.round().1, "M1");
     w.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,
@@ -312,7 +312,7 @@ fn the_owners_yes_over_a_review_s_no_lets_the_work_merge_and_the_point_ruled_on_
     );
     assert_eq!(w.round().1, "T3");
     w.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,

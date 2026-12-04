@@ -128,7 +128,7 @@ fn every_kind() -> Records {
             Pause {
                 paused: true,
                 at: Seq(16),
-                by: Pauser::Owner,
+                by: Pauser::Person,
                 why: None,
                 waits_for: Vec::new(),
                 batch: None,
@@ -136,7 +136,7 @@ fn every_kind() -> Records {
             Pause {
                 paused: false,
                 at: Seq(17),
-                by: Pauser::Owner,
+                by: Pauser::Person,
                 why: None,
                 waits_for: Vec::new(),
                 batch: None,

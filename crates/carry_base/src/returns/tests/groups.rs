@@ -46,7 +46,7 @@ impl W {
     /// those its words write, and the cell `write` is entered for them as it is let on: gives the run.
     fn written(&mut self, blocks: &[&str]) -> RunId {
         let mut effects = self.on(Event::Paused {
-            by: Pauser::Owner,
+            by: Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: None,

@@ -24,7 +24,7 @@ impl Trial {
         question: &str,
     ) -> Result<Option<Result<Forked, String>>, Refusal> {
         let handle = self.service.handle();
-        let ask = handle.fork(work, run, None, question.to_string());
+        let ask = handle.fork(work, run, None, (question.to_string(), "found".to_string()));
         tokio::pin!(ask);
         loop {
             tokio::select! {
@@ -47,7 +47,7 @@ impl Trial {
     }
 
     /// Takes what comes until the work's fork is, and gives it.
-    async fn until_forked(&mut self) -> Event {
+    pub(super) async fn until_forked(&mut self) -> Event {
         loop {
             let event = self.step().await.expect("the fork's event comes");
             if matches!(event, Event::Forked { .. }) {
@@ -57,21 +57,22 @@ impl Trial {
     }
 
     /// The run of a round of the work that ran, once one did.
-    async fn first_run(&mut self, work: WorkNumber) -> RunId {
+    pub(super) async fn first_run(&mut self, work: WorkNumber) -> RunId {
         while self.work(work).ran.is_empty() {
             self.step().await.expect("a round of the work runs");
         }
         self.work(work).ran[0].run
     }
 
-    fn will_answer(&self, answer: Result<Forked, ForkFailed>) {
+    pub(super) fn will_answer(&self, answer: Result<Forked, ForkFailed>) {
         self.forks.answers.lock().expect("the forks").push_back(answer);
     }
 }
 
 /// What a fork that answered returns, whatever it took.
-fn answered(took: Took) -> Forked {
+pub(super) fn answered(took: Took) -> Forked {
     Forked {
+        into: "found".to_string(),
         answer: Some("{}".to_string()),
         text: String::new(),
         took,
@@ -88,7 +89,7 @@ fn answered(took: Took) -> Forked {
     }
 }
 
-fn took() -> Took {
+pub(super) fn took() -> Took {
     Took {
         usd_micros: 81_000,
         uncached_tokens: 120,
@@ -309,7 +310,12 @@ async fn a_fork_whose_request_is_given_up_is_cut_and_kept_with_what_it_took() {
     let run = trial.first_run(work).await;
     trial.forks.script.lock().expect("the forks").waits = true;
     let handle = trial.service.handle();
-    let mut ask = Box::pin(handle.fork(work, run, None, "Which words can be read two ways?".to_string()));
+    let mut ask = Box::pin(handle.fork(
+        work,
+        run,
+        None,
+        ("Which words can be read two ways?".to_string(), "found".to_string()),
+    ));
     loop {
         tokio::select! {
             _ = &mut ask => panic!("the fork waits to be cut"),

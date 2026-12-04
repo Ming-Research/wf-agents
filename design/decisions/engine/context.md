@@ -25,7 +25,7 @@ A block marked `names_tree_entries` is given as each entry it names, whole withi
 - replaced: Each line's session reading the tree for itself, given only its files changed since then, was on main; the owner changed it, because the lines read different parts of it, and a review did not know the decisions the engineer worked from (data: `research/tree-reading-measured.md`).
 
 ### decision the-situations-tool-writes-the-situations-a-search-reached
-`wf-agents flow situations` writes the situations that rounds of works found by a seeded, bounded search stood in, each with a script that carries its round out again.
+`wf-agents flow situations` writes the situations that rounds found by a seeded, bounded search stood in, each with a script that carries its round out again; `--first` ends it at each cell's first.
 - replaced: A test at every change that ran the search on every flow and each situation's script again to its round was on main; the owner changed it, because it took 52 single-thread seconds a run and caught no defect in 245 recorded runs.
 - replaced: Deriving situations by rules, held to the rounds of works by tests, was on main; the owner changed it, because 105 of 1392 states written for the engineer's flow were reached by no round, and two of three deletions made by reading the flow were wrong.
 - rejected: an agent proposed keeping the rules, checked both ways on the small flow and one way on the engineer's flow, the states no round reached only counted; the owner rejected it, because the tool could then write states no round of the engineer's flow reaches.

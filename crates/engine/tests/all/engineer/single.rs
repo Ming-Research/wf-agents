@@ -682,7 +682,7 @@ fn a_version_of_a_block_the_installed_flow_no_longer_has_is_passed_over_and_the_
         w.hands_in("R0", &[("tree_entries", None)], Vec::new());
         assert_eq!(w.round().1, "R1");
         w.on(Event::Paused {
-            by: Pauser::Owner,
+            by: Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: None,

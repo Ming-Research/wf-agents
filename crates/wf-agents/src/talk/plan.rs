@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use hyper::Method;
 use web::plan::{Candidates, Field, Graph, Hits, Node, PlanChange, PlanChanges, Row, Standing};
 
-use super::said::{item_changed, item_ref, level, utc};
+use super::said::{item_changed, item_ref, level, utc, who};
 use super::{encoded, item_number, send};
 
 /// What changed in the plan since the mark.
@@ -46,6 +46,14 @@ pub(super) async fn ask_graph(
     Ok(graph_said(&graph, depth, way))
 }
 
+/// Changes of the plan made together: at one time, for one reason, by one maker, each said.
+struct Group<'a> {
+    time: u64,
+    why: Option<&'a str>,
+    by: Option<&'a service::Actor>,
+    said: Vec<String>,
+}
+
 /// What changed in the plan since the mark, a line for each group of changes made together, oldest first, then how
 /// many more there are, and how to ask again from here.
 pub(super) fn plan_changes(answer: &PlanChanges, marked: bool) -> String {
@@ -56,8 +64,8 @@ pub(super) fn plan_changes(answer: &PlanChanges, marked: bool) -> String {
             false => "The plan has no items.".to_string(),
         });
     }
-    // Changes made together share a time and a reason, and are said on one line.
-    let mut groups: Vec<(u64, Option<&str>, Vec<String>)> = Vec::new();
+    // Changes made together share a time, a reason and a maker, and are said on one line.
+    let mut groups: Vec<Group<'_>> = Vec::new();
     for line in &answer.lines {
         let what = match &line.what {
             PlanChange::Added {
@@ -94,16 +102,34 @@ pub(super) fn plan_changes(answer: &PlanChanges, marked: bool) -> String {
                 item_ref(line.item, line.project.as_deref())
             ),
             PlanChange::Reopened => format!("{} reopened", item_ref(line.item, line.project.as_deref())),
+            PlanChange::Written { block } => format!(
+                "{} had its {block} rewritten",
+                item_ref(line.item, line.project.as_deref())
+            ),
         };
         match groups.last_mut() {
-            Some((time, why, said)) if *time == line.time && *why == line.why.as_deref() => said.push(what),
-            _ => groups.push((line.time, line.why.as_deref(), vec![what])),
+            Some(group)
+                if group.time == line.time && group.why == line.why.as_deref() && group.by == line.by.as_ref() =>
+            {
+                group.said.push(what)
+            }
+            _ => groups.push(Group {
+                time: line.time,
+                why: line.why.as_deref(),
+                by: line.by.as_ref(),
+                said: vec![what],
+            }),
         }
     }
-    for (time, why, said) in groups {
+    for group in groups {
         // default: a group with no reason leaves it out.
-        let why = why.map_or_else(String::new, |why| format!(", because \"{why}\""));
-        lines.push(format!("{}: {}{why}.", utc(time), said.join("; ")));
+        let why = (group.why).map_or_else(String::new, |why| format!(", because \"{why}\""));
+        lines.push(format!(
+            "{}: {}, by {}{why}.",
+            utc(group.time),
+            group.said.join("; "),
+            who(group.by)
+        ));
     }
     if answer.left_out > 0 {
         lines.push(format!("And {} more, given again from this mark.", answer.left_out));

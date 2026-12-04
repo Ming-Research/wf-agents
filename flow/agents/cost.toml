@@ -104,8 +104,10 @@ stopped = "the ping did not end within {minutes} minutes, while the cache kept t
 
 # What a fork of a round's session is sent first, before its question, the same for every fork of the round, so that
 # the session's history is written to the prompt cache once for all the forks asked after it: the whole message,
-# `first`, whose answer is not read.
+# `first`, whose answer is not read; and what is added after its question, `into`, `{block}` the block the answer is
+# written in, which the fork's return has to hold.
 [fork]
 first = """# A question follows
 
 The next message is a question. Until it comes, hand in the smallest return the format allows."""
+into = """Write your answer in `outputs.{block}`. Where you have nothing to point out, say why there."""

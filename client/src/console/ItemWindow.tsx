@@ -2216,7 +2216,7 @@ function TalkBox({ item, after, say, sent }: {
   };
   const submit = () => {
     const words = text.trim();
-    void send({ from: 'owner', after, text: words }).then((done) => {
+    void send({ after, text: words }).then((done) => {
       if (done === null) return;
       if (typed.current.trim() === words) type('');
       const n = (done.answer as TalkAdded | null)?.n;

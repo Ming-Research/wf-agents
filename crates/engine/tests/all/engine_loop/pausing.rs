@@ -9,7 +9,7 @@ fn a_return_handed_in_during_a_pause_finishes_the_run_and_the_next_cells_round_w
     let (mut w, write, _) = W::requested();
     assert_eq!(
         w.on(Event::Paused {
-            by: Pauser::Owner,
+            by: Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: None,
@@ -38,7 +38,7 @@ fn a_judge_whose_round_ends_during_a_pause_finishes_and_once_let_on_the_writer_r
     let judge = round(&w.returns(write, hands_in(&[("text", None)]))).0;
     let text = w.last_finished();
     w.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,
@@ -67,7 +67,7 @@ fn a_judge_whose_round_ends_during_a_pause_finishes_and_once_let_on_the_writer_r
 fn calls_asked_for_during_a_pause_are_made_and_the_round_given_their_results_waits_for_the_work_to_be_let_on() {
     let (mut w, write, _) = W::requested();
     w.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,
@@ -90,7 +90,7 @@ fn calls_asked_for_during_a_pause_are_made_and_the_round_given_their_results_wai
 fn a_return_sent_back_during_a_pause_is_given_back_once_the_work_is_let_on() {
     let (mut w, write, _) = W::requested();
     w.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,
@@ -108,7 +108,7 @@ fn a_return_sent_back_during_a_pause_is_given_back_once_the_work_is_let_on() {
 fn the_engine_says_it_would_send_back_a_return_the_pause_holds_back_and_not_one_that_asked_for_calls() {
     let (mut w, write, _) = W::requested();
     w.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,
@@ -127,7 +127,7 @@ fn the_engine_says_it_would_send_back_a_return_the_pause_holds_back_and_not_one_
 
     let (mut w, write, _) = W::requested();
     w.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,
@@ -144,7 +144,7 @@ fn the_owner_is_asked_at_a_limit_during_a_pause() {
     w.returns(write, wanting());
     w.returns(write, wanting());
     w.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,
@@ -161,7 +161,7 @@ fn a_cell_that_waits_for_a_calls_result_during_a_pause_is_entered_for_it_and_wha
     let (mut w, write, first) = W::requested();
     let call = calls_of(&w.returns(write, Came::asks(vec![tool("a")])))[0].0;
     w.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,

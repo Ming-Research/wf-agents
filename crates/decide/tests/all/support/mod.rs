@@ -592,7 +592,7 @@ impl World {
         self.records.pauses.push(Pause {
             paused: true,
             at,
-            by: Pauser::Owner,
+            by: Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: None,
@@ -605,7 +605,7 @@ impl World {
         self.records.pauses.push(Pause {
             paused: true,
             at,
-            by: Pauser::Owner,
+            by: Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: Some(batch),
@@ -651,7 +651,7 @@ impl World {
         self.records.pauses.push(Pause {
             paused: false,
             at,
-            by: Pauser::Owner,
+            by: Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: None,

@@ -71,6 +71,7 @@ impl Scripted {
             tokens: Arc::new(KeptTokens::new()),
             calls: Scripted::calls(),
             tests_tool: None,
+            fork_tool: None,
         }
     }
 

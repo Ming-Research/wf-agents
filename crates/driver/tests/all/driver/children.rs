@@ -42,7 +42,11 @@ fn crowded(item: Option<ItemNumber>, children: usize, limit: usize) -> Crowded {
 
 /// Why changes asked together are refused; the driver and the store are left as they were.
 fn refused(h: &mut H, asked: Vec<(ItemNumber, Asked)>) -> Failed {
-    h.refused(|driver, now| driver.change(now, Some("why not"), asked).map(drop))
+    h.refused(|driver, now| {
+        driver
+            .change(now, Some("why not"), &work::Actor::Owner, asked)
+            .map(drop)
+    })
 }
 
 /// Changes asked together, which the driver takes: what they leave past the warning.
@@ -62,7 +66,7 @@ fn an_item_added_on_its_dependencies_is_warned_past_the_warning_and_refused_past
     assert_eq!(warned, [crowded(Some(three), 3, LIMITS.warn)]);
     // Four are more than the most: refused, the item that was to be added named as new, and nothing kept.
     let four = h.in_place(new_item("four", &a[5..9], "short"));
-    let why = h.refused(|d, now| d.add(now, four).map(drop));
+    let why = h.refused(|d, now| d.add(now, four, &work::Actor::Owner).map(drop));
     assert_eq!(why, Failed::Crowded(vec![crowded(None, 4, LIMITS.most)]));
     // Items another item's main dependency is on already stay under it, and are no children of the new one.
     let (_, _, warned) = h.add_crowding(new_item("shadows", &a[0..5], "short"));

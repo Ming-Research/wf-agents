@@ -2,6 +2,7 @@
 //! by driving the engine's loop, so that what is saved is what the engine produces. The tests are kept in modules by
 //! subject, so that a new test goes into the module of what it tests.
 
+mod actors;
 mod bridge_and_refusals;
 mod cache_written;
 mod changes;
@@ -37,7 +38,7 @@ use engine::{Ask, Came, Effect, Event, Given, Handed, Spent, Time, Took, Work, h
 use flow::{Compiled, Has, Source, compile};
 use rusqlite::Connection;
 use rusqlite::types::Value;
-use store::{Storage, Store, WorkNumber};
+use store::{Dependents, Storage, Store, WorkNumber};
 use tempfile::TempDir;
 use work::{Fill, Filled, Moment};
 
@@ -182,8 +183,7 @@ fn first_work(store: &mut Store) -> WorkNumber {
             "judged",
             Time(START),
             &Work::default(),
-            &[],
-            None,
+            Dependents::default(),
         )
         .expect("the item is added");
     work
@@ -574,7 +574,7 @@ fn history(d: &mut Driver) {
     // The judge asks for a tool during a pause that says why and the items it waits for: the call is made, and entering
     // it again waits for the resume.
     d.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: Some("After the base.".to_string()),
         waits_for: vec![12, 14],
         batch: None,

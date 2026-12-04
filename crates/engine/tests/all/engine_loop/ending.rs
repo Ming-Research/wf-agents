@@ -82,7 +82,7 @@ fn what_could_not_be_let_go_pauses_the_ended_work_saying_why_and_letting_it_on_t
 fn a_work_paused_as_it_was_cancelled_lets_go_all_the_same() {
     let (mut w, write, _) = W::requested();
     w.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,
@@ -107,7 +107,7 @@ fn what_holds_back_nothing_of_a_work_whose_round_is_being_stopped_is_not_added_a
     assert_eq!(w.work, before);
     // The owner's pause of it is refused, as of a work that has ended.
     let owner = Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,

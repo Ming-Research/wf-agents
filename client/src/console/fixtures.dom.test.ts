@@ -49,7 +49,7 @@ describe("the made-up items' talks with the architect", () => {
     const { source, titled } = await stated();
     const item = titled('还没开始');
     expect(item.work.followed).not.toBe(true);
-    expect(await source.sayInTalk(item.number, { from: 'owner', after: 0, text: 'Start it after the base.' })).toEqual({
+    expect(await source.sayInTalk(item.number, { after: 0, text: 'Start it after the base.' })).toEqual({
       n: 1,
     });
     const read = (await source.items.loadItems()).items.find((i) => i.number === item.number) as Item;
@@ -59,10 +59,10 @@ describe("the made-up items' talks with the architect", () => {
       [1, 'owner', 'Start it after the base.', false],
     ]);
     // What says nothing, and what says it read more than the talk holds, are refused, as the engine refuses them.
-    await expect(source.sayInTalk(item.number, { from: 'owner', after: 0, text: '  ' })).rejects.toThrow(
+    await expect(source.sayInTalk(item.number, { after: 0, text: '  ' })).rejects.toThrow(
       "A message of the item's talk says nothing.",
     );
-    await expect(source.sayInTalk(item.number, { from: 'owner', after: 5, text: 'More' })).rejects.toThrow(
+    await expect(source.sayInTalk(item.number, { after: 5, text: 'More' })).rejects.toThrow(
       'The message says the talk was read up to message 5, and the talk holds 1.',
     );
   });

@@ -42,7 +42,7 @@ async fn the_items_are_given_each_with_its_work_in_brief() {
             "mainDependent": 1,
             "tags": [],
             "history": {
-                "first": { "title": "Greet the user", "level": "2", "dependsOn": [], "tags": [] },
+                "first": { "title": "Greet the user", "level": "2", "dependsOn": [], "tags": [], "by": "Owner" },
                 "changes": [],
             },
             "work": summary,

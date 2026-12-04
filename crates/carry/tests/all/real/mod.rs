@@ -636,7 +636,7 @@ fn compiled(on: On) -> Compiled {
             "main",
         ]),
         acts: names(&["start", "check", "mergeable", "merge", "deliver", "conclude"]),
-        tools: names(&["query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version"]),
         ..Default::default()
     };
     flow::compile(&source, &has).expect("the flow compiles")
@@ -1422,7 +1422,11 @@ impl Real {
         }
         let (reply, mut answer) = oneshot::channel();
         self.service
-            .take(Message::Together { pause: false, reply })
+            .take(Message::Together {
+                pause: false,
+                by: service::Actor::Owner,
+                reply,
+            })
             .expect("the loop takes it");
         answer.try_recv().expect("answered").expect("the works are let on");
     }
@@ -1505,7 +1509,11 @@ impl Real {
         };
         let (reply, mut answer) = oneshot::channel();
         self.service
-            .take(Message::Add { item: home, reply })
+            .take(Message::Add {
+                item: home,
+                by: service::Actor::Owner,
+                reply,
+            })
             .expect("the loop takes it");
         let (item, _, _) = answer.try_recv().expect("answered").expect("the home is added");
         item
@@ -1540,7 +1548,11 @@ impl Real {
         };
         let (reply, mut answer) = oneshot::channel();
         self.service
-            .take(Message::Add { item, reply })
+            .take(Message::Add {
+                item,
+                by: service::Actor::Owner,
+                reply,
+            })
             .expect("the loop takes it");
         let (_, work, _) = answer.try_recv().expect("answered").expect("the item is added");
         let starts = (self.flow.cells.iter()).any(|cell| cell.act.as_deref() == Some("start"));
@@ -1570,7 +1582,12 @@ impl Real {
     pub fn act(&mut self, work: WorkNumber, act: Act) {
         let (reply, mut answer) = oneshot::channel();
         self.service
-            .take(Message::Act { work, act, reply })
+            .take(Message::Act {
+                work,
+                act,
+                by: service::Actor::Owner,
+                reply,
+            })
             .expect("the loop takes it");
         answer.try_recv().expect("answered").expect("the act is taken");
     }

@@ -23,6 +23,10 @@ A session's system prompt is made as it starts, from the project's files as they
 - rejected: an agent proposed reading the guide and the constitution from main only, so that no work changes the rules of its own agents; the owner rejected it, because these files are protected and his to change, and when they are changed on a branch they are most likely meant to hold there.
 - replaced: The guide as a datum every agent cell watched, so that a session open when it changed was told of the change, was on main; the owner changed it, because the guide is part of the system prompt and not a block, and as a block it brought a series of faults.
 
+### decision a-fork-says-the-block-it-answers-in
+A fork is asked to write its answer in a block of its session's return that holds a text, saying there why it has nothing to point out; one that wrote nothing in it is said to have written nothing.
+- replaced: A fork asked with no block to write its answer in was on main; the owner changed it, because "say why where there is nothing to point out" had no place to be said, and two forks of one work returned only an empty list of what they dealt with.
+
 ### decision a-fork-goes-on-from-the-records
 A fork is recorded as begun before its program starts and its stream is kept as it comes; an unended fork's spend is recorded as the engine starts; no fork begins once the engine is to stop.
 - replaced: Recording a fork's spend only once it ended, with nothing kept of its beginning, was on main; the owner changed it, because the engine's end lost the spend and the answer of a fork under way, and a spend recorded as less than it was shows the owner a cost that is not true.

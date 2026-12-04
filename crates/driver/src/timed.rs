@@ -19,6 +19,8 @@
 //! - Which tests are new to the project: those no merged check has, by unit and name ([`known_tests`]).
 //! - What each call of `run_tests` asked for and gave, for the work's test review: the datum `test_runs`, one version to
 //!   a call ([`runs`]). The engine reads nothing of a result.
+//! - What each call of `fork` asked for and gave, for the same review: the datum `fork_runs`, one version to a call
+//!   ([`runs`]), whole.
 //! - What each test takes in a fast run: the median of its times in the project's earlier fast runs, by which a request
 //!   of `run_tests` known to take longer than the budget of the fast workflow is refused before it runs
 //!   ([`fast_medians`]). It is no health check: the budget is a bound, and a test no fast run timed is never refused.
@@ -47,6 +49,15 @@ pub const TEST_RUNS: &str = "test_runs";
 
 /// The words the datum `test_runs`' definition gives in its `writes`, each a text the engine fills.
 pub const RUNS_WORDS: [&str; 2] = ["call", "cut"];
+
+/// The tool whose calls the datum of the forks gives the work's test review.
+pub const FORK: &str = "fork";
+
+/// The source of the datum that gives each call of `fork` of the work, with what it asked for and what it gave.
+pub const FORK_RUNS: &str = "fork_runs";
+
+/// The words the datum `fork_runs`' definition gives in its `writes`, each a text the engine fills.
+pub const FORK_RUNS_WORDS: [&str; 2] = ["call", "cut"];
 
 /// The words the datum's definition gives in its `writes`, each a text the engine fills.
 pub const WORDS: [&str; 15] = [
@@ -1083,20 +1094,21 @@ pub fn render(facts: &Facts, texts: &Texts) -> String {
     }
 }
 
-/// The versions of the datum `test_runs` as the work's records now say them: one for each call of `run_tests` that has
-/// a result, in the order the results were recorded, in the words of the datum's definition (`texts`), each filled with
-/// the call's number among them, what it asked for as the agent wrote it, and its result as a round of the engineer is
-/// given it: with what each test said cut where the tool's words (`result`) say, its end of whitespace left off, and cut
-/// where the tool's `given` says, with the datum's own `cut` words, which name no file, and the bytes the record holds
-/// as its size. Nothing of the result is read here.
-pub fn runs(work: &Work, texts: &Texts, tool: Option<&Tool>) -> Vec<String> {
+/// The versions of a datum of the calls of a tool (`test_runs` of `run_tests`, `fork_runs` of `fork`) as the work's
+/// records now say them: one for each call of the tool named that has a result, in the order the results were recorded,
+/// in the words of the datum's definition (`texts`), each filled with the call's number among them, what it asked for
+/// as the agent wrote it, and its result as a round of the engineer is given it: with what each test said cut where
+/// the tool's words (`result`) say, its end of whitespace left off, and cut where the tool's `given` says, with the
+/// datum's own `cut` words, which name no file, and the bytes the record holds as its size. With no tool the result is
+/// given whole, its end of whitespace left off. Nothing of the result is read here.
+pub fn runs(work: &Work, called: &str, texts: &Texts, tool: Option<&Tool>) -> Vec<String> {
     let says = |name: &str| texts.must(name);
     let asked = work
         .records
         .done
         .iter()
         .filter_map(|done| match work.calls.get(&done.call) {
-            Some(Call::Asked(Ask::Tool { name, input })) if name == RUN_TESTS => Some((done.call, input)),
+            Some(Call::Asked(Ask::Tool { name, input })) if name == called => Some((done.call, input)),
             _ => None,
         });
     asked
@@ -1769,7 +1781,7 @@ mod tests {
             cut_each: "(cut above, in {file})".to_string(),
         });
         assert_eq!(
-            runs(&work, &texts, Some(&run_tests)),
+            runs(&work, RUN_TESTS, &texts, Some(&run_tests)),
             [
                 "#1 second asked: ended first {n}".to_string(),
                 "#2 first asked: xxxxxxxxxééé\n\n(cut: 15 of 19)".to_string(),
@@ -1778,12 +1790,34 @@ mod tests {
              shorter one is whole"
         );
         assert_eq!(
-            runs(&work, &texts, None),
+            runs(&work, RUN_TESTS, &texts, None),
             [
                 "#1 second asked: ended first {n}".to_string(),
                 format!("#2 first asked: {long}"),
             ],
             "with no bound a result is given whole"
+        );
+        // The calls of `fork` are the datum of their own: a call of another tool is none of them, and a result is given
+        // whole.
+        work.calls.insert(CallId(8), tool(FORK, "a fork asked"));
+        work.calls.insert(CallId(9), tool(RUN_TESTS, "tests asked after it"));
+        for (n, (call, result)) in [(9, "tests said"), (8, "the fork said\n")].into_iter().enumerate() {
+            work.records.done.push(Done {
+                call: CallId(call),
+                at: Seq(n as u64 + 10),
+            });
+            work.results.insert(CallId(call), result.to_string());
+        }
+        assert_eq!(
+            runs(&work, FORK, &texts, None),
+            ["#1 a fork asked: the fork said".to_string()],
+            "only the call of `fork` is in the datum of the forks, and it is numbered among those alone"
+        );
+        assert!(
+            runs(&work, RUN_TESTS, &texts, None)
+                .iter()
+                .all(|text| !text.contains("fork")),
+            "no call of `fork` is in the datum of the tests"
         );
     }
 

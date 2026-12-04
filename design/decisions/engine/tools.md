@@ -21,6 +21,12 @@ A tool's result is not a datum for the cell that asked for it: the run that aske
 - rejected: an agent proposed a sentence in the design of data saying that a run's own results and send-backs continue that run; the owner rejected it, because that sentence was itself a new mechanism.
 - replaced: A tool's result being no datum for any cell was on main; the owner changed it, because the test review must judge the evidence against what each call of `run_tests` gave, which no other record gives it whole, so the engine also writes it as a datum of its own.
 
+### decision a-cell-asks-a-fork-by-a-tool
+A cell of the engineer flow asks a fork of a past round of a work that has ended by the tool `fork`, and the engine keeps each call and its result as the datum `fork_runs` for the test review.
+- rejected: an agent proposed no tool, the architect running outside the flow the forks the engineers ask for; the owner rejected it, because the verification stays inside the work, drawn on the flow, and does not wait for a person.
+- rejected: an agent proposed writing the calls of `run_tests` and of `fork` as one datum; the owner rejected it, because it changes the name and meaning of the datum the test review reads and the words of its task, and mixes two very different results in one.
+- rejected: an agent proposed no datum of the calls, the implementation giving the fork's answer in its evidence; the owner rejected it, because the test review could then only trust what the implementation wrote, which breaks article 2.
+
 ### decision tests-run-where-the-host-checks
 `run_tests` runs the tests an agent names, on the commit named or else the branch's last: on GitHub by the fast workflow, on a branch of its own; on a local host by the check command, on a checkout.
 - rejected: an agent proposed letting an agent's tests run on the machine the agents run on; the owner rejected it, because the old system ran them only in CI.

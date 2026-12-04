@@ -58,7 +58,7 @@ async fn an_item_not_begun_is_retitled_tagged_and_comes_to_depend_on_another_and
     let history = &second["history"];
     assert_eq!(
         history["first"],
-        json!({ "title": "Second", "level": "2", "dependsOn": [], "tags": [] })
+        json!({ "title": "Second", "level": "2", "dependsOn": [], "tags": [], "by": "Owner" })
     );
     let changes_made = history["changes"].as_array().unwrap();
     assert_eq!(changes_made.len(), 3);

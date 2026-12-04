@@ -52,7 +52,8 @@ the one before it held; the first three change nothing:
    comes while the command holds the lock is refused as a second engine and tried again, within ten seconds of the lock
    being let go. The command waits for the engine to answer, reads from it the commit it was built from
    (`GET /api/v1/engine/build`), and says it is the build installed, and how many works the engine paused as it started,
-   which `wf-agents resume --all` lets on. Where no engine answers in time, or another build answers, it fails, saying so
+   which `wf-agents resume --all` lets on (run with `WF_AGENTS_SESSION=<name>` set, as every command that changes a work
+   is; see [the decision](../design/decisions/engine/actors.md)). Where no engine answers in time, or another build answers, it fails, saying so
    and where the kept program is. It does not roll back.
 
 The store is not copied by the command: the program makes a copy of the store as it first opens one that its migrations

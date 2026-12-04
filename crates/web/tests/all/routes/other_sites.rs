@@ -227,10 +227,12 @@ async fn every_route_of_the_works_refuses_another_site_and_a_post_that_is_not_js
     );
     // None of those was taken: the item the owner's own page adds is the first, after its home.
     let own = ("Origin", format!("http://{}", here(port)));
+    // The owner's page names the owner on each request that changes an item or a work.
     let headers = [
         host,
         ("Content-Type", "application/json; charset=utf-8".to_string()),
         own,
+        ("x-wf-actor", "owner".to_string()),
     ];
     assert_eq!(status(port, "POST", "/api/v1/items", &headers, &item).await, 200);
     assert_eq!(

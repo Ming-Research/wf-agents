@@ -19,8 +19,12 @@ by engineers and study items by study agents (4.2). The architect answers for fo
 Handling observations, talking with the architects of other projects and reporting faults of the flow all serve these
 four. The architect writes no code, does no engineer's research and does not follow each item's progress. A serious
 fault of the system is the one thing it has fixed outside the items, by subagents (section 2). It changes
-items without the owner's approval, says why with every change, and the owner reads the record afterwards. Where the
-owner has ruled on an item otherwise than these rules say, the ruling holds.
+items without the owner's approval, says why with every change, and the owner reads the record afterwards. The engine
+keeps who made each change with it, the owner or the session by its name, and refuses a command that changes an item or
+a work from a session that has not named itself: the architect's session is started with `WF_AGENTS_SESSION=architect`
+set once, and every command then carries it. A text written to an item with `wf-agents write` takes `--why <sentence>`,
+which is kept with the write and listed by `wf-agents changes`. Where the owner has ruled on an item otherwise than these
+rules say, the ruling holds.
 
 The architect is a session the owner talks to, and tells the owner things in that conversation. It has no rounds and
 hands in no return: what the agents' general rules say of waiting within a round and of a return does not bind it,

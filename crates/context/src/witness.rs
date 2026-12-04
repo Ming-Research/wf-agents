@@ -1050,6 +1050,9 @@ struct Search<'a> {
     /// What `Found::pending` says, as the search goes: states kept and states chosen, by the cell they are pending at.
     kept_at: BTreeMap<String, usize>,
     chosen_at: BTreeMap<String, usize>,
+    /// Whether the search ends once each agent's cell it looks for was entered for the first time, which a witness of
+    /// it says.
+    until_first: bool,
 }
 
 impl Search<'_> {
@@ -1168,9 +1171,18 @@ impl Search<'_> {
             Some("no new line came for the stated rounds")
         } else if self.tried >= self.bounds.rounds * 10 {
             Some("the histories tried were spent")
+        } else if self.until_first && self.every_cell_was_entered() {
+            Some("each cell was entered for the first time")
         } else {
             None
         }
+    }
+
+    /// Whether every agent's cell the search looks for has a witness that entered it for the first time.
+    fn every_cell_was_entered(&self) -> bool {
+        (self.flow.cells.iter())
+            .filter(|c| c.kind == Kind::Agent && self.focus.is_none_or(|id| *id == c.id))
+            .all(|c| (self.found.witnesses.iter()).any(|w| w.cell == c.id && w.entry == Entry::First))
     }
 
     fn done(&self) -> bool {
@@ -1338,6 +1350,28 @@ pub fn search(
     focus: Option<&CellId>,
     bounds: &Bounds,
 ) -> Found {
+    searching(flow, words, compared, focus, (bounds, false))
+}
+
+/// The same search, which ends as soon as each agent's cell it looks for was entered for the first time, or where its
+/// bounds end it: what its witnesses of those entries hold is what each cell is first sent.
+pub fn search_firsts(
+    flow: &Compiled,
+    words: &Agents,
+    compared: &BTreeSet<BlockId>,
+    focus: Option<&CellId>,
+    bounds: &Bounds,
+) -> Found {
+    searching(flow, words, compared, focus, (bounds, true))
+}
+
+fn searching(
+    flow: &Compiled,
+    words: &Agents,
+    compared: &BTreeSet<BlockId>,
+    focus: Option<&CellId>,
+    (bounds, until_first): (&Bounds, bool),
+) -> Found {
     let writes = writes(flow);
     let mut faults = Vec::new();
     let roots = roots(&fresh(flow, words, compared), &writes, &mut faults);
@@ -1356,6 +1390,7 @@ pub fn search(
         picks: 0,
         kept_at: BTreeMap::new(),
         chosen_at: BTreeMap::new(),
+        until_first,
     };
     search.found.faults = faults;
     for root in &roots {

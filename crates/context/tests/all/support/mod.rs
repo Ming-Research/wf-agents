@@ -296,12 +296,13 @@ pub fn compiled_as(name: &str, source: &flow::Source) -> Compiled {
             "head",
             "test_times",
             "expected_files",
+            "fork_runs",
             "test_runs",
             "tree",
             "words",
         ]),
         acts: names(&["start", "check", "mergeable", "merge", "deliver", "conclude"]),
-        tools: names(&["query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version"]),
         system: flow::system::reserved(&beside).into_iter().collect(),
         ..Default::default()
     };

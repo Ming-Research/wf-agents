@@ -117,7 +117,7 @@ fn a_return_that_deals_with_nothing_and_asks_for_nothing_is_sent_back() {
 fn the_owner_pausing_resuming_and_cancelling_are_each_recorded() {
     let mut w = W::new();
     w.on(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,
@@ -134,7 +134,7 @@ fn a_paused_work_is_given_nothing_and_when_let_on_is_given_its_next_round() {
     let mut w = W::new();
     assert_eq!(
         w.on(Event::Paused {
-            by: Pauser::Owner,
+            by: Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: None,

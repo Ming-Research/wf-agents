@@ -849,7 +849,7 @@ fn a_save_the_store_did_not_take_leaves_a_moved_work_read_through_its_moves() {
     h.arm(Plan::Diverge { n: 1 });
     let now = h.now();
     let event = Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: Some("Wait for me.".to_string()),
         waits_for: Vec::new(),
         batch: None,
@@ -911,7 +911,7 @@ fn a_work_that_ended_on_an_earlier_version_before_it_was_let_go_of_is_asked_to_b
     assert!(!h.d().work(work).expect("the work is there").on.installed());
     assert!(todos.iter().any(release), "{todos:?}");
     let owner = Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: Some("Wait for me.".to_string()),
         waits_for: Vec::new(),
         batch: None,

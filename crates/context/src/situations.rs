@@ -113,6 +113,20 @@ pub fn witnessed(found: &Found, cell: &CellSpec) -> usize {
     found.lines.keys().filter(|line| line.starts_with(&prefix)).count()
 }
 
+/// The situation of the cell's first entry: the earliest round the search carried that entered the cell for the first
+/// time; none where the search found none.
+pub fn first(found: &Found, cell: &CellSpec) -> Option<Named> {
+    let at = (0..found.witnesses.len())
+        .find(|&w| found.witnesses[w].cell == cell.id && found.witnesses[w].entry == Entry::First)?;
+    let witness = &found.witnesses[at];
+    Some(Named {
+        name: name(witness.entry, &witness.situation),
+        entry: witness.entry,
+        situation: witness.situation.clone(),
+        witness: at,
+    })
+}
+
 /// The situations of the cell, as the module says: the fewest the cover finds that stand in every line the search found
 /// a round of the cell stand in, each a round the search carried.
 pub fn situations(found: &Found, cell: &CellSpec) -> Vec<Named> {

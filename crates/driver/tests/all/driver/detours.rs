@@ -16,7 +16,11 @@ fn detour(of: ItemNumber, main: ItemNumber, through: ItemNumber) -> Detour {
 
 /// Why changes asked together are refused; the driver and the store are left as they were.
 fn refused(h: &mut H, asked: Vec<(ItemNumber, Asked)>) -> Failed {
-    h.refused(|driver, now| driver.change(now, Some("why not"), asked).map(drop))
+    h.refused(|driver, now| {
+        driver
+            .change(now, Some("why not"), &work::Actor::Owner, asked)
+            .map(drop)
+    })
 }
 
 /// An item no item stands over yet, which others are to depend on: a root of the tree, so that the first item that
@@ -150,6 +154,7 @@ fn a_main_dependency_that_goes_round_already_is_kept_and_does_not_refuse_what_le
             Some("as it was"),
             &[(y, ItemChange::DependsOn(z)), (y, ItemChange::Main(x))],
             &[],
+            None,
         )
         .expect("the store keeps it");
     // The checks hold that no call of the driver makes one go round: this one was made before it.
@@ -188,6 +193,7 @@ fn a_second_main_dependency_that_goes_round_is_refused_on_an_item_whose_main_one
             Some("as it was"),
             &[(y, ItemChange::DependsOn(z)), (y, ItemChange::Main(x))],
             &[],
+            None,
         )
         .expect("the store keeps it");
     h.going_round.borrow_mut().insert((x, y));

@@ -67,10 +67,9 @@ impl Storage for Failing {
         flow: &str,
         at: Time,
         first: &Work,
-        under: &[ItemNumber],
-        why: Option<&str>,
+        dependents: store::Dependents<'_>,
     ) -> Result<(ItemNumber, WorkNumber), store::Fault> {
-        self.store.add(item, flow, at, first, under, why)
+        self.store.add(item, flow, at, first, dependents)
     }
 
     fn change(
@@ -79,8 +78,9 @@ impl Storage for Failing {
         why: Option<&str>,
         changes: &[(ItemNumber, ItemChange)],
         works: &[(WorkNumber, &Work)],
+        by: Option<&work::Actor>,
     ) -> Result<(), store::Fault> {
-        self.store.change(at, why, changes, works)
+        self.store.change(at, why, changes, works, by)
     }
 
     fn items(&self) -> Result<Vec<Item>, store::Fault> {
@@ -322,7 +322,12 @@ async fn a_change_kept_before_the_engine_stopped_is_not_to_be_given_again() {
     let (reply, mut answer) = oneshot::channel();
     let changes = vec![(second, Asked::Item(ItemChange::DependsOn(first)))];
     let why = "It greets first.".to_string();
-    let taken = service.take(Message::Change { why, changes, reply });
+    let taken = service.take(Message::Change {
+        why,
+        changes,
+        by: service::Actor::Owner,
+        reply,
+    });
     let answer = answer.try_recv().expect("the loop answers at once");
     assert_eq!(answer, Err(stopped(true)));
     assert_eq!(taken, Err(service::Fault::Driver(Fault::Store(full()))));
@@ -736,7 +741,10 @@ async fn a_loop_that_stops_on_a_store_that_fails_under_it_ends_its_launch_as_a_f
     let handle = service.handle();
     let ran = tokio::spawn(service.run(inbox));
     *rigs.saves.lock().unwrap() = Some(0);
-    assert_eq!(handle.act(work, Act::Resume).await, Err(stopped(false)));
+    assert_eq!(
+        handle.act(work, Act::Resume, service::Actor::Owner).await,
+        Err(stopped(false))
+    );
     let ended = ran.await.expect("the loop ends");
     assert_eq!(ended, Err(service::Fault::Driver(Fault::Store(full()))));
     let ends = launch_ends(&dir);

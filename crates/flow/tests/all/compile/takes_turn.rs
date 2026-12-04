@@ -62,12 +62,13 @@ fn the_engineer_s_check_and_merge_take_the_turn_and_no_other_cell_does() {
             "head",
             "test_times",
             "expected_files",
+            "fork_runs",
             "test_runs",
             "tree",
             "words",
         ]),
         acts: names(&["start", "check", "mergeable", "merge"]),
-        tools: names(&["query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version"]),
         ..Default::default()
     };
     let flow = flow::compile(&source, &has).expect("the engineer's flow compiles");

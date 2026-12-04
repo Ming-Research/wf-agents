@@ -281,7 +281,7 @@ fn merging_with(plan: Plan, paused: bool) -> (H, WorkNumber, WorkNumber, Outcome
         h.on(
             wb,
             Event::Paused {
-                by: Pauser::Owner,
+                by: Pauser::Person,
                 why: None,
                 waits_for: Vec::new(),
                 batch: None,

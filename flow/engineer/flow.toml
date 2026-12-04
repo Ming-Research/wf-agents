@@ -6,7 +6,7 @@ order = ["S1", "R0", "R1", "R2", "D1", "D2", "P1", "P2", "Q1", "Q2", "I1", "I2",
 # The engine's own data this flow uses, each defined once in `../data/`; a datum each cell has its own of, in
 # `../data/of_a_cell/`, is used where a cell names it. The flow's own data are in `blocks/`,
 # its lines in `lines/`, its named tests in `tests/` and its cells in `cells/`, one file each.
-data = ["start", "background", "dependencies", "asked", "tree", "head", "main", "test_times", "test_runs", "expected_files"]
+data = ["start", "background", "dependencies", "asked", "tree", "head", "main", "test_times", "test_runs", "fork_runs", "expected_files"]
 
 # What the item's card shows the owner of the work, in this order: the page shows what this names, and names no datum
 # of its own.
@@ -19,7 +19,7 @@ engine_asks_in = "I1"
 
 # The engine's tools every agent cell of the flow may ask for, each defined once in `../agents/tools/`. The form of a
 # return holds them, the same for every line of the flow (`../agents/return/return.toml`).
-tools = ["query", "run_tests", "version"]
+tools = ["fork", "query", "run_tests", "version"]
 
 # The table of earlier ids: each time cells are numbered anew, a renumbering added at the end, oldest first, naming each
 # cell whose id changed by the id it had, with the id it takes, and each cell taken out by the id it had, a stage's last

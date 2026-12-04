@@ -1350,7 +1350,7 @@ fn points_the_owner_ruled_on_are_new_to_no_cell_in_the_walk_in_the_points_told_a
     // The owner pauses the work while the review judges, so that its points run nothing before the owner rules.
     tried(&mut sim, &review);
     sim.take(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,
@@ -1466,7 +1466,7 @@ fn points_the_owner_ruled_on_are_new_to_no_cell_in_the_walk_in_the_points_told_a
     assert_eq!(review.cell.as_str(), "P1", "the review takes the answer");
     tried(&mut sim, &review);
     sim.take(Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,

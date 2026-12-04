@@ -277,7 +277,7 @@ fn a_work_let_on_in_the_run_that_turned_the_standing_pause_of_everything_into_a_
     assert_eq!(h.d().held(one), Some(Holder::Slot));
     // The installation kept a pause of everything, set now, which stands as the engine starts again.
     let set = h.now();
-    h.keep_retired_pause(true, Pauser::Owner, set.0);
+    h.keep_retired_pause(true, Pauser::Person, set.0);
     h.now();
     h.reopen();
     h.now();
@@ -515,7 +515,7 @@ fn pause_all_pauses_each_work_going_on_and_start_all_lets_on_all_but_those_let_o
     h.on(
         theirs,
         Event::Paused {
-            by: Pauser::Owner,
+            by: Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: None,
@@ -578,7 +578,7 @@ fn a_batch_of_the_owner_holds_across_a_stop_and_the_store_keeps_it() {
     h.on(
         work,
         Event::Paused {
-            by: Pauser::Owner,
+            by: Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: None,
@@ -652,7 +652,7 @@ fn a_pause_all_the_store_fails_to_keep_whole_is_kept_as_far_as_it_got() {
             .work(work)
             .and_then(|kept| decide::pause(&kept.work.records).map(|p| (p.by, p.batch)))
     };
-    assert_eq!(by_hand(&h, first), Some((Pauser::Owner, Some(1))));
+    assert_eq!(by_hand(&h, first), Some((Pauser::Person, Some(1))));
     assert_eq!(
         by_hand(&h, second),
         Some((Pauser::Engine, Some(2))),
@@ -678,7 +678,7 @@ fn a_pause_in_the_middle_of_a_wait_for_a_slot_splits_it_into_the_slot_the_pause_
     h.on(
         one,
         Event::Paused {
-            by: Pauser::Owner,
+            by: Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: None,

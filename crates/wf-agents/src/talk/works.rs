@@ -12,7 +12,7 @@ use web::works::{
 use super::present;
 use super::said::{
     Fit, PARAGRAPH, call_past, continues_words, cost_past, duration, first_line, item_changed, level, project, spent,
-    time_past, utc,
+    time_past, utc, who,
 };
 use super::{LISTED, clock, encoded, item_number, send, warned, work_number};
 
@@ -136,7 +136,7 @@ fn question(q: &QuestionPage, whole: bool) -> Vec<String> {
             // an answer's optional reason is left out, and the empty first line is only of a blank ask since `ask` is
             // none only for a withdrawn question, which returns earlier.
             let why = a.why.as_deref().map_or_else(String::new, |why| format!(": \"{why}\""));
-            format!("    answered {}{why}", a.option)
+            format!("    answered {}{why}, by {}", a.option, who(a.actor.as_ref()))
         }
         None => match q.version {
             Some(number) => format!("    unanswered: wf-agents answer <work> {} {number} <option>", q.name),
@@ -154,7 +154,11 @@ fn remark(q: &QuestionPage, whole: bool) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(remark) = &q.remark {
         let before = if q.remarked() { "" } else { " on what was asked before" };
-        let head = format!("    remark{before}, {}:", utc(remark.at));
+        let head = format!(
+            "    remark{before}, {}, by {}:",
+            utc(remark.at),
+            who(remark.actor.as_ref())
+        );
         let text = remark.text.trim();
         let first = first_line(text);
         match (whole, first == text) {
@@ -313,7 +317,7 @@ pub(super) fn show(page: &WorkPage, now: u64) -> String {
 fn show_as(page: &WorkPage, now: u64, fit: Fit) -> String {
     let summary = &page.summary;
     let work = summary.number;
-    let happened = entries(page, Part::History);
+    let happened = entries(page, Part::History, fit);
     let (named_work, named_item) = (work_number(work), item_number(summary.item));
     let mut lines = vec![
         format!(
@@ -327,9 +331,9 @@ fn show_as(page: &WorkPage, now: u64, fit: Fit) -> String {
         format!(
             "Paused: {}.",
             match summary.paused {
-                Some(Pauser::Owner) => "by the owner",
-                Some(Pauser::Engine) => "by the engine",
-                None => "no",
+                Some(Pauser::Owner) => format!("by {}", who(summary.paused_by.as_ref())),
+                Some(Pauser::Engine) => "by the engine".to_string(),
+                None => "no".to_string(),
             }
         ),
         format!(
@@ -429,8 +433,8 @@ fn show_as(page: &WorkPage, now: u64, fit: Fit) -> String {
         }
     }
     lines.push("Runs:".to_string());
-    latest(&mut lines, &entries(page, Part::Runs), work, Part::Runs);
-    let sessions = entries(page, Part::Sessions);
+    latest(&mut lines, &entries(page, Part::Runs, fit), work, Part::Runs);
+    let sessions = entries(page, Part::Sessions, fit);
     if !sessions.is_empty() {
         lines.push("Sessions:".to_string());
         latest(&mut lines, &sessions, work, Part::Sessions);
@@ -475,7 +479,7 @@ fn dependencies(with: &[Dependency]) -> String {
 fn show_part(page: &WorkPage, part: Part, from: usize) -> String {
     let (number, said) = (page.summary.number, part.said());
     let work = work_number(number);
-    let all = entries(page, part);
+    let all = entries(page, part, Fit::Within(number));
     let from = from.max(1);
     if all.is_empty() {
         return format!("Work {work}, {said}: none.");
@@ -520,39 +524,112 @@ fn runs(page: &WorkPage) -> impl Iterator<Item = &Run> {
     })
 }
 
-/// The entries of a part of a work, in their order, each its lines.
-fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
+/// The words that end a line of the history with why it was done, a reason as `fit` gives it, with the comma before them.
+fn because(why: Option<&str>, fit: Fit) -> String {
+    // default: a change, a pause or a write may be made with no reason, and then the line says none beyond what it does.
+    why.map_or_else(String::new, |why| format!(", because {}", fit.quoted(why)))
+}
+
+/// The entries of a part of a work, in their order, each its lines, each free text of the history as `fit` gives it.
+fn entries(page: &WorkPage, part: Part, fit: Fit) -> Vec<Vec<String>> {
     match part {
         Part::History => {
-            // What was changed of the item, and each cancel and reopen of it, each at its time.
+            // What was changed of the item, each cancel and reopen of it, and each thing a person did to its work, each at
+            // its time and by whom.
             let mut happened: Vec<(u64, String)> = (page.history.changes.iter())
                 .map(|change| {
-                    // default: a change with no reason leaves it out.
-                    let why = (change.why.as_deref()).map_or_else(String::new, |why| format!(", because \"{why}\""));
-                    let line = format!("  {}: {}{why}", utc(change.time), item_changed(&change.what));
+                    let why = because(change.why.as_deref(), fit);
+                    let line = format!(
+                        "  {}: {}, by {}{why}",
+                        utc(change.time),
+                        item_changed(&change.what),
+                        who(change.by.as_ref())
+                    );
                     (change.time, line)
+                })
+                .collect();
+            let reopened: Vec<u64> = (page.steps.iter())
+                .filter_map(|step| match step {
+                    Step::Reopened { time, .. } => Some(*time),
+                    _ => None,
                 })
                 .collect();
             for step in &page.steps {
                 match step {
-                    Step::Cancelled { time, why, .. } => {
+                    Step::Cancelled { time, why, actor, .. } => {
                         // default: a cancel with no reason is said as `no reason being given`.
                         let why = (why.as_deref()).map_or_else(
                             || ", no reason being given".to_string(),
-                            |why| format!(", because \"{why}\""),
+                            |why| format!(", because {}", fit.quoted(why)),
                         );
-                        happened.push((*time, format!("  {}: cancelled{why}", utc(*time))));
+                        happened.push((
+                            *time,
+                            format!("  {}: cancelled, by {}{why}", utc(*time), who(actor.as_ref())),
+                        ));
                     }
-                    Step::MergedOutside { time, why, .. } => {
+                    Step::MergedOutside { time, why, actor, .. } => {
                         // default: a merge outside with no reason is said as `no reason being given`.
                         let why = (why.as_deref()).map_or_else(
                             || ", no reason being given".to_string(),
-                            |why| format!(", because \"{why}\""),
+                            |why| format!(", because {}", fit.quoted(why)),
                         );
-                        happened.push((*time, format!("  {}: merged outside the engine{why}", utc(*time))));
+                        happened.push((
+                            *time,
+                            format!(
+                                "  {}: merged outside the engine, by {}{why}",
+                                utc(*time),
+                                who(actor.as_ref())
+                            ),
+                        ));
                     }
-                    Step::Reopened { time, why, .. } => {
-                        happened.push((*time, format!("  {}: reopened, because \"{why}\"", utc(*time))));
+                    Step::Reopened { time, why, actor, .. } => {
+                        happened.push((
+                            *time,
+                            format!(
+                                "  {}: reopened, by {}, because {}",
+                                utc(*time),
+                                who(actor.as_ref()),
+                                fit.quoted(why)
+                            ),
+                        ));
+                    }
+                    // A pause of the engine's own is the engine's, and says no person; and the pause that comes with a
+                    // reopen, in the moment of it, is the reopen's and is said with it.
+                    Step::Paused {
+                        time,
+                        by: Pauser::Owner,
+                        why,
+                        actor,
+                        ..
+                    } if !reopened.contains(time) => {
+                        let why = because(why.as_deref(), fit);
+                        happened.push((
+                            *time,
+                            format!("  {}: paused, by {}{why}", utc(*time), who(actor.as_ref())),
+                        ));
+                    }
+                    Step::Resumed { time, actor, .. } => {
+                        happened.push((*time, format!("  {}: let on, by {}", utc(*time), who(actor.as_ref()))));
+                    }
+                    Step::LetGo { time, cell, actor, .. } => {
+                        happened.push((
+                            *time,
+                            format!("  {}: let {cell} go on, by {}", utc(*time), who(actor.as_ref())),
+                        ));
+                    }
+                    Step::Wrote {
+                        time,
+                        block,
+                        by: Writer::Owner,
+                        actor,
+                        why,
+                        ..
+                    } => {
+                        let why = because(why.as_deref(), fit);
+                        happened.push((
+                            *time,
+                            format!("  {}: wrote {block}, by {}{why}", utc(*time), who(actor.as_ref())),
+                        ));
                     }
                     _ => {}
                 }
@@ -654,9 +731,10 @@ fn added(history: &ItemHistory, unchanged: bool) -> String {
         None => tags,
     };
     format!(
-        "was added as \"{}\" at {}{after}{tags}{}",
+        "was added as \"{}\" at {}{after}{tags}, by {}{}",
         first.title,
         level(first.level.as_deref()),
+        who(first.by.as_ref()),
         if unchanged {
             ", and has not changed."
         } else {
@@ -969,10 +1047,11 @@ mod tests {
         assert_eq!(runs.len(), SHOWN, "{shown}");
         assert!(runs[0].starts_with("  run 16 of plan: ") && runs[9].starts_with("  run 25 of plan: "));
         assert!(lines.contains(&"  And 15 earlier: wf-agents show 1 runs"), "{shown}");
-        // The latest of the item's history: the third change on.
+        // The latest of the item's history: the third change on, each with who made it where that was kept.
         let history = format!(
-            "; changed since:\n  And 2 earlier: wf-agents show 1 history\n  {}: tagged t3\n",
-            utc(30)
+            "; changed since:\n  And 2 earlier: wf-agents show 1 history\n  {}: tagged t3, by someone who was not kept\n  {}: tagged t4, by the session architect\n",
+            utc(30),
+            utc(40)
         );
         assert!(shown.contains(&history), "{shown}");
         let sessions = lines.iter().filter(|l| l.starts_with("  engineer at ")).count();
@@ -1034,6 +1113,7 @@ mod tests {
             version,
             at: 0,
             text: text.to_string(),
+            actor: Some(service::Actor::Session("architect".to_string())),
         })
     }
 
@@ -1044,6 +1124,49 @@ mod tests {
 
     const NONE_YET: &str = "    no remark on it yet: wf-agents remark <work> scope 2 --text TEXT";
 
+    // The answer to a question, the remark on it and the add of an item are each said with who made them, as the engine
+    // kept it; where no one was kept they say so, and none of them reads as the owner's. Fails where one leaves out who,
+    // says another maker, or says the owner for none.
+    #[test]
+    fn an_answer_a_remark_and_the_add_say_who_made_them_and_say_not_kept_for_none() {
+        let said = |answer: Option<service::Actor>, remark: Option<service::Actor>| {
+            let mut page = scope(remark_of(Some(2), "Take 1."));
+            page.remark.as_mut().expect("the remark").actor = remark;
+            page.answer = Some(web::works::AnswerPage {
+                option: 1,
+                at: 5,
+                why: None,
+                actor: answer,
+            });
+            question(&page, false)
+        };
+        let lines = said(
+            Some(service::Actor::Session("assistant".to_string())),
+            Some(service::Actor::Owner),
+        );
+        assert!(
+            lines.contains(&"    answered 1, by the session assistant".to_string()),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&"    remark, 1970-01-01 00:00 UTC, by the owner: Take 1.".to_string()),
+            "{lines:?}"
+        );
+        let lines = said(None, None);
+        assert!(
+            lines.contains(&"    answered 1, by someone who was not kept".to_string()),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&"    remark, 1970-01-01 00:00 UTC, by someone who was not kept: Take 1.".to_string()),
+            "{lines:?}"
+        );
+        let mut history = item(1, false, &[], &[]).history;
+        assert!(added(&history, true).contains("at level 1, by someone who was not kept, and has not changed."));
+        history.first.by = Some(service::Actor::Session("architect".to_string()));
+        assert!(added(&history, false).ends_with("at level 1, by the session architect; changed since:"));
+    }
+
     // Reference: `wf-agents help show` and `help remark`: under each question its remark, when it was written and that
     // it is on what was asked before where the question was asked anew since; and that its latest version has none,
     // with how to write one, where it stands unanswered. Fails where a remark on an earlier version is taken for one on
@@ -1053,13 +1176,13 @@ mod tests {
         assert_eq!(remark_lines(&scope(None), false), [NONE_YET]);
         assert_eq!(
             remark_lines(&scope(remark_of(Some(2), "Take 1.")), false),
-            ["    remark, 1970-01-01 00:00 UTC: Take 1."]
+            ["    remark, 1970-01-01 00:00 UTC, by the session architect: Take 1."]
         );
         for earlier in [Some(1), None] {
             assert_eq!(
                 remark_lines(&scope(remark_of(earlier, "Take 1.")), false),
                 [
-                    "    remark on what was asked before, 1970-01-01 00:00 UTC: Take 1.",
+                    "    remark on what was asked before, 1970-01-01 00:00 UTC, by the session architect: Take 1.",
                     NONE_YET
                 ]
             );
@@ -1070,13 +1193,14 @@ mod tests {
                 option: 1,
                 at: 5,
                 why: None,
+                actor: Some(service::Actor::Owner),
             }),
             ..scope(remark)
         };
         assert_eq!(remark_lines(&answered(None), false), Vec::<String>::new());
         assert_eq!(
             remark_lines(&answered(remark_of(Some(2), "Take 1.")), false),
-            ["    remark, 1970-01-01 00:00 UTC: Take 1."]
+            ["    remark, 1970-01-01 00:00 UTC, by the session architect: Take 1."]
         );
         // No version of its cell's questions names it, so none can be written on it.
         let unnamed = QuestionPage {
@@ -1094,12 +1218,14 @@ mod tests {
         let lines = scope(remark_of(Some(2), "Take 1.\n\nIt is short.\n"));
         assert_eq!(
             remark_lines(&lines, false),
-            ["    remark, 1970-01-01 00:00 UTC: Take 1. (cut: wf-agents show <work> questions)"]
+            [
+                "    remark, 1970-01-01 00:00 UTC, by the session architect: Take 1. (cut: wf-agents show <work> questions)"
+            ]
         );
         assert_eq!(
             remark_lines(&lines, true),
             [
-                "    remark, 1970-01-01 00:00 UTC:",
+                "    remark, 1970-01-01 00:00 UTC, by the session architect:",
                 "      Take 1.",
                 "      ",
                 "      It is short."
@@ -1205,8 +1331,8 @@ mod tests {
         assert_eq!(show_part(&page, Part::Sessions, 1), "Work W1, its sessions: none.");
     }
 
-    // What happened to an item is one history in the order it happened: the changes made to it, and the cancels and
-    // reopens of its work.
+    // What happened to an item is one history in the order it happened: the changes made to it, the cancels and reopens
+    // of its work, and what a person did to the work, each by whom.
     #[test]
     fn an_items_history_holds_its_changes_cancels_and_reopens_in_the_order_they_happened() {
         let mut page = work(0, 0, 2, 0, 0);
@@ -1214,23 +1340,112 @@ mod tests {
             at: 1,
             time: 15,
             why: None,
+            actor: Some(service::Actor::Session("assistant".to_string())),
         });
         page.steps.push(Step::Reopened {
             at: 2,
             time: 25,
             why: "Wanted after all.".to_string(),
+            actor: Some(service::Actor::Owner),
+        });
+        page.steps.push(Step::Paused {
+            at: 3,
+            time: 17,
+            by: Pauser::Owner,
+            why: Some("Wait for the review.".to_string()),
+            actor: None,
+        });
+        // The pause that comes with a reopen, in the moment of it, is said with the reopen and not by itself.
+        page.steps.push(Step::Paused {
+            at: 4,
+            time: 25,
+            by: Pauser::Owner,
+            why: None,
+            actor: Some(service::Actor::Owner),
         });
         let said = show_part(&page, Part::History, 1);
         let lines = [
-            "Work W1, what happened to its item, 1 to 4 of 4:".to_string(),
-            format!("  {}: tagged t1", utc(10)),
-            format!("  {}: cancelled, no reason being given", utc(15)),
-            format!("  {}: tagged t2", utc(20)),
-            format!("  {}: reopened, because \"Wanted after all.\"", utc(25)),
+            "Work W1, what happened to its item, 1 to 5 of 5:".to_string(),
+            format!("  {}: tagged t1, by someone who was not kept", utc(10)),
+            format!(
+                "  {}: cancelled, by the session assistant, no reason being given",
+                utc(15)
+            ),
+            format!(
+                "  {}: paused, by someone who was not kept, because \"Wait for the review.\"",
+                utc(17)
+            ),
+            format!("  {}: tagged t2, by the session architect", utc(20)),
+            format!("  {}: reopened, by the owner, because \"Wanted after all.\"", utc(25)),
         ];
         assert_eq!(said, lines.join("\n"));
         assert!(show(&page, 0).contains("; changed since:\n"));
         assert!(show(&work(0, 0, 0, 0, 0), 0).contains(", and has not changed.\nCells:\n"));
+    }
+
+    // A text a person wrote, a letting on, a letting go and an end as merged outside the engine are each said in the
+    // history with who did it, and with no one kept they say that it was not kept, never the owner. Fails where one of
+    // these lines leaves out who, gives another, or says the owner for none.
+    #[test]
+    fn a_text_written_a_letting_on_a_letting_go_and_a_merge_outside_say_who_did_them() {
+        let page = |actor: Option<service::Actor>| {
+            let mut page = work(0, 0, 0, 0, 0);
+            page.steps.push(Step::Wrote {
+                at: 1,
+                time: 10,
+                block: "request".to_string(),
+                by: web::works::Writer::Owner,
+                changed: true,
+                value: None,
+                chars: 9,
+                actor: actor.clone(),
+                why: Some("It was too vague.".to_string()),
+            });
+            page.steps.push(Step::Resumed {
+                at: 2,
+                time: 20,
+                actor: actor.clone(),
+            });
+            page.steps.push(Step::LetGo {
+                at: 3,
+                time: 30,
+                cell: "plan".to_string(),
+                actor: actor.clone(),
+            });
+            page.steps.push(Step::MergedOutside {
+                at: 4,
+                time: 40,
+                why: Some("It went in by hand.".to_string()),
+                actor,
+            });
+            page
+        };
+        let lines = |who: &str| {
+            [
+                "Work W1, what happened to its item, 1 to 4 of 4:".to_string(),
+                format!("  {}: wrote request, by {who}, because \"It was too vague.\"", utc(10)),
+                format!("  {}: let on, by {who}", utc(20)),
+                format!("  {}: let plan go on, by {who}", utc(30)),
+                format!(
+                    "  {}: merged outside the engine, by {who}, because \"It went in by hand.\"",
+                    utc(40)
+                ),
+            ]
+            .join("\n")
+        };
+        let session = Some(service::Actor::Session("assistant".to_string()));
+        assert_eq!(
+            show_part(&page(session), Part::History, 1),
+            lines("the session assistant")
+        );
+        assert_eq!(
+            show_part(&page(Some(service::Actor::Owner)), Part::History, 1),
+            lines("the owner")
+        );
+        assert_eq!(
+            show_part(&page(None), Part::History, 1),
+            lines("someone who was not kept")
+        );
     }
 
     // The item's own text is what the owner wrote in a block people write, as the flow declares them: never the owner's

@@ -44,7 +44,7 @@ fn paused_itself(w: &World) -> decide::Records {
     records.pauses.push(decide::Pause {
         paused: true,
         at: Seq(last.0 + 1),
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,

@@ -16,7 +16,7 @@ The architect is responsible only for the items, at all times: their dependencie
 - rejected: an agent proposed the architect's rules as a flat list, with none weighing more than another; the owner rejected it, because keeping the items is the architect's first duty and all else serves it, and the previous agent had only listed items at the root.
 
 ### decision the-architect-changes-items-unasked
-The architect changes items without the owner's approval and says why with every change; the engine keeps the reason with the change for the owner to read afterwards.
+The architect changes items without the owner's approval and says why with every change, a written text too; the engine keeps the reason and who made it for the owner to read afterwards.
 - rejected: the owner proposed collecting every change the architect makes to the items and putting them to him, with the architect writing them only once he allowed it; the owner rejected it, because he reads the record of its changes afterwards.
 
 ### decision what-waits-for-a-person-is-the-owners

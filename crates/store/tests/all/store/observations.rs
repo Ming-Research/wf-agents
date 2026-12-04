@@ -488,8 +488,7 @@ fn an_item_takes_an_observation_in_and_a_later_taking_in_changes_it() {
             "judged",
             Time(START + 1),
             &Work::default(),
-            &[],
-            None,
+            Dependents::default(),
         )
         .expect("the item is added");
     let observations = Observations::open(&db.path).expect("the observations open");
@@ -650,8 +649,7 @@ fn an_item_of_another_project_or_of_none_takes_no_observation_in() {
                 "judged",
                 Time(START + 1),
                 &Work::default(),
-                &[],
-                None,
+                Dependents::default(),
             )
             .expect("the item is added");
     }
@@ -682,8 +680,7 @@ fn an_observation_a_run_kept_is_taken_in_only_by_an_item_of_its_items_project() 
             "judged",
             Time(START + 1),
             &Work::default(),
-            &[],
-            None,
+            Dependents::default(),
         )
         .expect("the item is added");
     // The run's item is of the project `one`, and so is the observation: it has no project of its own but that.

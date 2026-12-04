@@ -87,7 +87,7 @@ fn a_pause_written_in_a_batch_is_read_back_with_its_batch_and_one_by_hand_with_n
     let batch = store.keep_pause_batch(Time(START)).expect("the batch is kept");
     let mut d = Driver::new();
     let paused = |why: Option<&str>, batch: Option<u64>| Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: why.map(str::to_string),
         waits_for: Vec::new(),
         batch,
@@ -128,8 +128,8 @@ fn the_retired_pause_of_everything_is_given_back_in_order_with_who_and_when_and_
         at: Time(START + at),
     };
     let standing = vec![
-        pause(true, Pauser::Owner, 0),
-        pause(false, Pauser::Owner, 1000),
+        pause(true, Pauser::Person, 0),
+        pause(false, Pauser::Person, 1000),
         pause(true, Pauser::Engine, 2000),
     ];
     assert_eq!(store.retired_pauses(), Ok(standing.clone()));
@@ -191,7 +191,7 @@ fn a_pause_of_everything_kept_before_it_said_who_set_it_is_read_as_the_owners() 
     let store = db.open();
     let pause = |paused: bool, at: u64| RetiredPause {
         paused,
-        by: Pauser::Owner,
+        by: Pauser::Person,
         at: Time(START + at),
     };
     assert_eq!(
@@ -745,8 +745,8 @@ fn a_file_before_the_switches_were_kept_in_one_table_keeps_the_rows_of_its_three
     assert_eq!(
         store.retired_pauses(),
         Ok(vec![
-            pause(true, Pauser::Owner, 500),
-            pause(false, Pauser::Owner, 3000),
+            pause(true, Pauser::Person, 500),
+            pause(false, Pauser::Person, 3000),
             pause(true, Pauser::Engine, 5000),
         ])
     );

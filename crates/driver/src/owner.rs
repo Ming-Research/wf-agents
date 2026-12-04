@@ -821,7 +821,7 @@ mod tests {
         };
         assert_eq!(of(&work, &busy), Vec::<Waiting>::new());
         let mut work = Work::default();
-        paused(&mut work, Pauser::Owner, None);
+        paused(&mut work, Pauser::Person, None);
         assert_eq!(of(&work, &held), Vec::<Waiting>::new());
     }
 
@@ -848,7 +848,7 @@ mod tests {
         // a work it holds waits on the owner for nothing of it, so that one press over five works is one thing waiting
         // and not five (the wait of the installation, below), while the engine's pause of one work alone is its own.
         let held = Decision::Paused { cell: "write".into() };
-        for pauser in [Pauser::Engine, Pauser::Owner] {
+        for pauser in [Pauser::Engine, Pauser::Person] {
             let mut work = Work::default();
             batch_paused(&mut work, pauser, "Paused together.");
             assert_eq!(of(&work, &held), Vec::<Waiting>::new(), "{pauser:?}");

@@ -12,7 +12,7 @@ const MERGED: Effect = Effect::Release { end: End::Merged };
 /// The owner pauses the work.
 fn pause() -> Event {
     Event::Paused {
-        by: Pauser::Owner,
+        by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,
@@ -92,7 +92,7 @@ fn the_owner_s_pause_of_a_work_that_has_ended_is_refused_whichever_way_it_ended(
 fn the_owner_s_pause_of_a_work_that_goes_on_is_taken() {
     let mut w = W::new();
     w.on(pause());
-    assert_eq!(decide::pause(&w.work.records).map(|p| p.by), Some(Pauser::Owner));
+    assert_eq!(decide::pause(&w.work.records).map(|p| p.by), Some(Pauser::Person));
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn letting_on_an_ended_work_whose_letting_go_failed_tries_again_even_with_the_ow
         w.work.records.pauses.push(Pause {
             paused: true,
             at,
-            by: Pauser::Owner,
+            by: Pauser::Person,
             why: None,
             waits_for: Vec::new(),
             batch: None,
