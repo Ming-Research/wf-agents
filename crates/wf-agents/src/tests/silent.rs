@@ -1131,6 +1131,65 @@ fn the_prefilter_passes_every_form_of_a_declared_test_module() {
 }
 
 #[test]
+fn the_prefilter_passes_every_spelling_of_a_declared_test_module() {
+    // A spelling is a list of words, and `NAME` stands for the name. Each variant puts one separator in one gap between
+    // two words, with a space in the other gaps, or one separator in every gap. The names are written in several
+    // scripts. Each variant declares a test module that `scan` must find, so each is a sample the prefilter must pass.
+    let spellings: [&[&str]; 4] = [
+        &["#[cfg(test)]", "mod", "NAME", ";"],
+        &["#[cfg(test)]", "pub", "(crate)", "mod", "NAME", ";"],
+        &["#[cfg(test)]", "pub", "mod", "NAME", ";"],
+        &["#[cfg(test)]", "#[path = \"x.rs\"]", "mod", "NAME", ";"],
+    ];
+    let separators = [" ", "\n", " // a comment\n", " /* nested /* comment */ */ "];
+    let names = ["t", "tëst", "测试", "δοκιμή"];
+    let join = |words: &[&str], sep: &dyn Fn(usize) -> String| -> String {
+        let mut text = String::new();
+        for (i, word) in words.iter().enumerate() {
+            if i > 0 {
+                text.push_str(&sep(i - 1));
+            }
+            text.push_str(word);
+        }
+        text
+    };
+    let mut missed = Vec::new();
+    for spelling in spellings {
+        for name in names {
+            let words: Vec<&str> = spelling
+                .iter()
+                .map(|word| if *word == "NAME" { name } else { *word })
+                .collect();
+            let mut variants = vec![join(&words, &|_: usize| " ".to_string())];
+            for gap in 0..words.len() - 1 {
+                for sep in separators {
+                    variants.push(join(&words, &|i: usize| {
+                        if i == gap { sep.to_string() } else { " ".to_string() }
+                    }));
+                }
+            }
+            for sep in separators {
+                variants.push(join(&words, &|_: usize| sep.to_string()));
+            }
+            for text in variants {
+                let one = scan(&text).unwrap_or_else(|why| panic!("{text:?}: {why}"));
+                assert!(
+                    !one.test_mods.is_empty() || !one.path_mods.is_empty(),
+                    "the scan finds no test module in {text:?}, so the sample checks nothing"
+                );
+                if !may_declare_test_module(&text) {
+                    missed.push(text);
+                }
+            }
+        }
+    }
+    assert!(
+        missed.is_empty(),
+        "the prefilter passes over these spellings, which declare a test module: {missed:?}"
+    );
+}
+
+#[test]
 fn the_prefilter_passes_over_a_source_that_declares_no_test_module() {
     let forms = [
         "fn f() {}\n",
