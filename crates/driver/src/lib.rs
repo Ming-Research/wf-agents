@@ -3912,7 +3912,10 @@ impl Driver {
         }
         for (machine, mut waits) in queues {
             waits.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-            let longest = waits.first().map_or(0, |(_, wait)| *wait);
+            // A machine is in `queues` for a run that waits for it, so there is a longest wait; none is no queue.
+            let Some(&(_, longest)) = waits.first() else {
+                continue;
+            };
             if !self.loads.due(now, &format!("queue/{machine}")) {
                 continue;
             }
@@ -3932,7 +3935,9 @@ impl Driver {
             let Some(words) = self.works.values().next().map(|held| held.flow.waits.observed.clone()) else {
                 continue;
             };
-            let said = load::say_queue(&words, now, self.loads.runners_of(&machine), &queue);
+            let Some(said) = load::say_queue(&words, now, self.loads.runners_of(&machine), &queue) else {
+                continue;
+            };
             added += self.say_load(now, engine_project, &machine, "queue", said)?;
         }
         let stretching: Vec<(String, Time)> = (machines.iter().cloned())
@@ -3951,6 +3956,7 @@ impl Driver {
             let holding: Vec<(WorkNumber, Time, String)> = (self.loads.holders_of(&machine).into_iter())
                 .map(|(work, since, name)| (work, since, name.to_string()))
                 .collect();
+            // default: a machine no measurement waits for the turn on has no one waiting for it, which is none to list.
             let mut behind: Vec<(Time, WorkNumber)> = (waiting.get(&machine).cloned().unwrap_or_default())
                 .into_iter()
                 .filter(|(_, work)| !holding.iter().any(|(holder, _, _)| holder == work))

@@ -276,14 +276,14 @@ pub struct Queue {
 }
 
 /// What the engine says to the architect of runs that wait too long for a runner, as the title and the text of an
-/// observation, in the words of the flow.
+/// observation, in the words of the flow; nothing where no run waits.
 pub fn say_queue(
     words: &ObservedWords,
     now: Time,
     runners: Option<(Time, RunnersSeen)>,
     queue: &Queue,
-) -> (String, String) {
-    let (work, longest) = queue.waiting.first().copied().unwrap_or((WorkNumber(0), 0));
+) -> Option<(String, String)> {
+    let (work, longest) = queue.waiting.first().copied()?;
     let runs = queue.waiting.len().to_string();
     let works = works_of(queue.waiting.iter().map(|(work, _)| *work));
     let (oldest_work, oldest, line) = (work.to_string(), span(longest), span(queue.line));
@@ -297,7 +297,7 @@ pub fn say_queue(
         ("line", line.as_str()),
         ("runners", runners.as_str()),
     ];
-    (fill(&words.queue_title, &slots), fill(&words.queue_text, &slots))
+    Some((fill(&words.queue_title, &slots), fill(&words.queue_text, &slots)))
 }
 
 /// A machine that measurements have held for longer than its earlier stretches.
@@ -522,14 +522,20 @@ mod tests {
             waiting: vec![(WorkNumber(12), 14 * 60_000), (WorkNumber(15), 5_000)],
             line: 300_000,
         };
-        let (title, text) = say_queue(&words(), Time(1_000_000), None, &queue);
+        let (title, text) = say_queue(&words(), Time(1_000_000), None, &queue).expect("a run waits");
         assert_eq!(title, "Queue on 14900k");
         assert_eq!(
             text,
             "2 runs (W12, W15) wait; W12 14 min past 5 min. runners not listed"
         );
         let seen = Some((Time(940_000), RunnersSeen { online: 8, busy: 8 }));
-        let (_, text) = say_queue(&words(), Time(1_000_000), seen, &queue);
+        let (_, text) = say_queue(&words(), Time(1_000_000), seen, &queue).expect("a run waits");
+        // No run waits: nothing is said, and no run of no work is named.
+        let none = Queue {
+            waiting: Vec::new(),
+            ..queue
+        };
+        assert_eq!(say_queue(&words(), Time(1_000_000), seen, &none), None);
         assert!(text.ends_with("8 of 8 busy 60 s ago"), "{text}");
     }
 
