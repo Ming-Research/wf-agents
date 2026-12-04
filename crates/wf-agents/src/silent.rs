@@ -1338,21 +1338,74 @@ fn a_listed_file_of_a_path_module_is_exempt_whichever_way_the_root_is_spelled() 
 }
 
 #[test]
+fn a_path_attribute_without_a_text_names_its_module() {
+    // A value that is not a text (`concat!`) or no value at all gives no file the guard can list, so the module is
+    // named; passing it over would let a wrong change go through unseen.
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let lib = dir.path().join("src/lib.rs");
+    std::fs::create_dir_all(lib.parent().unwrap_or(dir.path())).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        &lib,
+        "#[cfg(test)]\n#[path = concat!(\"..\", \"/x.rs\")]\nmod built;\n#[cfg(test)]\n#[path]\nmod bare;\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let scanned = read_scans(std::slice::from_ref(&lib));
+    let found = path_test_modules(dir.path(), &scanned, &[]);
+    assert_eq!(
+        found,
+        vec!["src/lib.rs: `built`".to_string(), "src/lib.rs: `bare`".to_string()]
+    );
+}
+
+#[test]
+fn a_path_in_an_inline_module_is_taken_from_the_inline_modules_directory() {
+    // The Rust reference: a `#[path]` in an inline module of a mod-rs file (`lib.rs`, `main.rs`, `mod.rs`) is taken from
+    // the file's directory with the inline module as a directory; in another file (`foo.rs`) from `foo/`, with it too.
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let write = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap_or(dir.path())).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+        path
+    };
+    let text = "mod outer {\n    #[cfg(test)]\n    #[path = \"x.rs\"]\n    mod m;\n}\n";
+    let lib = write("src/lib.rs", text);
+    let foo = write("src/foo.rs", text);
+    let root = dir.path();
+    let files = [lib, foo];
+    let scanned = read_scans(&files);
+    let listed = [root.join("src/outer/x.rs"), root.join("src/foo/outer/x.rs")];
+    let found = path_test_modules(root, &scanned, &listed);
+    assert!(found.is_empty(), "{found:?}");
+    // Listing the file that the attribute does not name, `src/x.rs`, leaves both modules named.
+    let found = path_test_modules(root, &scanned, &[root.join("src/x.rs")]);
+    assert_eq!(
+        found,
+        vec!["src/lib.rs: `outer/m`".to_string(), "src/foo.rs: `outer/m`".to_string()]
+    );
+}
+
+#[test]
 fn the_sources_the_guard_reads_are_the_crates_less_what_the_declaration_names_as_tests() {
     let root = root();
     let files = sources(&root);
     let relative: Vec<String> = (files.iter())
         .map(|p| p.strip_prefix(&root).unwrap_or(p).display().to_string())
         .collect();
+    // The ten files of `LISTED` are read too: their child modules are found by it.
     for read in [
         "crates/wf-agents/src/main.rs",
         "crates/wf-agents/build.rs",
         "crates/page/build_support/tree.rs",
+        "crates/wf-agents/src/names.rs",
+        "crates/carry/src/host/fake.rs",
+        "crates/store/build_support/migrations.rs",
     ] {
         assert!(relative.iter().any(|p| p == read), "{read} is read");
     }
     for left_out in [
         "crates/wf-agents/tests/all/check.rs",
+        "crates/carry/src/host/github/tests.rs",
         "research/system-read-measured/system_read.rs",
     ] {
         assert!(!relative.iter().any(|p| p == left_out), "{left_out} is not read");
