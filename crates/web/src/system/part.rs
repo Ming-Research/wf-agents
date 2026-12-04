@@ -8,7 +8,7 @@ use driver::{Driver, Kept};
 use store::WorkNumber;
 use work::Time;
 
-use super::{Cancelled, LeftOf, Merged, RanOn, WaitReason};
+use super::{LeftOf, RanOn, WaitReason};
 use crate::outside::{self, MergedBy};
 use crate::works::{Back, Broken, Call, Failure, Given, HeldAll, Run, Spent, Unmet, runs, time, viewed_at};
 
@@ -84,40 +84,40 @@ pub(super) enum Cause {
 
 /// A run of a work, as the System view reads it.
 #[derive(Clone, Debug)]
-struct PartRun {
-    run: u64,
-    cell: String,
+pub(super) struct PartRun {
+    pub(super) run: u64,
+    pub(super) cell: String,
     /// Its calls of tools, in the order they were made.
-    calls: Vec<PartCall>,
+    pub(super) calls: Vec<PartCall>,
     /// Its rounds, in order.
-    rounds: Vec<PartRound>,
+    pub(super) rounds: Vec<PartRound>,
 }
 
 /// A call of a tool by a run.
 #[derive(Clone, Debug)]
-struct PartCall {
-    call: u64,
-    tool: String,
-    made: u64,
+pub(super) struct PartCall {
+    pub(super) call: u64,
+    pub(super) tool: String,
+    pub(super) made: u64,
     /// When it had its result; none while it has none.
-    done: Option<u64>,
+    pub(super) done: Option<u64>,
     /// Whether it is withdrawn with its run or its work, where it has no result ([`driver::judged::withdrawn`]).
-    withdrawn: bool,
+    pub(super) withdrawn: bool,
 }
 
 /// A round of a run.
 #[derive(Clone, Debug)]
-struct PartRound {
-    number: usize,
-    began: u64,
-    ended: Option<u64>,
-    spent: Option<Spent>,
+pub(super) struct PartRound {
+    pub(super) number: usize,
+    pub(super) began: u64,
+    pub(super) ended: Option<u64>,
+    pub(super) spent: Option<Spent>,
     /// Why what the round before handed in was given back to it, where it was.
-    sent_back: Option<Vec<Unmet>>,
+    pub(super) sent_back: Option<Vec<Unmet>>,
     /// Why it failed, and of what kind of cause, where it did.
-    failed: Option<(String, Failure)>,
+    pub(super) failed: Option<(String, Failure)>,
     /// What it ran on ([`RanOn::of`]).
-    on: RanOn,
+    pub(super) on: RanOn,
 }
 
 /// How a work ended, and when, with what the System view says of a merged work.
@@ -234,7 +234,7 @@ fn short_of_time_of(kept: Kept<'_>) -> Result<Vec<(u64, [usize; 3])>, Broken> {
 impl Part {
     /// What the work is to the reading of its project's main ([`outside::read`]): its pull request, and how and when it
     /// was merged, where it was.
-    fn for_outside(&self) -> outside::Work {
+    pub(super) fn for_outside(&self) -> outside::Work {
         let merged = match (&self.ending, &self.merged_outside) {
             (Some(Ended::Merged { at, .. }), _) => Some((MergedBy::Engine, *at)),
             (_, Some((pull, at, why))) => Some((

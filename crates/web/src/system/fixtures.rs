@@ -2,8 +2,6 @@
 
 use super::WaitReason;
 use super::part::{Cause, Part, Spans, WaitSpan};
-use crate::works::runs;
-use crate::works::tests::flow;
 
 /// A part holding only what the waits and the slots are counted from.
 pub(super) fn part(stops: Option<Vec<WaitSpan>>, taking: Spans, running: Spans) -> Part {
