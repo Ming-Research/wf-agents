@@ -72,8 +72,7 @@ const HEIGHT = 640;
 const card = (id: number, children: Shown[] = []): Shown => ({
   id,
   title: `Item ${id}`,
-  fresh: 'none',
-  areasNew: 0,
+  unread: 0,
   followed: false,
   standing: 'open',
   asks: 0,
@@ -701,14 +700,13 @@ describe('the tree', () => {
     ]);
   });
 
-  it("draws the replies not read as a number on the card in the colour the map marks what is not read in, and marks on the map each item with something not read, a folded item for what is under it, whatever the item's `fresh` says", () => {
-    const unread = (id: number, fresh: Shown['fresh'], areasNew: number, children: Shown[] = []): Shown => ({
+  it('draws the messages not read as a number on the card in the colour the map marks what is not read in, and marks on the map each item with a message not read, a folded item for what is under it', () => {
+    const unread = (id: number, count: number, children: Shown[] = []): Shown => ({
       ...card(id, children),
-      fresh,
-      areasNew,
+      unread: count,
     });
-    // 1 has two replies not read and is not new; 2 is new with none; 3 is changed with one; 4 is all read.
-    scene.show([unread(1, 'none', 2), unread(2, 'new', 0), unread(3, 'changed', 1), unread(4, 'none', 0)]);
+    // 1 has two messages not read; 2 has none; 3 has one; 4 has none.
+    scene.show([unread(1, 2), unread(2, 0), unread(3, 1), unread(4, 0)]);
     settle(scene);
     const { unseen } = themed();
     expect([1, 2, 3, 4].map((id) => scene.drawnTags(id))).toEqual([
@@ -717,10 +715,10 @@ describe('the tree', () => {
       [{ text: '1', fill: unseen }],
       [],
     ]);
-    expect(scene.drawnMap().unread).toEqual([1, 2, 3]);
-    // A card with a reply not read among the tags of what waits on the owner draws it after them.
+    expect(scene.drawnMap().unread).toEqual([1, 3]);
+    // A card with a message not read among the tags of what waits on the owner draws it after them.
     const waits = keyed({ ...running(5), waits: [{ key: 'answer-which', why: 'Which?', ends: { kind: 'resume' as const } }] });
-    scene.show([{ ...unread(5, 'none', 3), asks: 1, work: waits }]);
+    scene.show([{ ...unread(5, 3), asks: 1, work: waits }]);
     settle(scene);
     expect(scene.drawnTags(5)).toEqual([
       { text: '1', fill: themed().red },
@@ -728,7 +726,7 @@ describe('the tree', () => {
     ]);
     // Folded away, what is not read under an item marks the item; shown, it marks the item it is of.
     const under = { open: 1, done: 0, cancelled: 0, elsewhere: 0 };
-    const tree = (folded: boolean) => [{ ...card(6, [unread(7, 'none', 1)]), fold: { folded, under } }];
+    const tree = (folded: boolean) => [{ ...card(6, [unread(7, 1)]), fold: { folded, under } }];
     scene.show(tree(true));
     for (let k = 0; k <= FOLD_MS / 16; k += 1) scene.step();
     settle(scene);
@@ -738,7 +736,7 @@ describe('the tree', () => {
     expect(scene.drawnMap().unread).toEqual([7]);
     expect(scene.drawnTags(7)).toEqual([{ text: '1', fill: unseen }]);
     // Read, the card is made again without the number and the map has no mark.
-    scene.show(tree(false).map((root) => ({ ...root, children: [unread(7, 'none', 0)] })));
+    scene.show(tree(false).map((root) => ({ ...root, children: [unread(7, 0)] })));
     settle(scene);
     expect([scene.drawnTags(7), scene.drawnMap().unread]).toEqual([[], []]);
   });
@@ -1822,10 +1820,9 @@ describe('the console page', () => {
       'o fold every card with no work under way and nothing you follow under it',
       'O unfold every card',
       'n / N next / previous question',
-      'm / M next / previous area new to you',
+      'm / M next / previous message you have not read',
       'f follow the item open in the window, or stop following it',
       'hold f with no item selected, light the items you follow and dim the rest',
-      'r mark what is new in the item open in the window as read',
       `${MESSAGE_BOX.key} ${MESSAGE_BOX.keyDoes}`,
       '1 – 9 the tree of the project of that place in the list',
       'Space the whole tree on the screen, and back',

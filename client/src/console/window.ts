@@ -3,7 +3,7 @@
 // it, the owner's and the replies, where the questions put to the owner stand among them, and which sections start
 // folded. Pure, so that the window draws made-up items as it will draw real ones.
 
-import type { Region, Remark } from '../works-api';
+import type { MessageOf, Region, Remark } from '../works-api';
 import { pointersIn } from './markdown';
 
 /// Who writes a message, or is named in one to receive it, besides a cell or a line of the flow.
@@ -75,29 +75,57 @@ export type Body = {
 export const sectionIsNew = (news: readonly Region[], title: string): boolean =>
   news.some((r) => r.kind === 'section' && r.block === title);
 
-/// Whether a reply of a cell is new to the owner, as the engine's areas new in the item say: by its block and the place
-/// of the entry that wrote it.
-export const replyIsNew = (news: readonly Region[], reply: { block: string; at: number }): boolean =>
-  news.some((r) => r.kind === 'reply' && r.block === reply.block && r.at === reply.at);
+/// Whether a reply of a cell is unread by the owner, as the engine's unread messages of the item say: by its block and
+/// the place of the entry that wrote it.
+export const replyIsUnread = (unread: readonly Region[], reply: { block: string; at: number }): boolean =>
+  unread.some((r) => r.kind === 'reply' && r.block === reply.block && r.at === reply.at);
 
-/// Whether a message of the architect in the item's talk, by its number there, is new to the owner, as the engine's
-/// areas new in the item say.
-export const talkIsNew = (news: readonly Region[], n: number): boolean =>
-  news.some((r) => r.kind === 'talk' && r.n === n);
+/// Whether a message of the architect in the item's talk, by its number there, is unread by the owner, as the engine's
+/// unread messages of the item say.
+export const talkIsUnread = (unread: readonly Region[], n: number): boolean =>
+  unread.some((r) => r.kind === 'talk' && r.n === n);
+
+/// Whether a region of the item's unread messages is the message an act names.
+const isMessage = (r: Region, m: MessageOf): boolean =>
+  m.kind === 'talk' ? r.kind === 'talk' && r.n === m.n : r.kind === 'reply' && r.block === m.block && r.at === m.at;
+
+/// The unread messages of an item once one is turned read or unread: the message taken out of them, and put back at their
+/// end where it is turned unread.
+export function turned(unread: readonly Region[], message: MessageOf, region: Region, read: boolean): Region[] {
+  const others = unread.filter((r) => !isMessage(r, message));
+  return read ? others : [...others, region];
+}
+
+/// The unread messages of an item once the owner has spoken: those of the architect where the words are to the architect
+/// (`architect`), and the replies of each cell the words are to (`cells`), which the engine reads as it takes the words.
+export function afterWords(
+  unread: readonly Region[],
+  messages: readonly Message[],
+  said: { architect: boolean; cells: readonly string[] },
+): Region[] {
+  return unread.filter((r) => {
+    if (r.kind === 'talk') return !said.architect;
+    if (r.kind !== 'reply') return true;
+    const m = messages.find((x) => x.reply?.block === r.block && x.reply.at === r.at);
+    // default: a reply with no message drawn is of no cell the words are to.
+    return m === undefined || !said.cells.includes(m.who);
+  });
+}
 
 /// Which sections of the Item tab start folded as the window opens an item, though the owner has not folded them: a
 /// section of the card by its title, the talk with the architect, and the owner's words to the cells with their
 /// answers.
 export type Shut = { section: (title: string) => boolean; talk: boolean; agents: boolean };
 
-/// Where something in the item is new to the owner and nothing in it waits on the owner, each section that holds
-/// nothing new, so that what is new stands near the top; else none, so that no question to answer is folded away.
-export function shutAtFirst(news: readonly Region[], waiting: boolean): Shut {
-  const folds = news.length > 0 && !waiting;
+/// Where something in the item is new in its card or a message of it is unread, and nothing in it waits on the owner,
+/// each section that holds nothing of that, so that it stands near the top; else none, so that no question to answer is
+/// folded away.
+export function shutAtFirst(news: readonly Region[], unread: readonly Region[], waiting: boolean): Shut {
+  const folds = news.length + unread.length > 0 && !waiting;
   return {
     section: (title) => folds && !sectionIsNew(news, title),
-    talk: folds && !news.some((r) => r.kind === 'talk'),
-    agents: folds && !news.some((r) => r.kind === 'reply'),
+    talk: folds && !unread.some((r) => r.kind === 'talk'),
+    agents: folds && !unread.some((r) => r.kind === 'reply'),
   };
 }
 

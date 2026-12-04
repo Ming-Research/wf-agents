@@ -24,15 +24,16 @@ export const waitingCount = (summaries: Pick<Summary, 'waits'>[]): number =>
 // default: `waits` of the items is absent from made-up items, as the wire says, and then none wait.
 export const installationWaits = (items: Pick<Items, 'waits'> | null): InstallationWait[] => items?.waits ?? [];
 
-/// How many areas are new to the owner in a work's item, as the engine's one definition of it says (`Summary.news`): each
-/// section of the card with a new version, each new reply and each new message of the architect in the item's talk count
-/// one. An item the owner does not follow has none, and none of them counts among what waits on the owner.
-// default: `news` is absent from an engine that does not give it yet, as the wire says, and then no area is new.
-export const areasNewOf = (s: Pick<Summary, 'news'>): number => s.news?.length ?? 0;
+/// How many messages of a work's item's conversation the owner has not read, as the engine's one definition of it says
+/// (`Summary.unreadMessages`): each reply of a cell and each message of the architect in the item's talk counts one. An
+/// item the owner does not follow has none, and none of them counts among what waits on the owner. What is new in the
+/// item's card is no message and is counted nowhere.
+// default: `unreadMessages` is absent from an engine that does not give it yet, as the wire says, and then none is unread.
+export const unreadOf = (s: Pick<Summary, 'unreadMessages'>): number => s.unreadMessages?.length ?? 0;
 
-/// How many areas are new to the owner over every work: the number of the bar's count in the accent.
-export const areasNewCount = (summaries: Pick<Summary, 'news'>[]): number =>
-  summaries.reduce((n, s) => n + areasNewOf(s), 0);
+/// How many messages the owner has not read over every work: the number of the bar's count in the accent.
+export const unreadTotal = (summaries: Pick<Summary, 'unreadMessages'>[]): number =>
+  summaries.reduce((n, s) => n + unreadOf(s), 0);
 
 /// How many of a work's questions the owner may answer ahead, which hold it at nothing yet, as the engine counts them
 /// (`Summary.ahead`): only while the work goes on. A card's orange tag and the bar's count beside Console read it here.
