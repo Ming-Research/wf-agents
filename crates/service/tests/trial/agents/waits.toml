@@ -137,9 +137,9 @@ unsaved_title = "A save the store did not take for a work that {state}"
 unsaved_text = "The store did not take what happened to the work {work}, which {state}, as the engine held it, so that nothing was kept and nothing was paused. The cause: {why}"
 held_title = "A work the engine could not hold"
 held_text = "{what} was refused by the work {work}, so that the engine holds it at fault and decides nothing more of it until the engine starts again. The cause: {why}"
-slower_title = "A step of the fast check became slower: {step} ({command})"
-slower_text = "On the machine {machine}, the step {step} of the command {command} for the unit `{unit}` took a median of {before} s in the fast runs that stood on commits of main before {base}, and takes {after} s in the runs that stood on {base} or after it; the line of the history of the earlier runs is {line} s. {base} is the commit of main that the work {work} merged."
-slower_text_unowned = "On the machine {machine}, the step {step} of the command {command} for the unit `{unit}` took a median of {before} s in the fast runs that stood on commits of main before {base}, and takes {after} s in the runs that stood on {base} or after it; the line of the history of the earlier runs is {line} s. {base} is a commit of main that no work this engine holds merged, so that `wait` lists this observation for no work: find it among the observations."
+slower_title = "A step became slower: {step} ({command})"
+slower_text = "On the machine {machine}, the step {step} of the command {command} for the unit `{unit}` took a median of {before} s in the runs that stood on commits of main before {base}, and takes {after} s in the runs that stood on {base} or after it; the line of the history of the earlier runs is {line} s. {base} is the commit of main that the work {work} merged."
+slower_text_unowned = "On the machine {machine}, the step {step} of the command {command} for the unit `{unit}` took a median of {before} s in the runs that stood on commits of main before {base}, and takes {after} s in the runs that stood on {base} or after it; the line of the history of the earlier runs is {line} s. {base} is a commit of main that no work this engine holds merged."
 
 # Why a work waits on the owner, by what it waits for, each said beside the cell the work waits at, which none names;
 # a question put to the owner is said by what it asks. Filled in a run: `{cell}` the cell by its id, given to each;

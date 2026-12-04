@@ -173,6 +173,14 @@ impl Storage for Unreadable {
     fn keep_nightly(&mut self, read: &store::NightlyRead) -> Result<(), Fault> {
         self.store.keep_nightly(read)
     }
+
+    fn keep_main_readings(&mut self, run: &store::MainReadings) -> Result<Vec<work::timed::Reading>, Fault> {
+        self.store.keep_main_readings(run)
+    }
+
+    fn main_readings(&self, commits: usize) -> Result<Vec<store::OfProject>, Fault> {
+        self.store.main_readings(commits)
+    }
 }
 
 /// Keeps in the store at this path two works on the trial flow before the loop's clock starts, each under a home of its

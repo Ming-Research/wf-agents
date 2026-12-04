@@ -1651,6 +1651,7 @@ fn every_script_of_the_workflows_parses() {
         ("ci.yml", 6),
         ("fast.yml", 6),
         ("measure.yml", 3),
+        ("whole-rebuild.yml", 6),
         ("build.yml", 4),
         ("work-builds.yml", 6),
     ];
@@ -2095,12 +2096,147 @@ fn the_nightly_workflow_runs_on_a_schedule_and_calls_the_full_one_with_every_gro
             .map(|w| w.as_str().expect("a name").to_string())
             .collect()
     };
-    assert_eq!(names(&ci["nightly"]["workflows"]), ["nightly.yml"]);
+    assert_eq!(names(&ci["nightly"]["workflows"]), ["nightly.yml", "whole-rebuild.yml"]);
     assert!(
         names(&ci["full"]["workflows"]).iter().all(|w| w != "nightly.yml"),
         "the full workflow is not the nightly one"
     );
     assert!(root().join(".github/workflows/nightly.yml").is_file());
+}
+
+// The whole-rebuild workflow is what the engine reads as a nightly workflow that reports the seconds of the steps it
+// measured: declared so beside the other, run on a schedule and by hand, one run at a time, on the build machine, with
+// one job named for the directory the script writes its files in; it names the step that says the run measured exactly
+// as the script looks for it, takes the machine's gate once, in that step and only where there is a commit to measure,
+// and uploads the artifact the engine reads, also where the run failed. The step is run under bash with a gate and a
+// program of the workflow's own that only write down what they were asked, with no commit, with commits and no gate, and
+// with commits and a gate. Milliseconds of bash.
+#[test]
+fn the_whole_rebuild_workflow_takes_the_gate_once_in_the_step_it_names_measure_and_only_where_a_commit_is_to_be_measured()
+ {
+    let text = workflow("whole-rebuild.yml");
+    let on = block(&text, "on");
+    assert_eq!(children(&on), ["schedule", "workflow_dispatch"]);
+    let cron: Vec<&str> = (under(&on, "schedule").iter())
+        .filter_map(|l| l.trim().strip_prefix("- cron:"))
+        .map(|c| c.trim().trim_matches('\''))
+        .collect();
+    assert_eq!(cron.len(), 1, "one schedule: {cron:?}");
+    let fields: Vec<&str> = cron[0].split(' ').collect();
+    assert!(
+        fields.len() == 5
+            && fields[0] != "0"
+            && fields[1..]
+                .iter()
+                .all(|f| f.chars().all(|c| c == '*' || c.is_ascii_digit())),
+        "a schedule once a day, off the top of the hour: {cron:?}"
+    );
+    assert_eq!(
+        children(&block(&text, "jobs")),
+        ["whole-rebuild"],
+        "the job is named for its directory"
+    );
+    let concurrency = block(&text, "concurrency");
+    assert!(
+        concurrency.contains(&"  group: whole-rebuild") && concurrency.contains(&"  cancel-in-progress: false"),
+        "one run at a time, none cancelled by the next: {concurrency:?}"
+    );
+    // The step `prepare` reads this workflow's runs and their jobs.
+    assert!(block(&text, "permissions").contains(&"  actions: read"));
+    assert!(
+        text.contains("    runs-on: [self-hosted, 14900k]"),
+        "it runs on the build machine"
+    );
+
+    // What the program of the workflow looks for is what the workflow is.
+    let program = read(&root().join("ci/whole_rebuild_nightly.py"));
+    for pair in [
+        "WORKFLOW = \"whole-rebuild.yml\"",
+        "JOB = \"whole-rebuild\"",
+        "MEASURE_STEP = \"measure\"",
+    ] {
+        assert!(program.contains(pair), "ci/whole_rebuild_nightly.py lacks {pair}");
+    }
+    let named: Vec<&str> = text.lines().filter(|l| l.trim() == "- name: measure").collect();
+    assert_eq!(
+        named.len(),
+        1,
+        "exactly one step is named measure, which says the run measured"
+    );
+    assert_eq!(
+        text.matches("wait_for_a_quiet_machine").count(),
+        1,
+        "the gate is taken once"
+    );
+    assert!(text.contains("        if: ${{ steps.prepare.outcome == 'success' }}"));
+    assert!(text.contains("name: test-results") && text.contains("if: ${{ !cancelled() }}"));
+
+    let declaration: toml::Table = read(&root().join("wf-agents.toml"))
+        .parse()
+        .expect("the declaration is TOML");
+    let nightly = &declaration["ci"]["nightly"];
+    let names = |key: &str| -> Vec<String> {
+        (nightly[key].as_array().expect("a list").iter())
+            .map(|w| w.as_str().expect("a name").to_string())
+            .collect()
+    };
+    assert_eq!(names("step_seconds"), ["whole-rebuild.yml"]);
+    assert!(names("workflows").contains(&"whole-rebuild.yml".to_string()));
+    assert!(root().join(".github/workflows/whole-rebuild.yml").is_file());
+
+    let script = script_of("whole-rebuild.yml", "wait_for_a_quiet_machine");
+    let dir = tempfile::tempdir().expect("a directory");
+    let (temp, home) = (dir.path().join("temp"), dir.path().join("home"));
+    for made in [&temp, &home, &dir.path().join("ci")] {
+        std::fs::create_dir_all(made).expect("a directory");
+    }
+    // The program of the workflow, which writes down what it was asked, and the gate, which writes down it was taken.
+    std::fs::write(
+        dir.path().join("ci/whole_rebuild_nightly.py"),
+        "import os, sys\nopen(os.environ['RUNNER_TEMP'] + '/order', 'a').write(' '.join(sys.argv[1:]) + '\\n')\n",
+    )
+    .expect("the program");
+    let path = |p: &Path| p.to_str().expect("a path").to_string();
+    let (temp_dir, home_dir) = (path(&temp), path(&home));
+    let scratch = path(&dir.path().join("scratch"));
+    let env_for = |commits: &'static str| -> Vec<(&'static str, String)> {
+        vec![
+            ("RUNNER_TEMP", temp_dir.clone()),
+            ("HOME", home_dir.clone()),
+            ("SCRATCH", scratch.clone()),
+            ("MEASURE_CORE", "2".into()),
+            ("COMMITS", commits.into()),
+        ]
+    };
+    let run = |commits: &'static str| {
+        let env = env_for(commits);
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        try_script(&script, dir.path(), &env)
+    };
+    let measured = format!("measure --scratch {scratch} --out {temp_dir}/results --core 2\n");
+
+    // No commit to measure, and no gate on the machine: nothing is waited for, and the program is run.
+    let (ok, said) = run("0");
+    assert!(ok, "{said}");
+    assert_eq!(read(&temp.join("order")), measured);
+    std::fs::remove_file(temp.join("order")).expect("the record");
+    // Commits, and no gate: nothing is measured, and the machine's lack is said.
+    let (ok, said) = run("3");
+    assert!(
+        !ok && said.contains("the machine has no measurement gate: docs/installing.md"),
+        "{said}"
+    );
+    assert!(!temp.join("order").exists(), "nothing was measured without the gate");
+    // Commits, and a gate: taken, and then the program is run.
+    std::fs::create_dir_all(home.join(".wf-agents-runner")).expect("a directory");
+    std::fs::write(
+        home.join(".wf-agents-runner/measure-gate.sh"),
+        "wait_for_a_quiet_machine() { echo taken >> \"$RUNNER_TEMP/order\"; }\n",
+    )
+    .expect("the gate");
+    let (ok, said) = run("3");
+    assert!(ok, "{said}");
+    assert_eq!(read(&temp.join("order")), format!("taken\n{measured}"));
 }
 
 // A change that touches no group's files leaves its tests out of the run, the nightly run leaves none out, a change that
