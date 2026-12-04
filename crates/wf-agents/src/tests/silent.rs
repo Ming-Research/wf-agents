@@ -832,7 +832,7 @@ fn read_scans(files: &[PathBuf]) -> Vec<(&PathBuf, Scan)> {
 }
 
 /// Each of `files` read by `read`, or the guard stopped where one does not parse.
-fn read_with<'a>(files: &'a [PathBuf], read: fn(&str) -> Result<Scan, String>) -> Vec<(&'a PathBuf, Scan)> {
+fn read_with(files: &[PathBuf], read: fn(&str) -> Result<Scan, String>) -> Vec<(&PathBuf, Scan)> {
     let mut scanned: Vec<(&PathBuf, Scan)> = Vec::new();
     for path in files {
         let text = text_of(path);
