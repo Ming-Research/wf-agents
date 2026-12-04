@@ -49,7 +49,6 @@ paths = [
   ":(glob)crates/wf-agents/src/silent.rs",
   ":(glob)crates/wf-agents/src/test_programs.rs",
   ":(glob)crates/wf-agents/src/third_party.rs",
-  ":(glob)ci/fast_lint.py",
 ]
 expected = ["crates/carry/tests/fixtures/", "crates/flow/tests/project/"]
 
