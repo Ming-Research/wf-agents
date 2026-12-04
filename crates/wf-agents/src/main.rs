@@ -60,6 +60,10 @@ pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("WF_COMM
 pub const COMMIT: &str = env!("WF_COMMIT");
 
 /// Runs coding agents through a defined flow.
+///
+/// A command that changes an item or a work is made by a session, which names itself in the environment variable
+/// `WF_AGENTS_SESSION` (such as `architect`). The engine keeps who made it with it, and refuses the command of a session
+/// that has not named itself.
 #[derive(Parser)]
 #[command(version = VERSION, disable_help_subcommand = true)]
 struct Cli {
