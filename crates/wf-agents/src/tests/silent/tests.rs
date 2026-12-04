@@ -251,19 +251,19 @@ fn a_source_with_windows_line_ends_has_its_reason_beside_the_code_as_one_with_un
 
 #[test]
 fn a_module_declared_as_a_test_inside_a_module_is_the_file_under_that_module() {
-    // Rust Reference, "Module source filenames": the `mod helper;` of a block `mod outer { .. }` in `lib.rs` is the file
-    // `outer/helper.rs`; the file `helper.rs` is the one `mod helper;` outside it names.
+    // Rust Reference, "Module source filenames": the `mod helper;` of a block `mod outer { .. }` in `src/lib.rs` is
+    // the file `src/outer/helper.rs`; the file `src/helper.rs` is the one `mod helper;` outside it names.
     let (dir, files) = written(&[
         (
-            "lib.rs",
+            "src/lib.rs",
             "mod outer {\n    #[cfg(test)]\n    mod helper;\n}\nmod helper;\n",
         ),
-        ("outer/helper.rs", BARE),
-        ("helper.rs", BARE),
+        ("src/outer/helper.rs", BARE),
+        ("src/helper.rs", BARE),
     ]);
     let found = unreasoned(dir.path(), &files);
     assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].starts_with("helper.rs:2:"), "{found:?}");
+    assert!(found[0].starts_with("src/helper.rs:2:"), "{found:?}");
 }
 
 #[test]
@@ -280,15 +280,15 @@ fn a_module_declared_as_a_test_in_a_crate_root_that_is_not_main_or_lib_is_the_fi
 #[test]
 fn a_module_declared_as_a_test_leaves_out_the_directory_of_its_own_modules_too() {
     let (dir, files) = written(&[
-        ("lib.rs", "#[cfg(test)]\nmod tests;\nmod kept;\n"),
-        ("tests.rs", "mod inner;\n"),
-        ("tests/inner.rs", BARE),
-        ("kept.rs", BARE),
-        ("kept/part.rs", BARE),
+        ("src/lib.rs", "#[cfg(test)]\nmod tests;\nmod kept;\n"),
+        ("src/tests.rs", "mod inner;\n"),
+        ("src/tests/inner.rs", BARE),
+        ("src/kept.rs", BARE),
+        ("src/kept/part.rs", BARE),
     ]);
     let found = unreasoned(dir.path(), &files);
     assert_eq!(found.len(), 2, "{found:?}");
-    assert!(found.iter().all(|f| f.starts_with("kept")), "{found:?}");
+    assert!(found.iter().all(|f| f.starts_with("src/kept")), "{found:?}");
 }
 
 #[test]
@@ -330,19 +330,19 @@ fn a_macro_whose_arguments_are_not_a_list_of_expressions_is_searched_for_what_de
 fn a_test_module_declared_deeper_inside_inline_modules_and_in_a_bin_or_example_root_is_found_by_its_place() {
     let (dir, files) = written(&[
         (
-            "lib.rs",
+            "src/lib.rs",
             "mod a {\n    mod b {\n        #[cfg(test)]\n        mod t;\n    }\n}\nmod t;\n",
         ),
-        ("a/b/t.rs", BARE),
-        ("t.rs", BARE),
-        ("bin/tool.rs", "#[cfg(test)]\nmod checks;\nfn main() {}\n"),
-        ("bin/checks.rs", BARE),
+        ("src/a/b/t.rs", BARE),
+        ("src/t.rs", BARE),
+        ("src/bin/tool.rs", "#[cfg(test)]\nmod checks;\nfn main() {}\n"),
+        ("src/bin/checks.rs", BARE),
         ("examples/demo.rs", "#[cfg(test)]\nmod checks;\nfn main() {}\n"),
         ("examples/checks.rs", BARE),
     ]);
     let found = unreasoned(dir.path(), &files);
     assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].starts_with("t.rs:2:"), "{found:?}");
+    assert!(found[0].starts_with("src/t.rs:2:"), "{found:?}");
 }
 
 #[test]
