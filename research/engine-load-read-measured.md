@@ -60,3 +60,19 @@ one reading, the most at once 27.
   this change.
 - The days of the works over 300 days took 30 ms, under 100 ms: the daily figures are worked out for every day of the
   span, as designed.
+
+## What the counting and the timing add to each request and each message
+
+The engine's loop now reads a stopwatch twice around each thing it takes, and each request of the interface passes the
+counting layer (a lock, a table keyed by method and route, and the clock read twice). These were measured once, by tests
+removed in the change that records them, in the test build (not an optimised one, so the numbers are an upper bound),
+on `run_tests`' machine:
+
+- A trivial request through the router, 20,000 of them in each run, three runs: 1,005 and 1,010 ns without the counting
+  layer (the first run, 3,263 ns, included a warm-up) and 2,176, 2,190 and 2,243 ns with it. The layer adds about 1.2 µs
+  to a request that does nothing; the pages' requests take milliseconds.
+- A reading of the stopwatch, 1,000,000 of them in each run, three runs: 25, 24 and 18 ns. The loop reads it twice for
+  each thing it takes, so about 40 to 50 ns for each message.
+
+Both are small against what they measure, so nothing is done about them. A request that does something is slower than
+the trivial one, and the layer's cost is the same.

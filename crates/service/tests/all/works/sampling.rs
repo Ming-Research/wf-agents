@@ -184,19 +184,3 @@ async fn sampling_does_not_begin_where_the_processor_cannot_be_read_at_the_start
     let cpu = Readings(VecDeque::from([Err("no reading".to_string())]));
     sampling::run(service.handle(), Box::new(cpu), Box::new(Vec::new), sampling::EVERY).await;
 }
-
-// One measurement, run once and removed in the change that records its numbers: what a reading of the stopwatch costs.
-#[test]
-fn measure_what_reading_the_stopwatch_costs() {
-    let watch = service::RuntimeStopwatch::new();
-    let mut said = Vec::new();
-    for _ in 0..3 {
-        let began = std::time::Instant::now();
-        let mut sum = 0_u64;
-        for _ in 0..1_000_000 {
-            sum = sum.wrapping_add(std::hint::black_box(watch.nanos()));
-        }
-        said.push((began.elapsed().as_nanos() / 1_000_000, sum % 2));
-    }
-    panic!("nanoseconds a reading, three runs: {said:?}");
-}

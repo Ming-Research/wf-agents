@@ -248,23 +248,3 @@ async fn the_engine_counts_what_the_pages_ask_and_keeps_a_sample_of_it_each_stre
         "{load}"
     );
 }
-
-// One measurement, run once and removed in the change that records its numbers: what counting adds to a request.
-#[tokio::test]
-async fn measure_what_counting_adds_to_a_request() {
-    let plain = Router::new().route("/api/v1/works/{work}", get(|| async { "ok" }));
-    let counted = web::load::counting(plain.clone(), Requests::default());
-    let asked = |router: Router| async move {
-        let began = std::time::Instant::now();
-        for _ in 0..20_000 {
-            let request = Request::builder().uri("/api/v1/works/7").body(Body::empty()).unwrap();
-            router.clone().oneshot(request).await.unwrap();
-        }
-        began.elapsed().as_nanos() / 20_000
-    };
-    let mut said = Vec::new();
-    for _ in 0..3 {
-        said.push((asked(plain.clone()).await, asked(counted.clone()).await));
-    }
-    panic!("(plain, counted) nanoseconds a request, three runs: {said:?}");
-}

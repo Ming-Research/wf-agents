@@ -134,7 +134,12 @@ pub fn measuring(
 ) -> Router {
     let requests = Requests::default();
     let taking = requests.clone();
-    let _ = (handle, cpu, taking, every);
+    tokio::spawn(service::sampling::run(
+        handle,
+        cpu,
+        Box::new(move || taking.take()),
+        every,
+    ));
     reading(counting(router, requests), samples)
 }
 
