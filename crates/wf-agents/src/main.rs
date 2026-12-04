@@ -33,6 +33,8 @@ mod running;
 #[path = "tests/silent.rs"]
 mod silent;
 mod situations;
+#[cfg(test)]
+mod stray;
 #[allow(clippy::print_stderr)] // the command line's own output, not the engine's log
 mod talk;
 #[cfg(test)]
