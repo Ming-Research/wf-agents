@@ -122,7 +122,13 @@ pub(crate) async fn take_in(project: &Project, place: &Place, main: &str, run: R
 async fn tried(project: &Project, place: &Place, main: &str, run: RunId, whose: Whose) -> Result<Outcome, String> {
     let dir = git::worktree(place)?;
     git::configuration(project, place).await?;
-    git::on_branch(place).await?;
+    if let Some(off) = git::on_branch(place).await? {
+        // Only the engine's log and the run's record hold this: no round is told why.
+        return Err(format!(
+            "the worktree {} is on {}, not on the work's branch {}: taking main in commits on that branch",
+            off.dir, off.at, off.branch
+        ));
+    }
     let repo = &project.repo;
     // Main's head and the branch's, read in one start of git.
     let (main, head) = git::two(repo, main, &place.reference()).await?;
@@ -557,6 +563,30 @@ mod tests {
         let main = run(&repo.project.repo, &["rev-parse", "main"]);
         let caught = take_in(&repo.project, &started.place, "refs/heads/main", RUN, WHOSE).await;
         assert_eq!(caught.outcome, Outcome::Holds { main });
+    }
+
+    // The failure is said for the engine's own log and for what taking main in does, which is not the check: it commits
+    // on the work's branch, so a worktree elsewhere is where it cannot.
+    #[tokio::test]
+    async fn a_worktree_off_the_works_branch_could_not_take_main_in_and_says_where_it_is() {
+        let repo = Repo::new("true");
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        run(&started.place.dir, &["switch", "-q", "-c", "elsewhere"]);
+        let caught = take_in(&repo.project, &started.place, "refs/heads/main", RUN, WHOSE).await;
+        let Outcome::Failed { why } = caught.outcome else {
+            panic!("{caught:?}");
+        };
+        let (dir, branch) = (started.place.dir.display().to_string(), started.place.reference());
+        assert_eq!(
+            why,
+            format!(
+                "the worktree {dir} is on refs/heads/elsewhere, not on the work's branch {branch}: taking main in \
+                 commits on that branch"
+            )
+        );
+        assert!(!why.contains("the check"), "{why}");
     }
 
     #[tokio::test]
