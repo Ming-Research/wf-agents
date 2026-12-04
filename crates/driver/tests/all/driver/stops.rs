@@ -283,39 +283,36 @@ fn a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop() {
 
 #[test]
 fn probe_the_time_of_the_stops_history() {
+    use std::sync::atomic::Ordering::Relaxed;
     use std::time::Instant;
+    let names = ["reopen", "check", "kept_works", "attention", "lift"];
     let mut out = String::new();
-    let t = Instant::now();
-    let _ = flows();
-    out += &format!("flows {:?}; ", t.elapsed());
-    let t = Instant::now();
-    let _ = deliver();
-    out += &format!("deliver {:?}; ", t.elapsed());
-    let t = Instant::now();
-    let _ = H::new();
-    out += &format!("H::new {:?}; ", t.elapsed());
-    let t = Instant::now();
-    let _ = H::new();
-    out += &format!("H::new again {:?}; ", t.elapsed());
-    let t = Instant::now();
-    let none = play(None);
-    out += &format!("play none {:?} ({} steps); ", t.elapsed(), none.calls.len());
-    let t = Instant::now();
-    let (_, calls) = straight();
-    out += &format!("straight {:?}; ", t.elapsed());
-    let most = calls.iter().copied().max().unwrap_or_default();
-    out += &format!("most {most}; calls {calls:?}; ");
-    for n in [1, most] {
-        for cut in [Cut::Fails, Cut::Dies] {
-            let t = Instant::now();
-            let p = play(Some((cut, n)));
-            let stops = p.stops.kept + p.stops.not_kept + p.stops.deaths;
-            out += &format!(
-                "{cut:?} n={n}: {:?}, {stops} stops, {} steps cut; ",
-                t.elapsed(),
-                p.cut.len()
-            );
+    let report = |label: &str, out: &mut String| {
+        for (i, n) in names.iter().enumerate() {
+            let ns = LAPS[i].swap(0, Relaxed);
+            let c = COUNTS[i].swap(0, Relaxed);
+            *out += &format!("[{label} {n} {:.1}ms x{c}] ", ns as f64 / 1e6);
         }
-    }
+    };
+    let t = Instant::now();
+    let _ = play(None);
+    out += &format!("play none {:?}; ", t.elapsed());
+    report("none", &mut out);
+    let t = Instant::now();
+    let p = play(Some((Cut::Fails, 1)));
+    out += &format!(
+        "Fails n=1 {:?}, {} stops; ",
+        t.elapsed(),
+        p.stops.kept + p.stops.not_kept + p.stops.deaths
+    );
+    report("fails1", &mut out);
+    let t = Instant::now();
+    let p = play(Some((Cut::Fails, 5)));
+    out += &format!(
+        "Fails n=5 {:?}, {} stops; ",
+        t.elapsed(),
+        p.stops.kept + p.stops.not_kept + p.stops.deaths
+    );
+    report("fails5", &mut out);
     panic!("PROBE {out}");
 }

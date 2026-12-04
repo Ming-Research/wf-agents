@@ -1338,8 +1338,12 @@ impl H {
     /// The process stops and starts again, and the owner, having looked, lets on at once, at the time it opened, each
     /// work the driver paused as it opened ([`H::reopen`]): gives what opening gave, then what letting them on gave.
     pub fn restart(&mut self) -> Vec<Todo> {
+        let t = std::time::Instant::now();
         let mut todos = self.reopen();
+        lap(0, t);
+        let t = std::time::Instant::now();
         todos.extend(self.lift_the_starts_pause());
+        lap(4, t);
         todos
     }
 
@@ -1690,13 +1694,21 @@ impl H {
 
     /// What must hold after every call the driver took.
     pub fn check(&self) {
+        let t = std::time::Instant::now();
+        self.check_inner();
+        lap(1, t);
+    }
+
+    fn check_inner(&self) {
         let d = self.d();
         // The works that stand paused in a batch, by who pressed it, are counted from what the store holds.
         let batches: BTreeMap<u64, Time> = (self.reader.pause_batches().expect("the batches are read").into_iter())
             .map(|batch| (batch.n, batch.time))
             .collect();
         let mut together = driver::PausedTogether::default();
+        let t = std::time::Instant::now();
         let listed = self.kept_works();
+        lap(2, t);
         for (head, work) in &listed {
             let flow = (self.flows.iter())
                 .find(|f| f.name == head.flow)
@@ -1903,7 +1915,9 @@ impl H {
                 }
             }
         }
+        let t = std::time::Instant::now();
         self.attention_is_as_afresh();
+        lap(3, t);
         // A ping is of the time and is kept as nothing to be done: what is pending is the rest.
         let outstanding: Vec<Todo> = (self.outstanding.iter())
             .filter(|t| !matches!(t.effect, Effect::Ping { .. }))
@@ -2798,4 +2812,12 @@ pub fn as_kept_by_time(work: &Work) -> String {
 pub fn pause_of(h: &H, work: WorkNumber) -> Option<(Pauser, Option<u64>)> {
     let kept = h.d().work(work).expect("the work");
     decide::pause(&kept.work.records).map(|pause| (pause.by, pause.batch))
+}
+
+pub static LAPS: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+pub static COUNTS: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+
+pub fn lap(i: usize, t: std::time::Instant) {
+    LAPS[i].fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+    COUNTS[i].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
