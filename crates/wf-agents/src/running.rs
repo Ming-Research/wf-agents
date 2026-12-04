@@ -1472,6 +1472,8 @@ mod tests {
         let mut kept = Store::open(dir.path().join(store::FILE)).unwrap();
         kept.keep_account(&record(store::AccountAct::Added, Some(store::AccountKind::Login), 0))
             .unwrap();
+        kept.keep_account(&record(store::AccountAct::Taken, None, 1000))
+            .unwrap();
         drop(kept);
         // The store as it was before the migration that made the table `began_on`, the program's newest when this test
         // was written; a migration, once merged, is not changed.
