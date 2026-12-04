@@ -375,8 +375,9 @@ impl<A: Api> GitHub<A> {
         let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
         if let Some(steps) = &steps {
             for workflow in &nightly.step_seconds {
-                seen.entry(workflow.clone()).or_default().steps.kept =
-                    steps.kept.get(workflow).cloned().unwrap_or_default();
+                // default: the store holds no readings of a workflow it has kept none of, so no run of it is held back.
+                let held = steps.kept.get(workflow).cloned().unwrap_or_default();
+                seen.entry(workflow.clone()).or_default().steps.kept = held;
             }
         }
         let mut failing: Option<String> = None;
@@ -559,6 +560,8 @@ impl<A: Api> GitHub<A> {
         let rows = match results::seconds_of_commits(&files) {
             Ok(rows) => rows,
             Err(why) if ended_well => return Measured::Fault(one_line(&why)),
+            // default: a run that failed has said so already, and its red names the commits it did not measure: a file it
+            // left that cannot be read is passed over, as a failed run with no file is.
             Err(_) => return Measured::Nothing,
         };
         if rows.is_empty() {
@@ -585,6 +588,7 @@ impl<A: Api> GitHub<A> {
         for row in &rows {
             // `commit` is the file's, which a workflow writes and a commit may change: only a commit's whole name is given
             // to git, and never a word that is an option.
+            // default: a row with no commit gets the empty name, which is no commit's whole name and is refused just below.
             let commit = row.commit.as_deref().unwrap_or_default();
             let whole = matches!(commit.len(), 40 | 64) && commit.bytes().all(|b| b.is_ascii_hexdigit());
             if !whole {

@@ -2706,6 +2706,7 @@ fn heed(line: &Line, now: u64) -> String {
                 .as_deref()
                 // default: an observation the engine added with no title is said by its number alone.
                 .map_or_else(String::new, |title| format!(" \"{title}\""));
+            // default: an observation of no work is said without the item and the work it is for.
             let for_the_work = of.as_ref().map_or_else(String::new, |of| {
                 format!(
                     " for item {item} \"{item_title}\", work {work}",

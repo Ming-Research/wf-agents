@@ -707,6 +707,8 @@ pub(crate) fn gather(
                     observation,
                     title,
                 };
+                // default: an observation of no work has no work number to order by, and comes before those of a work that
+                // came at the same time.
                 things.push(thing(line, 2, since, work.map_or(0, |work| work.0)));
             }
             Heed::Fault { work } => {
