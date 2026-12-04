@@ -61,7 +61,7 @@ import {
 
 import { linkItemNumbers, useItemTitles } from '../itemNumbers';
 import { CHOICE_KEYS, useKept } from '../kept';
-import { LevelMark, LinesChanged, ReadMark, ReceiptMark } from '../marks';
+import { LevelMark, LinesChanged, ReceiptMark } from '../marks';
 import { mocksShown } from '../mock-data';
 import { Button, Coded, Confirm, Fold, FoldLine, ListRow, NewMark, Switch, SwitchTaken, TICK, Tabs } from '../parts';
 import {
@@ -1942,6 +1942,7 @@ function Agents({ work, page, messages, isUnread, followed, mark, section, shut,
           }
           data-reply={n.reply === undefined ? undefined : replyKey(n.reply)}
           data-unread={isUnread(n) ? '' : undefined}
+          {...(n.reply === undefined ? {} : turnsReadProps(followed, !isUnread(n), () => mark(n, isUnread(n))))}
         >
           <div className="status-line">
             <span className="status-word">{writerOf(n.who, read)}</span>
@@ -1949,14 +1950,6 @@ function Agents({ work, page, messages, isUnread, followed, mark, section, shut,
             <span className="muted">to {n.to.map((x) => writerOf(x, read)).join(', ')}</span>
             <span className="mono muted">{ago(n.at)} ago</span>
             {n.taken !== undefined && <TakenMark taken={n.taken} to={n.to.map((x) => writerOf(x, read)).join(', ')} />}
-            {n.reply !== undefined && (
-              <ReadMark
-                read={!isUnread(n)}
-                words={!followed ? REPLY_READ.notFollowed : isUnread(n) ? REPLY_READ.unread : REPLY_READ.read}
-                disabled={!followed}
-                onToggle={() => mark(n, isUnread(n))}
-              />
-            )}
           </div>
           {n.quote !== null ? <blockquote className="cw-quote">{n.quote}</blockquote> : null}
           <Markdown text={n.text} pointers={pointers(i)} />
@@ -2168,20 +2161,14 @@ function Talk({ section, shut, onTurn, messages, read, failed, isUnread, followe
             }
             data-talk={m.n}
             data-unread={unreadNow ? '' : undefined}
+            {...(m.from === 'owner' ? {} : turnsReadProps(followed, !unreadNow, () => mark(m, unreadNow)))}
           >
             <div className="status-line">
               <span className="status-word">{WRITER[m.from]}</span>
               {unreadNow && <NewMark word={UNREAD_WORD} />}
               <span className="mono muted">{ago(m.at)} ago</span>
-              {m.from === 'owner' ? (
+              {m.from === 'owner' && (
                 <ReceiptMark taken={m.answered} words={m.answered ? TALK_WORDS.answered : TALK_WORDS.waiting} />
-              ) : (
-                <ReadMark
-                  read={!unreadNow}
-                  words={!followed ? REPLY_READ.notFollowed : unreadNow ? REPLY_READ.unread : REPLY_READ.read}
-                  disabled={!followed}
-                  onToggle={() => mark(m, unreadNow)}
-                />
               )}
             </div>
             <Markdown text={m.text} />
@@ -2370,4 +2357,36 @@ function WorkFacts({ w, page, verdicts, reader }: {
       <Changes w={w} reader={reader} />
     </>
   );
+}
+
+/// Turns a message read or not read where the owner clicks it, and leaves it as it is where the click is on a link, a
+/// control or a diff inside it, or ends a selection of its words, so that following a link, opening or reading a diff
+/// or copying a passage marks nothing.
+export function clickTurnsRead(e: { target: EventTarget | null }, turn: () => void): void {
+  const at = e.target instanceof Element ? e.target : null;
+  if (at?.closest('a, button, input, textarea, select, summary, .cw-folded-diff') != null) return;
+  const chosen = window.getSelection();
+  if (chosen !== null && !chosen.isCollapsed && chosen.toString() !== '') return;
+  turn();
+}
+
+/// What a message that a click turns read says on pointing at it, and how the keyboard turns it: Enter or Space, as a
+/// button takes them.
+export function turnsReadProps(enabled: boolean, read: boolean, turn: () => void) {
+  return {
+    title: !enabled ? REPLY_READ.notFollowed : read ? REPLY_READ.read : REPLY_READ.unread,
+    'data-turns': enabled ? '' : undefined,
+    role: enabled ? 'button' : undefined,
+    tabIndex: enabled ? 0 : undefined,
+    'aria-pressed': enabled ? read : undefined,
+    onClick: enabled ? (e: { target: EventTarget | null }) => clickTurnsRead(e, turn) : undefined,
+    onKeyDown: enabled
+      ? (e: { key: string; target: EventTarget | null; currentTarget: EventTarget | null; preventDefault: () => void }) => {
+          if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+            e.preventDefault();
+            turn();
+          }
+        }
+      : undefined,
+  };
 }
