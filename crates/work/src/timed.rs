@@ -16,6 +16,9 @@ pub enum Source {
     /// A host's run of the project's check command, which reads no JUnit: it has no job and no test, and says so by
     /// being the record of the run.
     Command,
+    /// A run of a nightly workflow on main that no work asked for, with a reading for each commit of main it measured
+    /// the seconds of steps at: it has no job and no test, and the commit it is a reading of stands on itself.
+    Nightly,
 }
 
 impl Source {
@@ -25,12 +28,13 @@ impl Source {
             Source::Fast => "fast",
             Source::Full => "full",
             Source::Command => "command",
+            Source::Nightly => "nightly",
         }
     }
 
     /// The source a name the store keeps names; none for any other.
     pub fn named(name: &str) -> Option<Source> {
-        [Source::Fast, Source::Full, Source::Command]
+        [Source::Fast, Source::Full, Source::Command, Source::Nightly]
             .into_iter()
             .find(|s| s.as_str() == name)
     }
@@ -135,7 +139,8 @@ impl ShortHow {
 
 /// The commit of main a fast run's commit stood on: the newest commit of main the run's commit contains, as git gives
 /// it when the run is read. A run is judged against the runs that stood on the same commit of main, so that what a merge
-/// made slower is told from what a work made slower on its own.
+/// made slower is told from what a work made slower on its own. A reading of a nightly run, made at a commit of main,
+/// stands on that commit itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Base {
     /// The commit of main, whole.
@@ -162,7 +167,10 @@ pub struct Step {
     pub millis: u64,
 }
 
-/// What one run of the project's CI said of time, before it has a place among the work's records.
+/// What one run of the project's CI said of time, before it has a place among the work's records. A reading of a nightly
+/// workflow on main belongs to no work: its `asking` is `nightly/<GitHub's number of the run>`, its `commit` and the
+/// commit of its `base` are the commit of main the steps were measured at, its `again` is none, and it has no job and no
+/// test.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reading {
     /// What asked for the run, as the host names it (`call/<call>` or `run/<run>/round/<round>`): the same asking
@@ -233,14 +241,22 @@ impl Reading {
 }
 
 /// How long a test took, from the `time` its results give, in seconds with a fraction: in milliseconds, to the nearest.
-/// An empty time is none; a time that is no number of seconds, or is negative, is why it is none.
+/// An empty time is none; a time that is no number of seconds, is negative, or is more milliseconds than the store's
+/// signed 64-bit integers keep, is why it is none.
 pub fn millis_of(seconds: &str) -> Result<Option<u64>, String> {
     let seconds = seconds.trim();
     if seconds.is_empty() {
         return Ok(None);
     }
     match seconds.parse::<f64>() {
-        Ok(s) if s.is_finite() && s >= 0.0 => Ok(Some((s * 1000.0).round() as u64)),
+        Ok(s) if s.is_finite() && s >= 0.0 => {
+            let millis = (s * 1000.0).round();
+            // `i64::MAX` as a float is 2^63, the first integer the store cannot keep.
+            if millis >= i64::MAX as f64 {
+                return Err(format!("{seconds:?} is more seconds than the store can keep"));
+            }
+            Ok(Some(millis as u64))
+        }
         _ => Err(format!("{seconds:?} is no time in seconds")),
     }
 }
@@ -351,6 +367,20 @@ mod tests {
         assert_eq!(millis_of(" "), Ok(None));
         for bad in ["abc", "-1", "NaN", "inf"] {
             assert!(millis_of(bad).is_err(), "{bad} is no time");
+        }
+    }
+
+    // The store keeps a time as milliseconds in a signed 64-bit integer, 9.22e18: 9.2e15 seconds is read, and more is
+    // refused, where a float of that size would otherwise be cut to the largest integer or kept as a number the store
+    // cannot take.
+    #[test]
+    fn a_time_the_store_cannot_keep_is_refused_and_the_largest_it_keeps_is_read() {
+        assert_eq!(millis_of("9.2e15"), Ok(Some(9_200_000_000_000_000_000)));
+        for big in ["9.3e15", "1e16", "1e300", "1e308"] {
+            assert!(
+                millis_of(big).is_err_and(|why| why.contains("more seconds than the store can keep")),
+                "{big} is more than the store keeps"
+            );
         }
     }
 }

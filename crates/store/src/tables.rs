@@ -764,8 +764,9 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     let mut steps: BTreeMap<Seq, Vec<Step>> = BTreeMap::new();
     for (at, step) in rows(
         db,
-        "SELECT t.at, t.command, t.step, t.unit, m.name, t.millis FROM timed_steps t \
-         LEFT JOIN machines m ON m.machine = t.machine WHERE t.work = ?1 ORDER BY t.at, t.command, t.step, t.unit, m.name",
+        "SELECT r.at, t.command, t.step, t.unit, m.name, t.millis FROM timed_steps t \
+         JOIN timed r ON r.reading = t.reading LEFT JOIN machines m ON m.machine = t.machine \
+         WHERE r.work = ?1 ORDER BY r.at, t.command, t.step, t.unit, m.name",
         w,
         |row| {
             Ok((
@@ -1525,6 +1526,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
                 r.base.as_ref().and_then(|b| b.work)
             ],
         )?;
+        // Before anything else is inserted: the steps of the run name it by the number the store gave it.
+        let reading = db.last_insert_rowid();
         for step in &r.steps {
             if let Some(machine) = &step.machine {
                 execute(
@@ -1535,9 +1538,9 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
             }
             execute(
                 db,
-                "INSERT INTO timed_steps (work, at, command, step, unit, machine, millis) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, (SELECT machine FROM machines WHERE name = ?6), ?7)",
-                params![w, t.at.0, step.command, step.step, step.unit, step.machine, step.millis],
+                "INSERT INTO timed_steps (reading, command, step, unit, machine, millis) \
+                 VALUES (?1, ?2, ?3, ?4, (SELECT machine FROM machines WHERE name = ?5), ?6)",
+                params![reading, step.command, step.step, step.unit, step.machine, step.millis],
             )?;
         }
         for job in &r.jobs {

@@ -20,7 +20,7 @@
 //! artifact the declaration names, which the workflow reports as the fast and the full workflows do. Where the run
 //! uploaded none the engine reads, that is said, never taken for a run with no failed test.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -29,14 +29,19 @@ use std::time::Duration;
 use flow::agents::CiNightly;
 use service::Clock;
 use store::{
-    NightlyFound, NightlyJob, NightlyRead, NightlyRun, NightlyState, NightlyTest, NightlyTests, NightlyUnbuilt,
+    MainReadings, NightlyFound, NightlyJob, NightlyRead, NightlyRun, NightlyState, NightlyTest, NightlyTests,
+    NightlyUnbuilt,
 };
 use work::Time;
+use work::timed::{Base, Reading, Source, Step};
 
-use super::api::{Api, Latest, Outcome, Past};
-use super::fast::{StepEnd, unexplained};
+use super::api::{Api, Check, Latest, Outcome, Past};
+use super::fast::{HOSTED, StepEnd, machine_of, unexplained, work_line};
 use super::{GitHub, results};
-use crate::acts::failing::told;
+use crate::acts::failing::{told, told_by_its_words};
+use crate::git;
+use crate::host::{Failed, Host};
+use crate::programs::Git;
 
 /// How often the latest runs of a nightly workflow are read. A run of a workflow every night is known within an hour of
 /// its end, so that a red night is known the day it happens, and a day costs GitHub's limit at most 24 requests for each
@@ -178,6 +183,67 @@ fn gap(millis: u64) -> String {
     }
 }
 
+/// The machine each job that reported a row ran on: where it ran on a self-hosted runner, the runner of the declaration
+/// among the labels it asked for; where it ran on a machine of GitHub's, what its results file says of it. Why not, for
+/// the first job that ran on neither, or that the jobs of the run do not hold.
+fn machines_of(
+    rows: &[results::Seconds],
+    jobs: &[Check],
+    files: &[(String, Vec<u8>)],
+    runners: &[String],
+) -> Result<BTreeMap<String, String>, String> {
+    // default: results that cannot be read as JUnit say no machine, and a job on a runner of its own has its label.
+    let run = results::read(files).ok();
+    let mut machines = BTreeMap::new();
+    for row in rows {
+        if machines.contains_key(&row.job) {
+            continue;
+        }
+        let job = jobs.iter().find(|job| job.name == row.job);
+        let said = (run.as_ref())
+            .and_then(|run| run.cases.iter().find(|case| case.job == row.job))
+            .and_then(|case| case.machine.as_ref());
+        let machine = (runners.iter())
+            .find_map(|runner| machine_of(job, runner, said))
+            // default: a job on a machine of GitHub's says its machine in its results, where there are any.
+            .or_else(|| machine_of(job, "", said));
+        match machine {
+            Some(machine) => {
+                machines.insert(row.job.clone(), machine);
+            }
+            None => {
+                return Err(format!(
+                    "the job {} that reported steps ran on no runner the declaration names, and its results say no \
+                     machine",
+                    row.job
+                ));
+            }
+        }
+    }
+    Ok(machines)
+}
+
+/// What the readings of a run's steps change in the reading of its workflow: where the reading says the workflow passed
+/// and the run it rests on is one whose seconds cannot be read, it says the workflow could not be read, for the cause the
+/// run has, and where the run's seconds could not be read now, that the cause passes by itself.
+fn mend(read: &mut NightlyRead, steps: &StepsSeen, hindered: Option<(u64, String)>) {
+    if !matches!(read.state, NightlyState::Passed | NightlyState::CadenceUnknown) {
+        return;
+    }
+    let Some(run) = read.run.as_ref().map(|run| run.id) else {
+        return;
+    };
+    let (why, held) = match (steps.faults.get(&run), hindered) {
+        (Some(why), _) => (why.clone(), false),
+        (None, Some((id, why))) if id == run => (why, true),
+        _ => return,
+    };
+    read.state = NightlyState::Unreadable;
+    read.run = None;
+    read.why = Some(one_line(&format!("run {run}: {why}")));
+    read.held = held;
+}
+
 /// The words on one line, cut at [`WHY_KEPT`] characters.
 fn one_line(words: &str) -> String {
     let line: Vec<&str> = words.split_whitespace().collect();
@@ -206,6 +272,39 @@ pub(super) struct Seen {
     /// What was read of why a run failed, by the run's number, and whether all of it was: a read that GitHub's limit,
     /// its own fault or the network cut short is read again at the next reading.
     detail: Option<(u64, NightlyFound, bool)>,
+    /// What was read of the steps the runs measured, where the workflow reports them.
+    steps: StepsSeen,
+}
+
+/// What the engine keeps of reading the steps a nightly workflow's runs measured at commits of main.
+#[derive(Default)]
+struct StepsSeen {
+    /// The runs whose readings the store held as the engine started, by number: they are not read.
+    kept: BTreeSet<u64>,
+    /// The runs read in this process, by number: each is read once.
+    read: BTreeSet<u64>,
+    /// The runs whose seconds cannot be read, by number, and why: what no wait mends, kept so that the reading of the
+    /// workflow says it while such a run is the one its verdict rests on.
+    faults: BTreeMap<u64, String>,
+}
+
+/// What the watch is given to read the steps the runs of the workflows that report them measured: the runs of each whose
+/// readings the store holds, and where to say what it read.
+struct Steps {
+    kept: BTreeMap<String, BTreeSet<u64>>,
+    say: Box<dyn Fn(MainReadings) + Send + Sync>,
+}
+
+/// What reading the steps one run measured came to.
+enum Measured {
+    /// The steps it measured, a reading for each commit of main; none where it measured none.
+    Readings(Vec<Reading>),
+    /// A run that failed and uploaded no file of seconds, which its failure says already: nothing to read.
+    Nothing,
+    /// A run whose seconds cannot be read, for a cause no wait mends.
+    Fault(String),
+    /// A run whose seconds could not be read now: GitHub's limit, its own fault or the network.
+    Hindered(String),
 }
 
 /// The watch of a project's nightly workflows: it reads each of them as it starts and every [`NIGHTLY_EVERY`], saying
@@ -213,7 +312,9 @@ pub(super) struct Seen {
 pub struct Nightly {
     /// The workflows the project's declaration names.
     pub workflows: Vec<String>,
-    run: Box<dyn FnOnce(Say) -> Watching + Send>,
+    /// The workflows among them whose runs report the steps they measured at commits of main.
+    pub step_seconds: Vec<String>,
+    run: Box<dyn FnOnce(Say, Option<Steps>) -> Watching + Send>,
 }
 
 /// What the watch says what it read to.
@@ -223,9 +324,25 @@ type Say = Box<dyn Fn(NightlyRead) + Send + Sync>;
 type Watching = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 impl Nightly {
-    /// Reads until the process ends, saying each reading to `say`.
+    /// Reads until the process ends, saying each reading to `say`. The steps the runs measured are not read.
     pub async fn run(self, say: impl Fn(NightlyRead) + Send + Sync + 'static) {
-        (self.run)(Box::new(say)).await;
+        (self.run)(Box::new(say), None).await;
+    }
+
+    /// Reads until the process ends, saying each reading to `say`, and the steps the runs of the workflows that report
+    /// them measured at commits of main to `steps`, each run once: those `kept` does not give for the workflow, the
+    /// runs whose steps the store holds.
+    pub async fn run_reading_steps(
+        self,
+        kept: BTreeMap<String, BTreeSet<u64>>,
+        say: impl Fn(NightlyRead) + Send + Sync + 'static,
+        steps: impl Fn(MainReadings) + Send + Sync + 'static,
+    ) {
+        let steps = Steps {
+            kept,
+            say: Box::new(steps),
+        };
+        (self.run)(Box::new(say), Some(steps)).await;
     }
 }
 
@@ -235,11 +352,13 @@ impl<A: Api> GitHub<A> {
     pub fn nightly(host: &Arc<GitHub<A>>, project: &str, clock: Arc<dyn Clock>, every: Duration) -> Option<Nightly> {
         let declared = host.config.ci.as_ref()?.nightly.clone()?;
         let workflows = declared.workflows.clone();
+        let step_seconds = declared.step_seconds.clone();
         let (host, project) = (host.clone(), project.to_string());
         Some(Nightly {
             workflows,
-            run: Box::new(move |say| {
-                Box::pin(async move { host.watch_nightly(&project, &declared, clock, every, say).await })
+            step_seconds,
+            run: Box::new(move |say, steps| {
+                Box::pin(async move { host.watch_nightly(&project, &declared, clock, every, say, steps).await })
             }),
         })
     }
@@ -251,8 +370,16 @@ impl<A: Api> GitHub<A> {
         clock: Arc<dyn Clock>,
         every: Duration,
         say: Say,
+        steps: Option<Steps>,
     ) {
         let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
+        if let Some(steps) = &steps {
+            for workflow in &nightly.step_seconds {
+                // default: the store holds no readings of a workflow it has kept none of, so no run of it is held back.
+                let held = steps.kept.get(workflow).cloned().unwrap_or_default();
+                seen.entry(workflow.clone()).or_default().steps.kept = held;
+            }
+        }
         let mut failing: Option<String> = None;
         loop {
             match clock.now() {
@@ -260,7 +387,17 @@ impl<A: Api> GitHub<A> {
                     failing = None;
                     for workflow in &nightly.workflows {
                         let seen = seen.entry(workflow.clone()).or_default();
-                        say(self.read_nightly(project, workflow, nightly, seen, now).await);
+                        let mut read = self.read_nightly(project, workflow, nightly, seen, now).await;
+                        if let Some(steps) = &steps
+                            && nightly.step_seconds.contains(workflow)
+                            && read.state != NightlyState::Unreadable
+                        {
+                            let hindered = self
+                                .read_steps(project, workflow, nightly, seen, steps.say.as_ref())
+                                .await;
+                            mend(&mut read, &seen.steps, hindered);
+                        }
+                        say(read);
                     }
                 }
                 Err(why) if failing.as_ref() != Some(&why) => {
@@ -333,6 +470,232 @@ impl<A: Api> GitHub<A> {
             held: false,
             found,
         }
+    }
+
+    /// Reads, for each run of the workflow that ended in success or failure, that the store holds no readings of and
+    /// that was not read before in this process, the steps it measured at commits of main, and says what it read
+    /// of each, oldest run first. A run read is read once; one that could not be read now is read again at the next
+    /// reading, and one whose seconds cannot be read is kept as a fault ([`StepsSeen::faults`]). Gives the run that was
+    /// last kept from being read now, with why, where one was.
+    async fn read_steps(
+        &self,
+        project: &str,
+        workflow: &str,
+        nightly: &CiNightly,
+        seen: &mut Seen,
+        say: &(dyn Fn(MainReadings) + Send + Sync),
+    ) -> Option<(u64, String)> {
+        let mut runs: Vec<Past> = (seen.runs.iter())
+            .filter(|run| {
+                run.completed
+                    && matches!(run.conclusion.as_deref(), Some("success" | "failure"))
+                    && !seen.steps.kept.contains(&run.id)
+                    && !seen.steps.read.contains(&run.id)
+            })
+            .cloned()
+            .collect();
+        runs.sort_by_key(|run| run.id);
+        let mut hindered = None;
+        for run in runs {
+            match self.measured_in(workflow, nightly, &run).await {
+                Measured::Readings(readings) => {
+                    seen.steps.read.insert(run.id);
+                    if !readings.is_empty() {
+                        say(MainReadings {
+                            project: project.to_string(),
+                            workflow: workflow.to_string(),
+                            run: run.id,
+                            readings,
+                        });
+                    }
+                }
+                Measured::Nothing => {
+                    seen.steps.read.insert(run.id);
+                }
+                Measured::Fault(why) => {
+                    seen.steps.read.insert(run.id);
+                    seen.steps.faults.insert(run.id, why);
+                }
+                Measured::Hindered(why) => hindered = Some((run.id, why)),
+            }
+        }
+        hindered
+    }
+
+    /// The steps one run of a workflow that reports them measured, as the files of seconds in its artifact say, each row
+    /// of a commit of main: a reading for each commit, with when the commit was made and the work whose merge made it as
+    /// git says, and the machine each step ran on as the job that reported it says.
+    async fn measured_in(&self, workflow: &str, nightly: &CiNightly, run: &Past) -> Measured {
+        // A run that failed has said so already: where it has no file of seconds, its prepare failed or its measuring did
+        // not end, and its red says which commits were not measured.
+        let ended_well = run.conclusion.as_deref() == Some("success");
+        let files = match self.api.artifact(run.id, &nightly.results).await {
+            Ok(Some(files)) => files,
+            Ok(None) if !ended_well => return Measured::Nothing,
+            Ok(None) => return Measured::Fault(format!("it uploaded no artifact {}", nightly.results)),
+            Err(failed) => {
+                let failed = told(failed);
+                let why = format!(
+                    "the artifact {} could not be fetched: {}",
+                    nightly.results,
+                    one_line(&failed.why)
+                );
+                return match (failed.hindrance.is_some(), ended_well) {
+                    (true, _) => Measured::Hindered(why),
+                    (false, true) => Measured::Fault(why),
+                    (false, false) => Measured::Nothing,
+                };
+            }
+        };
+        if !files.iter().any(|(path, _)| path.ends_with(results::SECONDS_FILES)) {
+            return match ended_well {
+                true => Measured::Fault(format!(
+                    "its artifact {} holds no file of seconds ({})",
+                    nightly.results,
+                    results::SECONDS_FILES
+                )),
+                false => Measured::Nothing,
+            };
+        }
+        let rows = match results::seconds_of_commits(&files) {
+            Ok(rows) => rows,
+            Err(why) if ended_well => return Measured::Fault(one_line(&why)),
+            // default: a run that failed has said so already, and its red names the commits it did not measure: a file it
+            // left that cannot be read is passed over, as a failed run with no file is.
+            Err(_) => return Measured::Nothing,
+        };
+        if rows.is_empty() {
+            return Measured::Readings(Vec::new());
+        }
+        let jobs = self.looks.jobs(&self.api, run.id, Duration::ZERO).await;
+        self.looks.forget(run.id);
+        let jobs = match jobs {
+            Ok(jobs) => jobs,
+            Err(failed) => {
+                let failed = told(failed);
+                let why = format!("its jobs could not be read: {}", one_line(&failed.why));
+                return match failed.hindrance.is_some() {
+                    true => Measured::Hindered(why),
+                    false => Measured::Fault(why),
+                };
+            }
+        };
+        let machines = match machines_of(&rows, &jobs, &files, &self.runners()) {
+            Ok(machines) => machines,
+            Err(why) => return Measured::Fault(why),
+        };
+        let mut commits: Vec<&str> = Vec::new();
+        for row in &rows {
+            // `commit` is the file's, which a workflow writes and a commit may change: only a commit's whole name is given
+            // to git, and never a word that is an option.
+            // default: a row with no commit gets the empty name, which is no commit's whole name and is refused just below.
+            let commit = row.commit.as_deref().unwrap_or_default();
+            let whole = matches!(commit.len(), 40 | 64) && commit.bytes().all(|b| b.is_ascii_hexdigit());
+            if !whole {
+                return Measured::Fault(format!("{commit:?} is no commit's whole name"));
+            }
+            if !commits.contains(&commit) {
+                commits.push(commit);
+            }
+        }
+        let made = match self.made(&commits).await {
+            Ok(made) => made,
+            // Main not fetched for a hindrance of the network or of GitHub's keeps the run from being read for now.
+            Err(failed) if failed.hindrance.is_some() => return Measured::Hindered(one_line(&failed.why)),
+            Err(failed) => return Measured::Fault(failed.why),
+        };
+        let readings = commits
+            .iter()
+            .map(|commit| {
+                let (time, work) = made[*commit];
+                let steps = (rows.iter())
+                    .filter(|row| row.commit.as_deref() == Some(*commit))
+                    .map(|row| Step {
+                        command: row.command.clone(),
+                        step: row.step.clone(),
+                        unit: row.unit.clone(),
+                        machine: machines.get(&row.job).cloned(),
+                        millis: row.millis,
+                    })
+                    .collect();
+                Reading {
+                    asking: format!("nightly/{}", run.id),
+                    source: Source::Nightly,
+                    commit: commit.to_string(),
+                    workflow: workflow.to_string(),
+                    again: 0,
+                    jobs: Vec::new(),
+                    tests: Vec::new(),
+                    base: Some(Base {
+                        commit: commit.to_string(),
+                        time,
+                        work,
+                    }),
+                    steps,
+                }
+                .normalised()
+            })
+            .collect();
+        Measured::Readings(readings)
+    }
+
+    /// When each of these commits was made, in milliseconds since 1970, and the work whose merge made it, from the work
+    /// line of its message, as git in the project's clone says. A commit the clone lacks is looked for once more after
+    /// main is fetched, since the commits main took since it was last fetched are what a run measures. Where the fetch
+    /// fails as the network's or GitHub's own failure does, which passes by itself, the failure says it only keeps the
+    /// commits from being read for now; a commit git does not know after a fetch that succeeded is a fault of the run.
+    async fn made(&self, commits: &[&str]) -> Result<BTreeMap<String, (u64, Option<u64>)>, Failed> {
+        let mut args = vec!["log", "--no-walk=unsorted", "--format=%H%x1f%ct%x1f%B%x1e"];
+        args.extend(commits);
+        let mut said = git::said(Git::Read, &self.project.repo, &args).await?;
+        if !said.ok {
+            Host::main(self).await.map_err(told_by_its_words)?;
+            said = git::said(Git::Read, &self.project.repo, &args).await?;
+        }
+        if !said.ok {
+            return Err(Failed::from(format!(
+                "git does not know a commit the run measured, though main was fetched: {}",
+                one_line(&said.err)
+            )));
+        }
+        let mut made = BTreeMap::new();
+        for record in said
+            .out
+            .split('\x1e')
+            .map(str::trim_start)
+            .filter(|record| !record.is_empty())
+        {
+            let mut parts = record.splitn(3, '\x1f');
+            let (Some(commit), Some(time), Some(message)) = (parts.next(), parts.next(), parts.next()) else {
+                return Err(Failed::from(format!(
+                    "git said a commit in a form that is not read: {}",
+                    one_line(record)
+                )));
+            };
+            let time: u64 = (time.trim().parse())
+                .map_err(|_| Failed::from(format!("git said {time:?} as the time of the commit {commit}")))?;
+            made.insert(commit.to_string(), (time * 1000, work_line(message)));
+        }
+        match commits.iter().find(|commit| !made.contains_key(**commit)) {
+            None => Ok(made),
+            Some(commit) => Err(Failed::from(format!(
+                "git did not say the commit {commit} the run measured"
+            ))),
+        }
+    }
+
+    /// The runners of the project's declaration that are machines of its own, which a job of a nightly workflow may
+    /// run on: those of its fast and full workflows and of its measurements, but not GitHub's.
+    fn runners(&self) -> Vec<String> {
+        let Some(ci) = &self.config.ci else {
+            return Vec::new();
+        };
+        let mut runners = vec![ci.fast.runner.clone(), ci.full.runner.clone()];
+        runners.extend(ci.measure.values().map(|measure| measure.runner.clone()));
+        runners.retain(|runner| runner != HOSTED);
+        runners.sort();
+        runners.dedup();
+        runners
     }
 
     /// Why a run of a nightly workflow failed, as far as it can be read: the jobs that failed, the end of what the step

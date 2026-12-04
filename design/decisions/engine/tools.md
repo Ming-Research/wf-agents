@@ -39,7 +39,7 @@ No cell of a flow runs the tests a cell asks for: they stay a call within that c
 - rejected: an agent proposed a cell of the engine that runs the tests each cell asks for, with the request and the result as data; the owner rejected it, because it was there only to show a cell's CI run on the page, and a row for each tool on the chart shows that just as well.
 
 ### decision every-project-meets-one-contract-for-its-tests
-A project's tests meet one contract: JUnit results, one name each, a fast and a full workflow with declared inputs, nightly tests listed; CSV for measurements and for a fast run's step seconds.
+A project's tests meet one contract: JUnit results, one name each, fast and full workflows with declared inputs, nightly tests listed; CSV for measurements and step seconds, a nightly run's by commit.
 - rejected: an agent proposed that each project describe its own CI (its workflows, and how they are dispatched, read and name their tests) and the engine run it as described; the owner rejected it, because the projects are all his, and any of them can be changed to one general, reasonable design.
 - replaced: Matching a named test to a log's tests by its whole name, a `::` ending or its binary's name was on main; the owner changed it, because the name the results give a test is the name an agent asks for it by and the name the fast workflow filters by.
 - replaced: The fast workflow running lint besides the named tests was on main; the owner changed it, because a fast run should only build and run the tests needed, and everything else goes to the full workflows, run once at the end.

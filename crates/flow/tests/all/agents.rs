@@ -1013,6 +1013,19 @@ fn a_declaration_may_name_the_nightly_workflows_whose_results_the_engine_reads()
     .nightly
     .expect("it names nightly workflows");
     assert_eq!(own.results, "night-results");
+    assert!(
+        named.step_seconds.is_empty(),
+        "no workflow reports step seconds unless it is named"
+    );
+    let reporting = declared(&ci(
+        "\n[ci.nightly]\nworkflows = [\"nightly.yml\", \"soak.yml\"]\nstep_seconds = [\"soak.yml\"]\n",
+    ))
+    .unwrap()
+    .ci
+    .expect("it declares both")
+    .nightly
+    .expect("it names nightly workflows");
+    assert_eq!(reporting.step_seconds, ["soak.yml"]);
     let mut missed = Vec::new();
     for (wrong, fault) in [
         ("workflows = []", "ci.nightly.workflows: names at least one workflow"),
@@ -1039,6 +1052,14 @@ fn a_declaration_may_name_the_nightly_workflows_whose_results_the_engine_reads()
         (
             "workflows = [\"nightly.yml\"]\nresults = \" \"",
             "ci.nightly.results: names the artifact",
+        ),
+        (
+            "workflows = [\"nightly.yml\"]\nstep_seconds = [\"soak.yml\"]",
+            "ci.nightly.step_seconds: \"soak.yml\" is none of ci.nightly.workflows",
+        ),
+        (
+            "workflows = [\"nightly.yml\"]\nstep_seconds = [\"nightly.yml\", \"nightly.yml\"]",
+            "ci.nightly.step_seconds: names nightly.yml twice",
         ),
     ] {
         match declared(&ci(&format!("\n[ci.nightly]\n{wrong}\n"))) {

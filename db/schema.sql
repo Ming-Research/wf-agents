@@ -831,10 +831,17 @@ CREATE TABLE machines (
 -- says the commit of main its commit stood on: the newest commit of main its commit contains, `base_commit`, when that
 -- commit was made, `base_time`, and the work whose merge made it, `base_work`, from the work line of the commit's message;
 -- all three are null for a run that stood on no known commit of main, and `base_work` for a commit whose message names
--- no work.
+-- no work. A run is a work's (`work` and `at`, its place among the work's records, are set and `project` is null) or a
+-- reading of main that no work asked for (`source` is `nightly`, `project` is the project whose nightly workflow made
+-- it, and `work` and `at` are null): the steps a nightly run measured at a commit of main, one reading for each commit,
+-- whose `asking` is `nightly/<the run's number on GitHub>`, whose `commit_id` is the commit measured and the commit of
+-- its `base_commit`, with that commit's time and work. A reading of main is kept once for each project, workflow,
+-- asking and commit. `reading` is the store's number for the row, which the steps of the run name it by.
 CREATE TABLE timed (
-    work INTEGER NOT NULL REFERENCES works (number),
-    at INTEGER NOT NULL,
+    reading INTEGER PRIMARY KEY,
+    work INTEGER REFERENCES works (number),
+    at INTEGER,
+    project TEXT,
     asking TEXT NOT NULL,
     source TEXT NOT NULL,
     commit_id TEXT NOT NULL,
@@ -843,7 +850,13 @@ CREATE TABLE timed (
     base_commit TEXT,
     base_time INTEGER,
     base_work INTEGER,
-    PRIMARY KEY (work, at)
+    UNIQUE (work, at),
+    UNIQUE (project, workflow, asking, commit_id),
+    CHECK (
+        (work IS NOT NULL AND at IS NOT NULL AND project IS NULL AND source <> 'nightly')
+        OR (work IS NULL AND at IS NULL AND project IS NOT NULL AND source = 'nightly'
+            AND base_commit = commit_id AND base_time IS NOT NULL)
+    )
 );
 
 -- Each job of a run kept in `timed` that came to a conclusion: how long it took from its start to its end, in
@@ -882,21 +895,19 @@ CREATE TABLE timed_tests (
     FOREIGN KEY (work, at) REFERENCES timed (work, at)
 );
 
--- Each step of a run kept in `timed` that its commands reported the seconds of: the command (`rust`, `page` or `lint`),
--- the step, the unit the step worked on (empty for a step that has none, such as the crate a compile built), the machine
--- the command ran on (null where the run did not say) and the single-thread seconds the step took, in milliseconds. Only
--- steps whose seconds do not depend on which tests a request names are here, so that the same step and unit of two runs
--- can be compared; a step a run did not take has no row.
+-- Each step of a run kept in `timed` that its commands reported the seconds of: the run (`reading`), the command (`rust`,
+-- `page`, `lint` or, for a nightly run, `whole-rebuild`), the step, the unit the step worked on (empty for a step that
+-- has none, such as the crate a compile built), the machine the command ran on (null where the run did not say) and the
+-- single-thread seconds the step took, in milliseconds. Only steps whose seconds do not depend on which tests a request
+-- names are here, so that the same step and unit of two runs can be compared; a step a run did not take has no row.
 CREATE TABLE timed_steps (
-    work INTEGER NOT NULL,
-    at INTEGER NOT NULL,
+    reading INTEGER NOT NULL REFERENCES timed (reading),
     command TEXT NOT NULL,
     step TEXT NOT NULL,
     unit TEXT NOT NULL,
     machine INTEGER REFERENCES machines (machine),
     millis INTEGER NOT NULL,
-    PRIMARY KEY (work, at, command, step, unit, machine),
-    FOREIGN KEY (work, at) REFERENCES timed (work, at)
+    PRIMARY KEY (reading, command, step, unit, machine)
 );
 
 -- A step that became slower on a machine from a commit of main, which the engine said in an observation: the commit
@@ -1010,9 +1021,11 @@ CREATE TABLE moments (
 -- whose items may take it in), `reported_by` (the project that reported it), `added_at` and, where it was given one,
 -- the `title` it was added with. One the engine added is shaped as an architect's, and has in `engine_work` the work it
 -- was added for, a work that had ended or whose records the engine could not read as it started, which had no pause to
--- say what happened to it, or the work whose merge made a step of a fast run slower, where its commit names one; it is
--- null for every other. The tags it was added with are in `observation_tagged`, each
--- change made to it since in `observation_changes`.
+-- say what happened to it, or the work whose merge made a step of a run slower, where its commit names one; it is null
+-- for every other. One that says a step became slower, of a fast run or of a nightly run, is the engine's with a work or
+-- with none, as `reported_slow_steps` names it: a commit that names no work leaves `engine_work` null, and the
+-- observation is still the engine's. The tags it was added with are in `observation_tagged`, each change made to it since
+-- in `observation_changes`.
 CREATE TABLE observations (
     number INTEGER PRIMARY KEY,
     work INTEGER,

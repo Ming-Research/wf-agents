@@ -154,6 +154,14 @@ impl Storage for Failing {
         self.store.keep_nightly(read)
     }
 
+    fn keep_main_readings(&mut self, run: &store::MainReadings) -> Result<Vec<work::timed::Reading>, store::Fault> {
+        self.store.keep_main_readings(run)
+    }
+
+    fn main_readings(&self, commits: usize) -> Result<Vec<store::OfProject>, store::Fault> {
+        self.store.main_readings(commits)
+    }
+
     fn keep_flow(&mut self, kept: &store::KeptFlow) -> Result<(), store::Fault> {
         self.store.keep_flow(kept)
     }

@@ -596,7 +596,7 @@ pub fn fast_medians<'a>(works: impl Iterator<Item = &'a Work>) -> BTreeMap<Strin
         .collect()
 }
 
-/// How many groups of fast runs, from the one a step became slower at on, must all be past the line of the groups before
+/// How many groups of runs, from the one a step became slower at on, must all be past the line of the groups before
 /// them for the step to be slower: one group's median may be one run's alone, and a step that is slower stays slower in
 /// the next.
 pub const STEP_RUN_OF: usize = 2;
@@ -606,8 +606,8 @@ pub const STEP_RUN_OF: usize = 2;
 /// history is the latest of them, as the check before a merge judges by the last merged checks of a machine.
 pub const STEP_HISTORY: usize = 200;
 
-/// A step of the fast workflow's commands that became slower on a machine from a commit of main, as the history of its
-/// own runs says ([`steps_slower`]).
+/// A step of the fast workflow's commands, or of a nightly workflow that reports its steps, that became slower on a
+/// machine from a commit of main, as the history of its own runs says ([`steps_slower`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct StepSlower {
     /// The project of the works whose runs were slower, none for works of no project: what is compared is the step of one
@@ -629,18 +629,19 @@ pub struct StepSlower {
     pub line: f64,
 }
 
-/// The steps of the fast runs that became slower. The runs are grouped by the commit of main they stood on, and the
-/// commits ordered by when they were made; a step's value in a group is the median of what it took in the group's runs,
-/// and a run that took no such step on that machine has no value there, never none seconds. A step on a machine is
-/// slower from a group where every group from it on, at least [`STEP_RUN_OF`] of them, is past the line of the groups
-/// before it ([`crate::history::line`]): the earliest such group, taken back over the groups right before it that are
-/// past that line too, which began the run. It is found the same whenever the runs are looked at, however long the step
-/// has been slower. A step is not judged where fewer than [`HISTORY_SAMPLES`] groups are before the run, and the line it
-/// is given is that of those groups. A run that stood on no known commit of main, and a step with no machine, are not
-/// judged. A project's runs are judged over the newest [`STEP_HISTORY`] commits of main they stood on. Each reading comes
-/// with the project of its work, since the steps of one project's runs say nothing of
-/// another's. Where `only` is a reading, with its project, only the steps it has are judged: what a run adds to the
-/// history can change nothing else. In the order of the projects, machines, commands, names and units.
+/// The steps of the fast runs, and of the readings of main a nightly workflow made, that became slower. The runs are
+/// grouped by the commit of main they stood on, and the commits ordered by when they were made; a step's value in a
+/// group is the median of what it took in the group's runs, and a run that took no such step on that machine has no
+/// value there, never none seconds. A step on a machine is slower from a group where every group from it on, at least
+/// [`STEP_RUN_OF`] of them, is past the line of the groups before it ([`crate::history::line`]): the earliest such group,
+/// taken back over the groups right before it that are past that line too, which began the run. It is found the same
+/// whenever the runs are looked at, however long the step has been slower. A step is not judged where fewer than
+/// [`HISTORY_SAMPLES`] groups are before the run, and the line it is given is that of those groups. A run that stood on
+/// no known commit of main, and a step with no machine, are not judged. A project's runs are judged over the newest
+/// [`STEP_HISTORY`] commits of main they stood on. Each reading comes with the project of its work, or of the nightly
+/// workflow that made it, since the steps of one project's runs say nothing of another's. Where `only` is a reading,
+/// with its project, only the steps it has are judged: what a run adds to the history can change nothing else. In the
+/// order of the projects, machines, commands, names and units.
 pub fn steps_slower<'a>(
     readings: impl Iterator<Item = (Option<&'a str>, &'a Reading)>,
     only: Option<(Option<&str>, &Reading)>,
@@ -667,7 +668,7 @@ pub fn steps_slower<'a>(
             .collect()
     });
     let readings: Vec<(Option<&str>, &Reading)> = readings
-        .filter(|(_, reading)| reading.source == Source::Fast && reading.base.is_some())
+        .filter(|(_, reading)| matches!(reading.source, Source::Fast | Source::Nightly) && reading.base.is_some())
         .collect();
     // The oldest commit of main each project's runs are judged over: the newest [`STEP_HISTORY`] of those its runs stood on.
     let mut commits: BTreeMap<Option<&str>, BTreeSet<Commit>> = BTreeMap::new();

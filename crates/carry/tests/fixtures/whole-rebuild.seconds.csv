@@ -1,0 +1,16 @@
+commit,command,step,unit,seconds
+5ef7f04f220580dd39ebde2f57a12037d802ebbd,whole-rebuild,total,,11.5080
+5ef7f04f220580dd39ebde2f57a12037d802ebbd,whole-rebuild,cargo,,0.1675
+5ef7f04f220580dd39ebde2f57a12037d802ebbd,whole-rebuild,compiling,carry carry (tests),1.7709
+5ef7f04f220580dd39ebde2f57a12037d802ebbd,whole-rebuild,compiling,web all (tests),0.5544
+5ef7f04f220580dd39ebde2f57a12037d802ebbd,whole-rebuild,compiling,web web (tests),1.0791
+001fb04967aabffd432f11ca4d1c8cc8141b5390,whole-rebuild,total,,11.4051
+001fb04967aabffd432f11ca4d1c8cc8141b5390,whole-rebuild,cargo,,0.1669
+001fb04967aabffd432f11ca4d1c8cc8141b5390,whole-rebuild,compiling,carry carry (tests),1.7738
+001fb04967aabffd432f11ca4d1c8cc8141b5390,whole-rebuild,compiling,web all (tests),0.5362
+001fb04967aabffd432f11ca4d1c8cc8141b5390,whole-rebuild,compiling,web web (tests),1.0807
+7c1543e394a4559e16d93bd0e7e8a4e7e901447c,whole-rebuild,total,,11.4982
+7c1543e394a4559e16d93bd0e7e8a4e7e901447c,whole-rebuild,cargo,,0.1662
+7c1543e394a4559e16d93bd0e7e8a4e7e901447c,whole-rebuild,compiling,carry carry (tests),1.8023
+7c1543e394a4559e16d93bd0e7e8a4e7e901447c,whole-rebuild,compiling,web all (tests),0.5374
+7c1543e394a4559e16d93bd0e7e8a4e7e901447c,whole-rebuild,compiling,web web (tests),1.0897

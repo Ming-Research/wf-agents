@@ -540,7 +540,7 @@ fn judged<'a>(ran: &'a [Ran], tests: &'a [String]) -> Option<Vec<results::Row<'a
 /// The machine the job that reported a test ran on: where it ran on a self-hosted runner, the project's declared runner
 /// name among the labels it asked for; none where it asked for none of that name; where it ran on a machine of the
 /// host's, what its results file says of it, which is none where the file says none.
-fn machine_of(job: Option<&Check>, declared: &str, said: Option<&String>) -> Option<String> {
+pub(super) fn machine_of(job: Option<&Check>, declared: &str, said: Option<&String>) -> Option<String> {
     match job {
         Some(job) if job.labels.iter().any(|label| label == "self-hosted") => {
             job.labels.iter().find(|label| *label == declared).cloned()

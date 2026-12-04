@@ -84,13 +84,14 @@ pub enum Heed {
         workflow: String,
         reason: Reason,
     },
-    /// The engine added this observation, for a work that had ended, or whose round is being stopped, and could not
-    /// take what happened to it, and no item has taken it in: it stands until one does or it is deleted. It is the
-    /// work's, though the work is no one's to move.
+    /// The engine added this observation, and no item has taken it in: it stands until one does or it is deleted. It
+    /// was added for a work that had ended, or whose round is being stopped, and could not take what happened to it, or
+    /// it says that a step became slower. It is the work's where it has one, though the work is no one's to move; a
+    /// step that became slower from a commit no work merged has none.
     Observed {
         observation: u64,
         title: Option<String>,
-        work: WorkNumber,
+        work: Option<WorkNumber>,
     },
     /// The work's records cannot be those of a work: nothing is decided on them.
     Fault { work: WorkNumber },
@@ -219,17 +220,16 @@ impl Driver {
             });
         let observed = (self.store.engine_observations().map_err(Fault::Store)?.into_iter())
             .filter(|observation| !observation.handled)
-            .filter_map(|observation| {
-                let work = observation.engine_work?;
+            .map(|observation| {
                 let line = Line {
                     heed: Heed::Observed {
                         observation: observation.number,
                         title: observation.title,
-                        work,
+                        work: observation.engine_work,
                     },
                     since: observation.kept,
                 };
-                Some((2, line))
+                (2, line)
             });
         let mut lines: Vec<(u8, Line)> = (together.into_iter())
             .chain(reds)
@@ -418,8 +418,8 @@ fn work_of(heed: &Heed) -> Option<WorkNumber> {
     match heed {
         Heed::Together { .. } | Heed::MainRed { .. } | Heed::NightlyUnknown { .. } => None,
         Heed::Agents { outage } => Some(outage.work),
-        Heed::Observed { work, .. }
-        | Heed::Fault { work }
+        Heed::Observed { work, .. } => *work,
+        Heed::Fault { work }
         | Heed::ForAPerson { work }
         | Heed::Stalled { work }
         | Heed::Idle { work, .. }
