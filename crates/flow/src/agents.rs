@@ -1077,6 +1077,12 @@ pub struct CiNightly {
     /// The artifact a run uploads its JUnit files in.
     #[serde(default = "results")]
     pub results: String,
+    /// The workflows among `workflows` whose runs also report the seconds of steps measured on the commits of main, as
+    /// files of seconds in the artifact `results` (`*.seconds.csv`, with a column of the commit each row is of): the
+    /// engine keeps those seconds and judges each step by the history of the same step, as it does for the steps of a
+    /// fast run. None where no workflow does.
+    #[serde(default)]
+    pub step_seconds: Vec<String>,
 }
 
 impl CiNightly {
@@ -1105,6 +1111,15 @@ impl CiNightly {
         }
         if self.results.trim().is_empty() {
             faults.push("ci.nightly.results: names the artifact the runs upload their JUnit files in".to_string());
+        }
+        for (n, name) in self.step_seconds.iter().enumerate() {
+            if !self.workflows.contains(name) {
+                faults.push(format!(
+                    "ci.nightly.step_seconds: {name:?} is none of ci.nightly.workflows, whose runs it says report step seconds"
+                ));
+            } else if self.step_seconds[..n].contains(name) {
+                faults.push(format!("ci.nightly.step_seconds: names {name} twice"));
+            }
         }
         faults
     }

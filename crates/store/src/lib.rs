@@ -50,6 +50,7 @@ mod backups;
 pub mod before_migration;
 mod flows;
 mod items;
+mod main_readings;
 mod mains;
 mod migrate;
 mod nightly;
@@ -76,6 +77,7 @@ use work::{Time, Work};
 pub use backups::{Backups, Failure, Kept, Records};
 pub use flows::{KeptFlow, KeptOutline};
 pub use items::{Change, Continues, First, Item, ItemChange, ItemNumber, TAG_CHARS, WorkHead, WorkNumber, tag_is_bad};
+pub use main_readings::{MainReadings, OfProject};
 pub use mains::{Detour, Mains, detours, settled};
 pub use migrate::{LEGACY_LAST, Migration, Step, bring, known, names as migration_names};
 pub use nightly::{
@@ -504,6 +506,15 @@ pub trait Storage {
     /// Keeps a reading of a nightly workflow of a project. Whether it differs from the one before it is not the store's
     /// to judge ([`NightlyRead::same_as`]).
     fn keep_nightly(&mut self, read: &NightlyRead) -> Result<(), Fault>;
+
+    /// Keeps the readings of main of a run of a nightly workflow that are not kept already, in one transaction, and
+    /// gives those it kept: the steps measured at each commit of main, which no work asked for. A reading that is not
+    /// one of main is refused.
+    fn keep_main_readings(&mut self, run: &MainReadings) -> Result<Vec<work::timed::Reading>, Fault>;
+
+    /// The readings of main of each project's newest `commits` commits, in the order they were kept, each with its
+    /// project; none in a store that never kept one.
+    fn main_readings(&self, commits: usize) -> Result<Vec<OfProject>, Fault>;
 }
 
 /// How long a connection of the store's waits for another that holds the file before it gives up.
@@ -553,6 +564,12 @@ pub(crate) fn execute(db: &Connection, sql: &str, params: impl Params) -> rusqli
 }
 
 impl Store {
+    /// The newest run of each workflow of each project, by GitHub's number of the run, that the readings of main kept
+    /// are of: where a project's nightly workflows are read from, as the engine starts.
+    pub fn main_runs_kept(&self) -> Result<std::collections::BTreeMap<(String, String), u64>, Fault> {
+        main_readings::newest_runs(&self.db)
+    }
+
     /// The latest row of a switch: whether it is on, who turned it so and when; none where it has no row.
     fn latest(&self, switch: Switch) -> Result<Option<(bool, Pauser, Time)>, Fault> {
         let latest = cached(
@@ -876,6 +893,14 @@ impl Storage for Store {
 
     fn keep_nightly(&mut self, read: &NightlyRead) -> Result<(), Fault> {
         nightly::keep(&self.db, read)
+    }
+
+    fn keep_main_readings(&mut self, run: &MainReadings) -> Result<Vec<work::timed::Reading>, Fault> {
+        main_readings::keep(&mut self.db, run)
+    }
+
+    fn main_readings(&self, commits: usize) -> Result<Vec<OfProject>, Fault> {
+        main_readings::newest(&self.db, commits)
     }
 
     fn retired_pauses(&self) -> Result<Vec<RetiredPause>, Fault> {

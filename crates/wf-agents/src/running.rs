@@ -240,6 +240,14 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         let installed: Vec<(String, String)> = (flows.iter())
             .map(|flow| (flow.name.clone(), web::installed_version(flow)))
             .collect();
+        // The newest run of each nightly workflow whose steps the store holds readings of: the watch reads the runs after it.
+        let kept_runs = match store.main_runs_kept() {
+            Ok(kept) => kept,
+            Err(fault) => {
+                eprintln!("The engine cannot start: {fault}.");
+                return ExitCode::FAILURE;
+            }
+        };
         let (service, inbox) = match Service::open(Box::new(store), flows, carriers, Arc::new(SystemClock)) {
             Ok(opened) => opened,
             Err(fault) => {
@@ -263,8 +271,17 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             // they are, so that what it kept of a workflow the declaration no longer names is not shown.
             if let Some(nightly) = nightly {
                 handle.nightly_declared(&project, nightly.workflows.clone());
-                let handle = handle.clone();
-                tokio::spawn(nightly.run(move |read| handle.nightly(read)));
+                let (says, steps) = (handle.clone(), handle.clone());
+                // The steps the runs of the workflows that report them measured are kept and judged where there are such.
+                let kept: std::collections::BTreeMap<String, u64> = (kept_runs.iter())
+                    .filter(|((of, _), _)| *of == project)
+                    .map(|((_, workflow), run)| (workflow.clone(), *run))
+                    .collect();
+                tokio::spawn(nightly.run_reading_steps(
+                    kept,
+                    move |read| says.nightly(read),
+                    move |run| steps.main_readings(run),
+                ));
             }
             // The first-parent commits of main, with the pull requests each came in by, are kept in memory for the owner's
             // page: what the engine merged is told from what it did not by them.

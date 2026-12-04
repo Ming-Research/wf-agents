@@ -308,22 +308,44 @@ pub const SECONDS_FILES: &str = ".seconds.csv";
 /// The header of a file of seconds: what each row says.
 const SECONDS_HEADER: [&str; 4] = ["command", "step", "unit", "seconds"];
 
-/// What a command of a fast run reports of one step it took: the job that reported it, as the path of its file gives it
+/// The header of a file of seconds a nightly run reports, whose every row says the commit of main it was measured at.
+const COMMIT_SECONDS_HEADER: [&str; 5] = ["commit", "command", "step", "unit", "seconds"];
+
+/// What a command reports of one step it took: the job that reported it, as the path of its file gives it
 /// ([`job_of`]), the command, the step, the unit it worked on (empty for a step that has none) and the single-thread
-/// seconds, in milliseconds.
+/// seconds, in milliseconds; and for a nightly run, the commit of main the row was measured at, which a fast run's
+/// rows do not have.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seconds {
     pub job: String,
+    pub commit: Option<String>,
     pub command: String,
     pub step: String,
     pub unit: String,
     pub millis: u64,
 }
 
-/// The steps the files of an artifact that hold seconds ([`SECONDS_FILES`]) report, each file as CSV with the header
-/// `command,step,unit,seconds`, a row for each step. Fails, saying the file and the line, at the first file that is not
-/// so, and gives nothing of the others: a file that cannot be read is no steps read as none.
+/// The steps the files of an artifact that hold seconds ([`SECONDS_FILES`]) report, as a fast run's commands do: each
+/// file is CSV with the header `command,step,unit,seconds`, a row for each step. Fails, saying the file and the line,
+/// at the first file that is not so, and gives nothing of the others: a file that cannot be read is no steps read as
+/// none.
 pub fn seconds(files: &[(String, Vec<u8>)]) -> Result<Vec<Seconds>, String> {
+    read_seconds(files, false)
+}
+
+/// The steps the files of a nightly run's artifact that hold seconds report, each file as CSV with the header
+/// `commit,command,step,unit,seconds`: a row for each step of each commit of main measured, the commit named on the
+/// row. Fails as [`seconds`] does, and at a row that names no commit.
+pub fn seconds_of_commits(files: &[(String, Vec<u8>)]) -> Result<Vec<Seconds>, String> {
+    read_seconds(files, true)
+}
+
+fn read_seconds(files: &[(String, Vec<u8>)], of_commits: bool) -> Result<Vec<Seconds>, String> {
+    let expected: &[&str] = if of_commits {
+        &COMMIT_SECONDS_HEADER
+    } else {
+        &SECONDS_HEADER
+    };
     let mut out = Vec::new();
     for (path, bytes) in files.iter().filter(|(p, _)| p.ends_with(SECONDS_FILES)) {
         let text = std::str::from_utf8(bytes).map_err(|e| format!("{path} is not UTF-8: {e}"))?;
@@ -332,16 +354,27 @@ pub fn seconds(files: &[(String, Vec<u8>)]) -> Result<Vec<Seconds>, String> {
             Some((_, line)) => super::metrics::values(line).map_err(|why| format!("{path}, line 1: {why}"))?,
             None => return Err(format!("{path} is empty: it has no header line")),
         };
-        if header != SECONDS_HEADER {
+        if header != expected {
             return Err(format!(
                 "{path}: its header is {:?}, not {:?}",
                 header.join(","),
-                SECONDS_HEADER.join(",")
+                expected.join(",")
             ));
         }
         for (at, line) in lines {
             let number = at + 1;
-            let row = super::metrics::values(line).map_err(|why| format!("{path}, line {number}: {why}"))?;
+            let mut row = super::metrics::values(line).map_err(|why| format!("{path}, line {number}: {why}"))?;
+            if row.len() != expected.len() {
+                return Err(format!(
+                    "{path}, line {number}: {} values, and the header names {} columns",
+                    row.len(),
+                    expected.len()
+                ));
+            }
+            let commit = if of_commits { Some(row.remove(0)) } else { None };
+            if commit.as_deref().is_some_and(|commit| commit.trim().is_empty()) {
+                return Err(format!("{path}, line {number}: the row names no commit"));
+            }
             let [command, step, unit, seconds] = <[String; 4]>::try_from(row).map_err(|row| {
                 format!(
                     "{path}, line {number}: {} values, and the header names 4 columns",
@@ -353,6 +386,7 @@ pub fn seconds(files: &[(String, Vec<u8>)]) -> Result<Vec<Seconds>, String> {
                 .ok_or_else(|| format!("{path}, line {number}: the seconds are empty"))?;
             out.push(Seconds {
                 job: job_of(path).to_string(),
+                commit,
                 command,
                 step,
                 unit,
@@ -1175,5 +1209,68 @@ AssertionError: expected 1 to be 2 // Object.is equality
             "test/rust.seconds.csv: its header is \"step,seconds\", not \"command,step,unit,seconds\""
         );
         assert_eq!(refused(""), "test/rust.seconds.csv is empty: it has no header line");
+    }
+
+    // A nightly run's files of seconds name the commit on each row, and are read only as that: a fast run's file, whose
+    // rows name none, is refused by the reading of commits and a file that names commits by the reading of a fast run.
+    #[test]
+    fn the_files_of_seconds_of_a_nightly_run_name_the_commit_of_each_row_and_the_two_kinds_are_not_taken_for_each_other()
+     {
+        let said = seconds_of_commits(&[
+            csv(
+                "whole-rebuild/whole-rebuild.seconds.csv",
+                "commit,command,step,unit,seconds\nc1,whole-rebuild,total,,10.5\nc2,whole-rebuild,compiling,\"a, b\",1.25\n",
+            ),
+            file("whole-rebuild/whole-rebuild.xml", "<testsuites/>"),
+        ])
+        .unwrap();
+        let said: Vec<(&str, &str, &str, &str, &str, u64)> = (said.iter())
+            .map(|s| {
+                (
+                    s.job.as_str(),
+                    s.commit.as_deref().unwrap(),
+                    s.command.as_str(),
+                    s.step.as_str(),
+                    s.unit.as_str(),
+                    s.millis,
+                )
+            })
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("whole-rebuild", "c1", "whole-rebuild", "total", "", 10_500),
+                ("whole-rebuild", "c2", "whole-rebuild", "compiling", "a, b", 1250),
+            ]
+        );
+        let fast = csv("test/rust.seconds.csv", "command,step,unit,seconds\nrust,cargo,,1\n");
+        assert_eq!(
+            seconds_of_commits(&[fast]).unwrap_err(),
+            "test/rust.seconds.csv: its header is \"command,step,unit,seconds\", not \"commit,command,step,unit,seconds\""
+        );
+        let named = csv(
+            "whole-rebuild/whole-rebuild.seconds.csv",
+            "commit,command,step,unit,seconds\nc1,whole-rebuild,total,,1\n",
+        );
+        assert_eq!(
+            seconds(&[named]).unwrap_err(),
+            "whole-rebuild/whole-rebuild.seconds.csv: its header is \"commit,command,step,unit,seconds\", not \"command,step,unit,seconds\""
+        );
+        let none = csv(
+            "whole-rebuild/whole-rebuild.seconds.csv",
+            "commit,command,step,unit,seconds\n,whole-rebuild,total,,1\n",
+        );
+        assert_eq!(
+            seconds_of_commits(&[none]).unwrap_err(),
+            "whole-rebuild/whole-rebuild.seconds.csv, line 2: the row names no commit"
+        );
+        let short = csv(
+            "whole-rebuild/whole-rebuild.seconds.csv",
+            "commit,command,step,unit,seconds\nc1,whole-rebuild,total,1\n",
+        );
+        assert_eq!(
+            seconds_of_commits(&[short]).unwrap_err(),
+            "whole-rebuild/whole-rebuild.seconds.csv, line 2: 4 values, and the header names 5 columns"
+        );
     }
 }

@@ -452,6 +452,11 @@ pub struct Driver {
     /// each project declares now: what says whether main is red on one, or what the engine cannot say of it
     /// ([`nightly`]).
     nightly: nightly::Nightly,
+    /// The steps nightly workflows measured at the commits of main, which no work asked for, as the store keeps them
+    /// (each project's newest [`timed::STEP_HISTORY`] commits as the engine started, and what it kept since): each
+    /// with the project it is of. A step is judged by the history of the same step in these and in the works' runs
+    /// ([`timed::steps_slower`]).
+    main_readings: Vec<store::OfProject>,
     /// Every batch of pauses, by its number, as the store keeps them: when each was pressed.
     batches: BTreeMap<u64, Time>,
     /// Whether the sessions of works that wait are kept warm, as the store keeps it: the engine's own state, which the
@@ -1117,6 +1122,7 @@ impl Driver {
             slots_set.push(record);
         }
         let nightly = nightly::Nightly::new(store.nightly_reads().map_err(Fault::Store)?);
+        let main_readings = store.main_readings(timed::STEP_HISTORY).map_err(Fault::Store)?;
         let mut driver = Driver {
             store,
             flows: by_name,
@@ -1126,6 +1132,7 @@ impl Driver {
             slots,
             slots_set,
             nightly,
+            main_readings,
             batches,
             keep_warm,
             moving_on,
@@ -3538,10 +3545,7 @@ impl Driver {
 
     /// Says, in one observation of the engine's own project for each, every step of the work's last fast run that became
     /// slower and was not said before ([`timed::steps_slower`]), and gives how many it said: what a run adds to the
-    /// history can change what is said of its own steps alone. The observation is of the work whose merge made the commit
-    /// the step became slower from, where the commit names one the engine has; else it is shaped as an architect's, with
-    /// no work. What it said is kept with it, in the same transaction, so that it is not said again. Where the store
-    /// fails, the driver stops.
+    /// history can change what is said of its own steps alone. See [`Driver::say_slower`] for what is said.
     pub fn note_slow_steps(&mut self, now: Time, engine_project: &str, work: WorkNumber) -> Result<usize, Fault> {
         let Some(held) = self.works.get(&work) else {
             return Ok(0);
@@ -3550,13 +3554,65 @@ impl Driver {
             return Ok(0);
         };
         let only = (held.item.project.as_deref(), &last.reading);
-        let slower = timed::steps_slower(
-            self.works.values().flat_map(|held| {
-                let project = held.item.project.as_deref();
-                held.work.timed.iter().map(move |t| (project, &t.reading))
-            }),
-            Some(only),
-        );
+        let slower = timed::steps_slower(self.step_readings(), Some(only));
+        self.say_slower(now, engine_project, slower)
+    }
+
+    /// Takes the readings of main a run of a nightly workflow made: kept in the store where it does not hold them
+    /// already, and held with the rest; then says, as [`Driver::note_slow_steps`] does for a fast run, each step they
+    /// made slower, and gives how many it said. The readings the store held already are neither held again nor judged
+    /// again. Where the store fails, the driver stops.
+    pub fn keep_main_readings(
+        &mut self,
+        now: Time,
+        engine_project: &str,
+        run: store::MainReadings,
+    ) -> Result<usize, Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        let kept = match self.store.keep_main_readings(&run) {
+            Ok(kept) => kept,
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), false);
+                return Err(fault);
+            }
+        };
+        if kept.is_empty() {
+            return Ok(0);
+        }
+        // What the steps of all the readings kept ask of the history is asked at once, as of one reading that holds
+        // them all.
+        let mut only = kept[0].clone();
+        only.steps = kept.iter().flat_map(|reading| reading.steps.iter().cloned()).collect();
+        self.main_readings
+            .extend(kept.into_iter().map(|reading| (run.project.clone(), reading)));
+        let slower = timed::steps_slower(self.step_readings(), Some((Some(run.project.as_str()), &only)));
+        self.say_slower(now, engine_project, slower)
+    }
+
+    /// Every run whose steps are judged, each with the project it is of: those of the works' and those of main.
+    fn step_readings(&self) -> impl Iterator<Item = (Option<&str>, &work::timed::Reading)> {
+        let works = self.works.values().flat_map(|held| {
+            let project = held.item.project.as_deref();
+            held.work.timed.iter().map(move |t| (project, &t.reading))
+        });
+        let mains = self.main_readings.iter().map(|(project, reading)| (Some(project.as_str()), reading));
+        works.chain(mains)
+    }
+
+    /// Says each step in `slower` that was not said before, in one observation of the engine's own project for each, and
+    /// gives how many it said. The observation is of the work whose merge made the commit the step became slower from,
+    /// where the commit names one the engine has; else it is shaped as an architect's, with no work, and the engine's
+    /// own `wait` lists it all the same. What it said is kept with it, in the same transaction, so that it is not said
+    /// again. Where the store fails, the driver stops.
+    fn say_slower(
+        &mut self,
+        now: Time,
+        engine_project: &str,
+        slower: Vec<timed::StepSlower>,
+    ) -> Result<usize, Fault> {
         if slower.is_empty() {
             return Ok(0);
         }

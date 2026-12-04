@@ -172,6 +172,8 @@ pub enum Message {
     },
     /// What the engine read of a nightly workflow of a project on main.
     Nightly { read: store::NightlyRead },
+    /// The steps a run of a nightly workflow measured at commits of main.
+    MainReadings { run: store::MainReadings },
     /// What the watch of a project's main read of its first-parent commits, with the pull requests the host says they came
     /// in by; none where the host has no pull requests; or why it could not.
     MainLine {
@@ -684,6 +686,14 @@ impl Service {
                 if self.driver.keep_nightly(read).map_err(Fault::Driver)? {
                     self.tell_nightly();
                 }
+            }
+            Message::MainReadings { run } => {
+                let now = self.now()?;
+                let said = (self.driver)
+                    .keep_main_readings(now, &self.carriers.engine_project, run)
+                    .map_err(Fault::Driver)?;
+                // The observations changed, which whoever listens is told as with any the engine adds.
+                self.observed |= said > 0;
             }
             Message::NightlyDeclared { project, workflows } => {
                 self.driver.declare_nightly(&project, &workflows);
@@ -1797,6 +1807,13 @@ impl Handle {
     pub fn nightly(&self, read: store::NightlyRead) {
         // default: the send fails only where the loop has ended, as the doc says ("nothing where the loop has ended").
         let _ = self.to.send(Message::Nightly { read });
+    }
+
+    /// Says the steps a run of a nightly workflow measured at commits of main, for the loop to keep and judge; nothing
+    /// where the loop has ended.
+    pub fn main_readings(&self, run: store::MainReadings) {
+        // default: the send fails only where the loop has ended, as the doc says ("nothing where the loop has ended").
+        let _ = self.to.send(Message::MainReadings { run });
     }
 
     /// Says the nightly workflows a project's declaration names, as the engine starts; nothing where the loop has ended.

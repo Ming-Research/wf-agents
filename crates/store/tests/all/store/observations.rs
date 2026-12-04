@@ -69,6 +69,7 @@ fn each_observation_of_a_return_taken_is_kept_once_with_where_it_came_from() {
             round: 1,
         }),
         engine_work: None,
+        slow_step: false,
         kept: at,
         taken_in_by: None,
         handled: false,

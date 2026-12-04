@@ -629,7 +629,7 @@ pub struct StepSlower {
     pub line: f64,
 }
 
-/// The steps of the fast runs that became slower. The runs are grouped by the commit of main they stood on, and the
+/// The steps of the fast runs, and of the readings of main a nightly workflow made, that became slower. The runs are grouped by the commit of main they stood on, and the
 /// commits ordered by when they were made; a step's value in a group is the median of what it took in the group's runs,
 /// and a run that took no such step on that machine has no value there, never none seconds. A step on a machine is
 /// slower from a group where every group from it on, at least [`STEP_RUN_OF`] of them, is past the line of the groups
@@ -667,7 +667,7 @@ pub fn steps_slower<'a>(
             .collect()
     });
     let readings: Vec<(Option<&str>, &Reading)> = readings
-        .filter(|(_, reading)| reading.source == Source::Fast && reading.base.is_some())
+        .filter(|(_, reading)| matches!(reading.source, Source::Fast | Source::Nightly) && reading.base.is_some())
         .collect();
     // The oldest commit of main each project's runs are judged over: the newest [`STEP_HISTORY`] of those its runs stood on.
     let mut commits: BTreeMap<Option<&str>, BTreeSet<Commit>> = BTreeMap::new();

@@ -16,6 +16,9 @@ pub enum Source {
     /// A host's run of the project's check command, which reads no JUnit: it has no job and no test, and says so by
     /// being the record of the run.
     Command,
+    /// A run of a nightly workflow on main that no work asked for, with a reading for each commit of main it measured
+    /// the seconds of steps at: it has no job and no test, and the commit it is a reading of stands on itself.
+    Nightly,
 }
 
 impl Source {
@@ -25,12 +28,13 @@ impl Source {
             Source::Fast => "fast",
             Source::Full => "full",
             Source::Command => "command",
+            Source::Nightly => "nightly",
         }
     }
 
     /// The source a name the store keeps names; none for any other.
     pub fn named(name: &str) -> Option<Source> {
-        [Source::Fast, Source::Full, Source::Command]
+        [Source::Fast, Source::Full, Source::Command, Source::Nightly]
             .into_iter()
             .find(|s| s.as_str() == name)
     }
@@ -135,7 +139,8 @@ impl ShortHow {
 
 /// The commit of main a fast run's commit stood on: the newest commit of main the run's commit contains, as git gives
 /// it when the run is read. A run is judged against the runs that stood on the same commit of main, so that what a merge
-/// made slower is told from what a work made slower on its own.
+/// made slower is told from what a work made slower on its own. A reading of a nightly run, made at a commit of main,
+/// stands on that commit itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Base {
     /// The commit of main, whole.
@@ -162,7 +167,10 @@ pub struct Step {
     pub millis: u64,
 }
 
-/// What one run of the project's CI said of time, before it has a place among the work's records.
+/// What one run of the project's CI said of time, before it has a place among the work's records. A reading of a nightly
+/// workflow on main belongs to no work: its `asking` is `nightly/<GitHub's number of the run>`, its `commit` and the
+/// commit of its `base` are the commit of main the steps were measured at, its `again` is none, and it has no job and no
+/// test.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reading {
     /// What asked for the run, as the host names it (`call/<call>` or `run/<run>/round/<round>`): the same asking

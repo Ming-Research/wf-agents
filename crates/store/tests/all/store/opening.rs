@@ -423,6 +423,19 @@ pub(crate) fn kept_in_flows(minute: &str, works: &[&Work], flows: &[store::KeptF
                     _ => name.as_str(),
                 })
                 .collect();
+            // The steps of a run were named by the work and the place of the run before the runs of main, which no work
+            // asked for, were kept: a new file names them by the run's number, and each is copied to the work and the place
+            // of its run.
+            if table == "timed_steps" && from.contains(&"work") {
+                file.execute(
+                    "INSERT INTO main.timed_steps (work, at, command, step, unit, machine, millis) \
+                     SELECT t.work, t.at, s.command, s.step, s.unit, s.machine, s.millis \
+                     FROM new.timed_steps s JOIN new.timed t ON t.reading = s.reading",
+                    [],
+                )
+                .expect("the steps are copied");
+                continue;
+            }
             let (names, from) = (names.join(", "), from.join(", "));
             file.execute(
                 &format!("INSERT INTO main.{table} ({names}) SELECT {from} FROM new.{table}"),
