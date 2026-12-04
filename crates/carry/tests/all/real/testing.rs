@@ -3,9 +3,11 @@
 //! calls, and once the run's change is all tests the work goes on. A round whose branch cannot be read as it ends
 //! fails, and its work waits.
 
+use std::time::Duration;
+
 use decide::RunId;
 use decide::run::{Failure, Unmet};
-use service::Act;
+use service::{Act, Message};
 use work::{Back, Given};
 
 use crate::real::{FORMED_FILE, Fake, On, Real, ended, git_in};
@@ -149,6 +151,75 @@ async fn what_another_cell_commits_while_the_build_waits_for_its_call_is_none_of
         1,
         "kept once"
     );
+}
+
+// What a round of a line of tests changed is counted from the head of the work it began on, which the work keeps before
+// the round's program is started: the carrier asks the loop to keep it and waits for the answer. While the loop has not
+// answered, no program has been started; once it has taken the head, the program runs, and the run's second round,
+// which follows its first with no other run between, begins on the same head. Fails where the program is started before
+// the carrier has the answer, or the head is not kept for each round. A tenth of a second is waited, nothing taken, for
+// what must not happen; no other test holds the order of the two.
+#[tokio::test]
+async fn the_build_of_a_line_of_tests_is_not_started_before_the_work_has_kept_the_head_it_begins_on() {
+    let fake = Fake {
+        build_beside_tests: true,
+        ..Fake::default()
+    };
+    let mut real = Real::open(On::Testing, fake, None, "true");
+    let work = real.add().await;
+    real.act(work, Act::Resume);
+    let asked = real.until_asked_to_keep_the_head_a_round_began_on().await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let started = |real: &Real| real.calls().iter().any(|call| call.of("Build"));
+    assert!(!started(&real), "the program was started before the head was kept");
+    assert!(
+        real.work(work).began_on.is_empty(),
+        "the head was kept without the loop taking it"
+    );
+    real.take(asked);
+    real.until(|real| ended(&real.decision(work))).await;
+    assert!(started(&real));
+    let kept = real.work(work);
+    let build = real.run_of(work, "build");
+    let rounds: Vec<(usize, Option<String>)> = (kept.began_on.iter())
+        .filter(|began| began.run == build)
+        .map(|began| (began.round, began.head.clone()))
+        .collect();
+    assert_eq!(rounds.len(), 2, "{rounds:?}");
+    assert_eq!(rounds.iter().map(|(round, _)| *round).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(rounds[0].1, rounds[1].1, "the second round began where the first did");
+}
+
+// A round of a line of tests whose head the loop does not keep fails before its program is started, saying why, and its
+// work waits: the round took nothing, and nothing it commits could be told from what was there. Fails where the refusal
+// is passed over and the program is started, or the work goes on.
+#[tokio::test]
+async fn a_round_of_a_line_of_tests_whose_head_the_work_does_not_keep_fails_before_its_program_is_started() {
+    let mut real = Real::open(On::Testing, Fake::default(), None, "true");
+    let work = real.add().await;
+    real.act(work, Act::Resume);
+    let Message::HappenedAndKept { kept: answer, .. } = real.until_asked_to_keep_the_head_a_round_began_on().await
+    else {
+        panic!("the head was not asked of the loop");
+    };
+    answer.send(false).expect("the carrier waits for the answer");
+    real.until(|real| real.failures == 1).await;
+    let kept = real.work(work);
+    let build = real.run_of(work, "build");
+    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(build, 1)) else {
+        panic!("the build's round did not fail: {:?}", kept.back);
+    };
+    assert_eq!(*failure, Failure::Other);
+    assert!(
+        why.contains("the head of the work the round begins on could not be kept: "),
+        "{why}"
+    );
+    assert!(
+        !real.calls().iter().any(|call| call.of("Build")),
+        "its program was started"
+    );
+    assert!(kept.began_on.is_empty());
+    assert!(decide::pause(&kept.records).is_some(), "the work waits");
 }
 
 // The design tree is no test of the project's, so a line that changes only the tests cannot put its forms right: a build

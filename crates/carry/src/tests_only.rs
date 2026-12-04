@@ -383,6 +383,66 @@ mod tests {
         }
     }
 
+    // What a round is counted from is made of what the work keeps: the head the round began on, the head its run's
+    // first round began on (not the round before it), and the files the run's returns before it were sent back for. A
+    // run that began before heads were kept is counted from the latest head the records hold, and a branch that held no
+    // change of its own as a round began is a head too, not a missing record. Fails where the two heads are taken the
+    // one for the other, the run's head is the previous round's, a send-back is left out, or none is taken for no
+    // record. Microseconds, nothing run; the other tests of this module make `Counted` by hand, so none reaches this.
+    #[test]
+    fn what_a_round_is_counted_from_is_what_the_work_keeps_of_where_it_and_its_run_began_and_of_its_send_backs() {
+        let began = |at: u64, run: u64, round: usize, head: Option<&str>| work::BeganOn {
+            at: decide::Seq(at),
+            run: RunId(run),
+            round,
+            head: head.map(str::to_string),
+        };
+        let returned = |paths: &[&str]| work::Back::Returned {
+            dealt_with: Vec::new(),
+            handed: Vec::new(),
+            asks: Vec::new(),
+            found: (paths.iter())
+                .map(|path| decide::run::Unmet::NotATest { path: path.to_string() })
+                .collect(),
+            said: Box::default(),
+            engine: Vec::new(),
+            waits_for: None,
+            read: Vec::new(),
+            seen: Vec::new(),
+            protected: std::collections::BTreeMap::new(),
+            expected: std::collections::BTreeMap::new(),
+        };
+        let mut kept = Work::default();
+        kept.began_on = vec![
+            began(3, 7, 1, Some("aaa")),
+            began(8, 7, 2, Some("bbb")),
+            began(9, 7, 3, Some("ccc")),
+            began(4, 8, 1, None),
+        ];
+        kept.back.insert((RunId(7), 1), returned(&["x.rs"]));
+        kept.back.insert((RunId(7), 2), returned(&["y.rs"]));
+        kept.back.insert((RunId(9), 1), returned(&["other.rs"]));
+        let of = |run: u64, number: usize, start: Option<Option<&str>>, latest: Option<&str>| {
+            let start = start.map(|head| head.map(str::to_string));
+            Counted::of(&kept, (RunId(run), number), start, latest)
+        };
+        let some = |head: &str| Some(head.to_string());
+        // The third round: the head it began on, the run's first round's, and what the returns before it said.
+        assert_eq!(
+            of(7, 3, Some(Some("ccc")), Some("zzz")),
+            counted(&some("ccc"), &some("aaa"), &["x.rs", "y.rs"])
+        );
+        // The first round began where its run did, and nothing was sent back before it.
+        assert_eq!(
+            of(7, 1, Some(Some("aaa")), Some("zzz")),
+            counted(&some("aaa"), &some("aaa"), &[])
+        );
+        // A run that began before heads were kept has no start: it is counted from the latest head the records hold.
+        assert_eq!(of(7, 2, None, Some("zzz")), Counted::from_head(some("zzz")));
+        // A branch that held no change of its own as the run began is a head that is none, which is not no record.
+        assert_eq!(of(8, 1, Some(None), Some("zzz")), counted(&None, &None, &[]));
+    }
+
     /// What the round changed outside the tests as it ends, counted from `counted`.
     async fn found_in_run(repo: &Repo, place: &Place, counted: &Counted) -> Result<Vec<String>, String> {
         let now = work_head(place).await;
