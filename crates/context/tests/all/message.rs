@@ -1676,7 +1676,7 @@ fn a_return_that_would_write_over_a_version_it_never_saw_is_sent_back_with_that_
         "{}",
         test_support::cut(&entered.text, 2_000)
     );
-    assert_eq!(entered.fills, [whole("verdict", over), Fill::SentBack { round: 2 }]);
+    assert_eq!(entered.fills, [Fill::SentBack { round: 2 }, whole("verdict", over)]);
 }
 
 #[test]
