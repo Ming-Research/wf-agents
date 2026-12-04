@@ -22,6 +22,7 @@ mod only_added;
 mod opening;
 mod remarks;
 mod round_trip;
+mod samples;
 mod talk_edges;
 mod talks;
 mod versions;

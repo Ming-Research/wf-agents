@@ -23,7 +23,7 @@ doctest = false
 # crate of the workspace does not have this one in `[dev-dependencies]` or has it in `[dependencies]`, and where this
 # one names what no crate asks for.
 [dependencies]
-axum = { workspace = true, features = ["http1", "json", "query", "tokio"] }
+axum = { workspace = true, features = ["http1", "json", "matched-path", "query", "tokio"] }
 clap = { workspace = true, features = ["derive"] }
 flate2.workspace = true
 futures-util = { workspace = true, features = ["alloc"] }
@@ -33,7 +33,7 @@ hyper-util = { workspace = true, features = ["tokio"] }
 proc-macro2 = { workspace = true, features = ["span-locations"] }
 roxmltree.workspace = true
 rusqlite = { workspace = true, features = ["hooks", "limits"] }
-rustix = { workspace = true, features = ["process"] }
+rustix = { workspace = true, features = ["process", "time"] }
 serde.workspace = true
 serde_ignored.workspace = true
 serde_json.workspace = true

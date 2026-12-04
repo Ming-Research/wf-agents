@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::rejection::{PathRejection, QueryRejection};
+use axum::extract::rejection::{ExtensionRejection, PathRejection, QueryRejection};
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::from_fn;
@@ -83,8 +83,10 @@ pub fn router_over(
     let change =
         move |handle: State<Handle>, by: Extension<Actor>, body: Bytes| change(handle, by, levels.clone(), body);
     let parts = std::sync::Arc::new(std::sync::Mutex::new(crate::system::Parts::default()));
-    let system_now = move |handle: State<Handle>, span: Result<Query<crate::system::Span>, QueryRejection>| {
-        crate::system::system(handle, parts.clone(), span)
+    let system_now = move |handle: State<Handle>,
+                           span: Result<Query<crate::system::Span>, QueryRejection>,
+                           samples: Result<Extension<store::Samples>, ExtensionRejection>| {
+        crate::system::system(handle, parts.clone(), span, samples)
     };
     Router::new()
         .route(
