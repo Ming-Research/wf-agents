@@ -3,7 +3,7 @@
 //! and `GET /api/v1/works/{work}/lines/{line}/sessions/{session}/system`: the system prompt a session began with.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 
 use axum::body::Body;
@@ -549,5 +549,105 @@ async fn the_system_prompt_a_session_began_with_is_given_by_the_session_s_number
         ),
     ] {
         assert_eq!(refused(router, path).await, (none, words.to_string()), "{path}");
+    }
+}
+
+/// The script's agents, whose carrier reads what the agent of the first round of the first work did, and what a round
+/// was told, until `fails` is set, and then cannot read what it kept.
+struct Unreadable {
+    agents: Arc<dyn Rounds>,
+    fails: Arc<AtomicBool>,
+}
+
+/// Why the carrier of [`Unreadable`] cannot read what it kept, as a carrier says it: the file named from the data
+/// directory.
+const UNREADABLE: &str = "rounds/2/1-1.stream.jsonl: Is a directory (os error 21)";
+
+impl Rounds for Unreadable {
+    fn give(&self, round: Round, reply: RoundReply) {
+        self.agents.give(round, reply);
+    }
+
+    fn stop(&self, round: Round, reply: RoundReply) {
+        self.agents.stop(round, reply);
+    }
+
+    fn told(&self, _: WorkNumber, _: RunId, _: usize) -> Result<Told, String> {
+        match self.fails.load(Ordering::SeqCst) {
+            true => Err(UNREADABLE.to_string()),
+            false => Ok(Told::default()),
+        }
+    }
+
+    fn doing(&self, _: WorkNumber, _: RunId, _: usize, from: Mark) -> Result<Doings, String> {
+        if self.fails.load(Ordering::SeqCst) {
+            return Err(UNREADABLE.to_string());
+        }
+        let done = [(1, Doing::Said("Hi.".to_string()))];
+        let read = usize::try_from(from.at).unwrap();
+        Ok(Doings {
+            done: done[read..].to_vec(),
+            next: Mark { attempt: 1, at: 1 },
+        })
+    }
+}
+
+// What a round kept that its carrier cannot read is said by each route that reads it, in the words the carrier gave,
+// as a fault of the engine and not as a round there is none of: what it was told and what its agent did give a 500,
+// and a page following the round is sent one `failed` with why, after which the stream ends, and told before any
+// stream opens where it fails from the start. Fails where a fault of the carrier reads as no round, an empty round or a
+// stream that goes on.
+#[tokio::test(start_paused = true)]
+async fn what_a_round_kept_that_its_carrier_cannot_read_is_said_by_every_route_that_reads_it() {
+    let fails = Arc::new(AtomicBool::new(false));
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let mut carriers = Scripted::new(trial_script()).carriers();
+    carriers.agents = Arc::new(Unreadable {
+        agents: carriers.agents.clone(),
+        fails: fails.clone(),
+    });
+    let running = running_carried(Box::new(store), dir, carriers);
+    let router = &running.router;
+    let item = json!({
+        "title": "Greet the user",
+        "dependsOn": [],
+        "project": "trial",
+        "flow": "trial",
+        "writes": [{ "block": "request", "content": "Greet the user, please.", "value": null }],
+    });
+    assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
+    let resumed = post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
+    assert_eq!(resumed.0, StatusCode::NO_CONTENT);
+    pass(100).await;
+    // A page following the round is sent what its agent did, and then, as the carrier can read no more, why.
+    let path = "/api/v1/works/2/runs/1/rounds/1/doing/stream";
+    let request = Request::builder().uri(path).body(Body::empty()).unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body();
+    let event = |kind: &str, data: serde_json::Value| Some(format!("event: {kind}\ndata: {data}\n\n"));
+    assert_eq!(
+        next_event(&mut body).await,
+        event("done", json!({ "attempt": 1, "kind": "said", "text": "Hi." }))
+    );
+    fails.store(true, Ordering::SeqCst);
+    assert_eq!(
+        next_event(&mut body).await,
+        event("failed", json!({ "error": UNREADABLE }))
+    );
+    assert_eq!(
+        next_event(&mut body).await,
+        None,
+        "the stream ends once it has said why"
+    );
+    // A route that reads the round whole, or opens a stream, says it at once.
+    let cannot = (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        format!("It cannot be shown: {UNREADABLE}."),
+    );
+    for route in ["told", "doing", "doing/stream"] {
+        let path = format!("/api/v1/works/2/runs/1/rounds/1/{route}");
+        assert_eq!(refused(router, &path).await, cannot, "{route}");
     }
 }

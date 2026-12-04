@@ -280,6 +280,19 @@ mod tests {
         assert_eq!(work.version().and_then(|on| on.version.as_deref()), Some("c"));
     }
 
+    // The content kept of a version of a block is read by the block's name after a move only where the version was recorded
+    // before the move: a version recorded after it was recorded under the name the move gives, which the move does not
+    // read again. Fails where the version after the move is renamed by the move too, a name it was not recorded under.
+    #[test]
+    fn a_content_kept_after_a_move_stays_under_the_name_it_was_recorded_by() {
+        let mut work = work();
+        work.contents
+            .insert((BlockId::from("t2_words"), Seq(9)), "after the move".into());
+        work.read(Seq(7), reading(&[], &[("t2_words", "t4_words")]));
+        let contents: Vec<(&str, u64)> = work.contents.keys().map(|(block, at)| (block.as_str(), at.0)).collect();
+        assert_eq!(contents, [("t2_words", 9), ("t4_words", 2)]);
+    }
+
     // A version is named by its files alone: the same files make the same version, and a change of any file another.
     #[test]
     fn a_version_is_named_by_the_digest_of_its_files() {

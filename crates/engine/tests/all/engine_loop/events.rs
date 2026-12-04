@@ -280,6 +280,35 @@ fn a_pull_request_the_host_found_is_kept_once_for_each_and_starts_nothing() {
     assert_eq!(w.work.records.started.len(), started, "no cell runs for it");
 }
 
+// A pull request the host finds again is dropped only while it is the latest one kept, so that the work's latest pull
+// request is the one the host found last: found again after another was kept, it is kept anew, and the same number at
+// another address is another pull request. Fails where a pull request is dropped for being kept before, or for its
+// number alone.
+#[test]
+fn a_pull_request_found_again_after_another_is_kept_anew_and_the_same_number_at_another_address_is_another() {
+    let (mut w, ..) = W::requested();
+    let url = |host: &str, number: u64| format!("https://{host}/o/r/pull/{number}");
+    for (host, number) in [
+        ("github.com", 7),
+        ("github.com", 8),
+        ("github.com", 7),
+        ("github.example", 7),
+    ] {
+        let url = url(host, number);
+        w.on(Event::Pulled { number, url });
+    }
+    let kept: Vec<(u64, &str)> = (w.work.pulls.iter()).map(|p| (p.number, p.url.as_str())).collect();
+    assert_eq!(
+        kept,
+        [
+            (7, url("github.com", 7).as_str()),
+            (8, url("github.com", 8).as_str()),
+            (7, url("github.com", 7).as_str()),
+            (7, url("github.example", 7).as_str()),
+        ]
+    );
+}
+
 // The merge the engine made is kept once for each pair of the commit the check judged and the commit the merge landed, at
 // a place of its own and a moment of its own, and runs no cell: said again where the merge is found made already, it is
 // not kept twice; a merge of another pair is another merge.

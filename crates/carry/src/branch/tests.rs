@@ -177,6 +177,26 @@ async fn a_branch_that_cannot_be_read_is_an_error_to_tell_and_not_a_read_that_to
     assert!(heard.try_recv().is_err(), "nothing is told of what could not be read");
 }
 
+// A head that cannot be kept under the engine's own reference is not taken as read, and says why: it would be lost with
+// its branch while the work held it as read. Once it can be kept, the next read takes it. Fails where the failure of
+// keeping it is dropped, or the version is taken though it was not kept. A reference is made under the one the head is
+// kept under, so that git cannot make that one.
+#[tokio::test]
+async fn a_head_that_cannot_be_kept_is_not_taken_and_is_taken_by_the_read_after_it_can() {
+    let (repo, place) = started().await;
+    let r = &repo.project.repo;
+    let head = commit(&place.dir, "farewell.txt", "Bye.\n");
+    let under = format!("refs/wf-agents/{}/in", place.branch);
+    run(r, &["update-ref", &under, &head]);
+    let mut looking = Looking::of(&reading_the_branch(), &Work::default(), reading(), None);
+    let why = looking.read(&place).await.expect_err("the head cannot be kept");
+    assert!(why.contains(&place.branch), "{why}");
+    run(r, &["update-ref", "-d", &under]);
+    let read = looking.read(&place).await.unwrap();
+    let contents: Vec<&str> = read.iter().map(|(_, content)| content.as_str()).collect();
+    assert_eq!(contents, [head.as_str()]);
+}
+
 // Each new head is kept under the engine's own reference as it is read, so that what the work committed outlives its
 // worktree and its branch, and git's collecting of what no reference holds.
 #[tokio::test]
