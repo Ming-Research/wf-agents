@@ -149,6 +149,9 @@ fn day_of(weeks: &[u64]) -> String {
     let mut starts = weeks.to_vec();
     starts.sort_unstable();
     starts.dedup();
+    if starts.is_empty() {
+        return format!("time / {DAY} * {DAY}");
+    }
     let mut sql = String::from("CASE");
     for start in starts.iter().rev() {
         sql.push_str(&format!(

@@ -27,6 +27,8 @@ page = { path = "../page" }
 program = { path = "../program" }
 serde.workspace = true
 serde_json.workspace = true
+# The processor time the engine's own process has used, which its sampling of its load reads.
+rustix = { workspace = true, features = ["time"] }
 service = { path = "../service" }
 store = { path = "../store" }
 # The check of the settings makes a directory of its own, for the flows and the program's settings it reads, and removes it.
@@ -42,7 +44,7 @@ proc-macro2 = { workspace = true, features = ["span-locations"] }
 # store as it was before a migration, which no function of the store's makes.
 rusqlite.workspace = true
 # The tests of the engine as a program send it a signal.
-rustix = { workspace = true, features = ["process", "time"] }
+rustix = { workspace = true, features = ["process"] }
 syn = { workspace = true, features = ["full", "visit"] }
 test_support = { path = "../test_support" }
 third-party = { path = "../third-party" }

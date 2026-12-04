@@ -29,7 +29,7 @@ fn counted(requests: &Requests) -> Router {
                 "late"
             }),
         )
-        .route("/never", get(|| std::future::pending::<&'static str>()))
+        .route("/never", get(std::future::pending::<&'static str>))
         .fallback(|| async { "a file of the page" });
     web::load::counting(router, requests.clone())
 }
