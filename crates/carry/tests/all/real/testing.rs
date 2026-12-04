@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use decide::RunId;
 use decide::run::{Failure, Unmet};
+use engine::Event;
 use service::{Act, Message};
 use work::{Back, Given};
 
@@ -198,25 +199,26 @@ async fn a_round_of_a_line_of_tests_whose_head_the_work_does_not_keep_fails_befo
     let mut real = Real::open(On::Testing, Fake::default(), None, "true");
     let work = real.add().await;
     real.act(work, Act::Resume);
-    let Message::HappenedAndKept { kept: answer, .. } = real.until_asked_to_keep_the_head_a_round_began_on().await
+    let Message::HappenedAndKept {
+        event: Event::BeganOn { run, round, .. },
+        kept: answer,
+        ..
+    } = real.until_asked_to_keep_the_head_a_round_began_on().await
     else {
         panic!("the head was not asked of the loop");
     };
     answer.send(false).expect("the carrier waits for the answer");
-    real.until(|real| real.failures == 1).await;
+    let started = |real: &Real| real.calls().iter().any(|call| call.of("Build"));
+    real.until(|real| real.failures == 1 || started(real)).await;
+    assert!(!started(&real), "its program was started");
     let kept = real.work(work);
-    let build = real.run_of(work, "build");
-    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(build, 1)) else {
-        panic!("the build's round did not fail: {:?}", kept.back);
+    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(run, round)) else {
+        panic!("the round did not fail: {:?}\n{}", kept.back, real.standing());
     };
     assert_eq!(*failure, Failure::Other);
     assert!(
         why.contains("the head of the work the round begins on could not be kept: "),
         "{why}"
-    );
-    assert!(
-        !real.calls().iter().any(|call| call.of("Build")),
-        "its program was started"
     );
     assert!(kept.began_on.is_empty());
     assert!(decide::pause(&kept.records).is_some(), "the work waits");

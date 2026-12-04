@@ -412,13 +412,15 @@ mod tests {
             protected: std::collections::BTreeMap::new(),
             expected: std::collections::BTreeMap::new(),
         };
-        let mut kept = Work::default();
-        kept.began_on = vec![
-            began(3, 7, 1, Some("aaa")),
-            began(8, 7, 2, Some("bbb")),
-            began(9, 7, 3, Some("ccc")),
-            began(4, 8, 1, None),
-        ];
+        let mut kept = Work {
+            began_on: vec![
+                began(3, 7, 1, Some("aaa")),
+                began(8, 7, 2, Some("bbb")),
+                began(9, 7, 3, Some("ccc")),
+                began(4, 8, 1, None),
+            ],
+            ..Work::default()
+        };
         kept.back.insert((RunId(7), 1), returned(&["x.rs"]));
         kept.back.insert((RunId(7), 2), returned(&["y.rs"]));
         kept.back.insert((RunId(9), 1), returned(&["other.rs"]));
