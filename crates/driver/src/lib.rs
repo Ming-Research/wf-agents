@@ -1363,7 +1363,7 @@ impl Driver {
                         continue;
                     };
                     let leave = (room, gate.clone());
-                    let paused = match step(store.as_mut(), held, policy.as_ref(), now, event, room, gate, None) {
+                    let paused = match step(store.as_mut(), held, policy.as_ref(), now, event, (room, gate), None) {
                         Ok((effects, _)) => {
                             todos.extend(effects.into_iter().map(|effect| held.todo(effect)));
                             continue;
@@ -2237,8 +2237,7 @@ impl Driver {
             self.policy.as_ref(),
             now,
             event,
-            room,
-            gate,
+            (room, gate),
             acted,
         ) {
             Ok((effects, _)) => todos.extend(effects.into_iter().map(|effect| held.todo(effect))),
@@ -3390,10 +3389,9 @@ impl Driver {
             if self.step_with(
                 now,
                 number,
-                (Source::Look, Event::Look),
+                (Source::Look, Event::Look, None),
                 false,
                 holding,
-                None,
                 &mut todos,
             )? {
                 holding = self.holding();
@@ -3427,21 +3425,20 @@ impl Driver {
         todos: &mut Vec<Todo>,
     ) -> Result<(), Fault> {
         let holding = self.holding();
-        self.step_with(now, number, (from, event), slot, holding, acted, todos)
+        self.step_with(now, number, (from, event, acted), slot, holding, todos)
             .map(|_| ())
     }
 
     /// Gives one thing that happened to a work that has not ended to the engine's loop, as [`Driver::step_one`] does,
-    /// the waits every work shares and the stop of the engine holding those `holding` says. Gives whether the work
-    /// changed as the driver holds it.
+    /// the waits every work shares and the stop of the engine holding those `holding` says; `acted` says who did it
+    /// where a person did. Gives whether the work changed as the driver holds it.
     fn step_with(
         &mut self,
         now: Time,
         number: WorkNumber,
-        (from, event): (Source, Event),
+        (from, event, acted): (Source, Event, Option<&Acted>),
         slot: bool,
         holding: Gate,
-        acted: Option<&Acted>,
         todos: &mut Vec<Todo>,
     ) -> Result<bool, Fault> {
         let (room, gate) = (self.room(Some(number), slot, now), self.hold_with(number, holding));
@@ -3459,8 +3456,7 @@ impl Driver {
             self.policy.as_ref(),
             now,
             event,
-            room,
-            gate,
+            (room, gate),
             acted,
         ) {
             Ok((effects, changed)) => {
@@ -3583,8 +3579,7 @@ impl Driver {
                 self.policy.as_ref(),
                 now,
                 event,
-                room,
-                gate,
+                (room, gate),
                 None,
             ) {
                 Ok((effects, _)) => {
@@ -4277,8 +4272,7 @@ impl Driver {
                 self.policy.as_ref(),
                 now,
                 Event::Look,
-                room,
-                gate,
+                (room, gate),
                 None,
             ) {
                 Ok((effects, _)) => {
@@ -4343,8 +4337,7 @@ impl Driver {
                 self.policy.as_ref(),
                 now,
                 Event::Look,
-                room,
-                gate,
+                (room, gate),
                 None,
             ) {
                 Ok((effects, _)) => {
@@ -4641,8 +4634,7 @@ fn step(
     policy: Option<&Policy>,
     now: Time,
     event: Event,
-    room: Room,
-    gate: Hold,
+    (room, gate): (Room, Hold),
     acted: Option<&Acted>,
 ) -> Result<(Vec<Effect>, bool), Halt> {
     let before = held.work.tick();
@@ -4767,7 +4759,7 @@ fn pause_in(
         waits_for: Vec::new(),
         batch: None,
     };
-    match step(store, held, policy, now, paused, room, gate, None) {
+    match step(store, held, policy, now, paused, (room, gate), None) {
         Ok((effects, _)) => Ok(effects.into_iter().map(|effect| held.todo(effect)).collect()),
         Err(Halt::Refused(_) | Halt::Unsaved(_)) => {
             let mut kept = store.load(held.head.number)?;

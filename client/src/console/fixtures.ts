@@ -1301,8 +1301,8 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
       }
     },
     // What is said is refused as the engine refuses it, and else kept as an entry of the item's work at its next place.
-    // The owner's words follow an item not followed, from there on, so that nothing said before them is new; the
-    // architect's are new in an item followed.
+    // The page is the owner's, so what is said here is the owner's words, which follow an item not followed, from there
+    // on, so that nothing said before them is new.
     sayInTalk: (item, said) => {
       try {
         const s = itemFound(item).work;
@@ -1313,14 +1313,13 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
             `The message says the talk was read up to message ${said.after}, and the talk holds ${kept.length}.`,
           );
         const n = kept.length + 1;
-        talks.set(item, [...kept, { n, at: Date.now(), from: said.from, after: said.after, text: said.text }]);
+        talks.set(item, [...kept, { n, at: Date.now(), from: 'owner', after: said.after, text: said.text }]);
         s.seen = (s.seen ?? 0) + 1;
-        if (said.from === 'owner' && s.followed !== true) {
+        if (s.followed !== true) {
           s.followed = true;
           s.news = [];
           s.seen += 1;
         }
-        if (said.from === 'architect' && s.followed === true) s.news = [...(s.news ?? []), { kind: 'talk', n }];
         s.last = Date.now();
         told(s.number);
         return Promise.resolve({ n });
