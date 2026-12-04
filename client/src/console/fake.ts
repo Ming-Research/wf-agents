@@ -100,11 +100,11 @@ export function fakeShown(count: number): Shown[] {
               : {
                   kind: 'waits',
                   at: 'implement',
-                  on: [{ kind: 'call', call: 1, who: 'owner', what: { kind: 'atLimit', limit: { of: 'returns', sentBack: 2 } } }],
+                  on: [{ kind: 'halt', halt: 1, who: 'owner', what: { kind: 'atLimit', limit: { of: 'returns', sentBack: 2 } } }],
                 },
           state: i.state === 'working' ? 'running' : 'owner',
           paused: null,
-          waits: i.state === 'working' ? [] : [{ key: 'limit', why: '?', ends: { kind: 'goOn', call: 1 } }],
+          waits: i.state === 'working' ? [] : [{ key: 'limit', why: '?', ends: { kind: 'goOn', halt: 1 } }],
           bar: 'mmmtt..mmm',
           sentBack: i.id % 13 === 0 ? 2 : 0,
           cells: cells.map(

@@ -94,7 +94,7 @@ fn a_sample_is_kept_with_how_long_the_loop_was_busy_summed_from_each_thing_it_to
     for _ in 0..3 {
         trial
             .service
-            .take(Message::MainUnread {
+            .take(Message::MainUnreadable {
                 project: "trial".to_string(),
                 why: "no".to_string(),
             })
@@ -135,7 +135,7 @@ async fn a_stretch_whose_processor_cannot_be_read_is_covered_by_the_next_with_wh
         &Arc::new(TokioClock::new(START)),
         &Arc::new(Mutex::new(BTreeSet::new())),
         (None, None, &Forks::default()),
-        &Scripted::calls(),
+        &Scripted::halts(),
     );
     let cpu = Readings(VecDeque::from([
         Ok(1_000),
@@ -179,7 +179,7 @@ async fn sampling_does_not_begin_where_the_processor_cannot_be_read_at_the_start
         &Arc::new(TokioClock::new(START)),
         &Arc::new(Mutex::new(BTreeSet::new())),
         (None, None, &Forks::default()),
-        &Scripted::calls(),
+        &Scripted::halts(),
     );
     let cpu = Readings(VecDeque::from([Err("no reading".to_string())]));
     sampling::run(service.handle(), Box::new(cpu), Box::new(Vec::new), sampling::EVERY).await;

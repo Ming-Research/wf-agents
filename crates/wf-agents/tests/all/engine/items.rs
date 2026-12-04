@@ -46,7 +46,7 @@ fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
     let now = engine.until(&["show", "2"], |line| line.starts_with("Now: waits"));
     assert_eq!(
         now,
-        "Now: waits at plan for the owner to answer call 2: its run reached its limit, 2 returns having been sent back."
+        "Now: waits at plan for the owner to answer halt 2: its run reached its limit, 2 returns having been sent back."
     );
     let shown = engine.says(&["show", "2"]);
     assert!(
@@ -59,11 +59,11 @@ fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
         shown.contains("\n  request: 1 version, the latest 23 characters, by the owner\n"),
         "{shown}"
     );
-    assert!(shown.contains("\n  run 1 of plan: 3 rounds, calls 2, open"), "{shown}");
+    assert!(shown.contains("\n  run 1 of plan: 3 rounds, halts 2, open"), "{shown}");
 
     assert_eq!(
-        engine.says(&["let-go", "2", "--call", "2"]),
-        "The run of work W2 whose call 2 was at its limit goes on.\n"
+        engine.says(&["let-go", "2", "--halt", "2"]),
+        "The run of work W2 whose halt 2 was at its limit goes on.\n"
     );
     engine.until(&["list", "--all"], |line| {
         plain_line(line) == "#2 (project script) \"Greet the user\" at level 1, W2 on trial: merged"
@@ -78,8 +78,8 @@ fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
         )
     );
     assert_eq!(
-        engine.refuses(&["let-go", "2", "--call", "2"]),
-        "Call 2 has its result already.\n"
+        engine.refuses(&["let-go", "2", "--halt", "2"]),
+        "Halt 2 has its result already.\n"
     );
     // A work that merged is not cancelled, and is not said to be.
     assert_eq!(
@@ -372,7 +372,7 @@ fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_stays_so_
     // not ended does not.
     engine.says(&["resume", "2"]);
     engine.until(&["show", "2"], |line| line.starts_with("Now: waits"));
-    engine.says(&["let-go", "2", "--call", "2"]);
+    engine.says(&["let-go", "2", "--halt", "2"]);
     engine.until(&["list", "--followed"], |line| {
         plain_line(line) == "#2 (project script) \"Greet the user\" at level 1, W2 on trial, followed: merged"
     });

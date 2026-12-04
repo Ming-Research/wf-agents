@@ -14,17 +14,22 @@ fn a_cell_that_asked_for_calls_waits_until_every_result_is_in_and_is_then_entere
     // The return asks for two calls, one the owner answers.
     let run = w.open("research");
     w.returns("research");
-    let tool = CallId(90);
-    let question = CallId(91);
+    let tool = HaltId(90);
+    let question = HaltId(91);
     for (call, on) in [(tool, None), (question, Some(Who::Owner))] {
         let at = w.tick();
-        w.records.called.push(decide::Called { call, run, on, at });
+        w.records.halted.push(decide::Halted {
+            halt: call,
+            run,
+            on,
+            at,
+        });
     }
     w.finish_dealing("research", &[], &[]);
     let waits = vec![
-        Waited::Call { call: tool, on: None },
-        Waited::Call {
-            call: question,
+        Waited::Halt { halt: tool, on: None },
+        Waited::Halt {
+            halt: question,
             on: Some(Who::Owner),
         },
     ];
@@ -34,8 +39,8 @@ fn a_cell_that_asked_for_calls_waits_until_every_result_is_in_and_is_then_entere
         w.decide(),
         wait(
             "research",
-            vec![Waited::Call {
-                call: question,
+            vec![Waited::Halt {
+                halt: question,
                 on: Some(Who::Owner)
             }]
         )

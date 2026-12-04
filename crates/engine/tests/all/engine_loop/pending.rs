@@ -48,7 +48,7 @@ fn nothing_is_pending_once_the_work_is_cancelled_what_was_to_be_undone_is_done_a
     let (mut w, write, _) = W::requested();
     let call = calls_of(&w.returns(write, Came::asks(vec![tool("a")])))[0].0;
     w.on(Event::Cancelled { why: None });
-    assert_eq!(pending(&w.flow, &w.work), vec![Effect::Withdraw { call }]);
+    assert_eq!(pending(&w.flow, &w.work), vec![Effect::Withdraw { halt: call }]);
     w.done(call);
     let release = Effect::Release {
         end: decide::End::Cancelled,

@@ -3,11 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::run::{Failure, Unmet};
-use decide::{BlockId, CallId, CellId, End, Heard, Hindrance, Obstacle, Outsider, Pauser, Retry, RunId, Seq};
+use decide::{BlockId, CellId, End, HaltId, Heard, Hindrance, Obstacle, Outsider, Pauser, Retry, RunId, Seq};
 use flow::{Compiled, Kind};
 
 use work::{
-    Ask, Call, Fill, Given, Handed, Left, Measures, Question, RanOn, Reading, Said, Short, Spent, Time, Took, Why,
+    Ask, Fill, Given, Halt, Handed, Left, Measures, Question, RanOn, Reading, Said, Short, Spent, Time, Took, Why,
 };
 
 use crate::remark::NoRemark;
@@ -109,12 +109,12 @@ pub enum Event {
         hindrance: Option<Hindrance>,
         spent: Spent,
     },
-    /// The call has its result.
-    Done { call: CallId, result: String },
+    /// The halt has its result.
+    Done { halt: HaltId, result: String },
     /// The host could not carry the call out for now, for this reason, and says when it may be asked for again where it
     /// knows: the call has no result yet, and the engine holds it until a wait of its own has (crate `decide`, `Held`).
     Held {
-        call: CallId,
+        halt: HaltId,
         obstacle: Obstacle,
         retry: Option<Retry>,
     },
@@ -217,7 +217,7 @@ pub enum Event {
     /// workflow kept from their end, as [`work::ShortOfTime`] says: kept with the work, said before the call's result,
     /// and once for the call.
     ShortOfTime {
-        call: CallId,
+        call: HaltId,
         budget: u64,
         tests: Vec<Short>,
     },
@@ -319,12 +319,12 @@ pub enum Effect {
         number: usize,
         given: Given,
     },
-    /// This call is made.
-    Call { call: CallId, run: RunId, what: Call },
-    /// This call is withdrawn: its run was abandoned, or its work ended before its cell was entered for its result.
-    /// It is to be done until the call is said to have its result, which is then that it was withdrawn, or whatever
+    /// This halt is made.
+    Halt { halt: HaltId, run: RunId, what: Halt },
+    /// This halt is withdrawn: its run was abandoned, or its work ended before its cell was entered for its result.
+    /// It is to be done until the halt is said to have its result, which is then that it was withdrawn, or whatever
     /// came back before it could be.
-    Withdraw { call: CallId },
+    Withdraw { halt: HaltId },
     /// What the owner said, or the turning of the owner to a cell before the run's, is to be told to the round of this
     /// run under way, after its next use of one of its program's own tools ([`Telling`]). Once the round was given it,
     /// its carrier says so with its `versions` ([`Event::SaidToRound`]); what reached no round before it ended stays
@@ -451,10 +451,10 @@ pub enum Refused {
     NoRoundUnderWay(RunId),
     /// The work has no such run, or the run has no such round that began.
     NoSuchRound { run: RunId, round: usize },
-    /// The work has no such call.
-    NoSuchCall(CallId),
-    /// The call has its result already.
-    AlreadyDone(CallId),
+    /// The work has no such halt.
+    NoSuchHalt(HaltId),
+    /// The halt has its result already.
+    AlreadyDone(HaltId),
     /// The flow has no cell on such a line.
     NoSuchLine(String),
     /// The work has not ended, or something of it is still under way: it has nothing to let go yet.

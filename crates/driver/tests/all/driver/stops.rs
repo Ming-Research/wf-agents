@@ -91,14 +91,14 @@ fn act(h: &H, s: usize) -> Option<Act> {
         15 => {
             let kept = h.d().work(w(6)).expect("the work is there");
             let r = &kept.work.records;
-            let call = (r.called.iter())
-                .find(|c| !r.done.iter().any(|d| d.call == c.call))
+            let call = (r.halted.iter())
+                .find(|c| !r.done.iter().any(|d| d.halt == c.halt))
                 .expect("the call waits")
-                .call;
+                .halt;
             Act::On(
                 w(6),
                 Event::Done {
-                    call,
+                    halt: call,
                     result: "By name.".to_string(),
                 },
             )
@@ -155,12 +155,12 @@ fn answer(h: &H, s: usize) -> Option<Act> {
                 spent: spent(s as u64),
             }
         }
-        Effect::Call { call, .. } => Event::Done {
-            call,
+        Effect::Halt { halt: call, .. } => Event::Done {
+            halt: call,
             result: format!("the result of {}", call.0),
         },
-        Effect::Withdraw { call } => Event::Done {
-            call,
+        Effect::Withdraw { halt: call } => Event::Done {
+            halt: call,
             result: "withdrawn".to_string(),
         },
         Effect::Stop { run } => Event::Returned {
@@ -297,7 +297,7 @@ fn straight() -> (Ending, Vec<usize>) {
         ],
         "the history did not end as it was written to"
     );
-    for kind in ["Stop", "Withdraw", "SentBack", "Results", "Call"] {
+    for kind in ["Stop", "Withdraw", "SentBack", "Results", "Halt"] {
         let mut given = ending.ever.iter().chain(&ending.undone);
         assert!(given.any(|k| k.contains(kind)), "nothing of the kind {kind} was given");
     }

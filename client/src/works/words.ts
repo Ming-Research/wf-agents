@@ -4,10 +4,10 @@
 // names of the marks are the table's (`marks.tsx`).
 
 import type {
-  Call,
-  CallRow,
+  HaltRow,
   Cause,
   Failure,
+  Halt,
   HeldCall,
   Limit,
   Line,
@@ -31,7 +31,7 @@ import { waitsOf } from './waiting';
 /// What a list grouped by project says where the installation's projects could not be read: why, and that the list holds
 /// only the projects of its rows. One text for every page that groups by project (the console, the works, the
 /// observations).
-export const projectsUnread = (why: string): string =>
+export const projectsUnreadable = (why: string): string =>
   `The page could not read the installation's projects: ${why}. A project with no item yet is not listed.`;
 
 /// A piece of a line of words: the page's own words, a name or a value as the files write it, drawn in monospace, or a
@@ -255,19 +255,19 @@ export const obstacleWords = (obstacle: Obstacle): string =>
     network: 'the network failed',
   })[obstacle];
 
-/// What a call is, in a line.
-export function callWords(call: Call): string {
-  switch (call.kind) {
+/// What a halt is, in a line.
+export function haltWords(halt: Halt): string {
+  switch (halt.kind) {
     case 'tool':
-      return `the tool ${call.name}`;
+      return `the tool ${halt.name}`;
     case 'question':
-      return `a question to ${personWords(call.who)}`;
+      return `a question to ${personWords(halt.who)}`;
     case 'atLimit':
-      return `the owner letting the run go on at its limit (${limitWords(call.limit)})`;
+      return `the owner letting the run go on at its limit (${limitWords(halt.limit)})`;
     case 'wait':
-      return call.obstacle
-        ? `the engine's wait until ${clock(call.until)}, before the round the host kept from running is tried again: ${obstacleWords(call.obstacle)} (${call.failed} in a row)`
-        : `the engine's wait until ${clock(call.until)}, before a round that failed in passing is tried again (${call.failed} in a row)`;
+      return halt.obstacle
+        ? `the engine's wait until ${clock(halt.until)}, before the round the host kept from running is tried again: ${obstacleWords(halt.obstacle)} (${halt.failed} in a row)`
+        : `the engine's wait until ${clock(halt.until)}, before a round that failed in passing is tried again (${halt.failed} in a row)`;
   }
 }
 
@@ -278,7 +278,7 @@ export function failureWords(failure: Failure): string {
       return 'in passing';
     case 'held':
       return 'the host only kept it from running for now';
-    case 'unread':
+    case 'unreadable':
       return 'what came back could not be read';
     case 'flagged':
       return "the service's safety check flagged it";
@@ -361,11 +361,11 @@ export function heldCallWords(tool: string, held: HeldCall): string {
 /// What a work waits for, in words; a question's own words are shown beside them, in full.
 export function waitedWords(waited: Waited): string {
   switch (waited.kind) {
-    case 'call': {
+    case 'halt': {
       const what = waited.what;
       if (what.kind === 'question') return `${personWords(what.who)}'s answer to a question`;
       if (what.kind === 'atLimit') return `the owner to let the run go on: it reached its limit, ${limitWords(what.limit)}`;
-      if (what.kind === 'wait') return callWords(what);
+      if (what.kind === 'wait') return haltWords(what);
       if (waited.held) return heldCallWords(what.name, waited.held);
       return `the result of the tool ${what.name}${waited.who ? ` from ${personWords(waited.who)}` : ''}`;
     }
@@ -423,7 +423,7 @@ export function itemsWords(items: number[]): string {
 /// that waits for anyone but the owner is waiting for them, by name (`waitingFor`).
 export const STATE = {
   owner: 'Waiting for you',
-  halted: 'Halted',
+  stuck: 'Stuck',
   /// The engine could not work the state out; the engine goes on with the work.
   broken: 'Broken',
   paused: 'Paused',
@@ -555,7 +555,7 @@ export const MESSAGE_BOX = {
 /// pointing at the mark of the owner's own message, whether the architect has answered it.
 export const TALK_WORDS = {
   reading: 'Reading the talk',
-  unread: (why: string): string => `The page could not read the talk: ${why}`,
+  unreadable: (why: string): string => `The page could not read the talk: ${why}`,
   box: 'What to say to the architect',
   answered: 'The architect has answered it',
   waiting: 'The architect has not answered it yet',
@@ -570,7 +570,7 @@ export const REMARK_WORDS = { before: 'on what was asked before' } as const;
 /// what waits on the owner, which the engine's list says.
 function whoGives(w: Waited): string | null {
   switch (w.kind) {
-    case 'call':
+    case 'halt':
       return w.who === null ? 'the engine' : null;
     case 'new':
     case 'precondition': {
@@ -596,7 +596,7 @@ function whoGives(w: Waited): string | null {
   }
 }
 
-/// The tone a work's state takes: red for a work that waits for the owner and for one halted, a stop either way; the
+/// The tone a work's state takes: red for a work that waits for the owner and for one stuck, a stop either way; the
 /// yellow of a call for one that waits for the calls of tools the engine carries out.
 export type Tone = 'running' | 'calling' | 'owner' | 'failed' | 'quiet' | 'done';
 
@@ -670,8 +670,8 @@ export function waitsItsTurn(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits
 }
 
 /// Whether a wait is for the result of a tool's call the engine carries out.
-const engineToolCall = (w: Waited): w is Extract<Waited, { kind: 'call' }> & { what: { kind: 'tool' } } =>
-  w.kind === 'call' && w.who === null && w.what.kind === 'tool';
+const engineToolCall = (w: Waited): w is Extract<Waited, { kind: 'halt' }> & { what: { kind: 'tool' } } =>
+  w.kind === 'halt' && w.who === null && w.what.kind === 'tool';
 
 /// What a work that waits for calls of tools waits for, the word of its state, in pieces: each tool by its name, and
 /// where it runs: in CI, a link to its run, where the engine gives the run's link, else by the engine. `Waiting for
@@ -730,7 +730,7 @@ export type StateKey = keyof typeof STATE | 'calling';
 
 /// The state of a work, which the engine works out once and gives as `state` (`State::of` of the engine): the page
 /// takes the tone and the word of the catalogue for the key, and the cell from what the work does now. Of the engine's
-/// states, a wait on the owner is waiting for you; a fault and a stalled work are halted; a state the engine could not
+/// states, a wait on the owner is waiting for you; a fault and a stalled work are stuck; a state the engine could not
 /// work out is broken; a pause of the work, by itself or in a batch, is a pause, or not started where no round of
 /// the work has begun; an agent's round under way is running; the calls of tools the engine carries out for a
 /// cell, and the act of an engine cell under way, which the engine carries out as it does a call and marks its cell so,
@@ -763,8 +763,8 @@ export function stateOf(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, t
       return { tone: 'quiet', word: STATE.paused, which, cell };
     case 'notStarted':
       return { tone: 'quiet', word: STATE.notStarted, which, cell };
-    case 'halted':
-      return { tone: 'failed', word: STATE.halted, which, cell };
+    case 'stuck':
+      return { tone: 'failed', word: STATE.stuck, which, cell };
     case 'broken':
       return { tone: 'failed', word: STATE.broken, which, cell };
     case 'merged':
@@ -775,11 +775,11 @@ export function stateOf(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, t
 }
 
 /// The states the list of works tells apart, in the order of its column of states and of the buttons that filter it:
-/// waiting for the owner, halted (a state that cannot be worked out with it), running, waiting for another (the calls
+/// waiting for the owner, stuck (a state that cannot be worked out with it), running, waiting for another (the calls
 /// of tools among it), paused, not started, merged and cancelled. Each is a key of the catalogue, which names it.
 export const LISTED_STATES = [
   'owner',
-  'halted',
+  'stuck',
   'running',
   'waiting',
   'paused',
@@ -794,7 +794,7 @@ export type ListedState = (typeof LISTED_STATES)[number];
 export function listedState(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>): ListedState {
   const { tone, which } = stateOf(s);
   if (tone === 'owner') return 'owner';
-  if (tone === 'failed') return 'halted';
+  if (tone === 'failed') return 'stuck';
   if (tone === 'running') return 'running';
   if (tone === 'done') return 'merged';
   if (which === 'cancelled' || which === 'notStarted' || which === 'paused') return which;
@@ -805,7 +805,7 @@ export function listedState(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'
 /// take; the calls of tools, among those waiting for another, take a tone of their own.
 export const LISTED_TONES: Record<ListedState, Tone> = {
   owner: 'owner',
-  halted: 'failed',
+  stuck: 'failed',
   running: 'running',
   waiting: 'quiet',
   paused: 'quiet',
@@ -869,8 +869,8 @@ export const ORDER_WORDS: Record<OrderBy, Record<Way, string>> = {
   item: { descending: 'Order by item, the newest first', ascending: 'Order by item, the oldest first' },
   title: { ascending: 'Order by title, from A to Z', descending: 'Order by title, from Z to A' },
   state: {
-    ascending: 'Order by state: waiting for you, halted, running, waiting, paused, not started, merged, cancelled',
-    descending: 'Order by state: cancelled, merged, not started, paused, waiting, running, halted, waiting for you',
+    ascending: 'Order by state: waiting for you, stuck, running, waiting, paused, not started, merged, cancelled',
+    descending: 'Order by state: cancelled, merged, not started, paused, waiting, running, stuck, waiting for you',
   },
   level: {
     descending: 'Order by level, the highest first, those with none last',
@@ -905,9 +905,9 @@ export const NO_LEVEL = {
   cellLevel: 'It stands at no cell an agent runs at, or the engine cannot say its level',
 } as const;
 
-/// What a figure of a work holds where the engine could not read the records it is made from (`Summary.unread`), and why,
+/// What a figure of a work holds where the engine could not read the records it is made from (`Summary.unreadable`), and why,
 /// on pointing at it.
-export const UNREAD = {
+export const UNREADABLE_FIGURE = {
   shown: '–',
   title: 'The engine could not read the records this is made from; the state says why',
 } as const;
@@ -951,7 +951,7 @@ export const nowTone = (s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>): 
 /// to be one; the run is a way round only when every one of its causes is (`wayRound`).
 export function causeRest(cause: Cause, wayRound = false): string {
   if (cause.kind === 'noRecord') return 'it had not run before';
-  if (cause.kind === 'results') return `the results of the ${plural(cause.calls.length, 'call')} it asked for came back`;
+  if (cause.kind === 'results') return `the results of the ${plural(cause.halts.length, 'call')} it asked for came back`;
   const how =
     cause.workedFrom === null ? 'new to it' : `changed since the v${cause.workedFrom} it last worked from`;
   const behind = cause.behind ? `, written by a cell after it${wayRound ? ': a way round' : ''}` : '';
@@ -1001,7 +1001,7 @@ export function ranLast(run: Pick<Run, 'rounds'>): RanOn | null {
 
 /// A call's state in words: when it was made and, once it has one, when its result came; a call with no result of a
 /// run that was abandoned was withdrawn with it.
-export function callState(row: CallRow, abandoned = false): string {
+export function callState(row: HaltRow, abandoned = false): string {
   const made = `made ${clock(row.made)}`;
   if (row.done !== null) return `${made}, done in ${duration(row.done - row.made)}`;
   return abandoned ? `${made}, withdrawn with its run` : `${made}, no result yet`;

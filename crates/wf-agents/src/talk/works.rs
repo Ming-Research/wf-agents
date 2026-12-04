@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use flow::agents::sentence;
 use hyper::Method;
 use web::works::{
-    Act, Back, Call, CellState, Dependency, ItemHistory, Items, Message, Now, Pauser, QuestionPage, Region, Run, Said,
+    Act, Back, CellState, Dependency, Halt, ItemHistory, Items, Message, Now, Pauser, QuestionPage, Region, Run, Said,
     SessionWhy, SpokenTo, Step, VersionPage, Warned, WorkPage, Writer,
 };
 
@@ -195,7 +195,7 @@ fn done(work: u64, act: &Act, said: Option<&Said>) -> String {
     match act {
         Act::Write { block, .. } => format!("Wrote {block} for work {work}."),
         Act::LetGo { cell } => format!("Cell {cell} of work {work} goes on."),
-        Act::GoOn { call } => format!("The run of work {work} whose call {call} was at its limit goes on."),
+        Act::GoOn { halt } => format!("The run of work {work} whose halt {halt} was at its limit goes on."),
         Act::Pause { .. } => format!("Work {work} is paused."),
         Act::Resume {} => format!("Work {work} goes on."),
         Act::Cancel { .. } => format!("Work {work} is cancelled."),
@@ -664,7 +664,7 @@ fn missed_said(number: usize, missed: &web::works::Missed) -> String {
     )
 }
 
-/// A run, in lines: its rounds and calls, the context its last round ended with, its session's compactions and how it
+/// A run, in lines: its rounds and halts, the context its last round ended with, its session's compactions and how it
 /// ended; then each of its rounds that missed its session's prompt cache, with what differed before the messages, or
 /// that nothing did, which is a fault of wf-agents, or that the records do not say; then what of it went past the
 /// lines of its history.
@@ -674,11 +674,11 @@ fn run_said(run: &Run) -> Vec<String> {
     } else {
         format!("{} rounds", run.rounds.len())
     };
-    let calls: Vec<String> = run.calls.iter().map(|call| call.call.to_string()).collect();
-    let calls = if calls.is_empty() {
+    let halts: Vec<String> = run.halts.iter().map(|halt| halt.halt.to_string()).collect();
+    let halts = if halts.is_empty() {
         String::new()
     } else {
-        format!(", calls {}", calls.join(", "))
+        format!(", halts {}", halts.join(", "))
     };
     let end = match (&run.end, failure(run)) {
         (None, Some(why)) => format!("open, its last round failed: {why}"),
@@ -700,7 +700,7 @@ fn run_said(run: &Run) -> Vec<String> {
         n => format!(", its session compacted {n} times"),
     };
     let mut lines = vec![format!(
-        "  run {} of {}: {rounds}{calls}{context}{compacted}, {end}",
+        "  run {} of {}: {rounds}{halts}{context}{compacted}, {end}",
         run.run, run.cell
     )];
     for round in &run.rounds {
@@ -938,13 +938,13 @@ fn past_of(run: &Run) -> Vec<String> {
             lines.push(format!("    round {} {}", round.number, said.join("; ")));
         }
     }
-    for call in &run.calls {
-        let Call::Tool { name, .. } = &call.what else {
+    for halt in &run.halts {
+        let Halt::Tool { name, .. } = &halt.what else {
             continue;
         };
-        let said = call_past(call.done.is_some(), call.time, call.size);
+        let said = call_past(halt.done.is_some(), halt.time, halt.size);
         if !said.is_empty() {
-            lines.push(format!("    call {} of the tool {name} {}", call.call, said.join("; ")));
+            lines.push(format!("    call {} of the tool {name} {}", halt.halt, said.join("; ")));
         }
     }
     lines
@@ -1638,10 +1638,10 @@ mod tests {
         let input = format!("{{\"checks\":[\"{}\"]}}", "lint".repeat(1_000));
         page.summary.now = Now::Waits {
             at: "plan".to_string(),
-            on: vec![Waited::Call {
-                call: 2,
+            on: vec![Waited::Halt {
+                halt: 2,
                 who: None,
-                what: Call::Tool {
+                what: Halt::Tool {
                     name: "run_tests".to_string(),
                     input: input.clone(),
                 },

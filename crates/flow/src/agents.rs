@@ -101,8 +101,8 @@ pub const ASKS_FILE: &str = "asks.toml";
 /// The file, in `agents/`, of what the engine writes on a work's pull request where the project's host is GitHub.
 pub const PULL_REQUEST_FILE: &str = "pull_request.toml";
 
-/// The file, in `agents/`, of the result a call has where the engine ends it itself.
-pub const CALLS_FILE: &str = "calls.toml";
+/// The file, in `agents/`, of the result a halt has where the engine ends it itself.
+pub const HALTS_FILE: &str = "halts.toml";
 
 /// The places in the engine's words that the engine fills with a number as it is written: an item's as `#n`, a work's
 /// as `Wn`. A text writes no `W` or `#` before one of them.
@@ -164,7 +164,7 @@ pub struct RefusedWhy {
     pub not_at_its_limit: String,
     pub no_round_under_way: String,
     pub no_such_round: String,
-    pub no_such_call: String,
+    pub no_such_halt: String,
     pub already_done: String,
     pub no_such_line: String,
     pub not_to_release: String,
@@ -204,7 +204,7 @@ pub struct RefusedWhy {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct StrayTodo {
     pub a_round: String,
-    pub a_call: String,
+    pub a_halt: String,
     pub a_withdrawing: String,
     pub a_telling: String,
     pub a_stopping: String,
@@ -219,7 +219,7 @@ pub struct StrayWhy {
     pub no_cell: String,
     pub no_run: String,
     pub no_given: String,
-    pub no_call: String,
+    pub no_halt: String,
 }
 
 /// The observation the engine adds where a work that had ended or is being stopped, which takes no pause, refused what
@@ -261,7 +261,7 @@ pub struct ObservedWords {
     /// Its text, with `{machine}`, `{runs}` how many runs wait, `{works}` the works they are of, `{oldest_work}` and
     /// `{oldest}` the work that waited longest and for how long, `{line}` the line of the machine's history that wait is
     /// past, and `{runners}` what the engine last heard of the machine's runners, said by `load_runners` or
-    /// `load_runners_unread`.
+    /// `load_runners_unlisted`.
     pub queue_text: String,
     /// The title of the one the engine adds where measurements have held a machine, or waited for its turn, longer than
     /// the machine's earlier stretches, with `{machine}`.
@@ -275,7 +275,7 @@ pub struct ObservedWords {
     /// were busy, `{ago}` before.
     pub load_runners: String,
     /// What it says where it has listed none, which is not that none is busy.
-    pub load_runners_unread: String,
+    pub load_runners_unlisted: String,
 }
 
 /// Why a stalled work rests, made of these in one sentence: what it waits for and which cells could make it hold, then
@@ -411,8 +411,8 @@ pub struct Agents {
     pub cost: Cost,
     /// What the engine writes on a work's pull request: [`PULL_REQUEST_FILE`].
     pub pull_request: PullRequest,
-    /// The result a call has where the engine ends it itself: [`CALLS_FILE`].
-    pub calls: Calls,
+    /// The result a halt has where the engine ends it itself: [`HALTS_FILE`].
+    pub halts: Halts,
 }
 
 /// [`PULL_REQUEST_FILE`]: what the engine writes on a work's pull request where the project's host is GitHub.
@@ -446,10 +446,10 @@ pub struct Withheld {
     pub home: String,
 }
 
-/// [`CALLS_FILE`]: the result a call has where the engine ends it itself, kept as its result in the work's records.
+/// [`HALTS_FILE`]: the result a halt has where the engine ends it itself, kept as its result in the work's records.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-pub struct Calls {
-    /// Of a call withdrawn as its run was abandoned, before it had its result.
+pub struct Halts {
+    /// Of a halt withdrawn as its run was abandoned, before it had its result.
     pub withdrawn: String,
     /// Of the engine's wait before a round that failed in passing is tried again, once its time has come.
     pub waited: String,
@@ -1763,13 +1763,13 @@ pub struct SentBack {
     /// The words of each thing that can be wrong with a return.
     pub faults: SentBackFaults,
     /// Why what came back could not be read as a return, which [`SentBackFaults::unreadable`] says in its `{why}`.
-    pub unread: Unread,
+    pub unreadable_why: UnreadableWhy,
 }
 
 /// Why what came back could not be read as a return: `{error}` what the reading of its JSON says, `{name}` a tool's
 /// name.
 #[derive(Clone, Debug, Deserialize)]
-pub struct Unread {
+pub struct UnreadableWhy {
     /// It does not have the form's shape.
     pub not_of_its_form: String,
     /// A tool's requests are not a list.
@@ -1896,7 +1896,7 @@ pub struct Tool {
     #[serde(default)]
     pub places: BTreeMap<String, BTreeMap<String, String>>,
     /// What a round is told of a request of it that cannot be read as that shape: `{error}` what the reading said.
-    pub unread: Option<String>,
+    pub unreadable: Option<String>,
     /// What a round is told where the tool could not run its check at all, whatever the host: `{why}` what stopped it.
     pub could_not_check: Option<String>,
     /// How much of a result of it a round is given.
@@ -2018,7 +2018,7 @@ pub struct ResultWords {
     /// What is said beneath a job that failed with no failed test of its own to say why: `{said}` the end of what the
     /// step that failed it printed, as its log holds it; or, where its log could not be read, `{why}`.
     pub step_end: String,
-    pub log_unread: String,
+    pub log_unreadable: String,
     /// The run uploaded no JUnit it can read, so no test's result is known: `{why}`.
     pub no_junit: String,
     /// What the check before a merge was judged by: `{urls}` the runs.
@@ -2129,7 +2129,7 @@ pub struct MeasurementWords {
     pub unit: String,
     pub units_join: String,
     /// Nothing it measured is known: `{why}`.
-    pub unread: String,
+    pub unreadable: String,
 }
 
 /// What `run_tests` says of the commit it runs, whichever host runs it: the commit is the one named, or else the last of
@@ -2223,7 +2223,7 @@ pub struct RunWords {
     /// the run was made cannot be told. `{workflow}`, `{most}` how many runs the host lists, `{since}` that oldest.
     pub runs_window_passed: String,
     /// The run's results artifact was found and could not be read: `{name}` the artifact, `{why}`.
-    pub artifact_unread: String,
+    pub artifact_unreadable: String,
     /// The run uploaded no results artifact: `{name}`.
     pub artifact_missing: String,
     /// The results artifact could not be fetched: `{name}`, `{why}`.
@@ -2476,7 +2476,7 @@ pub struct GivenKind {
     pub whole: Option<String>,
     /// Of a datum whose versions the engine compares itself, as the design tree, what is sent in place of `text` where
     /// the session holds none of its versions: its latest whole, saying so (design document `data-and-context`, 23).
-    pub unread: Option<String>,
+    pub lacks_compared: Option<String>,
 }
 
 /// `agents/message/results.toml`: what a round is told of the results of the calls it is given. In a text, `{name}` is
@@ -2617,7 +2617,7 @@ pub struct Merge {
     pub different_tree: String,
     /// What the round says, as an observation, where the trees of the two commits could not be read, so that nothing is
     /// kept: as `different_tree`, and `{why}` why.
-    pub trees_unread: String,
+    pub trees_unreadable: String,
 }
 
 /// `agents/acts/deliver.toml`.
@@ -2725,7 +2725,7 @@ pub struct Found {
     /// The work's own change touches paths the project protects, and the owner has not let it merge.
     pub protected: String,
     /// The change under the paths the project protects could not be looked at.
-    pub protected_unread: String,
+    pub protected_unreadable: String,
     /// The work's head is not one the review dealt with: the check fails in passing, and the review runs first.
     pub unreviewed: String,
     /// The commit checked changes nothing against main: there is nothing to merge.
@@ -3078,7 +3078,7 @@ fn agents_of(from: &Reading, unknown: &mut Vec<String>) -> Result<Agents, String
         asks: asks(from, &at.join(ASKS_FILE), unknown)?,
         cost: cost(from, &at.join("cost.toml"), unknown)?,
         pull_request: pull_request(from, &at.join(PULL_REQUEST_FILE), unknown)?,
-        calls: calls(from, &at.join(CALLS_FILE), unknown)?,
+        halts: halts(from, &at.join(HALTS_FILE), unknown)?,
     })
 }
 
@@ -3143,9 +3143,9 @@ fn pull_request(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Resul
     Ok(words)
 }
 
-/// The result a call has where the engine ends it itself, read from its file.
-fn calls(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<Calls, String> {
-    let words: Calls = from.file(path, unknown)?;
+/// The result a halt has where the engine ends it itself, read from its file.
+fn halts(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<Halts, String> {
+    let words: Halts = from.file(path, unknown)?;
     filled(
         path,
         &[

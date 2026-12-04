@@ -186,41 +186,42 @@ CREATE TABLE returned (
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
 
--- A run rests at a call until it has its result. `who` is the person who gives the result, or null when the engine
--- makes the call itself.
-CREATE TABLE called (
+-- A run rests at a halt until it has its result: a call of a tool it asked for, a limit it reached, or a wait of the
+-- engine's. `who` is the person who gives the result, or null when the engine gives it itself.
+CREATE TABLE halted (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
-    call INTEGER NOT NULL,
+    halt INTEGER NOT NULL,
     run INTEGER NOT NULL,
     who TEXT,
     PRIMARY KEY (work, at),
-    UNIQUE (work, call),
+    UNIQUE (work, halt),
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
 
--- A call has its result.
+-- A halt has its result.
 CREATE TABLE done (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
-    call INTEGER NOT NULL,
+    halt INTEGER NOT NULL,
     PRIMARY KEY (work, at),
-    FOREIGN KEY (work, call) REFERENCES called (work, call)
+    FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
 );
 
--- A call was held: the host could not carry it out for now, for the reason `obstacle` names (`limit`, GitHub's limit on its
--- requests; `fault`, a fault of GitHub's own; `no_runner`, no machine of the project's CI taking the run asked for;
--- `network`, a fault of the network), and the engine made the call `wait`, an engine's call of the work's run that has
--- its result once the time it waits for has come. The call is asked for again once `wait` has its result.
+-- A call of a tool was held: the host could not carry it out for now, for the reason `obstacle` names (`limit`, GitHub's
+-- limit on its requests; `fault`, a fault of GitHub's own; `no_runner`, no machine of the project's CI taking the run
+-- asked for; `network`, a fault of the network), and the engine made the halt `wait`, a wait of the engine's in the
+-- work's run that has its result once the time it waits for has come. The call is asked for again once `wait` has its
+-- result.
 CREATE TABLE held (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
-    call INTEGER NOT NULL,
+    halt INTEGER NOT NULL,
     wait INTEGER NOT NULL,
     obstacle TEXT NOT NULL,
     PRIMARY KEY (work, at),
-    FOREIGN KEY (work, call) REFERENCES called (work, call),
-    FOREIGN KEY (work, wait) REFERENCES called (work, call)
+    FOREIGN KEY (work, halt) REFERENCES halted (work, halt),
+    FOREIGN KEY (work, wait) REFERENCES halted (work, halt)
 );
 
 -- A run finished, writing the blocks of `writes`. `dealt_with` is what its return says it has dealt with (JSON: a list
@@ -618,7 +619,7 @@ CREATE TABLE given (
 -- Something was filled into the session of a try of a round of a run, the round's first being one and the try's first
 -- in its round being one: `filled` is what (JSON: a list, in the order it was filled, of which work and item the
 -- session is for, the cell's task with the digest of its text, a version of a block whole or as what changed since an
--- earlier one, or the results of calls), empty where the session lacked nothing.
+-- earlier one, or the results of halts), empty where the session lacked nothing.
 CREATE TABLE filled (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -641,22 +642,22 @@ CREATE TABLE back (
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
 
--- What a call is (JSON): what an agent asked for, or a limit the run reached.
-CREATE TABLE calls (
+-- What a halt is (JSON): what an agent asked for, a limit the run reached, or a wait of the engine's.
+CREATE TABLE halts (
     work INTEGER NOT NULL,
-    call INTEGER NOT NULL,
+    halt INTEGER NOT NULL,
     what TEXT NOT NULL, -- Hidden from agents.
-    PRIMARY KEY (work, call),
-    FOREIGN KEY (work, call) REFERENCES called (work, call)
+    PRIMARY KEY (work, halt),
+    FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
 );
 
--- The result of a call.
+-- The result of a halt.
 CREATE TABLE results (
     work INTEGER NOT NULL,
-    call INTEGER NOT NULL,
+    halt INTEGER NOT NULL,
     result TEXT NOT NULL, -- Hidden from agents.
-    PRIMARY KEY (work, call),
-    FOREIGN KEY (work, call) REFERENCES called (work, call)
+    PRIMARY KEY (work, halt),
+    FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
 );
 
 -- What a round of a run that ended took, the first round being one: its cost in millionths of a dollar, whether some of
@@ -715,11 +716,12 @@ CREATE TABLE ran (
 -- What the calls to the model of a try of a round of a run came to, the round's first being one and the try's first in
 -- its round being one, as its carrier read them from the agents' program: the tokens of its prompts sent fresh, read
 -- from the prompt cache and written to it, those its model thought in (NULL where the program did not say) and its
--- turns; how many calls the session's own agent made, what its first call read from the cache and its whole prompt
--- (NULL where it made none), the tokens its context grew by over the calls, the characters of its message, what came
--- before the session's messages in its prompt (`before`, JSON: each part by its name, with its value or digest), and,
--- each 1 or 0, whether its program said it took the message in, whether its context went past the lines of a signal
--- the run guard stops a round on, and whether what its round took was priced from its calls, no result saying it.
+-- turns; how many calls to the model the session's own agent made (`model_calls`), what its first call read from the
+-- cache and its whole prompt (NULL where it made none), the tokens its context grew by over the calls, the characters
+-- of its message, what came before the session's messages in its prompt (`before`, JSON: each part by its name, with
+-- its value or digest), and, each 1 or 0, whether its program said it took the message in, whether its context went
+-- past the lines of a signal the run guard stops a round on, and whether what its round took was priced from its
+-- calls, no result saying it.
 CREATE TABLE measured (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -731,7 +733,7 @@ CREATE TABLE measured (
     cache_written_tokens INTEGER NOT NULL,
     thinking_tokens INTEGER,
     turns INTEGER NOT NULL,
-    calls INTEGER NOT NULL,
+    model_calls INTEGER NOT NULL,
     first_read INTEGER,
     first_context INTEGER,
     added INTEGER NOT NULL,
@@ -1044,7 +1046,7 @@ CREATE TABLE short_of_time (
     call INTEGER NOT NULL,
     budget INTEGER NOT NULL,
     PRIMARY KEY (work, at),
-    FOREIGN KEY (work, call) REFERENCES called (work, call)
+    FOREIGN KEY (work, call) REFERENCES halted (work, halt)
 );
 
 -- Each test, the `n`th the request named counting from none, that the budget of a call kept in `short_of_time` kept

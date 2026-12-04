@@ -40,14 +40,14 @@ import {
   type ListedState,
   NO_LEVEL,
   ORDER_WORDS,
-  UNREAD,
+  UNREADABLE_FIGURE,
   clock,
   dollars,
   duration,
   fullTime,
   itemName,
   listedState,
-  projectsUnread,
+  projectsUnreadable,
   waitCount,
   worksCounted,
 } from './words';
@@ -313,7 +313,7 @@ export function WorksTable({ items, projects = NO_PROJECTS, projectsFailed = nul
       </div>
       {projectsFailed !== null && (
         <p className="read-failed" role="alert">
-          {projectsUnread(projectsFailed)}
+          {projectsUnreadable(projectsFailed)}
         </p>
       )}
       {failed !== null && (
@@ -366,12 +366,12 @@ export function WorksTable({ items, projects = NO_PROJECTS, projectsFailed = nul
 /// What the works cost, in millionths of a dollar, as their column of costs counts it.
 /// The works the engine could not read the records of are left out, which hold no cost.
 const spentOf = (works: ListedWork[]) =>
-  works.reduce((sum, w) => sum + (w.work.unread === true ? 0 : w.work.spent.usdMicros), 0);
+  works.reduce((sum, w) => sum + (w.work.unreadable === true ? 0 : w.work.spent.usdMicros), 0);
 
 /// The row of an item's work, drawn again only when the item is another object, which it is only where it changed.
 export const WorkRow = memo(function WorkRow({ item }: { item: Item }) {
   const work = item.work;
-  const unread = work.unread === true;
+  const unreadable = work.unreadable === true;
   return (
     <tr
       className={`work-row ${waitsOnOwner(work) ? 'for-owner' : ''}`}
@@ -388,9 +388,9 @@ export const WorkRow = memo(function WorkRow({ item }: { item: Item }) {
         <NowLine work={work} why={false} />
       </td>
       <td className="col-cells">
-        {unread ? (
-          <span className="muted" title={UNREAD.title}>
-            {UNREAD.shown}
+        {unreadable ? (
+          <span className="muted" title={UNREADABLE_FIGURE.title}>
+            {UNREADABLE_FIGURE.shown}
           </span>
         ) : (
           <Strip work={work} />
@@ -402,11 +402,11 @@ export const WorkRow = memo(function WorkRow({ item }: { item: Item }) {
       <td className="mono col-cell-level">
         <Level level={work.cellLevel} none={NO_LEVEL.cellLevel} />
       </td>
-      <td className="small muted col-cost" title={unread ? UNREAD.title : undefined}>
-        {unread ? UNREAD.shown : dollars(work.spent.usdMicros)}
+      <td className="small muted col-cost" title={unreadable ? UNREADABLE_FIGURE.title : undefined}>
+        {unreadable ? UNREADABLE_FIGURE.shown : dollars(work.spent.usdMicros)}
       </td>
-      <td className="small muted col-time" title={unread ? UNREAD.title : undefined}>
-        {unread ? UNREAD.shown : duration(work.spent.workingMs)}
+      <td className="small muted col-time" title={unreadable ? UNREADABLE_FIGURE.title : undefined}>
+        {unreadable ? UNREADABLE_FIGURE.shown : duration(work.spent.workingMs)}
       </td>
       <td className="small muted col-last" title={work.last === null ? undefined : fullTime(work.last)}>
         {work.last === null ? 'nothing yet' : clock(work.last)}

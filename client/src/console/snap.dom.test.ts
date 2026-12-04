@@ -258,7 +258,7 @@ describe('who moves an item next, as its card says', () => {
   const call: Now = {
     kind: 'waits',
     at: 'implement',
-    on: [{ kind: 'call', call: 1, who: null, what: { kind: 'tool', name: 'ci', input: 'the tests' } }],
+    on: [{ kind: 'halt', halt: 1, who: null, what: { kind: 'tool', name: 'ci', input: 'the tests' } }],
   };
   const turn: Now = { kind: 'waits', at: 'merge', on: [{ kind: 'turn', holder: 3, since: 0 }] };
   const items: Now = { kind: 'waits', at: 'deliver', on: [{ kind: 'items', items: [9] }] };
@@ -284,7 +284,7 @@ describe('who moves an item next, as its card says', () => {
     const tool: Now = {
       kind: 'waits',
       at: 'M2',
-      on: [{ kind: 'call', call: 4, who: null, what: { kind: 'tool', name: 'run_tests', input: '' } }],
+      on: [{ kind: 'halt', halt: 4, who: null, what: { kind: 'tool', name: 'run_tests', input: '' } }],
     };
     expect(stateOf(keyed({ now: tool, cells: atM2, waits: [] })).which).toBe('calling');
     expect(tone(tool, atM2)).toBe('blue');
@@ -297,8 +297,8 @@ describe('who moves an item next, as its card says', () => {
       at: 'M2',
       on: [
         {
-          kind: 'call',
-          call: 4,
+          kind: 'halt',
+          halt: 4,
           who: null,
           what: { kind: 'tool', name: 'run_tests', input: '' },
           queuedFor: 'a runner',

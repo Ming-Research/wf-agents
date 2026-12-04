@@ -112,12 +112,12 @@ fn hand_ins_sent_back_for_what_they_lack_reach_the_limit_of_returns_and_the_run_
     w.returns(judge, hands_in(&[("opinions", None)]));
     w.returns(judge, hands_in(&[]));
     let effects = w.returns(judge, hands_in(&[("opinions", None)]));
-    let limit = Call::AtLimit(Limit::Returns { sent_back: 2 });
+    let limit = Halt::AtLimit(Limit::Returns { sent_back: 2 });
     match effects.as_slice() {
-        [Effect::Call { run, what, .. }] if *run == judge && *what == limit => {}
+        [Effect::Halt { run, what, .. }] if *run == judge && *what == limit => {}
         other => panic!("not the owner's call at the limit of returns: {other:?}"),
     }
-    assert_eq!(w.work.records.called.last().expect("a call").on, Some(Who::Owner));
+    assert_eq!(w.work.records.halted.last().expect("a call").on, Some(Who::Owner));
     assert!(!finished(&w, judge));
 }
 
@@ -127,7 +127,7 @@ fn a_return_that_asks_for_calls_is_no_hand_in_and_its_calls_are_made() {
     let made = calls_of(&w.returns(judge, Came::asks(vec![tool("lint")])));
     assert_eq!(
         made.into_iter().map(|(_, run, what)| (run, what)).collect::<Vec<_>>(),
-        vec![(judge, Call::Asked(tool("lint")))]
+        vec![(judge, Halt::Asked(tool("lint")))]
     );
 }
 

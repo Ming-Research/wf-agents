@@ -419,7 +419,7 @@ fn a_return_the_form_and_its_cell_allow_is_never_sent_back_and_its_run_finishes_
         }
         let calls = effects
             .iter()
-            .filter(|e| matches!(e, Effect::Call { run: r, .. } if *r == run))
+            .filter(|e| matches!(e, Effect::Halt { run: r, .. } if *r == run))
             .count();
         assert_eq!(calls, drawn.asks, "draw {i}: {}", drawn.r);
         // Its questions are versions of their own, of its cell, and no call: the work waits at the cell for the

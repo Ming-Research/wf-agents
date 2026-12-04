@@ -56,7 +56,7 @@ fn failed(read_at: u64, ended: u64) -> NightlyRead {
                 url: Some("https://github.example/actions/runs/7/job/1".to_string()),
                 tail: Some("error: the end of the step that failed".to_string()),
             }],
-            jobs_unread: None,
+            jobs_unreadable: None,
             tests: NightlyTests::Read {
                 failed: vec![NightlyTest {
                     unit: "io".to_string(),

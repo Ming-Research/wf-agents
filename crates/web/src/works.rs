@@ -13,7 +13,7 @@
 //!
 //! - [`Items`]: every item with its work in brief, for the item graph and the list of works.
 //! - [`WorkPage`]: one work, as it is now and step by step from its start.
-//! - [`RoundPage`], [`VersionPage`], [`CallPage`]: the content the history leaves out.
+//! - [`RoundPage`], [`VersionPage`], [`HaltPage`]: the content the history leaves out.
 //! - [`ToldPage`]: what a round was told and what came back of it, as its carrier kept them.
 //! - [`SystemPage`]: the system prompt a line's session began with, as its carrier kept it.
 //! - [`DoingPage`], [`Done`]: what the agent of a round did, as its carrier keeps it as it comes.
@@ -28,7 +28,7 @@
 use context::Author;
 use decide::run::{Failure as FailureOf, Limit as LimitOf, Recorded, Unmet as UnmetOf};
 use decide::{
-    BlockId, CallId, Cause as CauseOf, CellId, Condition as Applies, Decision, End, Holder, Maker as MakerOf,
+    BlockId, Cause as CauseOf, CellId, Condition as Applies, Decision, End, HaltId, Holder, Maker as MakerOf,
     Pauser as PauserOf, Records, RunId, Seq, Unrun as UnrunOf, VersionView, View, Waited as WaitedOf, Who,
 };
 use driver::{Along, Driver, Kept, Under, Until as UntilOf};
@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 use service::{Levels, Projects};
 use store::{ItemNumber, WorkNumber};
 use work::{
-    Ask as AskOf, Back as BackOf, Call as CallOf, Fill as FillOf, Given as GivenOf, Stretch, Time, Went, Why, Work,
+    Ask as AskOf, Back as BackOf, Fill as FillOf, Given as GivenOf, Halt as HaltOf, Stretch, Time, Went, Why, Work,
     sessions,
 };
 
@@ -170,7 +170,7 @@ pub enum Failure {
     /// The host only kept the engine's act from running for now: waited out, counted as no failure.
     Held,
     /// What came back could not be read: sent back.
-    Unread,
+    Unreadable,
     /// The service's safety check flagged it: tried again in a new session of its line.
     Flagged,
     /// The run guard stopped it, its context growing past what its cell's history explains: tried again in a new
@@ -402,7 +402,7 @@ pub struct Summary {
     /// `forked`, `from`, `bar`, `sent_back` and `ahead` are not worked out and hold nothing; `waits` is what the work's
     /// view says, none where it has none. False of every other summary, whose `now` may still be [`Now::Broken`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub unread: bool,
+    pub unreadable: bool,
     /// Each cell of its flow as it stands for this work, in the order of the walk.
     pub cells: Vec<CellNow>,
     /// What all its rounds that ended took, and its keep-warm pings and its forks, which count in what it spent as its
@@ -450,13 +450,13 @@ pub struct Summary {
     /// bar's and the places `m` goes to read them.
     #[serde(default)]
     pub followed: bool,
-    /// What is new in the item's card to the owner, as the one definition of it says ([`driver::unread`]): each section
+    /// What is new in the item's card to the owner, as the one definition of it says ([`driver::news`]): each section
     /// with a new version. The item window lights it while the item is open; no count reads it. Empty for an item that
     /// is not followed.
     #[serde(default)]
     pub news: Vec<Region>,
     /// The messages of the item's conversation the owner has not read, as the one definition of it says
-    /// ([`driver::unread`]): each reply of a cell and each message of the architect in the item's talk. The card's
+    /// ([`driver::news`]): each reply of a cell and each message of the architect in the item's talk. The card's
     /// count, the bar's and the places `m` goes to read these. Empty for an item that is not followed.
     #[serde(default)]
     pub unread_messages: Vec<Region>,
@@ -559,7 +559,7 @@ pub struct DiffPage {
 }
 
 /// One area of what is new to the owner in an item: a section of its card (`Summary::news`), or an unread message of its
-/// conversation, a reply of a cell or a message of the architect (`Summary::unread`).
+/// conversation, a reply of a cell or a message of the architect (`Summary::unread_messages`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Region {
@@ -576,7 +576,7 @@ pub enum Region {
 
 impl Region {
     /// The section of the card as the page gives it.
-    pub(crate) fn section(section: &driver::unread::Section) -> Region {
+    pub(crate) fn section(section: &driver::news::Section) -> Region {
         Region::Section {
             block: section.block.to_string(),
             read: section.read.map(|at| at.0),
@@ -615,8 +615,8 @@ pub enum Ends {
     /// Answers this version of the work's question of this name, by one of its options: the version by its number
     /// among the versions of its cell's questions, none where it has none.
     Answer { question: String, version: Option<u64> },
-    /// Lets the run that reached its limit go on, as the result of this call.
-    GoOn { call: u64 },
+    /// Lets the run that reached its limit go on, as the result of this halt.
+    GoOn { halt: u64 },
     /// Lets the cell go on past its limit.
     LetGo { cell: String },
     /// Writes the block with this value, which makes the precondition hold; none where the block's values do not make
@@ -636,7 +636,7 @@ impl Wait {
             why: waiting.why,
             ends: match waiting.ends {
                 EndsOf::Answer { question, version } => Ends::Answer { question, version },
-                EndsOf::GoOn { call } => Ends::GoOn { call: call.0 },
+                EndsOf::GoOn { halt } => Ends::GoOn { halt: halt.0 },
                 EndsOf::LetGo { cell } => Ends::LetGo { cell: cell.to_string() },
                 EndsOf::Write { block, value } => Ends::Write {
                     block: block.to_string(),
@@ -805,13 +805,13 @@ impl Obstacle {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Waited {
-    /// The result of a call a run rests at: from this person, or from the engine where there is none; made at this
+    /// The result of a halt a run rests at: from this person, or from the engine where there is none; made at this
     /// time, and, for a tool that runs as a CI run, the run's link, as the tool says as it goes, and the runner its run,
     /// or the jobs of it, wait for where they wait for one; or, for a measurement, the machine whose turn it waits for.
-    Call {
-        call: u64,
+    Halt {
+        halt: u64,
         who: Option<Person>,
-        what: Call,
+        what: Halt,
         #[serde(default)]
         made: u64,
         #[serde(default)]
@@ -893,13 +893,13 @@ pub enum Pauser {
     Engine,
 }
 
-/// What a call is.
+/// What a run rests at until it has its result.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum Call {
+pub enum Halt {
     /// A tool the engine runs, with what it is run on.
     Tool { name: String, input: String },
-    /// A question for a person, as a call recorded as one is read.
+    /// A question for a person, as a halt recorded as one is read.
     Question { who: Person, question: String },
     /// The run reached a limit: the owner lets it go on or cancels the work.
     AtLimit { limit: Limit },
@@ -1308,8 +1308,8 @@ pub enum Cause {
         worked_from: Option<u64>,
         behind: bool,
     },
-    /// The results of the calls its earlier runs asked for are all in.
-    Results { calls: Vec<u64> },
+    /// The results of the halts its earlier runs rested at are all in.
+    Results { halts: Vec<u64> },
 }
 
 /// A block that runs a cell, as the cell consumed it and as it is now.
@@ -1353,7 +1353,7 @@ pub struct Version {
     pub chars: usize,
     /// Whether it holds nothing, as the engine recorded it and a test of content reads it.
     pub empty: bool,
-    /// Whether it is a cell's reply to the owner, as the one definition of a reply says ([`driver::unread::replies`]).
+    /// Whether it is a cell's reply to the owner, as the one definition of a reply says ([`driver::news::replies`]).
     #[serde(default)]
     pub reply: bool,
     /// Whether it is no news to the owner: it holds nothing, the item is not followed, it stands at or before what the
@@ -1524,8 +1524,8 @@ pub struct Run {
     pub basis: Vec<Basis>,
     /// Its rounds, in order.
     pub rounds: Vec<Round>,
-    /// Its calls, in the order they were made.
-    pub calls: Vec<CallRow>,
+    /// Its halts, in the order they were made.
+    pub halts: Vec<HaltRow>,
     /// How it ended; none while it is open.
     pub end: Option<RunEnd>,
     /// What its rounds that ended took.
@@ -1722,8 +1722,8 @@ pub enum Fill {
     Whole { block: String, version: u64 },
     /// A version of a datum, as what changed in it since an earlier version, which the session held.
     Change { block: String, version: u64, since: u64 },
-    /// The results of these calls.
-    Results { calls: Vec<u64> },
+    /// The results of these halts.
+    Results { halts: Vec<u64> },
     /// Why what the round of this number of the same run returned was sent back.
     SentBack { round: usize },
 }
@@ -1734,8 +1734,8 @@ pub enum Fill {
 pub enum Given {
     /// The first round: the cell's task.
     Task,
-    /// The results of the calls the round before asked for.
-    Results { calls: Vec<u64> },
+    /// The results of the halts the round before rested at.
+    Results { halts: Vec<u64> },
     /// Why what the round before handed in was sent back.
     SentBack { unmet: Vec<Unmet> },
 }
@@ -1791,12 +1791,12 @@ pub struct Handed {
     pub chars: usize,
 }
 
-/// A call of a run.
+/// A halt of a run: a call of a tool, a limit the run reached, or a wait of the engine's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CallRow {
-    pub call: u64,
-    pub what: Call,
+pub struct HaltRow {
+    pub halt: u64,
+    pub what: Halt,
     /// When it was made.
     pub made: u64,
     /// When it had its result; none while it has none.
@@ -1839,8 +1839,8 @@ pub struct VersionPage {
 pub struct RoundPage {
     pub run: u64,
     pub number: usize,
-    /// The results it was given, where it was given results: each call with its result.
-    pub results: Vec<CallPage>,
+    /// The results it was given, where it was given results: each halt with its result.
+    pub results: Vec<HaltPage>,
     /// The content of each block it handed in, where it handed blocks in, in the order it gave them.
     pub handed: Vec<HandedContent>,
 }
@@ -2084,8 +2084,8 @@ impl Fill {
                 version: numbered(records, block, *version)?,
                 since: numbered(records, block, *since)?,
             },
-            FillOf::Results(calls) => Fill::Results {
-                calls: calls.iter().map(|call| call.0).collect(),
+            FillOf::Results(halts) => Fill::Results {
+                halts: halts.iter().map(|halt| halt.0).collect(),
             },
             FillOf::SentBack { round } => Fill::SentBack { round: *round },
         })
@@ -2146,12 +2146,12 @@ impl DiffPage {
     }
 }
 
-/// A call with its result.
+/// A halt with its result.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CallPage {
-    pub call: u64,
-    pub what: Call,
+pub struct HaltPage {
+    pub halt: u64,
+    pub what: Halt,
     /// Its result, as the work reads it (`work::Work::result_text`): of a call of `version`, the version's content;
     /// none while it has none.
     pub result: Option<String>,
@@ -2181,8 +2181,8 @@ pub enum Act {
     },
     /// Lets the cell go on at its limit.
     LetGo { cell: String },
-    /// Lets the run at its limit go on, as the engine's own result of this call.
-    GoOn { call: u64 },
+    /// Lets the run at its limit go on, as the engine's own result of this halt.
+    GoOn { halt: u64 },
     /// Pauses the work, saying why where the owner will, and the items the pause waits for to merge or be cancelled.
     Pause {
         #[serde(default)]
@@ -2634,7 +2634,7 @@ pub enum State {
     /// A pause holds a work that has begun no round.
     NotStarted,
     /// The records are not those of a work, or nothing can move it.
-    Halted,
+    Stuck,
     /// The engine could not work out what the work does.
     Broken,
     Merged,
@@ -2653,7 +2653,7 @@ impl State {
             State::Waiting => 4,
             State::Paused => 5,
             State::NotStarted => 6,
-            State::Halted => 7,
+            State::Stuck => 7,
             State::Broken => 8,
             State::Merged => 9,
             State::Cancelled => 10,
@@ -2664,7 +2664,7 @@ impl State {
     /// that is so: a wait on the owner is `Owner`; a round under way or about to begin is `Calling` where the cell it
     /// stands at carries out a call, else `Running`; a wait is `Calling` where it is for the result of a tool the engine
     /// runs, `Items` where it is for items alone, else `Waiting`; a pause is `Paused` where a round of the work has begun,
-    /// else `NotStarted`; a fault and a stalled work are `Halted`; and the rest by their names.
+    /// else `NotStarted`; a fault and a stalled work are `Stuck`; and the rest by their names.
     pub(crate) fn of(now: &Now, waits: &[Wait], cells: &[CellNow]) -> State {
         if !waits.is_empty() {
             return State::Owner;
@@ -2682,9 +2682,9 @@ impl State {
                 let tool = |waited: &Waited| {
                     matches!(
                         waited,
-                        Waited::Call {
+                        Waited::Halt {
                             who: None,
-                            what: Call::Tool { .. },
+                            what: Halt::Tool { .. },
                             ..
                         }
                     )
@@ -2704,7 +2704,7 @@ impl State {
                     State::NotStarted
                 }
             }
-            Now::Fault { .. } | Now::Stalled { .. } => State::Halted,
+            Now::Fault { .. } | Now::Stalled { .. } => State::Stuck,
             Now::Broken { .. } => State::Broken,
             Now::Merged { .. } => State::Merged,
             Now::Cancelled { .. } => State::Cancelled,
@@ -2738,9 +2738,9 @@ impl Summary {
                 .any(|waited| {
                     matches!(
                         waited,
-                        Waited::Call {
+                        Waited::Halt {
                             who: None,
-                            what: Call::Tool { .. },
+                            what: Halt::Tool { .. },
                             ..
                         }
                     )
@@ -2802,7 +2802,7 @@ impl Summary {
             .collect();
         let ahead = QuestionPage::ahead(&QuestionPage::all(&kept)?, &waits);
         let beside = spent_beside_rounds(work, &|_| true)?;
-        let news = driver::unread::of_work(&kept);
+        let news = driver::news::of_work(&kept);
         let state = State::of(&now, &waits, &cells);
         Ok(Summary {
             number: kept.head.number.0,
@@ -2844,14 +2844,14 @@ impl Summary {
             // What git says of it is worked out off the loop, after this ([`Summary::saw`]).
             changed: None,
             look_failed: None,
-            unread: false,
+            unreadable: false,
         })
     }
 
     /// The work as far as it is certain, where the records the rest of its summary is made from cannot be read, and
     /// why: what its head, its item, its pause, its moments and its pull request say, and the levels its rounds run
     /// at, and what waits on the owner, which the work's view says, with its state [`Now::Broken`] and
-    /// [`Summary::unread`] set.
+    /// [`Summary::unreadable`] set.
     pub(crate) fn broken(kept: Kept<'_>, why: Broken, levels: &Levels, waits: Vec<Wait>) -> Summary {
         let work = kept.work;
         let now = Now::Broken { words: why.0 };
@@ -2870,7 +2870,7 @@ impl Summary {
             batch: decide::pause(&work.records).and_then(|pause| pause.batch),
             now,
             state,
-            unread: true,
+            unreadable: true,
             cells: Vec::new(),
             spent: Spent::default(),
             pinged: Spent::default(),
@@ -3359,17 +3359,17 @@ impl Now {
                 on: (on.iter())
                     .map(|waited| {
                         Ok(match waited {
-                            WaitedOf::Call { call, on } => {
-                                let held = held_call(work, *call)?;
+                            WaitedOf::Halt { halt, on } => {
+                                let held = held_call(work, *halt)?;
                                 let said = (along.iter())
-                                    .find(|(under, _)| *under == Under::Call(*call))
+                                    .find(|(under, _)| *under == Under::Call(*halt))
                                     .map(|(_, said)| *said);
                                 let (at, queued_for) = call_runs_at(held.as_ref(), said);
-                                Waited::Call {
-                                    call: call.0,
+                                Waited::Halt {
+                                    halt: halt.0,
                                     who: on.as_ref().map(Person::of),
-                                    what: call_of(work, *call)?,
-                                    made: made(work, *call)?,
+                                    what: halt_of(work, *halt)?,
+                                    made: made(work, *halt)?,
                                     at,
                                     queued_for,
                                     machine: call_waits_for_machine(held.as_ref(), said),
@@ -3684,8 +3684,8 @@ impl WorkPage {
         let view = viewed_at(driver, number, &every.at_once)?;
         let work = kept.work;
         let records = &work.records;
-        let replies = driver::unread::replies_of(&kept);
-        let unread = driver::unread::of_work(&kept).unread;
+        let replies = driver::news::replies_of(&kept);
+        let unread = driver::news::of_work(&kept).unread;
         let mut blocks = Vec::new();
         for (block, versions) in &view.blocks {
             let versions = (versions.iter())
@@ -3702,9 +3702,7 @@ impl WorkPage {
                                     block: block.clone(),
                                     at: version.at,
                                 }),
-                                false => {
-                                    !driver::unread::is_new(work, version.at, version.by == decide::Writer::Outside)
-                                }
+                                false => !driver::news::is_new(work, version.at, version.by == decide::Writer::Outside),
                             },
                         by,
                         meaning: (version.meaning).map(|m| numbered(records, block, m)).transpose()?,
@@ -3888,8 +3886,8 @@ impl Cause {
                 worked_from: worked.or(*was).map(|at| numbered(records, block, at)).transpose()?,
                 behind: *behind,
             },
-            CauseOf::Results { calls } => Cause::Results {
-                calls: calls.iter().map(|call| call.0).collect(),
+            CauseOf::Results { halts } => Cause::Results {
+                halts: halts.iter().map(|halt| halt.0).collect(),
             },
         })
     }
@@ -3922,8 +3920,8 @@ impl RoundPage {
             return Ok(None);
         };
         let results = match given {
-            GivenOf::Results(calls) => (calls.iter())
-                .map(|call| CallPage::made(work, *call))
+            GivenOf::Results(halts) => (halts.iter())
+                .map(|halt| HaltPage::made(work, *halt))
                 .collect::<Result<_, Broken>>()?,
             GivenOf::Task | GivenOf::SentBack(_) => Vec::new(),
         };
@@ -3975,23 +3973,23 @@ impl ToldPage {
     }
 }
 
-impl CallPage {
-    /// The call of this number with its result; none where the work has no such call.
-    pub fn of(driver: &Driver, work: WorkNumber, call: u64) -> Result<Option<CallPage>, Broken> {
+impl HaltPage {
+    /// The halt of this number with its result; none where the work has no such halt.
+    pub fn of(driver: &Driver, work: WorkNumber, halt: u64) -> Result<Option<HaltPage>, Broken> {
         let Some(kept) = driver.work(work) else {
             return Ok(None);
         };
-        if !kept.work.calls.contains_key(&CallId(call)) {
+        if !kept.work.halts.contains_key(&HaltId(halt)) {
             return Ok(None);
         }
-        CallPage::made(kept.work, CallId(call)).map(Some)
+        HaltPage::made(kept.work, HaltId(halt)).map(Some)
     }
 
-    fn made(work: &Work, call: CallId) -> Result<CallPage, Broken> {
-        Ok(CallPage {
-            call: call.0,
-            what: call_of(work, call)?,
-            result: work.result_text(call).map(|r| r.into_owned()),
+    fn made(work: &Work, halt: HaltId) -> Result<HaltPage, Broken> {
+        Ok(HaltPage {
+            halt: halt.0,
+            what: halt_of(work, halt)?,
+            result: work.result_text(halt).map(|r| r.into_owned()),
         })
     }
 }
@@ -4012,7 +4010,7 @@ impl Act {
                 why,
             },
             Act::LetGo { cell } => service::Act::LetGo { cell: CellId(cell) },
-            Act::GoOn { call } => service::Act::GoOn { call: CallId(call) },
+            Act::GoOn { halt } => service::Act::GoOn { halt: HaltId(halt) },
             Act::Pause { why, waits_for } => service::Act::Pause {
                 why,
                 waits_for: waits_for.into_iter().map(ItemNumber).collect(),
@@ -4170,12 +4168,12 @@ fn call_waits_for_machine(held: Option<&HeldCall>, said: Option<&Along>) -> Opti
     }
 }
 
-/// When the call was made.
-fn made(work: &Work, call: CallId) -> Result<u64, Broken> {
-    let at = (work.records.called.iter())
-        .find(|c| c.call == call)
+/// When the halt was made.
+fn made(work: &Work, call: HaltId) -> Result<u64, Broken> {
+    let at = (work.records.halted.iter())
+        .find(|c| c.halt == call)
         .map(|c| c.at)
-        .ok_or_else(|| Broken(format!("call {} was not made", call.0)))?;
+        .ok_or_else(|| Broken(format!("halt {} was not made", call.0)))?;
     time(work, at)
 }
 
@@ -4267,18 +4265,18 @@ fn outside(work: &Work, source: &str, run: RunId, block: &BlockId) -> Result<Wai
 
 /// The call as held, where the host could not carry it out for now and the engine's wait for asking again is not over:
 /// the wait it was last held until, how many times it was held in a row, and why.
-fn held_call(work: &Work, call: CallId) -> Result<Option<HeldCall>, Broken> {
+fn held_call(work: &Work, call: HaltId) -> Result<Option<HeldCall>, Broken> {
     let records = &work.records;
     if !records.is_held(call) {
         return Ok(None);
     }
-    let Some(held) = records.held.iter().rev().find(|held| held.call == call) else {
+    let Some(held) = records.held.iter().rev().find(|held| held.halt == call) else {
         return Err(Broken(format!(
             "the call {} is held, and no hold of it is kept",
             call.0
         )));
     };
-    let Some(CallOf::Wait { until, .. }) = work.calls.get(&held.wait) else {
+    let Some(HaltOf::Wait { until, .. }) = work.halts.get(&held.wait) else {
         return Err(Broken(format!(
             "the call {} is held until the wait {}, which the work does not keep as a wait",
             call.0, held.wait.0
@@ -4294,8 +4292,8 @@ fn held_call(work: &Work, call: CallId) -> Result<Option<HeldCall>, Broken> {
 
 /// What kept the host from running the act's round that the engine's wait is for, where the round the wait follows was
 /// one it only kept from running for now.
-fn wait_obstacle(work: &Work, wait: CallId) -> Option<Obstacle> {
-    let called = work.records.called.iter().find(|called| called.call == wait)?;
+fn wait_obstacle(work: &Work, wait: HaltId) -> Option<Obstacle> {
+    let called = work.records.halted.iter().find(|called| called.halt == wait)?;
     let ended = (work.records.returned.iter())
         .filter(|returned| returned.run == called.run && returned.at < called.at)
         .count();
@@ -4309,25 +4307,25 @@ fn wait_obstacle(work: &Work, wait: CallId) -> Option<Obstacle> {
     }
 }
 
-/// What the call is.
-fn call_of(work: &Work, call: CallId) -> Result<Call, Broken> {
-    Ok(match work.calls.get(&call) {
-        Some(CallOf::Asked(ask)) => match Ask::of(ask) {
-            Ask::Tool { name, input } => Call::Tool { name, input },
-            Ask::Question { who, question } => Call::Question { who, question },
+/// What the halt is.
+fn halt_of(work: &Work, halt: HaltId) -> Result<Halt, Broken> {
+    Ok(match work.halts.get(&halt) {
+        Some(HaltOf::Asked(ask)) => match Ask::of(ask) {
+            Ask::Tool { name, input } => Halt::Tool { name, input },
+            Ask::Question { who, question } => Halt::Question { who, question },
         },
-        Some(CallOf::AtLimit(limit)) => Call::AtLimit {
+        Some(HaltOf::AtLimit(limit)) => Halt::AtLimit {
             limit: match limit {
                 LimitOf::Returns { sent_back } => Limit::Returns { sent_back: *sent_back },
                 LimitOf::Calls { made } => Limit::Calls { made: *made },
             },
         },
-        Some(CallOf::Wait { until, failed }) => Call::Wait {
+        Some(HaltOf::Wait { until, failed }) => Halt::Wait {
             until: until.0,
             failed: *failed,
-            obstacle: wait_obstacle(work, call),
+            obstacle: wait_obstacle(work, halt),
         },
-        None => return Err(Broken(format!("call {} is not held", call.0))),
+        None => return Err(Broken(format!("halt {} is not held", halt.0))),
     })
 }
 
@@ -4387,10 +4385,10 @@ fn in_detail(
     for r in runs {
         let run = RunId(r.run);
         let line = line_of(run);
-        for call in &mut r.calls {
-            let against = judged.calls.get(&(of_work, CallId(call.call)));
-            call.time = against.and_then(|against| against.time.as_ref()).map(Against::of);
-            call.size = against.and_then(|against| against.size.as_ref()).map(Against::of);
+        for halt in &mut r.halts {
+            let against = judged.calls.get(&(of_work, HaltId(halt.halt)));
+            halt.time = against.and_then(|against| against.time.as_ref()).map(Against::of);
+            halt.size = against.and_then(|against| against.size.as_ref()).map(Against::of);
         }
         for round in &mut r.rounds {
             let number = round.number;
@@ -4462,8 +4460,8 @@ pub(crate) fn runs(kept: Kept<'_>) -> Result<Vec<Run>, Broken> {
             let ended = ended.get(i).map(|&at| time(work, at)).transpose()?;
             let given = match work.given.get(&(run, number)) {
                 Some(GivenOf::Task) => Given::Task,
-                Some(GivenOf::Results(calls)) => Given::Results {
-                    calls: calls.iter().map(|call| call.0).collect(),
+                Some(GivenOf::Results(halts)) => Given::Results {
+                    halts: halts.iter().map(|halt| halt.0).collect(),
                 },
                 Some(GivenOf::SentBack(unmet)) => Given::SentBack {
                     unmet: (unmet.iter())
@@ -4525,15 +4523,15 @@ pub(crate) fn runs(kept: Kept<'_>) -> Result<Vec<Run>, Broken> {
                 judged: Judged::default(),
             });
         }
-        let mut calls = Vec::new();
-        for called in records.called.iter().filter(|called| called.run == run) {
-            let done = records.done.iter().find(|done| done.call == called.call);
-            calls.push(CallRow {
-                call: called.call.0,
-                what: call_of(work, called.call)?,
-                made: time(work, called.at)?,
+        let mut halts = Vec::new();
+        for halted in records.halted.iter().filter(|halted| halted.run == run) {
+            let done = records.done.iter().find(|done| done.halt == halted.halt);
+            halts.push(HaltRow {
+                halt: halted.halt.0,
+                what: halt_of(work, halted.halt)?,
+                made: time(work, halted.at)?,
                 done: done.map(|done| time(work, done.at)).transpose()?,
-                chars: work.result_text(called.call).map(|result| result.chars().count()),
+                chars: work.result_text(halted.halt).map(|result| result.chars().count()),
                 time: None,
                 size: None,
             });
@@ -4581,7 +4579,7 @@ pub(crate) fn runs(kept: Kept<'_>) -> Result<Vec<Run>, Broken> {
                 .filter_map(|round| round.spent)
                 .fold(Spent::default(), Spent::with),
             rounds,
-            calls,
+            halts,
             end,
         });
     }
@@ -4679,7 +4677,7 @@ impl Failure {
         match failure {
             FailureOf::Passing => Failure::Passing,
             FailureOf::Held => Failure::Held,
-            FailureOf::Unread => Failure::Unread,
+            FailureOf::Unreadable => Failure::Unreadable,
             FailureOf::Flagged => Failure::Flagged,
             FailureOf::Guarded => Failure::Guarded,
             FailureOf::UsageLimit => Failure::UsageLimit,
@@ -4695,7 +4693,7 @@ impl Failure {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    //! A work's levels, the words of a stalled work, who each version is named by, a call recorded as a question, and
+    //! A work's levels, the words of a stalled work, who each version is named by, a halt recorded as a question, and
     //! what a work is read by of the version of its flow it is on.
 
     use std::collections::BTreeMap;
@@ -4772,10 +4770,10 @@ pub(crate) mod tests {
 
     /// A call of a tool the engine carries out, which a work waits at its cell for.
     fn tool_call() -> Waited {
-        Waited::Call {
-            call: 2,
+        Waited::Halt {
+            halt: 2,
             who: None,
-            what: Call::Tool {
+            what: Halt::Tool {
                 name: "run_tests".to_string(),
                 input: "{}".to_string(),
             },
@@ -4789,7 +4787,7 @@ pub(crate) mod tests {
 
     // Reference: the page's own cases of its state, which the engine now works out once (`words.test.ts`: an owner wait
     // beats everything, a round whose cell carries out a call waits for it, a pause that has begun no round is not
-    // started, a fault and a stall halt, and what waits for items alone is told from what waits for another). Fails where
+    // started, a fault and a stall are stuck, and what waits for items alone is told from what waits for another). Fails where
     // a state is another, or the order of the cases is.
     #[test]
     fn a_works_state_is_worked_out_once_in_the_order_the_page_held() {
@@ -4854,10 +4852,10 @@ pub(crate) mod tests {
         assert_eq!(at(&waits(vec![items.clone(), Waited::Slot {}]), &[]), State::Waiting);
         assert_eq!(at(&waits(vec![Waited::Slot {}]), &[]), State::Waiting);
         assert_eq!(at(&waits(Vec::new()), &[]), State::Waiting);
-        let person = Waited::Call {
-            call: 2,
+        let person = Waited::Halt {
+            halt: 2,
             who: Some(Person::Owner),
-            what: Call::Question {
+            what: Halt::Question {
                 who: Person::Owner,
                 question: "Which?".to_string(),
             },
@@ -4871,15 +4869,15 @@ pub(crate) mod tests {
         // A pause that has begun no round is not started, whoever paused it; one that has begun a round is paused.
         assert_eq!(at(&paused(false), &[]), State::NotStarted);
         assert_eq!(at(&paused(true), &[]), State::Paused);
-        // A fault and a stall halt; a state that cannot be worked out is broken; and the rest by name.
-        assert_eq!(at(&Now::Fault { words: "x".to_string() }, &[]), State::Halted);
+        // A fault and a stall are stuck; a state that cannot be worked out is broken; and the rest by name.
+        assert_eq!(at(&Now::Fault { words: "x".to_string() }, &[]), State::Stuck);
         let stalled = Now::Stalled {
             at: "merge".to_string(),
             on: Vec::new(),
             by: Vec::new(),
             why: String::new(),
         };
-        assert_eq!(at(&stalled, &[]), State::Halted);
+        assert_eq!(at(&stalled, &[]), State::Stuck);
         assert_eq!(at(&Now::Broken { words: "x".to_string() }, &[]), State::Broken);
         assert_eq!(at(&Now::Merged { time: None }, &[]), State::Merged);
         assert_eq!(at(&Now::Cancelled { time: None }, &[]), State::Cancelled);
@@ -4898,7 +4896,7 @@ pub(crate) mod tests {
             (State::Waiting, "waiting"),
             (State::Paused, "paused"),
             (State::NotStarted, "notStarted"),
-            (State::Halted, "halted"),
+            (State::Stuck, "stuck"),
             (State::Broken, "broken"),
             (State::Merged, "merged"),
             (State::Cancelled, "cancelled"),
@@ -4943,7 +4941,7 @@ pub(crate) mod tests {
     #[test]
     fn a_new_section_is_given_the_place_of_the_version_read() {
         let given = |read: Option<u64>| {
-            let section = driver::unread::Section {
+            let section = driver::news::Section {
                 block: BlockId::from("plan"),
                 read: read.map(Seq),
             };
@@ -5045,31 +5043,31 @@ pub(crate) mod tests {
     /// was held and why, until the wait has its result; a call never held is said with none.
     #[test]
     fn a_call_held_is_said_with_its_wait_until_the_wait_has_its_result() {
-        use decide::{Called, Done, Held, Obstacle as Why, Seq};
+        use decide::{Done, Halted, Held, Obstacle as Why, Seq};
         let mut work = Work::default();
-        let called = |call, at| Called {
-            call: CallId(call),
+        let called = |call, at| Halted {
+            halt: HaltId(call),
             run: decide::RunId(1),
             on: None,
             at: Seq(at),
         };
-        work.records.called = vec![called(2, 1), called(3, 3)];
-        work.calls.insert(
-            CallId(3),
-            CallOf::Wait {
+        work.records.halted = vec![called(2, 1), called(3, 3)];
+        work.halts.insert(
+            HaltId(3),
+            HaltOf::Wait {
                 until: Time(9_000),
                 failed: 1,
             },
         );
-        assert_eq!(held_call(&work, CallId(2)), Ok(None), "never held");
+        assert_eq!(held_call(&work, HaltId(2)), Ok(None), "never held");
         work.records.held = vec![Held {
-            call: CallId(2),
-            wait: CallId(3),
+            halt: HaltId(2),
+            wait: HaltId(3),
             at: Seq(4),
             obstacle: Why::Fault,
         }];
         assert_eq!(
-            held_call(&work, CallId(2)),
+            held_call(&work, HaltId(2)),
             Ok(Some(HeldCall {
                 until: 9_000,
                 failed: 1,
@@ -5077,14 +5075,14 @@ pub(crate) mod tests {
             }))
         );
         work.records.done.push(Done {
-            call: CallId(3),
+            halt: HaltId(3),
             at: Seq(5),
         });
-        assert_eq!(held_call(&work, CallId(2)), Ok(None), "its wait has its result");
+        assert_eq!(held_call(&work, HaltId(2)), Ok(None), "its wait has its result");
         // A hold whose wait the work does not keep is a record that cannot be read, which is not a call that is not held.
         work.records.done.pop();
-        work.calls.remove(&CallId(3));
-        let broken = held_call(&work, CallId(2)).expect_err("the wait of the hold is not kept");
+        work.halts.remove(&HaltId(3));
+        let broken = held_call(&work, HaltId(2)).expect_err("the wait of the hold is not kept");
         assert!(
             broken.0.contains("which the work does not keep as a wait"),
             "{}",
@@ -5096,19 +5094,19 @@ pub(crate) mod tests {
     #[test]
     fn a_call_recorded_as_a_question_for_a_person_is_read_as_one() {
         let mut work = Work::default();
-        work.calls.insert(
-            CallId(47),
-            CallOf::Asked(AskOf::Person {
+        work.halts.insert(
+            HaltId(47),
+            HaltOf::Asked(AskOf::Person {
                 who: Who::Owner,
                 question: "Which name?".to_string(),
             }),
         );
-        let Ok(Call::Question { who, question }) = call_of(&work, CallId(47)) else {
+        let Ok(Halt::Question { who, question }) = halt_of(&work, HaltId(47)) else {
             panic!("the call is read as a question");
         };
         assert!(matches!(who, Person::Owner));
         assert_eq!(question, "Which name?");
-        assert!(call_of(&work, CallId(48)).is_err());
+        assert!(halt_of(&work, HaltId(48)).is_err());
     }
 
     /// A writer the owner's request runs, and the merge, with the repository's words beside it.
@@ -6285,20 +6283,20 @@ pub(crate) mod tests {
             let wait = effects
                 .iter()
                 .find_map(|effect| match effect {
-                    Effect::Call {
-                        call,
-                        what: work::Call::Wait { .. },
+                    Effect::Halt {
+                        halt: call,
+                        what: work::Halt::Wait { .. },
                         ..
                     } => Some(*call),
                     _ => None,
                 })
                 .expect("the engine waits before the round is tried again");
-            match call_of(&work, wait) {
-                Ok(Call::Wait { failed, obstacle, .. }) => assert_eq!((failed, obstacle), (1, expected)),
+            match halt_of(&work, wait) {
+                Ok(Halt::Wait { failed, obstacle, .. }) => assert_eq!((failed, obstacle), (1, expected)),
                 other => panic!("not the engine's wait: {other:?}"),
             }
             let over = Event::Done {
-                call: wait,
+                halt: wait,
                 result: String::new(),
             };
             engine::handle(&flow, &mut work, Time(at.0 + 1_000_000).into(), over).expect("the wait is over");
@@ -6501,7 +6499,7 @@ pub(crate) mod tests {
 
     // A state `Now::of` refuses, as a run busy with no round, is said to be broken with the words it refused by, and the
     // work in brief keeps every other part as worked out; a summary that cannot be read at all is given with only
-    // what its head, item, moments and pull request say, set unread, so that it is not read as a work that did nothing.
+    // what its head, item, moments and pull request say, set unreadable, so that it is not read as a work that did nothing.
     // Fails where either is given as the state of a work that ended, or as no work.
     #[test]
     fn a_state_that_cannot_be_worked_out_is_said_broken_and_a_summary_that_cannot_be_read_holds_only_what_is_certain() {
@@ -6569,15 +6567,15 @@ pub(crate) mod tests {
         // What waits on the owner is what the state is, as it is for every summary.
         let waiting = Summary::broken(kept, Broken(words.clone()), &levels, vec![owner_wait()]);
         assert_eq!(waiting.state, State::Owner);
-        assert!(summary.unread);
+        assert!(summary.unreadable);
         assert_eq!((summary.number, summary.item, summary.flow.as_str()), (1, 1, "small"));
         assert_eq!(summary.last, Some(1500));
         assert_eq!(summary.pull.as_ref().map(|pull| pull.number), Some(12));
         assert!(summary.cells.is_empty() && summary.waits.is_empty() && summary.bar.is_empty());
         assert_eq!(summary.spent, Spent::default());
-        // Said as it stands, it leaves `unread` out of every summary that was read.
+        // Said as it stands, it leaves `unreadable` out of every summary that was read.
         let json = serde_json::to_value(&summary).expect("it is JSON");
-        assert_eq!(json["unread"], serde_json::json!(true));
+        assert_eq!(json["unreadable"], serde_json::json!(true));
         assert_eq!(json["now"]["kind"], serde_json::json!("broken"));
     }
 
@@ -6671,7 +6669,7 @@ pub(crate) mod tests {
         // The state a summary gives is the one worked out of what the summary says, a state that cannot be worked out
         // being broken.
         assert_eq!(broken.state, State::Broken);
-        assert!(!broken.unread);
+        assert!(!broken.unreadable);
         assert!(!broken.cells.is_empty());
         assert_eq!(
             (broken.number, broken.cells, broken.spent, broken.level),
@@ -6921,10 +6919,10 @@ pub(crate) mod tests {
         };
         assert_eq!(call_runs_at(Some(&held), Some(&waits)), (None, None));
         assert_eq!(call_runs_at(None, Some(&waits)), runs_at(Some(&waits)));
-        let call = |(at, queued_for)| Waited::Call {
-            call: 4,
+        let call = |(at, queued_for)| Waited::Halt {
+            halt: 4,
             who: None,
-            what: Call::Tool {
+            what: Halt::Tool {
                 name: "run_tests".to_string(),
                 input: "the work's branch".to_string(),
             },
@@ -6976,10 +6974,10 @@ pub(crate) mod tests {
             queued_for: None,
         };
         assert_eq!(call_waits_for_machine(None, Some(&runs)), None);
-        let call = Waited::Call {
-            call: 4,
+        let call = Waited::Halt {
+            halt: 4,
             who: None,
-            what: Call::Tool {
+            what: Halt::Tool {
                 name: "run_tests".to_string(),
                 input: "{}".to_string(),
             },

@@ -222,7 +222,7 @@ fn a_run_at_its_limit_is_a_line() {
     assert!(
         matches!(
             on[..],
-            [Waited::Call {
+            [Waited::Halt {
                 on: Some(Who::Owner),
                 ..
             }]
@@ -1869,8 +1869,8 @@ fn an_observation_the_engine_added_is_a_line_until_it_is_handled_and_one_an_arch
         .pause_refused(
             now,
             w,
-            &Source::Call { call: CallId(4) },
-            &engine::Refused::AlreadyDone(CallId(4)),
+            &Source::Call { call: HaltId(4) },
+            &engine::Refused::AlreadyDone(HaltId(4)),
             ENGINE_PROJECT,
         )
         .expect("the driver goes on");
@@ -1939,8 +1939,8 @@ fn an_observation_the_engine_added_is_a_line_until_it_is_handled_and_one_an_arch
     assert_eq!(since(&h, None).lines, vec![]);
     // The same is said of what the engine handed out that its work lacks.
     let now = h.now();
-    let lacks = Lacks::Call(CallId(4));
-    let stray = Effect::Withdraw { call: CallId(4) };
+    let lacks = Lacks::Halt(HaltId(4));
+    let stray = Effect::Withdraw { halt: HaltId(4) };
     h.dm()
         .pause_stray(now, w, &stray, &lacks, ENGINE_PROJECT)
         .expect("the driver goes on");

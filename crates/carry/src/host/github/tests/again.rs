@@ -487,7 +487,7 @@ fn the_value_of_a_run_is_its_requests_own_and_the_same_whenever_it_is_worked_out
         asking,
         again: 0,
     };
-    let (call, round) = (Asking::Call(CallId(3)), Asking::Round(RunId(3), 1));
+    let (call, round) = (Asking::Call(HaltId(3)), Asking::Round(RunId(3), 1));
     let value = hub.host.call(request(1, call, "c0ffee"), "ci.yml");
     assert_eq!(value, hub.host.call(request(1, call, "c0ffee"), "ci.yml"));
     assert!(
@@ -496,7 +496,7 @@ fn the_value_of_a_run_is_its_requests_own_and_the_same_whenever_it_is_worked_out
     );
     for other in [
         hub.host.call(request(2, call, "c0ffee"), "ci.yml"),
-        hub.host.call(request(1, Asking::Call(CallId(4)), "c0ffee"), "ci.yml"),
+        hub.host.call(request(1, Asking::Call(HaltId(4)), "c0ffee"), "ci.yml"),
         hub.host.call(request(1, round, "c0ffee"), "ci.yml"),
         hub.host
             .call(request(1, Asking::Round(RunId(3), 2), "c0ffee"), "ci.yml"),

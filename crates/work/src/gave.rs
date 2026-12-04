@@ -5,10 +5,10 @@
 
 use std::borrow::Cow;
 
-use decide::{BlockId, CallId, Seq};
+use decide::{BlockId, HaltId, Seq};
 use serde::{Deserialize, Serialize};
 
-use crate::{Ask, Call, Work};
+use crate::{Ask, Halt, Work};
 
 /// The name of the tool that gives a version of a datum the asking cell is given.
 pub const VERSION: &str = "version";
@@ -40,9 +40,9 @@ impl Work {
     /// What a call came to, as a reader is given it: of the tool `version`, the content of the version it gave, as the
     /// work keeps it, or what it said in place of one; of any other, its result as kept. None where the call has no
     /// result, or the version it gave is one the work keeps no content of.
-    pub fn result_text(&self, call: CallId) -> Option<Cow<'_, str>> {
+    pub fn result_text(&self, call: HaltId) -> Option<Cow<'_, str>> {
         let result = self.results.get(&call)?;
-        let of_version = matches!(self.calls.get(&call), Some(Call::Asked(Ask::Tool { name, .. })) if name == VERSION);
+        let of_version = matches!(self.halts.get(&call), Some(Halt::Asked(Ask::Tool { name, .. })) if name == VERSION);
         match of_version.then(|| Gave::read(result)).flatten() {
             Some(Gave::Version { block, at }) => (self.contents.get(&(block, at))).map(|c| Cow::Borrowed(c.as_str())),
             Some(Gave::Said(said)) => Some(Cow::Owned(said)),
@@ -62,8 +62,8 @@ mod tests {
             name: tool.to_string(),
             input: String::new(),
         };
-        work.calls.insert(CallId(1), Call::Asked(ask));
-        work.results.insert(CallId(1), result.to_string());
+        work.halts.insert(HaltId(1), Halt::Asked(ask));
+        work.results.insert(HaltId(1), result.to_string());
         work.contents
             .insert((BlockId::from("plan"), Seq(4)), "The plan.".to_string());
         work
@@ -81,23 +81,23 @@ mod tests {
         let kept = gave.kept();
         assert_eq!(Gave::read(&kept), Some(gave));
         assert_eq!(
-            work(VERSION, &kept).result_text(CallId(1)).as_deref(),
+            work(VERSION, &kept).result_text(HaltId(1)).as_deref(),
             Some("The plan.")
         );
         let said = Gave::Said("No such datum.".to_string()).kept();
         assert_eq!(
-            work(VERSION, &said).result_text(CallId(1)).as_deref(),
+            work(VERSION, &said).result_text(HaltId(1)).as_deref(),
             Some("No such datum.")
         );
         assert_eq!(
-            work("query", &kept).result_text(CallId(1)).as_deref(),
+            work("query", &kept).result_text(HaltId(1)).as_deref(),
             Some(kept.as_str())
         );
         let missing = Gave::Version {
             block: BlockId::from("plan"),
             at: Seq(5),
         };
-        assert_eq!(work(VERSION, &missing.kept()).result_text(CallId(1)), None);
-        assert_eq!(work(VERSION, &kept).result_text(CallId(2)), None);
+        assert_eq!(work(VERSION, &missing.kept()).result_text(HaltId(1)), None);
+        assert_eq!(work(VERSION, &kept).result_text(HaltId(2)), None);
     }
 }

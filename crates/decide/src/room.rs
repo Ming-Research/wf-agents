@@ -151,7 +151,7 @@ pub fn keeps_turn(flow: &Flow, records: &Records) -> bool {
         Decision::Wait { at, on } => {
             takes_turn(flow, &at)
                 && !on.is_empty()
-                && (on.iter()).all(|waited| matches!(waited, Waited::Call { on: None, .. }))
+                && (on.iter()).all(|waited| matches!(waited, Waited::Halt { on: None, .. }))
         }
         _ => false,
     }

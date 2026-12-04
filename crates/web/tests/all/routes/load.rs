@@ -142,7 +142,7 @@ async fn the_system_gives_the_load_of_each_day_with_what_the_samples_say_and_non
     handle.now().await.expect("the loop answers");
     let system = get_json(&router, &format!("/api/v1/system?weeks={START}")).await;
     let load = &system["load"];
-    assert_eq!(load["unread"], Value::Null, "{load}");
+    assert_eq!(load["unreadable"], Value::Null, "{load}");
     let days: Vec<u64> = (load["days"].as_array().expect("the days"))
         .iter()
         .map(|day| day["day"].as_u64().expect("a day"))
@@ -181,7 +181,7 @@ async fn the_system_gives_the_load_of_each_day_with_what_the_samples_say_and_non
 async fn without_samples_the_system_says_it_keeps_none_and_is_whole() {
     let running = running();
     let system = get_json(&running.router, &format!("/api/v1/system?weeks={START}")).await;
-    assert_eq!(system["load"]["unread"], "the engine keeps no samples of its load");
+    assert_eq!(system["load"]["unreadable"], "the engine keeps no samples of its load");
     assert_eq!(system["load"]["days"][0]["day"], START);
     assert_eq!(system["load"]["days"][0]["recorded"], Value::Null);
     assert_eq!(system["load"]["routes"], json!([]));
@@ -198,7 +198,7 @@ async fn samples_that_cannot_be_read_are_said_and_the_rest_of_the_system_is_whol
     // A file made anew at the path has none of the tables.
     std::fs::remove_file(&file).unwrap();
     let system = get_json(&router, &format!("/api/v1/system?weeks={START}")).await;
-    assert!(system["load"]["unread"].is_string(), "{system}");
+    assert!(system["load"]["unreadable"].is_string(), "{system}");
     assert_eq!(system["load"]["routes"], json!([]));
     assert_eq!(system["spent"]["rounds"], 0);
 }
@@ -233,7 +233,7 @@ async fn the_engine_counts_what_the_pages_ask_and_keeps_a_sample_of_it_each_stre
     handle.now().await.expect("the loop answers");
     let system = get_json(&router, &format!("/api/v1/system?weeks={START}")).await;
     let load = &system["load"];
-    assert_eq!(load["unread"], Value::Null, "{load}");
+    assert_eq!(load["unreadable"], Value::Null, "{load}");
     assert_eq!(load["days"][0]["recorded"]["minutes"], 1, "{load}");
     assert_eq!(load["days"][0]["recorded"]["cpuMs"], 500, "{load}");
     assert_eq!(load["days"][0]["recorded"]["requests"], 1, "{load}");

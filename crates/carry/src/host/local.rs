@@ -275,7 +275,7 @@ mod tests {
     use super::*;
     use crate::git::Place;
     use crate::git::tests::{Repo, commit};
-    use decide::CallId;
+    use decide::HaltId;
     use store::WorkNumber;
 
     const WORK: WorkNumber = WorkNumber(1);
@@ -332,7 +332,7 @@ mod tests {
         (host.run_tests(
             &branch(&place),
             named,
-            Asking::Call(CallId(call)),
+            Asking::Call(HaltId(call)),
             repository,
             &mut Stop::never(),
         ))

@@ -293,17 +293,17 @@ fn a_call_held_as_the_last_entry_of_the_records_does_not_hide_a_work_stuck_for_t
     w.done(asked);
     let run = w.start("research");
     w.returns("research");
-    let wait = CallId(w.id());
+    let wait = HaltId(w.id());
     let at = w.tick();
-    w.records.called.push(decide::Called {
-        call: wait,
+    w.records.halted.push(decide::Halted {
+        halt: wait,
         run: asking,
         on: None,
         at,
     });
     let held = w.tick();
     w.records.held.push(decide::Held {
-        call: asked,
+        halt: asked,
         wait,
         at: held,
         obstacle: decide::Obstacle::Limit,

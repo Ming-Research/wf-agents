@@ -31,8 +31,8 @@ fn an_entry_naming_a_run_that_never_started_is_a_fault() {
 fn a_result_of_a_call_never_made_is_a_fault() {
     let mut w = briefed(vec![cell("a", &["brief"], &[])]);
     let at = w.tick();
-    w.records.done.push(Done { call: CallId(99), at });
-    assert_eq!(w.decide(), Decision::Fault(RecordFault::UnknownCall(CallId(99))));
+    w.records.done.push(Done { halt: HaltId(99), at });
+    assert_eq!(w.decide(), Decision::Fault(RecordFault::UnknownHalt(HaltId(99))));
 }
 
 #[test]
@@ -317,8 +317,8 @@ fn a_return_dealing_with_one_block_twice_is_a_fault() {
 /// A call of the run, made here.
 fn called(w: &mut World, run: RunId) {
     let at = w.tick();
-    w.records.called.push(decide::Called {
-        call: CallId(99),
+    w.records.halted.push(decide::Halted {
+        halt: HaltId(99),
         run,
         on: None,
         at,
@@ -333,13 +333,13 @@ fn a_call_made_after_its_run_ended_is_a_fault() {
     let run = w.start("a");
     w.finish("a", &[("q", Matters)]);
     called(&mut w, run);
-    assert_eq!(w.decide(), Decision::Fault(RecordFault::CalledAfterEnd(CallId(99))));
+    assert_eq!(w.decide(), Decision::Fault(RecordFault::HaltedAfterEnd(HaltId(99))));
     // After it was abandoned.
     let (mut w, run, _) = begun();
     let gone = w.tick();
     w.records.abandoned.push(Abandoned { run, at: gone });
     called(&mut w, run);
-    assert_eq!(w.decide(), Decision::Fault(RecordFault::CalledAfterEnd(CallId(99))));
+    assert_eq!(w.decide(), Decision::Fault(RecordFault::HaltedAfterEnd(HaltId(99))));
     // A call made as the return is taken, before the run's finish, is none.
     let mut w = World::with_gate(vec![cell("a", &["p"], &["q"])]);
     w.person_writes("p");
@@ -358,17 +358,17 @@ fn a_call_held_until_a_wait_or_a_wait_for_a_call_never_made_is_a_fault() {
     called(&mut w, run);
     let at = w.tick();
     w.records.held.push(decide::Held {
-        call: CallId(99),
-        wait: CallId(100),
+        halt: HaltId(99),
+        wait: HaltId(100),
         at,
         obstacle: decide::Obstacle::Fault,
     });
     // The wait was never made.
-    assert_eq!(w.decide(), Decision::Fault(RecordFault::UnknownCall(CallId(100))));
+    assert_eq!(w.decide(), Decision::Fault(RecordFault::UnknownHalt(HaltId(100))));
     // The call held was never made.
-    w.records.held[0].call = CallId(98);
-    w.records.held[0].wait = CallId(99);
-    assert_eq!(w.decide(), Decision::Fault(RecordFault::UnknownCall(CallId(98))));
+    w.records.held[0].halt = HaltId(98);
+    w.records.held[0].wait = HaltId(99);
+    assert_eq!(w.decide(), Decision::Fault(RecordFault::UnknownHalt(HaltId(98))));
 }
 
 #[test]
@@ -381,17 +381,17 @@ fn the_engines_wait_for_a_call_held_is_made_after_its_run_finished_and_no_other_
     w.finish("a", &[]);
     // The call is held until a wait of the engine's, which is made after the run's finish.
     let at = w.tick();
-    w.records.called.push(decide::Called {
-        call: CallId(100),
+    w.records.halted.push(decide::Halted {
+        halt: HaltId(100),
         run,
         on: None,
         at,
     });
-    assert_eq!(w.decide(), Decision::Fault(RecordFault::CalledAfterEnd(CallId(100))));
+    assert_eq!(w.decide(), Decision::Fault(RecordFault::HaltedAfterEnd(HaltId(100))));
     let at = w.tick();
     w.records.held.push(decide::Held {
-        call: CallId(99),
-        wait: CallId(100),
+        halt: HaltId(99),
+        wait: HaltId(100),
         at,
         obstacle: decide::Obstacle::Fault,
     });
@@ -408,8 +408,8 @@ fn with_the_wait_for_a_call_held() -> (World, Seq) {
     called(&mut w, run);
     w.finish("a", &[]);
     let at = w.tick();
-    w.records.called.push(decide::Called {
-        call: CallId(100),
+    w.records.halted.push(decide::Halted {
+        halt: HaltId(100),
         run,
         on: None,
         at,
@@ -419,8 +419,8 @@ fn with_the_wait_for_a_call_held() -> (World, Seq) {
 
 fn held_at(at: Seq) -> decide::Held {
     decide::Held {
-        call: CallId(99),
-        wait: CallId(100),
+        halt: HaltId(99),
+        wait: HaltId(100),
         at,
         obstacle: decide::Obstacle::Fault,
     }

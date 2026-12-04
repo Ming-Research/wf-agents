@@ -706,7 +706,7 @@ impl<A: Api> GitHub<A> {
         let mut whole = true;
         let jobs = self.looks.jobs(&self.api, run.id, Duration::ZERO).await;
         self.looks.forget(run.id);
-        let (jobs, jobs_unread) = match jobs {
+        let (jobs, jobs_unreadable) = match jobs {
             Ok(jobs) => (jobs, None),
             Err(failed) => {
                 let failed = told(failed);
@@ -778,12 +778,12 @@ impl<A: Api> GitHub<A> {
                     more: over as u64,
                 }
             }
-            Err(why) => NightlyTests::Unread(one_line(why)),
+            Err(why) => NightlyTests::Unreadable(one_line(why)),
         };
         (
             NightlyFound {
                 jobs: failed_jobs,
-                jobs_unread,
+                jobs_unreadable,
                 tests,
             },
             whole,

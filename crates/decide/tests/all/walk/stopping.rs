@@ -195,7 +195,10 @@ fn the_owner_turning_to_a_cell_that_waits_for_the_results_of_its_calls_enters_it
     let brief = w.person_writes("brief");
     w.start("research");
     let call = w.asks("research", None);
-    assert_eq!(w.decide(), wait("research", vec![Waited::Call { call, on: None }]));
+    assert_eq!(
+        w.decide(),
+        wait("research", vec![Waited::Halt { halt: call, on: None }])
+    );
     let words = w.outside_writes("spoken to research");
     // Entered for the words alone: the brief it has not dealt with is no reason while it waits.
     assert_eq!(
@@ -219,7 +222,10 @@ fn the_owner_turning_to_a_cell_that_waits_for_the_results_of_its_calls_enters_it
         BTreeMap::from([("research".into(), vec![call])])
     );
     w.finish("research", &[]);
-    assert_eq!(w.decide(), wait("research", vec![Waited::Call { call, on: None }]));
+    assert_eq!(
+        w.decide(),
+        wait("research", vec![Waited::Halt { halt: call, on: None }])
+    );
     w.done(call);
     assert_eq!(
         w.decide(),
@@ -256,8 +262,8 @@ fn a_run_for_the_owner_that_asks_for_calls_in_turn_leaves_the_owners_words_for_t
         wait(
             "research",
             vec![
-                Waited::Call { call: first, on: None },
-                Waited::Call { call: second, on: None }
+                Waited::Halt { halt: first, on: None },
+                Waited::Halt { halt: second, on: None }
             ]
         )
     );
@@ -298,7 +304,10 @@ fn the_owners_words_told_to_a_run_that_was_abandoned_enter_the_waiting_cell_agai
         w.decide(),
         wait(
             "research",
-            vec![Waited::Call { call, on: None }, Waited::Call { call: second, on: None }]
+            vec![
+                Waited::Halt { halt: call, on: None },
+                Waited::Halt { halt: second, on: None }
+            ]
         )
     );
 }

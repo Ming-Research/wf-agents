@@ -19,11 +19,11 @@ fn round_todo(work: WorkNumber, run: RunId, cell: &str, number: usize, given: Gi
 }
 
 /// The one call given, and its run.
-fn one_call(todos: &[Todo]) -> (CallId, RunId) {
+fn one_call(todos: &[Todo]) -> (HaltId, RunId) {
     match todos {
         [
             Todo {
-                effect: Effect::Call { call, run, .. },
+                effect: Effect::Halt { halt: call, run, .. },
                 ..
             },
         ] => (*call, *run),
@@ -54,10 +54,10 @@ fn what_happened_to_a_work_gives_what_is_to_be_done_for_it_next() {
         todos,
         vec![Todo {
             work: w,
-            effect: Effect::Call {
-                call,
+            effect: Effect::Halt {
+                halt: call,
                 run: write,
-                what: Call::Asked(tool("search")),
+                what: Halt::Asked(tool("search")),
             },
         }]
     );
@@ -65,7 +65,7 @@ fn what_happened_to_a_work_gives_what_is_to_be_done_for_it_next() {
         h.decision(w),
         Decision::Wait {
             at: "write".into(),
-            on: vec![Waited::Call { call, on: None }],
+            on: vec![Waited::Halt { halt: call, on: None }],
         }
     );
     // The call has its result: the writer is entered again, as a new run given it.
@@ -93,7 +93,7 @@ fn what_happened_to_a_work_gives_what_is_to_be_done_for_it_next() {
         h.decision(w),
         Decision::Wait {
             at: "judge".into(),
-            on: vec![Waited::Call { call, on: None }],
+            on: vec![Waited::Halt { halt: call, on: None }],
         }
     );
     let todos = h.answer(w, call);
@@ -150,10 +150,10 @@ fn what_cannot_have_happened_to_a_work_is_refused_and_leaves_the_driver_and_the_
         ),
         (
             Event::Done {
-                call: CallId(99),
+                halt: HaltId(99),
                 result: "late".into(),
             },
-            engine::Refused::NoSuchCall(CallId(99)),
+            engine::Refused::NoSuchHalt(HaltId(99)),
         ),
         (
             Event::Returned {
@@ -175,7 +175,7 @@ fn what_cannot_have_happened_to_a_work_is_refused_and_leaves_the_driver_and_the_
     let again = h.round(w).0;
     let got = h.refused(|d, now| {
         let result = "again".to_string();
-        d.happened(now, w, Event::Done { call, result }).map(drop)
+        d.happened(now, w, Event::Done { halt: call, result }).map(drop)
     });
     assert_eq!(refusal(got), engine::Refused::AlreadyDone(call));
     // The work goes on as it was: the writer, entered again for the result.

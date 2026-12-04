@@ -134,10 +134,10 @@ fn runs_tests(h: &mut H, work: WorkNumber) {
         .expect("the work")
         .work
         .records
-        .called
+        .halted
         .last()
         .expect("the call")
-        .call;
+        .halt;
     h.answer(work, call);
 }
 

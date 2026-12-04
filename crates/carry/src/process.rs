@@ -120,17 +120,17 @@ pub(crate) async fn run(
 }
 
 /// Runs the program as [`run`] does, each line of its standard output given to `lines` as it comes, and not kept; and
-/// stops it as it is told to stop, or as `halt` is sent, which whatever reads its lines may do. A `halt` dropped unsent
-/// stops nothing.
+/// stops it as it is told to stop, or as `enough` is sent, which whatever reads its lines may do. An `enough` dropped
+/// unsent stops nothing.
 pub(crate) async fn streamed(
     command: Command,
     stdin: Option<Vec<u8>>,
     group_file: Option<&Path>,
     stop: &mut Stop,
-    halt: Option<oneshot::Receiver<()>>,
+    enough: Option<oneshot::Receiver<()>>,
     lines: Lines<'_>,
 ) -> Result<Ran, String> {
-    run_with(command, stdin, group_file, stop, halt, Some(lines), PACE).await
+    run_with(command, stdin, group_file, stop, enough, Some(lines), PACE).await
 }
 
 /// Runs the program as [`run`] and [`streamed`] do, keeping the times `pace` gives.
@@ -139,7 +139,7 @@ async fn run_with(
     stdin: Option<Vec<u8>>,
     group_file: Option<&Path>,
     stop: &mut Stop,
-    halt: Option<oneshot::Receiver<()>>,
+    enough: Option<oneshot::Receiver<()>>,
     lines: Option<Lines<'_>>,
     pace: Pace,
 ) -> Result<Ran, String> {
@@ -194,7 +194,10 @@ async fn run_with(
         }
     }
     let noted = Mutex::new(noted);
-    let ran = wait(child, stdin, group, overseer, &program, stop, halt, lines, &noted, pace).await;
+    let ran = wait(
+        child, stdin, group, overseer, &program, stop, enough, lines, &noted, pace,
+    )
+    .await;
     if let Some(file) = group_file {
         // default: the group file is taken away after the run, and one that is not there is what is wanted.
         let _ = tokio::fs::remove_file(file).await;
@@ -235,15 +238,15 @@ async fn wait(
     overseer: Option<Overseer>,
     program: &str,
     stop: &mut Stop,
-    halt: Option<oneshot::Receiver<()>>,
+    enough: Option<oneshot::Receiver<()>>,
     mut lines: Option<Lines<'_>>,
     noted: &Mutex<Noted>,
     pace: Pace,
 ) -> Result<Ran, String> {
-    // A halt sent stops the program as a stop does; one dropped unsent, or none, never comes.
-    let halted = async {
-        let sent = match halt {
-            Some(halt) => halt.await.is_ok(),
+    // An `enough` sent stops the program as a stop does; one dropped unsent, or none, never comes.
+    let got_enough = async {
+        let sent = match enough {
+            Some(enough) => enough.await.is_ok(),
             None => false,
         };
         if !sent {
@@ -350,7 +353,7 @@ async fn wait(
             };
             Ok(Ran::Ended { status, stdout, stderr, left })
         }
-        () = async { tokio::select! { () = stop.told() => {}, () = halted => {} } } => {
+        () = async { tokio::select! { () = stop.told() => {}, () = got_enough => {} } } => {
             if let Some(group) = group
                 && !left_stopped.load(Ordering::Relaxed)
             {
@@ -1406,12 +1409,12 @@ mod tests {
         let ran = run_with(leaving, None, Some(&file), &mut Stop::never(), None, None, pace).await;
         assert!(matches!(ran, Ok(Ran::Ended { left: 1, .. })), "{:?}", ran.err());
         case("stopped");
-        let (halt, halted) = oneshot::channel();
-        let mut halt = Some(halt);
+        let (enough, got_enough) = oneshot::channel();
+        let mut enough = Some(enough);
         let mut each = |_: &[u8]| {
-            if let Some(halt) = halt.take() {
-                // default: the run waits for the halt, so it is there to take it.
-                let _ = halt.send(());
+            if let Some(enough) = enough.take() {
+                // default: the run waits for the `enough`, so it is there to take it.
+                let _ = enough.send(());
             }
         };
         let running = program("echo ready; exec /bin/sleep 30");
@@ -1421,7 +1424,7 @@ mod tests {
             None,
             Some(&file),
             &mut Stop::never(),
-            Some(halted),
+            Some(got_enough),
             Some(lines),
             pace,
         )
@@ -1946,13 +1949,13 @@ mod tests {
     // group is made.
     #[tokio::test]
     async fn a_group_a_descendant_made_is_stopped_with_its_program() {
-        let (halt, halted) = oneshot::channel();
-        let mut halt = Some(halt);
+        let (enough, got_enough) = oneshot::channel();
+        let mut enough = Some(enough);
         let mut made = None;
         let mut each = |line: &[u8]| {
             made = String::from_utf8_lossy(line).trim().parse::<u32>().ok();
-            if let Some(halt) = halt.take() {
-                let _ = halt.send(());
+            if let Some(enough) = enough.take() {
+                let _ = enough.send(());
             }
         };
         let ran = streamed(
@@ -1960,7 +1963,7 @@ mod tests {
             None,
             None,
             &mut Stop::never(),
-            Some(halted),
+            Some(got_enough),
             &mut each,
         )
         .await;

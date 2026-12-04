@@ -482,7 +482,7 @@ impl Node {
             }
             if let Some(call) = self.sim.calls().first().copied() {
                 self.take(Event::Done {
-                    call,
+                    halt: call,
                     result: "the rows".to_string(),
                 })?;
                 continue;
@@ -506,9 +506,12 @@ impl Node {
                     self.take(Event::LetGo { cell: at })?;
                     return Ok(true);
                 }
-                Waited::Call { call, on: Some(_) } => {
+                Waited::Halt {
+                    halt: call,
+                    on: Some(_),
+                } => {
                     self.take(Event::Done {
-                        call,
+                        halt: call,
                         result: "Go on.".to_string(),
                     })?;
                     return Ok(true);

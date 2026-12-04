@@ -127,7 +127,7 @@ export interface RouteLoad {
 export interface Load {
   days: LoadDay[];
   routes: RouteLoad[];
-  unread: string | null;
+  unreadable: string | null;
 }
 
 /// What the works waited for in a week: how long they stopped for each cause, in the order of `WAIT_REASONS`.
@@ -268,7 +268,7 @@ export interface System {
   nightlyUnknown?: NightlyUnknown[];
   /// Each project whose main's head the engine could not read at its latest look: the projects in the order of their
   /// names, none where none is. Absent from an engine that does not say.
-  unreadMain?: UnreadMain[];
+  unreadableMain?: UnreadableMain[];
   /// For each project whose main the engine reads, in the order of the projects' names: the commits of the span that did
   /// not come in through the flow and the merges of the span that its main does not hold, or why the engine cannot say.
   /// Absent from an engine that does not say.
@@ -284,7 +284,7 @@ export interface System {
 /// Why the engine cannot say which commits of a project's main came in through the flow: its commits could not be read,
 /// since when the looks have failed (the first of the run that did) and why the latest did; or the project's host has no
 /// pull requests to say how a commit came in.
-export type Cannot = { kind: 'unread'; since: number; why: string } | { kind: 'without' };
+export type Cannot = { kind: 'unreadable'; since: number; why: string } | { kind: 'without' };
 
 /// A commit of a project's main that did not come in through the flow: by the pull requests the host says it came in
 /// by, none where it came in by none.
@@ -363,14 +363,14 @@ export interface NightlyRed {
   ended: number;
   jobs: NightlyJob[];
   /// Why the jobs of the run could not be read, where they could not: `jobs` then says nothing of which failed.
-  jobsUnread?: string;
+  jobsUnreadable?: string;
   failed: NightlyTest[];
   /// The units the run did not build, so that none of their tests ran.
   unbuilt: NightlyUnbuilt[];
   /// How many failed tests more the run had than `failed` names.
   more?: number;
   /// Why the run's results could not be read, where they could not: the tests that failed are then not known.
-  testsUnread?: string;
+  testsUnreadable?: string;
 }
 
 /// A job of a failed nightly run that failed, and the end of what the step that failed it printed, where it has no
@@ -410,7 +410,7 @@ export interface NightlyUnknown {
 
 /// The head of a project's main branch could not be read: since when the looks at it have failed (the time of the first
 /// of the run of looks that did), and why the latest did.
-export interface UnreadMain {
+export interface UnreadableMain {
   project: string;
   since: number;
   why: string;

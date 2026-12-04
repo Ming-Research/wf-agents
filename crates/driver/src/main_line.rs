@@ -61,7 +61,7 @@ pub enum Line {
     Without,
     /// The commits could not be read: since the time of the first look of the run of looks that could not, and why the
     /// latest could not.
-    Unread { since: Time, why: String },
+    Unreadable { since: Time, why: String },
 }
 
 impl Line {
@@ -73,10 +73,10 @@ impl Line {
             Ok(None) => Line::Without,
             Err(why) => {
                 let since = match before {
-                    Some(Line::Unread { since, .. }) => *since,
+                    Some(Line::Unreadable { since, .. }) => *since,
                     _ => now,
                 };
-                Line::Unread { since, why }
+                Line::Unreadable { since, why }
             }
         }
     }
@@ -103,7 +103,7 @@ mod tests {
         let first = Line::after(None, Time(10), Err("one".into()));
         assert_eq!(
             first,
-            Line::Unread {
+            Line::Unreadable {
                 since: Time(10),
                 why: "one".into()
             }
@@ -111,7 +111,7 @@ mod tests {
         let second = Line::after(Some(&first), Time(20), Err("two".into()));
         assert_eq!(
             second,
-            Line::Unread {
+            Line::Unreadable {
                 since: Time(10),
                 why: "two".into()
             }
@@ -125,7 +125,7 @@ mod tests {
         let again = Line::after(Some(&read), Time(40), Err("three".into()));
         assert_eq!(
             again,
-            Line::Unread {
+            Line::Unreadable {
                 since: Time(40),
                 why: "three".into()
             }

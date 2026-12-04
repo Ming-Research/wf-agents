@@ -346,7 +346,7 @@ mod tests {
         let machines = Arc::new(Machines::new(Arc::new(Still(1_700_000_000_000))));
         let held: Held<u8, service::CallReply> = Held::new();
         let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
-        let reply = service::CallReply::new(WorkNumber(3), decide::CallId(4), to);
+        let reply = service::CallReply::new(WorkNumber(3), decide::HaltId(4), to);
         let saying = reply.saying();
         let stop = held.hold(1, reply).expect("held").saying(saying);
         let first = (machines.turn("14900k", WorkNumber(9), POLL, &Stop::never()).await).unwrap();
@@ -382,7 +382,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(10)).await;
         assert_eq!(said(), behind(4), "the work whose turn came is said");
         let (to, _) = tokio::sync::mpsc::unbounded_channel();
-        held.stop(1, service::CallReply::new(WorkNumber(3), decide::CallId(4), to));
+        held.stop(1, service::CallReply::new(WorkNumber(3), decide::HaltId(4), to));
         assert!(!waits.await.expect("ends").unwrap(), "told to stop, it has no turn");
         second.abort();
         let _ = second.await;

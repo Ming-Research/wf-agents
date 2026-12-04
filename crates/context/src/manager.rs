@@ -30,15 +30,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use decide::{BlockId, CallId, InputView, Records, RunId, Seq, VersionView, View, Writer};
+use decide::{BlockId, HaltId, InputView, Records, RunId, Seq, VersionView, View, Writer};
 use flow::agents::{Agents, Part};
 use flow::{CellSpec, Compiled, InputKind};
 use work::sessions::{began_at, number_at, of_line, of_round};
-use work::{Ask, Back, Call, Fill, Given, Why, Work};
+use work::{Ask, Back, Fill, Given, Halt, Why, Work};
 
 use crate::diff;
 use crate::message::{
-    self, By, Called, Datum, Form, Main, NewVersions, Run, Sent, Situation, Standing, Stands, Values, Version,
+    self, By, Datum, Form, HaltHead, Main, NewVersions, Run, Sent, Situation, Standing, Stands, Values, Version,
 };
 use crate::text::as_written;
 use decide::run::Unmet;
@@ -83,7 +83,7 @@ pub struct Carried<'a> {
     /// version given there that is not here is given in place of content the records do not hold.
     pub added: &'a Added,
     pub named: &'a flow::system::Settings,
-    pub results: &'a BTreeMap<CallId, String>,
+    pub results: &'a BTreeMap<HaltId, String>,
 }
 
 /// What a round is sent as its cell is entered, and what that fills into its session.
@@ -295,9 +295,9 @@ fn entered(
                             (datum.lacks_last, datum.diff) = (true, Some(diff));
                             let mut fills = whole(latest.at);
                             fills.push(change(since));
-                            (Stands::UnreadLacksLast, fills)
+                            (Stands::LacksComparedAndLast, fills)
                         }
-                        None => (Stands::Unread, whole(latest.at)),
+                        None => (Stands::LacksCompared, whole(latest.at)),
                     }
                 }
                 // Where the session lacks the version the cell last worked from, the latest whole says which that was,
@@ -355,7 +355,7 @@ fn entered(
     }
     // The results the run's rounds are given, and why what its earlier rounds returned was sent back, that the session
     // lacks; the round's own reasons are always sent.
-    let mut results: Vec<CallId> = Vec::new();
+    let mut results: Vec<HaltId> = Vec::new();
     let mut sent_back: Vec<usize> = Vec::new();
     // Each version given as written over, by its block and place.
     let mut over: Vec<(BlockId, Seq)> = Vec::new();
@@ -425,7 +425,7 @@ fn entered(
         }
     }
     values.results = results.iter().map(|c| result(work, *c, carried.results)).collect();
-    situation.results = values.results.iter().map(|r| r.call.key().to_string()).collect();
+    situation.results = values.results.iter().map(|r| r.halt.key().to_string()).collect();
     situation.sent_back = !sent_back.is_empty();
     // The parts the session keeps that it holds, by their text as the round fills them.
     for (part, text) in message::kept(flow, words, cell, Values::Run(&values)) {
@@ -523,12 +523,12 @@ fn numbered<'b>(records: &Records, datum: impl IntoIterator<Item = &'b BlockId>,
 }
 
 /// Whether the return sent back for the round of this number holds nothing the next completes: it asked for calls, or
-/// it could not be read. It is the latest round before this one that came back or failed unread, a round that failed
+/// it could not be read. It is the latest round before this one that came back or failed unreadable, a round that failed
 /// in some other way returning nothing. The run's fold reads such a return so ([`decide::run::carried`]), and the round
 /// is told to give it whole.
 fn gives_whole(work: &Work, run: RunId, number: usize) -> bool {
     let returned = (1..number).rev().find_map(|round| match work.back.get(&(run, round)) {
-        Some(Back::Failed { failure, .. }) if *failure != decide::run::Failure::Unread => None,
+        Some(Back::Failed { failure, .. }) if *failure != decide::run::Failure::Unreadable => None,
         back => Some(back),
     });
     match returned.flatten() {
@@ -693,22 +693,22 @@ fn last_worked_from(
     given.max(wrote).max(ruled)
 }
 
-/// A call whose result the round is given, as the carrier gives it, or else as the work reads it
+/// A halt whose result the round is given, as the carrier gives it, or else as the work reads it
 /// ([`Work::result_text`]).
-fn result(work: &Work, call: CallId, given: &BTreeMap<CallId, String>) -> message::Result {
-    let called = match work.calls.get(&call) {
-        Some(Call::Asked(Ask::Tool { name, input })) => Called::Tool {
+fn result(work: &Work, halt: HaltId, given: &BTreeMap<HaltId, String>) -> message::Result {
+    let head = match work.halts.get(&halt) {
+        Some(Halt::Asked(Ask::Tool { name, input })) => HaltHead::Tool {
             name: name.clone(),
             input: input.clone(),
         },
-        Some(Call::AtLimit(_)) => Called::AtLimit,
+        Some(Halt::AtLimit(_)) => HaltHead::AtLimit,
         // The engine's wait before a round is tried again is no result a round is given, nor is a question for a person,
         // which no round is given a result of now.
-        Some(Call::Asked(Ask::Person { .. }) | Call::Wait { .. }) | None => Called::Unknown(call),
+        Some(Halt::Asked(Ask::Person { .. }) | Halt::Wait { .. }) | None => HaltHead::Unknown(halt),
     };
     message::Result {
-        call: called,
-        result: (given.get(&call).cloned()).or_else(|| work.result_text(call).map(|r| r.into_owned())),
+        halt: head,
+        result: (given.get(&halt).cloned()).or_else(|| work.result_text(halt).map(|r| r.into_owned())),
     }
 }
 
@@ -722,7 +722,7 @@ struct Held {
     /// The parts of the message it keeps, as they were filled.
     parts: Vec<Fill>,
     /// The calls whose results it was given.
-    results: BTreeSet<CallId>,
+    results: BTreeSet<HaltId>,
     /// The rounds of the round's own run whose reasons for sending back it was given, by their numbers.
     sent_back: BTreeSet<usize>,
     /// What the last return in it handed in: each block, with the version it is kept as.

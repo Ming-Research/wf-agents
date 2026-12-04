@@ -859,9 +859,9 @@ fn a_cancelled_item_is_not_reopened_while_a_call_withdrawn_for_its_cancel_has_no
     let (a, wa) = h.add(new_item("a", &[], "plain"));
     h.let_on(wa);
     let todos = h.returns(wa, Came::asks(vec![tool("tool 0")]));
-    let calls: Vec<CallId> = (todos.iter())
+    let calls: Vec<HaltId> = (todos.iter())
         .filter_map(|todo| match &todo.effect {
-            Effect::Call { call, .. } => Some(*call),
+            Effect::Halt { halt: call, .. } => Some(*call),
             _ => None,
         })
         .collect();
@@ -873,7 +873,7 @@ fn a_cancelled_item_is_not_reopened_while_a_call_withdrawn_for_its_cancel_has_no
         todos,
         vec![Todo {
             work: wa,
-            effect: Effect::Withdraw { call }
+            effect: Effect::Withdraw { halt: call }
         }]
     );
     assert_eq!(

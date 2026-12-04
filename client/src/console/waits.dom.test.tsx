@@ -133,8 +133,8 @@ const wait = (key: string, why: string, ends: Wait['ends']): Wait => ({ key, why
 const OWNERS: [string, Now, Wait][] = [
   [
     'a run at its limit of returns',
-    { kind: 'waits', at: 'plan', on: [{ kind: 'call', call: 4, who: 'owner', what: limit }] },
-    wait('limit', "The cell's run had 2 returns sent back, which is its limit.", { kind: 'goOn', call: 4 }),
+    { kind: 'waits', at: 'plan', on: [{ kind: 'halt', halt: 4, who: 'owner', what: limit }] },
+    wait('limit', "The cell's run had 2 returns sent back, which is its limit.", { kind: 'goOn', halt: 4 }),
   ],
   [
     'a cell at its limit of runs',
@@ -190,7 +190,7 @@ const NOT_OWNERS: [string, Now][] = [
   ],
   [
     'a tool the engine runs',
-    { kind: 'waits', at: 'plan', on: [{ kind: 'call', call: 2, who: null, what: { kind: 'tool', name: 'ci', input: 'all' } }] },
+    { kind: 'waits', at: 'plan', on: [{ kind: 'halt', halt: 2, who: null, what: { kind: 'tool', name: 'ci', input: 'all' } }] },
   ],
 ];
 
@@ -328,9 +328,9 @@ describe("the work's state line", () => {
       unmount();
       return { word, cell, keys };
     };
-    expect(said({ kind: 'fault', words: 'Two entries at 3' })).toEqual({ word: 'Halted', cell: null, keys: null });
+    expect(said({ kind: 'fault', words: 'Two entries at 3' })).toEqual({ word: 'Stuck', cell: null, keys: null });
     expect(said({ kind: 'broken', words: 'the driver names no turn' })).toEqual({ word: 'Broken', cell: null, keys: null });
-    expect(said(STALLED)).toEqual({ word: 'Halted', cell: 'merge', keys: null });
+    expect(said(STALLED)).toEqual({ word: 'Stuck', cell: 'merge', keys: null });
     expect(said({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null })).toEqual({
       word: 'Paused',
       cell: 'plan',
@@ -388,8 +388,8 @@ describe('a stop that no one waits on', () => {
     expect(byState([running, summary(STALLED), summary(fault), keyed({ ...base.work, waits: [OWNERS[2][2]] })])).toEqual([
       4, 3, 2, 1,
     ]);
-    expect(standingOf(summary(STALLED))).toBe('halted');
-    // A state that cannot be worked out is a stop in the same red, and stands in a tile of its own, not the halted one.
+    expect(standingOf(summary(STALLED))).toBe('stuck');
+    // A state that cannot be worked out is a stop in the same red, and stands in a tile of its own, not the stuck one.
     const broken: Now = { kind: 'broken', words: 'the driver names no turn' };
     expect(toneOf(keyed({ now: broken, cells: [], waits: [] }))).toBe(toneOf(keyed({ now: fault, cells: [], waits: [] })));
     expect(nowTone(summary(broken))).toBe(nowTone(summary(fault)));
@@ -430,7 +430,7 @@ describe('the cards of what waits for the owner', () => {
     // The engine's pause is lifted by Resume, which no switch of the owner's own pause is named.
     expect(labels).toEqual(['Let it go on', 'Let it go on', 'Resume']);
     expect(sent).toEqual([
-      { kind: 'goOn', call: 4 },
+      { kind: 'goOn', halt: 4 },
       { kind: 'letGo', cell: 'plan' },
       { kind: 'resume' },
     ]);

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use decide::{CallId, RunId};
+use decide::{HaltId, RunId};
 use driver::Driver;
 use work::Time;
 
@@ -11,7 +11,7 @@ use super::part::{Cause, Ended, Part, Parts, Spans};
 use super::{
     Added, Cancelled, CellSpent, CiWaited, FailedRound, LeftBehind, Merged, ModelSpent, NightlyUnknown, Occupancy,
     Past, ProjectSpent, RanOn, RedMain, Rest, SentBack, ShortDay, Stop, Stopped, System, TestTimes, UnderWay,
-    UnreadMain, WaitReason, WaitedBy, WaitedFor, Week, WeekWaited, WorkSpent, rest_of_rounds,
+    UnreadableMain, WaitReason, WaitedBy, WaitedFor, Week, WeekWaited, WorkSpent, rest_of_rounds,
 };
 use crate::outside::{self, OutsideMain};
 use crate::works::{Against, Beside, Broken, Judged, Spent};
@@ -95,7 +95,7 @@ impl System {
             stopping: None,
             red_main: driver.red_main().iter().map(RedMain::of).collect(),
             nightly_unknown: driver.nightly_unknown().iter().map(NightlyUnknown::of).collect(),
-            unread_main: driver.unread_main().iter().map(UnreadMain::of).collect(),
+            unreadable_main: driver.unreadable_main().iter().map(UnreadableMain::of).collect(),
             waited: WaitedFor::default(),
             outside_main: Vec::new(),
             load: crate::load::Load::default(),
@@ -168,7 +168,7 @@ impl System {
             for run in &part.runs {
                 let cell = &run.cell;
                 for call in &run.calls {
-                    let against = judged.calls.get(&(number, CallId(call.call)));
+                    let against = judged.calls.get(&(number, HaltId(call.call)));
                     let time = against.and_then(|against| against.time.as_ref()).map(Against::of);
                     let size = against.and_then(|against| against.size.as_ref()).map(Against::of);
                     match call.done {

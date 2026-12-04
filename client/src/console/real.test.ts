@@ -300,7 +300,7 @@ describe("the messages of a work, read from each cell's own words", () => {
         because: [],
         basis: [{ block: 'implement_words', version }],
         rounds: [],
-        calls: [],
+        halts: [],
         end: null,
         spent: {
           usdMicros: 0,

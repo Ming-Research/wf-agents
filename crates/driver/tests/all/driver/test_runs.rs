@@ -97,14 +97,14 @@ pub(super) fn calls(h: &mut H, work: WorkNumber, tool: &str, input: &str, result
         .expect("the work")
         .work
         .records
-        .called
+        .halted
         .last()
         .expect("the call")
-        .call;
+        .halt;
     h.on(
         work,
         Event::Done {
-            call,
+            halt: call,
             result: result.to_string(),
         },
     );

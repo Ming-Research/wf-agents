@@ -31,7 +31,7 @@ async fn where_the_page_was_not_told_where_the_flows_are_nothing_is_read() {
     let router = serve(&Shared::new(Ok(tiny())));
     assert_eq!(
         get_json(&router, "/api/v1/flows/shown/given").await["state"],
-        json!("unread")
+        json!("unreadable")
     );
 }
 

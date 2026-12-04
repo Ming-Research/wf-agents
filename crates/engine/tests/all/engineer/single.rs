@@ -1000,9 +1000,9 @@ fn the_better_way_cell_runs_until_it_has_handed_in_once() {
     });
     assert_eq!(handed_in(&w), 0, "a run that only asked for a tool hands in nothing");
     for effect in effects {
-        if let Effect::Call { call, .. } = effect {
+        if let Effect::Halt { halt: call, .. } = effect {
             w.on(Event::Done {
-                call,
+                halt: call,
                 result: "no rows".to_string(),
             });
         }

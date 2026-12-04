@@ -36,9 +36,9 @@ export function LoadPart({ s }: { s: System }) {
   const days = load.days.slice(0, LOAD_DAYS_SHOWN);
   return (
     <PanelPart label="Load">
-      {load.unread !== null && (
+      {load.unreadable !== null && (
         <p className="small warn-text">
-          {LOAD_WORDS.unread}: {load.unread}.
+          {LOAD_WORDS.unreadable}: {load.unreadable}.
         </p>
       )}
       <Tiles>

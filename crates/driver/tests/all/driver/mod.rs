@@ -45,8 +45,8 @@ mod time_bar;
 mod turn;
 mod versions;
 
-use decide::{CallId, Decision, End, Outsider, Pauser, RunId, Waited, Who};
+use decide::{Decision, End, HaltId, Outsider, Pauser, RunId, Waited, Who};
 use driver::{Driver, Failed, Fault, Todo};
-use engine::{Call, Came, Effect, Event, Given, Spent, Time, Took};
+use engine::{Came, Effect, Event, Given, Halt, Spent, Time, Took};
 use store::{ItemNumber, WorkNumber};
 use support::*;

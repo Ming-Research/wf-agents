@@ -103,7 +103,7 @@ import {
   TAKEN,
   TALK_WORDS,
   type Tone as WorkTone,
-  UNREAD,
+  UNREADABLE_FIGURE,
   UNREAD_WORD,
   WINDOW_SECTIONS,
   WRITE_WORDS,
@@ -166,7 +166,7 @@ export type WindowTab = (typeof WINDOW_TABS)[number];
 const TAB_NAMES: Record<WindowTab, string> = { item: 'Item', work: 'Work', step: 'Step', usage: 'Usage' };
 
 /// What a tab that draws the work's page says until it is read, or where it could not be.
-function Unread({ page }: { page: PageState }) {
+function WorkNotRead({ page }: { page: PageState }) {
   return page !== null && 'failed' in page ? (
     <p className="failed small">The page could not read the work: {page.failed}</p>
   ) : (
@@ -248,7 +248,7 @@ function CellName({ cell, page }: { cell: string; page: WorkPage | null }) {
 type Tone = ItemStanding | WorkTone;
 
 /// The dot of each tone, as the look's status line colours it: red for a stop, a work that waits for the owner or one
-/// the engine halted, as its card is; the yellow of a call for one that waits for the calls of tools; grey for one that
+/// the engine stopped, as its card is; the yellow of a call for one that waits for the calls of tools; grey for one that
 /// waits for anything else.
 export const DOT: Record<Tone, string> = {
   open: 'dot dot-running',
@@ -1061,12 +1061,12 @@ function ItemView({
           {actRefused !== null && <p className="failed small">{actRefused}</p>}
           {tab === 'step' ? (
             read === null ? (
-              <Unread page={page} />
+              <WorkNotRead page={page} />
             ) : (
               <StepTab page={read} row={stepRow} sessions={sessions} reader={reader} shown={open} />
             )
           ) : tab === 'usage' ? (
-            read === null ? <Unread page={page} /> : <UsageTab page={read} />
+            read === null ? <WorkNotRead page={page} /> : <UsageTab page={read} />
           ) : tab === 'work' ? (
             <WorkFacts w={work} page={read} verdicts={mock.verdicts} reader={reader} />
           ) : (
@@ -1305,7 +1305,7 @@ function WorkLine({ w, page }: { w: Summary; page: WorkPage | null }) {
           rel="noreferrer"
           title={`Open pull request ${w.pull.number} on the host of the work's repository`}
         >
-          PR #{w.pull.number}
+          PR{w.pull.number}
         </a>
       )}
       {lines !== null && (
@@ -1382,7 +1382,7 @@ function StopCards({ work, act }: { work: Summary; act: (what: Act) => Promise<u
   const [sent, setSent] = useState<string | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
   const now = work.now;
-  const halted = now.kind === 'fault' || now.kind === 'broken' ? now.words : now.kind === 'stalled' ? now.why : null;
+  const stuck = now.kind === 'fault' || now.kind === 'broken' ? now.words : now.kind === 'stalled' ? now.why : null;
   const waits = waitsOf(work).filter((w) => !drawnInBody(w));
   const stands = sent !== null && waits.some((w) => w.key === sent);
   useEffect(() => {
@@ -1398,10 +1398,10 @@ function StopCards({ work, act }: { work: Summary; act: (what: Act) => Promise<u
       setRefused(refusal(e));
     });
   };
-  if (waits.length === 0 && halted === null) return null;
+  if (waits.length === 0 && stuck === null) return null;
   return (
     <div className="cw-waits">
-      {halted !== null && <StopCard why={halted} />}
+      {stuck !== null && <StopCard why={stuck} />}
       {waits.map((w) => (
         <StopCard key={w.key} wait={w.key} why={w.why}>
           <WaitButton wait={w} waiting={stands} send={(what) => send(w.key, what)} />
@@ -2147,7 +2147,7 @@ function Talk({ section, shut, onTurn, messages, read, failed, isUnread, followe
   return (
     <Fold title={WINDOW_SECTIONS.talk} count={messages.length} section={section} shut={shut} onTurn={onTurn}>
       {failed !== null ? (
-        <p className="failed small">{TALK_WORDS.unread(failed)}</p>
+        <p className="failed small">{TALK_WORDS.unreadable(failed)}</p>
       ) : !read && messages.length === 0 ? (
         <p className="muted">{TALK_WORDS.reading}</p>
       ) : null}
@@ -2333,14 +2333,14 @@ function WorkFacts({ w, page, verdicts, reader }: {
   reader: Reader;
 }) {
   const tier = workTierOf();
-  const unread = w.unread === true;
+  const unreadable = w.unreadable === true;
   const rows: [string, ReactNode][] = [
-    ['Rounds', unread ? UNREAD.shown : String(w.spent.rounds)],
-    ['Cost', unread ? UNREAD.shown : dollars(w.spent.usdMicros)],
+    ['Rounds', unreadable ? UNREADABLE_FIGURE.shown : String(w.spent.rounds)],
+    ['Cost', unreadable ? UNREADABLE_FIGURE.shown : dollars(w.spent.usdMicros)],
     // default: a work with no first run began when it was added.
-    ['Started', unread ? UNREAD.shown : w.from === null ? 'Not yet' : `${ago(w.from ?? w.added)} ago`],
+    ['Started', unreadable ? UNREADABLE_FIGURE.shown : w.from === null ? 'Not yet' : `${ago(w.from ?? w.added)} ago`],
     ...(tier === null ? [] : [['Tier', tier] as [string, ReactNode]]),
-    ['Sent back', unread ? UNREAD.shown : String(sentBackOf(w, page))],
+    ['Sent back', unreadable ? UNREADABLE_FIGURE.shown : String(sentBackOf(w, page))],
     ['Flow', w.flow],
     ...verdicts,
   ];

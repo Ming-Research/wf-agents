@@ -281,7 +281,7 @@ fn outside_said(system: &System, limit: usize, more: &dyn Fn(usize) -> String) -
     for main in &system.outside_main {
         let project = &main.project;
         match &main.cannot {
-            Some(Cannot::Unread { since, why }) => {
+            Some(Cannot::Unreadable { since, why }) => {
                 lines.push(format!(
                     "The commits of the main branch of {project} could not be read since {}: {why}",
                     utc(*since)
@@ -457,7 +457,7 @@ fn system_said(system: &System, going: &[Going], days: u64, limit: usize) -> Str
         ));
     }
     // A head of main the engine could not read is not a main it found well: it is said, as the page says it.
-    for unread in &system.unread_main {
+    for unread in &system.unreadable_main {
         lines.push(format!(
             "The head of the main branch of {} could not be read since {}: {}",
             unread.project,
@@ -731,7 +731,7 @@ mod tests {
             stopping: None,
             red_main: Vec::new(),
             nightly_unknown: Vec::new(),
-            unread_main: Vec::new(),
+            unreadable_main: Vec::new(),
             outside_main: Vec::new(),
             load: Default::default(),
             waited: WaitedFor::default(),
@@ -783,7 +783,7 @@ mod tests {
             stopping: None,
             red_main: Vec::new(),
             nightly_unknown: Vec::new(),
-            unread_main: Vec::new(),
+            unreadable_main: Vec::new(),
             outside_main: Vec::new(),
             load: Default::default(),
             waited: WaitedFor {
@@ -925,7 +925,7 @@ mod tests {
             stopping: None,
             red_main: Vec::new(),
             nightly_unknown: Vec::new(),
-            unread_main: Vec::new(),
+            unreadable_main: Vec::new(),
             outside_main: Vec::new(),
             load: Default::default(),
             waited: WaitedFor::default(),
@@ -991,7 +991,7 @@ mod tests {
             stopping: None,
             red_main: Vec::new(),
             nightly_unknown: Vec::new(),
-            unread_main: Vec::new(),
+            unreadable_main: Vec::new(),
             outside_main: Vec::new(),
             load: Default::default(),
             waited: WaitedFor::default(),
@@ -1013,7 +1013,7 @@ mod tests {
     // page; one whose head is read is said nothing of.
     #[test]
     fn a_head_of_main_the_engine_could_not_read_is_said_with_since_when_and_why() {
-        let system = |unread_main: Vec<web::system::UnreadMain>| System {
+        let system = |unreadable_main: Vec<web::system::UnreadableMain>| System {
             now: 0,
             from: Some(0),
             spent: Spent::default(),
@@ -1036,12 +1036,12 @@ mod tests {
             stopping: None,
             red_main: Vec::new(),
             nightly_unknown: Vec::new(),
-            unread_main,
+            unreadable_main,
             outside_main: Vec::new(),
             load: Default::default(),
             waited: WaitedFor::default(),
         };
-        let unread = web::system::UnreadMain {
+        let unread = web::system::UnreadableMain {
             project: "Firn-wf".to_string(),
             since: 3_600_000,
             why: "GitHub answered 502".to_string(),
@@ -1087,7 +1087,7 @@ mod tests {
             stopping: None,
             red_main: Vec::new(),
             nightly_unknown: Vec::new(),
-            unread_main: Vec::new(),
+            unreadable_main: Vec::new(),
             outside_main,
             load: Default::default(),
             waited: WaitedFor::default(),
@@ -1168,7 +1168,7 @@ mod tests {
         // One that cannot be said is said with why, and no count.
         let unread = OutsideMain {
             project: "Firn-wf".to_string(),
-            cannot: Some(Cannot::Unread {
+            cannot: Some(Cannot::Unreadable {
                 since: 3_600_000,
                 why: "git failed".to_string(),
             }),
@@ -1353,7 +1353,7 @@ mod tests {
             stopping: None,
             red_main: Vec::new(),
             nightly_unknown: Vec::new(),
-            unread_main: Vec::new(),
+            unreadable_main: Vec::new(),
             outside_main: Vec::new(),
             load: Default::default(),
             waited: WaitedFor::default(),
@@ -1428,7 +1428,7 @@ mod tests {
             stopping: None,
             red_main: Vec::new(),
             nightly_unknown: Vec::new(),
-            unread_main: Vec::new(),
+            unreadable_main: Vec::new(),
             outside_main: Vec::new(),
             load: Default::default(),
             waited: WaitedFor::default(),
@@ -1535,7 +1535,7 @@ mod tests {
             stopping: None,
             red_main: Vec::new(),
             nightly_unknown: Vec::new(),
-            unread_main: Vec::new(),
+            unreadable_main: Vec::new(),
             outside_main: Vec::new(),
             load: Default::default(),
             waited: WaitedFor::default(),

@@ -8,16 +8,16 @@ import { waitsOnOwner } from '../works/waiting';
 import { STATE, stateOf, waitingFor } from '../works/words';
 import type { Merged, SentBack } from './api';
 
-/// Where a work stands now, as the owner acts on it, each work in one place: it is halted at a fault, or stalled, no
+/// Where a work stands now, as the owner acts on it, each work in one place: it is stuck at a fault, or stalled, no
 /// cell able to move it on; its state cannot be worked out, though the engine goes on with it; it waits for the owner, as the engine's one list of it says; a round of it runs; its next
 /// round is due, as soon as a slot is free or the pause of the work is lifted; it waits for what another
 /// gives; it is paused, by the owner or together with the others, and what waits on the owner is not it; it is paused and no round of it has begun. What needs the owner comes first.
-export const STANDINGS = ['halted', 'broken', 'owner', 'running', 'due', 'others', 'paused', 'notStarted'] as const;
+export const STANDINGS = ['stuck', 'broken', 'owner', 'running', 'due', 'others', 'paused', 'notStarted'] as const;
 export type Standing = (typeof STANDINGS)[number];
 
 /// The tiles' names, the states' own words, and what each counts, said on pointing at it.
 export const STANDING_WORDS: Record<Standing, { name: string; title: string }> = {
-  halted: { name: STATE.halted, title: 'At a fault, or stalled: no cell can move it on' },
+  stuck: { name: STATE.stuck, title: 'At a fault, or stalled: no cell can move it on' },
   broken: { name: STATE.broken, title: 'Its state cannot be worked out; the card on its item says why' },
   owner: { name: STATE.owner, title: 'Each has a card on its item in the console, where you act on it' },
   running: { name: STATE.running, title: 'A round of it is under way' },
@@ -43,7 +43,7 @@ export function standingOf(work: Summary): Standing | null {
     case 'cancelled':
       return null;
     case 'fault':
-      return 'halted';
+      return 'stuck';
     case 'broken':
       return 'broken';
     case 'paused':
@@ -55,7 +55,7 @@ export function standingOf(work: Summary): Standing | null {
     case 'next':
       return 'due';
     case 'stalled':
-      return 'halted';
+      return 'stuck';
   }
 }
 

@@ -265,7 +265,7 @@ fn normalised(structured: &Value, questions: &[&str], outputs: &[&str]) -> Value
 /// What came back, from the structured return, read against the cell it was entered for in the flow, in the words of
 /// what is written beside the flows; or why it is not one of the form's, in those words.
 pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents) -> Result<Reading, String> {
-    let unread = &words.sent_back.unread;
+    let unread = &words.sent_back.unreadable_why;
     let not_of_its_form = |e: serde_json::Error| fill(&unread.not_of_its_form, &[("error", &e.to_string())]);
     let asking = questions_blocks(flow, cell);
     let names: Vec<&str> = outputs_of(flow, cell).iter().map(|b| b.as_str()).collect();
@@ -425,7 +425,10 @@ fn asks(
     let mut asks = Vec::new();
     for (name, requests) in tools {
         let Value::Array(requests) = requests else {
-            return Err(fill(&words.sent_back.unread.requests_not_a_list, &[("name", &name)]));
+            return Err(fill(
+                &words.sent_back.unreadable_why.requests_not_a_list,
+                &[("name", &name)],
+            ));
         };
         if !cell.tools.contains(&name) {
             found.push(Unmet::NotATool { name: name.clone() });

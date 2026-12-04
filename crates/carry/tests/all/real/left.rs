@@ -109,7 +109,7 @@ async fn a_round_whose_program_took_its_message_in_before_its_engine_ended_fails
     let measures = work::measured::of_round(&kept.measured, plan, 1).expect("the try is measured");
     assert!(measures.received, "its program took its message in");
     assert_eq!(
-        (measures.calls, measures.first_context),
+        (measures.model_calls, measures.first_context),
         (1, Some(1_100)),
         "its call, as the start of it kept with its stream says"
     );

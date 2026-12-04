@@ -65,14 +65,14 @@ mod words;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use decide::{BlockId, CallId, CellId, Outsider, Pauser, RunId, Seq};
+use decide::{BlockId, CellId, HaltId, Outsider, Pauser, RunId, Seq};
 use driver::{Asked, Driver, Failed, Found, Lacks, Launch, NewItem, Source, Todo, Wake};
 use engine::{Effect, Event};
 use flow::{CellSpec, Compiled, Kind};
 use store::{AccountAct, AccountKind, EndHow, ItemNumber, Storage, WorkNumber};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 pub use work::Actor;
-use work::{Ask, Call, RanOn, Time};
+use work::{Ask, Halt, RanOn, Time};
 
 pub use carriers::{
     Account, Back, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings, FileChanged, Fork, ForkBegins,
@@ -136,7 +136,7 @@ pub struct Service {
     limits: BTreeMap<String, driver::Limit>,
     /// The calls of the tool `fork` that were handed out in this process, by work and call: a fork under way, with the
     /// way to cut it where the call is withdrawn, or one that answered. A call handed out before a stop is in none.
-    forking: Arc<Mutex<BTreeMap<(WorkNumber, CallId), Forking>>>,
+    forking: Arc<Mutex<BTreeMap<(WorkNumber, HaltId), Forking>>>,
 }
 
 /// Where a call of the tool `fork` stands.
@@ -286,11 +286,11 @@ pub enum Message {
     },
     /// The watch of the main branch of the project of this name could not read its head, for this reason: the driver
     /// keeps it, with since when, until a head is said ([`Message::Outside`]), for the owner's page to say.
-    MainUnread { project: String, why: String },
+    MainUnreadable { project: String, why: String },
     /// The works are read, as the driver holds them now.
     Read(Reader),
-    /// The time of the engine's wait, this call of this work, has come.
-    Due { work: WorkNumber, call: CallId },
+    /// The time of the engine's wait, this halt of this work, has come.
+    Due { work: WorkNumber, halt: HaltId },
     /// The time the driver asked to be told has come; where it asked for a check of the outside of the agents' rounds,
     /// the check heard this, under the account of this name, the one in use as it was taken, and where it asked for a
     /// look at the network to the acts' host, the look found it reached or not.
@@ -343,9 +343,9 @@ pub enum Act {
     LetGo {
         cell: CellId,
     },
-    /// Lets the run that reached its limit go on, as the engine's own result of this call: [`GO_ON`].
+    /// Lets the run that reached its limit go on, as the engine's own result of this halt: [`GO_ON`].
     GoOn {
-        call: CallId,
+        halt: HaltId,
     },
     /// Pauses the work as the owner does, saying why where they will, and the items the pause waits for to merge or be
     /// cancelled.
@@ -480,7 +480,7 @@ pub enum Missing {
     Run(decide::RunId),
     /// What the round under way of the run was given.
     Given(decide::RunId),
-    Call(CallId),
+    Halt(HaltId),
 }
 
 /// Why what was asked of the loop was not done.
@@ -489,7 +489,7 @@ pub enum Refusal {
     /// The driver did not do it.
     Failed(Failed),
     /// The call is no run at its limit, which is all the owner lets go on.
-    NotAtItsLimit(CallId),
+    NotAtItsLimit(HaltId),
     /// The token of an account to be added was not kept, or the login of one did not pass its check, for this reason, in
     /// words: no account was added.
     NotKept(String),
@@ -843,25 +843,25 @@ impl Service {
                 self.driver.declare_nightly(&project, &workflows);
                 self.tell_nightly();
             }
-            Message::MainUnread { project, why } => {
+            Message::MainUnreadable { project, why } => {
                 let now = self.now()?;
-                self.driver.main_unread(now, &project, &why);
+                self.driver.main_unreadable(now, &project, &why);
             }
             Message::MainLine { project, read } => {
                 let now = self.now()?;
                 self.driver.main_line(now, &project, read);
             }
-            Message::Due { work, call } => {
+            Message::Due { work, halt } => {
                 // A wait withdrawn with its run has its result already, and the timer that went on is told nothing.
                 let open = (self.driver.work(work)).is_some_and(|kept| {
                     let records = &kept.work.records;
-                    records.called.iter().any(|c| c.call == call) && !records.done.iter().any(|d| d.call == call)
+                    records.halted.iter().any(|c| c.halt == halt) && !records.done.iter().any(|d| d.halt == halt)
                 });
                 if open {
                     let now = self.now()?;
                     let event = Event::Done {
-                        call,
-                        result: self.carriers.calls.waited.clone(),
+                        halt,
+                        result: self.carriers.halts.waited.clone(),
                     };
                     let todos = self.give_event(now, work, event)?;
                     self.hand(now, todos)?;
@@ -1390,15 +1390,15 @@ impl Service {
                 }
             }
             Act::LetGo { cell } => Event::LetGo { cell },
-            Act::GoOn { call } => {
+            Act::GoOn { halt } => {
                 // A work there is none of is refused as the driver refuses every act on it.
                 let not_at_limit = (self.driver.work(work))
-                    .is_some_and(|kept| !matches!(kept.work.calls.get(&call), Some(Call::AtLimit(_))));
+                    .is_some_and(|kept| !matches!(kept.work.halts.get(&halt), Some(Halt::AtLimit(_))));
                 if not_at_limit {
-                    return Err(Refusal::NotAtItsLimit(call));
+                    return Err(Refusal::NotAtItsLimit(halt));
                 }
                 Event::Done {
-                    call,
+                    halt,
                     result: GO_ON.to_string(),
                 }
             }
@@ -1645,7 +1645,7 @@ impl Service {
             Missing::Cell(cell) => Lacks::Cell(cell),
             Missing::Run(run) => Lacks::Run(run),
             Missing::Given(run) => Lacks::Given(run),
-            Missing::Call(call) => Lacks::Call(call),
+            Missing::Halt(call) => Lacks::Halt(call),
         };
         let engine = &self.carriers.engine_project;
         let paused = (self.driver.pause_stray(now, todo.work, &todo.effect, &lacks, engine)).map_err(Fault::Driver)?;
@@ -1733,17 +1733,17 @@ impl Service {
                 self.rounds(kind).tell(round, (**telling).clone());
             }
             // A fork is asked of the session of a round of another work, which only the loop reads.
-            Effect::Call {
-                call,
-                what: Call::Asked(Ask::Tool { name, input }),
+            Effect::Halt {
+                halt: call,
+                what: Halt::Asked(Ask::Tool { name, input }),
                 ..
             } if name == driver::timed::FORK && self.carriers.fork_tool.is_some() => {
                 return Ok(self.ask_fork(work, *call, input));
             }
-            Effect::Call {
-                call,
+            Effect::Halt {
+                halt: call,
                 run,
-                what: Call::Asked(Ask::Tool { name, input }),
+                what: Halt::Asked(Ask::Tool { name, input }),
             } => {
                 let order = ToolCall {
                     work,
@@ -1777,25 +1777,25 @@ impl Service {
                     .call(order, CallReply::new(work, *call, self.to.clone()));
             }
             // The engine's wait has its result once its time has come.
-            Effect::Call {
-                call,
-                what: Call::Wait { until, .. },
+            Effect::Halt {
+                halt,
+                what: Halt::Wait { until, .. },
                 ..
             } => {
-                let (after, to, call) = (self.until(*until), self.to.clone(), *call);
+                let (after, to, halt) = (self.until(*until), self.to.clone(), *halt);
                 tokio::spawn(async move {
                     tokio::time::sleep(after).await;
-                    // default: the send fails only where the loop has ended, and the call is handed out again when the
+                    // default: the send fails only where the loop has ended, and the halt is handed out again when the
                     // process starts again.
-                    let _ = to.send(Message::Due { work, call });
+                    let _ = to.send(Message::Due { work, halt });
                 });
             }
             // A run at its limit waits for the owner's answer.
-            Effect::Call { .. } => {}
-            Effect::Withdraw { call } => match kept.work.calls.get(call) {
-                // A fork under way is told to stop, and its task answers the call as withdrawn; one that answered has
+            Effect::Halt { .. } => {}
+            Effect::Withdraw { halt: call } => match kept.work.halts.get(call) {
+                // A fork under way is told to stop, and its task answers the halt as withdrawn; one that answered has
                 // nothing to withdraw; one this process never began is answered as withdrawn here.
-                Some(Call::Asked(Ask::Tool { name, .. }))
+                Some(Halt::Asked(Ask::Tool { name, .. }))
                     if name == driver::timed::FORK && self.carriers.fork_tool.is_some() =>
                 {
                     // default: a poisoned lock is taken over, as each entry of the table is whole once it is inserted.
@@ -1807,13 +1807,13 @@ impl Service {
                         }
                         Some(Forking::Replied) => None,
                         None => (!kept.work.results.contains_key(call)).then(|| Event::Done {
-                            call: *call,
-                            result: self.carriers.calls.withdrawn.clone(),
+                            halt: *call,
+                            result: self.carriers.halts.withdrawn.clone(),
                         }),
                     });
                 }
-                Some(Call::Asked(Ask::Tool { name, input })) => {
-                    let called = (records.called.iter().find(|c| c.call == *call)).ok_or(Missing::Call(*call))?;
+                Some(Halt::Asked(Ask::Tool { name, input })) => {
+                    let called = (records.halted.iter().find(|c| c.halt == *call)).ok_or(Missing::Halt(*call))?;
                     let order = ToolCall {
                         work,
                         flow,
@@ -1832,13 +1832,13 @@ impl Service {
                         .tools
                         .withdraw(order, CallReply::new(work, *call, self.to.clone()));
                 }
-                Some(Call::Asked(Ask::Person { .. }) | Call::AtLimit(_) | Call::Wait { .. }) => {
+                Some(Halt::Asked(Ask::Person { .. }) | Halt::AtLimit(_) | Halt::Wait { .. }) => {
                     return Ok(Some(Event::Done {
-                        call: *call,
-                        result: self.carriers.calls.withdrawn.clone(),
+                        halt: *call,
+                        result: self.carriers.halts.withdrawn.clone(),
                     }));
                 }
-                None => return Err(Missing::Call(*call)),
+                None => return Err(Missing::Halt(*call)),
             },
             // The engine's acts make the work's branch and worktree, and its pull request where the host has them.
             Effect::Release { end } => {
@@ -1861,10 +1861,10 @@ impl Service {
     /// has ended: with what the fork wrote in the block asked, in the words of the tool's file ([`fork_tool::result`]).
     /// What the request asks that cannot be asked is the call's result at once, and so is a work that has not ended,
     /// whose line's lock a fork would hold while a round of the work waits for it.
-    fn ask_fork(&self, work: WorkNumber, call: CallId, input: &str) -> Option<Event> {
+    fn ask_fork(&self, work: WorkNumber, call: HaltId, input: &str) -> Option<Event> {
         // default: the caller names the tool only where the carriers have its words.
         let words = self.carriers.fork_tool.clone()?;
-        let done = |result: String| Some(Event::Done { call, result });
+        let done = |result: String| Some(Event::Done { halt: call, result });
         let request: fork_tool::Request = match serde_json::from_str(input) {
             Ok(request) => request,
             Err(e) => return done(fork_tool::said(&words, "unreadable", &[("error", &e.to_string())])),
@@ -1896,7 +1896,7 @@ impl Service {
         let (agents, to, forks) = (self.carriers.agents.clone(), self.to.clone(), self.forking.clone());
         let (reply, withdrawn, into) = (
             CallReply::new(work, call, self.to.clone()),
-            self.carriers.calls.withdrawn.clone(),
+            self.carriers.halts.withdrawn.clone(),
             fork.into.clone(),
         );
         tokio::spawn(async move {
@@ -2117,8 +2117,8 @@ impl Handle {
 
     /// Says that the watch of the main branch of the project of this name could not read its head, and why, for the
     /// loop to keep until a head is said ([`Handle::outside`]); nothing where the loop has ended.
-    pub fn main_unread(&self, project: &str, why: &str) {
-        let message = Message::MainUnread {
+    pub fn main_unreadable(&self, project: &str, why: &str) {
+        let message = Message::MainUnreadable {
             project: project.to_string(),
             why: why.to_string(),
         };
@@ -3116,7 +3116,7 @@ mod tests {
         assert!(!pinging.holds(Some("review"), &round.effect), "another line's round");
         assert!(!pinging.holds(None, &round.effect), "a round of an act");
         assert!(pinging.holds(None, &release.effect), "the letting go");
-        let call = Effect::Withdraw { call: CallId(1) };
+        let call = Effect::Withdraw { halt: HaltId(1) };
         assert!(!pinging.holds(None, &call), "a call is no session's program");
     }
 

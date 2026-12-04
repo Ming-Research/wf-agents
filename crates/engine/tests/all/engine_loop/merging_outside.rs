@@ -35,7 +35,7 @@ fn a_merge_outside_the_engine_stops_the_round_under_way_abandons_its_run_and_kee
 }
 
 /// The judge waits for a tool it asked for, and the writer, before it, runs again for a new request.
-fn two_open() -> (W, CallId, RunId) {
+fn two_open() -> (W, HaltId, RunId) {
     let (mut w, write, _) = W::requested();
     let judge = round(&w.returns(write, hands_in(&[("text", None)]))).0;
     let call = calls_of(&w.returns(judge, Came::asks(vec![tool("a")])))[0].0;
@@ -51,9 +51,9 @@ fn a_merge_outside_the_engine_ends_every_open_run_withdraws_the_calls_and_lets_g
     // The round stopped has returned, and the call has no result yet: it is withdrawn, and still to be.
     assert_eq!(
         w.returns(again, hands_in(&[("text", None)])),
-        vec![Effect::Withdraw { call }]
+        vec![Effect::Withdraw { halt: call }]
     );
-    assert_eq!(pending(&w.flow, &w.work), vec![Effect::Withdraw { call }]);
+    assert_eq!(pending(&w.flow, &w.work), vec![Effect::Withdraw { halt: call }]);
     // Nothing is under way then, and what the work holds is let go as one that did not merge.
     assert_eq!(w.done(call), vec![MERGED_OUTSIDE]);
     assert_eq!(w.decision(), decide::Decision::Ended(decide::End::MergedOutside));

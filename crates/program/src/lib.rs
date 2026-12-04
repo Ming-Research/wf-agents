@@ -213,7 +213,7 @@ pub struct Call {
     pub span: usize,
     /// Whether the line that gave the call's tokens did not say its input and output tokens: what `tokens` holds is
     /// then not what the call took, and what the call cost at its model's price is not known.
-    pub unread: bool,
+    pub unreadable: bool,
 }
 
 /// What a result the program printed reports.

@@ -206,7 +206,7 @@ pub fn samples_read(
             continue;
         };
         // A round past the lines of a signal that stops a round, stopped or let run, is no measure of what is usual.
-        if guarded || measures.crossed || measures.calls == 0 {
+        if guarded || measures.crossed || measures.model_calls == 0 {
             continue;
         }
         let Some(started) = r.started.iter().find(|s| s.run == round.run) else {
@@ -700,7 +700,7 @@ mod tests {
             cell: Some(CellId::from(cell)),
             line: Some("engineer".to_string()),
             measures: Measures {
-                calls,
+                model_calls: calls,
                 added,
                 first_context: Some(1_100),
                 given: 50,

@@ -64,8 +64,8 @@ const ERRORS: &[(&str, Failure)] = &[
 /// tell those.
 const ENDINGS: &[(&str, Failure)] = &[
     // The command line gave up on the return, having refused every attempt at it: what it last attempted is sent back.
-    ("structured_output_retry_exhausted", Failure::Unread),
-    ("error_max_structured_output_retries", Failure::Unread),
+    ("structured_output_retry_exhausted", Failure::Unreadable),
+    ("error_max_structured_output_retries", Failure::Unreadable),
     // The session's context is past what the model takes, or fills again as fast as it is compacted: run again in the
     // same session, the round meets it again, and its work pauses, with why.
     ("prompt_too_long", Failure::PromptTooLong),
@@ -162,7 +162,7 @@ const KINDS: [(Failure, &[&str]); 6] = [
     // First, since what the command line reports of a return it gave up on may quote the return, which may hold any
     // words.
     (
-        Failure::Unread,
+        Failure::Unreadable,
         &["max_structured_output_retries", "structured output retries"],
     ),
     // The service's own words when its safety check stops a round or refuses its message.
@@ -217,7 +217,8 @@ const KINDS: [(Failure, &[&str]); 6] = [
 /// Whether the command line gave up on the round's return, having refused every attempt at it: as why the round ended
 /// says, or, for a version of the command line that does not say it, as the words of what it reported do.
 pub fn gave_up(report: &str, fields: &Fields) -> bool {
-    fields.ending == Some(Failure::Unread) || (fields.ending.is_none() && words(report) == Some(Failure::Unread))
+    fields.ending == Some(Failure::Unreadable)
+        || (fields.ending.is_none() && words(report) == Some(Failure::Unreadable))
 }
 
 /// The kind of cause of a failed round that the words of what the command line reported tell, where they tell one.
@@ -440,7 +441,7 @@ mod tests {
                 "the command line's result is an error (error_max_structured_output_retries): Failed to provide \
                  valid structured output after 3 attempts: please run /login"
             ),
-            Some(Failure::Unread)
+            Some(Failure::Unreadable)
         );
         let limit = Some(Failure::UsageLimit);
         assert_eq!(words("Claude AI usage limit reached|1760000000"), limit);

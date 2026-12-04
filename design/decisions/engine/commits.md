@@ -14,3 +14,9 @@ Every commit of the works is by the installation's `[commits]`, given to every r
 ### decision commits-of-main-not-by-the-identity-are-listed
 For a project on GitHub, the watch of main lists each commit main holds by any parent not by the installation's identity, as author or committer, for the System view and `wf-agents system`.
 - rejected: an agent proposed a step of each project's CI that fails a pull request holding a commit by another; the owner rejected it, because it sees no push to main nor GitHub's own merge commit, stops nothing unless required, and keeps the identity in each repository.
+
+### decision a-merge-title-ends-with-its-pull-requests-number-written-pr
+The title of the commit the engine's merge makes ends with the pull request's number written `PR<n>`, with no `#`, which writes an item's number.
+- replaced: Ending the title with `(#<n>)`, as GitHub titles a squash, was on main; the owner changed it, because `#<n>` is how an item's number is written, and the page linked the pull request's number to the item of that number.
+- rejected: an agent proposed writing it `PR <n>`, with a space; the owner rejected it, because it differs from the writing of a work's `W<n>` and an observation's `O<n>`, and the page's rule would have to know both forms.
+- rejected: an agent proposed leaving the number out of the title; the owner rejected it, because `git log` would no longer show the pull request, and a merge made by hand would still be found only by its `(#<n>)`.

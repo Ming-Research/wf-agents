@@ -283,7 +283,7 @@ mod tests {
         assert_eq!(nightly.failed()[0].1.heard, Time(2500), "and first read then");
     }
 
-    // A reading that is no verdict, the workflow late, its pace not known or GitHub unread, neither ends the red nor hides
+    // A reading that is no verdict, the workflow late, its pace not known or GitHub not read, neither ends the red nor hides
     // it: the red stands until a run says it passed, and the reading is said beside it.
     #[test]
     fn a_reading_that_is_no_verdict_neither_mends_nor_hides_the_red_and_is_said_beside_it() {

@@ -243,7 +243,7 @@ impl Read {
     /// thread, else a subagent's, whose context is not the session's.
     fn call(&mut self, hook: &Value, said: &mut Vec<Said>) {
         let usage = &hook["token_usage"];
-        let (unread, tokens) = (!counted(usage), tokens(usage));
+        let (unreadable, tokens) = (!counted(usage), tokens(usage));
         let own = match (&self.session, hook["thread_id"].as_str()) {
             (Some(session), Some(thread)) => session == thread,
             _ => true,
@@ -264,7 +264,7 @@ impl Read {
             model: hook["model"].as_str().unwrap_or_default().to_string(),
             tokens,
             span: self.results.len(),
-            unread,
+            unreadable,
         });
     }
 
@@ -305,7 +305,7 @@ impl Read {
         // A turn that failed with no call had no request billed, as one whose every request the service refused, and
         // took nothing.
         let calls: Vec<&Call> = self.calls.iter().filter(|call| call.span == span).collect();
-        let uncounted = (completed && calls.is_empty()) || calls.iter().any(|call| call.unread);
+        let uncounted = (completed && calls.is_empty()) || calls.iter().any(|call| call.unreadable);
         for call in calls {
             usage.input += call.tokens.input;
             usage.written += call.tokens.written_short + call.tokens.written_long;
@@ -437,7 +437,7 @@ mod tests {
     fn a_call_or_a_turn_that_does_not_say_what_it_took_is_not_counted_and_a_line_that_is_no_json_is_unreadable() {
         let (_, read) = read_t9("d");
         assert_eq!(read.unreadable(), 0);
-        assert!(read.calls().iter().all(|call| !call.unread));
+        assert!(read.calls().iter().all(|call| !call.unreadable));
         assert!(!read.results()[0].uncounted);
         let call = |usage: Value| {
             json!({ "hook_event_name": "PostModelRequest", "thread_id": "t", "model": "gpt-6.2-sol", "token_usage": usage })
@@ -447,13 +447,13 @@ mod tests {
         read.line(br#"{"thread_id":"t","type":"thread.started"}"#);
         read.line(call(json!({ "input_tokens": 5 })).as_bytes());
         read.line(br#"{"type":"turn.completed"}"#);
-        assert!(read.calls()[0].unread);
+        assert!(read.calls()[0].unreadable);
         assert!(read.results()[0].uncounted, "a turn with a call not counted");
         read.line(br#"{"type":"turn.completed"}"#);
         assert!(read.results()[1].uncounted, "a turn with no call");
         read.line(call(json!({ "input_tokens": 5, "output_tokens": 1 })).as_bytes());
         read.line(br#"{"type":"turn.completed"}"#);
-        assert!(!read.calls()[1].unread && !read.results()[2].uncounted);
+        assert!(!read.calls()[1].unreadable && !read.results()[2].uncounted);
         assert_eq!(read.unreadable(), 0);
         assert!(read.line(b"not json at all").kept);
         assert_eq!(read.unreadable(), 1);
@@ -529,7 +529,7 @@ mod tests {
             }]
         );
         read.line(br#"{"type":"turn.failed","error":{"message":"response incomplete"}}"#);
-        assert!(!read.calls()[0].unread && !read.results()[1].uncounted);
+        assert!(!read.calls()[0].unreadable && !read.results()[1].uncounted);
         assert_eq!((read.results()[1].usage.input, read.results()[1].usage.output), (50, 5));
         // A turn that completed with no call but one Codex did not bill did not say what it took.
         read.line(ended("failed", Some(quota), Value::Null).as_bytes());

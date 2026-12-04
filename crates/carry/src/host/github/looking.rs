@@ -33,7 +33,7 @@ impl Looked {
         }
     }
 
-    fn unread(what: impl Into<String>, why: impl Into<String>) -> Looked {
+    fn unreadable(what: impl Into<String>, why: impl Into<String>) -> Looked {
         Looked {
             what: what.into(),
             said: Err(why.into()),
@@ -71,7 +71,7 @@ impl<A: Api> GitHub<A> {
         for workflow in by_hand {
             let what = format!("the runs of {workflow} on {main}");
             match self.looks.runs(&self.api, workflow, main, Duration::ZERO).await {
-                Err(failed) => looked.push(Looked::unread(what, failed.why)),
+                Err(failed) => looked.push(Looked::unreadable(what, failed.why)),
                 Ok(found) => {
                     // GitHub says whether the runs it listed are every run there is; the engine reads the runs made
                     // since a time only where they are not, and a list that is cut is what 100 runs may not be all of.
@@ -95,12 +95,12 @@ impl<A: Api> GitHub<A> {
                                 };
                                 Looked::found(what, format!("run {}, {state}", run.id))
                             }
-                            Err(failed) => Looked::unread(what, failed.why),
+                            Err(failed) => Looked::unreadable(what, failed.why),
                         });
                         let what = format!("the jobs of the newest run of {workflow}, {}", newest.url);
                         looked.push(match self.looks.jobs(&self.api, newest.id, Duration::ZERO).await {
                             Ok(jobs) => Looked::found(what, plural(jobs.len(), "job", "jobs")),
-                            Err(failed) => Looked::unread(what, failed.why),
+                            Err(failed) => Looked::unreadable(what, failed.why),
                         });
                         self.looks.forget(newest.id);
                     }
@@ -136,12 +136,12 @@ impl<A: Api> GitHub<A> {
                 "the open pull requests",
                 plural(pulls.len(), "pull request", "pull requests"),
             ),
-            Err(failed) => Looked::unread("the open pull requests", failed.why),
+            Err(failed) => Looked::unreadable("the open pull requests", failed.why),
         });
         let what = format!("the pull requests whose head is {main}");
         looked.push(match self.api.pulls(main).await {
             Ok(pulls) => Looked::found(what, plural(pulls.len(), "pull request", "pull requests")),
-            Err(failed) => Looked::unread(what, failed.why),
+            Err(failed) => Looked::unreadable(what, failed.why),
         });
         runners.retain(|runner| *runner != HOSTED);
         runners.sort_unstable();
@@ -155,8 +155,8 @@ impl<A: Api> GitHub<A> {
                     Some(seen) => Looked::found(what, format!("{} online, {} busy", seen.online, seen.busy)),
                     None => Looked::found(what, "one is online; how many are busy cannot be told"),
                 },
-                Online::No => Looked::unread(what, "no runner of that label is online"),
-                Online::Unknown(why) => Looked::unread(what, format!("it cannot be told: {why}")),
+                Online::No => Looked::unreadable(what, "no runner of that label is online"),
+                Online::Unknown(why) => Looked::unreadable(what, format!("it cannot be told: {why}")),
             });
         }
         looked
@@ -170,10 +170,10 @@ impl<A: Api> GitHub<A> {
         let main = self.project.main.as_str();
         let what = format!("the runs of {workflow} on {main} made since the oldest of the latest");
         let Some(since) = latest.iter().map(|run| run.created).min() else {
-            return Looked::unread(what, "there are no latest runs to count back from");
+            return Looked::unreadable(what, "there are no latest runs to count back from");
         };
         match self.api.runs_since(workflow, main, since).await {
-            Err(failed) => Looked::unread(what, failed.why),
+            Err(failed) => Looked::unreadable(what, failed.why),
             Ok(window) => {
                 let pages = match window.complete {
                     true => window.runs.len() / PAGE + 1,
@@ -197,7 +197,7 @@ impl<A: Api> GitHub<A> {
     pub async fn rate(&self, now: Time) -> Looked {
         match self.api.rate_limit().await {
             Ok(rate) => limit(rate, now),
-            Err(failed) => Looked::unread(LIMIT, failed.why),
+            Err(failed) => Looked::unreadable(LIMIT, failed.why),
         }
     }
 }
@@ -223,7 +223,7 @@ fn limit(rate: RateLimit, now: Time) -> Looked {
     let minutes = rate.resets.saturating_sub(now.0).div_ceil(60_000);
     let again = plural(minutes as usize, "minute", "minutes");
     match rate.remaining {
-        0 => Looked::unread(LIMIT, format!("none is left: it starts again in {again}")),
+        0 => Looked::unreadable(LIMIT, format!("none is left: it starts again in {again}")),
         left => Looked::found(
             LIMIT,
             format!(

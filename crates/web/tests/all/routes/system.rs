@@ -61,7 +61,7 @@ async fn all_time_gives_the_merge_and_what_was_spent_on_each_cell_and_model() {
         "no check read a failed test on main: {system}"
     );
     assert_eq!(
-        system["unreadMain"],
+        system["unreadableMain"],
         json!([]),
         "no look at a head of main failed: {system}"
     );
@@ -233,7 +233,7 @@ async fn the_system_says_which_commits_of_main_came_in_outside_the_flow() {
     handle.main_line("trial", Err("git failed".to_string()));
     pass(1).await;
     let failed = get_json(router, "/api/v1/system").await;
-    assert_eq!(failed["outsideMain"][0]["cannot"]["kind"], "unread", "{failed}");
+    assert_eq!(failed["outsideMain"][0]["cannot"]["kind"], "unreadable", "{failed}");
     assert_eq!(failed["outsideMain"][0]["cannot"]["why"], "git failed");
     assert_eq!(failed["outsideMain"][0]["commits"], json!([]));
     // A host with no pull requests is said so.
@@ -499,7 +499,7 @@ async fn a_round_sent_back_is_given_with_why_and_a_round_that_failed_with_its_ca
     let running = running_scripted(Box::new(store), dir, script);
     let router = &running.router;
     greeted(router).await;
-    let answer = json!({ "kind": "goOn", "call": 2 });
+    let answer = json!({ "kind": "goOn", "halt": 2 });
     assert_eq!(
         post(router, "/api/v1/works/2/acts", &answer).await.0,
         StatusCode::NO_CONTENT
@@ -611,7 +611,7 @@ fn planned_in(driver: &mut driver::Driver, project: &str, at: u64, ms: u64, usd:
     };
     happened(driver, at, work, ran);
     let measures = work::Measures {
-        calls: 3,
+        model_calls: 3,
         added: 100,
         ..work::Measures::default()
     };
@@ -955,17 +955,17 @@ fn what_the_span_spent_is_given_by_the_project_of_each_work_and_adds_up_to_the_s
 
 /// A work of the trial flow added and let on at `at`, whose plan asks for a tool at once and has the result, of this
 /// many bytes, two seconds later: the call, the work it is of, and when it had its result.
-fn answered(driver: &mut driver::Driver, at: u64, bytes: usize) -> (store::WorkNumber, decide::CallId, u64) {
+fn answered(driver: &mut driver::Driver, at: u64, bytes: usize) -> (store::WorkNumber, decide::HaltId, u64) {
     let (work, call) = asking(driver, at);
     let done = at + 2_000;
     let result = "x".repeat(bytes);
-    happened(driver, done, work, engine::Event::Done { call, result });
+    happened(driver, done, work, engine::Event::Done { halt: call, result });
     (work, call, done)
 }
 
 /// A work of the trial flow added and let on at `at`, whose plan asks for a tool at once: the work, and the call, which
 /// has no result yet.
-fn asking(driver: &mut driver::Driver, at: u64) -> (store::WorkNumber, decide::CallId) {
+fn asking(driver: &mut driver::Driver, at: u64) -> (store::WorkNumber, decide::HaltId) {
     let ask = engine::Ask::Tool {
         name: "search".to_string(),
         input: "what search is run on".to_string(),
@@ -979,7 +979,7 @@ fn asking_for(
     at: u64,
     request: &str,
     ask: engine::Ask,
-) -> (store::WorkNumber, decide::CallId) {
+) -> (store::WorkNumber, decide::HaltId) {
     let new = driver::NewItem {
         title: "Ask".to_string(),
         level: "2".to_string(),
@@ -1016,7 +1016,7 @@ fn asking_for(
     happened(driver, at, work, returned);
     let call = (driver.pending().into_iter())
         .find_map(|todo| match todo.effect {
-            engine::Effect::Call { call, .. } if todo.work == work => Some(call),
+            engine::Effect::Halt { halt: call, .. } if todo.work == work => Some(call),
             _ => None,
         })
         .expect("the tool is called");
@@ -1095,8 +1095,8 @@ fn a_call_past_its_line_by_the_size_of_its_result_alone_is_given_with_its_size_a
     let page = serde_json::to_value(page).unwrap();
     let row = (page["steps"].as_array().unwrap().iter())
         .filter(|step| step["kind"] == "run")
-        .flat_map(|step| step["calls"].as_array().unwrap().iter())
-        .find(|row| row["call"] == call.0)
+        .flat_map(|step| step["halts"].as_array().unwrap().iter())
+        .find(|row| row["halt"] == call.0)
         .expect("the call's row");
     assert_eq!(row["size"], past[0]["size"]);
 }
@@ -1107,7 +1107,7 @@ fn given_its_request(
     driver: &mut driver::Driver,
     at: u64,
     bytes: usize,
-) -> (store::WorkNumber, decide::CallId, String) {
+) -> (store::WorkNumber, decide::HaltId, String) {
     let request = "x".repeat(bytes);
     let ask = engine::Ask::Tool {
         name: work::VERSION.to_string(),
@@ -1124,7 +1124,7 @@ fn given_its_request(
         at: written,
     }
     .kept();
-    happened(driver, at + 2_000, work, engine::Event::Done { call, result });
+    happened(driver, at + 2_000, work, engine::Event::Done { halt: call, result });
     (work, call, request)
 }
 
@@ -1179,11 +1179,11 @@ fn a_result_of_version_is_shown_counted_and_judged_as_the_content_of_the_version
     let page = serde_json::to_value(page).unwrap();
     let row = (page["steps"].as_array().unwrap().iter())
         .filter(|step| step["kind"] == "run")
-        .flat_map(|step| step["calls"].as_array().unwrap().iter())
-        .find(|row| row["call"] == call.0)
+        .flat_map(|step| step["halts"].as_array().unwrap().iter())
+        .find(|row| row["halt"] == call.0)
         .expect("the call's row");
     assert_eq!((&row["chars"], &row["size"]), (&json!(60_000), &past[0]["size"]));
-    let shown = web::works::CallPage::of(&driver, third, call.0).unwrap().unwrap();
+    let shown = web::works::HaltPage::of(&driver, third, call.0).unwrap().unwrap();
     assert_eq!(shown.result, Some(request));
 }
 
@@ -1382,13 +1382,13 @@ fn what_a_program_left_running_is_kept_and_given_in_the_system_view() {
         Err(driver::Failed::Refused { refused, .. }) => refused,
         other => panic!("not refused: {other:?}"),
     };
-    let never = decide::CallId(call.0 + 100);
+    let never = decide::HaltId(call.0 + 100);
     assert!(matches!(
         refused(&mut driver, START + 17_000, of_call(never)),
-        engine::Refused::NoSuchCall(c) if c == never
+        engine::Refused::NoSuchHalt(c) if c == never
     ));
     let done = engine::Event::Done {
-        call,
+        halt: call,
         result: "passed".to_string(),
     };
     happened(&mut driver, START + 18_000, asked, done);
@@ -1396,7 +1396,7 @@ fn what_a_program_left_running_is_kept_and_given_in_the_system_view() {
         refused(&mut driver, START + 19_000, of_call(call)),
         engine::Refused::AlreadyDone(c) if c == call
     ));
-    let run_of_call = driver.work(asked).unwrap().work.records.called[0].run;
+    let run_of_call = driver.work(asked).unwrap().work.records.halted[0].run;
     drop(driver);
     let driver = open(START + 20_000);
     let system =

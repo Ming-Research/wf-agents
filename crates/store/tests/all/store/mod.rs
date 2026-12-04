@@ -8,6 +8,7 @@ mod cache_written;
 mod changes;
 mod diverged;
 mod everything;
+mod halted;
 mod incremental;
 mod items;
 mod launches;
@@ -31,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use decide::{
-    CallId, Called, Done, Finished, Hurried, Outsider, Pauser, PutIn, Returned, Round, RunId, Seq, Started, Who, Write,
+    Done, Finished, HaltId, Halted, Hurried, Outsider, Pauser, PutIn, Returned, Round, RunId, Seq, Started, Who, Write,
     Written,
 };
 use engine::{Ask, Came, Effect, Event, Given, Handed, Spent, Time, Took, Work, handle, pending};
@@ -372,9 +373,9 @@ impl Driver {
     /// Every call that is to be made has its result, and so those that are to be made after them, until none is.
     fn answer(&mut self) {
         for _ in 0..10 {
-            let calls: Vec<CallId> = (pending(&self.flow, &self.work).into_iter())
+            let calls: Vec<HaltId> = (pending(&self.flow, &self.work).into_iter())
                 .filter_map(|e| match e {
-                    Effect::Call { call, .. } => Some(call),
+                    Effect::Halt { halt: call, .. } => Some(call),
                     _ => None,
                 })
                 .collect();
@@ -383,7 +384,7 @@ impl Driver {
             }
             for call in calls {
                 let result = format!("the result of {}", call.0);
-                self.on(Event::Done { call, result });
+                self.on(Event::Done { halt: call, result });
             }
         }
         panic!("calls are still to be made");
@@ -400,10 +401,10 @@ impl Driver {
             who: Who::Owner,
             question: "which way?".to_string(),
         };
-        let called = self.work.records.called.last_mut().expect("a call");
+        let called = self.work.records.halted.last_mut().expect("a call");
         called.on = Some(Who::Owner);
-        let (call, run) = (called.call, called.run);
-        self.work.calls.insert(call, engine::Call::Asked(question.clone()));
+        let (call, run) = (called.halt, called.run);
+        self.work.halts.insert(call, engine::Halt::Asked(question.clone()));
         for ((of, _), back) in &mut self.work.back {
             if *of == run
                 && let engine::Back::Returned { asks, .. } = back
@@ -418,9 +419,9 @@ impl Driver {
     /// Every call that is to be withdrawn is said to have its result: that it was withdrawn.
     fn withdraw(&mut self) {
         for e in pending(&self.flow, &self.work) {
-            if let Effect::Withdraw { call } = e {
+            if let Effect::Withdraw { halt: call } = e {
                 let result = "withdrawn".to_string();
-                self.on(Event::Done { call, result });
+                self.on(Event::Done { halt: call, result });
             }
         }
     }
@@ -583,16 +584,16 @@ fn history(d: &mut Driver) {
     // The host could not carry the call out for now: it is held until a wait of the engine's, and asked for again.
     let call = (pending(&d.flow, &d.work).into_iter())
         .find_map(|e| match e {
-            Effect::Call {
-                call,
-                what: engine::Call::Asked(_),
+            Effect::Halt {
+                halt: call,
+                what: engine::Halt::Asked(_),
                 ..
             } => Some(call),
             _ => None,
         })
         .expect("the tool is to be called");
     d.on(Event::Held {
-        call,
+        halt: call,
         obstacle: decide::Obstacle::Limit,
         retry: Some(decide::Retry::In(60)),
     });
@@ -1021,18 +1022,18 @@ impl Building {
     }
 
     /// The tool the run's return asks for is called, as the return is taken.
-    fn asks(&mut self, run: RunId, tool: &str) -> CallId {
-        let call = CallId(self.w.name());
+    fn asks(&mut self, run: RunId, tool: &str) -> HaltId {
+        let call = HaltId(self.w.name());
         let at = self.w.tick();
-        self.w.records.called.push(Called {
-            call,
+        self.w.records.halted.push(Halted {
+            halt: call,
             run,
             on: None,
             at,
         });
-        self.w.calls.insert(
+        self.w.halts.insert(
             call,
-            engine::Call::Asked(Ask::Tool {
+            engine::Halt::Asked(Ask::Tool {
                 name: tool.to_string(),
                 input: format!("what {tool} is run on"),
             }),
@@ -1041,9 +1042,9 @@ impl Building {
     }
 
     /// The call has its result, whole.
-    fn answered(&mut self, call: CallId, tool: &str) {
+    fn answered(&mut self, call: HaltId, tool: &str) {
         let at = self.w.tick();
-        self.w.records.done.push(Done { call, at });
+        self.w.records.done.push(Done { halt: call, at });
         self.w.results.insert(call, format!("the whole result of {tool}"));
     }
 }

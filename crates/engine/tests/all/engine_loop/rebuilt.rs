@@ -10,7 +10,7 @@ fn rebuilt(work: &Work) -> Work {
         given: work.given.clone(),
         filled: work.filled.clone(),
         back: work.back.clone(),
-        calls: work.calls.clone(),
+        halts: work.halts.clone(),
         results: work.results.clone(),
         spent: work.spent.clone(),
         moments: work.moments.clone(),
@@ -54,7 +54,7 @@ fn a_work_rebuilt_from_its_parts_goes_on_exactly_as_the_original() {
     };
     assert_eq!(copy.work, w.work);
     let done = Event::Done {
-        call: calls[1].0,
+        halt: calls[1].0,
         result: "yes".into(),
     };
     assert_eq!(copy.on(done.clone()), w.on(done));

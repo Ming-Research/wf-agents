@@ -104,7 +104,7 @@ export function fixtureSystem(starts: number[], projects: number | null = null):
   const spent = items.reduce((sum, i) => add(sum, i.work.spent), nothing());
   const merged = items.filter((i) => i.work.now.kind === 'merged');
   const cancelled = items.filter((i) => i.work.now.kind === 'cancelled');
-  const halted = items.find((i) => i.work.now.kind === 'paused' && i.work.now.by === 'engine');
+  const stopped = items.find((i) => i.work.now.kind === 'paused' && i.work.now.by === 'engine');
   // Rounds sent back of the first two works that ran: the first's implement twice and its review once, the latest
   // still under way; the second's plan once.
   const ran = items.filter((i) => i.work.spent.rounds > 0).slice(0, 2);
@@ -144,7 +144,7 @@ export function fixtureSystem(starts: number[], projects: number | null = null):
     cancelled: n === weeks - 1 ? cancelled.length : 0,
     added: n === weeks - 1 ? items.length : 0,
     sentBack: n === weeks - 1 ? sentBack.length : 0,
-    failed: n === weeks - 1 && halted ? 1 : 0,
+    failed: n === weeks - 1 && stopped ? 1 : 0,
     outsideMain: 0,
     unreachable: 0,
     waited: {
@@ -188,15 +188,15 @@ export function fixtureSystem(starts: number[], projects: number | null = null):
     })),
     added: items.map((i) => ({ work: i.work.number, item: i.number, at: i.added })).sort((a, b) => b.at - a.at),
     sentBack,
-    failed: halted
+    failed: stopped
       ? [
           {
-            work: halted.work.number,
-            item: halted.number,
+            work: stopped.work.number,
+            item: stopped.number,
             cell: 'implement',
             run: 4,
             round: 2,
-            ended: halted.work.last ?? now,
+            ended: stopped.work.last ?? now,
             failure: 'other',
             why: "The agent's program could not start.",
             spent: nothing(),
@@ -256,7 +256,7 @@ function fixtureLoad(now: number, occupancy: (taking: number, running: number) =
       { method: 'GET', route: '/api/v1/works/{work}', requests: 9_000, failures: 0, aborted: 0, totalMs: 900_000, maxMs: 700 },
       { method: 'POST', route: '/api/v1/works/{work}/acts', requests: 1_000, failures: 0, aborted: 0, totalMs: 100_000, maxMs: 400 },
     ],
-    unread: null,
+    unreadable: null,
   };
 }
 

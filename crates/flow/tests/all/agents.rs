@@ -183,8 +183,8 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
         sent["faults"]["not_answerable"].as_str().unwrap()
     );
     assert_eq!(
-        read.sent_back.unread.requests_not_a_list,
-        sent["unread"]["requests_not_a_list"].as_str().unwrap()
+        read.sent_back.unreadable_why.requests_not_a_list,
+        sent["unreadable_why"]["requests_not_a_list"].as_str().unwrap()
     );
     let asks = raw("asks.toml");
     assert_eq!(read.asks.protected.name, asks["protected"]["name"].as_str().unwrap());
@@ -218,8 +218,8 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
         assert_eq!(tool.given_bytes.map(|b| b as i64), bytes, "{name}");
         assert_eq!(tool.request, file["request"], "{name}");
         assert_eq!(
-            tool.unread.as_deref(),
-            file.get("unread").map(|v| v.as_str().unwrap()),
+            tool.unreadable.as_deref(),
+            file.get("unreadable").map(|v| v.as_str().unwrap()),
             "{name}"
         );
         assert_eq!(tool.given.is_some(), file.get("given").is_some(), "{name}");
@@ -1381,6 +1381,20 @@ fn a_tool_file_that_lacks_a_text_the_engine_says_or_names_one_it_does_not_is_ref
     );
 }
 
+// The title of the commit the engine's merge makes writes the pull request's number as `PR<n>`, never with a `#`, which
+// the page links to the item of that number (principle numbers-say-what-they-number). Reference: the file
+// `flow/agents/pull_request.toml`, read as the engine reads it.
+#[test]
+fn the_title_of_a_merge_writes_the_pull_requests_number_as_pr_and_the_number_with_no_hash() {
+    let read = agents::read(&beside()).expect("the real files beside the flows are read");
+    let title = agents::fill(
+        &read.pull_request.merged,
+        &[("name", "Greet the user"), ("number", "12")],
+    );
+    assert_eq!(title, "Greet the user (PR12)");
+    assert!(!read.pull_request.merged.contains('#'), "{}", read.pull_request.merged);
+}
+
 // The words that follow a result in which what a test said was cut are the file of a tool that says what each test said,
 // and no other's: one that says it with none, or a tool with none that has them, is refused naming the file. Fails where
 // either file is read as it is.
@@ -1582,7 +1596,7 @@ fn a_file_of_the_engines_words_that_lacks_a_text_or_holds_an_empty_one_is_refuse
             &["about", "body", "cut", "merged", "closed", "landed", "superseded"],
         ),
         ("pull_request.toml", &["withheld"], &["data", "repository", "home"]),
-        ("calls.toml", &[], &["withdrawn", "waited", "no_such_tool"]),
+        ("halts.toml", &[], &["withdrawn", "waited", "no_such_tool"]),
         (
             "cost.toml",
             &["program"],

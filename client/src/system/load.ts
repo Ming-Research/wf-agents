@@ -42,7 +42,7 @@ export const LOAD_WORDS = {
   failedTitle: 'How many requests were answered with a fault of the engine\'s, and how many were given up before any answer was given',
   notKept: 'not kept',
   noRoutes: 'No route was asked of in the sampled minutes.',
-  unread: 'The samples of the engine\'s load could not be read',
+  unreadable: 'The samples of the engine\'s load could not be read',
   route: 'Route',
   method: 'Method',
   more: 'the earliest',

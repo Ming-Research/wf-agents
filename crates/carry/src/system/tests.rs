@@ -850,7 +850,7 @@ const HIDDEN_COLUMNS: [(&str, &str); 6] = [
     ("backup_failures", "why"),
     ("results", "result"),
     ("back", "back"),
-    ("calls", "what"),
+    ("halts", "what"),
     ("pinged", "failed"),
 ];
 

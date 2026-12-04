@@ -3,7 +3,7 @@
 // recorded they ran at, the cost by cell, each session of a line with why it began and its context round by round,
 // and how long each tool ran. A round under way counts to `now`. Pure, so that it is tested on its own.
 
-import type { CallRow, Outline, RanOn, RoundSession, SessionWhy, Spent, Step, WorkPage } from '../works-api';
+import type { HaltRow, Outline, RanOn, RoundSession, SessionWhy, Spent, Step, WorkPage } from '../works-api';
 
 /// A round of the work, with what the usage reads of it.
 export interface RoundOf {
@@ -37,7 +37,7 @@ export interface Span {
   /// The round it is, for a model's or an engine act's stretch; none for a tool's call and for a gap.
   round: RoundOf | null;
   /// The call it is, for a tool's stretch.
-  call: CallRow | null;
+  call: HaltRow | null;
 }
 
 /// The rounds that ran on one model at one level and effort, as the rounds recorded them, and what they took together;
@@ -157,7 +157,7 @@ export function roundsOf(page: WorkPage, now: number): RoundOf[] {
 
 /// Each stretch of the work's time from its first round's begin to its last round's end: a block for each round and
 /// each tool's call, and one for each stretch in which nothing ran.
-export function spansOf(rounds: RoundOf[], calls: CallRow[], now: number): Span[] {
+export function spansOf(rounds: RoundOf[], calls: HaltRow[], now: number): Span[] {
   const ran: Span[] = [
     ...rounds.map((r): Span => ({ kind: r.agent ? 'model' : 'tool', start: r.began, end: r.ended, round: r, call: null })),
     ...calls
@@ -190,7 +190,7 @@ function whyOf(steps: Step[], line: string): SessionWhy[] {
 /// What the work used, from its page.
 export function usageOf(page: WorkPage, now: number): Usage {
   const rounds = roundsOf(page, now);
-  const calls = page.steps.flatMap((s) => (s.kind === 'run' ? s.calls : []));
+  const calls = page.steps.flatMap((s) => (s.kind === 'run' ? s.halts : []));
   const spans = spansOf(rounds, calls, now);
   const start = rounds.length > 0 ? Math.min(...rounds.map((r) => r.began)) : 0;
   const end = rounds.length > 0 ? Math.max(...rounds.map((r) => r.ended)) : 0;

@@ -20,7 +20,7 @@ mod forking;
 mod going;
 mod launches;
 mod main_line;
-mod main_unread;
+mod main_unreadable;
 mod moving_on;
 mod pausing;
 mod pinging;
@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
-use decide::{CallId, Decision, RunId, Waited, Who};
+use decide::{Decision, HaltId, RunId, Waited, Who};
 use driver::{FirstWrite, NewItem, Todo};
 use engine::{Effect, Event};
 use flow::Compiled;
@@ -45,7 +45,7 @@ use service::{
 };
 use store::{ItemNumber, Storage, Store, WorkNumber};
 use tokio::sync::oneshot;
-use work::{Ask, Call, RanOn, Spent, Time, Took, Work};
+use work::{Ask, Halt, RanOn, Spent, Time, Took, Work};
 
 /// An item of the trial flow with a request, depending on these items, added paused: its work begins nothing until it is
 /// let on.
@@ -190,7 +190,7 @@ pub fn trial_script() -> Script {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Unit {
     Round(WorkNumber, RunId, usize),
-    Call(WorkNumber, CallId),
+    Call(WorkNumber, HaltId),
     /// What the work held, let go once it ended.
     Release(WorkNumber),
 }
@@ -216,8 +216,8 @@ pub struct Trial {
     forks: Forks,
     /// The check of the outside of the agents' rounds, where it is not the script's, which always finds it well.
     outside: Option<Arc<dyn service::Outside>>,
-    /// The result a call the engine ends itself has, in the carriers' words.
-    calls: flow::agents::Calls,
+    /// The result a halt the engine ends itself has, in the carriers' words.
+    halts: flow::agents::Halts,
 }
 
 /// The keep-warm pings handed out and not yet answered, each with its reply.
@@ -285,15 +285,15 @@ impl Trial {
         Trial::opened(script, None, Some(outside))
     }
 
-    /// The loop with the trial's script, on an empty store, the result of a call the engine ends itself being these
+    /// The loop with the trial's script, on an empty store, the result of a halt the engine ends itself being these
     /// words.
-    pub fn with_calls(calls: flow::agents::Calls) -> Trial {
-        Trial::opened_with(trial_script(), (None, None), calls)
+    pub fn with_halts(halts: flow::agents::Halts) -> Trial {
+        Trial::opened_with(trial_script(), (None, None), halts)
     }
 
-    /// The loop with this script, on an empty store, the result of a call the engine ends itself being these words.
-    pub fn with_script_and_calls(script: Script, calls: flow::agents::Calls) -> Trial {
-        Trial::opened_with(script, (None, None), calls)
+    /// The loop with this script, on an empty store, the result of a halt the engine ends itself being these words.
+    pub fn with_script_and_halts(script: Script, halts: flow::agents::Halts) -> Trial {
+        Trial::opened_with(script, (None, None), halts)
     }
 
     /// The loop with the trial's script, on an empty store, whose agents' rounds run in sessions kept warm: every round
@@ -345,23 +345,23 @@ impl Trial {
     /// The loop with this script, on an empty store, its sessions kept warm where `pings` holds the pings in hand, and
     /// the outside checked by `outside` where one is given.
     fn opened(script: Script, pings: Option<Pings>, outside: Option<Arc<dyn service::Outside>>) -> Trial {
-        Trial::opened_with(script, (pings, outside), Scripted::calls())
+        Trial::opened_with(script, (pings, outside), Scripted::halts())
     }
 
-    /// The loop as [`Trial::opened`] opens it, the result of a call the engine ends itself being these words.
+    /// The loop as [`Trial::opened`] opens it, the result of a halt the engine ends itself being these words.
     fn opened_with(
         script: Script,
         carried: (Option<Pings>, Option<Arc<dyn service::Outside>>),
-        calls: flow::agents::Calls,
+        halts: flow::agents::Halts,
     ) -> Trial {
-        Trial::opened_by(script, carried, calls, Forks::default())
+        Trial::opened_by(script, carried, halts, Forks::default())
     }
 
     /// The loop as [`Trial::opened_with`] opens it, its forks being these.
     fn opened_by(
         script: Script,
         (pings, outside): (Option<Pings>, Option<Arc<dyn service::Outside>>),
-        calls: flow::agents::Calls,
+        halts: flow::agents::Halts,
         forks: Forks,
     ) -> Trial {
         let dir = tempfile::tempdir().expect("a directory for the store");
@@ -369,7 +369,7 @@ impl Trial {
         let clock = Arc::new(TokioClock::new(START));
         let handed = Arc::new(Mutex::new(BTreeSet::new()));
         let carried = (pings.as_ref(), outside.as_ref(), &forks);
-        let (service, inbox) = open(&path, &script, &clock, &handed, carried, &calls);
+        let (service, inbox) = open(&path, &script, &clock, &handed, carried, &halts);
         let trial = Trial {
             _dir: dir,
             path,
@@ -383,7 +383,7 @@ impl Trial {
             pings,
             forks,
             outside,
-            calls,
+            halts,
         };
         trial.check();
         trial
@@ -432,7 +432,7 @@ impl Trial {
             &self.clock,
             &self.handed,
             carried,
-            &self.calls,
+            &self.halts,
         );
         self.service = service;
         self.inbox = inbox;
@@ -501,7 +501,7 @@ impl Trial {
             Event::Returned { run, .. } | Event::Failed { run, .. } => {
                 Some(Unit::Round(work, *run, self.began(work, *run)))
             }
-            Event::Done { call, .. } => Some(Unit::Call(work, *call)),
+            Event::Done { halt: call, .. } => Some(Unit::Call(work, *call)),
             Event::Released => Some(Unit::Release(work)),
             _ => None,
         };
@@ -577,15 +577,15 @@ impl Trial {
     /// Lets the run go on whose call at its limit the work waits for the owner on.
     pub fn let_go_on(&mut self, work: WorkNumber) {
         let call = self.owners_call(work).expect("the work waits for the owner's call");
-        self.act(work, Act::GoOn { call }).expect("the run is let go on");
+        self.act(work, Act::GoOn { halt: call }).expect("the run is let go on");
     }
 
     /// The owner's call the work waits for, where it waits for one.
-    pub fn owners_call(&self, work: WorkNumber) -> Option<CallId> {
+    pub fn owners_call(&self, work: WorkNumber) -> Option<HaltId> {
         match self.decision(work) {
             Decision::Wait { on, .. } => on.iter().find_map(|waited| match waited {
-                Waited::Call {
-                    call,
+                Waited::Halt {
+                    halt: call,
                     on: Some(Who::Owner),
                 } => Some(*call),
                 _ => None,
@@ -596,7 +596,7 @@ impl Trial {
 
     /// Takes what comes until the work waits for the owner's call, and gives it: the plan's run reaches its limit of
     /// returns after its first three rounds.
-    pub async fn until_the_owners_call(&mut self, work: WorkNumber) -> CallId {
+    pub async fn until_the_owners_call(&mut self, work: WorkNumber) -> HaltId {
         loop {
             if let Some(call) = self.owners_call(work) {
                 return call;
@@ -654,7 +654,7 @@ impl Trial {
         // A run whose return only asked for calls made them after its last round ended.
         let asked = |run: RunId| {
             let ended = r.returned.iter().filter(|e| e.run == run).map(|e| e.at).max();
-            r.called.iter().any(|c| c.run == run && ended.is_some_and(|e| c.at > e))
+            r.halted.iter().any(|c| c.run == run && ended.is_some_and(|e| c.at > e))
         };
         (r.finished.iter())
             .filter(|finished| !asked(finished.run))
@@ -719,18 +719,18 @@ fn carried(driver: &driver::Driver, todo: &Todo) -> Option<Unit> {
             ))
         }
         // The loop carries out a call of the tool `fork` itself, so that no carrier is handed it, or its withdrawing.
-        Effect::Call {
-            what: Call::Asked(Ask::Tool { name, .. }),
+        Effect::Halt {
+            what: Halt::Asked(Ask::Tool { name, .. }),
             ..
         } if name == driver::timed::FORK => None,
-        Effect::Call {
-            call,
-            what: Call::Asked(Ask::Tool { .. }),
+        Effect::Halt {
+            halt: call,
+            what: Halt::Asked(Ask::Tool { .. }),
             ..
         } => Some(Unit::Call(work, *call)),
-        Effect::Call { .. } => None,
-        Effect::Withdraw { call } => match driver.work(work)?.work.calls.get(call) {
-            Some(Call::Asked(Ask::Tool { name, .. })) if name == driver::timed::FORK => None,
+        Effect::Halt { .. } => None,
+        Effect::Withdraw { halt: call } => match driver.work(work)?.work.halts.get(call) {
+            Some(Halt::Asked(Ask::Tool { name, .. })) if name == driver::timed::FORK => None,
             _ => Some(Unit::Call(work, *call)),
         },
         Effect::Release { .. } => Some(Unit::Release(work)),
@@ -750,7 +750,7 @@ fn open(
     clock: &Arc<TokioClock>,
     handed: &Arc<Mutex<BTreeSet<Unit>>>,
     (pings, outside, forks): (Option<&Pings>, Option<&Arc<dyn service::Outside>>, &Forks),
-    calls: &flow::agents::Calls,
+    halts: &flow::agents::Halts,
 ) -> (Service, Inbox) {
     let store = Store::open(path).expect("the store opens");
     let recording = Arc::new(Recording {
@@ -776,7 +776,7 @@ fn open(
         engine_project: Scripted::ENGINE_PROJECT.to_string(),
         children: None,
         tokens: Arc::new(service::KeptTokens::new()),
-        calls: calls.clone(),
+        halts: halts.clone(),
         tests_tool: None,
         fork_tool: forks.tool.clone(),
     };
@@ -975,10 +975,10 @@ impl Rounds for Recording {
 
 impl Tools for Recording {
     fn call(&self, call: ToolCall, reply: CallReply) {
-        let effect = Effect::Call {
-            call: call.call,
+        let effect = Effect::Halt {
+            halt: call.call,
             run: call.run,
-            what: Call::Asked(Ask::Tool {
+            what: Halt::Asked(Ask::Tool {
                 name: call.name.clone(),
                 input: call.input.clone(),
             }),
@@ -989,7 +989,7 @@ impl Tools for Recording {
 
     fn withdraw(&self, call: ToolCall, reply: CallReply) {
         let unit = Unit::Call(call.work, call.call);
-        self.hand(call.work, Effect::Withdraw { call: call.call }, unit);
+        self.hand(call.work, Effect::Withdraw { halt: call.call }, unit);
         self.scripted.withdraw(call, reply);
     }
 }

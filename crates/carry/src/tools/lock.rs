@@ -351,7 +351,7 @@ async fn present(checkout: &Path, files: &[String]) -> Result<Vec<String>, Strin
 mod tests {
     use std::time::{Duration, Instant};
 
-    use decide::CallId;
+    use decide::HaltId;
     use store::{ItemNumber, WorkNumber};
 
     use super::super::tests::lock_said;
@@ -429,7 +429,7 @@ mod tests {
             branch: &branch,
             words: &words,
             may_change,
-            asking: Asking::Call(CallId(1)),
+            asking: Asking::Call(HaltId(1)),
         };
         super::update(locking, &update, named, &mut Stop::never()).await
     }
@@ -452,7 +452,7 @@ mod tests {
             branch: &branch,
             words: &words,
             may_change: true,
-            asking: Asking::Call(CallId(1)),
+            asking: Asking::Call(HaltId(1)),
         };
         super::update(locking, &update, &asking_for_the_lock(), stop).await
     }
@@ -723,7 +723,7 @@ mod tests {
             branch: &branch,
             words: &words,
             may_change: true,
-            asking: Asking::Call(CallId(1)),
+            asking: Asking::Call(HaltId(1)),
         };
         let named = asking_for_the_lock();
         let asked = super::update(&commands, &update, &named, &mut stop);
@@ -1016,7 +1016,7 @@ mod tests {
             branch: &branch,
             words: &words,
             may_change: true,
-            asking: Asking::Call(CallId(1)),
+            asking: Asking::Call(HaltId(1)),
         };
         let files = declared_files(&commands.entries);
         let checkout = git::check_out(&repo.project, &place, git::checking(&place), &before)
@@ -1046,7 +1046,7 @@ mod tests {
             branch: &branch,
             words: &words,
             may_change: true,
-            asking: Asking::Call(CallId(1)),
+            asking: Asking::Call(HaltId(1)),
         };
         let checkout = git::check_out(&again.project, &place, git::checking(&place), &before)
             .await

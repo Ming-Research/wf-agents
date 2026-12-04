@@ -101,7 +101,7 @@ async fn the_agents_run_says_no_pull_request_for_the_work_to_keep() {
         Some(("test-results", fast::junit())),
     );
     let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
-    let reply = service::CallReply::new(WORK, CallId(1), to);
+    let reply = service::CallReply::new(WORK, HaltId(1), to);
     let mut stop = Stop::never().hosting(reply.hosting());
     let place = hub.place();
     (hub.host
@@ -135,7 +135,7 @@ async fn the_agents_run_says_how_long_its_jobs_and_tests_took_as_the_fast_workfl
         Some(("test-results", vec![("test.xml".to_string(), xml.as_bytes().to_vec())])),
     );
     let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
-    let reply = service::CallReply::new(WORK, CallId(1), to);
+    let reply = service::CallReply::new(WORK, HaltId(1), to);
     let mut stop = Stop::never().hosting(reply.hosting());
     let place = hub.place();
     let asked = named(&["tools::tests::a", "tools::tests::b", "tools::tests::c"], &[]);
@@ -405,7 +405,7 @@ async fn the_agents_check_refuses_what_the_check_before_the_merge_refuses() {
 fn each_call_has_a_branch_of_its_own_that_is_not_the_works() {
     let hub = Hub::new();
     let place = hub.place();
-    let (one, other) = (Asking::Call(CallId(1)), Asking::Call(CallId(2)));
+    let (one, other) = (Asking::Call(HaltId(1)), Asking::Call(HaltId(2)));
     let (first, second) = (
         super::super::trial_branch(&branch(&place), one),
         super::super::trial_branch(&branch(&place), other),

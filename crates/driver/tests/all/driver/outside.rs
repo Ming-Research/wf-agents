@@ -140,14 +140,14 @@ fn a_head_of_main_that_cannot_be_read_is_kept_since_its_first_look_and_ended_by_
     let (_, work) = h.add(new_item("a", &[], "watched"));
     h.outside("main", "Main is at 1.");
     let before = h.d().work(work).unwrap().work.records.clone();
-    assert_eq!(h.d().unread_main(), vec![], "a head read says nothing is unread");
+    assert_eq!(h.d().unreadable_main(), vec![], "a head read says nothing is unread");
     let first = h.now();
-    h.dm().main_unread(first, PROJECT, "GitHub could not be reached");
+    h.dm().main_unreadable(first, PROJECT, "GitHub could not be reached");
     let second = h.now();
-    h.dm().main_unread(second, PROJECT, "GitHub answered 502");
+    h.dm().main_unreadable(second, PROJECT, "GitHub answered 502");
     assert_eq!(
-        h.d().unread_main(),
-        vec![driver::UnreadMain {
+        h.d().unreadable_main(),
+        vec![driver::UnreadableMain {
             project: PROJECT.to_string(),
             since: first,
             why: "GitHub answered 502".to_string()
@@ -166,9 +166,9 @@ fn a_head_of_main_that_cannot_be_read_is_kept_since_its_first_look_and_ended_by_
     );
     // The head of another project, or another source, ends nothing of this project's.
     h.outside_of("two", "main", "Main of two is at 1.");
-    assert_eq!(h.d().unread_main().len(), 1);
+    assert_eq!(h.d().unreadable_main().len(), 1);
     h.outside("main", "Main is at 2.");
-    assert_eq!(h.d().unread_main(), vec![], "a head read ends it");
+    assert_eq!(h.d().unreadable_main(), vec![], "a head read ends it");
     assert_eq!(said(&h, work, "main"), (Some("Main is at 2.".to_string()), 2));
 }
 
@@ -206,10 +206,10 @@ fn a_head_of_main_that_cannot_be_read_holds_back_no_work_and_is_in_no_line_for_t
         "the work has a round to do, which is what a hold would take away"
     );
     let now = h.now();
-    h.dm().main_unread(now, PROJECT, "GitHub could not be reached");
+    h.dm().main_unreadable(now, PROJECT, "GitHub could not be reached");
     assert_eq!(standing(&h), before);
     assert_eq!(
-        h.d().unread_main().len(),
+        h.d().unreadable_main().len(),
         1,
         "the failure is kept, as it is said on the System view"
     );

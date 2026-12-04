@@ -24,9 +24,9 @@ pub struct Seq(pub u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct RunId(pub u64);
 
-/// The name of a call.
+/// The name of a halt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct CallId(pub u64);
+pub struct HaltId(pub u64);
 
 /// Everything recorded of one work.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,9 +37,9 @@ pub struct Records {
     pub rounds: Vec<Round>,
     /// Each round that ended: the agent returned, or the act was done.
     pub returned: Vec<Returned>,
-    /// Each call a run rests at until it has its result.
-    pub called: Vec<Called>,
-    /// Each call that has its result.
+    /// Each halt a run rests at until it has its result.
+    pub halted: Vec<Halted>,
+    /// Each halt that has its result.
     pub done: Vec<Done>,
     /// Each time a call the host could not carry out for now was held, to be asked again once a wait of the engine's
     /// had its result. Records kept before calls were held so have none, and read so.
@@ -159,7 +159,7 @@ impl Records {
             started: kept(&self.started, |e| e.at, place),
             rounds: kept(&self.rounds, |e| e.at, place),
             returned: kept(&self.returned, |e| e.at, place),
-            called: kept(&self.called, |e| e.at, place),
+            halted: kept(&self.halted, |e| e.at, place),
             done: kept(&self.done, |e| e.at, place),
             held: kept(&self.held, |e| e.at, place),
             finished: kept(&self.finished, |e| e.at, place),
@@ -182,17 +182,17 @@ impl Records {
     }
 
     /// How many times the call was held.
-    pub fn holds(&self, call: CallId) -> usize {
-        self.held.iter().filter(|h| h.call == call).count()
+    pub fn holds(&self, halt: HaltId) -> usize {
+        self.held.iter().filter(|h| h.halt == halt).count()
     }
 
     /// Whether the call is held now: it has no result, and the wait its latest holding made has none either, so the
     /// call is not asked again yet.
-    pub fn is_held(&self, call: CallId) -> bool {
-        let Some(held) = self.held.iter().rev().find(|h| h.call == call) else {
+    pub fn is_held(&self, halt: HaltId) -> bool {
+        let Some(held) = self.held.iter().rev().find(|h| h.halt == halt) else {
             return false;
         };
-        !self.done.iter().any(|d| d.call == call) && !self.done.iter().any(|d| d.call == held.wait)
+        !self.done.iter().any(|d| d.halt == halt) && !self.done.iter().any(|d| d.halt == held.wait)
     }
 
     /// The place of every entry of the records, in no order: each entry takes a place of its own.
@@ -200,7 +200,7 @@ impl Records {
         (self.started.iter().map(|e| e.at))
             .chain(self.rounds.iter().map(|e| e.at))
             .chain(self.returned.iter().map(|e| e.at))
-            .chain(self.called.iter().map(|e| e.at))
+            .chain(self.halted.iter().map(|e| e.at))
             .chain(self.done.iter().map(|e| e.at))
             .chain(self.held.iter().map(|e| e.at))
             .chain(self.finished.iter().map(|e| e.at))
@@ -326,13 +326,14 @@ pub struct CallsLine {
     pub whole_flow: bool,
 }
 
-/// A call of a run: one its return asked for, made as the return was taken and before the run finished, whose result
-/// the cell is given when it is entered again; or one the engine makes for a run at rest, which goes on once it has the
-/// result, as a wait before a round is tried again or the owner's word at a limit. Runs kept before a return that asks
-/// ended its run made the calls they asked for between their rounds, and rested at them.
+/// A halt of a run, which the run rests at until it has its result: a call of a tool its return asked for, made as the
+/// return was taken and before the run finished, whose result the cell is given when it is entered again; or one the
+/// engine makes for a run at rest, which goes on once it has the result, as a wait before a round is tried again or the
+/// owner's word at a limit. Runs kept before a return that asks ended its run made the calls they asked for between
+/// their rounds, and rested at them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Called {
-    pub call: CallId,
+pub struct Halted {
+    pub halt: HaltId,
     pub run: RunId,
     /// The person who gives the result; `None` when the engine makes the call itself, as it does a tool.
     pub on: Option<Who>,
@@ -367,21 +368,21 @@ pub struct Hindrance {
     pub retry: Option<Retry>,
 }
 
-/// A call was held: the host could not carry it out for now, for this reason, and the engine made the call `wait`,
-/// which has its result once the time has come. The call is asked for again once it has.
+/// A call of a tool was held: the host could not carry it out for now, for this reason, and the engine made the halt
+/// `wait`, which has its result once the time has come. The call is asked for again once it has.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Held {
-    pub call: CallId,
+    pub halt: HaltId,
     /// The engine's wait the call is held until.
-    pub wait: CallId,
+    pub wait: HaltId,
     pub at: Seq,
     pub obstacle: Obstacle,
 }
 
-/// A call has its result.
+/// A halt has its result.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Done {
-    pub call: CallId,
+    pub halt: HaltId,
     pub at: Seq,
 }
 
@@ -660,9 +661,13 @@ pub enum Cause {
         worked: Option<Seq>,
         behind: bool,
     },
-    /// The calls the cell's earlier runs asked for, as their returns were taken, all have their results, which no
-    /// run of the cell was given yet (design document `data-and-context`, 28). The run is given them.
-    Results { calls: Vec<CallId> },
+    /// The halts the cell's earlier runs rested at, as their returns were taken, all have their results, which no
+    /// run of the cell was given yet (design document `data-and-context`, 28). The run is given them. A cause kept
+    /// before a halt was named keeps them under the key `calls`, and is read as it was kept.
+    Results {
+        #[serde(alias = "calls")]
+        halts: Vec<HaltId>,
+    },
 }
 
 impl Cause {
@@ -684,14 +689,14 @@ pub enum RecordFault {
     RunTwice(RunId),
     /// An entry names a run that never started.
     UnknownRun(RunId),
-    /// A result names a call that was never made.
-    UnknownCall(CallId),
+    /// A result names a halt that was never made.
+    UnknownHalt(HaltId),
     /// The run finished twice.
     FinishedTwice(RunId),
     /// The run wrote one block twice as it finished.
     WroteTwice(RunId),
-    /// The call has two results.
-    DoneTwice(CallId),
+    /// The halt has two results.
+    DoneTwice(HaltId),
     /// The run both finished and was abandoned.
     FinishedAndAbandoned(RunId),
     /// More rounds of the run ended than began.
@@ -708,9 +713,9 @@ pub enum RecordFault {
     DealtWithUnknown(RunId),
     /// The run's return names one block twice as dealt with.
     DealtWithTwice(RunId),
-    /// The call was made after its run had finished or was abandoned: a run makes its calls before it ends, but for the
+    /// The halt was made after its run had finished or was abandoned: a run makes its halts before it ends, but for the
     /// engine's wait for a call of the run that was held, which is made when the call is held.
-    CalledAfterEnd(CallId),
+    HaltedAfterEnd(HaltId),
     /// The answer at this place names no version of its question, asking it, written before it.
     AnswerNoVersion(Seq),
     /// What is decided on these records, once done, leads to deciding again without end: the engine, which went round

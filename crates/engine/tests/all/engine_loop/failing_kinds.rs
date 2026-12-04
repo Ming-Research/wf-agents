@@ -22,9 +22,9 @@ fn failed_as(run: RunId, failure: Failure) -> Event {
 }
 
 /// The one call given to be made, the engine's wait, with when it is over.
-fn wait_of(effects: &[Effect]) -> (CallId, Time, u32) {
+fn wait_of(effects: &[Effect]) -> (HaltId, Time, u32) {
     match calls_of(effects)[..] {
-        [(call, _, Call::Wait { until, failed })] => (call, until, failed),
+        [(call, _, Halt::Wait { until, failed })] => (call, until, failed),
         ref other => panic!("not one wait: {other:?}"),
     }
 }
@@ -135,10 +135,10 @@ fn a_pause_written_in_a_batch_and_let_on_leaves_the_failures_in_passing_counted(
 #[test]
 fn a_return_that_could_not_be_read_is_sent_back_in_its_session_without_a_pause() {
     let (mut w, write, _) = W::requested();
-    let effects = w.on(failed_as(write, Failure::Unread));
+    let effects = w.on(failed_as(write, Failure::Unreadable));
     assert!(!decide::paused(&w.work.records));
     let unmet = vec![Unmet::Unreadable {
-        why: "it failed: Unread".to_string(),
+        why: "it failed: Unreadable".to_string(),
     }];
     assert_eq!(effects, vec![round_effect(write, "write", 2, Given::SentBack(unmet))]);
 }

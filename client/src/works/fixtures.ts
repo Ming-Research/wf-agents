@@ -16,8 +16,8 @@ import { cell, flowOf, named, outlineOf, stateKeyOf, test, tested } from '../tes
 import type {
   Ask,
   Block,
-  CallPage,
-  CallRow,
+  HaltPage,
+  HaltRow,
   Cause,
   CellDetail,
   CellNow,
@@ -198,7 +198,7 @@ type RunStep = Step & { kind: 'run' };
 class History {
   private place = 0;
   private runs = 0;
-  private calls = 0;
+  private halts = 0;
   /// The lines a round has run on: each line's first round begins its one session.
   private readonly lines = new Set<string>();
   time: number;
@@ -206,7 +206,7 @@ class History {
   readonly versions = new Map<string, Version[]>();
   readonly contents = new Map<string, string>();
   readonly rounds = new Map<string, RoundPage>();
-  readonly callPages = new Map<number, CallPage>();
+  readonly haltPages = new Map<number, HaltPage>();
   /// What a round was told and returned, by its run and number, where it was kept.
   readonly told = new Map<string, ToldPage>();
   private readonly refused = new Map<Round, Unmet[]>();
@@ -284,7 +284,7 @@ class History {
       because,
       basis,
       rounds: [],
-      calls: [],
+      halts: [],
       end: null,
       spent: nothing(),
     };
@@ -302,7 +302,7 @@ class History {
         : refused
         ? { kind: 'sentBack', unmet: refused }
         : before.back?.kind === 'asked'
-          ? { kind: 'results', calls: run.calls.slice(-before.back.asks.length).map((c) => c.call) }
+          ? { kind: 'results', halts: run.halts.slice(-before.back.asks.length).map((h) => h.halt) }
           : { kind: 'task' };
     const minutes = spec.minutes ?? 3;
     const number = run.rounds.length + 1;
@@ -318,7 +318,7 @@ class History {
     });
     const fills: Fill[] =
       given.kind === 'results'
-        ? [{ kind: 'results', calls: given.calls }]
+        ? [{ kind: 'results', halts: given.halts }]
         : given.kind === 'sentBack'
           ? [{ kind: 'sentBack', round: number - 1 }]
           : [...(begins ? [{ kind: 'part' as const, part: 'work' }, { kind: 'part' as const, part: 'outputs' }] : []), ...data, { kind: 'part', part: 'task' }];
@@ -341,7 +341,7 @@ class History {
       judged: { cost: null, time: null },
     };
     run.rounds.push(round);
-    const results = given.kind === 'results' ? given.calls.map((c) => this.callPages.get(c) as CallPage) : [];
+    const results = given.kind === 'results' ? given.halts.map((h) => this.haltPages.get(h) as HaltPage) : [];
     this.rounds.set(`${run.run}/${round.number}`, { run: run.run, number: round.number, results, handed: [] });
     if (spec.underWay) return round;
     this.next(minutes);
@@ -374,14 +374,14 @@ class History {
         ),
       };
       for (const ask of spec.asks) {
-        this.calls += 1;
-        const what: CallRow['what'] =
+        this.halts += 1;
+        const what: HaltRow['what'] =
           ask.kind === 'tool'
             ? { kind: 'tool', name: ask.name, input: ask.input }
             : { kind: 'question', who: ask.who, question: ask.question };
         const result = ask.result ?? null;
-        const row: CallRow = {
-          call: this.calls,
+        const row: HaltRow = {
+          halt: this.halts,
           what,
           made: this.time,
           done: result === null ? null : this.time + Math.round((ask.after ?? 0.2) * MINUTE),
@@ -389,8 +389,8 @@ class History {
           time: null,
           size: null,
         };
-        run.calls.push(row);
-        this.callPages.set(row.call, { call: row.call, what, result });
+        run.halts.push(row);
+        this.haltPages.set(row.halt, { halt: row.halt, what, result });
         if (row.done !== null) this.time = Math.max(this.time, row.done);
       }
     } else if (spec.hands) {
@@ -408,22 +408,22 @@ class History {
     return round;
   }
 
-  /// The run rests at a call the engine makes for it: the owner letting it go on at its limit.
-  atLimit(run: RunStep, limit: CallRow['what'] & { kind: 'atLimit' }) {
-    this.calls += 1;
-    const row: CallRow = { call: this.calls, what: limit, made: this.time, done: null, chars: null, time: null, size: null };
-    run.calls.push(row);
-    this.callPages.set(row.call, { call: row.call, what: limit, result: null });
-    return row.call;
+  /// The run rests at a halt the engine makes for it: the owner letting it go on at its limit.
+  atLimit(run: RunStep, limit: HaltRow['what'] & { kind: 'atLimit' }) {
+    this.halts += 1;
+    const row: HaltRow = { halt: this.halts, what: limit, made: this.time, done: null, chars: null, time: null, size: null };
+    run.halts.push(row);
+    this.haltPages.set(row.halt, { halt: row.halt, what: limit, result: null });
+    return row.halt;
   }
 
-  /// The call gets its result.
-  answer(run: RunStep, call: number, result: string, minutes = 10) {
+  /// The halt gets its result.
+  answer(run: RunStep, halt: number, result: string, minutes = 10) {
     this.next(minutes);
-    const row = run.calls.find((c) => c.call === call) as CallRow;
+    const row = run.halts.find((h) => h.halt === halt) as HaltRow;
     row.done = this.time;
     row.chars = result.length;
-    this.callPages.set(call, { call, what: row.what, result });
+    this.haltPages.set(halt, { halt, what: row.what, result });
   }
 
   /// The run's last round met everything: it writes what that round handed in.
@@ -797,18 +797,18 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
       ],
     });
     const limit = { kind: 'atLimit' as const, limit: { of: 'calls' as const, made: 4 } };
-    const call = h.atLimit(run, limit);
+    const halt = h.atLimit(run, limit);
     const atLimit: Wait = {
       key: 'limit',
       why: "The cell's run made 4 calls, which is its limit.",
-      ends: { kind: 'goOn', call },
+      ends: { kind: 'goOn', halt },
     };
     keep({
       page: h.page(
         43,
         143,
         'List every work',
-        { kind: 'waits', at: 'plan', on: [{ kind: 'call', call, who: 'owner', what: limit }] },
+        { kind: 'waits', at: 'plan', on: [{ kind: 'halt', halt, who: 'owner', what: limit }] },
         { waits: [atLimit] },
       ),
       history: h,
@@ -834,18 +834,18 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
     });
     h.round(run, { hands: [{ block: 'solution', content: 'a solution' }] });
     const limit = { kind: 'atLimit' as const, limit: { of: 'returns' as const, sentBack: 2 } };
-    const call = h.atLimit(run, limit);
+    const halt = h.atLimit(run, limit);
     const atLimit: Wait = {
       key: 'limit',
       why: "The cell's run had 2 returns sent back, which is its limit.",
-      ends: { kind: 'goOn', call },
+      ends: { kind: 'goOn', halt },
     };
     keep({
       page: h.page(
         44,
         144,
         'Say a choice\'s values',
-        { kind: 'waits', at: 'implement', on: [{ kind: 'call', call, who: 'owner', what: limit }] },
+        { kind: 'waits', at: 'implement', on: [{ kind: 'halt', halt, who: 'owner', what: limit }] },
         { waits: [atLimit] },
       ),
       history: h,
@@ -1063,9 +1063,9 @@ export function fixtureSystem(n: number, line: string, session: number): SystemP
   return { line, session, text: `# How you work here\n\nYou are the ${line} of this work.` };
 }
 
-export function fixtureCall(n: number, call: number): CallPage {
-  const page = work(n).history.callPages.get(call);
-  if (!page) throw new Error(`no call ${call}`);
+export function fixtureHalt(n: number, halt: number): HaltPage {
+  const page = work(n).history.haltPages.get(halt);
+  if (!page) throw new Error(`no halt ${halt}`);
   return page;
 }
 

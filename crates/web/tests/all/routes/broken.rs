@@ -1,5 +1,5 @@
 //! A work whose summary cannot be read keeps no other work from being given: `GET /api/v1/items` and `/api/v1/pulls`
-//! answer as they do where no work is broken, and the broken work is given as unread, with what is certain of it.
+//! answer as they do where no work is broken, and the broken work is given as unreadable, with what is certain of it.
 
 use std::future::Future;
 use std::path::Path;
@@ -297,11 +297,11 @@ async fn items_of(unreadable: bool) -> Value {
     get_json(&running.router, "/api/v1/items").await
 }
 
-// Where the first work's rounds cannot be read, the items are still given: it says its state is broken, unread, with
+// Where the first work's rounds cannot be read, the items are still given: it says its state is broken, unreadable, with
 // what is certain of it, and the second item is as it is where nothing is broken. Fails where the read answers 500, or
-// where the broken work's summary is given as a work that did nothing, without saying that it is unread.
+// where the broken work's summary is given as a work that did nothing, without saying that it is unreadable.
 #[tokio::test(start_paused = true)]
-async fn a_work_whose_rounds_cannot_be_read_is_given_broken_and_unread_and_the_other_items_as_they_are() {
+async fn a_work_whose_rounds_cannot_be_read_is_given_broken_and_unreadable_and_the_other_items_as_they_are() {
     let whole = items_of(false).await;
     let broken = items_of(true).await;
     let (before, after) = (&whole["items"], &broken["items"]);
@@ -309,7 +309,7 @@ async fn a_work_whose_rounds_cannot_be_read_is_given_broken_and_unread_and_the_o
     // The work as it was read, paused by the engine at the cell after the plan, with the cost and the cells it has and
     // the pause it asks the owner to end.
     assert_eq!(before[1]["work"]["now"]["kind"], "paused", "{whole}");
-    assert!(before[1]["work"].get("unread").is_none(), "{whole}");
+    assert!(before[1]["work"].get("unreadable").is_none(), "{whole}");
     assert!(!before[1]["work"]["cells"].as_array().unwrap().is_empty());
     assert!(!before[1]["work"]["waits"].as_array().unwrap().is_empty(), "{whole}");
     // As it is given where its rounds cannot be read: what is certain of it and what waits on the owner, which its view
@@ -318,7 +318,7 @@ async fn a_work_whose_rounds_cannot_be_read_is_given_broken_and_unread_and_the_o
     assert_eq!(work["now"]["kind"], "broken", "{work}");
     let words = work["now"]["words"].as_str().expect("the words say why");
     assert!(words.contains("was given nothing"), "{words}");
-    assert_eq!(work["unread"], json!(true), "{work}");
+    assert_eq!(work["unreadable"], json!(true), "{work}");
     assert_eq!(work["cells"], json!([]), "{work}");
     for certain in [
         "number", "item", "flow", "added", "paused", "last", "level", "pull", "waits",

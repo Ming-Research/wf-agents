@@ -111,7 +111,7 @@ async fn a_name_that_holds_a_space_and_a_slash_is_found_by_the_address_that_enco
     );
     assert_eq!(
         get_json(&router, "/api/v1/flows/a%20b%2Fc/given").await["state"],
-        json!("unread")
+        json!("unreadable")
     );
 }
 

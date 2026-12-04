@@ -75,7 +75,7 @@ fn calls_asked_for_during_a_pause_are_made_and_the_round_given_their_results_wai
     let calls = calls_of(&w.returns(write, Came::asks(vec![tool("a")])));
     assert_eq!(
         calls.iter().map(|(_, r, what)| (*r, what.clone())).collect::<Vec<_>>(),
-        vec![(write, Call::Asked(tool("a")))]
+        vec![(write, Halt::Asked(tool("a")))]
     );
     assert_eq!(w.done(calls[0].0), vec![]);
     let effects = w.on(Event::Resumed);
@@ -152,7 +152,7 @@ fn the_owner_is_asked_at_a_limit_during_a_pause() {
     let calls = calls_of(&w.returns(write, wanting()));
     assert_eq!(
         calls.iter().map(|(_, r, what)| (*r, what.clone())).collect::<Vec<_>>(),
-        vec![(write, Call::AtLimit(Limit::Returns { sent_back: 2 }))]
+        vec![(write, Halt::AtLimit(Limit::Returns { sent_back: 2 }))]
     );
 }
 
@@ -172,7 +172,7 @@ fn a_cell_that_waits_for_a_calls_result_during_a_pause_is_entered_for_it_and_wha
     let effects = w.on(Event::Resumed);
     let again = w.work.records.started.last().expect("a run").run;
     let start = started_with(
-        vec![changed("request", None, false), Cause::Results { calls: vec![call] }],
+        vec![changed("request", None, false), Cause::Results { halts: vec![call] }],
         &[
             ("request", Some(request)),
             ("opinions", None),

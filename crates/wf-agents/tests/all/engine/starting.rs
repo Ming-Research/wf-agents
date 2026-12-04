@@ -225,7 +225,7 @@ fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it
         plain(&engine.says(&["list"])),
         format!(
             "{held}; 0 of 2 slots taken.\nscript: 2 not ended (1 waiting for the owner, 1 waiting for items).\n{}\n#2 (project script) \"Greet the user\" at level 1, W2 on trial: waits at plan for the owner to \
-             answer call 2: its run reached its limit, 2 returns having been sent back\n",
+             answer halt 2: its run reached its limit, 2 returns having been sent back\n",
             home_waits(2)
         )
     );
@@ -236,7 +236,7 @@ fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it
         "{said}"
     );
     // The answer is taken, and the plan's next round waits for the owner to let the work on.
-    engine.says(&["let-go", "2", "--call", "2"]);
+    engine.says(&["let-go", "2", "--halt", "2"]);
     engine.until(&["list"], |line| {
         plain_line(line).contains("paused at plan by the engine.")
     });
@@ -367,11 +367,15 @@ fn a_command_whose_engine_stops_answering_once_asked_says_it_may_have_been_taken
     assert!(said.contains("What was asked may have been taken"), "{said}");
 }
 
-// `let-go` is given a cell or a call, never both and never neither. The command line refuses either before it asks an
+// `let-go` is given a cell or a halt, never both and never neither. The command line refuses either before it asks an
 // engine anything, so no engine is started: each is run once and fails at once.
 #[test]
-fn let_go_takes_a_cell_or_a_call_and_neither_both_nor_none() {
-    for args in [&["let-go", "1"][..], &["let-go", "1", "build", "--call", "3"][..]] {
+fn let_go_takes_a_cell_or_a_halt_and_neither_both_nor_none() {
+    for args in [
+        &["let-go", "1"][..],
+        &["let-go", "1", "build", "--halt", "3"][..],
+        &["let-go", "1", "--call", "3"][..],
+    ] {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_wf-agents"))
             .args(args)
             .args(["--port", "1"])
@@ -476,7 +480,7 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
     let system = get_json(engine.port, &format!("/api/v1/system?weeks={before}"));
     let days = system["load"]["days"].as_array().expect("the days of the load");
     assert!(
-        system["load"]["unread"].is_null() && !days.is_empty() && days.iter().all(|day| day["recorded"].is_null()),
+        system["load"]["unreadable"].is_null() && !days.is_empty() && days.iter().all(|day| day["recorded"].is_null()),
         "{}",
         system["load"]
     );

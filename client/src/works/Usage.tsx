@@ -35,7 +35,7 @@ function spanTip(s: Span): string {
     return keysLine([...roundKeys(s.round), ...whenKeys(s), ...took]);
   }
   if (s.call && s.call.what.kind === 'tool') {
-    return keysLine([['call', String(s.call.call)], ['tool', s.call.what.name], ...whenKeys(s)]);
+    return keysLine([['call', String(s.call.halt)], ['tool', s.call.what.name], ...whenKeys(s)]);
   }
   return `Not running: ${keysLine([['from', clock(s.start)], ['to', clock(s.end)], ['for', duration(s.end - s.start)]])}`;
 }

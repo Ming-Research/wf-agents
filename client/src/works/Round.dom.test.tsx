@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { REOPEN_MS } from '../changes';
 import type { Done, Following, WorkPage } from '../works-api';
 import {
-  fixtureCall,
+  fixtureHalt,
   fixtureCopies,
   fixtureDoing,
   fixtureItems,
@@ -56,7 +56,7 @@ function sourceOf(over: Partial<Source> = {}): Source & { reads: { doing: number
       reads.system.push(`${line} ${session}`);
       return fixtureSystem(n, line, session);
     },
-    loadCall: async (n, call) => fixtureCall(n, call),
+    loadHalt: async (n, call) => fixtureHalt(n, call),
     loadTalk: async (item) => fixtureTalk(item),
     sayInTalk: () => Promise.reject(new Error('not said here')),
     act: async () => null,

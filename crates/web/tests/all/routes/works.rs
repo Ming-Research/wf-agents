@@ -93,7 +93,7 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                     "kind": "waits",
                     "at": "plan",
                     "on": [{
-                        "kind": "call", "call": 2, "who": "owner", "what": at_limit(), "made": asked, "at": null,
+                        "kind": "halt", "halt": 2, "who": "owner", "what": at_limit(), "made": asked, "at": null,
                         "queuedFor": null, "machine": null, "held": null
                     }],
                 },
@@ -116,7 +116,7 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                 "bar": "m".repeat(96),
                 // The plan's second and third rounds were given what the round before handed in, sent back.
                 "sentBack": 2,
-                "waits": [{ "key": "limit", "why": WHY, "ends": { "kind": "goOn", "call": 2 } }],
+                "waits": [{ "key": "limit", "why": WHY, "ends": { "kind": "goOn", "halt": 2 } }],
                 // The call holds the work, and no question of its own stands to be answered ahead.
                 "ahead": 0,
                 // The item was added without follow, so it is not followed and has no news and no unread message. The
@@ -258,8 +258,8 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                         { "block": "request", "version": 1 },
                     ],
                     "rounds": rounds,
-                    // A call at a limit is no call of a tool, whose time and the size of its result are judged.
-                    "calls": [{ "call": 2, "what": at_limit(), "made": asked, "done": null, "chars": null, "time": null, "size": null }],
+                    // A halt at a limit is no call of a tool, whose time and the size of its result are judged.
+                    "halts": [{ "halt": 2, "what": at_limit(), "made": asked, "done": null, "chars": null, "time": null, "size": null }],
                     // The run is open, at the owner's call.
                     "end": null,
                     "spent": spent(3),
@@ -298,17 +298,17 @@ async fn a_version_a_round_and_a_call_are_given_with_their_content() {
         json!({ "run": 1, "number": 1, "results": [], "handed": [] })
     );
     assert_eq!(
-        get_json(router, "/api/v1/works/2/calls/2").await,
-        json!({ "call": 2, "what": at_limit(), "result": null })
+        get_json(router, "/api/v1/works/2/halts/2").await,
+        json!({ "halt": 2, "what": at_limit(), "result": null })
     );
 
-    let answer = json!({ "kind": "goOn", "call": 2 });
+    let answer = json!({ "kind": "goOn", "halt": 2 });
     assert_eq!(
         post(router, "/api/v1/works/2/acts", &answer).await.0,
         StatusCode::NO_CONTENT
     );
-    let answered = json!({ "call": 2, "what": at_limit(), "result": service::GO_ON });
-    assert_eq!(get_json(router, "/api/v1/works/2/calls/2").await, answered);
+    let answered = json!({ "halt": 2, "what": at_limit(), "result": service::GO_ON });
+    assert_eq!(get_json(router, "/api/v1/works/2/halts/2").await, answered);
     // The plan's run goes on, its fourth round given why the third was sent back, and hands in the plan a second and a
     // half later.
     pass(1600).await;
@@ -334,7 +334,7 @@ async fn what_there_is_none_of_is_refused_with_why() {
         (none, "There is no work W9.".to_string())
     );
     assert_eq!(
-        refused(router, "/api/v1/works/9/calls/2").await,
+        refused(router, "/api/v1/works/9/halts/2").await,
         (none, "There is no work W9.".to_string())
     );
     assert_eq!(
@@ -346,8 +346,8 @@ async fn what_there_is_none_of_is_refused_with_why() {
         (none, "W2 has no round 7 of run 1.".to_string())
     );
     assert_eq!(
-        refused(router, "/api/v1/works/2/calls/3").await,
-        (none, "W2 has no call 3.".to_string())
+        refused(router, "/api/v1/works/2/halts/3").await,
+        (none, "W2 has no halt 3.".to_string())
     );
     let (status, words) = refused(router, "/api/v1/works/one").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);

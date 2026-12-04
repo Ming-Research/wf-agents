@@ -126,7 +126,7 @@ pub(crate) enum NoProgram {
     /// What the try entered names a program this build of the engine does not register: its name.
     Unregistered(String),
     /// What the try entered cannot be read, at this path, for this reason.
-    Unread(PathBuf, String),
+    Unreadable(PathBuf, String),
 }
 
 impl NoProgram {
@@ -135,7 +135,7 @@ impl NoProgram {
     pub(crate) fn said(&self, words: &ProgramWords, named: impl Fn(&Path) -> String) -> String {
         match self {
             NoProgram::Unregistered(program) => fill(&words.unregistered, &[("program", program.as_str())]),
-            NoProgram::Unread(at, why) => format!("{}: {why}", named(at)),
+            NoProgram::Unreadable(at, why) => format!("{}: {why}", named(at)),
         }
     }
 }
@@ -149,10 +149,10 @@ pub(crate) fn program_of_try(base: &Path, n: usize, programs: &Registry) -> Resu
     let named = match std::fs::read(&at) {
         Ok(bytes) => match serde_json::from_slice::<EnteredOn>(&bytes) {
             Ok(entered) => entered.on.program,
-            Err(e) => return Err(NoProgram::Unread(at, e.to_string())),
+            Err(e) => return Err(NoProgram::Unreadable(at, e.to_string())),
         },
         Err(e) if e.kind() == ErrorKind::NotFound => None,
-        Err(e) => return Err(NoProgram::Unread(at, e.to_string())),
+        Err(e) => return Err(NoProgram::Unreadable(at, e.to_string())),
     };
     match named {
         None => Ok(programs.earlier().clone()),

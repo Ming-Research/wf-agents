@@ -272,7 +272,7 @@ fn measured(h: &mut H, work: WorkNumber, blocks: &[(&str, Option<&str>)]) {
     };
     h.on(work, Event::Ran { run, attempt: 1, on });
     let measures = Measures {
-        calls: 3,
+        model_calls: 3,
         added: 100,
         ..Measures::default()
     };

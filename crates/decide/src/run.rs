@@ -37,7 +37,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::flow::{self, BlockId};
-use crate::records::{CallId, Hindrance, Retry, Seq, Write};
+use crate::records::{HaltId, Hindrance, Retry, Seq, Write};
 
 /// What a run has done so far: its rounds, in order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -112,8 +112,9 @@ pub enum Failure {
     /// it was cut off, or the model gave what could not be taken. The round is tried again after a wait.
     Passing,
     /// What the agent returned could not be read: the command line gave up on it, or it is not of the form of a
-    /// return. It is sent back.
-    Unread,
+    /// return. It is sent back. Kept before it was named so as `unread`.
+    #[serde(alias = "unread")]
+    Unreadable,
     /// The service's safety check flagged the round, stopping it or refusing its message. It is tried again in a new
     /// session of its line, which does not give the check the same context again.
     Flagged,
@@ -229,7 +230,7 @@ pub enum Return {
         /// is [`Failure::Held`]; none otherwise.
         hindrance: Option<Hindrance>,
         /// The waits the engine made as calls after it, before it is tried again: none until the engine makes one.
-        waits: Vec<Call>,
+        waits: Vec<Made>,
     },
 }
 
@@ -252,10 +253,10 @@ pub struct Asked {
     pub unanswered: bool,
 }
 
-/// A call made for a round.
+/// A halt made for a round.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Call {
-    pub call: CallId,
+pub struct Made {
+    pub halt: HaltId,
     /// Whether the call has its result.
     pub done: bool,
 }
@@ -395,8 +396,8 @@ pub enum Step {
     UnderWay,
     /// The run would have its next round, and the pause of its work holds that round back until the work is let on.
     Held,
-    /// The run rests at these calls, which have no result yet.
-    Rest { calls: Vec<CallId> },
+    /// The run rests at these halts, which have no result yet.
+    Rest { halts: Vec<HaltId> },
     /// The last round failed in passing, or was kept from running by the host for now, the `failed`th time in a row of
     /// its kind: the engine waits this long from its end, in milliseconds, and where the host named a time, not before
     /// it (milliseconds since 1970), as a call of the run that it makes itself, before the round is tried again.
@@ -1042,7 +1043,7 @@ pub fn next(log: &Log, requires: Requires, hold: Hold) -> Step {
     let unmet = match returned {
         // What could not be read is sent back, as a return that is not of its form.
         Return::Failed {
-            failure: Failure::Unread,
+            failure: Failure::Unreadable,
             why,
             ..
         } => vec![Unmet::Unreadable { why: why.clone() }],
@@ -1064,11 +1065,11 @@ pub fn next(log: &Log, requires: Requires, hold: Hold) -> Step {
                     not_before: None,
                 };
             }
-            let open: Vec<CallId> = waits.iter().filter(|c| !c.done).map(|c| c.call).collect();
+            let open: Vec<HaltId> = waits.iter().filter(|c| !c.done).map(|c| c.halt).collect();
             if open.is_empty() {
                 return held(Step::Retry, hold);
             }
-            return Step::Rest { calls: open };
+            return Step::Rest { halts: open };
         }
         // Kept from running by the host for now, the engine waits as it does for a call so kept ([`held_wait`]); the
         // rounds so kept in a row set how long, and none pauses the work.
@@ -1090,11 +1091,11 @@ pub fn next(log: &Log, requires: Requires, hold: Hold) -> Step {
                     not_before: waiting.not_before,
                 };
             }
-            let open: Vec<CallId> = waits.iter().filter(|c| !c.done).map(|c| c.call).collect();
+            let open: Vec<HaltId> = waits.iter().filter(|c| !c.done).map(|c| c.halt).collect();
             if open.is_empty() {
                 return held(Step::Retry, hold);
             }
-            return Step::Rest { calls: open };
+            return Step::Rest { halts: open };
         }
         // Any other failure is no return sent back and makes no call: it counts against no limit. A flagged round, and
         // one the run guard stopped, is tried in a new session of its line, which whatever carries it out begins; one
@@ -1206,7 +1207,7 @@ fn sent_back(round: &Round) -> bool {
         Some(
             Return::Came { .. }
                 | Return::Failed {
-                    failure: Failure::Unread,
+                    failure: Failure::Unreadable,
                     ..
                 }
         )
@@ -1280,7 +1281,7 @@ pub fn pausing(log: &Log) -> Option<Pausing> {
             let failed = outside_in_a_row(log);
             (failed > PASSING).then_some(Pausing::Outside { failed })
         }
-        Failure::Held | Failure::Unread => None,
+        Failure::Held | Failure::Unreadable => None,
     }
 }
 

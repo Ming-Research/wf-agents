@@ -323,7 +323,7 @@ export function stateKeyOf(s: Pick<Summary, 'now' | 'cells' | 'waits'>): StateOf
       return now.ran ? 'paused' : 'notStarted';
     case 'fault':
     case 'stalled':
-      return 'halted';
+      return 'stuck';
     case 'broken':
       return 'broken';
     case 'merged':

@@ -8,12 +8,16 @@ use decide::{Obstacle, Retry};
 
 use super::*;
 
-fn held(call: CallId, obstacle: Obstacle, retry: Option<Retry>) -> Event {
-    Event::Held { call, obstacle, retry }
+fn held(call: HaltId, obstacle: Obstacle, retry: Option<Retry>) -> Event {
+    Event::Held {
+        halt: call,
+        obstacle,
+        retry,
+    }
 }
 
 /// A work whose run asked for two tools in one return and finished, so that its cell waits for both results.
-fn asked_twice() -> (W, RunId, CallId, CallId) {
+fn asked_twice() -> (W, RunId, HaltId, HaltId) {
     let (mut w, write, _) = W::requested();
     let effects = w.returns(write, Came::asks(vec![tool("run_tests"), tool("run_tests")]));
     let calls = calls_of(&effects);
@@ -21,9 +25,9 @@ fn asked_twice() -> (W, RunId, CallId, CallId) {
     (w, write, calls[0].0, calls[1].0)
 }
 
-fn wait_made(effects: &[Effect]) -> (CallId, Time) {
+fn wait_made(effects: &[Effect]) -> (HaltId, Time) {
     match calls_of(effects)[..] {
-        [(call, _, Call::Wait { until, .. })] => (call, until),
+        [(call, _, Halt::Wait { until, .. })] => (call, until),
         ref other => panic!("not one wait: {other:?}"),
     }
 }
@@ -40,8 +44,8 @@ fn two_calls_held_together_are_each_asked_for_again_by_their_own_wait_alone() {
     assert!(
         waits.iter().all(|e| matches!(
             e,
-            Effect::Call {
-                what: Call::Wait { .. },
+            Effect::Halt {
+                what: Halt::Wait { .. },
                 ..
             }
         )) && waits.len() == 2,
@@ -51,10 +55,10 @@ fn two_calls_held_together_are_each_asked_for_again_by_their_own_wait_alone() {
     let effects = w.done(wait_second);
     assert_eq!(
         effects,
-        vec![Effect::Call {
-            call: second,
+        vec![Effect::Halt {
+            halt: second,
             run: write,
-            what: Call::Asked(tool("run_tests")),
+            what: Halt::Asked(tool("run_tests")),
         }]
     );
     assert!(w.work.records.is_held(first) && !w.work.records.is_held(second));
@@ -69,10 +73,10 @@ fn two_calls_held_together_are_each_asked_for_again_by_their_own_wait_alone() {
     let effects = w.done(wait_first);
     assert_eq!(
         effects,
-        vec![Effect::Call {
-            call: first,
+        vec![Effect::Halt {
+            halt: first,
             run: write,
-            what: Call::Asked(tool("run_tests")),
+            what: Halt::Asked(tool("run_tests")),
         }]
     );
     let effects = w.done(first);

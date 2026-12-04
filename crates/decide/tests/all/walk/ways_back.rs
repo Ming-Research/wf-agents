@@ -89,7 +89,10 @@ fn a_way_back_runs_while_a_cell_after_it_waits_for_the_results_of_its_calls() {
     w.run("review_b", &[]);
     w.start("review_c");
     let call = w.asks("review_c", None);
-    assert_eq!(w.decide(), wait("review_c", vec![Waited::Call { call, on: None }]));
+    assert_eq!(
+        w.decide(),
+        wait("review_c", vec![Waited::Halt { halt: call, on: None }])
+    );
     w.person_writes("plan");
     w.run("implement", &[("code", Matters)]);
     w.run("review_a", &[("a_points", Matters)]);

@@ -387,7 +387,7 @@ async fn a_call_of_run_tests_on_the_local_host() {
     let place = repo.place(WORK);
     let host = local(&repo);
     let mut stop = crate::held::Stop::never();
-    let asking = Asking::Call(decide::CallId(2));
+    let asking = Asking::Call(decide::HaltId(2));
     let (said, starts) = counted(
         &repo,
         host.run_tests(&branch(&place), &Named::default(), asking, &Held::new(()), &mut stop),

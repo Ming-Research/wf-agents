@@ -376,7 +376,7 @@ async fn a_run_that_failed_is_read_once_for_its_failed_jobs_tests_and_the_step_t
     );
     assert_eq!(found.jobs[1].tail.as_deref(), Some(CLIPPY_STEP));
     assert_eq!(found.jobs[1].url.as_deref(), Some("https://github.example/checks/lint"));
-    assert_eq!(found.jobs_unread, None);
+    assert_eq!(found.jobs_unreadable, None);
     assert_eq!(
         found.tests,
         NightlyTests::Read {
@@ -488,13 +488,13 @@ async fn a_failed_run_with_no_junit_to_read_is_failed_with_its_tests_said_unknow
     let found = nightly.found.expect("it was read");
     assert_eq!(
         found.tests,
-        NightlyTests::Unread("the run uploaded no artifact test-results".to_string())
+        NightlyTests::Unreadable("the run uploaded no artifact test-results".to_string())
     );
     assert_eq!(found.jobs.len(), 1);
     let log = found.jobs[0].tail.as_deref().expect("its log was asked for, and said");
     assert!(log.starts_with("its log could not be read: HTTP 404"), "{log}");
     let other = readings.recv().await.unwrap();
-    let NightlyTests::Unread(why) = other.found.expect("it was read").tests else {
+    let NightlyTests::Unreadable(why) = other.found.expect("it was read").tests else {
         panic!("the artifact holds no JUnit file");
     };
     assert!(why.starts_with("the artifact test-results: "), "{why}");
@@ -517,7 +517,7 @@ async fn what_a_limit_or_a_fault_kept_from_being_read_of_a_failed_run_is_read_ag
     let (running, mut readings) = watching(&hub);
     let kept_back = readings.recv().await.unwrap();
     assert_eq!(kept_back.state, NightlyState::Failed);
-    let NightlyTests::Unread(why) = kept_back.found.as_ref().unwrap().tests.clone() else {
+    let NightlyTests::Unreadable(why) = kept_back.found.as_ref().unwrap().tests.clone() else {
         panic!("the artifact was refused");
     };
     assert!(why.contains("could not be fetched") && why.contains("502"), "{why}");

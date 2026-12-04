@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use decide::{BlockId, CallId, CellId, Outsider, Room, RunId, Seq};
+use decide::{BlockId, CellId, HaltId, Outsider, Room, RunId, Seq};
 use engine::{
     Came, Effect, Event, Fill, Gate, Handed, RanOn, Refused, Spent, Time, Took, Why, Work, handle_then, pending,
 };
@@ -126,10 +126,10 @@ impl Sim {
     }
 
     /// The calls to be made, which have no result yet.
-    pub fn calls(&self) -> Vec<CallId> {
+    pub fn calls(&self) -> Vec<HaltId> {
         (pending(&self.flow, &self.work).into_iter())
             .filter_map(|effect| match effect {
-                Effect::Call { call, .. } => Some(call),
+                Effect::Halt { halt: call, .. } => Some(call),
                 _ => None,
             })
             .collect()
@@ -373,9 +373,9 @@ impl Sim {
     }
 
     /// The call has this result.
-    pub fn done(&mut self, call: CallId, result: &str) {
+    pub fn done(&mut self, call: HaltId, result: &str) {
         self.take(Event::Done {
-            call,
+            halt: call,
             result: result.to_string(),
         });
     }

@@ -78,7 +78,7 @@ fn wait_gives_what_stands_then_the_owners_call_once_the_plan_reaches_its_limit_t
     assert_eq!(said_now.next(), None, "{said}");
     let said = engine.says(&["wait", "--since", mark, "--for", "0"]);
     assert_eq!(split(&said).0, "Nothing new since the mark.", "{said}");
-    engine.says(&["let-go", "2", "--call", "2"]);
+    engine.says(&["let-go", "2", "--halt", "2"]);
     let said = engine.says(&["wait", "--since", mark]);
     let (lines, _) = split(&said);
     assert!(
@@ -150,7 +150,7 @@ fn a_pause_that_waits_for_an_item_is_said_with_its_reason_and_wait_says_that_the
     engine.until(&["show", "2"], |line| {
         line.starts_with("Now: waits at plan for the owner")
     });
-    engine.says(&["let-go", "2", "--call", "2"]);
+    engine.says(&["let-go", "2", "--halt", "2"]);
     let line = engine.until(&["wait", "--for", "0"], |line| {
         line.starts_with("Item #4 ") && line.contains("its pause waited for")
     });

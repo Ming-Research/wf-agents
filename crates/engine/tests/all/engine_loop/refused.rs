@@ -202,12 +202,12 @@ fn a_return_that_saw_a_block_no_source_outside_writes_is_refused() {
 #[test]
 fn a_result_of_a_call_the_work_does_not_have_is_refused() {
     let (mut w, ..) = W::requested();
-    let call = CallId(99);
+    let call = HaltId(99);
     let event = Event::Done {
-        call,
+        halt: call,
         result: "x".into(),
     };
-    assert_eq!(w.refused(event), Refused::NoSuchCall(call));
+    assert_eq!(w.refused(event), Refused::NoSuchHalt(call));
 }
 
 #[test]
@@ -217,7 +217,7 @@ fn a_second_result_of_a_call_is_refused() {
     let call = calls_of(&effects)[0].0;
     w.done(call);
     let event = Event::Done {
-        call,
+        halt: call,
         result: "again".into(),
     };
     assert_eq!(w.refused(event), Refused::AlreadyDone(call));

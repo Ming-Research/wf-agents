@@ -1598,13 +1598,13 @@ impl Real {
     pub fn pass_the_wait(&mut self, work: WorkNumber) {
         let kept = self.work(work);
         let records = &kept.records;
-        let open = |call: &decide::CallId| {
-            records.called.iter().any(|c| c.call == *call) && !records.done.iter().any(|d| d.call == *call)
+        let open = |call: &decide::HaltId| {
+            records.halted.iter().any(|c| c.halt == *call) && !records.done.iter().any(|d| d.halt == *call)
         };
-        let waits: Vec<(decide::CallId, Time)> = (kept.calls.iter())
+        let waits: Vec<(decide::HaltId, Time)> = (kept.halts.iter())
             .filter(|(call, _)| open(call))
             .filter_map(|(call, what)| match what {
-                work::Call::Wait { until, .. } => Some((*call, *until)),
+                work::Halt::Wait { until, .. } => Some((*call, *until)),
                 _ => None,
             })
             .collect();
@@ -1613,7 +1613,7 @@ impl Real {
         };
         self.clock.to(until);
         self.service
-            .take(Message::Due { work, call })
+            .take(Message::Due { work, halt: call })
             .expect("the loop takes it");
     }
 

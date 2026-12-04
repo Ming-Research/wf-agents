@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type {
   Back,
   Block,
-  CallRow,
+  HaltRow,
   Cause,
   CellNow,
   Item,
@@ -64,7 +64,7 @@ function run(
   at: number,
   because: Cause[],
   basis: Run['basis'],
-  o: { end?: 'finished' | 'open' | 'abandoned'; rounds?: Round[]; calls?: CallRow[] } = {},
+  o: { end?: 'finished' | 'open' | 'abandoned'; rounds?: Round[]; halts?: HaltRow[] } = {},
 ): Step & { kind: 'run' } {
   const end = o.end ?? 'finished';
   return {
@@ -76,7 +76,7 @@ function run(
     because,
     basis,
     rounds: o.rounds ?? [],
-    calls: o.calls ?? [],
+    halts: o.halts ?? [],
     end:
       end === 'open'
         ? null
@@ -256,8 +256,8 @@ describe('the rows of a history', () => {
 
   it("names after what woke a run last each other write of the owner's since the cell's run before, an answer by its question, and the results of calls by their tool", () => {
     const review: Writer = { kind: 'run', run: 4, cell: 'review' };
-    const tests: CallRow = {
-      call: 1,
+    const tests: HaltRow = {
+      halt: 1,
       what: { kind: 'tool', name: 'run_tests', input: '' },
       made: 16_000,
       done: 17_000,
@@ -290,9 +290,9 @@ describe('the rows of a history', () => {
       run(4, 'review', 13, [changed('code')], [{ block: 'code', version: 1 }]),
       run(5, 'implement', 15, [changed('opinions_implement', true)], [{ block: 'opinions_implement', version: 1 }], {
         end: 'open',
-        calls: [tests],
+        halts: [tests],
       }),
-      run(6, 'check', 17, [{ kind: 'results', calls: [1] }], []),
+      run(6, 'check', 17, [{ kind: 'results', halts: [1] }], []),
       // The engine writes the owner's answer into the questions of the question's cell as it takes it.
       wrote('opinions_plan', 19, OWNER),
       run(7, 'plan', 20, [changed('opinions_plan')], [{ block: 'opinions_plan', version: 2 }]),
@@ -440,7 +440,7 @@ function listed(
     cost?: number;
     time?: number;
     title?: string;
-    unread?: boolean;
+    unreadable?: boolean;
   } = {},
 ): Item {
   const work: Summary = {
@@ -451,7 +451,7 @@ function listed(
     level: o.level,
     cellLevel: o.cellLevel,
     spent: { ...SPENT, usdMicros: o.cost ?? 0, workingMs: o.time ?? 0 },
-    ...(o.unread === true ? { unread: true, cells: [] } : {}),
+    ...(o.unreadable === true ? { unreadable: true, cells: [] } : {}),
   };
   return {
     number,
@@ -505,7 +505,7 @@ describe('the order of the list of works', () => {
     // Its cost and time are not worked out: shown as nothing, they would put it first when the column ran upward.
     const items = [
       listed(1, { cost: 20, time: 200 }),
-      listed(2, { cost: 0, time: 0, unread: true }),
+      listed(2, { cost: 0, time: 0, unreadable: true }),
       listed(3, { cost: 50, time: 100 }),
     ];
     expect(order(items, { by: 'cost', turned: false })).toEqual([3, 1, 2]);

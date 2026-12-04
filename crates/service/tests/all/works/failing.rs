@@ -8,7 +8,7 @@ use decide::{Decision, End, Pauser};
 use engine::{Came, Event};
 use service::{Act, Acted, Carriers, Message, Round, RoundReply, Rounds, Script, Scripted, Service, TokioClock};
 use store::Store;
-use work::{Back, Call, Handed, Spent, Time, Work};
+use work::{Back, Halt, Handed, Spent, Time, Work};
 
 use crate::works::{
     START, Trial, act_on, add_to, as_kept_by_time, deliver_flow, new_item, trial_flow, trial_script_text,
@@ -107,10 +107,10 @@ async fn a_restart_while_the_work_is_paused_hands_out_nothing_and_the_owners_res
 /// wait of the engine's is, told as a text that says the same whether or not the process stopped on the way
 /// ([`as_kept_by_time`]).
 fn kept_but_times(work: &Work) -> String {
-    let calls = (work.calls.iter())
+    let halts = (work.halts.iter())
         .map(|(call, what)| {
             let what = match what {
-                Call::Wait { failed, .. } => Call::Wait {
+                Halt::Wait { failed, .. } => Halt::Wait {
                     until: Time(0),
                     failed: *failed,
                 },
@@ -119,7 +119,7 @@ fn kept_but_times(work: &Work) -> String {
             (*call, what)
         })
         .collect();
-    as_kept_by_time(&Work { calls, ..work.clone() })
+    as_kept_by_time(&Work { halts, ..work.clone() })
 }
 
 /// The trial work with this script taken to its end, the owner letting it on whenever the engine paused it; where
@@ -195,8 +195,8 @@ async fn a_round_that_fails_in_passing_is_given_again_once_its_wait_is_over_and_
     let kept = trial.work(work);
     assert!(!decide::paused(&kept.records), "a failure in passing pauses nothing");
     let plan = answering(&kept);
-    let wait = kept.calls.values().find_map(|c| match c {
-        Call::Wait { until, failed } => Some((*until, *failed)),
+    let wait = kept.halts.values().find_map(|c| match c {
+        Halt::Wait { until, failed } => Some((*until, *failed)),
         _ => None,
     });
     let failed_at = kept.moments.last().unwrap().at;
@@ -221,12 +221,12 @@ async fn a_round_that_fails_in_passing_is_given_again_once_its_wait_is_over_and_
 // theirs.
 #[tokio::test(start_paused = true)]
 async fn the_wait_before_a_failed_round_is_tried_again_ends_with_the_result_the_carriers_words_give_it() {
-    let calls = flow::agents::Calls {
+    let halts = flow::agents::Halts {
         waited: "WAITED: another word".to_string(),
-        ..Scripted::calls()
+        ..Scripted::halts()
     };
-    assert_ne!(calls.waited, Scripted::calls().waited);
-    let mut trial = Trial::with_script_and_calls(failing_as("passing", None), calls.clone());
+    assert_ne!(halts.waited, Scripted::halts().waited);
+    let mut trial = Trial::with_script_and_halts(failing_as("passing", None), halts.clone());
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Resume).unwrap();
     trial.until_the_owners_call(work).await;
@@ -235,10 +235,10 @@ async fn the_wait_before_a_failed_round_is_tried_again_ends_with_the_result_the_
     assert!(matches!(&event, Event::Failed { .. }), "{event:?}");
     assert_eq!(trial.drive(work).await, Decision::Ended(End::Merged));
     let kept = trial.work(work);
-    let wait = (kept.calls.iter())
-        .find_map(|(id, call)| matches!(call, Call::Wait { .. }).then_some(*id))
+    let wait = (kept.halts.iter())
+        .find_map(|(id, call)| matches!(call, Halt::Wait { .. }).then_some(*id))
         .expect("the round's failure made a wait");
-    assert_eq!(kept.results[&wait], calls.waited);
+    assert_eq!(kept.results[&wait], halts.waited);
 }
 
 // A stop after any step of a work whose round fails in passing, the engine making a wait before it is tried again,
@@ -320,7 +320,7 @@ async fn a_round_that_ends_with_its_work_to_wait_is_taken_and_no_round_begins_af
         engine_project: Scripted::ENGINE_PROJECT.to_string(),
         children: None,
         tokens: Arc::new(service::KeptTokens::new()),
-        calls: service::Scripted::calls(),
+        halts: service::Scripted::halts(),
         tests_tool: None,
         fork_tool: None,
     };

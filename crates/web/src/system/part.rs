@@ -3,14 +3,14 @@
 
 use std::collections::BTreeMap;
 
-use decide::{CallId, CellId, Decision, End, RunId};
+use decide::{CellId, Decision, End, HaltId, RunId};
 use driver::{Driver, Kept};
 use store::WorkNumber;
 use work::Time;
 
 use super::{LeftOf, RanOn, WaitReason};
 use crate::outside::{self, MergedBy};
-use crate::works::{Back, Broken, Call, Failure, Given, HeldAll, Run, Spent, Unmet, runs, time, viewed_at};
+use crate::works::{Back, Broken, Failure, Given, Halt, HeldAll, Run, Spent, Unmet, runs, time, viewed_at};
 
 /// What one work adds to the System view, whatever the span: each thing of it that is counted, with when it happened,
 /// and each round and call of a tool, by which the judgments of the time it is read are looked up. Worked out from the
@@ -173,14 +173,14 @@ fn left_behind_of(kept: Kept<'_>, runs: &[Run]) -> Result<Vec<(u64, LeftOf, usiz
             work::Left::Call { call } => {
                 let (run, made) = runs
                     .iter()
-                    .find_map(|run| run.calls.iter().find(|c| c.call == call.0).map(|made| (run, made)))
+                    .find_map(|run| run.halts.iter().find(|c| c.halt == call.0).map(|made| (run, made)))
                     .ok_or_else(|| {
                         Broken(format!(
                             "the process left behind at place {place} was left by call {}, which the work does not hold",
                             call.0
                         ))
                     })?;
-                let Call::Tool { name, .. } = &made.what else {
+                let Halt::Tool { name, .. } = &made.what else {
                     return Err(Broken(format!(
                         "the process left behind at place {place} was left by call {}, which is no tool's",
                         call.0
@@ -315,14 +315,14 @@ impl Part {
             .map(|run| PartRun {
                 run: run.run,
                 cell: run.cell.clone(),
-                calls: (run.calls.iter())
+                calls: (run.halts.iter())
                     .filter_map(|call| match &call.what {
-                        Call::Tool { name, .. } => Some(PartCall {
-                            call: call.call,
+                        Halt::Tool { name, .. } => Some(PartCall {
+                            call: call.halt,
                             tool: name.clone(),
                             made: call.made,
                             done: call.done,
-                            withdrawn: call.done.is_none() && driver::judged::withdrawn(kept.work, CallId(call.call)),
+                            withdrawn: call.done.is_none() && driver::judged::withdrawn(kept.work, HaltId(call.halt)),
                         }),
                         _ => None,
                     })
@@ -470,8 +470,8 @@ fn held_slots(kept: Kept<'_>, runs: &[Run]) -> (Spans, Spans) {
                 taking.push((round.began, round.ended));
             }
         }
-        for call in &run.calls {
-            if matches!(call.what, Call::Tool { .. }) {
+        for call in &run.halts {
+            if matches!(call.what, Halt::Tool { .. }) {
                 running.push((call.made, call.done));
             }
         }
@@ -729,7 +729,7 @@ mod tests {
                 "the process left behind at place 2 was left by run 9, which the work does not hold"
             );
         }
-        let broken = said_of(work::Left::Call { call: CallId(5) }, true).expect_err("the part is broken");
+        let broken = said_of(work::Left::Call { call: HaltId(5) }, true).expect_err("the part is broken");
         assert_eq!(
             broken.0,
             "the process left behind at place 2 was left by call 5, which the work does not hold"
@@ -764,7 +764,7 @@ mod tests {
         let stored = Stored::new(&installed.name);
         let short = |how| work::ShortOfTime {
             at: decide::Seq(2),
-            call: CallId(1),
+            call: HaltId(1),
             budget: 60,
             tests: vec![work::Short {
                 name: "a".to_string(),
@@ -946,12 +946,12 @@ mod tests {
         let calls: Vec<_> = (calls.iter().enumerate())
             .map(|(i, (made, done))| {
                 serde_json::json!({
-                    "call": i + 1, "what": { "kind": "tool", "name": "ci", "input": "" }, "made": made, "done": done,
+                    "halt": i + 1, "what": { "kind": "tool", "name": "ci", "input": "" }, "made": made, "done": done,
                 })
             })
             .collect();
         serde_json::from_value(serde_json::json!({
-            "run": 1, "cell": cell, "at": 1, "time": 0, "because": [], "basis": [], "rounds": rounds, "calls": calls,
+            "run": 1, "cell": cell, "at": 1, "time": 0, "because": [], "basis": [], "rounds": rounds, "halts": calls,
             "end": null, "spent": serde_json::to_value(Spent::default()).expect("nothing spent is said"),
         }))
         .expect("a run is read")

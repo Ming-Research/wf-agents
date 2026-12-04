@@ -4,10 +4,10 @@
 //! the test says; the first work the trial adds is the second work of its store (the home the items stand under is the
 //! first), and the second item's is the fourth.
 
-use decide::CallId;
+use decide::HaltId;
 use service::{Act, Forked, Script, Scripted};
 use store::WorkNumber;
-use work::{Ask, Call, Work};
+use work::{Ask, Halt, Work};
 
 use crate::works::forking::{answered, took};
 use crate::works::{ACCOUNT, Forks, Pings, Trial, trial_script_text};
@@ -46,17 +46,17 @@ impl Trial {
             ..Forks::default()
         };
         let carried = (Some(Pings::default()), None);
-        let mut trial = Trial::opened_by(script_asking(request), carried, Scripted::calls(), forks);
+        let mut trial = Trial::opened_by(script_asking(request), carried, Scripted::halts(), forks);
         trial.take_account(ACCOUNT);
         trial
     }
 }
 
 /// The call of the tool `fork` the work made, and its result where it has one.
-fn fork_call(work: &Work) -> (CallId, Option<String>) {
-    let call = (work.calls.iter())
+fn fork_call(work: &Work) -> (HaltId, Option<String>) {
+    let call = (work.halts.iter())
         .find_map(|(call, what)| {
-            matches!(what, Call::Asked(Ask::Tool { name, .. }) if name == driver::timed::FORK).then_some(*call)
+            matches!(what, Halt::Asked(Ask::Tool { name, .. }) if name == driver::timed::FORK).then_some(*call)
         })
         .expect("the work asked for the tool fork");
     (call, work.results.get(&call).cloned())
@@ -226,7 +226,7 @@ async fn a_fork_asked_by_a_tool_is_cut_where_the_work_that_asked_is_cancelled() 
     while !trial.work(second).results.contains_key(&call) {
         trial.step().await.expect("the fork is cut and the call answered");
     }
-    assert_eq!(trial.work(second).results[&call], Scripted::calls().withdrawn);
+    assert_eq!(trial.work(second).results[&call], Scripted::halts().withdrawn);
     while trial.work(first).forked.is_empty() {
         trial.step().await.expect("what the cut fork took is kept");
     }

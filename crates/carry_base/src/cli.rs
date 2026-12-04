@@ -529,7 +529,7 @@ impl Priced {
         }
         for call in &calls[from..] {
             let price = price_of(program, learned, call);
-            let unknown = call.unread || price.is_none();
+            let unknown = call.unreadable || price.is_none();
             if self.spans.len() <= call.span {
                 self.spans.resize(call.span + 1, Span::default());
             }
@@ -769,7 +769,7 @@ impl Stream {
     pub fn unpriced(&self) -> bool {
         let priced = self.priced();
         let results = self.reader.results();
-        // A call whose span has no result before it was not priced by a result, so it is not told, and the unread or
+        // A call whose span has no result before it was not priced by a result, so it is not told, and the unreadable or
         // unpriced call is then flagged.
         (priced.spans.iter().enumerate()).any(|(span, spent)| {
             let told = results.get(span).is_some_and(|result| result.since.is_some());
@@ -1361,7 +1361,7 @@ mod tests {
         );
         assert_eq!(
             failure::of(&no.report, &no.said, no.spent.as_ref()),
-            Failure::Unread,
+            Failure::Unreadable,
             "it is sent back"
         );
         assert_eq!(no.spent.map(|s| s.took.usd_micros), Some(400_000));
@@ -1413,7 +1413,7 @@ mod tests {
         let streams = [
             (ended, Failure::Other),
             (error, Failure::Other),
-            (giving_up, Failure::Unread),
+            (giving_up, Failure::Unreadable),
         ];
         for (stream, kind) in streams {
             for words in [&ordinary, &changed] {
@@ -2516,7 +2516,7 @@ mod tests {
             .collect();
         let unpriced = (calls.iter())
             .filter(|call| !told.get(call.span).copied().unwrap_or(false))
-            .any(|call| call.unread || price(call).is_none());
+            .any(|call| call.unreadable || price(call).is_none());
         ((usd + spent, estimated || any), unpriced)
     }
 

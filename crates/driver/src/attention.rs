@@ -402,7 +402,7 @@ pub fn on_items(waited: &Waited) -> bool {
             !by.is_empty()
                 && (by.iter()).all(|maker| matches!(maker, Maker::Outside { source } if source == DEPENDENCIES))
         }
-        Waited::Call { .. }
+        Waited::Halt { .. }
         | Waited::Limit { .. }
         | Waited::Calls { .. }
         | Waited::Slot

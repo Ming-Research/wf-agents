@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use decide::{
-    Answered, Called, Cleared, Finished, Follow, FollowCause, Heard, Held, Hurried, LetGo, Obstacle, OutsideMerge,
+    Answered, Cleared, Finished, Follow, FollowCause, Halted, Heard, Held, Hurried, LetGo, Obstacle, OutsideMerge,
     Outsider, Pause, Questioned, Reach, ReadMark, Records, Started,
 };
 
@@ -48,28 +48,28 @@ fn every_kind() -> Records {
                 calls_line: None,
             },
         ],
-        called: vec![
-            Called {
-                call: CallId(3),
+        halted: vec![
+            Halted {
+                halt: HaltId(3),
                 run: a,
                 on: None,
                 at: Seq(5),
             },
-            Called {
-                call: CallId(4),
+            Halted {
+                halt: HaltId(4),
                 run: a,
                 on: None,
                 at: Seq(23),
             },
         ],
         held: vec![Held {
-            call: CallId(3),
-            wait: CallId(4),
+            halt: HaltId(3),
+            wait: HaltId(4),
             at: Seq(24),
             obstacle: Obstacle::Limit,
         }],
         done: vec![Done {
-            call: CallId(3),
+            halt: HaltId(3),
             at: Seq(6),
         }],
         finished: vec![Finished {
@@ -202,7 +202,7 @@ fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
     (of("started", &r.started, |e| e.at))
         .chain(of("rounds", &r.rounds, |e| e.at))
         .chain(of("returned", &r.returned, |e| e.at))
-        .chain(of("called", &r.called, |e| e.at))
+        .chain(of("halted", &r.halted, |e| e.at))
         .chain(of("done", &r.done, |e| e.at))
         .chain(of("held", &r.held, |e| e.at))
         .chain(of("finished", &r.finished, |e| e.at))
@@ -233,7 +233,7 @@ fn reversed(r: &Records) -> Records {
         started,
         rounds,
         returned,
-        called,
+        halted,
         done,
         held,
         finished,
@@ -256,7 +256,7 @@ fn reversed(r: &Records) -> Records {
     started.reverse();
     rounds.reverse();
     returned.reverse();
-    called.reverse();
+    halted.reverse();
     done.reverse();
     held.reverse();
     finished.reverse();

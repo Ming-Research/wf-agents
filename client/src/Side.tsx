@@ -840,9 +840,9 @@ export function ToolPanel(props: {
   /// The tool's file; none where the page was not given it.
   words?: ActWords;
   /// Why what an agent is sent, the tools' files with it, could not be read.
-  unread?: string;
+  unreadable?: string;
 }) {
-  const { name, words, unread } = props;
+  const { name, words, unreadable } = props;
   return (
     <Panel
       label={`Tool ${name}`}
@@ -860,9 +860,9 @@ export function ToolPanel(props: {
             </ListRow>
           ))}
         </ul>
-      ) : unread !== undefined ? (
+      ) : unreadable !== undefined ? (
         <p className="read-failed" role="alert">
-          The tool's file could not be read: {unread}
+          The tool's file could not be read: {unreadable}
         </p>
       ) : (
         <p className="muted">The page was not given the tool's file</p>

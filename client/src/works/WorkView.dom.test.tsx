@@ -11,7 +11,7 @@ import { levelWords } from '../marks';
 import { keyed } from '../testing';
 import type { Act, Changed, Items, Now, Pauser, Wait, WorkPage } from '../works-api';
 import {
-  fixtureCall,
+  fixtureHalt,
   fixtureCopies,
   fixtureDoing,
   fixtureItems,
@@ -94,7 +94,7 @@ function fixtureSource(over: Partial<Source> = {}): TestSource {
     loadChanges: (n) => Promise.reject(new Error(`work ${n} changed no files`)),
     loadDiff: (n) => Promise.reject(new Error(`work ${n} changed no files`)),
     loadSystem: async (n, line, session) => fixtureSystem(n, line, session),
-    loadCall: async (n, call) => fixtureCall(n, call),
+    loadHalt: async (n, call) => fixtureHalt(n, call),
     loadTalk: async (item) => fixtureTalk(item),
     sayInTalk: () => Promise.reject(new Error('not said here')),
     act: async (work, what) => {
@@ -240,7 +240,7 @@ describe('the list of works', () => {
     await click(head('#'));
     expect(listed(page)).toEqual([41, 42, 43, 44, 45, 46, 47, 48, 49, 50]);
     expect(head('#').closest('th')?.getAttribute('aria-sort')).toBe('ascending');
-    // By state: what waits for the owner first, then the halted, what runs, what waits for another, what is paused,
+    // By state: what waits for the owner first, then the stuck, what runs, what waits for another, what is paused,
     // what merged and what was cancelled; works of one state as the list's first order has them.
     await click(head('State'));
     expect(listed(page)).toEqual([50, 43, 44, 45, 41, 49, 42, 46, 47, 48]);
@@ -399,7 +399,7 @@ describe('the list of works', () => {
       'implement: stopped, 0 runs finished',
     ]);
     const fault = page.querySelector('[data-work="49"]') as HTMLElement;
-    expect(fault.querySelector('.now-words')?.textContent).toBe('Halted');
+    expect(fault.querySelector('.now-words')?.textContent).toBe('Stuck');
     expect(fault.querySelector('.now')?.className).toContain('now-failed');
   });
 
@@ -469,7 +469,7 @@ describe('the filter of the list of works by state', () => {
     // in it, so that it can be shown again; none for waiting, which no work is in and which is not hidden.
     expect(buttons(page)).toEqual([
       ['5', 'true', 'Waiting for you: 5 works. Press to hide them'],
-      ['1', 'true', 'Halted: 1 work. Press to hide it'],
+      ['1', 'true', 'Stuck: 1 work. Press to hide it'],
       ['1', 'true', 'Running: 1 work. Press to hide it'],
       ['1', 'true', 'Paused: 1 work. Press to hide it'],
       ['0', 'false', 'Not started: 0 works, hidden. Press to show them'],
@@ -511,7 +511,7 @@ describe('the filter of the list of works by state', () => {
   it("says in each group's head how many of its works are shown and how many hidden, and in a group whose works are all hidden, that they are", async () => {
     const items = fixtureItems();
     const page = draw(<WorksTable items={items} projects={fixtureProjects().names} />, fixtureSource());
-    await click(pressing(page, 'Halted'));
+    await click(pressing(page, 'Stuck'));
     const groups = groupsOf(page);
     expect(groups.map((g) => [headOf(g).name, headOf(g).count, headOf(g).note])).toEqual([
       ['Whitefoot', '2 (2 works shown, 1 hidden by state)', costOf(items, 'Whitefoot')],
@@ -816,13 +816,13 @@ describe("the Step of the work's item window", () => {
   });
 
   it('says the work shows no result where a call that has ended is read with none, and shows no empty result', async () => {
-    const source = fixtureSource({ loadCall: async (n, call) => ({ ...fixtureCall(n, call), result: null }) });
+    const source = fixtureSource({ loadHalt: async (n, call) => ({ ...fixtureHalt(n, call), result: null }) });
     const { page } = await drawWork(41, source);
     await chooseRun(page, 2);
     const calls = part(step(page), 'Details');
     await click(button(calls, 'Show result'));
     expect(calls.querySelector('pre.content')).toBeNull();
-    expect(calls.textContent).toContain('The work shows no result of call');
+    expect(calls.textContent).toContain('The work shows no result of halt');
   });
 
   it('says the work shows no content of what a sent-back return handed in where the round holds none of it, and shows no empty content', async () => {

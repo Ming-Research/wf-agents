@@ -13,7 +13,7 @@ import { Fragment, type ReactNode, useCallback, useContext, useEffect, useRef } 
 
 import { StateMark, markName } from '../marks';
 import { Attr, Fold, ListRow, Sign, StatusLine } from '../parts';
-import type { CallRow, Following, Handed, Now, Round, Run, Step, Unmet, WorkPage } from '../works-api';
+import type { HaltRow, Following, Handed, Now, Round, Run, Step, Unmet, WorkPage } from '../works-api';
 import { ChosenRound } from './chosen-round';
 import { CallsTook, Opener, Parts, useNow } from './marks';
 import { type HistoryRow, type SessionStep, runState } from './placing';
@@ -25,7 +25,7 @@ import {
   type Part,
   callState,
   callWaitParts,
-  callWords,
+  haltWords,
   callsWaited,
   causeRest,
   CHOSEN_SECTION,
@@ -87,11 +87,11 @@ function HandedRow({ handed, load, meaning }: { handed: Handed; load: () => Prom
 }
 
 /// A call: what it is, its input for a tool, when it was made and done, and its result.
-function CallLine({ row, reader, abandoned }: { row: CallRow; reader: Reader; abandoned: boolean }) {
+function HaltLine({ row, reader, abandoned }: { row: HaltRow; reader: Reader; abandoned: boolean }) {
   const what = row.what;
   return (
     <ListRow>
-      <span>{callWords(what)}</span>
+      <span>{haltWords(what)}</span>
       {what.kind === 'tool' && <span className="mono call-input">{what.input}</span>}
       {what.kind === 'question' && <span className="question">{what.question}</span>}
       <span className="muted small">
@@ -102,8 +102,8 @@ function CallLine({ row, reader, abandoned }: { row: CallRow; reader: Reader; ab
         <Opener
           label="result"
           load={async () => {
-            const result = await reader.call(row.call);
-            if (result === null) throw new Error(`The work shows no result of call ${row.call}, which has ended`);
+            const result = await reader.halt(row.halt);
+            if (result === null) throw new Error(`The work shows no result of halt ${row.halt}, which has ended`);
             return result;
           }}
         />
@@ -135,13 +135,13 @@ export function Reasons({ unmet }: { unmet: Unmet[] }) {
 /// in, listed where it was sent back, since what was kept is under Handed in; what it took, the context it ended with,
 /// how it missed its session's cache, and what its agent did, followed or read only while the Step is `shown`; then the
 /// system prompt of its session, and what it was told and what it returned, as its carrier kept them.
-function RoundPart({ run, round, calls, first, timed, sentBack, failedBefore, reader, shown }: {
+function RoundPart({ run, round, halts, first, timed, sentBack, failedBefore, reader, shown }: {
   run: Run;
   round: Round;
   /// The run ran its cell more than once, so that each time says when it was; once, the run's own time says it.
   timed: boolean;
-  /// The calls it asked for, made after it began and before the next time did.
-  calls: CallRow[];
+  /// The halts its run made after it began and before the next round did.
+  halts: HaltRow[];
   first: boolean;
   /// Why what it handed in was sent back, as the time after it was told; none where it was not.
   sentBack: Unmet[] | null;
@@ -200,10 +200,10 @@ function RoundPart({ run, round, calls, first, timed, sentBack, failedBefore, re
             <>
               asked the engine for{' '}
               {back.asks.length === 0 ? 'nothing' : back.asks.length === 1 ? '1 call' : `${back.asks.length} calls`}
-              {calls.length > 0 && (
+              {halts.length > 0 && (
                 <ul>
-                  {calls.map((c) => (
-                    <CallLine key={c.call} row={c} reader={reader} abandoned={run.end?.kind === 'abandoned'} />
+                  {halts.map((c) => (
+                    <HaltLine key={c.halt} row={c} reader={reader} abandoned={run.end?.kind === 'abandoned'} />
                   ))}
                 </ul>
               )}
@@ -464,7 +464,7 @@ function RunStep({ run, mark, began, page, reader, shown }: {
           run={run}
           round={round}
           // default: the last round has no round after it, so its calls run to the end.
-          calls={run.calls.filter((c) => c.made >= round.began && c.made < (run.rounds[i + 1]?.began ?? Infinity))}
+          halts={run.halts.filter((c) => c.made >= round.began && c.made < (run.rounds[i + 1]?.began ?? Infinity))}
           first={i === 0}
           timed={run.rounds.length > 1}
           sentBack={(() => {

@@ -183,10 +183,10 @@ fn finishes(h: &mut H, work: WorkNumber, block: &str) -> Vec<(WorkNumber, String
 }
 
 /// The one call the engine made among what is to be done.
-fn call_made(todos: &[Todo]) -> CallId {
-    let calls: Vec<CallId> = (todos.iter())
+fn call_made(todos: &[Todo]) -> HaltId {
+    let calls: Vec<HaltId> = (todos.iter())
         .filter_map(|todo| match &todo.effect {
-            Effect::Call { call, .. } => Some(*call),
+            Effect::Halt { halt: call, .. } => Some(*call),
             _ => None,
         })
         .collect();

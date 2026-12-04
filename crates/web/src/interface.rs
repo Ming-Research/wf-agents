@@ -3,7 +3,7 @@
 //! through its [`Handle`], which takes them in order with everything else that happens; what a round was told and
 //! returned, and what git says a work changed, are read off the loop, from their carriers.
 //!
-//! A refusal answers with a status of 4xx and [`Refusal`]: 404 for a work, version, round or call there is none of,
+//! A refusal answers with a status of 4xx and [`Refusal`]: 404 for a work, version, round or halt there is none of,
 //! 400 for what cannot be read, and 422 for what the engine refused. A work that cannot be shown, which the engine never
 //! makes, and what was kept of a round that cannot be read answer 500, and an engine that stopped 503, each saying why.
 
@@ -32,8 +32,8 @@ use crate::plan::{Candidates, Graph, HITS, Hits, PlanChanges, PlanMark, Tags, Wa
 use crate::pulls::Pulls;
 use crate::talks::Talks;
 use crate::works::{
-    Act, Added, Broken, CallPage, Changed, ChangesPage, DiffPage, DoingPage, Done, Engine, EngineAct, ForkAsked,
-    ForkPage, ItemChanges, ItemsChanged, NewItem, ProjectsPage, Refusal, RoundPage, Said, SystemPage, ToldPage,
+    Act, Added, Broken, Changed, ChangesPage, DiffPage, DoingPage, Done, Engine, EngineAct, ForkAsked, ForkPage,
+    HaltPage, ItemChanges, ItemsChanged, NewItem, ProjectsPage, Refusal, RoundPage, Said, SystemPage, ToldPage,
     VersionPage, Warned, WorkPage, warnings,
 };
 
@@ -119,7 +119,7 @@ pub fn router_over(
             "/api/v1/works/{work}/lines/{line}/sessions/{session}/system",
             get(system),
         )
-        .route("/api/v1/works/{work}/calls/{call}", get(call))
+        .route("/api/v1/works/{work}/halts/{halt}", get(halt))
         .route(
             "/api/v1/works/{work}/acts",
             post(act).layer(from_fn(crate::guard::actor)),
@@ -664,13 +664,13 @@ async fn system(State(handle): State<Handle>, path: Result<Path<(u64, String, u3
     found(page, number, missing)
 }
 
-async fn call(State(handle): State<Handle>, path: Result<Path<(u64, u64)>, PathRejection>) -> Response {
-    let (number, call) = match path {
-        Ok(Path((number, call))) => (WorkNumber(number), call),
+async fn halt(State(handle): State<Handle>, path: Result<Path<(u64, u64)>, PathRejection>) -> Response {
+    let (number, halt) = match path {
+        Ok(Path((number, halt))) => (WorkNumber(number), halt),
         Err(rejection) => return unreadable(&rejection),
     };
-    let missing = format!("{number} has no call {call}.");
-    let page = handle.read(move |driver| driver.work(number).map(|_| CallPage::of(driver, number, call)));
+    let missing = format!("{number} has no halt {halt}.");
+    let page = handle.read(move |driver| driver.work(number).map(|_| HaltPage::of(driver, number, halt)));
     found(page.await, number, missing)
 }
 

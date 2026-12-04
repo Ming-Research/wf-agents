@@ -661,14 +661,14 @@ describe('the tree', () => {
     }
   });
 
-  it("draws each item on the map in the colour of its card's state: running, in a call, for the owner, halted, paused, not begun, done or cancelled", () => {
+  it("draws each item on the map in the colour of its card's state: running, in a call, for the owner, stuck, paused, not begun, done or cancelled", () => {
     const mixed = (a: string, b: string, k: number) =>
       `#${[1, 3, 5].map((i) => Math.round(Number.parseInt(a.slice(i, i + 2), 16) * (1 - k) + Number.parseInt(b.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('')}`;
     const now = Date.now();
     const call: Now = {
       kind: 'waits',
       at: 'implement',
-      on: [{ kind: 'call', call: 1, who: null, what: { kind: 'tool', name: 'ci', input: 'the tests' } }],
+      on: [{ kind: 'halt', halt: 1, who: null, what: { kind: 'tool', name: 'ci', input: 'the tests' } }],
     };
     const asks = [{ key: 'answer-which', why: 'Which?', ends: { kind: 'resume' as const } }];
     const paused: Now = { kind: 'paused', ran: true, at: 'implement', by: 'owner', why: null };
@@ -690,8 +690,8 @@ describe('the tree', () => {
     expect([1, 2, 3, 4, 5, 6, 7, 8].map((id) => colour.get(id))).toEqual([
       p.running,
       p.running,
-      p.halted,
-      p.halted,
+      p.stuck,
+      p.stuck,
       p.paused,
       p.pale,
       // A done item in a weak green, a cancelled one in the faint grey.
@@ -708,11 +708,11 @@ describe('the tree', () => {
     // 1 has two messages not read; 2 has none; 3 has one; 4 has none.
     scene.show([unread(1, 2), unread(2, 0), unread(3, 1), unread(4, 0)]);
     settle(scene);
-    const { unseen } = themed();
+    const { unread: fill } = themed();
     expect([1, 2, 3, 4].map((id) => scene.drawnTags(id))).toEqual([
-      [{ text: '2', fill: unseen }],
+      [{ text: '2', fill }],
       [],
-      [{ text: '1', fill: unseen }],
+      [{ text: '1', fill }],
       [],
     ]);
     expect(scene.drawnMap().unread).toEqual([1, 3]);
@@ -722,7 +722,7 @@ describe('the tree', () => {
     settle(scene);
     expect(scene.drawnTags(5)).toEqual([
       { text: '1', fill: themed().red },
-      { text: '3', fill: unseen },
+      { text: '3', fill },
     ]);
     // Folded away, what is not read under an item marks the item; shown, it marks the item it is of.
     const under = { open: 1, done: 0, cancelled: 0, elsewhere: 0 };
@@ -734,7 +734,7 @@ describe('the tree', () => {
     scene.show(tree(false));
     settle(scene);
     expect(scene.drawnMap().unread).toEqual([7]);
-    expect(scene.drawnTags(7)).toEqual([{ text: '1', fill: unseen }]);
+    expect(scene.drawnTags(7)).toEqual([{ text: '1', fill }]);
     // Read, the card is made again without the number and the map has no mark.
     scene.show(tree(false).map((root) => ({ ...root, children: [unread(7, 0)] })));
     settle(scene);
@@ -896,10 +896,10 @@ describe('the tree', () => {
     }
   });
 
-  it('draws a card whose work halted before its first round in red, as one that halted after it, with no second row', () => {
+  it('draws a card whose work is stuck before its first round in red, as one stuck after it, with no second row', () => {
     const fault: Now = { kind: 'fault', words: 'No session' };
-    const halted = (k: number, from: number | null): Shown => worked(k, { ...running(k), now: fault, from });
-    scene.show([halted(1, null), halted(2, Date.now()), card(3)]);
+    const stuck = (k: number, from: number | null): Shown => worked(k, { ...running(k), now: fault, from });
+    scene.show([stuck(1, null), stuck(2, Date.now()), card(3)]);
     const [before, after, plain] = [1, 2, 3].map((id) => scene.cardLook(id));
     expect(before?.rows).toBe(1);
     expect(after?.rows).toBeGreaterThan(1);
@@ -915,8 +915,8 @@ describe('the tree', () => {
     const broken: Now = { kind: 'broken', words: 'the driver names no turn' };
     const stopped = (k: number, now: Now): Shown => worked(k, { ...running(k), now, from: null });
     scene.show([stopped(1, fault), stopped(2, broken), card(3)]);
-    const [halted, unworked, plain] = [1, 2, 3].map((id) => scene.cardLook(id));
-    expect([unworked?.fill, unworked?.edge]).toEqual([halted?.fill, halted?.edge]);
+    const [stuck, unworked, plain] = [1, 2, 3].map((id) => scene.cardLook(id));
+    expect([unworked?.fill, unworked?.edge]).toEqual([stuck?.fill, stuck?.edge]);
     expect(unworked?.fill).not.toBe(plain?.fill);
     expect(unworked?.edge).not.toBe(plain?.edge);
     expect(unworked?.rows).toBe(1);
@@ -926,7 +926,7 @@ describe('the tree', () => {
     const call: Now = {
       kind: 'waits',
       at: 'implement',
-      on: [{ kind: 'call', call: 1, who: null, what: { kind: 'tool', name: 'ci', input: 'the tests' } }],
+      on: [{ kind: 'halt', halt: 1, who: null, what: { kind: 'tool', name: 'ci', input: 'the tests' } }],
     };
     const paused: Now = { kind: 'paused', ran: true, at: 'implement', by: 'owner', why: null };
     const asks = [{ key: 'answer-which', why: 'Which?', ends: { kind: 'resume' as const } }];
@@ -1338,7 +1338,7 @@ describe('the tree', () => {
   });
 
   it("draws in the console's own colours in light, and in the tokens' in dark", () => {
-    expect(themed()).toMatchObject({ page: '#f6f7f9', card: '#ffffff', ink: '#1f2937', running: '#3673f5', halted: '#e5484d' });
+    expect(themed()).toMatchObject({ page: '#f6f7f9', card: '#ffffff', ink: '#1f2937', running: '#3673f5', stuck: '#e5484d' });
     document.documentElement.setAttribute('data-theme', 'dark');
     expect(themed()).toMatchObject({ page: '#17191e', card: '#1f2127', ink: '#c8ccd4', running: '#739ffa' });
   });

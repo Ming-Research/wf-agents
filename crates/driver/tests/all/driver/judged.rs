@@ -54,7 +54,7 @@ fn ends(h: &mut H, work: WorkNumber, ms: u64, usd: u64, came: Came) -> Vec<Todo>
         },
     );
     let measures = Measures {
-        calls: 3,
+        model_calls: 3,
         added: 100,
         ..Measures::default()
     };
@@ -265,18 +265,18 @@ fn a_cell_whose_level_has_no_model_is_given_no_line_where_one_with_a_model_is_gi
 }
 
 /// The call of a tool by a work let on, which has `result` as its result `ms` after it was made, or none.
-fn call(h: &mut H, answered: Option<(u64, String)>) -> (WorkNumber, CallId) {
+fn call(h: &mut H, answered: Option<(u64, String)>) -> (WorkNumber, HaltId) {
     let (_, work) = h.add_let_on(new_item("a", &[], "plain"));
     let todos = ends(h, work, 3_000, 10, Came::asks(vec![tool("test")]));
     let call = (todos.iter())
         .find_map(|todo| match &todo.effect {
-            Effect::Call { call, .. } => Some(*call),
+            Effect::Halt { halt: call, .. } => Some(*call),
             _ => None,
         })
         .expect("the tool is called");
     if let Some((ms, result)) = answered {
         h.clock += ms - 1000;
-        h.on(work, Event::Done { call, result });
+        h.on(work, Event::Done { halt: call, result });
     }
     (work, call)
 }
@@ -319,16 +319,16 @@ fn the_time_a_call_was_held_is_left_out_of_the_time_it_is_judged_by() {
     let todos = h.on(
         work,
         Event::Held {
-            call: held,
+            halt: held,
             obstacle: decide::Obstacle::Limit,
             retry: None,
         },
     );
     let wait = (todos.iter())
         .find_map(|todo| match &todo.effect {
-            Effect::Call {
-                call,
-                what: Call::Wait { .. },
+            Effect::Halt {
+                halt: call,
+                what: Halt::Wait { .. },
                 ..
             } => Some(*call),
             _ => None,
@@ -338,7 +338,7 @@ fn the_time_a_call_was_held_is_left_out_of_the_time_it_is_judged_by() {
     h.on(
         work,
         Event::Done {
-            call: wait,
+            halt: wait,
             result: "over".to_string(),
         },
     );
@@ -346,7 +346,7 @@ fn the_time_a_call_was_held_is_left_out_of_the_time_it_is_judged_by() {
     h.on(
         work,
         Event::Done {
-            call: held,
+            halt: held,
             result: "result".to_string(),
         },
     );
@@ -420,7 +420,8 @@ fn a_call_withdrawn_with_its_work_is_neither_judged_nor_part_of_its_tool_s_histo
     let (cancelled, withdrawn) = call(&mut h, None);
     h.on(cancelled, Event::Cancelled { why: None });
     assert!(
-        (h.d().pending().iter()).any(|todo| matches!(todo.effect, Effect::Withdraw { call } if call == withdrawn)),
+        (h.d().pending().iter())
+            .any(|todo| matches!(todo.effect, Effect::Withdraw { halt: call } if call == withdrawn)),
         "the call is withdrawn"
     );
     let judged = h.d().judged(None, Time(h.clock + 600_000));
@@ -429,7 +430,7 @@ fn a_call_withdrawn_with_its_work_is_neither_judged_nor_part_of_its_tool_s_histo
     h.on(
         cancelled,
         Event::Done {
-            call: withdrawn,
+            halt: withdrawn,
             result,
         },
     );
@@ -454,7 +455,8 @@ fn a_call_withdrawn_with_its_work_merged_outside_the_engine_is_not_judged_either
     let (merged, withdrawn) = call(&mut h, None);
     h.on(merged, Event::MergedOutside { pull: 559, why: None });
     assert!(
-        (h.d().pending().iter()).any(|todo| matches!(todo.effect, Effect::Withdraw { call } if call == withdrawn)),
+        (h.d().pending().iter())
+            .any(|todo| matches!(todo.effect, Effect::Withdraw { halt: call } if call == withdrawn)),
         "the call is withdrawn"
     );
     let judged = h.d().judged(None, Time(h.clock + 600_000));
@@ -462,7 +464,7 @@ fn a_call_withdrawn_with_its_work_merged_outside_the_engine_is_not_judged_either
     h.on(
         merged,
         Event::Done {
-            call: withdrawn,
+            halt: withdrawn,
             result: "w".repeat(1_000_000),
         },
     );
@@ -519,10 +521,10 @@ fn a_return_keeps_the_line_of_calls_the_history_of_the_rows_of_runs_that_only_as
 }
 
 /// The call a round that came back asked for, from what the driver gave to be done.
-fn call_of(todos: &[Todo]) -> CallId {
+fn call_of(todos: &[Todo]) -> HaltId {
     (todos.iter())
         .find_map(|todo| match &todo.effect {
-            Effect::Call { call, .. } => Some(*call),
+            Effect::Halt { halt: call, .. } => Some(*call),
             _ => None,
         })
         .expect("the tool is called")
@@ -550,7 +552,7 @@ fn a_cell_asking_for_calls_a_second_time_waits_at_the_line_of_the_history_and_th
     h.on(
         third,
         Event::Done {
-            call: first_call,
+            halt: first_call,
             result: "result".to_string(),
         },
     );
@@ -563,7 +565,7 @@ fn a_cell_asking_for_calls_a_second_time_waits_at_the_line_of_the_history_and_th
     h.on(
         third,
         Event::Done {
-            call: call_of(&todos),
+            halt: call_of(&todos),
             result: "result".to_string(),
         },
     );

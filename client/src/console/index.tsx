@@ -34,7 +34,7 @@ import { replaceHash } from '../route';
 import { WIDTH_KEYS } from '../sizes';
 import type { Items, WorkPage } from '../works-api';
 import { useItemsOf } from '../works/source';
-import { projectsUnread } from '../works/words';
+import { projectsUnreadable } from '../works/words';
 import { fakeShown } from './fake';
 import { Find } from './find';
 import { ConsoleHelp } from './help';
@@ -1029,7 +1029,7 @@ export function ConsolePage({
             {empty !== null && <p className="console-empty">{emptyWords(empty)}</p>}
             {failed !== null && <p className="console-message">The page could not read the items: {failed}</p>}
             {projectsFailed !== null && (
-              <p className="console-message">{projectsUnread(projectsFailed)}</p>
+              <p className="console-message">{projectsUnreadable(projectsFailed)}</p>
             )}
             {undrawn !== null && <p className="console-message">The browser could not draw the tree: {undrawn}</p>}
           </div>

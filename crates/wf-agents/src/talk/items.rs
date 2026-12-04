@@ -297,7 +297,7 @@ fn state_words(state: State) -> &'static str {
         State::Waiting => "waiting",
         State::Paused => "paused",
         State::NotStarted => "not started",
-        State::Halted => "halted",
+        State::Stuck => "stuck",
         State::Broken => "broken",
         State::Merged => "merged",
         State::Cancelled => "cancelled",
@@ -769,7 +769,7 @@ mod tests {
             words: "the driver says neither whose turn the work waits for nor since when".to_string(),
         };
         broken.work.state = State::Broken;
-        broken.work.unread = true;
+        broken.work.unreadable = true;
         let others = [item(1, false, &[], &[]), item(3, true, &[], &[])];
         let said = list(
             &items(vec![others[0].clone(), broken, others[1].clone()]),
@@ -779,7 +779,7 @@ mod tests {
         let alone = list(&items(others.to_vec()), &Listing::default(), 0);
         let lines: Vec<&str> = said.lines().collect();
         // The first line counts the items by project and state.
-        assert!(lines[0].contains("2 not ended (1 halted, 1 broken)"), "{said}");
+        assert!(lines[0].contains("2 not ended (1 stuck, 1 broken)"), "{said}");
         assert!(
             lines[2].contains(
                 "its state cannot be worked out: the driver says neither whose turn the work waits for nor since when"
@@ -895,7 +895,7 @@ mod tests {
         let lines: Vec<&str> = said.lines().collect();
         // The count of every item comes first, then each of the hundred, then what is left out.
         assert_eq!(lines.len(), LISTED + 2);
-        assert_eq!(lines[0], "script: 105 not ended (105 halted).");
+        assert_eq!(lines[0], "script: 105 not ended (105 stuck).");
         assert_eq!(lines[LISTED + 1], "And 5 more: wf-agents list --from 101");
         let from = Listing {
             from: Some(101),
@@ -903,7 +903,7 @@ mod tests {
         };
         let rest = list(&many, &from, 0);
         // Which items are given from changes no count.
-        assert_eq!(rest.lines().next(), Some("script: 105 not ended (105 halted)."));
+        assert_eq!(rest.lines().next(), Some("script: 105 not ended (105 stuck)."));
         assert_eq!(rest.lines().count(), 6);
         assert!(rest.lines().nth(1).unwrap().starts_with("#101 "), "{rest}");
     }
@@ -927,13 +927,13 @@ mod tests {
         // What ended is left out, and counted, unless all are asked for.
         assert_eq!(
             list(&some, &page(false), 0),
-            "script: 1 not ended (1 halted).\n#2 (project script) \"item 2\" at level 1, W2 on trial, after #1, tagged \
+            "script: 1 not ended (1 stuck).\n#2 (project script) \"item 2\" at level 1, W2 on trial, after #1, tagged \
              page: waits at S1 for the items it depends on to merge: #1 (nothing has happened yet)\nAnd 1 item that \
              ended, merged or cancelled: wf-agents list --tag page --all"
         );
         assert_eq!(
             list(&some, &page(true), 0),
-            "script: 1 not ended (1 halted); 1 merged.\n#2 (project script) \"item 2\" at level 1, W2 on trial, after \
+            "script: 1 not ended (1 stuck); 1 merged.\n#2 (project script) \"item 2\" at level 1, W2 on trial, after \
              #1, tagged page: waits at S1 for the items it depends on to merge: #1 (nothing has happened yet)\n#3 \
              (project script) \"item 3\" at level 1, W3 on trial, tagged page: merged (nothing has happened yet)"
         );
@@ -979,7 +979,7 @@ mod tests {
         let said = list(&some, &followed, 0);
         let lines: Vec<&str> = said.lines().collect();
         assert_eq!(lines.len(), 3, "{said}");
-        assert_eq!(lines[0], "script: 1 not ended (1 halted); 1 merged.");
+        assert_eq!(lines[0], "script: 1 not ended (1 stuck); 1 merged.");
         assert!(
             lines[1].starts_with("#1 ") && lines[1].contains(", followed: merged"),
             "{said}"
@@ -1005,8 +1005,8 @@ mod tests {
         let said = list(&items(vec![other, kept]), &Listing::default(), 0);
         let lines: Vec<&str> = said.lines().collect();
         // Each project is counted on a line of its own, the one that names none first.
-        assert_eq!(lines[0], "no project: 1 not ended (1 halted).");
-        assert_eq!(lines[1], "wf-agents: 1 not ended (1 halted).");
+        assert_eq!(lines[0], "no project: 1 not ended (1 stuck).");
+        assert_eq!(lines[1], "wf-agents: 1 not ended (1 stuck).");
         assert!(
             lines[2].starts_with("#1 (project wf-agents) \"item 1\" at level 1, W1 on trial: "),
             "{said}"
@@ -1277,7 +1277,7 @@ mod tests {
         State::Waiting,
         State::Paused,
         State::NotStarted,
-        State::Halted,
+        State::Stuck,
         State::Broken,
         State::Merged,
         State::Cancelled,

@@ -47,7 +47,7 @@ pub fn refuses(begin: Begin, said: &str) -> bool {
 /// The tokens of one call to the model, as its `usage` gives them: what was written to the cache is split into what is
 /// kept an hour and what five minutes, all of it five minutes where the call does not split it.
 pub fn tokens(usage: &Value) -> Tokens {
-    // default: a count the usage does not give reads as 0, and every caller sets `unread` from `counted(usage)`, so the
+    // default: a count the usage does not give reads as 0, and every caller sets `unreadable` from `counted(usage)`, so the
     // cost is priced as not known.
     let n = |v: &Value| v.as_u64().unwrap_or(0);
     let written = n(&usage["cache_creation_input_tokens"]);
@@ -489,7 +489,7 @@ impl Read {
         // the stream has no line for its end (its program's own record of the subagent's calls has the final count, as
         // 544, 637 and 546 where the stream said 17, 6 and 16), so what it cost is a count of at least these.
         let by_a_subagent = !v["parent_tool_use_id"].is_null();
-        let (unread, tokens) = (!counted(usage) || by_a_subagent, tokens(usage));
+        let (unreadable, tokens) = (!counted(usage) || by_a_subagent, tokens(usage));
         match self.place(id) {
             // The end of a call has its final tokens, which nothing after it changes; the model it does not say.
             Some(n) if self.called[n].ended => {
@@ -498,10 +498,10 @@ impl Read {
             }
             Some(n) => {
                 (self.calls[n].model, self.calls[n].tokens) = (model, tokens);
-                self.calls[n].unread = unread;
+                self.calls[n].unreadable = unreadable;
                 self.touch(n);
             }
-            None => self.call(id, model, tokens, false, unread),
+            None => self.call(id, model, tokens, false, unreadable),
         }
     }
 
@@ -552,13 +552,13 @@ impl Read {
         self.called.iter().rposition(|call| call.id == id)
     }
 
-    fn call(&mut self, id: &str, model: String, tokens: Tokens, ended: bool, unread: bool) {
+    fn call(&mut self, id: &str, model: String, tokens: Tokens, ended: bool, unreadable: bool) {
         let span = self.earlier.len() + usize::from(self.result.is_some());
         self.calls.push(Call {
             model,
             tokens,
             span,
-            unread,
+            unreadable,
         });
         self.called.push(Called {
             id: id.to_string(),
@@ -609,7 +609,7 @@ fn last_attempt(
 
 /// The inputs the model gave the command line's tool for the return, each an attempt at a return, rebuilt whole from
 /// the partial messages (`input_json_delta`) of the agent's own messages; the pieces of every other input are passed
-/// over unread.
+/// over unreadable.
 #[derive(Clone, Debug, Default)]
 struct Attempts {
     /// The input being written: its block's index in its message, its use's id, and the input so far.
@@ -814,14 +814,14 @@ mod tests {
         let mut read = Read::default();
         let call = |usage: Value| json!({ "type": "assistant", "message": { "id": "m1", "model": "claude-x", "usage": usage } });
         read.line(call(json!({ "input_tokens": 5 })).to_string().as_bytes());
-        assert!(read.calls()[0].unread);
+        assert!(read.calls()[0].unreadable);
         let mut read = Read::default();
         read.line(
             call(json!({ "input_tokens": 5, "output_tokens": 1 }))
                 .to_string()
                 .as_bytes(),
         );
-        assert!(!read.calls()[0].unread);
+        assert!(!read.calls()[0].unreadable);
     }
 
     // A call a subagent made is told by its messages alone, whose count of the tokens written is the few it began with
@@ -836,10 +836,10 @@ mod tests {
         };
         let mut read = Read::default();
         read.line(call(Value::Null).to_string().as_bytes());
-        assert!(!read.calls()[0].unread);
+        assert!(!read.calls()[0].unreadable);
         let mut read = Read::default();
         read.line(call(json!("toolu_1")).to_string().as_bytes());
-        assert!(read.calls()[0].unread);
+        assert!(read.calls()[0].unreadable);
         assert_eq!(read.calls()[0].tokens.output, 17, "what is read of it is still counted");
     }
 
@@ -852,7 +852,7 @@ mod tests {
             read.line(line.as_bytes());
         }
         assert_eq!(read.unreadable(), 0);
-        assert!(!read.calls().is_empty() && read.calls().iter().all(|call| !call.unread));
+        assert!(!read.calls().is_empty() && read.calls().iter().all(|call| !call.unreadable));
         assert!(!read.results().is_empty() && read.results().iter().all(|result| !result.uncounted));
     }
 

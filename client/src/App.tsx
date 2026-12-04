@@ -454,7 +454,7 @@ export function FlowPage({ definition, given, active = true, back = false }: {
       <ToolPanel
         name={tool}
         words={given?.state === 'compiled' ? given.toolFiles[tool] : undefined}
-        unread={given?.state === 'unread' ? given.why : undefined}
+        unreadable={given?.state === 'unreadable' ? given.why : undefined}
       />
     );
   } else if (group !== undefined) {
@@ -549,7 +549,7 @@ export function FlowPage({ definition, given, active = true, back = false }: {
           )}
         </div>
       </div>
-      {given?.state === 'unread' && (
+      {given?.state === 'unreadable' && (
         <p className="read-failed" role="alert">
           What an agent is sent could not be read, and the flow is shown without it: {given.why}
         </p>

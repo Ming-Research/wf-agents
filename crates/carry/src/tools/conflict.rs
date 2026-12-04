@@ -35,7 +35,7 @@ pub(super) async fn found(project: &Project, place: &Place, main: &str) -> Resul
 
 #[cfg(test)]
 mod tests {
-    use decide::CallId;
+    use decide::HaltId;
     use store::WorkNumber;
 
     use super::super::{Answer, Call, RUN_TESTS, Told, answer};
@@ -82,7 +82,7 @@ mod tests {
         };
         let locking = super::super::Locking::none();
         let call = Call {
-            id: CallId(1),
+            id: HaltId(1),
             name: RUN_TESTS,
             input,
             locking: &locking,

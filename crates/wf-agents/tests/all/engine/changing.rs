@@ -255,7 +255,7 @@ fn a_work_that_has_begun_waits_for_an_item_it_comes_to_depend_on_and_goes_on_whe
     // The first work begins, and its plan's run rests at the owner's call, which it made at its limit of returns.
     assert_eq!(engine.says(&["resume", "2"]), "Work W2 goes on.\n");
     engine.until(&["show", "2"], |line| {
-        line.starts_with("Now: waits at plan for the owner to answer call 2")
+        line.starts_with("Now: waits at plan for the owner to answer halt 2")
     });
     // It comes to depend on an item whose work never begins, and is said to wait for it, in the list and as shown.
     assert_eq!(
@@ -272,8 +272,8 @@ fn a_work_that_has_begun_waits_for_an_item_it_comes_to_depend_on_and_goes_on_whe
     // The owner lets the run go on: no round of it begins while the item has not merged, and the work waits where it
     // stands for the item alone.
     assert_eq!(
-        engine.says(&["let-go", "2", "--call", "2"]),
-        "The run of work W2 whose call 2 was at its limit goes on.\n"
+        engine.says(&["let-go", "2", "--halt", "2"]),
+        "The run of work W2 whose halt 2 was at its limit goes on.\n"
     );
     engine.until(&["show", "2"], |line| {
         line == format!("Now: waits at plan for {waits}.")

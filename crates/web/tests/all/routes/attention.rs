@@ -28,8 +28,8 @@ fn asked() -> Value {
             "kind": "waits",
             "at": "plan",
             "on": [{
-                "kind": "call",
-                "call": 2,
+                "kind": "halt",
+                "halt": 2,
                 "who": "owner",
                 "what": { "kind": "atLimit", "limit": { "of": "returns", "sentBack": 2 } },
                 "made": START + 5500,
@@ -43,7 +43,7 @@ fn asked() -> Value {
         "waits": [{
             "key": "limit",
             "why": "The cell's run had 2 returns sent back, its limit.",
-            "ends": { "kind": "goOn", "call": 2 },
+            "ends": { "kind": "goOn", "halt": 2 },
         }],
     })
 }
@@ -151,7 +151,7 @@ async fn what_wait_gives_as_waiting_on_the_owner_is_what_the_page_counts() {
         post(router, "/api/v1/works/4/acts", &resume).await.0,
         StatusCode::NO_CONTENT
     );
-    let go_on = json!({ "kind": "goOn", "call": 2 });
+    let go_on = json!({ "kind": "goOn", "halt": 2 });
     assert_eq!(
         post(router, "/api/v1/works/2/acts", &go_on).await.0,
         StatusCode::NO_CONTENT
@@ -301,7 +301,7 @@ async fn a_round_waiting_for_a_runner_and_a_turn_held_while_another_waits_are_gi
     }
     pass(6000).await;
     for work in [2, 4] {
-        let go_on = json!({ "kind": "goOn", "call": 2 });
+        let go_on = json!({ "kind": "goOn", "halt": 2 });
         assert_eq!(
             post(router, &format!("/api/v1/works/{work}/acts"), &go_on).await.0,
             StatusCode::NO_CONTENT
@@ -431,7 +431,7 @@ async fn a_measurement_waiting_for_its_machine_is_given_once_it_has_waited_the_s
     }
     pass(6000).await;
     for work in [2, 4] {
-        let go_on = json!({ "kind": "goOn", "call": 2 });
+        let go_on = json!({ "kind": "goOn", "halt": 2 });
         assert_eq!(
             post(router, &format!("/api/v1/works/{work}/acts"), &go_on).await.0,
             StatusCode::NO_CONTENT
@@ -513,7 +513,7 @@ async fn a_work_the_engine_paused_as_its_round_failed_is_given_with_the_reason_s
     let router = &running.router;
     greeted(router).await;
     let marked = mark(&get_json(router, "/api/v1/attention").await);
-    let answer = json!({ "kind": "goOn", "call": 2 });
+    let answer = json!({ "kind": "goOn", "halt": 2 });
     assert_eq!(
         post(router, "/api/v1/works/2/acts", &answer).await.0,
         StatusCode::NO_CONTENT

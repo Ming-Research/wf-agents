@@ -48,7 +48,7 @@ import {
   untoldWords,
 } from './outside';
 import { nightlyRedWords, nightlyReds, nightlyUnknownTone, nightlyUnknownWords } from './redMain';
-import { mainEntries } from './unreadMain';
+import { mainEntries } from './unreadableMain';
 import {
   crowdWords,
   endedWords,
@@ -259,7 +259,7 @@ function NowPart({ items, engine, copies, copiesFailed, system, going }: {
         {/* A project whose main fails a test or a check on its head, which its works wait on, and no change of theirs mends; and
             one whose head could not be read at the latest look: each project once, with what is true of it. */}
         {/* default: no system read yet has no main to name, and `Reading the system` is said until it is. */}
-        {mainEntries(system?.redMain ?? [], system?.unreadMain ?? []).map((main) => (
+        {mainEntries(system?.redMain ?? [], system?.unreadableMain ?? []).map((main) => (
           <Fragment key={main.project}>
             <dt>Main of {main.project}</dt>
             <dd className="failed">{main.said}</dd>

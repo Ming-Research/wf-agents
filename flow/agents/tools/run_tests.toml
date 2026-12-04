@@ -17,7 +17,7 @@ words_local = '''
   Add `"lock": true` to have the engine update the lock files on your last commit first.'''
 
 # What a request that cannot be read as that shape is told, nothing having been run: `{error}` what the reading said.
-unread = "Nothing was run: the request is not `{\"tests\": [...], \"checks\": [...], \"commit\": \"...\"}`, with `\"measure\": [{\"name\": \"...\", \"inputs\": {...}}]` where the project declares measurements and `\"lock\": true` for the project's lock files; `tests` and `checks` hold names, the commit is one name, and each may be left out: {error}."
+unreadable = "Nothing was run: the request is not `{\"tests\": [...], \"checks\": [...], \"commit\": \"...\"}`, with `\"measure\": [{\"name\": \"...\", \"inputs\": {...}}]` where the project declares measurements and `\"lock\": true` for the project's lock files; `tests` and `checks` hold names, the commit is one name, and each may be left out: {error}."
 
 # What it is told where the check could not be run at all, whatever the host: `{why}` what stopped it.
 could_not_check = "The check could not be run: {why}"
@@ -98,7 +98,7 @@ job_missing = "the run has no job of that name"
 # failed it printed, as the job's log on GitHub holds it, without its colours and times; or `{why}` its log could not be
 # read.
 step_end = "  The end of what its failed step printed:\n{said}"
-log_unread = "  Its log could not be read: {why}"
+log_unreadable = "  Its log could not be read: {why}"
 no_junit = "The run uploaded no JUnit results the engine can read, so no test's result is known, and the engine reads no log to guess one: {why}."
 verdict_by = "the full workflows of the commit ({urls})"
 verdict_jobs = "The jobs of the full workflows, each with how it ended and its wall time:\n  {jobs}"
@@ -121,7 +121,7 @@ came_failed = "not every job of it passed, as its jobs below say"
 measured = "It wrote {rows} rows to {file}, whose metrics are {units}:\n{table}"
 unit = "`{metric}` in {unit}"
 units_join = ", "
-unread = "What it measured is not known, and the engine reads no log to guess it: {why}."
+unreadable = "What it measured is not known, and the engine reads no log to guess it: {why}."
 
 # What it says of the commit it runs, whatever the host. `merge_under_way`, `uncommitted` and `untracked` are said only
 # where no commit is named: a commit that is named is the one run, whatever the worktree holds.
@@ -167,7 +167,7 @@ budget = "10m"
 # `runner_unknown`: a run queued for a runner was cancelled, `{waited}` how long it waited, `{url}` the run, `{runner}`
 # the kind of runner it asked for, and in `runner_unknown` `{why}` what stopped the engine telling whether one is
 # online. `runs_unknown_began` and `runs_window_passed`: the runs the host lists do not show whether the run was made,
-# `{most}` how many runs the host lists at most and `{since}` the time of the oldest it listed. `artifact_unread`,
+# `{most}` how many runs the host lists at most and `{since}` the time of the oldest it listed. `artifact_unreadable`,
 # `artifact_missing` and `artifact_not_fetched`: the run's results artifact `{name}`, and `{why}`.
 [run]
 dispatch_refused = "GitHub refused to run {workflow} on {main} for {commit}: {why}"
@@ -176,7 +176,7 @@ no_runner = "the run of {workflow} asked for on {commit} never started: no runne
 runner_unknown = "the run of {workflow} asked for on {commit} never started: no runner took it after {waited} ({url}), the engine could not tell whether a runner of {runner} is online ({why}), and cancelled the run"
 runs_unknown_began = "the runs of {workflow} that GitHub lists first are not all of them, and the time the call began is not known, so whether the run asked for on it was made cannot be told"
 runs_window_passed = "GitHub lists at most the latest {most} runs of {workflow} made since a time, and the call began before the oldest of them ({since}), so whether the run asked for on it was made cannot be told"
-artifact_unread = "the artifact {name}: {why}"
+artifact_unreadable = "the artifact {name}: {why}"
 artifact_missing = "the run uploaded no artifact {name}"
 artifact_not_fetched = "the artifact {name} could not be fetched: {why}"
 

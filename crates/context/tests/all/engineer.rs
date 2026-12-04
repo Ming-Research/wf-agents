@@ -492,7 +492,7 @@ fn a_work_with_no_entries_has_each_cell_that_reads_the_tree_read_it_for_itself()
             "{id}: {}",
             test_support::cut(&text, 2_000)
         );
-        assert_eq!(entered.situation.data["tree"], Stands::Unread, "{id}");
+        assert_eq!(entered.situation.data["tree"], Stands::LacksCompared, "{id}");
         assert!(
             text.contains("this session has read none of it"),
             "{id}: {}",
@@ -1887,7 +1887,7 @@ fn a_return_that_asked_for_calls_or_could_not_be_read_is_told_to_be_given_whole_
     sim.tries(&again, 1, entered.fills);
     // What could not be read stands for nothing either, and a return that did the cell's work after it is told so
     // again only where it is sent back.
-    sim.fails_as(&again, decide::run::Failure::Unread, true);
+    sim.fails_as(&again, decide::run::Failure::Unreadable, true);
     let third = sim.round().expect("the research is entered for the third time");
     assert_eq!((third.cell.as_str(), third.number), ("R1", 3));
     let entered = sim.enter(&third, sim.begins(&third));

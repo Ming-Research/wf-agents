@@ -62,7 +62,7 @@ async fn an_act_that_cannot_be_taken_is_refused_with_why() {
     greeted(router).await;
     let error = |words: &str| json!({ "error": words });
     let unprocessable = StatusCode::UNPROCESSABLE_ENTITY;
-    let go_on = |call: u64| json!({ "kind": "goOn", "call": call });
+    let go_on = |call: u64| json!({ "kind": "goOn", "halt": call });
     assert_eq!(
         post(router, "/api/v1/works/9/acts", &json!({ "kind": "pause" })).await,
         (StatusCode::NOT_FOUND, error("There is no work W9."))
@@ -112,7 +112,7 @@ async fn an_act_that_cannot_be_taken_is_refused_with_why() {
     assert_eq!(post(router, ACTS, &go_on(2)).await.0, StatusCode::NO_CONTENT);
     assert_eq!(
         post(router, ACTS, &go_on(2)).await,
-        (unprocessable, error("Call 2 has its result already."))
+        (unprocessable, error("Halt 2 has its result already."))
     );
     // The plan hands in and the build asks for the CI: a tool's call, which is no run at a limit.
     pass(4000).await;
@@ -120,7 +120,7 @@ async fn an_act_that_cannot_be_taken_is_refused_with_why() {
         post(router, ACTS, &go_on(4)).await,
         (
             unprocessable,
-            error("Call 4 is no run at its limit, which is all that is let go on.")
+            error("Halt 4 is no run at its limit, which is all that is let go on.")
         )
     );
 }
@@ -176,7 +176,7 @@ async fn a_cell_at_its_limit_is_let_go_on_and_shown_among_the_steps() {
     let router = &running.router;
     greeted(router).await;
     let done = (StatusCode::NO_CONTENT, Value::Null);
-    assert_eq!(post(router, ACTS, &json!({ "kind": "goOn", "call": 2 })).await, done);
+    assert_eq!(post(router, ACTS, &json!({ "kind": "goOn", "halt": 2 })).await, done);
     let let_go = json!({ "kind": "letGo", "cell": "build" });
     let waits_at_the_build =
         |page: &Value| (page["summary"]["waits"].as_array().unwrap().iter()).any(|w| w["ends"] == let_go);

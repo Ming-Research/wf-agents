@@ -16,10 +16,10 @@ fn writer_at_its_limit(h: &H, work: WorkNumber) -> bool {
 }
 
 /// The calls given, of those given.
-fn calls_of(todos: &[Todo]) -> Vec<CallId> {
+fn calls_of(todos: &[Todo]) -> Vec<HaltId> {
     (todos.iter())
         .filter_map(|todo| match &todo.effect {
-            Effect::Call { call, .. } => Some(*call),
+            Effect::Halt { halt: call, .. } => Some(*call),
             _ => None,
         })
         .collect()
@@ -119,7 +119,7 @@ fn after_every_call_the_store_holds_what_the_driver_shows() {
         r.started.len(),
         r.rounds.len(),
         r.returned.len(),
-        r.called.len(),
+        r.halted.len(),
         r.done.len(),
         r.finished.len(),
         r.abandoned.len(),

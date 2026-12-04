@@ -71,7 +71,7 @@ pub enum Account {
     NoneInUse,
     /// The accounts could not be read, which is said where they were read, with how to name one: nothing is asked of
     /// the agents' service.
-    Unread,
+    Unreadable,
 }
 
 /// What the look is made under: the account the agents' program is asked under; a directory that is there, in which
@@ -314,7 +314,7 @@ async fn of_the_agents(against: &Against<'_>, account: Account) -> Looked {
         }
         Account::NoneInUse => (None, "no account".to_string()),
         // The accounts were not read, which was said where it was tried, with how to name one: no request is made.
-        Account::Unread => return looked,
+        Account::Unreadable => return looked,
     };
     let heard = check.check(account).await;
     looked.join(heard_said(heard, &under, now));

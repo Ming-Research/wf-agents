@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use decide::{
-    Abandoned, Abandoning, Answered, BlockId, CallId, Called, Cause, Cell, CellId, Decision, Done, Finished, Flow,
+    Abandoned, Abandoning, Answered, BlockId, Cause, Cell, CellId, Decision, Done, Finished, Flow, HaltId, Halted,
     Hurried, LetGo, Maker, OutsideMerge, Outsider, Outsiders, Pause, Pauser, PutIn, Questioned, Records, Returned,
     Round, RunId, Seq, Started, Test, TestKind, TestName, Waited, Who, Write, Written, decide,
 };
@@ -328,19 +328,24 @@ impl World {
     /// The round under way of the cell's run ends, and its run rests at a call: one the engine makes (`None`), as a
     /// wait before a round that failed in passing is tried again, or one for this person, as the owner's word at a
     /// limit.
-    pub fn calls(&mut self, cell: &str, on: Option<Who>) -> CallId {
+    pub fn calls(&mut self, cell: &str, on: Option<Who>) -> HaltId {
         self.returns(cell);
         let run = self.open(cell);
-        let call = CallId(self.id());
+        let call = HaltId(self.id());
         let at = self.tick();
-        self.records.called.push(Called { call, run, on, at });
+        self.records.halted.push(Halted {
+            halt: call,
+            run,
+            on,
+            at,
+        });
         call
     }
 
     /// The call has its result.
-    pub fn done(&mut self, call: CallId) {
+    pub fn done(&mut self, call: HaltId) {
         let at = self.tick();
-        self.records.done.push(Done { call, at });
+        self.records.done.push(Done { halt: call, at });
     }
 
     /// Begins the next round of the cell's run, which the walk must have said to go on with.
@@ -419,12 +424,17 @@ impl World {
     /// The round under way of the cell's run ends with a return that asks for a call, for this person or one the
     /// engine makes (`None`): the call is made as the return is taken, and the run finishes, having dealt with
     /// nothing. The cell is entered again once the call has its result.
-    pub fn asks(&mut self, cell: &str, on: Option<Who>) -> CallId {
+    pub fn asks(&mut self, cell: &str, on: Option<Who>) -> HaltId {
         let run = self.open(cell);
         self.returns(cell);
-        let call = CallId(self.id());
+        let call = HaltId(self.id());
         let at = self.tick();
-        self.records.called.push(Called { call, run, on, at });
+        self.records.halted.push(Halted {
+            halt: call,
+            run,
+            on,
+            at,
+        });
         self.finish_dealing(cell, &[], &[]);
         call
     }

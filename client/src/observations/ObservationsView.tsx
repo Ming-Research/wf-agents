@@ -24,7 +24,7 @@ import { Attr, ProjectGroup, RoundLink } from '../parts';
 import { groupByProject } from '../projects';
 import { WorkLink } from '../system/parts';
 import { useChanges, useProjects, useReading } from '../works/source';
-import { clock, fullTime, itemName, projectsUnread } from '../works/words';
+import { clock, fullTime, itemName, projectsUnreadable } from '../works/words';
 
 /// Where the view reads the observations from.
 export interface ObservationsSource {
@@ -100,7 +100,7 @@ export function ObservationsList({ page, projects, projectsFailed = null, failed
       </div>
       {projectsFailed !== null && (
         <p className="read-failed" role="alert">
-          {projectsUnread(projectsFailed)}
+          {projectsUnreadable(projectsFailed)}
         </p>
       )}
       {failed !== null && (

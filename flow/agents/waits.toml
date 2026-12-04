@@ -62,7 +62,7 @@ carrier = "What a carrier gave"
 
 # Why what happened cannot have happened to the work, each a clause that follows the colon of `[paused] refused`, one for
 # each thing the work refuses, in the places each says: `{block}` a block, `{value}` a value, `{cell}` a cell, `{line}`
-# a line of cells, `{run}` a run, `{round}` a round of it, `{call}` a call, `{question}` a question, `{version}` its
+# a line of cells, `{run}` a run, `{round}` a round of it, `{halt}` a halt, `{question}` a question, `{version}` its
 # version, `{option}` its option, `{place}` a place in the work's records, `{after}` the message of an item's talk that
 # a message says it read up to, `{latest}` the latest message the talk holds or the latest version of a question,
 # `{lack}` what a run's records lack, `{decision}` the last decision of a walk that goes round without end. A person
@@ -79,8 +79,8 @@ no_such_cell = "the flow has no cell `{cell}`"
 not_at_its_limit = "the cell `{cell}` is not at its limit: a cell is let go on only where the work waits at it for the owner past its limit"
 no_round_under_way = "no round of run {run} is under way"
 no_such_round = "run {run} has no round {round} that began"
-no_such_call = "the work has no call {call}"
-already_done = "call {call} has its result already"
+no_such_halt = "the work has no halt {halt}"
+already_done = "halt {halt} has its result already"
 no_such_line = "the flow has no cell on the line `{line}`"
 not_to_release = "the work has not ended, or something of it is under way: it has nothing to let go of"
 no_such_question = "the work has no question `{question}`"
@@ -115,24 +115,24 @@ not_installed = "the work ended on a version of its flow that is not installed, 
 without_end = "what is decided on the work's records leads to deciding again without end, last {decision}"
 
 # What the engine handed out for the work that the work lacks, each said in `{todo}` of `[paused] stray`, in the places
-# each says (`{run}`, `{call}`, `{line}`).
+# each says (`{run}`, `{halt}`, `{line}`).
 [stray_todo]
 a_round = "a round of run {run}"
-a_call = "call {call}"
-a_withdrawing = "the withdrawing of call {call}"
+a_halt = "halt {halt}"
+a_withdrawing = "the withdrawing of halt {halt}"
 a_telling = "a telling of run {run}"
 a_stopping = "the stopping of run {run}"
 a_letting_go = "the letting go of what the work holds"
 a_ping = "a keep-warm ping of the line `{line}`"
 
 # Why the work lacks what the engine handed out, each a clause that follows the colon of `[paused] stray`: `{flow}` the
-# name of the flow the work runs on, `{cell}` a cell, `{run}` a run, `{call}` a call.
+# name of the flow the work runs on, `{cell}` a cell, `{run}` a run, `{halt}` a halt.
 [stray_why]
 no_flow = "the service was given no flow of the name `{flow}`, which the work runs on"
 no_cell = "the flow has no cell `{cell}`"
 no_run = "the work has no run {run}"
 no_given = "the work holds nothing that the round of run {run} was given"
-no_call = "the work has no call {call}"
+no_halt = "the work has no halt {halt}"
 
 # What the engine adds as an observation of the engine's own project, where there is no pause to say what happened to a
 # work that takes none, as one that had ended or whose round is being stopped: `{state}` of each text is what such a
@@ -157,7 +157,7 @@ no_call = "the work has no call {call}"
 # that hold the turn, `{waiting}` the works whose measurements wait for it, `{behind}` the works whose runs wait in its gate
 # behind them, and `{runners}` as above; `load_runners`
 # where the engine listed the machine's runners, `{busy}` of the `{online}` online ones busy, `{ago}` before, and
-# `load_runners_unread` where it has listed none.
+# `load_runners_unlisted` where it has listed none.
 [observed]
 ended = "had ended"
 stopping = "was being stopped"
@@ -177,7 +177,7 @@ queue_text = "{runs} run(s) of the works {works} have waited for a runner of the
 hold_title = "Measurements hold the machine {machine}"
 hold_text = "Measurements have held the machine {machine}, or waited for the turn on it, without a break for {held}, past the line of {line} that the machine's earlier stretches draw. Holding it: {holding}. Waiting for the turn: {waiting}. Runs held back in its gate behind them: {behind}. {runners} The engine sees only the turns it gives measurements: a run on the machine that holds its gate with no turn of the engine's, as the nightly rebuild, shows nowhere here."
 load_runners = "Its runners, as the engine listed them {ago} ago: {busy} of the {online} online ones were busy."
-load_runners_unread = "The engine has not listed its runners yet, so it cannot say how many are busy."
+load_runners_unlisted = "The engine has not listed its runners yet, so it cannot say how many are busy."
 
 # Why a work waits on the owner, by what it waits for, each said beside the cell the work waits at, which none names; a
 # question put to the owner is said by what it asks. Filled in a run: `{cell}` the cell by its id, given to each;
