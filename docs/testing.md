@@ -90,7 +90,9 @@ of each part.
    `#[path]` fails it too, unless its file is a test path by that name, and such a `#[path]` is read from every Rust
    file, test paths included. The modules a test whole declares are test modules too, so the same rules hold for them.
    A source that is a test whole by `#![cfg(..)]` fails it too, wherever a module declares it. A `cfg` counts when it
-   holds only in a test build: `test`, or `all(..)` with `test` among its arguments. An inline
+   holds in a test build and in no other build, read with Rust's meaning of `not`, `all` and `any`: `test`, `any(test)`,
+   `not(not(test))` and `all(test, ..)` count, `not(test)` and `any(test, ..)` do not. Cargo's target directories
+   (`examples`, `benches`, `tests` and `src/bin`) count as roots only beside a `Cargo.toml`. An inline
    `#[cfg(test)] mod tests { }` does not make its file a test file. A `mod` declared inside a test context is a test
    module too: a test item, a test impl or trait item, or a statement, expression, match arm, struct-expression field or
    enum variant that a test attribute marks. The sibling parses only the sources that a text prefilter passes, which

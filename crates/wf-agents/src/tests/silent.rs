@@ -197,15 +197,33 @@ fn is_test(attrs: &[Attribute]) -> bool {
     })
 }
 
-/// Whether a `cfg` predicate holds only in a test build: `test`, or an `all(..)` that has such a predicate among its
-/// arguments. Rust's `all` holds only when each of its arguments does.
+/// Whether a `cfg` predicate holds only in a test build: it holds in a test build, and in no build that is not one.
+/// `test`, `any(test)`, `not(not(test))` and `all(test, ..)` do; `not(test)` and `any(test, ..)` do not.
 fn test_only(predicate: &Meta) -> bool {
+    can_be(predicate, true, true) && !can_be(predicate, false, true)
+}
+
+/// Whether a `cfg` predicate can take `value` in a build where `test` is `test`, with each other predicate free to hold
+/// or not. `not` takes the opposite value of its argument. `all` is true when each argument is, and false when one is,
+/// and `any` the other way round. A predicate the guard does not read may take either value.
+fn can_be(predicate: &Meta, test: bool, value: bool) -> bool {
     match predicate {
-        Meta::Path(path) => path.is_ident("test"),
-        Meta::List(list) if list.path.is_ident("all") => list
-            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
-            .is_ok_and(|args| args.iter().any(test_only)),
-        _ => false,
+        Meta::Path(path) if path.is_ident("test") => test == value,
+        Meta::List(list) if list.path.is_ident("not") => match list.parse_args::<Meta>() {
+            Ok(inner) => can_be(&inner, test, !value),
+            Err(_) => true,
+        },
+        Meta::List(list) if list.path.is_ident("all") || list.path.is_ident("any") => {
+            // `all` is true when each argument is and `any` when one is. So a value that the operator gives when every
+            // argument has it must hold for each argument, and any other value for one argument alone.
+            let is_all = list.path.is_ident("all");
+            match list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated) {
+                Ok(args) if is_all == value => args.iter().all(|arg| can_be(arg, test, value)),
+                Ok(args) => args.iter().any(|arg| can_be(arg, test, value)),
+                Err(_) => true,
+            }
+        }
+        _ => true,
     }
 }
 
@@ -1033,26 +1051,39 @@ fn dir_name(path: &Path, up: usize) -> &str {
 }
 
 /// Whether a source is a mod-rs file, as the Rust reference names them, so that its modules are in its own directory:
-/// a `mod.rs`, a `build.rs`, or a crate root. A crate root is `src/lib.rs` or `src/main.rs`, a file of `src/bin`, a
-/// file of Cargo's other target directories (`examples`, `benches`, `tests`) beside `src`, or a `main.rs` in a
-/// directory of such a target. A directory of those names inside `src` is no target, so its files are not roots.
+/// a `mod.rs`, a `build.rs`, or a crate root. A crate root is `src/lib.rs` or `src/main.rs`, a file of a target
+/// directory (see `target_dir`), or a `main.rs` in a directory of such a target.
 fn mod_rs(path: &Path) -> bool {
     let name = dir_name(path, 0);
-    let (dir, outer) = (dir_name(path, 1), dir_name(path, 2));
-    // A file directly in a target directory: `bin` inside `src`, or `examples`, `benches` or `tests` outside it.
-    let target = |dir: &str, outer: &str| {
-        (dir == "bin" && outer == "src") || (matches!(dir, "examples" | "benches" | "tests") && outer != "src")
-    };
+    let dir = dir_name(path, 1);
     match name {
         "mod.rs" => true,
         // A build script is the `build.rs` of a package, which has its `Cargo.toml` beside it. A `build.rs` in a target
         // directory is the root of that target, as its other files are. Any other `build.rs`, such as
         // `src/cli/build.rs`, is a module.
-        "build.rs" => target(dir, outer) || path.parent().is_some_and(|folder| folder.join("Cargo.toml").is_file()),
-        "lib.rs" => dir == "src" || target(dir, outer),
-        "main.rs" => dir == "src" || target(dir, outer) || target(outer, dir_name(path, 3)),
-        _ => target(dir, outer),
+        "build.rs" => target_dir(path, 1) || path.parent().is_some_and(is_package),
+        "lib.rs" => dir == "src" || target_dir(path, 1),
+        "main.rs" => dir == "src" || target_dir(path, 1) || target_dir(path, 2),
+        _ => target_dir(path, 1),
     }
+}
+
+/// Whether the directory `up` steps above `path` (1 is the directory of `path`) is one of Cargo's target directories:
+/// `examples`, `benches` or `tests` directly in a package, or `bin` in the `src` of a package. Cargo finds those only
+/// beside a package's `Cargo.toml`, so a directory of those names inside a module, such as `src/net/examples`, is no
+/// target. The package is looked for on disk, as the rule for `build.rs` looks for its `Cargo.toml`.
+fn target_dir(path: &Path, up: usize) -> bool {
+    match dir_name(path, up) {
+        "examples" | "benches" | "tests" => path.ancestors().nth(up + 1).is_some_and(is_package),
+        "bin" => dir_name(path, up + 1) == "src" && path.ancestors().nth(up + 2).is_some_and(is_package),
+        _ => false,
+    }
+}
+
+/// Whether a directory is a Cargo package: it has a `Cargo.toml` beside it. An empty path is no directory, and
+/// `join` on it would look at the current directory.
+fn is_package(dir: &Path) -> bool {
+    !dir.as_os_str().is_empty() && dir.join("Cargo.toml").is_file()
 }
 
 /// The directory that a `#[path]` in the module `place` of `path` is taken from, as the Rust reference gives it. A
@@ -1963,9 +1994,17 @@ fn a_file_that_is_not_a_crate_root_or_mod_rs_holds_its_modules_in_a_directory_of
 
 /// Control for the files that are roots, which the rule must keep as roots: `src/lib.rs`, a file of `src/bin`, a
 /// `main.rs` in a directory of a target, a file of `examples` beside `src`, and a `mod.rs`. Each holds its modules
-/// beside it.
+/// beside it. The package `crates/a` has its `Cargo.toml` beside it, which makes its targets.
 #[test]
 fn a_crate_root_and_a_mod_rs_hold_their_modules_beside_them() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let package = dir.path().join("crates/a");
+    std::fs::create_dir_all(&package).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        package.join("Cargo.toml"),
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     let mut failures = Vec::new();
     for (file, expected) in [
         ("crates/a/src/lib.rs", "crates/a/src/t.rs"),
@@ -1974,16 +2013,18 @@ fn a_crate_root_and_a_mod_rs_hold_their_modules_beside_them() {
         ("crates/a/examples/foo.rs", "crates/a/examples/t.rs"),
         ("crates/a/src/net/mod.rs", "crates/a/src/net/t.rs"),
     ] {
-        let path = PathBuf::from(file);
+        let path = dir.path().join(file);
         let one = Scan {
             test_mods: vec!["t".to_string()],
             ..Scan::default()
         };
         let scanned = vec![(&path, one)];
         let entries = test_entries(&scanned);
-        if !entries.contains(&PathBuf::from(expected)) {
+        let expected = dir.path().join(expected);
+        if !entries.contains(&expected) {
             failures.push(format!(
-                "{file}: the test module's file is {expected}, but the entries are {entries:?}"
+                "{file}: the test module's file is {}, but the entries are {entries:?}",
+                expected.display()
             ));
         }
     }
