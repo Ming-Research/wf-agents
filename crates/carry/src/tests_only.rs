@@ -2,14 +2,22 @@
 //! either kind: what its run changed of the work is held to the paths of the project's tests (`[tests] paths` of
 //! its declaration), which git takes as pathspecs.
 //!
-//! What the run changed is what the work itself changed from the version of the work's head the run began on, as the
-//! records keep it, to the work's head as the round ended: the files of the diff a round is given between two versions
-//! of the head, which leaves main's code out ([`head::base`]). With no version to begin on, the branch holding no change
-//! of its own as the run began, it begins where the branch left main. Where that diff is the whole change against main,
-//! the two heads not being comparable without main's code, the run changed only those of its files the two heads
-//! differ in. So a file a round that was sent back left changed is seen again as the next round ends, a file put back
-//! as main has it is a change, and what other lines committed before the run is not the run's. A return that asks for
-//! calls is held to it as well: taken, it ends its run, and the run entered for the results begins on the head it left.
+//! What the run changed is what the work itself changed from the head of the work the round began on, as the records
+//! keep it (`work::began_on`), to the work's head as the round ended: the files of the diff a round is given between two
+//! versions of the head, which leaves main's code out ([`head::base`]). The head a round began on is read from the
+//! branch as the round begins and kept before its program is started, never taken from the latest version of the head
+//! the records hold: while a cell that may change the work waits for results, what another cell commits is written as no
+//! version, and the latest one would be older than the branch. Where the round's run has no such record, as one that
+//! began before it was kept, the records' latest version of the head is what it began on, and with none, the branch
+//! holding no change of its own as the run began, it begins where the branch left main. Where that diff is the whole
+//! change against main, the two heads not being comparable without main's code, the run changed only those of its files
+//! the two heads differ in. A round that follows a round of the same run with none of another run between them begins
+//! on what that round began on, so that a file a round that was sent back left changed is seen again as the next round
+//! ends, a file put back as main has it is a change, and what other lines committed before the run is not the run's.
+//! After a round of another run, what that run committed is not the run's: the round begins on the branch as it then
+//! stands, and the files the run was sent back for stay its own until they are as the run began ([`outside_in_run`]).
+//! A return that asks for calls is held to it as well: taken, it ends its run, and the run entered for the results
+//! begins on the branch as it stands.
 //!
 //! The look holds the line to its tests where nothing after it does, so a look that cannot be made fails the round,
 //! saying why, rather than take its change as tests. Git is run as the look at the protected paths runs it: the
@@ -18,6 +26,9 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+
+use decide::RunId;
+use work::Work;
 
 use crate::git::{self, Place};
 use crate::head::{self, Base};
@@ -71,6 +82,85 @@ pub(crate) async fn outside(
     Ok((changed.into_iter())
         .filter(|path| !within.contains(path) && ran.as_ref().is_none_or(|ran| ran.contains(path)))
         .collect())
+}
+
+/// What a round of a line that changes only the project's tests is counted from: the heads of the work it and its run
+/// began on, none being a branch that held no change of its own, and the files the run's earlier rounds were sent back
+/// for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Counted {
+    /// The head of the work the round began on.
+    pub(crate) round: Option<String>,
+    /// The head of the work the run's first round began on.
+    pub(crate) run: Option<String>,
+    /// The path of each file the run's earlier rounds were sent back for ([`work::began_on::sent_back_for`]).
+    pub(crate) sent_back: Vec<String>,
+}
+
+impl Counted {
+    /// What the round of this number of the run is counted from, given where it began (`start`: the head of the work,
+    /// none for a branch with no change of its own, and none at all for a run that began before the heads rounds began
+    /// on were kept), and the latest version of the head the records hold (`latest`), which such a run is counted from.
+    pub(crate) fn of(
+        kept: &Work,
+        (run, number): (RunId, usize),
+        start: Option<Option<String>>,
+        latest: Option<&str>,
+    ) -> Counted {
+        let Some(round) = start else {
+            return Counted::from_head(latest.map(str::to_string));
+        };
+        let from = match number {
+            1 => round.clone(),
+            // default: a round that has its start has the entry of its run's first round, which it goes on from.
+            _ => work::began_on::run_began_on(kept, run).unwrap_or_else(|| round.clone()),
+        };
+        Counted {
+            round,
+            run: from,
+            sent_back: work::began_on::sent_back_for(kept, run, number),
+        }
+    }
+
+    /// A round and a run that began on the same head, with nothing to hold the round to but what it changed from there.
+    pub(crate) fn from_head(head: Option<String>) -> Counted {
+        Counted {
+            round: head.clone(),
+            run: head,
+            sent_back: Vec::new(),
+        }
+    }
+}
+
+/// The path of each file the round's run changed that none of the paths of the project's `tests` takes in, as
+/// [`outside`] finds them from the head the round began on, and, where another run's round came between the run's
+/// rounds, so that the round began on a head later than the run's, held to this besides: a file the run's earlier rounds
+/// were sent back for stays named while it is not as the run began (`outside` from the run's own start), and is named no
+/// longer once it is, and what the round itself changed is named as it is found. A file that the run was sent back for
+/// and another cell changed too is named however the run answers: the run began on a head from which only its own
+/// start tells the two apart.
+pub(crate) async fn outside_in_run(
+    project: &Project,
+    place: &Place,
+    main: &str,
+    counted: &Counted,
+    now: Option<&str>,
+    tests: &[String],
+) -> Result<Vec<String>, String> {
+    let found = outside(project, place, main, counted.round.as_deref(), now, tests).await?;
+    if counted.round == counted.run || counted.sent_back.is_empty() {
+        return Ok(found);
+    }
+    let still = outside(project, place, main, counted.run.as_deref(), now, tests).await?;
+    let mut named: Vec<String> = (found.into_iter())
+        .filter(|path| !counted.sent_back.contains(path))
+        .collect();
+    for path in still {
+        if counted.sent_back.contains(&path) && !named.contains(&path) {
+            named.push(path);
+        }
+    }
+    Ok(named)
 }
 
 /// The path of each file that differs between the two, a commit or a tree first and a commit second, of those the

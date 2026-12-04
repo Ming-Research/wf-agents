@@ -23,6 +23,7 @@ fn rebuilt(work: &Work) -> Work {
         pinged: work.pinged.clone(),
         forked: work.forked.clone(),
         fork_began: work.fork_began.clone(),
+        began_on: work.began_on.clone(),
         pulls: work.pulls.clone(),
         merges: work.merges.clone(),
         merge_sent: work.merge_sent.clone(),

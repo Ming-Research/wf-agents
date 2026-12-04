@@ -53,6 +53,7 @@ impl Source {
             | Event::Measured { run, .. }
             | Event::SaidToRound { run, .. }
             | Event::SaidSession { run, .. }
+            | Event::BeganOn { run, .. }
             | Event::WroteForRound { run, .. } => Source::Round { run: *run },
             Event::Done { call, .. } | Event::Held { call, .. } | Event::ShortOfTime { call, .. } => {
                 Source::Call { call: *call }

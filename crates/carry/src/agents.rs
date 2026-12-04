@@ -72,9 +72,10 @@
 //! the return, each file with why the work says it is needed; where a file of it has no reason, it asks nothing, and a
 //! return that does the cell's work is found wanting for each such file, and so sent back
 //! ([`protected`](crate::protected)). As a round of a line that changes only the project's tests ends with a return of
-//! either kind, what the work itself changed from the version of its head the run began on to its head as the round
-//! ended is held to the tests, and the return is found wanting for each file that is none of them; a look that cannot
-//! be made, a read of the branch that failed among them, fails the round ([`tests_only`](crate::tests_only)). As a
+//! either kind, what the work itself changed from the head the round began on, which the engine kept before the
+//! round's program was started, to its head as the round ended is held to the tests, and the return is found wanting
+//! for each file that is none of them; a look that cannot be made, a read of the branch that failed among them, fails
+//! the round ([`tests_only`](crate::tests_only)). As a
 //! round of a line that may change the work ends with a return that asks for no call, the return is found wanting where
 //! the worktree holds changes to files git tracks that are not committed, or a merge begun and not committed; a file
 //! git does not track is none. As a round of a line that may change more than the project's tests ends with a return
@@ -145,7 +146,7 @@ use crate::process::{self, Ran};
 use crate::programs::{Git, Purpose};
 use crate::settings::{Programs, Project, Settings};
 use crate::{
-    account, acts, branch, expected, failure, git, kept, protected, returns, session, system, tests_only, tools,
+    account, acts, branch, expected, failure, git, head, kept, protected, returns, session, system, tests_only, tools,
 };
 use program::{Begin, Program, Registry, RoundStart};
 
@@ -794,6 +795,27 @@ impl Inner {
                 Spent::NOTHING,
             ));
         }
+        // The head of the work a round of a line that changes only the project's tests begins on is kept with the work
+        // before its program is started, so that what other cells committed meanwhile is none of the round's.
+        let round_start = match round.cell.tests_only {
+            true => {
+                let at = (work, round.run, round.number);
+                let anew = matches!(begun, Begun::Anew(..));
+                match kept_start(of, &place, at, (anew, refused_now), teller).await {
+                    Ok(kept) => kept,
+                    Err(why) => {
+                        // No program has run: the round took nothing.
+                        return Ok(Carried::Failed(
+                            format!("the head of the work the round begins on could not be kept: {why}"),
+                            Failure::Other,
+                            program::Fields::default(),
+                            Spent::NOTHING,
+                        ));
+                    }
+                }
+            }
+            false => None,
+        };
         if let Some(parent) = base.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
@@ -1212,7 +1234,11 @@ impl Inner {
                         said.entry(path.clone()).or_insert_with(|| why.clone());
                     }
                 }
-                let ends = (began.as_deref(), ended.as_deref());
+                let counted = match round.cell.tests_only {
+                    true => tests_only::Counted::of(work, (round.run, round.number), round_start, began.as_deref()),
+                    false => tests_only::Counted::default(),
+                };
+                let ends = (&counted, ended.as_deref());
                 if let Err(why) = looks_at_the_end(
                     of,
                     &place,
@@ -2753,12 +2779,45 @@ pub(crate) async fn see_what_a_held_read_leaves(
     Ok(())
 }
 
+/// Where a round of a line that changes only the project's tests begins, kept with the work before its program is
+/// started (`work::began_on::start`): the head of the work as the branch stands, none where it holds no change of its
+/// own, read for the run's first round and for a round after a round of another run; or, for a round that follows a
+/// round of its own run with none of another run between them, what that round began on. A round the records hold the
+/// entry of already, as one given again after the engine ended, has it as it is kept, and so has a try the engine that
+/// ended left. The inner none is the head of a branch with no change of its own; the outer none is a run that began
+/// before such entries were kept, which is counted from the latest head the records hold. Why where the branch could
+/// not be read or the engine did not keep it.
+async fn kept_start(
+    of: &Of,
+    place: &git::Place,
+    (work, run, number): (&Work, RunId, usize),
+    (anew, refused_now): (bool, bool),
+    teller: &Teller,
+) -> Result<Option<Option<String>>, String> {
+    use work::began_on::{Start, start};
+    let on = match (start(work, run, number), anew) {
+        (Start::Kept(on), _) => return Ok(Some(on)),
+        (Start::Carry(on), true) => on,
+        (Start::Read, true) => {
+            if !refused_now {
+                git::configuration(&of.project, place).await?;
+            }
+            head::now(place, &of.main).await?
+        }
+        _ => return Ok(None),
+    };
+    if !teller.began_on(number, on.clone()).await {
+        return Err("the engine did not keep it".to_string());
+    }
+    Ok(Some(on))
+}
+
 /// What a round's end finds of the work in git once its return is read, added to what the round came back with
 /// (`came`), after [`read_at_the_end`]: the work's change under the paths the project protects, the return saying why
 /// the work changes each file where it does the cell's work (`given`); the names of the design tree's entries the
 /// return's blocks give; the forms of the design tree's files; what a line of tests changed outside the tests, from the
-/// head the run `began` on to the one it `ended` on; and what the worktree holds uncommitted. `of` is the round's
-/// cell in its flow, with the work as it is kept. `given` is what the return says why the work changes each file the
+/// head the round began on (`counted`) to the one it `ended` on; and what the worktree holds uncommitted. `of` is the
+/// round's cell in its flow, with the work as it is kept. `given` is what the return says why the work changes each file the
 /// project protects, and each file of its expected values, where it does the cell's work. Why where a look could not be
 /// made, which fails the round.
 pub(crate) async fn looks_at_the_end(
@@ -2767,7 +2826,7 @@ pub(crate) async fn looks_at_the_end(
     (flow, cell, kept): (&flow::Compiled, &flow::CellSpec, &Work),
     came: &mut Came,
     (given, given_expected): (Reasons<'_>, Reasons<'_>),
-    (began, ended): (Option<&str>, Option<&str>),
+    (counted, ended): (&tests_only::Counted, Option<&str>),
 ) -> Result<(), String> {
     // The look at the protected paths, where the line may change the work and the project protects a path, the look at
     // the project's expected values, and the look at the design tree's forms take the work's change from where the
@@ -2824,7 +2883,7 @@ pub(crate) async fn looks_at_the_end(
     // calls as well: taken, it ends the run, and the run entered for the results begins on the head it left.
     if cell.tests_only {
         let tests = tests_only::paths(&of.declaration);
-        let outside = tests_only::outside(&of.project, place, &of.main, began, ended, tests).await?;
+        let outside = tests_only::outside_in_run(&of.project, place, &of.main, counted, ended, tests).await?;
         (came.found).extend(outside.into_iter().map(|path| Unmet::NotATest { path }));
     }
     // A return that does the cell's work, of a line that may change the work, leaves nothing of the work uncommitted:
@@ -4095,7 +4154,7 @@ mod tests {
                 (&flow, &cell, &kept),
                 &mut came,
                 (None, None),
-                (None, None),
+                (&tests_only::Counted::default(), None),
             )
             .await
         };
