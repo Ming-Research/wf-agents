@@ -134,12 +134,15 @@ fn ways_round(w: &W) -> usize {
 #[test]
 fn a_cell_gone_round_to_its_limit_waits_for_the_owner_and_runs_once_let_go_on() {
     let (mut w, write, _) = W::requested();
-    // Three ways round are allowed.
-    assert_eq!(going_round(&mut w, write, 4), None);
-    assert_eq!(ways_round(&w), 3);
+    // The judge may send the writer back twice; its third opinion in a row is the limit.
+    assert_eq!(going_round(&mut w, write, 3), None);
+    assert_eq!(ways_round(&w), 2);
     let waits = decide::Decision::Wait {
         at: "write".into(),
-        on: vec![decide::Waited::Limit { runs: 3 }],
+        on: vec![decide::Waited::Limit {
+            runs: 3,
+            by: "judge".into(),
+        }],
     };
     assert_eq!(w.decision(), waits);
     let effects = w.on(Event::LetGo { cell: "write".into() });
@@ -153,21 +156,21 @@ fn a_cell_gone_round_to_its_limit_waits_for_the_owner_and_runs_once_let_go_on() 
 #[test]
 fn a_cell_not_at_its_limit_is_not_let_go_on_and_its_count_runs_on() {
     let (mut w, write, _) = W::requested();
-    // Before the writer has run, and after it has gone round twice, one way round short of its limit: the let-go is
-    // refused and leaves the work as it was.
+    // Before the writer has run, and after it has gone round once, with the judge one opinion short of its limit: the
+    // let-go is refused and leaves the work as it was.
     assert_eq!(
         w.refused(Event::LetGo { cell: "write".into() }),
         Refused::NotAtItsLimit("write".into())
     );
-    let write = going_round(&mut w, write, 2).expect("the writer runs again");
-    assert_eq!(ways_round(&w), 2);
+    let write = going_round(&mut w, write, 1).expect("the writer runs again");
+    assert_eq!(ways_round(&w), 1);
     assert_eq!(
         w.refused(Event::LetGo { cell: "write".into() }),
         Refused::NotAtItsLimit("write".into())
     );
     // The count was not started anew: one more way round, and the work waits at the writer.
     assert_eq!(going_round(&mut w, write, 2), None);
-    assert_eq!(ways_round(&w), 3);
+    assert_eq!(ways_round(&w), 2);
     // Waiting there, a cell it does not wait at is not let go on either; the writer is.
     assert_eq!(
         w.refused(Event::LetGo { cell: "judge".into() }),

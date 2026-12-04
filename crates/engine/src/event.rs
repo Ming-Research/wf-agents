@@ -36,8 +36,9 @@ pub enum Event {
         block: BlockId,
         content: String,
     },
-    /// The owner let the cell go on at its limit: the work waits at the cell for the owner, its last runs in a row
-    /// having reached the cell's limit of ways round or of runs that only ask. Anywhere else it is refused
+    /// The owner let the cell go on at its limit: the work waits at the cell for the owner, one cell having sent it back
+    /// as many times in a row as the cell's limit allows, or its last runs in a row, that only ask, having reached the
+    /// limit of calls. Anywhere else it is refused
     /// ([`Refused::NotAtItsLimit`]).
     LetGo { cell: CellId },
     /// The work was paused: by the owner, who may say why and the items it waits for, or by the engine itself, for this

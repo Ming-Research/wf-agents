@@ -252,9 +252,12 @@ fn at_cell(
                 unanswered(kept, records, waits);
             }
         }
-        Waited::Limit { runs } => {
+        Waited::Limit { runs, by } => {
             let runs = runs.to_string();
-            let why = fill(&words.limit, &[("cell", cell), ("runs", runs.as_str())]);
+            let why = fill(
+                &words.limit,
+                &[("cell", cell), ("by", by.as_str()), ("runs", runs.as_str())],
+            );
             push(waits, LIMIT.to_string(), why, Ends::LetGo { cell: at.clone() });
         }
         Waited::Calls { runs } => {
@@ -736,10 +739,19 @@ mod tests {
             "The cell's run had 2 returns sent back, which is its limit."
         );
         assert_eq!(run[0].ends, Ends::GoOn { call: CallId(9) });
-        let cell = of(&work, &at("write", vec![Waited::Limit { runs: 3 }]));
+        let cell = of(
+            &work,
+            &at(
+                "write",
+                vec![Waited::Limit {
+                    runs: 3,
+                    by: "check".into(),
+                }],
+            ),
+        );
         assert_eq!(
             cell[0].why,
-            "The cell ran 3 times in a row for what a cell after it wrote, which is its limit."
+            "`check` sent the cell back, 3 in a row, which is its limit."
         );
         assert_eq!(cell[0].ends, Ends::LetGo { cell: "write".into() });
         let calls = of(&work, &at("write", vec![Waited::Calls { runs: 3 }]));
