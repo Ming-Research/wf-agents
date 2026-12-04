@@ -9,6 +9,7 @@ mod delivering;
 mod failing;
 mod forking;
 mod items;
+mod kept_for_each_command;
 mod observing;
 mod pulling;
 mod remarking;
