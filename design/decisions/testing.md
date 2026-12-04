@@ -37,9 +37,14 @@ The crate `carry_base` beneath `carry` holds the modules of the carriers that, w
 - rejected: an agent proposed moving the tests out of carry's source files into a test program of their own; the owner rejected it, because 454 private items would have become public and the whole rebuild fell by only 5 in a hundred (data: `docs/fast-checks.md`).
 
 ### decision a-test-module-is-a-test-path-by-its-name
-A test module is a test path if it is named `tests.rs` or lies under a `tests/` directory; the silent test fails on any other, except the ten it names.
+A test module is a test path if it is named `tests.rs` or lies under a `tests/` directory; the test every_test_module_is_a_declared_test_path fails on any other, except the ten it names.
 - rejected: an agent proposed the engine take test modules from their `#[cfg(test)]` attribute; the owner rejected it, because that is a new mechanism in the engine (principle solve-within-the-design-first).
 - rejected: an agent proposed listing each new test module in the declaration; the owner rejected it, because each new module would then need his yes on a protected file.
+
+### decision the-test-module-check-is-a-test-of-its-own
+The check that each test module is a declared test path is a test of its own; it parses only the sources that a text prefilter passes, which holds every source that declares one.
+- rejected: an agent proposed one test that checks both the default reasons and the test modules; the owner rejected it, because one name would carry two meanings (principle one-name-one-meaning).
+- rejected: an agent proposed a separate test with its time limit raised for it alone; the owner rejected it, because the limit would then change for every new test, or one test would be an exception to the rule (principle solve-within-the-design-first).
 
 ### decision the-test-support-crate-and-the-test-runners-configuration-are-not-tests
 The crate `test_support` and the test runners' configuration are not in the project's test paths; a line that changes only tests cannot change them.

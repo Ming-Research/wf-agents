@@ -26,12 +26,14 @@
 //! but no pattern names them. A declaration, a file or a source that cannot be read, a source that does not parse, and
 //! no source at all, stop the guard. It reports every place in one message.
 //!
-//! Its test `no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why` checks a second claim in the
-//! same run: each test module that a crate declares by `#[cfg(test)] mod name;` (found by name beside the declaring
-//! file; a directory module means every tracked file under it) is named `tests.rs`, lies under a `tests/` directory, or
-//! is one of the ten in `LISTED`, and each of those is a declared test path. A test module declared with a `#[path]`
-//! fails the check unless its file is one of the ten, as the guard does not read such a file as a test module; an
-//! inline `#[cfg(test)] mod tests { }` does not make its file a test file.
+//! Its test `no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why` checks only that claim. Its
+//! test `every_test_module_is_a_declared_test_path` checks that each test module that a crate declares by
+//! `#[cfg(test)] mod name;` (found by name beside the declaring file; a directory module means every tracked file
+//! under it) is named `tests.rs`, lies under a `tests/` directory, or is one of the ten in `LISTED`, and that each of
+//! those is a declared test path. A test module declared with a `#[path]` fails it too, unless its file is one of the
+//! ten, as the guard does not read such a file as a test module; an inline `#[cfg(test)] mod tests { }` does not make
+//! its file a test file. It parses only the sources that `may_declare_test_module` passes, which is a superset of the
+//! sources that declare a test module.
 
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
@@ -931,6 +933,85 @@ fn undeclared_test_modules(entries: &[PathBuf], all: &[PathBuf], listed: &[PathB
         .collect()
 }
 
+/// Whether a source may declare a `#[cfg(test)]` module, so that it is worth parsing: the word `cfg` is in it, and some
+/// `]` that ends an attribute is followed, past white space, comments and a visibility, by `mod name;`. Every such
+/// declaration passes, as its last attribute ends in `]` and `scan` records only `mod name;` declarations. A source
+/// that fails declares no test module.
+fn may_declare_test_module(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    text.contains("cfg")
+        && bytes
+            .iter()
+            .enumerate()
+            .any(|(at, byte)| *byte == b']' && declares_module_from(bytes, at + 1))
+}
+
+/// Whether `mod name;` follows at `from`, past white space, comments and a visibility (`pub` or `pub(..)`).
+fn declares_module_from(bytes: &[u8], from: usize) -> bool {
+    let mut i = gap(bytes, from);
+    if bytes[i..].starts_with(b"pub") {
+        i += 3;
+        if bytes.get(i) == Some(&b'(') {
+            let Some(close) = bytes[i..].iter().position(|byte| *byte == b')') else {
+                return false;
+            };
+            i += close + 1;
+        }
+        i = gap(bytes, i);
+    }
+    if !bytes[i..].starts_with(b"mod") || bytes.get(i + 3).is_some_and(|byte| is_name_byte(*byte)) {
+        return false;
+    }
+    i = gap(bytes, i + 3);
+    if bytes[i..].starts_with(b"r#") {
+        i += 2;
+    }
+    let name = i;
+    while bytes.get(i).is_some_and(|byte| is_name_byte(*byte)) {
+        i += 1;
+    }
+    i > name && bytes.get(gap(bytes, i)) == Some(&b';')
+}
+
+/// The index just past the white space and the comments from `i`: `//` to the end of the line, and `/* */` blocks,
+/// which nest.
+fn gap(bytes: &[u8], mut i: usize) -> usize {
+    loop {
+        while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+            i += 1;
+        }
+        if bytes[i..].starts_with(b"//") {
+            i = bytes[i..]
+                .iter()
+                .position(|byte| *byte == b'\n')
+                .map_or(bytes.len(), |at| i + at + 1);
+        } else if bytes[i..].starts_with(b"/*") {
+            let mut depth = 0;
+            while i < bytes.len() {
+                if bytes[i..].starts_with(b"/*") {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i..].starts_with(b"*/") {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        } else {
+            return i;
+        }
+    }
+}
+
+/// Whether a byte can be part of a name (an identifier, or the digits of one).
+fn is_name_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
 #[test]
 fn a_test_module_must_follow_the_names_or_be_listed() {
     let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
@@ -962,13 +1043,10 @@ fn a_test_module_must_follow_the_names_or_be_listed() {
     assert_eq!(found, vec![helper_mod, helper_more, plain]);
 }
 
-/// Three claims, checked in one run so that one run reports every problem: no source of the crates takes a failed or
-/// missing value for a default without saying why beside the code; each test module that a crate declares by
-/// `#[cfg(test)] mod name;` is named `tests.rs`, lies under a `tests/` directory, or is one of the ten in `LISTED`,
-/// each of which is a declared test path; and each test module declared with a `#[path]` has its file in `LISTED`. The
-/// name says only the first, because `.config/nightly.toml` names this test, and a renamed test is a new one that the
-/// merge check judges by its time. The second and third claims leave with the entries of `LISTED`, when item #676
-/// renames or moves them.
+/// Each source of the crates takes no failed or missing value for a default without saying why beside the code. The
+/// name says only this, because `.config/nightly.toml` names this test, and a renamed test is a new one that the merge
+/// check judges by its time. The claim that each test module is a declared test path is checked by
+/// `every_test_module_is_a_declared_test_path`.
 #[test]
 fn no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why() {
     let root = root();
@@ -988,6 +1066,25 @@ fn no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why() 
         ));
     }
 
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// Each test module that a crate declares by `#[cfg(test)] mod name;` is named `tests.rs`, lies under a `tests/`
+/// directory, or is one of the ten in `LISTED`, and each of those is a declared test path; and each test module
+/// declared with a `#[path]` has its file in `LISTED`. Only the sources that `may_declare_test_module` passes are
+/// parsed for it. The name says only this claim; the claim about default reasons is checked by its own test.
+#[test]
+fn every_test_module_is_a_declared_test_path() {
+    let root = root();
+    let files = sources(&root);
+    let candidates: Vec<PathBuf> = (files.iter())
+        .filter(|path| may_declare_test_module(&text_of(path.as_path())))
+        .cloned()
+        .collect();
+    let scanned = read_scans(&candidates);
+    let entries = test_entries(&scanned);
+    let mut failures: Vec<String> = Vec::new();
+
     let declaration = text_of(&root.join("wf-agents.toml"));
     let specs = declared_tests(&declaration).unwrap_or_else(|why| panic!("wf-agents.toml: {why}"));
     let declared = tracked(&root, &specs);
@@ -995,12 +1092,7 @@ fn no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why() 
     let not_declared: Vec<String> = listed
         .iter()
         .filter(|path| !declared.contains(*path))
-        .map(|path| {
-            format!(
-                "{}: listed in the silent test but not a declared test path",
-                path.display()
-            )
-        })
+        .map(|path| format!("{}: listed in `LISTED` but not a declared test path", path.display()))
         .collect();
     if !not_declared.is_empty() {
         failures.push(format!(
@@ -1017,7 +1109,7 @@ fn no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why() 
             .map(|path| {
                 format!(
                     "{}: a test module must be named `tests.rs` or lie under a `tests/` directory, or be one of the \
-                     ten listed in the silent test",
+                     ten in `LISTED`",
                     path.strip_prefix(&root).unwrap_or(path).display()
                 )
             })
@@ -1040,6 +1132,53 @@ fn no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why() 
     }
 
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
+fn the_prefilter_passes_every_form_of_a_declared_test_module() {
+    // Each form declares a test module, which `scan` must find, so that the form is a real sample for the prefilter.
+    let forms = [
+        "#[cfg(test)]\nmod a;\n",
+        "#[cfg(test)]\n#[path = \"x.rs\"]\nmod b;\n",
+        "#[cfg(\n    test\n)]\nmod c;\n",
+        "#[cfg(test)] /* note */ mod d;\n",
+        "#[cfg(test)]\n/// A doc comment.\npub(crate) mod e;\n",
+        "#[cfg(test)]\nmod /* c /* nested */ */ f /* g */ ;\n",
+        "#[cfg(test)]\nmod r#type;\n",
+        "#[cfg(test)]\npub(in crate::a) mod h;\n",
+        "#[cfg(test)]\n#[path = \"../y.rs\"]\n#[allow(dead_code)]\nmod i;\n",
+    ];
+    for form in forms {
+        let one = scan(form).unwrap_or_else(|why| panic!("{form:?}: {why}"));
+        assert!(
+            !one.test_mods.is_empty() || !one.path_mods.is_empty(),
+            "the scan finds no test module in {form:?}, so the sample checks nothing"
+        );
+        assert!(
+            may_declare_test_module(form),
+            "the prefilter passes over {form:?}, which declares a test module"
+        );
+    }
+}
+
+#[test]
+fn the_prefilter_passes_over_a_source_that_declares_no_test_module() {
+    let forms = [
+        "fn f() {}\n",
+        "mod plain;\n",
+        "pub(crate) mod open;\n",
+        // A path module that is not a test module: no `cfg` in it.
+        "#[path = \"x.rs\"]\nmod plain;\n",
+        // An inline test module has no file to declare; a function is not a module.
+        "#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n",
+        "#[cfg(test)]\nfn only_a_function() {}\n",
+    ];
+    for form in forms {
+        assert!(
+            !may_declare_test_module(form),
+            "the prefilter passes over {form:?}, which declares no test module"
+        );
+    }
 }
 
 /// The lines (from one) of what has no reason in a source, or the failure to read it.
