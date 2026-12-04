@@ -177,36 +177,54 @@ async fn only_a_push_github_refuses_settles_the_request_as_not_landed() {
     assert_eq!(told, [sent(pull, &head)], "a push cut off says nothing");
 }
 
-// A push that landed and whose answer was lost is found by the next round on main, after main moved on by another
-// commit, and settled as landed with no second push, whatever GitHub shows of the pull request: merged, closed, or still
-// open, which the round closes saying the commit that landed. Fails where what the pull request reads settles the
-// request, where the round pushes again, or where the merge is looked for at main's head and not where the check took
-// main in.
+/// A push that landed and whose answer was lost, GitHub showing the pull request as `state` after it: the next round,
+/// after main moved on by another commit, finds the push on main and settles it as landed with no second push. Gives
+/// the hub, the pull request and the commit that landed.
+async fn landed_with_its_answer_lost(state: State) -> (Hub, u64, String) {
+    let (hub, head, pull) = checked().await;
+    hub.github().reaches(state);
+    hub.github().cut_next_push(true);
+    let (merged, told) = merged_told(&hub, &head, true).await;
+    assert!(
+        matches!(merged, Err(NotMerged::Failed(ref f)) if f.kind == Some(Failure::Passing)),
+        "{merged:?}"
+    );
+    assert_eq!(told, [sent(pull, &head)], "a push cut off says nothing");
+    let landed = hub.main_on_github();
+    assert_eq!(tree(&hub, &landed), tree(&hub, &head), "it landed");
+    let moved = hub.github().moves_main();
+    let (merged, told) = merged_told(&hub, &head, true).await;
+    assert_eq!(merged, Ok(landed.clone()));
+    assert_eq!(told, [settled(pull, &head, true), not_landed(pull)]);
+    assert_eq!(hub.main_on_github(), moved, "it was pushed again");
+    (hub, pull, landed)
+}
+
+// A push that landed and whose answer was lost is found by the next round on main and settled as landed, GitHub showing
+// the pull request merged. Fails where the round pushes again, or where the merge is looked for at main's head and not
+// where the check took main in.
 #[tokio::test]
-async fn a_push_that_landed_and_whose_answer_was_lost_is_settled_as_landed_from_main_whatever_the_pull_request_reads() {
-    for state in [State::Merged, State::Closed, State::Open] {
-        let (hub, head, pull) = checked().await;
-        hub.github().reaches(state);
-        hub.github().cut_next_push(true);
-        let (merged, told) = merged_told(&hub, &head, true).await;
-        assert!(
-            matches!(merged, Err(NotMerged::Failed(ref f)) if f.kind == Some(Failure::Passing)),
-            "{state:?}: {merged:?}"
-        );
-        assert_eq!(told, [sent(pull, &head)], "{state:?}: a push cut off says nothing");
-        let landed = hub.main_on_github();
-        assert_eq!(tree(&hub, &landed), tree(&hub, &head), "{state:?}: it landed");
-        let moved = hub.github().moves_main();
-        let (merged, told) = merged_told(&hub, &head, true).await;
-        assert_eq!(merged, Ok(landed.clone()), "{state:?}");
-        assert_eq!(told, [settled(pull, &head, true), not_landed(pull)], "{state:?}");
-        assert_eq!(hub.main_on_github(), moved, "{state:?}: it was pushed again");
-        let closed = match state {
-            State::Open => vec![(pull, fill(&words().landed, &[("commit", &landed)]))],
-            _ => Vec::new(),
-        };
-        assert_eq!(hub.github().closed_with(), closed, "{state:?}");
-    }
+async fn a_push_that_landed_and_whose_answer_was_lost_is_settled_as_landed_from_main_with_the_pull_request_merged() {
+    let (hub, _, _) = landed_with_its_answer_lost(State::Merged).await;
+    assert_eq!(hub.github().closed_with(), Vec::new());
+}
+
+// As above, GitHub showing the pull request closed and not merged, which settles nothing while main holds the push.
+// Fails where what the pull request reads settles the request.
+#[tokio::test]
+async fn a_push_that_landed_and_whose_answer_was_lost_is_settled_as_landed_from_main_with_the_pull_request_closed() {
+    let (hub, _, _) = landed_with_its_answer_lost(State::Closed).await;
+    assert_eq!(hub.github().closed_with(), Vec::new());
+}
+
+// As above, GitHub showing the pull request still open, which the round closes saying the commit that landed. Fails
+// where an open pull request is left open, or settles the request.
+#[tokio::test]
+async fn a_push_that_landed_and_whose_answer_was_lost_is_settled_as_landed_from_main_and_its_open_pull_request_closed()
+{
+    let (hub, pull, landed) = landed_with_its_answer_lost(State::Open).await;
+    let closed = vec![(pull, fill(&words().landed, &[("commit", &landed)]))];
+    assert_eq!(hub.github().closed_with(), closed);
 }
 
 // The request landed and the branch could not be deleted after it: the round fails, and the request is settled as

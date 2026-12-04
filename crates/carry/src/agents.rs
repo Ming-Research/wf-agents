@@ -4272,7 +4272,8 @@ mod tests {
     // How often a writing round's end starts git, in the order it asks: the configuration, then the branch read for the
     // engineer's flow's design tree and the work's head, the agent's merge of main on the branch worked out; then where
     // the branch left main, the protected paths of this repository's declaration with one file of them changed, its
-    // expected values with none changed, the design tree's forms, and what the worktree holds uncommitted.
+    // expected values with none changed, the design tree's forms, who made each commit the branch holds and main does
+    // not, and what the worktree holds uncommitted.
     #[tokio::test]
     async fn a_writing_rounds_end_starts_git_this_often() {
         use crate::git::tests::Repo;
@@ -4305,7 +4306,61 @@ mod tests {
         let (ended, starts) = crate::git::tests::starts::counted(&repo, end).await;
         ended.expect("the round's end looks");
         assert!(came.found.is_empty(), "{came:?}");
-        crate::git::tests::starts::made(&starts, &[("git read", 14), ("git change", 1)]);
+        crate::git::tests::starts::made(&starts, &[("git read", 15), ("git change", 1)]);
+    }
+
+    // A round's end of a line that may change the work names each commit of the branch that main does not hold and that
+    // another made, with who wrote and who committed it, whether its return hands in or asks for calls, which could
+    // push it; a commit by another on main is not named, and a line that only reads is not looked at. Fails where the
+    // round's end looks at no commit, looks only at a return that hands in, or holds a line that only reads to it.
+    #[tokio::test]
+    async fn a_rounds_end_names_each_commit_by_another_the_branch_holds_on_a_line_that_may_change_the_work() {
+        use crate::git::tests::{Repo, commit, run, tester};
+        let repo = Repo::new("true");
+        let as_other = ["-c", "user.name=Other", "-c", "user.email=other@example.com"];
+        let empty = ["commit", "-q", "--allow-empty", "-m"];
+        run(&repo.project.repo, &[&as_other[..], &empty[..], &["Main's"]].concat());
+        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main").await;
+        let place = started.expect("the work starts").place;
+        commit(&place.dir, "mine.txt", "Mine.\n");
+        run(&place.dir, &[&as_other[..], &empty[..], &["Another's"]].concat());
+        let theirs = run(&place.dir, &["rev-parse", "HEAD"]);
+        let (of, flow) = of_repo(&repo);
+        let cell = |reads_only: bool| {
+            (flow.cells.iter())
+                .find(|c| c.reads_only == reads_only && !c.tests_only)
+                .expect("the flow has a cell that writes and one that only reads")
+                .clone()
+        };
+        let kept = Work::default();
+        let found = async |cell: &flow::CellSpec, mut came: Came| {
+            let ends = (&tests_only::Counted::default(), None);
+            let looked = looks_at_the_end(&of, &place, (&flow, cell, &kept), &mut came, (None, None), ends).await;
+            looked.expect("the round's end looks");
+            came.found
+        };
+        let other = "Other <other@example.com>".to_string();
+        let named = vec![Unmet::NotByIdentity {
+            commit: theirs,
+            author: other.clone(),
+            committer: other,
+            identity: tester().written(),
+        }];
+        assert_eq!(
+            found(&cell(false), Came::default()).await,
+            named,
+            "a return that hands in"
+        );
+        assert_eq!(
+            found(&cell(false), Came::asks(asking())).await,
+            named,
+            "a return that asks for calls"
+        );
+        assert_eq!(
+            found(&cell(true), Came::default()).await,
+            Vec::new(),
+            "a line that only reads"
+        );
     }
 
     /// The file of this repository's expected values that the tests of the look at them change.
