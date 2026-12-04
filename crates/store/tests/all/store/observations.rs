@@ -1126,19 +1126,19 @@ fn two_thousand() -> (Driver, PathBuf) {
     file.execute_batch(&format!(
         "WITH RECURSIVE g(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM g WHERE i < 964)
          INSERT INTO started (work, at, run, cell, because)
-             SELECT s.work, 1000000 + g.i * 4, s.run + g.i, s.cell, s.because FROM started s, g WHERE s.run = {of};
+             SELECT s.work, 1000000 + g.i * 4, s.run + 1000 + g.i, s.cell, s.because FROM started s, g WHERE s.run = {of};
          WITH RECURSIVE g(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM g WHERE i < 964)
          INSERT INTO finished (work, at, run, dealt_with, waits_for)
-             SELECT f.work, 1000000 + g.i * 4 + 1, f.run + g.i, f.dealt_with, f.waits_for FROM finished f, g WHERE f.run = {of};
+             SELECT f.work, 1000000 + g.i * 4 + 1, f.run + 1000 + g.i, f.dealt_with, f.waits_for FROM finished f, g WHERE f.run = {of};
          WITH RECURSIVE g(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM g WHERE i < 964)
          INSERT INTO back (work, run, round, back)
-             SELECT b.work, b.run + g.i, b.round, b.back FROM back b, g WHERE b.run = {of};
+             SELECT b.work, b.run + 1000 + g.i, b.round, b.back FROM back b, g WHERE b.run = {of};
          WITH RECURSIVE g(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM g WHERE i < 964)
          INSERT INTO moments (work, place, time)
              SELECT (SELECT work FROM observations WHERE number = 1), 1000000 + g.i * 4, 1800000000000 + g.i FROM g;
          WITH RECURSIVE g(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM g WHERE i < 964)
          INSERT INTO observations (work, run, round, n)
-             SELECT o.work, o.run + g.i, o.round, o.n FROM observations o, g WHERE o.number IN (1, 2) ORDER BY g.i, o.n;"
+             SELECT o.work, o.run + 1000 + g.i, o.round, o.n FROM observations o, g WHERE o.number IN (1, 2) ORDER BY g.i, o.n;"
     ))
     .expect("the rows are copied");
     (d, path)
