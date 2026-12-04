@@ -45,6 +45,7 @@ mod log;
 mod looking;
 mod looks;
 pub mod machines;
+mod merging;
 mod metrics;
 mod nightly;
 mod output;
@@ -97,9 +98,6 @@ pub const SLOW_POLL: Duration = Duration::from_secs(15);
 const NO_APP: &str = "github_app: the engine acts on GitHub as its GitHub App, and the settings name none: add a \
      table [github_app] with app_id, installation_id and private_key, as install.sample.toml shows";
 
-/// What GitHub says where it refuses a merge because main moved as it was to merge (`HTTP 405`).
-const BASE_MODIFIED: &str = "Base branch was modified";
-
 /// Whether the host answered that it did not merge: it refused the request (a status below 500 that is no limit), or
 /// its limit on requests held the request back. An answer cut off, a fault of the host's own (5xx) and a command that did
 /// not end say nothing of it.
@@ -142,6 +140,12 @@ pub struct Config {
     pub fast_poll: Duration,
     /// How often GitHub is asked how a run goes before that.
     pub slow_poll: Duration,
+    /// How often GitHub is asked what became of a merge request it took, until it has ended.
+    pub merge_poll: Duration,
+    /// How long one merge request GitHub took is followed before the round gives it up. Following the request takes the
+    /// place of the one call that carried the merge before, whose limit this is ([`gh::LIMIT`]), and a request not ended
+    /// by then is not lost: the next round finds it pending.
+    pub merge_follow_limit: Duration,
     /// What gives the token that git's pushes and fetches are given in their environment, the engine's GitHub App's;
     /// none where the address needs none, as a repository on disk does.
     pub credential: Option<Credential>,
@@ -169,6 +173,8 @@ impl std::fmt::Debug for Config {
             .field("runners", &self.runners)
             .field("fast_poll", &self.fast_poll)
             .field("slow_poll", &self.slow_poll)
+            .field("merge_poll", &self.merge_poll)
+            .field("merge_follow_limit", &self.merge_follow_limit)
             .field("credential", &self.credential)
             .field("withheld", &self.withheld)
             .field("words", &self.words)
@@ -231,6 +237,8 @@ impl GitHub<Gh> {
             check,
             fast_poll: FAST_POLL,
             slow_poll: SLOW_POLL,
+            merge_poll: merging::MERGE_POLL,
+            merge_follow_limit: gh::LIMIT,
             credential: Some(credential.clone()),
             withheld: withheld(data, &project.repo, env("HOME"), &words.withheld),
             words,
@@ -627,115 +635,7 @@ impl<A: Api> Host for GitHub<A> {
                     .to_string(),
             ));
         };
-        let (main, name) = (&self.project.main, &branch.place.branch);
-        let pulls = self.api.pulls(name).await?;
-        // Only a pull request into main can be the work's merge: one merged into another branch put nothing on main.
-        if let Some(merged) = pulls.iter().find(|p| p.state == State::Merged && p.base == *main) {
-            if merged.head != checked {
-                return Err(NotMerged::refused(format!(
-                    "the pull request {} was merged at {}, not at {checked}, the commit the check passed",
-                    merged.url, merged.head
-                )));
-            }
-            // The request that asked for this commit, if one was sent and not answered, landed.
-            stop.merge_settled(merged.number, Some(checked), true);
-            let commit = (merged.merge_commit.clone()).ok_or_else(|| {
-                format!(
-                    "GitHub says the pull request {} is merged, and by no commit",
-                    merged.url
-                )
-            })?;
-            self.delete(branch).await?;
-            return Ok(commit);
-        }
-        let Some(open) = pulls.iter().find(|p| p.state == State::Open) else {
-            // A pull request that is closed and not merged was not merged by a request sent before.
-            for closed in pulls.iter().filter(|p| p.state == State::Closed) {
-                stop.merge_settled(closed.number, None, false);
-            }
-            return Err(NotMerged::refused(format!(
-                "the branch {name} has no open pull request on GitHub: the check opens it, and the merge merges it"
-            )));
-        };
-        // The pull request is open: no request sent for it before landed.
-        stop.merge_settled(open.number, None, false);
-        if open.base != *main {
-            return Err(NotMerged::refused(format!(
-                "the pull request {} goes into {}, not into {main}",
-                open.url, open.base
-            )));
-        }
-        if open.head != checked {
-            return Err(NotMerged::refused(format!(
-                "the pull request {} is at {}, not at {checked}, the commit the check passed: the work is checked \
-                 again before it merges",
-                open.url, open.head
-            )));
-        }
-        let now = self.main().await?;
-        let holds = git::said(
-            Git::Read,
-            &self.project.repo,
-            &["merge-base", "--is-ancestor", &now, checked],
-        )
-        .await?;
-        if !holds.ok {
-            return Err(NotMerged::Moved {
-                main: now,
-                checked: checked.to_string(),
-            });
-        }
-        (self.follow(open, branch).await).map_err(|failed| {
-            failed.said(|why| format!("GitHub did not name the pull request {} as its merge: {why}", open.url))
-        })?;
-        if open.draft {
-            (self.api.ready(&open.node).await).map_err(|failed| {
-                failed.said(|why| format!("GitHub did not make the pull request {} ready: {why}", open.url))
-            })?;
-        }
-        // Titled as GitHub titles a squash by default, with the pull request's number, whatever the method.
-        let number = open.number.to_string();
-        let title = fill(
-            &self.config.words.merged,
-            &[("name", &self.title(branch)), ("number", &number)],
-        );
-        let method = &self.config.merge_method;
-        let message = self.message(branch, &now, checked).await?;
-        // The request is kept before it is sent: one the engine did not keep is not sent, so that a request in flight is
-        // always known to be.
-        if !stop.merge_sent(open.number, checked).await {
-            return Err(NotMerged::Failed(Failed::passing(format!(
-                "the engine did not keep the request to merge the pull request {}, so it was not sent",
-                open.url
-            ))));
-        }
-        let merged = self.api.merge(open.number, checked, method, &title, &message).await;
-        // An answer that is cut off, a fault of the host's own or a command that did not end says nothing of whether it
-        // merged, so it settles nothing: the next round reads the pull request.
-        let settled = match &merged {
-            Ok(_) => Some(true),
-            Err(failed) => answered_not_merged(failed).then_some(false),
-        };
-        if let Some(landed) = settled {
-            stop.merge_settled(open.number, Some(checked), landed);
-        }
-        let commit = match merged {
-            Ok(commit) => commit,
-            // GitHub's own word that main moved as it was to merge.
-            Err(failed) if failed.why.contains(BASE_MODIFIED) => {
-                let main = self.main().await?;
-                return Err(NotMerged::Moved {
-                    main,
-                    checked: checked.to_string(),
-                });
-            }
-            Err(failed) => {
-                let failed = failed.said(|why| format!("GitHub did not merge the pull request {}: {why}", open.url));
-                return Err(NotMerged::Failed(failed));
-            }
-        };
-        self.delete(branch).await?;
-        Ok(commit)
+        self.merge_pull(branch, checked, stop).await
     }
 
     fn kept_main(&self) -> String {

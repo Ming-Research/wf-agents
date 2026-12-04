@@ -1,0 +1,191 @@
+//! The head of the work a round of a line that changes only the project's tests began on, which what the round changed
+//! is counted from. The records' own latest head is not it: while a cell that may change the work waits for the results
+//! of calls, what another cell commits is written as no version of the head, so that head stays where it was and
+//! everything committed since would be counted as the round's. The carrier reads the work's head from git as the round
+//! begins, and says it before the round's program is started, which is kept as a [`BeganOn`].
+//!
+//! A round of a run whose rounds come one after another needs no new reading: it begins on what the round before it
+//! began on, since nothing but that run's own rounds changed the branch since. Where a round of another run came between
+//! them, the branch is read again, and what the earlier rounds of the run were sent back for is held to the head the
+//! run's first round began on.
+
+use decide::run::Unmet;
+use decide::{RunId, Seq};
+use serde::{Deserialize, Serialize};
+
+use crate::{Back, Work, sessions};
+
+/// A round of a line that changes only the project's tests began on this head of the work, at a place of its own in the
+/// order of what happened to the work, before its program was started.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BeganOn {
+    /// The place of the entry in the order of what happened to the work.
+    pub at: Seq,
+    pub run: RunId,
+    /// Which round of the run, the first being one.
+    pub round: usize,
+    /// The work's head as the round began: the branch's head without the merges on top of it that bring only main's
+    /// code; none where the branch held no change of its own.
+    pub head: Option<String>,
+}
+
+/// What the carrier does for a round of a line that changes only the project's tests, as it begins.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// The round has its entry already, as a round given again after the engine ended has: it begins on this.
+    Kept(Option<String>),
+    /// The round before it, of the same run, is the latest round of the work: it begins on what that round began on,
+    /// which is kept as its own entry.
+    Carry(Option<String>),
+    /// The head is read from the branch and kept: the run's first round, or a round after a round of another run.
+    Read,
+    /// The run began before entries of this kind were kept: nothing is kept for the round, and what it changed is
+    /// counted from the latest head the records hold, as it was.
+    Unrecorded,
+}
+
+/// How the round of this number of the run begins, as the records stand with that round begun.
+pub fn start(work: &Work, run: RunId, round: usize) -> Start {
+    let entry = |number: usize| work.began_on.iter().find(|b| b.run == run && b.round == number);
+    if let Some(own) = entry(round) {
+        return Start::Kept(own.head.clone());
+    }
+    let Some(before) = round.checked_sub(1).filter(|before| *before > 0) else {
+        return Start::Read;
+    };
+    let Some(previous) = entry(before) else {
+        return Start::Unrecorded;
+    };
+    // The latest round of the work that began before this one: the previous round of the run where no other run's
+    // round began since. A round not recorded yet is the latest of all.
+    let at = sessions::began_at(work, run, round);
+    let latest = (work.records.rounds.iter())
+        .filter(|r| at.is_none_or(|at| r.at < at))
+        .max_by_key(|r| r.at);
+    match latest {
+        Some(latest) if latest.run == run => Start::Carry(previous.head.clone()),
+        _ => Start::Read,
+    }
+}
+
+/// The head the run's first round began on: the work's head as the run began. None where the run has no entry for its
+/// first round; where it has one, that is none for a run that began with the branch holding no change of its own.
+pub fn run_began_on(work: &Work, run: RunId) -> Option<Option<String>> {
+    (work.began_on.iter())
+        .find(|b| b.run == run && b.round == 1)
+        .map(|b| b.head.clone())
+}
+
+/// The path of each file the returns of the run's rounds before this number said was changed outside the project's
+/// tests, in the order they were said, each once. A round that failed has no return and names none.
+pub fn sent_back_for(work: &Work, run: RunId, round: usize) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    for number in 1..round {
+        let Some(Back::Returned { found, .. }) = work.back.get(&(run, number)) else {
+            continue;
+        };
+        for unmet in found {
+            if let Unmet::NotATest { path } = unmet
+                && !paths.contains(path)
+            {
+                paths.push(path.clone());
+            }
+        }
+    }
+    paths
+}
+
+#[cfg(test)]
+mod tests {
+    use decide::records::Round;
+
+    use super::*;
+
+    fn began(at: u64, run: u64, round: usize, head: Option<&str>) -> BeganOn {
+        BeganOn {
+            at: Seq(at),
+            run: RunId(run),
+            round,
+            head: head.map(str::to_string),
+        }
+    }
+
+    fn work_of(rounds: &[(u64, u64)], began_on: Vec<BeganOn>) -> Work {
+        let mut work = Work::default();
+        work.records.rounds = rounds
+            .iter()
+            .map(|(at, run)| Round {
+                run: RunId(*run),
+                at: Seq(*at),
+            })
+            .collect();
+        work.began_on = began_on;
+        work
+    }
+
+    // A run's first round reads the branch; a round that has its entry is given it again; a round whose run has no
+    // entry for the round before it is of a run that began before entries were kept.
+    #[test]
+    fn a_first_round_reads_the_branch_and_a_kept_round_is_not_read_again() {
+        let work = work_of(&[(2, 7)], vec![]);
+        assert_eq!(start(&work, RunId(7), 1), Start::Read);
+        let work = work_of(&[(2, 7)], vec![began(3, 7, 1, Some("aaa"))]);
+        assert_eq!(start(&work, RunId(7), 1), Start::Kept(Some("aaa".to_string())));
+        let work = work_of(&[(2, 7), (6, 7)], vec![]);
+        assert_eq!(start(&work, RunId(7), 2), Start::Unrecorded);
+    }
+
+    // A round after a round of the same run, with no round of another run between them, goes on from what the round
+    // before began on; with a round of another run between them it reads the branch.
+    #[test]
+    fn a_round_goes_on_from_the_round_before_it_unless_another_run_came_between() {
+        let on = vec![began(3, 7, 1, Some("aaa"))];
+        let work = work_of(&[(2, 7), (6, 7)], on.clone());
+        assert_eq!(start(&work, RunId(7), 2), Start::Carry(Some("aaa".to_string())));
+        let work = work_of(&[(2, 7), (4, 9), (6, 7)], on.clone());
+        assert_eq!(start(&work, RunId(7), 2), Start::Read);
+        // A round of another run before the run's first round is no round between its own.
+        let work = work_of(&[(1, 9), (2, 7), (6, 7)], on.clone());
+        assert_eq!(start(&work, RunId(7), 2), Start::Carry(Some("aaa".to_string())));
+        // The round is not recorded yet: it is the latest of all.
+        let work = work_of(&[(2, 7)], on);
+        assert_eq!(start(&work, RunId(7), 2), Start::Carry(Some("aaa".to_string())));
+    }
+
+    // A run that began where the branch held no change of its own has an entry that says none, which is not no entry.
+    #[test]
+    fn an_entry_that_says_no_head_is_not_a_missing_entry() {
+        let work = work_of(&[(2, 7), (6, 7)], vec![began(3, 7, 1, None)]);
+        assert_eq!(start(&work, RunId(7), 2), Start::Carry(None));
+        assert_eq!(run_began_on(&work, RunId(7)), Some(None));
+        assert_eq!(run_began_on(&work, RunId(8)), None);
+    }
+
+    // The files the rounds before were sent back for are those of their returns' `NotATest`, once each, of this run.
+    #[test]
+    fn the_files_the_earlier_rounds_were_sent_back_for_are_named_once() {
+        let returned = |paths: &[&str]| Back::Returned {
+            dealt_with: Vec::new(),
+            handed: Vec::new(),
+            asks: Vec::new(),
+            found: paths
+                .iter()
+                .map(|path| Unmet::NotATest { path: path.to_string() })
+                .collect(),
+            said: Box::default(),
+            engine: Vec::new(),
+            waits_for: None,
+            read: Vec::new(),
+            seen: Vec::new(),
+            protected: std::collections::BTreeMap::new(),
+            expected: std::collections::BTreeMap::new(),
+        };
+        let mut work = Work::default();
+        work.back.insert((RunId(7), 1), returned(&["a.rs", "b.rs"]));
+        work.back.insert((RunId(7), 2), returned(&["b.rs", "c.rs"]));
+        work.back.insert((RunId(8), 1), returned(&["other.rs"]));
+        assert_eq!(sent_back_for(&work, RunId(7), 3), ["a.rs", "b.rs", "c.rs"]);
+        assert_eq!(sent_back_for(&work, RunId(7), 2), ["a.rs", "b.rs"]);
+        assert!(sent_back_for(&work, RunId(7), 1).is_empty());
+    }
+}

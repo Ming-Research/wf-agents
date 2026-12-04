@@ -265,11 +265,19 @@ impl Stop {
         }
     }
 
-    /// Says that the engine learned for certain whether a merge request it sent for this pull request landed: the one
-    /// that asked to merge `checked` where that is named, else the latest sent for the pull request that has no answer.
-    pub(crate) fn merge_settled(&self, pull: u64, checked: Option<&str>, landed: bool) {
+    /// Says that the engine learned for certain whether a merge request it sent for this pull request landed: the latest
+    /// that has no answer and asked to merge `checked`.
+    pub(crate) fn merge_settled(&self, pull: u64, checked: &str, landed: bool) {
         if let Some(hosting) = &self.hosting {
-            hosting.merge_settled(pull, checked.map(str::to_string), landed);
+            hosting.merge_settled(pull, checked.to_string(), landed);
+        }
+    }
+
+    /// Says that the engine learned for certain that no merge request it sent for this pull request landed or can: each
+    /// that has no answer is answered as not landed.
+    pub(crate) fn merges_not_landed(&self, pull: u64) {
+        if let Some(hosting) = &self.hosting {
+            hosting.merges_not_landed(pull);
         }
     }
 

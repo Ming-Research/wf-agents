@@ -308,8 +308,8 @@ pub fn faults(settings: &Settings, beside: &Agents, declaration: &Declaration, f
             let project = flow::system::lacks_project_setting(&what);
             add(format!("the system prompt of the line {line}: {what}"), project);
         }
-        // Its agents are told the paths of the tests and held to them, from the version of the work's head its run
-        // began on: with no paths neither can be done, and with no head nothing says where the run began.
+        // Its agents are told the paths of the tests and held to them: with no paths neither can be done, and with no
+        // head block a run that began before the heads its rounds began on were kept has nothing to be counted from.
         if cell.tests_only && crate::tests_only::paths(declaration).is_empty() {
             add(
                 format!(

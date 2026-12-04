@@ -37,6 +37,25 @@ pub struct Pull {
     pub from_fork: bool,
 }
 
+/// What GitHub says of a request to merge a pull request in the background.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Merging {
+    /// The request was taken: a new one, to run in the background, which `uuid` names (the answer 202 of GitHub's request
+    /// to merge).
+    Accepted { uuid: String },
+    /// A request is pending: the one `uuid` names, which asked to merge the pull request at `head`. It is what GitHub
+    /// answers a request to merge while another of the pull request has not ended (409), and what it says of a request
+    /// it was asked about that has not ended.
+    Pending { uuid: String, head: String },
+    /// The pull request is merged, and `commit` is its merge commit: the pull request was merged before this request
+    /// (the answer 200 of GitHub's request to merge), or the request asked about merged it.
+    Merged { commit: String },
+    /// The request ended without merging, for the reason GitHub gives.
+    Failed { why: String },
+    /// The pull request is in a merge queue, which will merge it or not: not a merge of the engine's.
+    Enqueued,
+}
+
 /// The most open pull requests of a repository [`Api::open_pulls`] reads.
 pub const OPEN_PULLS: usize = 1000;
 
@@ -276,8 +295,11 @@ pub trait Api: Send + Sync + 'static {
         body: &str,
     ) -> impl Future<Output = Result<Pull, Failed>> + Send;
 
-    /// Merges the pull request by the method (`squash`, `merge` or `rebase`), provided its head is the commit, the
-    /// commit the merge makes titled so and with this message under its title; gives the commit the merge made.
+    /// Asks GitHub to merge the pull request in the background, directly and not through a merge queue, by the method
+    /// (`squash`, `merge` or `rebase`), provided its head is the commit, the commit the merge makes titled so and with
+    /// this message under its title. GitHub says it took the request ([`Merging::Accepted`]), that another request of the
+    /// pull request is pending ([`Merging::Pending`]), that the pull request is merged already, or is in a merge queue;
+    /// it refuses a pull request it cannot merge, as a closed one or a draft.
     fn merge(
         &self,
         number: u64,
@@ -285,7 +307,11 @@ pub trait Api: Send + Sync + 'static {
         method: &str,
         title: &str,
         message: &str,
-    ) -> impl Future<Output = Result<String, Failed>> + Send;
+    ) -> impl Future<Output = Result<Merging, Failed>> + Send;
+
+    /// What became of the merge request of the pull request that GitHub named by this id: pending, merged, in a queue or
+    /// failed. GitHub keeps what it says of a request for a day after the request's last change.
+    fn merge_result(&self, number: u64, uuid: &str) -> impl Future<Output = Result<Merging, Failed>> + Send;
 
     /// Deletes the branch of the repository; a branch that is not there is no fault.
     fn delete(&self, branch: &str) -> impl Future<Output = Result<(), Failed>> + Send;
