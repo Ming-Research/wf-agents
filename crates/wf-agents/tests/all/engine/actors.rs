@@ -3,14 +3,8 @@
 
 use crate::engine::{Engine, Place, SCRIPT};
 
-// A command that acts on an item or a work carries the name of its session, and the engine refuses one that has none,
-// saying how to give it; what a session did is said by `show`, with the reason it gave, and by `changes`, which also
-// lists a text it rewrote. Fails where a command with no session is taken, where a text is written with no reason, or
-// where `show` or `changes` leave out who did a thing or give another.
-#[test]
-fn a_command_is_kept_with_the_session_that_ran_it_and_is_refused_with_none_and_show_and_changes_say_who() {
-    let place = Place::new(SCRIPT);
-    let engine = Engine::start(&place);
+/// Adds the item of the work these tests act on, as the architect's session, and gives the number of its root.
+fn added(engine: &Engine) -> String {
     let home = engine.home();
     engine.says(&[
         "add",
@@ -25,8 +19,16 @@ fn a_command_is_kept_with_the_session_that_ran_it_and_is_refused_with_none_and_s
         "--write",
         "request=Greet the user, please.",
     ]);
+    home
+}
 
-    // With no session named, an act on an item or a work is refused with how to name one, and nothing is done.
+// A command that acts on an item or a work and carries no session name is refused, saying how to give one, and does
+// nothing; what only looks needs no name. Fails where a command with no session is taken.
+#[test]
+fn a_command_that_acts_with_no_session_is_refused_saying_how_to_name_one_and_looking_needs_none() {
+    let place = Place::new(SCRIPT);
+    let engine = Engine::start(&place);
+    let home = added(&engine);
     let out = engine.command_in(None, &["pause", "2"]);
     assert!(!out.status.success());
     let said = String::from_utf8(out.stderr).expect("the refusal is text");
@@ -51,10 +53,16 @@ fn a_command_is_kept_with_the_session_that_ran_it_and_is_refused_with_none_and_s
     assert!(!out.status.success());
     let said = String::from_utf8(out.stderr).expect("the refusal is text");
     assert!(said.contains("names nobody"), "{said}");
-    // What only looks needs no name.
     assert!(engine.command_in(None, &["show", "2"]).status.success());
+}
 
-    // A session lets the work on and another pauses it: the work says by whom, each at its own time.
+// What a session did to a work is said by `show` with who did it, each at its own time, and the add of its item with
+// who added it. Fails where `show` leaves out who or gives another, for the pause, the letting on or the add.
+#[test]
+fn show_says_who_added_the_item_and_who_paused_and_let_on_the_work_with_the_reason() {
+    let place = Place::new(SCRIPT);
+    let engine = Engine::start(&place);
+    added(&engine);
     assert!(engine.command_in(Some("assistant"), &["resume", "2"]).status.success());
     assert!(
         engine
@@ -64,16 +72,25 @@ fn a_command_is_kept_with_the_session_that_ran_it_and_is_refused_with_none_and_s
     );
     let shown = engine.says(&["show", "2"]);
     assert!(shown.contains("Paused: by the session architect."), "{shown}");
+    assert!(
+        shown.contains("was added as \"Greet the user\" at level 1, by the session architect"),
+        "{shown}"
+    );
     let history = engine.says(&["show", "2", "history"]);
     assert!(history.contains(": let on, by the session assistant\n"), "{history}");
     assert!(
         history.contains(": paused, by the session architect, because \"Wait for the review.\"\n"),
         "{history}"
     );
-    // What the add wrote, before a session was told apart from the owner, is the architect's session here.
-    assert!(history.contains(", by the session architect"), "{history}");
+}
 
-    // A text is written with its reason, which `changes` lists with who wrote it; one with none is refused.
+// A text is written with its reason, which `changes` lists with who wrote it and `show` history says; one with no
+// reason is refused. Fails where a text is written with none, or `changes` or `show` leave out who or why.
+#[test]
+fn a_text_is_written_with_its_reason_and_changes_and_show_say_who_wrote_it_and_why() {
+    let place = Place::new(SCRIPT);
+    let engine = Engine::start(&place);
+    added(&engine);
     let refused = engine.refuses(&["write", "2", "opinions", "--text", "Keep it short."]);
     assert!(refused.contains("says why it is written"), "{refused}");
     engine.says(&[

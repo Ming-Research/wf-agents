@@ -47,7 +47,7 @@ fn an_item_not_begun_is_retitled_made_to_wait_cancelled_and_reopened_saying_why_
     );
     let shown = engine.says(&["show", "4"]);
     assert!(
-        shown.contains("\nItem #4 was added as \"Say goodbye\" at level 1; changed since:\n"),
+        shown.contains("\nItem #4 was added as \"Say goodbye\" at level 1, by the session architect; changed since:\n"),
         "{shown}"
     );
     assert!(

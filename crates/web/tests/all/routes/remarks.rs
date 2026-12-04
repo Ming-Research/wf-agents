@@ -13,7 +13,7 @@ use service::{Round, RoundReply, Rounds, Scripted};
 use store::Store;
 
 use crate::routes::acts::trial_with_words;
-use crate::routes::{Running, START, add_item, get_json, levels, pass, post, running_compiled};
+use crate::routes::{Running, START, add_item, get_json, levels, pass, post, post_as, running_compiled};
 
 const ACTS: &str = "/api/v1/works/2/acts";
 
@@ -175,14 +175,15 @@ async fn a_remark_is_given_with_its_question_and_changes_nothing_the_page_counts
     assert_eq!(remarks(router, "scope", 1, "建议选 1。\n\n它改得少。").await, taken);
     assert_eq!(
         question(router, "scope").await.1,
-        json!({ "version": 1, "at": START + 2000, "text": "建议选 1。\n\n它改得少。" })
+        json!({ "version": 1, "at": START + 2000, "text": "建议选 1。\n\n它改得少。", "actor": "Owner" })
     );
     assert_eq!(question(router, "bench").await.1, Value::Null, "the other has none");
     pass(500).await;
-    assert_eq!(remarks(router, "scope", 1, "Take 2.").await, taken);
+    let again = json!({ "kind": "remark", "question": "scope", "version": 1, "text": "Take 2." });
+    assert_eq!(post_as(router, ACTS, &again, Some("session:architect")).await, taken);
     assert_eq!(
         question(router, "scope").await.1,
-        json!({ "version": 1, "at": START + 2500, "text": "Take 2." }),
+        json!({ "version": 1, "at": START + 2500, "text": "Take 2.", "actor": { "Session": "architect" } }),
         "the last written stands"
     );
     assert_eq!(counted(router).await, before);
@@ -191,7 +192,10 @@ async fn a_remark_is_given_with_its_question_and_changes_nothing_the_page_counts
     pass(1000).await;
     assert_eq!(
         question(router, "scope").await,
-        (json!(3), json!({ "version": 1, "at": START + 2500, "text": "Take 2." }))
+        (
+            json!(3),
+            json!({ "version": 1, "at": START + 2500, "text": "Take 2.", "actor": { "Session": "architect" } })
+        )
     );
 }
 
@@ -356,4 +360,32 @@ async fn a_request_held_open_is_answered_as_a_question_is_asked_anew() {
     assert!(held.is_finished(), "a question asked anew woke no held request");
     let answer = held.await.unwrap();
     assert_eq!(missed(&answer), [[("scope".to_string(), 2)]], "{answer}");
+}
+
+// Reference: `wf-agents show` and the page say who added an item, who answered a question and who remarked on it, each
+// as it was kept: the add and an answer of the owner's page are the owner's, an answer a session gave is that session's.
+// Fails where the add, the answer or the remark reads as another maker or none.
+#[tokio::test(start_paused = true)]
+async fn the_add_an_answer_and_a_remark_are_given_with_who_made_them() {
+    let running = asking(vec![vec![asked("scope", true), asked("bench", false)]]).await;
+    let router = &running.router;
+    pass(1000).await;
+    let page = get_json(router, "/api/v1/works/2").await;
+    assert_eq!(page["history"]["first"]["by"], json!("Owner"), "{page}");
+    let taken = (StatusCode::NO_CONTENT, Value::Null);
+    let answer = |question: &str| json!({ "kind": "answer", "question": question, "version": 1, "option": 1 });
+    assert_eq!(
+        post_as(router, ACTS, &answer("scope"), Some("session:assistant")).await,
+        taken
+    );
+    assert_eq!(post(router, ACTS, &answer("bench")).await, taken);
+    let page = get_json(router, "/api/v1/works/2").await;
+    let actor = |name: &str| {
+        let q = (page["questions"].as_array().unwrap().iter())
+            .find(|q| q["name"] == name)
+            .unwrap_or_else(|| panic!("no question {name}: {page}"));
+        q["answer"]["actor"].clone()
+    };
+    assert_eq!(actor("scope"), json!({ "Session": "assistant" }));
+    assert_eq!(actor("bench"), json!("Owner"));
 }

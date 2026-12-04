@@ -132,7 +132,7 @@ fn question(q: &QuestionPage, whole: bool) -> Vec<String> {
             // an answer's optional reason is left out, and the empty first line is only of a blank ask since `ask` is
             // none only for a withdrawn question, which returns earlier.
             let why = a.why.as_deref().map_or_else(String::new, |why| format!(": \"{why}\""));
-            format!("    answered {}{why}", a.option)
+            format!("    answered {}{why}, by {}", a.option, who(a.actor.as_ref()))
         }
         None => match q.version {
             Some(number) => format!("    unanswered: wf-agents answer <work> {} {number} <option>", q.name),
@@ -150,7 +150,11 @@ fn remark(q: &QuestionPage, whole: bool) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(remark) = &q.remark {
         let before = if q.remarked() { "" } else { " on what was asked before" };
-        let head = format!("    remark{before}, {}:", utc(remark.at));
+        let head = format!(
+            "    remark{before}, {}, by {}:",
+            utc(remark.at),
+            who(remark.actor.as_ref())
+        );
         let text = remark.text.trim();
         let first = first_line(text);
         match (whole, first == text) {
@@ -708,9 +712,10 @@ fn added(history: &ItemHistory, unchanged: bool) -> String {
         None => tags,
     };
     format!(
-        "was added as \"{}\" at {}{after}{tags}{}",
+        "was added as \"{}\" at {}{after}{tags}, by {}{}",
         first.title,
         level(first.level.as_deref()),
+        who(first.by.as_ref()),
         if unchanged {
             ", and has not changed."
         } else {
@@ -1088,6 +1093,7 @@ mod tests {
             version,
             at: 0,
             text: text.to_string(),
+            actor: Some(service::Actor::Session("architect".to_string())),
         })
     }
 
@@ -1098,6 +1104,49 @@ mod tests {
 
     const NONE_YET: &str = "    no remark on it yet: wf-agents remark <work> scope 2 --text TEXT";
 
+    // The answer to a question, the remark on it and the add of an item are each said with who made them, as the engine
+    // kept it; where no one was kept they say so, and none of them reads as the owner's. Fails where one leaves out who,
+    // says another maker, or says the owner for none.
+    #[test]
+    fn an_answer_a_remark_and_the_add_say_who_made_them_and_say_not_kept_for_none() {
+        let said = |answer: Option<service::Actor>, remark: Option<service::Actor>| {
+            let mut page = scope(remark_of(Some(2), "Take 1."));
+            page.remark.as_mut().expect("the remark").actor = remark;
+            page.answer = Some(web::works::AnswerPage {
+                option: 1,
+                at: 5,
+                why: None,
+                actor: answer,
+            });
+            question(&page, false)
+        };
+        let lines = said(
+            Some(service::Actor::Session("assistant".to_string())),
+            Some(service::Actor::Owner),
+        );
+        assert!(
+            lines.contains(&"    answered 1, by the session assistant".to_string()),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&"    remark, 1970-01-01 00:00 UTC, by the owner: Take 1.".to_string()),
+            "{lines:?}"
+        );
+        let lines = said(None, None);
+        assert!(
+            lines.contains(&"    answered 1, by someone who was not kept".to_string()),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&"    remark, 1970-01-01 00:00 UTC, by someone who was not kept: Take 1.".to_string()),
+            "{lines:?}"
+        );
+        let mut history = item(1, false, &[], &[]).history;
+        assert!(added(&history, true).contains("at level 1, by someone who was not kept, and has not changed."));
+        history.first.by = Some(service::Actor::Session("architect".to_string()));
+        assert!(added(&history, false).ends_with("at level 1, by the session architect; changed since:"));
+    }
+
     // Reference: `wf-agents help show` and `help remark`: under each question its remark, when it was written and that
     // it is on what was asked before where the question was asked anew since; and that its latest version has none,
     // with how to write one, where it stands unanswered. Fails where a remark on an earlier version is taken for one on
@@ -1107,13 +1156,13 @@ mod tests {
         assert_eq!(remark_lines(&scope(None), false), [NONE_YET]);
         assert_eq!(
             remark_lines(&scope(remark_of(Some(2), "Take 1.")), false),
-            ["    remark, 1970-01-01 00:00 UTC: Take 1."]
+            ["    remark, 1970-01-01 00:00 UTC, by the session architect: Take 1."]
         );
         for earlier in [Some(1), None] {
             assert_eq!(
                 remark_lines(&scope(remark_of(earlier, "Take 1.")), false),
                 [
-                    "    remark on what was asked before, 1970-01-01 00:00 UTC: Take 1.",
+                    "    remark on what was asked before, 1970-01-01 00:00 UTC, by the session architect: Take 1.",
                     NONE_YET
                 ]
             );
@@ -1124,13 +1173,14 @@ mod tests {
                 option: 1,
                 at: 5,
                 why: None,
+                actor: Some(service::Actor::Owner),
             }),
             ..scope(remark)
         };
         assert_eq!(remark_lines(&answered(None), false), Vec::<String>::new());
         assert_eq!(
             remark_lines(&answered(remark_of(Some(2), "Take 1.")), false),
-            ["    remark, 1970-01-01 00:00 UTC: Take 1."]
+            ["    remark, 1970-01-01 00:00 UTC, by the session architect: Take 1."]
         );
         // No version of its cell's questions names it, so none can be written on it.
         let unnamed = QuestionPage {
@@ -1148,12 +1198,14 @@ mod tests {
         let lines = scope(remark_of(Some(2), "Take 1.\n\nIt is short.\n"));
         assert_eq!(
             remark_lines(&lines, false),
-            ["    remark, 1970-01-01 00:00 UTC: Take 1. (cut: wf-agents show <work> questions)"]
+            [
+                "    remark, 1970-01-01 00:00 UTC, by the session architect: Take 1. (cut: wf-agents show <work> questions)"
+            ]
         );
         assert_eq!(
             remark_lines(&lines, true),
             [
-                "    remark, 1970-01-01 00:00 UTC:",
+                "    remark, 1970-01-01 00:00 UTC, by the session architect:",
                 "      Take 1.",
                 "      ",
                 "      It is short."

@@ -326,6 +326,9 @@ pub struct FirstItem {
     /// None for an item added continuing nothing, and then left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continues: Option<Continues>,
+    /// Who added it, where that was kept: the maker of the work's first pause, which the add writes.
+    #[serde(default)]
+    pub by: Option<work::Actor>,
 }
 
 /// A change made to an item, at this time, and why, as whoever made it said; none for a change kept before changes
@@ -1142,6 +1145,9 @@ pub struct AnswerPage {
     pub option: u64,
     pub at: u64,
     pub why: Option<String>,
+    /// Who answered, where that was kept.
+    #[serde(default)]
+    pub actor: Option<work::Actor>,
 }
 
 /// The architect's remark on a question: the version it is on, by its number among the versions of the questions of the
@@ -1153,6 +1159,9 @@ pub struct RemarkPage {
     pub version: Option<u64>,
     pub at: u64,
     pub text: String,
+    /// Who wrote it, where that was kept.
+    #[serde(default)]
+    pub actor: Option<work::Actor>,
 }
 
 impl QuestionPage {
@@ -1234,6 +1243,7 @@ impl QuestionPage {
                             })?
                             .0,
                         text: remark.text.clone(),
+                        actor: actor_of(work, remark.at),
                     }),
                     None => None,
                 };
@@ -1251,6 +1261,7 @@ impl QuestionPage {
                         option: a.option,
                         at: a.at.0,
                         why: a.why.clone(),
+                        actor: actor_of(work, a.at),
                     }),
                     remark,
                     skipped,
@@ -2516,7 +2527,7 @@ impl Item {
             main_dependent: driver.main_dependent(kept.item.number).map(|main| main.0),
             tags: kept.item.tags.clone(),
             continues: kept.item.continues.as_ref().map(Continues::of),
-            history: ItemHistory::of(kept.item),
+            history: ItemHistory::of(kept.item, added_by(kept.work)),
             work,
         }
     }
@@ -2524,7 +2535,7 @@ impl Item {
 
 impl ItemHistory {
     /// What the item was as it was added, and each change made to it since.
-    pub fn of(item: &store::Item) -> ItemHistory {
+    pub fn of(item: &store::Item, added_by: Option<work::Actor>) -> ItemHistory {
         let first = &item.first;
         ItemHistory {
             first: FirstItem {
@@ -2533,6 +2544,7 @@ impl ItemHistory {
                 depends_on: first.depends_on.iter().map(|on| on.0).collect(),
                 tags: first.tags.clone(),
                 continues: first.continues.as_ref().map(Continues::of),
+                by: added_by,
             },
             changes: (item.changes.iter())
                 .map(|change| ItemChange {
@@ -3778,7 +3790,7 @@ impl WorkPage {
             level: kept.item.level.clone(),
             project: kept.item.project.clone(),
             tags: kept.item.tags.clone(),
-            history: ItemHistory::of(kept.item),
+            history: ItemHistory::of(kept.item, added_by(kept.work)),
             dependencies: Dependencies::of(kept.item, driver),
             outline: OutlineView::of(kept.on.outline(), &kept.flow.card, records, &|id| {
                 kept.came_from(id).cloned()
@@ -4122,6 +4134,14 @@ pub(crate) fn time(work: &Work, at: Seq) -> Result<u64, Broken> {
 }
 
 /// Who did the thing a person's entry at this place belongs to: none where it was kept before who did it was kept.
+/// Who added the item of the work: who made the work's first pause, which the add writes; none where it was not kept.
+pub(crate) fn added_by(work: &Work) -> Option<work::Actor> {
+    // default: a work with no pause has no add to say who made; the add always writes one, so this is a work kept
+    // before pauses were told apart, whose maker was not kept either.
+    let first = work.records.pauses.first()?;
+    actor_of(work, first.at)
+}
+
 pub(crate) fn actor_of(work: &Work, at: Seq) -> Option<work::Actor> {
     work.acted_for(at).map(|acted| acted.by.clone())
 }
@@ -4910,6 +4930,7 @@ pub(crate) mod tests {
                     version,
                     at: 1,
                     text: "Take 1.".to_string(),
+                    actor: None,
                 }),
                 skipped: None,
             }
@@ -4948,6 +4969,7 @@ pub(crate) mod tests {
                 option: 1,
                 at: 0,
                 why: None,
+                actor: None,
             }),
             ..question("answered")
         };
