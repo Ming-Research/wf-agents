@@ -285,7 +285,16 @@ fn a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop() {
 fn probe_the_time_of_the_stops_history() {
     use std::sync::atomic::Ordering::Relaxed;
     use std::time::Instant;
-    let names = ["reopen", "check", "kept_works", "attention", "lift"];
+    let names = [
+        "reopen",
+        "check",
+        "kept_works",
+        "attention",
+        "lift",
+        "store_open",
+        "driver_open",
+        "unused",
+    ];
     let mut out = String::new();
     let report = |label: &str, out: &mut String| {
         for (i, n) in names.iter().enumerate() {

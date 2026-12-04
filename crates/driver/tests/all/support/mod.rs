@@ -777,25 +777,28 @@ pub fn open_with_policy(
     tests_tool: Option<flow::agents::Tool>,
     now: Time,
 ) -> (Opened, Arc<Mutex<Calls>>) {
-    let (store, calls) = Failing::new(db.open());
+    let t = std::time::Instant::now();
+    let opened_store = db.open();
+    lap(5, t);
+    let (store, calls) = Failing::new(opened_store);
     calls.lock().expect("the calls are noted").plan = plan;
     // The flow of the homes the items of a store stand under, where the test brings none.
     let mut flows = flows;
     if !flows.iter().any(|flow| flow.name == "deliver") {
         flows.push(deliver());
     }
-    (
-        Driver::open(
-            Box::new(store),
-            flows,
-            slots,
-            policy,
-            tests_tool,
-            now,
-            driver::Launch::new("test"),
-        ),
-        calls,
-    )
+    let t = std::time::Instant::now();
+    let opened = Driver::open(
+        Box::new(store),
+        flows,
+        slots,
+        policy,
+        tests_tool,
+        now,
+        driver::Launch::new("test"),
+    );
+    lap(6, t);
+    (opened, calls)
 }
 
 /// The slots of the driver in the tests that do not count them: more than any of them has works.
@@ -2814,8 +2817,8 @@ pub fn pause_of(h: &H, work: WorkNumber) -> Option<(Pauser, Option<u64>)> {
     decide::pause(&kept.work.records).map(|pause| (pause.by, pause.batch))
 }
 
-pub static LAPS: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
-pub static COUNTS: [std::sync::atomic::AtomicU64; 5] = [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+pub static LAPS: [std::sync::atomic::AtomicU64; 8] = [const { std::sync::atomic::AtomicU64::new(0) }; 8];
+pub static COUNTS: [std::sync::atomic::AtomicU64; 8] = [const { std::sync::atomic::AtomicU64::new(0) }; 8];
 
 pub fn lap(i: usize, t: std::time::Instant) {
     LAPS[i].fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
