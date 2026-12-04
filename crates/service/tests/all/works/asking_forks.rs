@@ -350,9 +350,9 @@ async fn the_result_says_the_cache_and_the_cost_in_the_files_words_and_fills_no_
     }
 }
 
-// Reads: `wf-agents fork` refuses a question that says nothing before it asks a fork (`crates/web/src/interface.rs`, "The
-// question says nothing."), so that no fork is paid for with nothing to answer. The tool is the same ask by another way
-// in, and a question of only blanks is no more a question there. Fails where the tool asks the fork.
+// Reads: `wf-agents fork` refuses a question that says nothing before it asks a fork (`fork_of` in `crates/service/src/lib.rs`,
+// "The question says nothing."), so that no fork is paid for with nothing to answer. The tool is the same ask by another
+// way in, and a question of only blanks is no more a question there. Fails where the tool asks the fork.
 #[tokio::test(start_paused = true)]
 async fn a_request_whose_question_says_nothing_asks_no_fork() {
     let request = r#"{"work": 2, "run": 1, "into": "found", "question": "  \n "}"#;
