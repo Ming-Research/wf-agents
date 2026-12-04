@@ -256,7 +256,7 @@ struct Case {
 /// The most steps one case cuts. A play replays the whole history and then restarts the driver and checks all that the
 /// store holds after each step it cuts, so the steps that make `n` calls are cut by several cases where there are
 /// more, each taking every few-th of them, and a play of the history still cuts steps after the cuts of earlier steps.
-const STEPS_A_CASE: usize = 12;
+const STEPS_A_CASE: usize = 17;
 
 /// What a case costs, in steps cut: replaying the history with no cut costs about as much as this many.
 const REPLAY: usize = 4;
@@ -343,7 +343,7 @@ fn cut_share(shares: usize, i: usize) {
 
 /// How many tests share the cases ([`cases`]), each a function of the module below that gives [`cut_share`] its own
 /// number; `every_share_of_the_cases_of_a_stopped_history_has_a_test` holds that none is missing.
-const SHARES: usize = 12;
+const SHARES: usize = 10;
 
 /// A history stopped at any call of the store ends as it does with no stop: each case of it, in a share of its own.
 mod a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop {
