@@ -2720,7 +2720,10 @@ pub fn read_files(root: &Path) -> Result<Held, String> {
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| HELD_EXTENSIONS.contains(&e))
             {
-                held.insert(within, text(&path)?);
+                held.insert(
+                    within,
+                    fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?,
+                );
             }
         }
         Ok(())
