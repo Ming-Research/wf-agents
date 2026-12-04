@@ -1495,7 +1495,7 @@ describe('what is new to the owner, and what the owner has not read, in the wind
 
   it("draws each reply the engine says the owner has not read across the window with the word Unread and a clock, the others with a tick, and the owner's words with neither", async () => {
     const { el } = await panel([]);
-    const replies = [...el.querySelectorAll('.cw-message[data-reply]')];
+    const replies = [...el.querySelectorAll<HTMLElement>('.cw-message[data-reply]')];
     expect(
       replies.map((m) => [
         m.getAttribute('data-reply'),
@@ -1994,9 +1994,10 @@ describe('the talk with the architect in the window', () => {
     // Each mark says whether the one the message is for has taken it in: the architect answered the owner's first words
     // and not the last, and the owner has read the architect's.
     expect(marks(el)).toEqual([TALK_WORDS.answered, REPLY_READ.read, TALK_WORDS.waiting]);
+    // Only the owner's own words carry a drawn mark; the architect's is told by its words and its ground alone.
     expect(talkMessages(el).map((m) => m.querySelector('svg')?.getAttribute('class'))).toEqual([
       'cw-taken',
-      'cw-taken',
+      undefined,
       'cw-waiting',
     ]);
     // The talk is no message of the cells: nothing of it is drawn in Agents.
