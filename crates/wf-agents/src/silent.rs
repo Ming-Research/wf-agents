@@ -761,7 +761,6 @@ fn sources(root: &Path) -> Vec<PathBuf> {
     let declaration = text_of(&root.join("wf-agents.toml"));
     let tests = declared_tests(&declaration).unwrap_or_else(|why| panic!("wf-agents.toml: {why}"));
     let mut specs = vec![":(glob)crates/**/*.rs".to_string()];
-    specs.push(":(exclude)crates/wf-agents/src/names.rs".to_string());
     specs.extend(
         tests
             .iter()
@@ -833,14 +832,14 @@ fn path_attr(attrs: &[Attribute]) -> Option<String> {
     attrs
         .iter()
         .find(|attr| attr.path().is_ident("path"))
-        .and_then(|attr| match &attr.meta {
+        .map(|attr| match &attr.meta {
             Meta::NameValue(MetaNameValue {
                 value: Expr::Lit(ExprLit {
                     lit: Lit::Str(text), ..
                 }),
                 ..
-            }) => Some(text.value()),
-            _ => None,
+            }) => text.value(),
+            _ => String::new(),
         })
 }
 
