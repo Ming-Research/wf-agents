@@ -221,7 +221,7 @@ fn reopened(s: &mut S, policy: Policy) -> Vec<Todo> {
         vec![s.flow.clone(), deliver()],
         SLOTS,
         Some(policy),
-        None,
+        driver::ToolWords::default(),
         now,
         driver::Launch::new("test"),
     )
@@ -317,7 +317,7 @@ impl S {
             vec![flow.clone(), deliver()],
             SLOTS,
             Some(policy),
-            None,
+            driver::ToolWords::default(),
             Time(START),
             driver::Launch::new("test"),
         )
@@ -1463,7 +1463,7 @@ fn opened_again(s: &mut S, policy: Policy) {
         vec![s.flow.clone(), deliver()],
         SLOTS,
         Some(policy),
-        None,
+        driver::ToolWords::default(),
         Time(s.clock),
         driver::Launch::new("test"),
     )

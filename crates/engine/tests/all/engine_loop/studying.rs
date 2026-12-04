@@ -22,7 +22,7 @@ fn study() -> Compiled {
     let has = Has {
         sources: names(&["answer", "asked", "dependencies", "handed_in", "start", "tree", "words"]),
         acts: names(&["start", "conclude"]),
-        tools: names(&["query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version"]),
         ..Default::default()
     };
     compile(&source, &has)

@@ -2255,19 +2255,22 @@ impl Message {
 }
 
 /// A fork of a round's session asked by whoever plans the work (design document `testing`, 27): the round, the run's
-/// last that ran where none is named, and the question.
+/// last that ran where none is named, the question, and the block of its return the fork writes its answer in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ForkAsked {
     #[serde(default)]
     pub round: Option<usize>,
     pub question: String,
+    pub into: String,
 }
 
 /// What a fork answered, as the engine's carrier gives it ([`service::Forked`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ForkPage {
+    /// The block of its return the fork was asked to write its answer in.
+    pub into: String,
     /// Its return, as JSON text, where it wrote one; else nothing.
     pub answer: Option<String>,
     /// What its program said at its end.
@@ -2311,6 +2314,7 @@ pub enum ForkInstead {
 impl ForkPage {
     pub fn of(forked: service::Forked) -> ForkPage {
         ForkPage {
+            into: forked.into,
             answer: forked.answer,
             text: forked.text,
             usd_micros: forked.took.usd_micros,
@@ -6591,7 +6595,7 @@ pub(crate) mod tests {
             vec![flow, only_delivers()],
             2,
             None,
-            None,
+            driver::ToolWords::default(),
             Time(1000),
             driver::Launch::new("test"),
         )

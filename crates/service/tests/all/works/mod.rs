@@ -9,6 +9,7 @@
 
 mod accounts;
 mod acts;
+mod asking_forks;
 mod cancelling;
 mod continuing;
 mod contract;
@@ -226,6 +227,8 @@ type Pings = Arc<Mutex<Vec<(Ping, PingReply)>>>;
 /// with them and with those the engine ended on.
 #[derive(Clone, Default)]
 struct Forks {
+    /// The words of the tool `fork`, where a cell of the work may ask a fork by it.
+    tool: Option<flow::agents::Tool>,
     answers: Arc<Mutex<std::collections::VecDeque<Result<service::Forked, service::ForkFailed>>>>,
     asked: Arc<Mutex<Vec<service::Fork>>>,
     script: Arc<Mutex<ForkScript>>,
@@ -348,14 +351,23 @@ impl Trial {
     /// The loop as [`Trial::opened`] opens it, the result of a call the engine ends itself being these words.
     fn opened_with(
         script: Script,
+        carried: (Option<Pings>, Option<Arc<dyn service::Outside>>),
+        calls: flow::agents::Calls,
+    ) -> Trial {
+        Trial::opened_by(script, carried, calls, Forks::default())
+    }
+
+    /// The loop as [`Trial::opened_with`] opens it, its forks being these.
+    fn opened_by(
+        script: Script,
         (pings, outside): (Option<Pings>, Option<Arc<dyn service::Outside>>),
         calls: flow::agents::Calls,
+        forks: Forks,
     ) -> Trial {
         let dir = tempfile::tempdir().expect("a directory for the store");
         let path = dir.path().join("store.sqlite");
         let clock = Arc::new(TokioClock::new(START));
         let handed = Arc::new(Mutex::new(BTreeSet::new()));
-        let forks = Forks::default();
         let carried = (pings.as_ref(), outside.as_ref(), &forks);
         let (service, inbox) = open(&path, &script, &clock, &handed, carried, &calls);
         let trial = Trial {
@@ -467,7 +479,11 @@ impl Trial {
             Message::Happened { work, event } => (work, event),
             // The time a wait was for has come: the loop takes it as it comes, and nothing more is said of it.
             // So is what a look or a call said of an account's usage.
-            message @ (Message::Due { .. } | Message::Tick { .. } | Message::Looked { .. } | Message::Usage { .. }) => {
+            message @ (Message::Due { .. }
+            | Message::Tick { .. }
+            | Message::Looked { .. }
+            | Message::Usage { .. }
+            | Message::ForkBegins { .. }) => {
                 self.service.take(message).expect("the loop takes it");
                 self.steps += 1;
                 self.check();
@@ -702,13 +718,21 @@ fn carried(driver: &driver::Driver, todo: &Todo) -> Option<Unit> {
                 kept.work.records.rounds.iter().filter(|r| r.run == *run).count(),
             ))
         }
+        // The loop carries out a call of the tool `fork` itself, so that no carrier is handed it, or its withdrawing.
+        Effect::Call {
+            what: Call::Asked(Ask::Tool { name, .. }),
+            ..
+        } if name == driver::timed::FORK => None,
         Effect::Call {
             call,
             what: Call::Asked(Ask::Tool { .. }),
             ..
         } => Some(Unit::Call(work, *call)),
         Effect::Call { .. } => None,
-        Effect::Withdraw { call } => Some(Unit::Call(work, *call)),
+        Effect::Withdraw { call } => match driver.work(work)?.work.calls.get(call) {
+            Some(Call::Asked(Ask::Tool { name, .. })) if name == driver::timed::FORK => None,
+            _ => Some(Unit::Call(work, *call)),
+        },
         Effect::Release { .. } => Some(Unit::Release(work)),
         // A ping is carried out beside the rounds, and is no unit of one.
         Effect::Ping { .. } => None,
@@ -754,6 +778,7 @@ fn open(
         tokens: Arc::new(service::KeptTokens::new()),
         calls: calls.clone(),
         tests_tool: None,
+        fork_tool: forks.tool.clone(),
     };
     let clock: Arc<dyn service::Clock> = clock.clone();
     Service::open(

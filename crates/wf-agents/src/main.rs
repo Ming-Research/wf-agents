@@ -679,6 +679,10 @@ enum Command {
         /// The file that holds the question.
         #[arg(long)]
         question: PathBuf,
+        /// The block of the session's return that holds a text, in which the fork writes its answer, and says why
+        /// where it has nothing to point out.
+        #[arg(long)]
+        into: String,
         #[command(flatten)]
         at: At,
     },
@@ -860,6 +864,10 @@ enum FlowCommand {
         /// out where none is given.
         #[arg(long)]
         project: Option<PathBuf>,
+        /// Only the situation each cell is first entered in, and how many words and characters it is first sent: the
+        /// search ends once each cell was entered, and a cell it found no first entry of is said and fails the command.
+        #[arg(long)]
+        first: bool,
     },
 }
 
@@ -891,12 +899,15 @@ fn main() -> ExitCode {
             out,
             cell,
             project,
+            first,
         }) => {
             let asked = situations::Asked {
                 dir: &dir,
                 out: &out,
                 cell: cell.as_deref(),
                 project: project.as_deref(),
+                first,
+                bounds: context::witness::BOUNDS,
             };
             match situations::write(&asked, &has(&dir)) {
                 Ok(said) => {
@@ -1204,6 +1215,7 @@ fn main() -> ExitCode {
             run,
             round,
             question,
+            into,
             at,
         } => match std::fs::read_to_string(&question) {
             Ok(question) => talk::ask(
@@ -1213,6 +1225,7 @@ fn main() -> ExitCode {
                     run,
                     round,
                     question,
+                    into,
                 },
             ),
             Err(e) => {
@@ -1304,10 +1317,10 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 /// `expected_files`, handed in by the round of a line that may change the work as it ends, where the work's branch changes
 /// a file of the project's expected values; `test_times`,
 /// written by the engine's driver as a call of `run_tests` of the work ends, from what the work's runs of the project's
-/// CI said of how long its tests took, and `test_runs`, written by it as each of those calls ends, what the call asked
-/// for and gave; and `words`, written by the engine's loop as the owner speaks to a cell, the
+/// CI said of how long its tests took, `test_runs`, written by it as each of those calls ends, what the call asked
+/// for and gave, and `fork_runs`, written by it as each call of `fork` ends, the same; and `words`, written by the engine's loop as the owner speaks to a cell, the
 /// cell's own words.
-const SOURCES: [&str; 12] = [
+const SOURCES: [&str; 13] = [
     "answer",
     "asked",
     "dependencies",
@@ -1316,6 +1329,7 @@ const SOURCES: [&str; 12] = [
     "head",
     "main",
     "start",
+    "fork_runs",
     "test_runs",
     "test_times",
     "tree",
@@ -1329,10 +1343,12 @@ const SOURCES: [&str; 12] = [
 const ACTS: [&str; 6] = ["start", "check", "mergeable", "merge", "deliver", "conclude"];
 
 /// The names of the tools an agent may ask the engine for in its return: `query`, one read-only query on the engine's
-/// records, and `run_tests`, which runs named tests and checks, or all of them, where the host checks the work. A cell
+/// records, `run_tests`, which runs named tests and checks, or all of them, where the host checks the work, `version`,
+/// which gives a version of a datum the cell is given, and `fork`, which asks a fork of a round of a work that has
+/// ended a question. A cell
 /// may name them; the system prompt of its line tells of those its flow names, with their words beside the flows
 /// (`agents/tools/`), and the form of the return holds them.
-const TOOLS: [&str; 3] = ["query", "run_tests", "version"];
+const TOOLS: [&str; 4] = ["fork", "query", "run_tests", "version"];
 
 /// The agents' programs the engine may run its rounds with, by their names: Claude's command line, which is also the
 /// program of every record kept before the records named a program, and Codex's command line.
