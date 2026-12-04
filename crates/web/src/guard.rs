@@ -96,14 +96,19 @@ pub(crate) async fn actor(request: Request, next: Next) -> Response {
 
 /// As [`actor`], for a route some of whose acts keep no one, such as the engine's switches: a request that names
 /// nobody goes on with no actor, and the route refuses it for the acts that keep who made them; one that names an
-/// actor that cannot be is refused all the same.
+/// actor that cannot be, or whose header is not plain ASCII text, is refused all the same.
 pub(crate) async fn actor_where_asked(request: Request, next: Next) -> Response {
     named(request, next, false).await
 }
 
 async fn named(mut request: Request, next: Next, required: bool) -> Response {
-    let named = match value(request.headers(), ACTOR) {
-        Some(text) => work::Actor::named(text.trim()).map(Some),
+    // A header that is there but is not plain ASCII text names an actor that cannot be, so it is told apart from no
+    // header at all: where no name is asked for, the second goes on with no actor and the first is refused.
+    let named = match request.headers().get(ACTOR).map(|given| given.to_str()) {
+        Some(Ok(text)) => work::Actor::named(text.trim()).map(Some),
+        Some(Err(_)) => Err(format!(
+            "its `{ACTOR}` header is not plain ASCII text; it says `owner` or `session:NAME`, the name in ASCII"
+        )),
         None if required => return fail(StatusCode::BAD_REQUEST, names_nobody()),
         None => Ok(None),
     };
