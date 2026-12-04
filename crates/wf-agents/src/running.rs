@@ -252,9 +252,10 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 }
             }
         };
-        // The version of each flow that the engine starts with, which the page says beside the files it reads.
-        let installed: Vec<(String, String)> = (flows.iter())
-            .map(|flow| (flow.name.clone(), web::installed_version(flow)))
+        // Each flow the engine starts with: the page says what an agent is sent from its files, and its version beside
+        // the files it reads.
+        let installed: Vec<(String, Arc<Compiled>)> = (flows.iter())
+            .map(|flow| (flow.name.clone(), Arc::new(flow.clone())))
             .collect();
         // The runs of each nightly workflow whose steps the store holds readings of: the watch reads the others.
         let kept_runs = match store.main_runs_kept() {
@@ -322,11 +323,11 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         // files as its checkout holds them. The flows are offered in the order they were given, each by the name the
         // engine keeps it under.
         let offered = (dirs.iter().zip(installed))
-            .map(|(dir, (name, version))| {
+            .map(|(dir, (name, installed))| {
                 let in_dir = dir.clone();
                 let mut offered = web::Offered::dir(name, dir.clone(), Box::new(move |_: &Source| has(&in_dir)));
                 offered.alike.project = project.clone();
-                offered.installed = Some(version);
+                offered.installed = Some(installed);
                 offered
             })
             .collect();
@@ -1128,10 +1129,11 @@ fn start(settings: &carry::Settings, beside: &flow::agents::Agents, flows: &[Com
     Start { faults, held }
 }
 
-/// What is written beside the flows, read from the directory that holds them, with the form of return of each line of
-/// each flow that compiled made of it; or why it cannot be: the flows are not all in one directory, what is beside them
-/// cannot be read, or a line's form cannot be made of it. Every flow is beside the one directory: what every flow shares is
-/// written once, beside them all.
+/// What is written beside the flows, with the form of return of each line of each flow that compiled made of it; or why it
+/// cannot be: the flows are not all in one directory, what is beside them cannot be read, differs between the flows, or a
+/// line's form cannot be made of it. Every flow is beside the one directory: what every flow shares is written once,
+/// beside them all. It is read from the files the flows were compiled from, which each flow's version keeps, so that
+/// what the engine says is what the versions hold; where no flow compiled, from the directory.
 fn beside(dirs: &[PathBuf], flows: &[Compiled]) -> Result<flow::agents::Agents, String> {
     let holder = |dir: &PathBuf| {
         let dir = std::fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -1153,7 +1155,21 @@ fn beside(dirs: &[PathBuf], flows: &[Compiled]) -> Result<flow::agents::Agents, 
                 .join(", ")
         ));
     };
-    let beside = flow::agents::read(root)?;
+    let beside = match flows.split_first() {
+        Some((first, rest)) => {
+            let held = flow::agents::held_of(&first.files);
+            if let Some(other) = rest.iter().find(|other| flow::agents::held_of(&other.files) != held) {
+                return Err(format!(
+                    "the flows {} and {} were read with different files beside them, which every flow shares",
+                    first.name, other.name
+                ));
+            }
+            flow::agents::from_files(root, &held)?
+        }
+        // default: no flow compiled, so there are no files of a flow to read it from; what is beside the flows is read
+        // from the directory, and the flows' own faults are said.
+        None => flow::agents::read(root)?,
+    };
     for compiled in flows {
         for line in compiled.lines.keys() {
             flow::form::form(compiled, &beside, line)?;
@@ -2100,6 +2116,42 @@ mod tests {
             refused.starts_with("the flows are in more than one directory"),
             "{refused}"
         );
+    }
+
+    // What the engine says to every agent is read from the files the flows were compiled from, which each flow's version
+    // keeps, and not from the directory again: a word changed in the held files is the one said, and the directory is as
+    // it was. Fails where `beside` reads the disk once the flows compiled.
+    #[test]
+    fn what_is_beside_the_flows_is_read_from_the_files_the_flows_were_compiled_from() {
+        let mut compiled = engineer();
+        let path = "../agents/return/sent_back.toml";
+        let (_, text) = compiled
+            .files
+            .iter_mut()
+            .find(|(p, _)| p == path)
+            .expect("the version keeps the file");
+        let old = "heading = \"## What you returned was sent back\"";
+        assert!(text.contains(old), "the heading is written as the test expects");
+        *text = text.replace(old, "heading = \"## Sent back once\"");
+        let read = beside(&[flows().join("engineer")], &[compiled]).expect("the files beside the flows");
+        assert_eq!(read.sent_back.heading, "## Sent back once");
+        let on_disk = beside(&[flows().join("engineer")], &[]).expect("the files beside the flows");
+        assert_eq!(on_disk.sent_back.heading, "## What you returned was sent back");
+    }
+
+    // Every flow is beside the same files: flows compiled with different ones are refused, naming the two. Fails where
+    // the files of the first flow are taken for all.
+    #[test]
+    fn flows_compiled_with_different_files_beside_them_are_refused() {
+        let (first, mut second) = (engineer(), engineer());
+        second.name = "other".to_string();
+        let (_, text) = (second.files.iter_mut())
+            .find(|(p, _)| p == "../agents/waits.toml")
+            .expect("the version keeps the file");
+        text.push_str("\n# edited\n");
+        let refused = beside(&[flows().join("engineer")], &[first, second]).expect_err("refused");
+        assert!(refused.contains("engineer") && refused.contains("other"), "{refused}");
+        assert!(refused.contains("different files"), "{refused}");
     }
 
     // As the engine starts, the sample's installation, on the local repository with no fast CI, carries the engineer's

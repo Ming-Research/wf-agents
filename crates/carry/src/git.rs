@@ -822,18 +822,36 @@ pub(crate) async fn merging(dir: &Path) -> Result<bool, String> {
     Ok(merge_head.ok)
 }
 
-/// That the worktree is on the work's branch, or why it is not: what the engine commits there must go on the branch.
-pub(crate) async fn on_branch(place: &Place) -> Result<(), String> {
+/// A worktree that is not on the work's branch: where it is and where it should be. What is said of it is the caller's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OffBranch {
+    /// The worktree's directory.
+    pub(crate) dir: String,
+    /// The reference the worktree is on, or `no branch` where it is on none.
+    pub(crate) at: String,
+    /// The work's branch, as a reference.
+    pub(crate) branch: String,
+}
+
+impl OffBranch {
+    /// The places `{dir}`, `{at}` and `{branch}` of the words that say it.
+    pub(crate) fn slots(&self) -> [(&'static str, &str); 3] {
+        [("dir", &self.dir), ("at", &self.at), ("branch", &self.branch)]
+    }
+}
+
+/// Whether the worktree is on the work's branch, as what the engine commits there must go on the branch: none where it
+/// is, else where it is. An `Err` is a read of git that failed.
+pub(crate) async fn on_branch(place: &Place) -> Result<Option<OffBranch>, String> {
     let on = said(Git::Read, &place.dir, &["symbolic-ref", "--quiet", "HEAD"]).await?;
     if on.ok && on.out == place.reference() {
-        return Ok(());
+        return Ok(None);
     }
-    let at = if on.ok { on.out } else { "no branch".to_string() };
-    Err(format!(
-        "the worktree {} is on {at}, not on the work's branch {}: the check commits nothing there",
-        place.dir.display(),
-        place.reference()
-    ))
+    Ok(Some(OffBranch {
+        dir: place.dir.display().to_string(),
+        at: if on.ok { on.out } else { "no branch".to_string() },
+        branch: place.reference(),
+    }))
 }
 
 /// A conflict between a commit and main's head.

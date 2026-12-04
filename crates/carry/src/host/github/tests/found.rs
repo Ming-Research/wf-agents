@@ -163,7 +163,7 @@ async fn a_run_that_the_runs_since_the_call_began_cannot_show_is_not_taken_for_o
         .await
         .expect_err("the run cannot be told of");
     assert!(
-        failed.why.contains("at most the latest 1000 runs") && failed.why.contains("cannot be told"),
+        failed.why.starts_with("RUN-WINDOW-PASSED fast.yml 1000 "),
         "{}",
         failed.why
     );
@@ -234,11 +234,7 @@ async fn a_call_with_no_time_it_began_at_does_not_take_a_run_it_cannot_find_for_
         .tests_begun_at(&asked, hub.call(), None)
         .await
         .expect_err("it is not told the call's time");
-    assert!(
-        failed.why.contains("the time the call began is not known"),
-        "{}",
-        failed.why
-    );
+    assert_eq!(failed.why, "RUN-UNKNOWN-BEGAN fast.yml");
     assert_eq!(hub.dispatched().len(), 0, "no run was asked for");
 }
 

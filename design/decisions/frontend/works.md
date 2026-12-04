@@ -12,3 +12,7 @@ A work's history is drawn as the flow's matrix: the cells across, under the matr
 ### decision the-page-lists-a-tries-returned-keys-as-the-program-printed-them
 The page lists the keys of a try's return as the program printed them, with their values, and knows none of them by name.
 - rejected: an agent proposed the page naming the items of a return itself, one set for both programs; the owner rejected it, because it shows what the program did not print, and the page would again have to know each program.
+
+### decision a-sent-back-reason-is-shown-by-its-key-and-its-words-are-in-what-the-round-was-told
+The work page shows why a return was sent back by the key of its words and the values recorded, and the words as sent are in what the round was told, kept as sent.
+- rejected: an agent proposed showing the words of the key beside it, from the version the round ran on; the owner rejected it, because the same sentence would show twice on one panel, each version's outline would hold about 5 KB more, and a version kept before has none.
