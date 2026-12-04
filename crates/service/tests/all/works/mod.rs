@@ -532,7 +532,11 @@ impl Trial {
     /// Adds an item, which has its place.
     fn add_placed(&mut self, item: NewItem) -> (ItemNumber, WorkNumber) {
         let (reply, mut answer) = oneshot::channel();
-        self.take(Message::Add { item, reply });
+        self.take(Message::Add {
+            item,
+            by: service::Actor::Owner,
+            reply,
+        });
         let (item, work, _) = answer
             .try_recv()
             .expect("the loop answers at once")
@@ -543,7 +547,12 @@ impl Trial {
     /// Does what the owner does to the work.
     pub fn act(&mut self, work: WorkNumber, act: Act) -> Result<Acted, Refusal> {
         let (reply, mut answer) = oneshot::channel();
-        self.take(Message::Act { work, act, reply });
+        self.take(Message::Act {
+            work,
+            act,
+            by: service::Actor::Owner,
+            reply,
+        });
         self.steps += 1;
         answer.try_recv().expect("the loop answers at once")
     }
