@@ -872,12 +872,32 @@ mod tests {
 
     #[test]
     fn a_mark_is_read_as_it_is_written_and_what_is_no_mark_is_refused() {
-        for text in ["0", "12", "12,3.2.0,7.5.1", "12,3.2.0,14.0.1", "3,5.0.0"] {
+        for text in [
+            "0",
+            "12",
+            "12,3.2.0,7.5.1",
+            "12,3.2.0,14.0.1",
+            "3,5.0.0",
+            "3,2.1.0.4",
+            "12,3.2.0.1,14.0.1.2",
+        ] {
             assert_eq!(PlanMark::read(text).map(|m| m.to_string()), Ok(text.to_string()));
         }
-        for text in ["", "x", "3,", "3,2.1", "3,2.1.0.4", "3,2.1.0,2.0.1", "3,2.a.0"] {
+        for text in [
+            "",
+            "x",
+            "3,",
+            "3,2.1",
+            "3,2.1.0.4.5",
+            "3,2.1.0,2.0.1",
+            "3,2.a.0",
+            "3,2.1.0.a",
+        ] {
             assert!(PlanMark::read(text).is_err(), "{text:?} was read as a mark");
         }
+        // A mark given before the texts written to an item were counted names no count of them: it reads as one that
+        // read none, and is written again as it was.
+        assert_eq!(PlanMark::read("12,3.2.0,14.0.1"), PlanMark::read("12,3.2.0.0,14.0.1.0"));
         // An item past the highest that is named was read from its adding; one not named, not at all.
         let mark = PlanMark::read("3,5.0.0").expect("a mark");
         assert!(mark.known(2) && mark.known(5) && !mark.known(4));
