@@ -10,12 +10,16 @@ what = "The questions the cell asks the owner, each under its name, and the owne
 from = "answer"
 shown = true
 words = '''
-`{cell}_questions`: what you ask the owner. Ask what your task tells you to, and otherwise only for what the owner
-alone can give; decide the rest yourself. A question asks what to do, not how to change the design tree. Set `waits`
-if you cannot go on without the answer, or if the owner may well take another option and changing to it would mean
-doing most of the work again: the work stops at this cell until the answer runs you again. Otherwise the work goes on
-by your recommendation. In a text, point to a question as `{{name}}`; `recommends` counts the options from 1. To
-rewrite a question, write it again under its name; to withdraw it, give its name and why, once it is not needed. A
+`{cell}_questions`: what you ask the owner. Ask what your task tells you to, and otherwise only for what the owner alone
+can give: a fact or act, a defect no tool shows, or a choice whose option you take would go against a principle or
+decision of the design tree or add a mechanism, be costly to take back (months later, other code, kept data or other
+choices would have to be done again), show the owner something the page has no look for or give them something new to
+do, be irreversible, bear on credentials or security, or make works cost or take markedly more. Judge only the option
+you take; decide the rest yourself: a later work can change it. A question asks what to do, not how to change the design
+tree. Set `waits` if you cannot go on without the answer, or if the owner may well take another option and changing to
+it would mean doing most of the work again: the work stops at this cell until the answer runs you again. Otherwise the
+work goes on by your recommendation. In a text, point to a question as `{{name}}`; `recommends` counts the options from
+1. To rewrite a question, write it again under its name; to withdraw it, give its name and why, once it is not needed. A
 question you do not write again stands, with its answer.'''
 # Told after the words, only to a cell that hands in a block every time.
 words_if_marked = '''

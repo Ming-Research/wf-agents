@@ -27,3 +27,8 @@ A cell's file lists separately the data that run it (`watches`), the data it is 
 A flow's `earlier_ids` is a list of renumberings, oldest first, each naming by the ids they had the cells renumbered and every cell taken out, a stage's last too; it is only added to.
 - rejected: an agent proposed a table of the last renumbering alone; the owner rejected it, because a version the engine never started on would leave its renumbering out of what a work on an earlier one is read through.
 - rejected: an agent proposed giving each cell a name that never changes, so that no table is needed; the owner rejected it, because that changes principle cell-numbering, and the records kept name cells by their ids.
+
+### decision the-standard-for-asking-the-owner-is-in-every-askers-words
+The standard for what a cell asks the owner is written once, in the words every asking cell is given with its questions, and the task of the plan's choices cell points to it.
+- replaced: The classes of the owner's choices only in the task of the plan's choices cell, other asking cells told only to ask for what the owner alone can give, was on main; the owner changed it, because those cells took every choice with a trade-off for one only the owner can give.
+- rejected: an agent proposed keeping the classes in the task of the plan's choices cell and writing a separate standard in the shared words for the other cells; the owner rejected it, because the same thing written in two places drifts apart, and the shared one would be little shorter.
