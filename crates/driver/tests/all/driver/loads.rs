@@ -99,10 +99,11 @@ fn handle(h: &mut H, number: u64) {
 // waiting is said again. The line is drawn from 20 waits of 1 s, 2 s, .. 20 s: the 19 s is the largest left once the
 // top one is set aside, the median is 10.5 s, and the line stands at 2 x 19 - 10.5 = 27.5 s. Jobs of another machine,
 // which waited 1000 s, do not move it. Fails where a wait under the line is said, where the machine is judged by
-// every machine's jobs, where the same wait is said twice, or where a handled observation is never followed by another.
+// every machine's jobs, where the same wait is said twice, where each work's run is said in an observation of its own,
+// or where a handled observation is never followed by another.
 #[test]
 fn a_run_that_waits_past_the_line_of_its_machines_waits_is_said_once_until_it_is_handled() {
-    let (mut h, a, _) = two_works();
+    let (mut h, a, b) = two_works();
     let waits: Vec<u64> = (1..=20).map(|n| n * 1_000).collect();
     h.on(
         a,
@@ -112,6 +113,8 @@ fn a_run_that_waits_past_the_line_of_its_machines_waits_is_said_once_until_it_is
     );
     let began = h.now();
     waits_for_runner(&mut h, a, began);
+    // The run of another work waits for the same machine from 10 s later: both are said in the one observation.
+    waits_for_runner(&mut h, b, Time(began.0 + 10_000));
     // 27 s is under the line: nothing is said.
     let early = Time(began.0 + 27_000);
     assert_eq!(h.dm().machine_seen(early, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
@@ -134,7 +137,9 @@ fn a_run_that_waits_past_the_line_of_its_machines_waits_is_said_once_until_it_is
     let text = &kept[0].text;
     for part in [
         MACHINE,
+        "2 run(s)",
         &a.to_string(),
+        &b.to_string(),
         "60 s",
         "27 s",
         "8 of the 8 online ones were busy",
