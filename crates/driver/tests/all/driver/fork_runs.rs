@@ -111,8 +111,10 @@ fn a_result_over_the_tools_bound_is_cut_in_the_version_with_the_datums_words() {
 // With the repository's own files, the tool's `fork.toml` and the datum's `fork_runs.toml`, a result over the tool's bound
 // (12000 bytes, as its file says) is a version cut at that bound with the datum's own `cut` words, naming the bytes given
 // and the bytes the result is whole and no file; one at the bound is whole. The words are read from the datum's file, so
-// that a place the engine does not fill, or a word the file lacks, fails here and not in a running engine. Fails where
-// the version holds the whole result, a result at the bound is cut, or the datum's `cut` is not the one said.
+// that a place the engine does not fill, or a word the file lacks, fails here and not in a running engine: the engine
+// leaves a place it does not know as it is written, so the expected words are checked to hold none. Fails where the
+// version holds the whole result, a result at the bound is cut, or the datum's `cut` words keep a place the engine does
+// not fill.
 #[test]
 fn with_the_repositorys_files_a_result_over_the_tools_bound_is_cut_in_the_version_in_the_datums_words() {
     let file = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../flow/data/fork_runs.toml"));
@@ -136,6 +138,10 @@ fn with_the_repositorys_files_a_result_over_the_tools_bound_is_cut_in_the_versio
     calls(&mut h, work, driver::timed::FORK, "{}", &long);
     let size = long.len().to_string();
     let words = cut.replace("{given}", &bound.to_string()).replace("{size}", &size);
+    assert!(
+        !words.contains(['{', '}']),
+        "the datum's `cut` words keep a place the engine does not fill: {words}"
+    );
     assert_eq!(
         versions(&h, work),
         [

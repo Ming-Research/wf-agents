@@ -275,7 +275,8 @@ async fn a_request_that_names_a_round_asks_the_fork_of_that_round_and_not_the_ru
 // (something taken), is the call's result in the file's `failed` words, with the cause the carrier gave, and a work that
 // asked is let go on, not paused (plan B2: "comes back as the tool's text, not a pause"). What a fork that ran took is
 // kept with the work it was asked of, and a refused one leaves nothing there. Fails where the call has another result,
-// where the work is paused, or where a refused fork is recorded.
+// where the work is paused (`asked_once` takes the work to its end, and `Trial::drive` fails where a work stops at a
+// pause), or where a refused fork is recorded.
 #[tokio::test(start_paused = true)]
 async fn a_fork_that_cannot_be_asked_is_the_calls_result_in_the_files_words_and_pauses_nothing() {
     let refused = service::ForkFailed::from("The line of the session is busy.");
@@ -287,19 +288,10 @@ async fn a_fork_that_cannot_be_asked_is_the_calls_result_in_the_files_words_and_
     for (failed, kept) in [(refused, 0), (broke, 1)] {
         let why = failed.why.clone();
         let mut trial = Trial::asking_forks(REQUEST);
-        let (second, result, asked) = asked_once(&mut trial, vec![Err(failed)]).await;
+        let (_, result, asked) = asked_once(&mut trial, vec![Err(failed)]).await;
         assert!(result.starts_with("No answer was given: "), "{result}");
         assert!(result.contains(&why), "{result}");
         assert_eq!(asked.len(), 1, "the fork was asked once");
-        assert!(
-            trial
-                .work(second)
-                .records
-                .pauses
-                .last()
-                .is_none_or(|pause| !pause.paused),
-            "nothing paused the work that asked: {why}"
-        );
         assert_eq!(trial.work(WorkNumber(2)).forked.len(), kept, "{why}");
     }
 }
@@ -368,8 +360,9 @@ async fn a_request_whose_question_says_nothing_asks_no_fork() {
 // Reads: the engine ends while a fork a call asked is under way. Started again, it hands the call out again (a call with no
 // result is still to be done) and the fork is asked again; the call is answered once, with the second fork's answer, and
 // what the first fork took is recovered with the work it was asked of, as that of any fork the engine ended on is
-// (decision a-fork-goes-on-from-the-records). Fails where the call is never answered, where it is answered twice, or where
-// the first fork's spend is lost.
+// (decision a-fork-goes-on-from-the-records). Fails where the call is never answered, where it is answered twice (the
+// engine refuses the second answer and pauses the work, so it does not go on to its end), or where the first fork's spend
+// is lost.
 #[tokio::test(start_paused = true)]
 async fn a_call_whose_fork_the_engine_ended_on_is_asked_again_as_it_starts_and_answered_once() {
     let mut trial = Trial::asking_forks(REQUEST);
@@ -407,17 +400,9 @@ async fn a_call_whose_fork_the_engine_ended_on_is_asked_again_as_it_starts_and_a
         2,
         "the fork was asked before the engine ended and again after"
     );
-    assert_eq!(
-        trial
-            .work(second)
-            .records
-            .done
-            .iter()
-            .filter(|d| d.call == call)
-            .count(),
-        1,
-        "the call was answered once"
-    );
+    // The work goes on to its end: a second answer to the call is refused by the engine, which pauses the work, and `drive`
+    // fails where a work stops at a pause. Counting the answers kept could not fail, since the engine keeps one.
+    trial.drive(second).await;
     assert_eq!(
         trial.work(first).forked.len(),
         2,
