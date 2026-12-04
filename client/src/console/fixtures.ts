@@ -455,13 +455,13 @@ export function fixtureItems(start = Date.now()): Items {
     12: {
       title: 'Show the cost of a work',
       dependsOn: [11],
-      work: work({ kind: 'waits', at: 'review_plan', on: [{ kind: 'limit', runs: 3 }] }, cellsAt('review_plan', 'again'), {
+      work: work({ kind: 'waits', at: 'review_plan', on: [{ kind: 'limit', runs: 3, by: 'judge' }] }, cellsAt('review_plan', 'again'), {
           hours: 26,
           dollars: 9.8,
           rounds: 70,
           quiet: 300,
           waits: [
-            wait('limit', 'The cell ran 3 times in a row for what a cell after it wrote, which is its limit.', {
+            wait('limit', '`judge` sent the cell back, 3 in a row, which is its limit.', {
               kind: 'letGo',
               cell: 'review_plan',
             }),
@@ -762,7 +762,7 @@ export function stateItems(start = Date.now()): {
       },
     }),
     退回到了上限等你放行: {
-      now: { kind: 'waits', at: 'review_plan', on: [{ kind: 'limit', runs: 3 }] },
+      now: { kind: 'waits', at: 'review_plan', on: [{ kind: 'limit', runs: 3, by: 'judge' }] },
       cells: cellsAt('review_plan', 'again'),
       waits: [wait('limit', 'The cell ran 3 times in a row.', { kind: 'letGo', cell: 'review_plan' })],
     },
