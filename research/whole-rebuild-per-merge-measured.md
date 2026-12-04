@@ -250,8 +250,8 @@ in all.
   measured build took about 15 s each, as in the second and third measurements.
 - The crates each commit changed, by `git diff --name-only`: 5ef7f04f2, 22 files in carry, driver, engine, service, store
   and work; 001fb0496, 9 files in carry, decide, driver and engine; the trial commit, 60 files in carry, driver, flow,
-  service, store, web, wf-agents and work. The commit that changed `decide`, the lowest crate, compiled the most (47). That
-  the others compiled what their crates and those above them hold is a guess: no change was taken out to see.
+  service, store, web, wf-agents and work. The commit that changed `decide`, the lowest crate, compiled the most (47). This
+  run did not say which units each catch-up compiled; the second trial below does.
 - `measure` and `verdict` ended with 0. The JUnit file held four passed cases (the prepare and one for each commit). The
   seconds file held 183 rows, 61 for each commit; no measured build compiled a crate from outside the workspace.
 - The totals were 11.51, 11.41 and 11.50 s. Their swing, 0.9 in a hundred, is of three commits that differ, so it is no
@@ -264,3 +264,34 @@ in all.
 The hour of the schedule is from the engine's records of the jobs it ran: over the 14 days to 3 December 2026 the fewest job
 minutes by the hour each run was read in were 194 at 16 UTC, then 221 at 02 UTC, against 538 at the median hour; 02 UTC is
 where `nightly.yml` runs, whose jobs the records do not hold.
+
+## A second trial: what bringing the build up to a commit compiles
+
+Run 47273476101 of the measure workflow, 3 December 2026, set up as the first trial: a copy of the work's tree whose
+`measure/rust-build` ran the nightly script in the candidate checkout only. The commits were three that were never kept,
+on main's commit 021a758ef, and the copy of `ci/whole_rebuild.py` in each said the units its catch-up compiled. The prepare
+phase built 021a758ef from nothing; the first run of the time phase, under the gate (`the machine is quiet after 0 s of
+waiting`), ran `measure` and `verdict`, and both ended with 0. The job is red because the trial's script ends with 1 to have
+its log printed.
+
+| commit | what it changed | units its catch-up compiled | the catch-up | the commit, by the clock |
+| --- | --- | --- | --- | --- |
+| 1 | one comment line in `crates/service/src/lib.rs`, and the tool's printing of the units | 14 | 2.6 s | 17.4 s |
+| 2 | one file no crate reads | 30 | 2.6 s | 17.4 s |
+| 3 | this work's tree, 62 files | 45 | 15.2 s | 30.1 s |
+
+The totals were 11.35, 11.41 and 11.50 s, 61 rows each.
+
+- Commit 1 compiled the library (the binary for wf-agents), the unit tests and the test program `all`, where the crate has
+  one, of five crates: service, carry_base, carry, web and wf-agents. In the crates' manifests at the commit
+  (`git grep` of the lines that begin with the name of a crate), service is named by carry, carry_base, web and wf-agents;
+  carry_base is named by carry, and carry and web by wf-agents; no other crate names any of the five. So the catch-up
+  compiled what a change of service makes stale, with the crates that use it directly or through others, and nothing else.
+- Commit 3 compiled 45 units, which are all there are: 16 libraries and programs and 29 test programs. It changed `work`,
+  near the bottom.
+- Commit 2 changed no crate and compiled 30 units: the library of `third-party` and the 29 test programs, no other
+  library. `third-party` is a dev-dependency of every crate (its manifest says so), so every test program is built from it
+  and its rebuild alone makes all of them stale. What made it stale with no crate changed is not known: nothing was taken
+  out to see. Whether every commit after the first pays it is not known: this is the one case. Here it cost 2.6 s by the
+  clock, held under the gate. It is not in the measured seconds: the catch-up is not measured, and the tool stops where a
+  second build with nothing changed compiles anything.

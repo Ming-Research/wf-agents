@@ -33,8 +33,12 @@ from pathlib import Path
 args = sys.argv[1:]
 root = Path(args[args.index("--manifest-path") + 1]).parent
 sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
+page = root / "client" / "dist" / "index.html"
 with open(os.environ["STUB_LOG"], "a") as log:
-    log.write(json.dumps({"tool": __file__, "sha": sha, "args": args, "target": os.environ.get("CARGO_TARGET_DIR")}) + "\n")
+    log.write(json.dumps({
+        "tool": __file__, "sha": sha, "args": args, "target": os.environ.get("CARGO_TARGET_DIR"),
+        "page": page.read_text().strip() if page.exists() else None,
+    }) + "\n")
 if "--prepare" in args:
     sys.exit(2 if (root / "prepare-fails").exists() else 0)
 words = (root / "behaviour").read_text().split()
@@ -59,10 +63,11 @@ Path(args[args.index("--json") + 1]).write_text(json.dumps(result))
 sys.exit(1 if words[0] == "third" else 0)
 '''
 
-# Stands in for `npm`: `npm run build` makes `dist/index.html` in the directory it runs in, and every call is logged.
+# Stands in for `npm`: `npm run build` makes `dist/index.html` in the directory it runs in, holding the text of the commit's
+# `client/src.txt` so that the page of each commit can be told from another, and every call is logged.
 NPM = """#!/bin/sh
 echo "$PWD $*" >> "$STUB_LOG.npm"
-if [ "$1" = run ]; then mkdir -p dist && echo page > dist/index.html; fi
+if [ "$1" = run ]; then mkdir -p dist && cat src.txt > dist/index.html; fi
 """
 
 
@@ -183,7 +188,20 @@ class Runs(unittest.TestCase):
             if path.startswith("actions/workflows/"):
                 return {"workflow_runs": [{"id": i, "head_sha": self.heads.get(i, f"head{i}")} for i in self.runs]}
             run = int(path.split("/")[2])
-            return {"jobs": [{"steps": [{"name": "measure", "conclusion": self.steps[run]}]}]}
+            measured = self.steps[run]
+            # The steps of the workflow's job: `prepare` ended well unless the step after it was skipped, and the verdict ran
+            # only where `measure` succeeded. Steps that succeeded are there beside `measure`, as they are in a real run.
+            return {
+                "jobs": [
+                    {
+                        "steps": [
+                            {"name": "Prepare", "conclusion": "failure" if measured == "skipped" else "success"},
+                            {"name": "measure", "conclusion": measured},
+                            {"name": "Say which commits were not measured", "conclusion": "success" if measured == "success" else "skipped"},
+                        ]
+                    }
+                ]
+            }
 
     def test_the_newest_run_whose_measure_step_succeeded_gives_its_head(self):
         # 6 is the run this is, 5 was cancelled, 4 failed before it (measure skipped), 3 had no gate, 2 measured and its
@@ -210,7 +228,7 @@ class Pages(Fixture):
         self.assertEqual(pages, sorted([git(self.repo, "rev-parse", f"{a}:client"), git(self.repo, "rev-parse", f"{c}:client")]))
         self.assertEqual((self.scratch / "pages" / kept.name / "index.html").read_text(), "kept")
         built = (self.scratch / "pages" / git(self.repo, "rev-parse", f"{c}:client") / "index.html").read_text()
-        self.assertEqual(built.strip(), "page")
+        self.assertEqual(built.strip(), "two", "built from the commit's own client/")
         # `npm ci` and `npm run build` once, for the one tree that was not kept, in a checkout of the first commit that has it.
         calls = [line.split(" ", 1)[1].strip() for line in Path(f"{self.log}.npm").read_text().splitlines()]
         self.assertEqual(calls, ["ci --no-audit --no-fund", "run build"])
@@ -346,6 +364,9 @@ class Measure(Fixture):
         self.assertEqual(wn.measure(measure), 0)
         _, seconds = self.results()
         sha = self.shas[1]
+        # The header the engine's reader of a nightly run's seconds asks for, written out so that the program's own
+        # constant is not the only place that says it.
+        self.assertEqual(seconds[0], "commit,command,step,unit,seconds")
         self.assertEqual(
             seconds[1:],
             [
@@ -361,22 +382,47 @@ class Measure(Fixture):
         )
 
     def test_the_page_of_each_commit_is_put_in_the_checkout(self):
+        # The tool of each start says which page it found in the checkout. `ok 0` is the commit before the first measured.
+        self.commit("ok 0", client="zero")
         self.commit("ok 1", client="one")
         self.commit("ok 2", client="two")
         self.assertEqual(wn.prepare(self.options("prepare", since=self.shas[0])), 0)
+        dist = self.scratch / "ws" / "client" / "dist" / "index.html"
+        self.assertEqual(dist.read_text().strip(), "zero", "the page of the commit before the first is in the checkout")
+        self.assertEqual([s["page"] for s in self.logged()], ["zero"], "the build from nothing finds it")
         self.assertEqual(wn.measure(self.options("measure")), 0)
-        self.assertEqual((self.scratch / "ws" / "client" / "dist" / "index.html").read_text().strip(), "page")
+        self.assertEqual([s["page"] for s in self.logged()], ["zero", "one", "two"], "each commit's tool finds its page")
+        self.assertEqual(dist.read_text().strip(), "two")
         cases, _ = self.results()
-        self.assertEqual([why for why in cases.values()], [None, None])
+        self.assertEqual([why for why in cases.values()], [None, None, None])
 
     def test_a_commit_that_takes_longer_than_its_time_is_stopped_and_said_and_the_next_is_measured(self):
-        wn.COMMIT_MINUTES = 1.0 / 60
+        wn.COMMIT_MINUTES = 0.3 / 60
         measure = self.prepared(["hang", "ok 12"])
         self.assertEqual(wn.measure(measure), 0)
         cases, seconds = self.results()
         [stopped] = [why for name, why in cases.items() if self.shas[1] in name]
         self.assertIn("was not measured in", stopped)
         self.assertEqual({row.split(",")[0] for row in seconds[1:]}, {self.shas[2]})
+
+    def test_where_it_cannot_do_its_work_it_ends_with_an_error_and_writes_no_result(self):
+        # Run as the workflow runs it, so that what ends the process is seen: with no plan (its `prepare` did not run), and
+        # with nowhere to write the files after the commit was measured.
+        def run_measure(out):
+            words = ["measure", "--scratch", str(self.scratch), "--out", str(out), "--repo", str(self.repo)]
+            return subprocess.run([sys.executable, "-I", str(SCRIPT), *words], capture_output=True, text=True)
+
+        self.commit("ok 1")
+        self.commit("ok 2")
+        done = run_measure(self.out)
+        self.assertNotEqual(done.returncode, 0, "no plan")
+        self.assertFalse(self.out.exists(), "nothing was written")
+        self.assertEqual(wn.prepare(self.options("prepare", since=self.shas[0])), 0)
+        blocked = self.root / "blocked"
+        blocked.write_text("a file, not a directory")
+        done = run_measure(blocked)
+        self.assertNotEqual(done.returncode, 0, "no place to write")
+        self.assertEqual(blocked.read_text(), "a file, not a directory")
 
     def test_where_there_is_nothing_to_measure_both_files_hold_no_commit(self):
         self.commit()
