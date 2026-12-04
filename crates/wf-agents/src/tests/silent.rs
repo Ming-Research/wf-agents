@@ -1757,6 +1757,7 @@ fn a_file_that_is_not_a_crate_root_or_mod_rs_holds_its_modules_in_a_directory_of
 /// beside it.
 #[test]
 fn a_crate_root_and_a_mod_rs_hold_their_modules_beside_them() {
+    let mut failures = Vec::new();
     for (file, expected) in [
         ("crates/a/src/lib.rs", "crates/a/src/t.rs"),
         ("crates/a/src/bin/tool.rs", "crates/a/src/bin/t.rs"),
@@ -1771,11 +1772,13 @@ fn a_crate_root_and_a_mod_rs_hold_their_modules_beside_them() {
         };
         let scanned = vec![(&path, one)];
         let entries = test_entries(&scanned);
-        assert!(
-            entries.contains(&PathBuf::from(expected)),
-            "{file}: the test module's file is {expected}, but the entries are {entries:?}"
-        );
+        if !entries.contains(&PathBuf::from(expected)) {
+            failures.push(format!(
+                "{file}: the test module's file is {expected}, but the entries are {entries:?}"
+            ));
+        }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// Control for the same mapping on a file that is not a crate root: `outer` is a plain inline module, so `x` lies under
