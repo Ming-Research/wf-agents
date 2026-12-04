@@ -39,7 +39,6 @@ paths = [
   ":(glob)client/**/fixtures.ts",
   ":(glob)**/*_test.py",
   ":(glob)flow/**/tests/**",
-  ":(glob)ci/fast_lint.py",
 ]
 expected = ["crates/carry/tests/fixtures/", "crates/flow/tests/project/"]
 
