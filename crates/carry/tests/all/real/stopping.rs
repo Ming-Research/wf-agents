@@ -94,9 +94,17 @@ async fn an_agents_round_stopped_after_it_called_the_model_is_taken_for_what_its
     real.until(|real| real.work(work).spent.contains_key(&(plan, 1))).await;
     let spent = real.work(work).spent[&(plan, 1)];
     assert_eq!(
-        (spent.uncached_tokens, spent.cached_tokens, spent.output_tokens),
+        (
+            spent.took.uncached_tokens,
+            spent.took.cached_tokens,
+            spent.took.output_tokens
+        ),
         (100, 1_000, 10),
         "what the call in the kept stream took"
     );
-    assert_eq!((spent.usd_micros, spent.unpriced), (0, true), "its cost is not known");
+    assert_eq!(
+        (spent.took.usd_micros, spent.took.unpriced),
+        (0, true),
+        "its cost is not known"
+    );
 }

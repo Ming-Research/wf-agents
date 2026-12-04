@@ -399,8 +399,8 @@ fn values(number: WorkNumber, work: &Work, samples: &[Sample], cells: &BTreeMap<
                     ms: sample.ms.map(|ms| ms as f64),
                     // A round some of whose cost is not known tells no cost.
                     cost: (sample.model.as_deref())
-                        .filter(|_| !sample.spent.unpriced)
-                        .map(|model| (model.to_string(), sample.spent.usd_micros as f64)),
+                        .filter(|_| !sample.spent.took.unpriced)
+                        .map(|model| (model.to_string(), sample.spent.took.usd_micros as f64)),
                 },
             })
         })
@@ -466,8 +466,8 @@ fn judging(
             .find(|ran| ran.run == run && ran.round == number_in_run)
             .map(|ran| model_of(&ran.on.program, &ran.on.model));
         let cost = (ended.and(work.spent.get(&(run, number_in_run))))
-            .filter(|spent| !spent.unpriced)
-            .map(|spent| spent.usd_micros as f64);
+            .filter(|spent| !spent.took.unpriced)
+            .map(|spent| spent.took.usd_micros as f64);
         out.push(Judging {
             began: began.0,
             work: number,

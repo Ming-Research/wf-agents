@@ -282,13 +282,13 @@ pub(crate) fn before_held_calls(work: &mut Work) {
 /// known, no table saying where it was not.
 pub(crate) fn before_unpriced(work: &mut Work) {
     for spent in work.spent.values_mut() {
-        spent.unpriced = false;
+        spent.took.unpriced = false;
     }
     for ping in &mut work.pinged {
-        ping.spent.unpriced = false;
+        ping.spent.took.unpriced = false;
     }
     for fork in &mut work.forked {
-        fork.unpriced = false;
+        fork.took.unpriced = false;
     }
 }
 

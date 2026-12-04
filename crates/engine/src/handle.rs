@@ -1012,23 +1012,13 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             let at = work.tick();
             work.fork_began.push(ForkBegan { at, run, round, n });
         }
-        Event::Forked { run, round, spent } => {
+        Event::Forked { run, round, took } => {
             // A round that began, at the place its run's entry says; a work that has ended has its fork's cost too.
             if round == 0 || round > began(work, run) {
                 return Err(Refused::NoSuchRound { run, round });
             }
             let at = work.tick();
-            work.forked.push(Forked {
-                at,
-                run,
-                round,
-                usd_micros: spent.usd_micros,
-                unpriced: spent.unpriced,
-                uncached_tokens: spent.uncached_tokens,
-                cache_written_tokens: spent.cache_written_tokens,
-                cached_tokens: spent.cached_tokens,
-                output_tokens: spent.output_tokens,
-            });
+            work.forked.push(Forked { at, run, round, took });
         }
         Event::Pulled { number, url } => {
             // Found again at each check, the same pull request is kept once.

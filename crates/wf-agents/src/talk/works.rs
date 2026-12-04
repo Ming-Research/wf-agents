@@ -1,0 +1,1515 @@
+//! The commands on one work: `show`, `text`, the acts on it (pause, resume, cancel, answer) and `clear`.
+
+use std::net::SocketAddr;
+
+use flow::agents::sentence;
+use hyper::Method;
+use web::works::{
+    Act, Back, Call, CellState, Dependency, ItemHistory, Items, Now, Pauser, QuestionPage, Region, Run, Said,
+    SessionWhy, SpokenTo, Step, VersionPage, Warned, WorkPage, Writer,
+};
+
+use super::present;
+use super::said::{
+    Fit, PARAGRAPH, call_past, continues_words, cost_past, duration, first_line, item_changed, level, project, spent,
+    time_past, utc, who,
+};
+use super::{LISTED, clock, encoded, item_number, send, warned, work_number};
+
+/// The text of the item's blocks.
+pub(super) async fn ask_text(
+    address: SocketAddr,
+    item: u64,
+    block: Option<String>,
+    whole: bool,
+) -> Result<String, String> {
+    let items: Items = send(address, Method::GET, "/api/v1/items", None::<&()>).await?;
+    let Some(work) = items.items.iter().find(|i| i.number == item).map(|i| i.work.number) else {
+        return Err(format!("There is no item {item}.", item = item_number(item)));
+    };
+    let page: WorkPage = send(address, Method::GET, &format!("/api/v1/works/{work}"), None::<&()>).await?;
+    let mut texts = Vec::new();
+    for (name, version) in texts_of(&page, block.as_deref())? {
+        let path = format!("/api/v1/works/{work}/versions/{}/{version}", encoded(&name));
+        let version: VersionPage = send(address, Method::GET, &path, None::<&()>).await?;
+        texts.push((name, version.content));
+    }
+    Ok(text_said(item, &page, &texts, whole, block.is_some()))
+}
+
+/// One work, or one part of it.
+pub(super) async fn ask_show(
+    address: SocketAddr,
+    work: u64,
+    part: Option<Part>,
+    from: Option<usize>,
+    whole: bool,
+) -> Result<String, String> {
+    let page: WorkPage = send(address, Method::GET, &format!("/api/v1/works/{work}"), None::<&()>).await?;
+    Ok(match part {
+        None if whole => show_as(&page, clock(), Fit::Whole),
+        None => show(&page, clock()),
+        // default: `from` is optional on the command line and the first row is where none is given.
+        Some(part) => show_part(&page, part, from.unwrap_or(1)),
+    })
+}
+
+/// Acts on a work.
+pub(super) async fn ask_act(address: SocketAddr, work: u64, act: Act) -> Result<String, String> {
+    let path = format!("/api/v1/works/{work}/acts");
+    // Words said answer with the cell the engine gave them to; every other act with nothing.
+    let said: Option<Said> = send(address, Method::POST, &path, Some(&act)).await?;
+    Ok(done(work, &act, said.as_ref()))
+}
+
+/// Clears what is new in the work's item.
+pub(super) async fn ask_clear(address: SocketAddr, work: u64, upto: Option<u64>) -> Result<String, String> {
+    let page = format!("/api/v1/works/{work}");
+    let before: WorkPage = send(address, Method::GET, &page, None::<&()>).await?;
+    // default: `upto` is optional on the command line and defaults to what the work has seen.
+    let upto = upto.unwrap_or(before.summary.seen);
+    let path = format!("/api/v1/works/{work}/acts");
+    send::<(), _>(address, Method::POST, &path, Some(&Act::Clear { upto })).await?;
+    let (areas, work) = (before.summary.news.len(), work_number(work));
+    let (word, verb) = if areas == 1 { ("area", "was") } else { ("areas", "were") };
+    Ok(format!(
+        "Cleared what was new in work {work} up to place {upto}: {areas} {word} {verb} new."
+    ))
+}
+
+/// Cancels the work.
+pub(super) async fn ask_cancel(address: SocketAddr, work: u64, why: String) -> Result<String, String> {
+    let page = format!("/api/v1/works/{work}");
+    let before: WorkPage = send(address, Method::GET, &page, None::<&()>).await?;
+    let mut warnings = Vec::new();
+    if !matches!(before.summary.now, Now::Merged { .. } | Now::Cancelled { .. }) {
+        let path = format!("/api/v1/works/{work}/acts");
+        let act = Act::Cancel { why: Some(why) };
+        // A cancel answers with nothing, or with what it says of each item it left with more open
+        // children than the warning.
+        let answer: Option<Warned> = send(address, Method::POST, &path, Some(&act)).await?;
+        // default: an answer with no warnings is no warnings.
+        warnings = answer.map(|warned| warned.warnings).unwrap_or_default();
+    }
+    let after: WorkPage = send(address, Method::GET, &page, None::<&()>).await?;
+    let work = work_number(work);
+    match after.summary.now {
+        Now::Cancelled { .. } => Ok(warned(format!("Work {work} is cancelled."), &warnings)),
+        Now::Merged { .. } => Err(format!("Work {work} is not cancelled: it has merged.")),
+        now => Err(not_cancelled(after.summary.number, &now)),
+    }
+}
+
+/// A question as it stands, in lines: its name, cell and version, by its number, the first line of what it asks, its
+/// options, the owner's answer and the architect's remark, whole or its first line alone; of one withdrawn, why.
+fn question(q: &QuestionPage, whole: bool) -> Vec<String> {
+    let by = if q.engine { ", asked by the engine" } else { "" };
+    let waits = if q.waits { ", waits" } else { "" };
+    // default: a question with no version is said as "none" and, unanswered, as having no version to answer by, an
+    // answer's optional reason is left out, and the empty first line is only of a blank ask since `ask` is none only
+    // for a withdrawn question, which returns earlier.
+    let version = q.version.map_or_else(|| "none".to_string(), |n| n.to_string());
+    let head = format!("  {} (of {}, version {version}{by}{waits})", q.name, q.cell);
+    if let Some(why) = &q.withdrawn {
+        return vec![format!("{head}: withdrawn: {why}")];
+    }
+    let first = q
+        .ask
+        .as_deref()
+        .and_then(|ask| ask.lines().find(|l| !l.trim().is_empty()));
+    // default: a question with no version is said as "none" and, unanswered, as having no version to answer by, an
+    // answer's optional reason is left out, and the empty first line is only of a blank ask since `ask` is none only
+    // for a withdrawn question, which returns earlier.
+    let mut lines = vec![format!("{head}: {}", first.unwrap_or_default())];
+    for (i, way) in q.options.iter().enumerate() {
+        let n = i as u64 + 1;
+        let recommended = if q.recommends == Some(n) { " (recommended)" } else { "" };
+        lines.push(format!("    {n}. {}: {}{recommended}", way.does, way.follows));
+    }
+    lines.push(match &q.answer {
+        Some(a) => {
+            // default: a question with no version is said as "none" and, unanswered, as having no version to answer by,
+            // an answer's optional reason is left out, and the empty first line is only of a blank ask since `ask` is
+            // none only for a withdrawn question, which returns earlier.
+            let why = a.why.as_deref().map_or_else(String::new, |why| format!(": \"{why}\""));
+            format!("    answered {}{why}", a.option)
+        }
+        None => match q.version {
+            Some(number) => format!("    unanswered: wf-agents answer <work> {} {number} <option>", q.name),
+            None => "    unanswered, and no version of its cell's questions names it to answer by".to_string(),
+        },
+    });
+    lines.extend(remark(q, whole));
+    lines
+}
+
+/// The architect's remark on a question, in lines: when it was written, that it is on what was asked before where the
+/// question was asked anew since, and what it says, whole or its first line alone, then saying how to see the rest; and
+/// of a question that stands unanswered, where its latest version has none yet, how to write one.
+fn remark(q: &QuestionPage, whole: bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(remark) = &q.remark {
+        let before = if q.remarked() { "" } else { " on what was asked before" };
+        let head = format!("    remark{before}, {}:", utc(remark.at));
+        let text = remark.text.trim();
+        let first = first_line(text);
+        match (whole, first == text) {
+            (true, false) => {
+                lines.push(head);
+                lines.extend(text.lines().map(|line| format!("      {line}")));
+            }
+            (false, false) => lines.push(format!("{head} {first} (cut: wf-agents show <work> questions)")),
+            (_, true) => lines.push(format!("{head} {first}")),
+        }
+    }
+    if let (true, false, Some(version)) = (open(q), q.remarked(), q.version) {
+        lines.push(format!(
+            "    no remark on it yet: wf-agents remark <work> {} {version} --text TEXT",
+            q.name
+        ));
+    }
+    lines
+}
+
+/// What a cancel that left the work as it was says of what it does now, each free text of it as a line of `list` gives it.
+fn not_cancelled(number: u64, now: &Now) -> String {
+    let work = work_number(number);
+    format!(
+        "Work {work} is not cancelled: it {}",
+        sentence(&present::now(now, Fit::Excerpt(number)))
+    )
+}
+
+/// What a command that acts says once it is done, with what the engine answered: of words said, the cell it gave them
+/// to.
+fn done(work: u64, act: &Act, said: Option<&Said>) -> String {
+    let work = work_number(work);
+    match act {
+        Act::Write { block, .. } => format!("Wrote {block} for work {work}."),
+        Act::LetGo { cell } => format!("Cell {cell} of work {work} goes on."),
+        Act::GoOn { call } => format!("The run of work {work} whose call {call} was at its limit goes on."),
+        Act::Pause { .. } => format!("Work {work} is paused."),
+        Act::Resume {} => format!("Work {work} goes on."),
+        Act::Cancel { .. } => format!("Work {work} is cancelled."),
+        Act::Answer {
+            question,
+            version,
+            option,
+            ..
+        } => format!("Version {version} of the question {question} of work {work} is answered with option {option}."),
+        Act::Remark { question, version, .. } => {
+            format!("The remark on version {version} of the question {question} of work {work} is kept.")
+        }
+        Act::Follow { .. } => format!("The item of work {work} is followed."),
+        Act::Unfollow { .. } => format!("The item of work {work} is not followed any more."),
+        Act::Clear { upto } => format!("What was new in work {work} is cleared up to place {upto}."),
+        Act::Say { to, .. } => {
+            // default: `said.map_or("the cell the engine chose", ..)` names no cell instead of a wrong one where the
+            // engine's answer to the words said lacks the cell.
+            let cell = said.map_or("the cell the engine chose", |s| s.reached.as_str());
+            match to {
+                SpokenTo::Line { line } => format!("Said to {cell} of work {work}, where the line {line} stands."),
+                SpokenTo::Cell { .. } => format!("Said to {cell} of work {work}."),
+            }
+        }
+    }
+}
+
+/// The most areas that are new that `show` names, the rest being counted.
+const NEWS_SHOWN: usize = 10;
+
+/// What is new to the owner in the work's item, in lines: whether it is followed, and each area that is new, at most
+/// [`NEWS_SHOWN`], then how many more there are.
+fn news_said(summary: &web::works::Summary) -> Vec<String> {
+    if !summary.followed {
+        return vec!["Followed: no.".to_string()];
+    }
+    let areas = summary.news.len();
+    if areas == 0 {
+        return vec!["Followed: yes, and nothing is new.".to_string()];
+    }
+    let word = if areas == 1 { "area is" } else { "areas are" };
+    let mut lines = vec![format!(
+        "Followed: yes, and {areas} {word} new (clear with `wf-agents clear {}`):",
+        summary.number
+    )];
+    for region in summary.news.iter().take(NEWS_SHOWN) {
+        lines.push(match region {
+            Region::Section { block, .. } => format!("  section {block}"),
+            Region::Reply { block, version, .. } => format!("  reply in {block}, version {version}"),
+            Region::Talk { n } => format!("  message {n} of the architect in the item's talk"),
+        });
+    }
+    if areas > NEWS_SHOWN {
+        lines.push(format!("  and {} more", areas - NEWS_SHOWN));
+    }
+    lines
+}
+
+/// The most entries of each part of a work that grows with it, what happened to its item, its questions, its runs and
+/// its sessions, that `show` gives with the rest of the work.
+const SHOWN: usize = 10;
+
+/// A part of a work that grows with it, which `show` gives alone, a page at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Part {
+    /// What happened to the work's item since it was added: each change made to it, each cancel and each reopen.
+    History,
+    /// Each question put to the owner, as it stands, in the order of their names.
+    Questions,
+    /// Each run of a cell, in the order they started.
+    Runs,
+    /// Each new session of a line, in the order they began.
+    Sessions,
+}
+
+impl Part {
+    /// Its name, as the command is given it.
+    fn name(self) -> String {
+        let value = clap::ValueEnum::to_possible_value(&self).expect("every part is given by its name");
+        value.get_name().to_string()
+    }
+
+    /// What it is of the work, in words.
+    fn said(self) -> &'static str {
+        match self {
+            Part::History => "what happened to its item",
+            Part::Questions => "its questions",
+            Part::Runs => "its runs",
+            Part::Sessions => "its sessions",
+        }
+    }
+}
+
+/// One work: what it does now, when something last happened to it, its pull request, what its item depends on and what
+/// depends on it, its cells and blocks and what it took; and of each part that grows with it, at most [`SHOWN`] entries, the latest, or of the questions those not
+/// answered first, with how many more there are and the command that gives them. Each free text of it, a reason or a
+/// fault or the words of a wait, is given up to [`super::said::SHOWN_TEXT`] characters, with how many were left out and the command
+/// that gives the whole. `now` is the time it is shown, to say how long ago that was.
+pub(super) fn show(page: &WorkPage, now: u64) -> String {
+    show_as(page, now, Fit::Within(page.summary.number))
+}
+
+/// [`show`], each free text as `fit` gives it.
+fn show_as(page: &WorkPage, now: u64, fit: Fit) -> String {
+    let summary = &page.summary;
+    let work = summary.number;
+    let happened = entries(page, Part::History);
+    let (named_work, named_item) = (work_number(work), item_number(summary.item));
+    let mut lines = vec![
+        format!(
+            "Work {named_work} of item {named_item} \"{}\" at {}, {}, on the flow {}.",
+            page.title,
+            level(page.level.as_deref()),
+            project(page.project.as_deref()),
+            summary.flow
+        ),
+        format!("Now: {}", sentence(&present::now(&summary.now, fit))),
+        format!(
+            "Paused: {}.",
+            match summary.paused {
+                Some(Pauser::Owner) => format!("by {}", who(summary.paused_by.as_ref())),
+                Some(Pauser::Engine) => "by the engine".to_string(),
+                None => "no".to_string(),
+            }
+        ),
+        format!(
+            "Tags: {}.",
+            if page.tags.is_empty() {
+                "none".to_string()
+            } else {
+                page.tags.join(", ")
+            }
+        ),
+        format!("Spent: {}.", spent(&summary.spent)),
+        format!(
+            "Last happened: {}.",
+            match summary.last {
+                Some(at) => format!("{}, {} ago", utc(at), duration(now.saturating_sub(at))),
+                None => "nothing yet".to_string(),
+            }
+        ),
+        format!(
+            "Pull request: {}.",
+            match &summary.pull {
+                Some(pull) => format!("{}, {}", pull.number, pull.url),
+                None => "none".to_string(),
+            }
+        ),
+        format!("Depends on: {}.", dependencies(&page.dependencies.on)),
+        format!("Depended on by: {}.", dependencies(&page.dependencies.by)),
+    ];
+    lines.extend(waits_said(summary, fit));
+    // What is new to the owner comes before the item's own line, which ends where its history begins.
+    lines.extend(news_said(summary));
+    lines.push(format!(
+        "Item {named_item} {}",
+        added(&page.history, happened.is_empty())
+    ));
+    latest(&mut lines, &happened, work, Part::History);
+    lines.push("Cells:".to_string());
+    for cell in &summary.cells {
+        // default: a cell with no open run leaves out `in run N`.
+        let run = |run: Option<u64>| run.map_or_else(String::new, |run| format!(" in run {run}"));
+        let failure = |open: Option<u64>| {
+            let run = open.and_then(|open| runs(page).find(|run| run.run == open));
+            // default: a last round that gave no failure leaves out the reason, and the cell is still said as failed.
+            run.and_then(failure).map_or_else(String::new, |why| format!(": {why}"))
+        };
+        let state = match cell.state {
+            CellState::Running => format!("a round under way{}", run(cell.open)),
+            CellState::Calling => format!("a call under way{}", run(cell.open)),
+            CellState::Resting => format!("resting{}", run(cell.open)),
+            CellState::Failed => format!(
+                "its last round failed{}, and is given again once the work is let on{}",
+                run(cell.open),
+                failure(cell.open)
+            ),
+            CellState::Skipped => "skipped".to_string(),
+            CellState::NotYet => "not yet".to_string(),
+            CellState::Again => format!("runs again, its record being run {}", run_or_none(cell.record)),
+            CellState::Done => format!("done, its record being run {}", run_or_none(cell.record)),
+            CellState::NotRun => "did not run".to_string(),
+        };
+        lines.push(format!("  {}: {state}", cell.cell));
+    }
+    lines.push("Blocks:".to_string());
+    for block in &page.blocks {
+        let Some(latest) = block.versions.last() else {
+            continue;
+        };
+        let count = block.versions.len();
+        let what = match &latest.value {
+            Some(value) => value.clone(),
+            None => format!("{} characters", latest.chars),
+        };
+        let versions = if count == 1 {
+            "1 version".to_string()
+        } else {
+            format!("{count} versions")
+        };
+        lines.push(format!(
+            "  {}: {versions}, the latest {what}, by {}",
+            block.name,
+            writer(&latest.by)
+        ));
+    }
+    if !page.questions.is_empty() {
+        lines.push("Questions:".to_string());
+        // Those not answered first, which may hold the work for the owner.
+        let (waiting, other): (Vec<&QuestionPage>, Vec<&QuestionPage>) = page.questions.iter().partition(|q| open(q));
+        let order: Vec<&QuestionPage> = waiting.iter().chain(&other).copied().collect();
+        lines.extend(order.iter().take(SHOWN).flat_map(|q| question(q, false)));
+        let more = order.len().saturating_sub(SHOWN);
+        if more > 0 {
+            let of = match waiting.len().saturating_sub(SHOWN) {
+                0 => String::new(),
+                n => format!(", {n} of them not answered"),
+            };
+            lines.push(format!("  And {more} more{of}: wf-agents show {work} questions"));
+        }
+    }
+    lines.push("Runs:".to_string());
+    latest(&mut lines, &entries(page, Part::Runs), work, Part::Runs);
+    let sessions = entries(page, Part::Sessions);
+    if !sessions.is_empty() {
+        lines.push("Sessions:".to_string());
+        latest(&mut lines, &sessions, work, Part::Sessions);
+    }
+    lines.join("\n")
+}
+
+/// What the work waits on the owner for, each by what names it and why as `fit` gives the reason: the lines of `list`
+/// and `wait` give only the first line of a reason and point here. None where it waits for nothing of the owner.
+fn waits_said(summary: &web::works::Summary, fit: Fit) -> Vec<String> {
+    if summary.waits.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec!["Waits for the owner:".to_string()];
+    for wait in &summary.waits {
+        let why = fit.text(&wait.why);
+        let mut why = why.lines();
+        // default: a wait whose reason is empty is said by its key alone.
+        lines.push(format!("  {}: {}", wait.key, why.next().unwrap_or_default()));
+        lines.extend(why.map(|line| format!("    {line}")));
+    }
+    lines
+}
+
+/// The other item of each dependency, in their order, each that is the main dependency of the item depended on marked;
+/// `none` where there is no dependency.
+fn dependencies(with: &[Dependency]) -> String {
+    if with.is_empty() {
+        return "none".to_string();
+    }
+    let each: Vec<String> = (with.iter())
+        .map(|dependency| match dependency.main {
+            true => format!("{} (by the main dependency)", item_number(dependency.item)),
+            false => item_number(dependency.item),
+        })
+        .collect();
+    each.join(", ")
+}
+
+/// One part of a work alone: at most [`LISTED`] of its entries in their order, from the one at this place, the first
+/// being one, with how many more there are and the command that gives them.
+fn show_part(page: &WorkPage, part: Part, from: usize) -> String {
+    let (number, said) = (page.summary.number, part.said());
+    let work = work_number(number);
+    let all = entries(page, part);
+    let from = from.max(1);
+    if all.is_empty() {
+        return format!("Work {work}, {said}: none.");
+    }
+    if from > all.len() {
+        return format!("Work {work}, {said}: {}, fewer than {from}.", all.len());
+    }
+    let to = all.len().min(from - 1 + LISTED);
+    let mut lines = vec![format!("Work {work}, {said}, {from} to {to} of {}:", all.len())];
+    lines.extend(all[from - 1..to].iter().flatten().cloned());
+    if to < all.len() {
+        lines.push(format!(
+            "And {} more: wf-agents show {number} {} --from {}",
+            all.len() - to,
+            part.name(),
+            to + 1
+        ));
+    }
+    lines.join("\n")
+}
+
+/// The last [`SHOWN`] entries of a part, each its lines, after how many came before them, where any did, with the
+/// command that gives them.
+pub(super) fn latest(lines: &mut Vec<String>, entries: &[Vec<String>], work: u64, part: Part) {
+    let before = entries.len().saturating_sub(SHOWN);
+    if before > 0 {
+        lines.push(format!("  And {before} earlier: wf-agents show {work} {}", part.name()));
+    }
+    lines.extend(entries[before..].iter().flatten().cloned());
+}
+
+/// Whether a question is neither answered nor withdrawn.
+fn open(q: &QuestionPage) -> bool {
+    q.answer.is_none() && q.withdrawn.is_none()
+}
+
+/// The runs of a work, in the order they started.
+fn runs(page: &WorkPage) -> impl Iterator<Item = &Run> {
+    page.steps.iter().filter_map(|step| match step {
+        Step::Run(run) => Some(run),
+        _ => None,
+    })
+}
+
+/// The entries of a part of a work, in their order, each its lines.
+fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
+    match part {
+        Part::History => {
+            // What was changed of the item, each cancel and reopen of it, and each thing a person did to its work, each at
+            // its time and by whom.
+            let mut happened: Vec<(u64, String)> = (page.history.changes.iter())
+                .map(|change| {
+                    // default: a change with no reason leaves it out.
+                    let why = (change.why.as_deref()).map_or_else(String::new, |why| format!(", because \"{why}\""));
+                    let line = format!(
+                        "  {}: {}, by {}{why}",
+                        utc(change.time),
+                        item_changed(&change.what),
+                        who(change.by.as_ref())
+                    );
+                    (change.time, line)
+                })
+                .collect();
+            for step in &page.steps {
+                match step {
+                    Step::Cancelled { time, why, actor, .. } => {
+                        // default: a cancel with no reason is said as `no reason being given`.
+                        let why = (why.as_deref()).map_or_else(
+                            || ", no reason being given".to_string(),
+                            |why| format!(", because \"{why}\""),
+                        );
+                        happened.push((
+                            *time,
+                            format!("  {}: cancelled, by {}{why}", utc(*time), who(actor.as_ref())),
+                        ));
+                    }
+                    Step::MergedOutside { time, why, actor, .. } => {
+                        // default: a merge outside with no reason is said as `no reason being given`.
+                        let why = (why.as_deref()).map_or_else(
+                            || ", no reason being given".to_string(),
+                            |why| format!(", because \"{why}\""),
+                        );
+                        happened.push((
+                            *time,
+                            format!(
+                                "  {}: merged outside the engine, by {}{why}",
+                                utc(*time),
+                                who(actor.as_ref())
+                            ),
+                        ));
+                    }
+                    Step::Reopened { time, why, actor, .. } => {
+                        happened.push((
+                            *time,
+                            format!(
+                                "  {}: reopened, by {}, because \"{why}\"",
+                                utc(*time),
+                                who(actor.as_ref())
+                            ),
+                        ));
+                    }
+                    // A pause of the engine's own is the engine's, and says no person.
+                    Step::Paused {
+                        time,
+                        by: Pauser::Owner,
+                        why,
+                        actor,
+                        ..
+                    } => {
+                        let why = (why.as_deref()).map_or_else(String::new, |why| format!(", because \"{why}\""));
+                        happened.push((
+                            *time,
+                            format!("  {}: paused, by {}{why}", utc(*time), who(actor.as_ref())),
+                        ));
+                    }
+                    Step::Resumed { time, actor, .. } => {
+                        happened.push((*time, format!("  {}: let on, by {}", utc(*time), who(actor.as_ref()))));
+                    }
+                    Step::LetGo { time, cell, actor, .. } => {
+                        happened.push((
+                            *time,
+                            format!("  {}: let {cell} go on, by {}", utc(*time), who(actor.as_ref())),
+                        ));
+                    }
+                    Step::Wrote {
+                        time,
+                        block,
+                        by: Writer::Owner,
+                        actor,
+                        why,
+                        ..
+                    } => {
+                        let why = (why.as_deref()).map_or_else(String::new, |why| format!(", because \"{why}\""));
+                        happened.push((
+                            *time,
+                            format!("  {}: wrote {block}, by {}{why}", utc(*time), who(actor.as_ref())),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            happened.sort_by_key(|(time, _)| *time);
+            happened.into_iter().map(|(_, line)| vec![line]).collect()
+        }
+        Part::Questions => page.questions.iter().map(|q| question(q, true)).collect(),
+        Part::Runs => runs(page).map(run_said).collect(),
+        Part::Sessions => (page.steps.iter())
+            .filter_map(|step| match step {
+                Step::Session { at, line, why, .. } => Some(vec![format!("  {line} at {at}: {}", session_why(why))]),
+                _ => None,
+            })
+            .collect(),
+    }
+}
+
+/// How a round missed its session's cache and why: what differed from the call before, that nothing did, which is a
+/// fault of wf-agents, or that the records do not say.
+fn missed_said(number: usize, missed: &web::works::Missed) -> String {
+    let cause = match (missed.differs.is_empty(), missed.unknown) {
+        (false, _) => format!("{} differed from the call before", missed.differs.join(", ")),
+        (true, true) => "the cause is not known: the records do not say what the call before was given, or the \
+            prompt grew shorter with no compaction recorded"
+            .to_string(),
+        (true, false) => "nothing before the messages differed, a fault of wf-agents".to_string(),
+    };
+    format!(
+        "    round {number} missed its session's cache: read {} of the {} tokens it held; {cause}",
+        missed.read, missed.held
+    )
+}
+
+/// A run, in lines: its rounds and calls, the context its last round ended with, its session's compactions and how it
+/// ended; then each of its rounds that missed its session's prompt cache, with what differed before the messages, or
+/// that nothing did, which is a fault of wf-agents, or that the records do not say; then what of it went past the
+/// lines of its history.
+fn run_said(run: &Run) -> Vec<String> {
+    let rounds = if run.rounds.len() == 1 {
+        "1 round".to_string()
+    } else {
+        format!("{} rounds", run.rounds.len())
+    };
+    let calls: Vec<String> = run.calls.iter().map(|call| call.call.to_string()).collect();
+    let calls = if calls.is_empty() {
+        String::new()
+    } else {
+        format!(", calls {}", calls.join(", "))
+    };
+    let end = match (&run.end, failure(run)) {
+        (None, Some(why)) => format!("open, its last round failed: {why}"),
+        (None, None) => "open".to_string(),
+        (Some(web::works::RunEnd::Finished { .. }), _) => "finished".to_string(),
+        (Some(web::works::RunEnd::Abandoned { .. }), _) => "abandoned".to_string(),
+    };
+    let last = run.rounds.iter().rev().find(|round| round.ended.is_some());
+    let context = last
+        .and_then(|round| round.context)
+        // default: a last ended round with no context leaves it out of the line.
+        .map_or_else(String::new, |context| {
+            format!(", its last round ending with a context of {context} tokens")
+        });
+    let compactions: u32 = run.rounds.iter().map(|round| round.compactions).sum();
+    let compacted = match compactions {
+        0 => String::new(),
+        1 => ", its session compacted once".to_string(),
+        n => format!(", its session compacted {n} times"),
+    };
+    let mut lines = vec![format!(
+        "  run {} of {}: {rounds}{calls}{context}{compacted}, {end}",
+        run.run, run.cell
+    )];
+    for round in &run.rounds {
+        let Some(missed) = &round.missed else {
+            continue;
+        };
+        lines.push(missed_said(round.number, missed));
+    }
+    lines.extend(past_of(run));
+    lines
+}
+
+/// What an item was as it was added, as the end of a sentence about it, and whether anything happened to it since.
+fn added(history: &ItemHistory, unchanged: bool) -> String {
+    let first = &history.first;
+    let after = if first.depends_on.is_empty() {
+        String::new()
+    } else {
+        let on: Vec<String> = first.depends_on.iter().map(|on| item_number(*on)).collect();
+        format!(", after {}", on.join(", "))
+    };
+    let tags = match first.tags.is_empty() {
+        true => String::new(),
+        false => format!(", tagged {}", first.tags.join(", ")),
+    };
+    let tags = match &first.continues {
+        Some(continues) => format!("{tags}, continuing {}", continues_words(continues)),
+        None => tags,
+    };
+    format!(
+        "was added as \"{}\" at {}{after}{tags}{}",
+        first.title,
+        level(first.level.as_deref()),
+        if unchanged {
+            ", and has not changed."
+        } else {
+            "; changed since:"
+        }
+    )
+}
+
+/// Why a session of a line began, as a clause.
+fn session_why(why: &SessionWhy) -> String {
+    match why {
+        SessionWhy::Limit { context, limit } => {
+            format!("a new one, its context having been {context} tokens, past the limit of {limit}")
+        }
+        SessionWhy::Program { was } => format!("a new one, its rounds running with another agents' program than {was}"),
+        SessionWhy::Model { was } => format!("a new one, its rounds running on another model than {was}"),
+        SessionWhy::Changed { context } => {
+            let changed =
+                "a new one, the rules or the form of return its agents are given having changed since it began";
+            match context {
+                Some(context) => format!("{changed}, the session it left holding {context} tokens of context"),
+                None => changed.to_string(),
+            }
+        }
+        SessionWhy::Account => "a new one, its rounds running under another account".to_string(),
+        SessionWhy::Owner => "a new one, as the owner asked".to_string(),
+        SessionWhy::Flagged => "a new one, the service's safety check having flagged its last round".to_string(),
+        SessionWhy::Guarded => "a new one, the run guard having stopped its last round".to_string(),
+        SessionWhy::TooLong => "a new one, its last round's prompt having been too long for the model".to_string(),
+        SessionWhy::Lost => "begun again, the agents' program having lost it".to_string(),
+        SessionWhy::Compacted => "compacted: it holds only a summary of what it read".to_string(),
+    }
+}
+
+/// The blocks whose text is to be read, with the number of the version of each: the one named, or every block people
+/// write, as the flow declares them, whose latest version the owner wrote, which is the item's own text. The owner's
+/// words to a cell and answers are the owner's too, and no text of the item's.
+fn texts_of(page: &WorkPage, block: Option<&str>) -> Result<Vec<(String, u64)>, String> {
+    let latest = |b: &web::works::Block| b.versions.last().map(|v| (b.name.clone(), v.number));
+    match block {
+        Some(name) => {
+            let found = page.blocks.iter().find(|b| b.name == name).and_then(latest);
+            found.map(|found| vec![found]).ok_or_else(|| {
+                let names: Vec<&str> = page.blocks.iter().map(|b| b.name.as_str()).collect();
+                format!(
+                    "{} has no version of {name}: the blocks it has are {}.",
+                    item_number(page.summary.item),
+                    names.join(", ")
+                )
+            })
+        }
+        None => {
+            // As the flow declares them; a work that ended is given no flow, and its item's text is what the card of
+            // the version it ran on shows (decision a-works-past-is-drawn-from-its-outline).
+            let people = |name: &str| match &page.flow {
+                Some(flow) => (flow.blocks.iter()).any(|b| b.name == name && b.written_by.people),
+                None => page.outline.card.iter().any(|shown| shown == name),
+            };
+            Ok((page.blocks.iter())
+                .filter(|b| people(&b.name) && b.versions.last().is_some_and(|v| v.by == Writer::Owner))
+                .filter_map(latest)
+                .collect())
+        }
+    }
+}
+
+/// The text of an item's blocks: each in short, of each section its heading and first paragraph, cut, with the length
+/// of the whole; or one whole, where asked. Without a block named, the other blocks the work has are named after.
+fn text_said(item: u64, page: &WorkPage, texts: &[(String, String)], whole: bool, named: bool) -> String {
+    let mut lines = vec![format!("{} \"{}\":", item_number(item), page.title)];
+    if texts.is_empty() {
+        lines.push("  No person has written a block of it.".to_string());
+    }
+    for (name, content) in texts {
+        if whole {
+            lines.push(format!("{name}:"));
+            lines.push(content.clone());
+            continue;
+        }
+        let chars = content.chars().count();
+        lines.push(format!("{name} ({chars} characters):"));
+        let short = short(content);
+        lines.extend(short.lines.iter().map(|line| format!("  {line}")));
+        if short.cut {
+            lines.push(format!("  (in short; whole: wf-agents text {item} {name} --whole)"));
+        }
+    }
+    let shown: Vec<&str> = texts.iter().map(|(name, _)| name.as_str()).collect();
+    let others: Vec<String> = (page.blocks.iter())
+        .filter(|b| !shown.contains(&b.name.as_str()))
+        .filter_map(|b| {
+            b.versions
+                .last()
+                .map(|v| format!("{} ({} characters)", b.name, v.chars))
+        })
+        .collect();
+    if !named && !others.is_empty() {
+        lines.push(format!(
+            "Its other blocks: {}; one is read with wf-agents text {item} BLOCK.",
+            others.join(", ")
+        ));
+    }
+    lines.join("\n")
+}
+
+/// A text in short, and whether anything was left out.
+struct Short {
+    lines: Vec<String>,
+    cut: bool,
+}
+
+/// A text in short: of each section, a heading line of Markdown starting one, its heading and its first paragraph, each
+/// paragraph cut to [`super::said::PARAGRAPH`] characters, a cut marked with `…`. A text with no heading is one section.
+fn short(text: &str) -> Short {
+    let mut lines = Vec::new();
+    let mut cut = false;
+    // Each section: its heading, where it has one, and its paragraphs, each its lines joined.
+    let mut sections: Vec<(Option<String>, Vec<String>)> = vec![(None, Vec::new())];
+    let mut paragraph = String::new();
+    let end = |sections: &mut Vec<(Option<String>, Vec<String>)>, paragraph: &mut String| {
+        if !paragraph.trim().is_empty()
+            && let Some(section) = sections.last_mut()
+        {
+            section.1.push(paragraph.trim().to_string());
+        }
+        paragraph.clear();
+    };
+    for line in text.lines() {
+        if line.trim_start().starts_with('#') {
+            end(&mut sections, &mut paragraph);
+            sections.push((Some(line.trim().to_string()), Vec::new()));
+        } else if line.trim().is_empty() {
+            end(&mut sections, &mut paragraph);
+        } else {
+            if !paragraph.is_empty() {
+                paragraph.push(' ');
+            }
+            paragraph.push_str(line.trim());
+        }
+    }
+    end(&mut sections, &mut paragraph);
+    for (heading, paragraphs) in sections {
+        if heading.is_none() && paragraphs.is_empty() {
+            continue;
+        }
+        if let Some(heading) = heading {
+            lines.push(heading);
+        }
+        cut |= paragraphs.len() > 1;
+        if let Some(first) = paragraphs.first() {
+            if first.chars().count() > PARAGRAPH {
+                cut = true;
+                lines.push(format!("{}…", first.chars().take(PARAGRAPH).collect::<String>()));
+            } else {
+                lines.push(first.clone());
+            }
+        }
+    }
+    Short { lines, cut }
+}
+
+/// Why the run's last round failed, where it did: nothing came back of it.
+fn failure(run: &Run) -> Option<&str> {
+    match &run.rounds.last()?.back {
+        Some(Back::Failed { why, .. }) => Some(why),
+        _ => None,
+    }
+}
+
+fn run_or_none(run: Option<u64>) -> String {
+    // default: a missing run is said as "none" in words.
+    run.map_or_else(|| "none".to_string(), |run| run.to_string())
+}
+
+fn writer(writer: &Writer) -> String {
+    match writer {
+        Writer::Owner => "the owner".to_string(),
+        Writer::Outside => "the outside".to_string(),
+        Writer::Run { run, cell } => format!("{cell} in run {run}"),
+    }
+}
+
+/// What of the run went past the lines of its history, a line each: a round whose cost or time did, one under way
+/// that has taken longer so far than its line, and a call of a tool whose time did, or whose result's size did, or that
+/// has waited longer for its result.
+fn past_of(run: &Run) -> Vec<String> {
+    let mut lines = Vec::new();
+    for round in &run.rounds {
+        let mut said = Vec::new();
+        if let Some(cost) = round.judged.cost.filter(|cost| cost.past) {
+            said.push(cost_past(&cost));
+        }
+        if let Some(time) = round.judged.time.filter(|time| time.past) {
+            let took = match round.ended {
+                Some(_) => "took",
+                None => "has been under way for",
+            };
+            said.push(time_past(took, &time));
+        }
+        if !said.is_empty() {
+            lines.push(format!("    round {} {}", round.number, said.join("; ")));
+        }
+    }
+    for call in &run.calls {
+        let Call::Tool { name, .. } = &call.what else {
+            continue;
+        };
+        let said = call_past(call.done.is_some(), call.time, call.size);
+        if !said.is_empty() {
+            lines.push(format!("    call {} of the tool {name} {}", call.call, said.join("; ")));
+        }
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use web::works::{Continues, ItemChanged, Waited};
+
+    use crate::talk::fixtures::{item, long_text, paused_for, texted, work};
+    use crate::talk::said::SHOWN_TEXT;
+
+    // `show` says the pause in its `Now` line with the reason as the owner gave it where it is within the bound, which the
+    // lines of `list` and `wait` cut to the first line and point to `show` for.
+    #[test]
+    fn show_prints_the_whole_reason_of_the_owners_pause_where_the_pause_is_said_cut() {
+        let said = |why: Option<&str>| {
+            let mut page = work(0, 0, 0, 0, 0);
+            page.summary.now = paused_for(why);
+            show(&page, 0)
+        };
+        let whole = said(Some("Built in the session.\nThen the page is tuned."));
+        assert!(
+            whole.contains(": Built in the session.\nThen the page is tuned."),
+            "{whole}"
+        );
+        assert!(!whole.contains("(cut;"), "{whole}");
+        assert!(!said(None).contains("Reason for the pause"));
+    }
+
+    // What `show` says of the follow is bounded: it names at most NEWS_SHOWN areas and counts the rest, however many a
+    // work holds.
+    #[test]
+    fn show_says_whether_the_item_is_followed_and_names_the_areas_that_are_new_up_to_a_bound() {
+        let mut page = work(0, 0, 0, 0, 0);
+        assert!(show(&page, 0).contains("\nFollowed: no.\n"));
+        page.summary.followed = true;
+        assert!(show(&page, 0).contains("\nFollowed: yes, and nothing is new.\n"));
+        // A reply is named by its version's number among its block's versions, not by the place of the entry that wrote it.
+        page.summary.news = vec![Region::Reply {
+            block: "plan_words".to_string(),
+            at: 14,
+            version: 3,
+        }];
+        let shown = show(&page, 0);
+        assert!(
+            shown.contains("\nFollowed: yes, and 1 area is new (clear with `wf-agents clear 1`):\n  reply in plan_words, version 3\n"),
+            "{shown}"
+        );
+        assert!(!shown.contains("place 14"), "{shown}");
+        // A message of the architect in the item's talk is named by its number there.
+        page.summary.news.push(Region::Talk { n: 3 });
+        let shown = show(&page, 0);
+        assert!(
+            shown.contains("\n  reply in plan_words, version 3\n  message 3 of the architect in the item's talk\n"),
+            "{shown}"
+        );
+        page.summary.news = (0..NEWS_SHOWN + 7)
+            .map(|n| Region::Section {
+                block: format!("block{n}"),
+                read: None,
+            })
+            .collect();
+        let long = show(&page, 0);
+        let named = long.lines().filter(|l| l.starts_with("  section block")).count();
+        assert_eq!(named, NEWS_SHOWN, "{long}");
+        assert!(long.contains("\n  and 7 more\n"), "{long}");
+        // The bound is on what is named: a hundred times as many areas make no longer a text.
+        page.summary.news = (0..NEWS_SHOWN * 100)
+            .map(|n| Region::Section {
+                block: format!("block{n}"),
+                read: None,
+            })
+            .collect();
+        assert_eq!(show(&page, 0).lines().count(), long.lines().count());
+    }
+
+    // What a work grows by, its item's history, its questions, its runs and its sessions, is shown at most ten of each,
+    // with how many more there are and the command that gives them, so that a work a thousand runs long shows in as
+    // many lines as one of twenty.
+    // A session begun because what a new one would begin with changed says so, and says the tokens of context of the
+    // session it left only where one was told. Milliseconds; the one test of these words.
+    #[test]
+    fn a_session_begun_for_a_changed_prompt_or_form_says_the_context_it_left_only_where_one_was_told() {
+        let changed = "a new one, the rules or the form of return its agents are given having changed since it began";
+        assert_eq!(
+            session_why(&SessionWhy::Changed { context: Some(86_953) }),
+            format!("{changed}, the session it left holding 86953 tokens of context")
+        );
+        assert_eq!(session_why(&SessionWhy::Changed { context: None }), changed);
+    }
+
+    #[test]
+    fn a_work_is_shown_in_as_many_lines_however_long_it_grows_and_says_what_it_left_out_and_how_to_see_it() {
+        let shown = show(&work(25, 13, 12, 14, 12), 0);
+        let lines: Vec<&str> = shown.lines().collect();
+        let runs: Vec<&str> = lines.iter().copied().filter(|l| l.starts_with("  run ")).collect();
+        assert_eq!(runs.len(), SHOWN, "{shown}");
+        assert!(runs[0].starts_with("  run 16 of plan: ") && runs[9].starts_with("  run 25 of plan: "));
+        assert!(lines.contains(&"  And 15 earlier: wf-agents show 1 runs"), "{shown}");
+        // The latest of the item's history: the third change on.
+        let history = format!(
+            "; changed since:\n  And 2 earlier: wf-agents show 1 history\n  {}: tagged t3\n",
+            utc(30)
+        );
+        assert!(shown.contains(&history), "{shown}");
+        let sessions = lines.iter().filter(|l| l.starts_with("  engineer at ")).count();
+        assert_eq!(sessions, SHOWN, "{shown}");
+        assert!(lines.contains(&"  And 3 earlier: wf-agents show 1 sessions"), "{shown}");
+        // The questions not answered come first: of the twelve, ten are shown, and the four left out are said with how
+        // many of them are not answered.
+        let asked = lines.iter().filter(|l| l.contains(": Which way, ")).count();
+        assert_eq!(asked, SHOWN, "{shown}");
+        assert!(
+            lines.contains(&"  q001 (of plan, version 1, waits): Which way, 1?"),
+            "{shown}"
+        );
+        assert!(
+            !shown.contains("Which way, 13?"),
+            "an answered one is left out first: {shown}"
+        );
+        assert!(
+            lines.contains(&"  And 4 more, 2 of them not answered: wf-agents show 1 questions"),
+            "{shown}"
+        );
+        let long = show(&work(1000, 400, 300, 200, 150), 0);
+        assert_eq!(long.lines().count(), lines.len(), "{long}");
+        assert!(long.contains("  And 990 earlier: wf-agents show 1 runs\n"), "{long}");
+        assert!(long.contains("  And 390 earlier: wf-agents show 1 sessions"), "{long}");
+        assert!(long.contains("  And 190 more, 140 of them not answered: wf-agents show 1 questions"));
+        // Fewer than the bound are each shown, and nothing is said of more.
+        let few = show(&work(3, 3, 0, 1, 1), 0);
+        assert_eq!(
+            few.lines().filter(|l| l.starts_with("  engineer at ")).count(),
+            3,
+            "{few}"
+        );
+        assert_eq!(few.lines().filter(|l| l.starts_with("  run ")).count(), 3, "{few}");
+        assert!(!few.contains(" earlier: ") && !few.contains(" more"), "{few}");
+    }
+
+    /// Question `scope` of version 2 as its page gives it, not answered, with this remark.
+    fn scope(remark: Option<web::works::RemarkPage>) -> QuestionPage {
+        QuestionPage {
+            name: "scope".to_string(),
+            cell: "plan".to_string(),
+            version: Some(2),
+            engine: false,
+            waits: true,
+            withdrawn: None,
+            ask: Some("Which scope?".to_string()),
+            options: Vec::new(),
+            recommends: None,
+            answer: None,
+            remark,
+            skipped: None,
+        }
+    }
+
+    /// The remark of this version, written at the start of 1970, saying this.
+    fn remark_of(version: Option<u64>, text: &str) -> Option<web::works::RemarkPage> {
+        Some(web::works::RemarkPage {
+            version,
+            at: 0,
+            text: text.to_string(),
+        })
+    }
+
+    /// The lines of a question after what it asks and whether it is answered: those of its remark.
+    fn remark_lines(q: &QuestionPage, whole: bool) -> Vec<String> {
+        question(q, whole).split_off(2)
+    }
+
+    const NONE_YET: &str = "    no remark on it yet: wf-agents remark <work> scope 2 --text TEXT";
+
+    // Reference: `wf-agents help show` and `help remark`: under each question its remark, when it was written and that
+    // it is on what was asked before where the question was asked anew since; and that its latest version has none,
+    // with how to write one, where it stands unanswered. Fails where a remark on an earlier version is taken for one on
+    // the latest, or where an answered question or one no version names is said to want one.
+    #[test]
+    fn a_question_is_shown_with_its_remark_or_that_its_latest_version_has_none_yet() {
+        assert_eq!(remark_lines(&scope(None), false), [NONE_YET]);
+        assert_eq!(
+            remark_lines(&scope(remark_of(Some(2), "Take 1.")), false),
+            ["    remark, 1970-01-01 00:00 UTC: Take 1."]
+        );
+        for earlier in [Some(1), None] {
+            assert_eq!(
+                remark_lines(&scope(remark_of(earlier, "Take 1.")), false),
+                [
+                    "    remark on what was asked before, 1970-01-01 00:00 UTC: Take 1.",
+                    NONE_YET
+                ]
+            );
+        }
+        // Answered, it wants no remark, and the one it has is shown.
+        let answered = |remark| QuestionPage {
+            answer: Some(web::works::AnswerPage {
+                option: 1,
+                at: 5,
+                why: None,
+            }),
+            ..scope(remark)
+        };
+        assert_eq!(remark_lines(&answered(None), false), Vec::<String>::new());
+        assert_eq!(
+            remark_lines(&answered(remark_of(Some(2), "Take 1.")), false),
+            ["    remark, 1970-01-01 00:00 UTC: Take 1."]
+        );
+        // No version of its cell's questions names it, so none can be written on it.
+        let unnamed = QuestionPage {
+            version: None,
+            ..scope(None)
+        };
+        assert_eq!(remark_lines(&unnamed, false), Vec::<String>::new());
+    }
+
+    // Reference: principle a-look-brings-back-little: among the rest of a work a remark is one line, cut and saying how
+    // to see it whole, however long it is; the questions alone give it whole, line by line. Fails where a remark's
+    // length reaches what `show` prints of the work, or where the whole is not given or the cut not said.
+    #[test]
+    fn a_remark_is_one_line_among_the_rest_of_a_work_and_whole_among_its_questions() {
+        let lines = scope(remark_of(Some(2), "Take 1.\n\nIt is short.\n"));
+        assert_eq!(
+            remark_lines(&lines, false),
+            ["    remark, 1970-01-01 00:00 UTC: Take 1. (cut: wf-agents show <work> questions)"]
+        );
+        assert_eq!(
+            remark_lines(&lines, true),
+            [
+                "    remark, 1970-01-01 00:00 UTC:",
+                "      Take 1.",
+                "      ",
+                "      It is short."
+            ]
+        );
+        let long = scope(remark_of(Some(2), &"字".repeat(5_000)));
+        let cut = remark_lines(&long, false);
+        assert_eq!(cut.len(), 1);
+        assert!(cut[0].chars().count() < 2 * PARAGRAPH, "{}", cut[0].chars().count());
+        assert!(
+            cut[0].ends_with("… (cut: wf-agents show <work> questions)"),
+            "{}",
+            cut[0]
+        );
+        assert!(remark_lines(&long, true).concat().contains(&"字".repeat(5_000)));
+        // The part of a work that is its questions gives each remark so.
+        let mut page = work(0, 0, 0, 1, 1);
+        page.questions[0].remark = remark_of(Some(1), "Take 1.\nIt is short.");
+        assert!(
+            show_part(&page, Part::Questions, 1).ends_with(":\n      Take 1.\n      It is short."),
+            "{}",
+            show_part(&page, Part::Questions, 1)
+        );
+        assert!(show(&page, 0).contains(": Take 1. (cut: wf-agents show <work> questions)\n"));
+    }
+
+    // A remark that is kept is said with what it is on.
+    #[test]
+    fn a_remark_that_is_kept_is_said_with_the_version_and_the_question_it_is_on() {
+        let act = Act::Remark {
+            question: "scope".to_string(),
+            version: 2,
+            text: "Take 1.".to_string(),
+        };
+        assert_eq!(
+            done(7, &act, None),
+            "The remark on version 2 of the question scope of work W7 is kept."
+        );
+    }
+
+    // A remark is on a version of a question of a work, and is given its text by one of two ways: the command has no
+    // default for any of them. Fails where it is read with one left out, with both texts or with a version that is no
+    // number.
+    #[test]
+    fn a_remark_is_refused_where_it_does_not_say_what_it_is_on_or_what_it_says() {
+        use clap::Parser;
+        let said = |args: &[&str]| crate::Cli::try_parse_from(["wf-agents"].into_iter().chain(args.iter().copied()));
+        assert!(said(&["remark", "7", "scope", "2", "--text", "Take 1."]).is_ok());
+        assert!(said(&["remark", "7", "scope", "2", "--file", "remark.md"]).is_ok());
+        assert!(said(&["remark", "7", "scope", "2"]).is_err());
+        assert!(said(&["remark", "7", "scope", "--text", "Take 1."]).is_err());
+        assert!(said(&["remark", "7", "scope", "latest", "--text", "Take 1."]).is_err());
+        assert!(said(&["remark", "7", "scope", "2", "--text", "Take 1.", "--file", "remark.md"]).is_err());
+    }
+
+    // A round's miss of its session's cache says why: what differed, that the records do not say, or that nothing
+    // before the messages differed, which is a fault of wf-agents.
+    #[test]
+    fn a_round_that_missed_its_cache_says_why_by_what_differed_or_that_it_is_not_known_or_a_fault() {
+        let missed = |differs: &[&str], unknown: bool| web::works::Missed {
+            read: 1_200,
+            held: 34_340,
+            differs: differs.iter().map(|part| part.to_string()).collect(),
+            unknown,
+        };
+        assert_eq!(
+            missed_said(2, &missed(&["model", "program_tools"], false)),
+            "    round 2 missed its session's cache: read 1200 of the 34340 tokens it held; model, program_tools differed from the call before"
+        );
+        let unknown = missed_said(2, &missed(&[], true));
+        assert!(
+            unknown.contains("the cause is not known") && !unknown.contains("fault"),
+            "{unknown}"
+        );
+        let fault = missed_said(2, &missed(&[], false));
+        assert!(
+            fault.ends_with("nothing before the messages differed, a fault of wf-agents"),
+            "{fault}"
+        );
+    }
+
+    // A part given alone comes a hundred entries at a time, from the place asked, each answer saying how to ask for the
+    // next.
+    #[test]
+    fn a_part_of_a_work_is_given_alone_a_hundred_at_a_time_from_the_place_asked() {
+        let page = work(250, 0, 0, 0, 0);
+        let first = show_part(&page, Part::Runs, 1);
+        let lines: Vec<&str> = first.lines().collect();
+        assert_eq!(lines[0], "Work W1, its runs, 1 to 100 of 250:");
+        assert_eq!(lines.len(), LISTED + 2);
+        assert!(lines[1].starts_with("  run 1 of plan: ") && lines[LISTED].starts_with("  run 100 of plan: "));
+        assert_eq!(lines[LISTED + 1], "And 150 more: wf-agents show 1 runs --from 101");
+        let last = show_part(&page, Part::Runs, 201);
+        assert!(
+            last.starts_with("Work W1, its runs, 201 to 250 of 250:\n  run 201 of plan: "),
+            "{last}"
+        );
+        assert_eq!(last.lines().count(), 51, "the last answer says nothing more: {last}");
+        assert_eq!(
+            show_part(&page, Part::Runs, 251),
+            "Work W1, its runs: 250, fewer than 251."
+        );
+        assert_eq!(show_part(&page, Part::Sessions, 1), "Work W1, its sessions: none.");
+    }
+
+    // What happened to an item is one history in the order it happened: the changes made to it, and the cancels and
+    // reopens of its work.
+    #[test]
+    fn an_items_history_holds_its_changes_cancels_and_reopens_in_the_order_they_happened() {
+        let mut page = work(0, 0, 2, 0, 0);
+        page.steps.push(Step::Cancelled {
+            at: 1,
+            time: 15,
+            why: None,
+            actor: Some(work::Actor::Session("assistant".to_string())),
+        });
+        page.steps.push(Step::Reopened {
+            at: 2,
+            time: 25,
+            why: "Wanted after all.".to_string(),
+            actor: Some(work::Actor::Owner),
+        });
+        page.steps.push(Step::Paused {
+            at: 3,
+            time: 17,
+            by: Pauser::Owner,
+            why: Some("Wait for the review.".to_string()),
+            actor: None,
+        });
+        let said = show_part(&page, Part::History, 1);
+        let lines = [
+            "Work W1, what happened to its item, 1 to 5 of 5:".to_string(),
+            format!("  {}: tagged t1, by someone who was not kept", utc(10)),
+            format!(
+                "  {}: cancelled, by the session assistant, no reason being given",
+                utc(15)
+            ),
+            format!(
+                "  {}: paused, by someone who was not kept, because \"Wait for the review.\"",
+                utc(17)
+            ),
+            format!("  {}: tagged t2, by the session architect", utc(20)),
+            format!("  {}: reopened, by the owner, because \"Wanted after all.\"", utc(25)),
+        ];
+        assert_eq!(said, lines.join("\n"));
+        assert!(show(&page, 0).contains("; changed since:\n"));
+        assert!(show(&work(0, 0, 0, 0, 0), 0).contains(", and has not changed.\nCells:\n"));
+    }
+
+    // The item's own text is what the owner wrote in a block people write, as the flow declares them: never the owner's
+    // words to a cell or an answer, which the owner wrote as well, nor what a cell or the outside wrote.
+    #[test]
+    fn the_item_s_own_text_is_what_the_owner_wrote_in_the_blocks_people_write() {
+        use web::view::{Block as Declared, ReadBy, WrittenBy};
+        use web::works::{Block, Version};
+
+        let declared = |name: &str, people: bool, outside: Option<&str>| Declared {
+            name: name.to_string(),
+            values: None,
+            default: None,
+            what: None,
+            writes: Vec::new(),
+            written_by: WrittenBy {
+                cells: Vec::new(),
+                people,
+                note: false,
+                outside: outside.map(str::to_string),
+                changed_by: None,
+            },
+            read_by: ReadBy {
+                cells: Vec::new(),
+                conditions: Vec::new(),
+                tests: Vec::new(),
+                shown: false,
+            },
+        };
+        let written = |name: &str, at: u64, by: Writer| Block {
+            name: name.to_string(),
+            versions: vec![Version {
+                at,
+                number: 1,
+                time: at,
+                by,
+                meaning: Some(1),
+                value: None,
+                said_to: None,
+                chars: 5,
+                empty: false,
+                reply: false,
+                read: false,
+            }],
+        };
+        let mut page = work(0, 0, 0, 0, 0);
+        page.flow.as_mut().expect("a work going on has its flow").blocks = vec![
+            declared("request", true, None),
+            declared("plan_words", false, Some("words")),
+            declared("plan_questions", false, Some("answer")),
+            declared("main", false, Some("main")),
+        ];
+        page.blocks = vec![
+            written("request", 1, Writer::Owner),
+            written("plan_words", 2, Writer::Owner),
+            written("plan_questions", 3, Writer::Owner),
+            written("main", 4, Writer::Outside),
+        ];
+        assert_eq!(texts_of(&page, None), Ok(vec![("request".to_string(), 1)]));
+        // A work that ended is given no flow: its item's text is what the card of its version shows.
+        page.flow = None;
+        page.outline.card = vec!["request".to_string()];
+        assert_eq!(texts_of(&page, None), Ok(vec![("request".to_string(), 1)]));
+    }
+
+    #[test]
+    fn a_text_in_short_is_each_sections_heading_and_first_paragraph_cut() {
+        let long = "word ".repeat(100);
+        let text = format!("Before any heading.\n\n# One\nFirst of one.\n\nSecond of one.\n## Two\n{long}\n");
+        let said = short(&text);
+        assert!(said.cut);
+        assert_eq!(
+            said.lines[..4],
+            ["Before any heading.", "# One", "First of one.", "## Two"]
+        );
+        assert_eq!(said.lines[4].chars().count(), PARAGRAPH + 1);
+        assert!(said.lines[4].ends_with('…'));
+        let whole = short("Only this.");
+        assert_eq!((whole.lines, whole.cut), (vec!["Only this.".to_string()], false));
+    }
+
+    #[test]
+    fn an_item_that_continues_something_says_so_where_it_is_listed_and_where_its_history_is_told() {
+        let continuing = Some(Continues::Pull { number: 226 });
+        let mut history = item(1, false, &[], &[]).history;
+        assert!(!added(&history, true).contains("continuing"));
+        history.first.continues = continuing.clone();
+        assert!(
+            added(&history, true).contains(", continuing pull request 226"),
+            "{}",
+            added(&history, true)
+        );
+        assert_eq!(
+            item_changed(&ItemChanged::Continues {
+                continues: Some(Continues::Branch {
+                    name: "old".to_string()
+                })
+            }),
+            "came to continue the branch old"
+        );
+        assert_eq!(
+            item_changed(&ItemChanged::Continues { continues: None }),
+            "no longer continues anything"
+        );
+    }
+
+    // `show` is where more of each text is, which a line of `list` cuts to its first line: its `Now` line gives each up
+    // to a bound, and a reason of a wait on the owner is in its own section, given so too; each says how many characters
+    // it left out and the command that gives the whole, and `show --whole` gives the whole. Fails where a text enters
+    // `show` past the bound, or is cut without saying so, or is not whole where the whole is asked for.
+    #[test]
+    fn show_gives_each_text_the_list_cuts_within_a_bound_and_whole_where_asked() {
+        let text = long_text();
+        let length = text.chars().count();
+        let left = format!(" (cut: {SHOWN_TEXT} of {length} characters; the whole: `wf-agents show 1 --whole`)");
+        let head: String = text.chars().take(SHOWN_TEXT).collect();
+        // What the first SHOWN_TEXT characters hold of the text's second line, and one more than that.
+        let past = "b".repeat(SHOWN_TEXT - 301 + 1);
+        assert!(length > SHOWN_TEXT && head.contains(&past[1..]) && !head.contains(&past));
+        for (source, now_of) in texted() {
+            let mut page = work(0, 0, 0, 0, 0);
+            let base = {
+                page.summary.now = now_of("Short.");
+                show(&page, 0).chars().count()
+            };
+            page.summary.now = now_of(&text);
+            let shown = show(&page, 0);
+            // A question for a person is said in quotes, its newline written as the two characters of it.
+            let (said_head, said_whole) = if source == "a question for a person" {
+                (format!("{head:?}"), format!("{text:?}"))
+            } else {
+                (head.clone(), text.clone())
+            };
+            assert!(shown.contains(&format!("{said_head}{left}")), "{source}: {shown}");
+            assert!(
+                !shown.contains(&past),
+                "{source}: more than the bound of the text is in `show`"
+            );
+            assert!(
+                shown.chars().count() <= base + SHOWN_TEXT + left.chars().count() + 1,
+                "{source}: `show` of {} characters, where its skeleton takes {base}",
+                shown.chars().count()
+            );
+            let whole = show_as(&page, 0, Fit::Whole);
+            assert!(
+                whole.contains(&said_whole),
+                "{source}: the whole text is not in `show --whole`"
+            );
+            assert!(!whole.contains("(cut"), "{source}");
+        }
+        let mut page = work(0, 0, 0, 0, 0);
+        page.summary.waits = vec![web::works::Wait {
+            key: "answer-way".to_string(),
+            why: text.clone(),
+            ends: web::works::Ends::Answer {
+                question: "way".to_string(),
+                version: Some(1),
+            },
+        }];
+        let shown = show(&page, 0);
+        assert!(shown.contains("\nWaits for the owner:\n  answer-way: "), "{shown}");
+        for line in head.lines() {
+            assert!(shown.contains(line), "a line of the reason's beginning is left out");
+        }
+        assert!(shown.contains(&left), "{shown}");
+        assert!(!shown.contains(&past), "{shown}");
+        let whole = show_as(&page, 0, Fit::Whole);
+        for line in text.lines() {
+            assert!(
+                whole.contains(line),
+                "a line of the reason is left out of `show --whole`"
+            );
+        }
+        assert!(!whole.contains("(cut"), "{whole}");
+    }
+
+    // A text within the bound is given as it is, where `show` is not asked for the whole, and a tool's call is given
+    // with its input, cut as any text is.
+    #[test]
+    fn show_gives_a_text_within_the_bound_as_it_is_and_a_tool_calls_input_cut() {
+        let mut page = work(0, 0, 0, 0, 0);
+        let short = "c".repeat(SHOWN_TEXT);
+        page.summary.now = Now::Fault { words: short.clone() };
+        let shown = show(&page, 0);
+        assert!(shown.contains(&short) && !shown.contains("(cut"), "{shown}");
+        page.summary.now = Now::Fault {
+            words: format!("{short}c"),
+        };
+        assert!(show(&page, 0).contains("(cut: 2000 of 2001 characters;"));
+        let input = format!("{{\"checks\":[\"{}\"]}}", "lint".repeat(1_000));
+        page.summary.now = Now::Waits {
+            at: "plan".to_string(),
+            on: vec![Waited::Call {
+                call: 2,
+                who: None,
+                what: Call::Tool {
+                    name: "run_tests".to_string(),
+                    input: input.clone(),
+                },
+                made: 0,
+                at: None,
+                queued_for: None,
+                machine: None,
+                held: None,
+            }],
+        };
+        let shown = show(&page, 0);
+        assert!(
+            shown.contains("the tool run_tests on \"{\\\"checks\\\":[\\\"lintlint"),
+            "{shown}"
+        );
+        assert!(shown.contains("wf-agents show 1 --whole"), "{shown}");
+        assert!(!shown.contains(&"lint".repeat(1_000)), "{shown}");
+        assert!(show_as(&page, 0, Fit::Whole).contains(&"lint".repeat(1_000)));
+    }
+
+    // A cancel that left the work as it was says what it does, as a line of a list does: a long text of it is cut to its
+    // first line with where more is. Fails where the text enters the message whole.
+    #[test]
+    fn a_cancel_that_left_the_work_as_it_was_says_what_it_does_within_a_line() {
+        let said = not_cancelled(4, &Now::Fault { words: long_text() });
+        assert!(said.starts_with("Work W4 is not cancelled: it "), "{said}");
+        assert!(said.contains("(cut; more in `wf-agents show 4`)"), "{said}");
+        assert!(!said.contains(&"b".repeat(10)), "{said}");
+    }
+}

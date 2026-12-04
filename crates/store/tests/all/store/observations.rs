@@ -3,7 +3,8 @@
 //! with a reason, taken in by an item or deleted.
 
 use store::{
-    FromRound, ItemNumber, NewObservation, NotMade, Observation, ObservationChange, Observations, Refusal, TagCount,
+    FromRound, ItemNumber, NewObservation, NotMade, Observation, ObservationChange, Observations, Refusal, Selection,
+    TagCount,
 };
 use work::Said;
 
@@ -985,4 +986,130 @@ fn an_observation_of_a_works_item_the_store_does_not_hold_is_a_fault_and_not_an_
         }
         other => panic!("not a fault of a value: {other:?}"),
     }
+}
+
+// A list decodes what came back only for the observations it gives: one the selection leaves out, whose return cannot
+// be read, is counted and no fault, while a list that gives it, and every one of them, is a fault that names it. The row
+// is made to disagree with its return by hand, since the engine never writes it so. Fails where a list reads the text of
+// every observation, as `all` does.
+#[test]
+fn a_list_reads_the_return_only_of_the_observations_it_gives() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    d.end(handing_in(&[("text", None)], &["The first.", "The second."]));
+    let path = d.saving.as_ref().expect("saved after each event").db.path.clone();
+    let file = Connection::open(path.as_path()).expect("the database opens");
+    // O1 is now the 7th text of what came back, which has two.
+    file.execute_batch("UPDATE observations SET n = 7 WHERE number = 1")
+        .expect("the row is changed by hand");
+    let observations = Observations::open(&path).expect("the observations open");
+    let one = Selection {
+        limit: Some(1),
+        ..Selection::everything()
+    };
+    let listing = observations.list(&one).expect("the newest alone is read");
+    let numbers: Vec<u64> = listing.shown.iter().map(|o| o.number).collect();
+    assert_eq!(numbers, [2]);
+    assert_eq!(
+        (listing.kept, listing.matching, listing.down, listing.next),
+        (2, 2, 2, Some(1))
+    );
+    for fault in [
+        observations.list(&Selection::everything()).map(|_| ()),
+        observations.all().map(|_| ()),
+    ] {
+        match fault {
+            Err(store::Fault::Value { table, message }) => {
+                assert_eq!(table, "observations");
+                assert!(
+                    message.starts_with("O1 is the text 7 of the observations of what came back of "),
+                    "{message}"
+                );
+            }
+            other => panic!("not a fault of a value: {other:?}"),
+        }
+    }
+}
+
+// A list gives, for every way of selecting, the observations and the order that taking those of `all` by hand gives,
+// and counts what each step of the selection left: those kept, those that are of the tag and the project and not
+// handled unless all, those numbered from or lower, and where the limit cut. The observations are of two projects, a
+// run's and added ones, tagged, taken in by an item and deleted. The oracle is `all`, read as the command line did.
+#[test]
+fn a_list_gives_what_taking_the_observations_of_all_by_hand_gives_for_every_selection() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    d.end(handing_in(
+        &[("text", None)],
+        &["From the run.", "Also from it.", "And a third."],
+    ));
+    let path = d.saving.as_ref().expect("saved after each event").db.path.clone();
+    let observations = Observations::open(&path).expect("the observations open");
+    let added = |text: &str, project: &str, tags: &[&str]| NewObservation {
+        project: project.to_string(),
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        ..adding(text)
+    };
+    observations
+        .add(&added("Four.", "two", &["x"]), Time(1))
+        .expect("added");
+    observations
+        .add(&added("Five.", "one", &["x", "y"]), Time(2))
+        .expect("added");
+    observations.add(&added("Six.", "two", &[]), Time(3)).expect("added");
+    let changes = [
+        (1, ObservationChange::Tagged("y".to_string())),
+        (2, ObservationChange::TakenIn(ItemNumber(1))),
+        (5, ObservationChange::TakenIn(ItemNumber(1))),
+        (3, ObservationChange::Deleted),
+    ];
+    assert_eq!(
+        observations.change("Sorting.", &changes, Time(4)),
+        Ok(Ok(vec![true, true, true, true]))
+    );
+    let all = observations.all().expect("read");
+    assert_eq!(all.len(), 5, "one is deleted");
+    assert!(all.iter().any(|o| o.handled) && all.iter().any(|o| !o.handled));
+    let mut tried = 0;
+    for every in [true, false] {
+        for tag in [None, Some("x"), Some("y")] {
+            for project in [None, Some("one"), Some("two")] {
+                for from in [None, Some(4)] {
+                    for limit in [None, Some(0), Some(2)] {
+                        let selection = Selection {
+                            all: every,
+                            tag: tag.map(str::to_string),
+                            project: project.map(str::to_string),
+                            from,
+                            limit,
+                        };
+                        let kept: Vec<&Observation> = all.iter().collect();
+                        let matching: Vec<&Observation> = (kept.iter().copied())
+                            .filter(|o| every || !o.handled)
+                            .filter(|o| tag.is_none_or(|tag| o.tags.iter().any(|t| t == tag)))
+                            .filter(|o| project.is_none_or(|project| o.project.as_deref() == Some(project)))
+                            .collect();
+                        let down: Vec<&Observation> = (matching.iter().copied())
+                            .filter(|o| from.is_none_or(|from| o.number <= from))
+                            .collect();
+                        let cut = limit.unwrap_or(usize::MAX);
+                        let listing = observations.list(&selection).expect("the list is read");
+                        let shown: Vec<&Observation> = listing.shown.iter().collect();
+                        assert_eq!(
+                            shown,
+                            down.iter().copied().take(cut).collect::<Vec<_>>(),
+                            "{selection:?}"
+                        );
+                        assert_eq!(
+                            (listing.kept, listing.matching, listing.down, listing.next),
+                            (kept.len(), matching.len(), down.len(), down.get(cut).map(|o| o.number)),
+                            "{selection:?}"
+                        );
+                        tried += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(tried, 2 * 3 * 3 * 2 * 3);
 }

@@ -66,17 +66,17 @@ fn spent_by(work: &Work, at: Seq) -> u64 {
         if round.at < at {
             // default: a round that began and has no spend entry yet has taken nothing known, and an unread cost is
             // marked unpriced on the Spent itself.
-            usd += work.spent.get(&(round.run, k)).map_or(0, |spent| spent.usd_micros);
+            usd += work.spent.get(&(round.run, k)).map_or(0, |spent| spent.took.usd_micros);
         }
     }
     let beside = (work.spent_beside_rounds().into_iter()).filter(|call| call.at <= at);
-    usd + beside.map(|call| call.spent.usd_micros).sum::<u64>()
+    usd + beside.map(|call| call.spent.took.usd_micros).sum::<u64>()
 }
 
 #[cfg(test)]
 mod tests {
     use decide::{Pause, Returned, Round};
-    use work::{Forked, Pinged, Spent};
+    use work::{Forked, Pinged, Spent, Took};
 
     use super::*;
 
@@ -93,7 +93,10 @@ mod tests {
                 calls_line: None,
             });
             let spent = Spent {
-                usd_micros: *usd,
+                took: Took {
+                    usd_micros: *usd,
+                    ..Took::NOTHING
+                },
                 ..Spent::NOTHING
             };
             work.spent.insert((run, number + 1), spent);
@@ -223,7 +226,10 @@ mod tests {
         work.spent.insert(
             (run, 1),
             Spent {
-                usd_micros: 1_200_000,
+                took: Took {
+                    usd_micros: 1_200_000,
+                    ..Took::NOTHING
+                },
                 ..Spent::NOTHING
             },
         );
@@ -245,7 +251,10 @@ mod tests {
             line: "engineer".to_string(),
             session: 0,
             spent: Spent {
-                usd_micros: 200_000,
+                took: Took {
+                    usd_micros: 200_000,
+                    ..Took::NOTHING
+                },
                 ..Spent::NOTHING
             },
             failed: None,
@@ -265,12 +274,10 @@ mod tests {
             at: Seq(at),
             run: RunId(1),
             round: 1,
-            usd_micros,
-            unpriced: false,
-            uncached_tokens: 0,
-            cache_written_tokens: None,
-            cached_tokens: 0,
-            output_tokens: 0,
+            took: Took {
+                usd_micros,
+                ..Took::NOTHING
+            },
         };
         work.forked.push(fork(20, 200_000));
         assert_eq!(BUDGET.bar(&work), 1_600_000);

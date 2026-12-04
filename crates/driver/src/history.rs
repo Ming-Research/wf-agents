@@ -408,8 +408,8 @@ impl Lines {
         let on_model = |of: &[&Sample]| -> Vec<f64> {
             (of.iter())
                 .filter(|s| s.model.as_deref() == Some(model))
-                .filter(|s| !s.spent.unpriced)
-                .map(|s| s.spent.usd_micros as f64)
+                .filter(|s| !s.spent.took.unpriced)
+                .map(|s| s.spent.took.usd_micros as f64)
                 .collect()
         };
         Lines {
@@ -432,7 +432,8 @@ impl Lines {
 /// Whether any call of the work, a round, a keep-warm ping or a fork, has a cost that is not known: what [`totals`]
 /// gives of the work is then no more than what is known of it.
 pub fn has_unpriced(work: &Work) -> bool {
-    work.spent.values().any(|s| s.unpriced) || (work.spent_beside_rounds().iter()).any(|call| call.spent.unpriced)
+    work.spent.values().any(|s| s.took.unpriced)
+        || (work.spent_beside_rounds().iter()).any(|call| call.spent.took.unpriced)
 }
 
 /// What a work has spent in all, in millionths of a dollar, its keep-warm pings and its forks with its rounds, and how long its rounds
@@ -440,9 +441,9 @@ pub fn has_unpriced(work: &Work) -> bool {
 /// it ([`has_unpriced`]).
 pub fn totals(work: &Work) -> (f64, f64) {
     let beside: u64 = (work.spent_beside_rounds().iter())
-        .map(|call| call.spent.usd_micros)
+        .map(|call| call.spent.took.usd_micros)
         .sum();
-    let spent: u64 = work.spent.values().map(|s| s.usd_micros).sum::<u64>() + beside;
+    let spent: u64 = work.spent.values().map(|s| s.took.usd_micros).sum::<u64>() + beside;
     let r = &work.records;
     let mut ms = 0u64;
     let mut counted: Vec<RunId> = Vec::new();
@@ -600,13 +601,18 @@ pub fn works_line(others: &[f64], least: usize) -> Option<Line> {
 
 #[cfg(test)]
 mod tests {
+    use work::Took;
+
     use super::*;
 
     #[test]
     fn what_a_work_has_spent_in_all_counts_its_rounds_its_pings_and_its_forks() {
         let mut work = Work::default();
         let cost = |usd_micros| work::Spent {
-            usd_micros,
+            took: work::Took {
+                usd_micros,
+                ..work::Took::NOTHING
+            },
             ..work::Spent::NOTHING
         };
         work.spent.insert((decide::RunId(1), 1), cost(1_000_000));
@@ -622,12 +628,10 @@ mod tests {
             at: decide::Seq(6),
             run: decide::RunId(1),
             round: 1,
-            usd_micros: 300_000,
-            unpriced: false,
-            uncached_tokens: 0,
-            cache_written_tokens: None,
-            cached_tokens: 0,
-            output_tokens: 0,
+            took: work::Took {
+                usd_micros: 300_000,
+                ..work::Took::NOTHING
+            },
         });
         assert_eq!(totals(&work).0, 1_320_000.0, "a fork counts in what the work spent");
         assert!(!has_unpriced(&work), "every cost is known");
@@ -703,7 +707,10 @@ mod tests {
                 ..Measures::default()
             },
             spent: Spent {
-                usd_micros: usd,
+                took: Took {
+                    usd_micros: usd,
+                    ..Took::NOTHING
+                },
                 context_tokens: Some(added + 1_000),
                 ..Spent::NOTHING
             },

@@ -1,0 +1,301 @@
+//! What the tests of several commands build alike: items, works and the texts a line holds.
+
+use web::talks::Side;
+use web::works::{
+    Call, FirstItem, Item, ItemChanged, ItemHistory, Items, Maker, Now, Pauser, Person, QuestionPage, Run, SessionWhy,
+    Spent, State, Step, Summary, Waited, WorkPage,
+};
+
+use super::items::{Listing, list};
+
+/// An item of the trial flow, merged where `merged`, depending on these, carrying these tags.
+pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str]) -> Item {
+    Item {
+        number,
+        title: format!("item {number}"),
+        level: Some("1".to_string()),
+        project: Some("script".to_string()),
+        added: 0,
+        depends_on: depends_on.to_vec(),
+        main_dependent: None,
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        continues: None,
+        history: ItemHistory {
+            first: FirstItem {
+                title: format!("item {number}"),
+                level: Some("1".to_string()),
+                depends_on: depends_on.to_vec(),
+                tags: Vec::new(),
+                continues: None,
+            },
+            changes: Vec::new(),
+        },
+        work: Summary {
+            number,
+            item: number,
+            flow: "trial".to_string(),
+            delivers: false,
+            added: 0,
+            paused: None,
+            paused_by: None,
+            batch: None,
+            state: if merged { State::Merged } else { State::Halted },
+            now: if merged {
+                Now::Merged { time: None }
+            } else {
+                Now::Stalled {
+                    at: "merge".to_string(),
+                    on: Vec::new(),
+                    by: Vec::new(),
+                    why: "Nothing new runs this last cell, and no cell can write what runs it.".to_string(),
+                }
+            },
+            cells: Vec::new(),
+            spent: Spent::default(),
+            pinged: Spent::default(),
+            forked: Spent::default(),
+            last: None,
+            from: None,
+            bar: String::new(),
+            sent_back: 0,
+            waits: Vec::new(),
+            ahead: 0,
+            level: Some("1".to_string()),
+            cell_level: None,
+            raise: None,
+            held: None,
+            pull: None,
+            changed: None,
+            look_failed: None,
+            unread: false,
+            followed: false,
+            news: Vec::new(),
+            seen: 0,
+        },
+    }
+}
+
+pub(super) fn items(items: Vec<Item>) -> Items {
+    Items {
+        items,
+        outage: None,
+        waits: Vec::new(),
+    }
+}
+
+/// The owner's pause of a work at its first cell, with this reason.
+pub(super) fn paused_for(why: Option<&str>) -> Now {
+    Now::Paused {
+        at: "S1".to_string(),
+        by: Pauser::Owner,
+        ran: false,
+        why: why.map(str::to_string),
+        waits_for: vec![12],
+        open: Vec::new(),
+    }
+}
+
+/// A work of the trial flow with this many runs, new sessions and changes of its item, and this many questions, the
+/// first `open` of them not answered.
+pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open: u64) -> WorkPage {
+    let item = item(1, false, &[], &[]);
+    let mut history = item.history;
+    history.changes = (1..=changes)
+        .map(|n| web::works::ItemChange {
+            time: n * 10,
+            why: None,
+            by: (n % 2 == 0).then(|| work::Actor::Session("architect".to_string())),
+            what: ItemChanged::Tagged { tag: format!("t{n}") },
+        })
+        .collect();
+    let mut steps: Vec<Step> = (1..=runs)
+        .map(|n| {
+            Step::Run(Run {
+                run: n,
+                cell: "plan".to_string(),
+                at: n,
+                time: n,
+                because: Vec::new(),
+                basis: Vec::new(),
+                rounds: Vec::new(),
+                calls: Vec::new(),
+                end: None,
+                spent: Spent::default(),
+            })
+        })
+        .collect();
+    steps.extend((1..=sessions).map(|n| Step::Session {
+        at: n,
+        time: n,
+        line: "engineer".to_string(),
+        why: SessionWhy::Owner,
+    }));
+    let questions = (1..=questions)
+        .map(|n| QuestionPage {
+            name: format!("q{n:03}"),
+            cell: "plan".to_string(),
+            version: Some(n),
+            engine: false,
+            waits: true,
+            withdrawn: None,
+            ask: Some(format!("Which way, {n}?")),
+            options: Vec::new(),
+            recommends: None,
+            answer: (n > open).then_some(web::works::AnswerPage {
+                option: 1,
+                at: n,
+                why: None,
+            }),
+            remark: None,
+            skipped: None,
+        })
+        .collect();
+    WorkPage {
+        summary: item.work,
+        title: item.title,
+        level: item.level,
+        project: item.project,
+        tags: Vec::new(),
+        history,
+        dependencies: web::works::Dependencies {
+            on: Vec::new(),
+            by: Vec::new(),
+        },
+        outline: web::view::OutlineView {
+            kept: true,
+            cells: Vec::new(),
+            lines: Vec::new(),
+            groups: Vec::new(),
+            card: Vec::new(),
+        },
+        flow: Some(web::view::Flow {
+            name: "trial".to_string(),
+            limits: web::view::Limits {
+                runs: 3,
+                returns: 3,
+                calls: 3,
+            },
+            lines: Vec::new(),
+            tests: Vec::new(),
+            tools: Vec::new(),
+            groups: Vec::new(),
+            card: Vec::new(),
+            every_agent: web::view::EveryAgent::default(),
+            cells: Vec::new(),
+            blocks: Vec::new(),
+        }),
+        cells: Vec::new(),
+        blocks: Vec::new(),
+        steps,
+        questions,
+        speaking: Vec::new(),
+    }
+}
+
+/// A row of the list of talks: item 7, in the project `trial`, with this many messages, the last said by this side
+/// at this time, and what each side said that is unanswered.
+pub(super) fn row(
+    item: u64,
+    messages: u64,
+    last: Side,
+    last_at: u64,
+    owner: Option<(u64, u64)>,
+    architect: Option<(u64, u64)>,
+) -> web::talks::TalkRow {
+    let pending = |(count, first): (u64, u64)| web::talks::Pending {
+        count,
+        first,
+        last: first,
+    };
+    web::talks::TalkRow {
+        item,
+        title: format!("item {item}"),
+        project: Some("trial".to_string()),
+        messages,
+        last,
+        last_at,
+        owner: owner.map(pending),
+        architect: architect.map(pending),
+    }
+}
+
+/// A text of an agent, a person or the engine as long as a failed check: a first line over a paragraph, then more.
+pub(super) fn long_text() -> String {
+    format!("{}\n{}", "a".repeat(300), "b".repeat(4_700))
+}
+
+/// A place a free text enters a line of `list`, by what it is, and the state that holds the text.
+pub(super) type Texted = (&'static str, fn(&str) -> Now);
+
+/// Each place a free text enters a line of `list`.
+pub(super) fn texted() -> Vec<Texted> {
+    vec![
+        ("the engine's pause reason", |text| Now::Paused {
+            at: "plan".to_string(),
+            by: Pauser::Engine,
+            ran: true,
+            why: Some(text.to_string()),
+            waits_for: Vec::new(),
+            open: Vec::new(),
+        }),
+        ("the owner's pause reason", |text| Now::Paused {
+            at: "plan".to_string(),
+            by: Pauser::Owner,
+            ran: true,
+            why: Some(text.to_string()),
+            waits_for: Vec::new(),
+            open: Vec::new(),
+        }),
+        ("a wait on the outside", |text| Now::Waits {
+            at: "merge".to_string(),
+            on: vec![Waited::Outside {
+                source: "main".to_string(),
+                cell: "merge".to_string(),
+                why: text.to_string(),
+            }],
+        }),
+        ("a precondition", |text| Now::Waits {
+            at: "merge".to_string(),
+            on: vec![Waited::Precondition {
+                test: "checked".to_string(),
+                words: text.to_string(),
+                by: vec![Maker::Owner],
+            }],
+        }),
+        ("a question for a person", |text| Now::Waits {
+            at: "plan".to_string(),
+            on: vec![Waited::Call {
+                call: 3,
+                who: Some(Person::Owner),
+                what: Call::Question {
+                    who: Person::Owner,
+                    question: text.to_string(),
+                },
+                made: 0,
+                at: None,
+                queued_for: None,
+                machine: None,
+                held: None,
+            }],
+        }),
+        ("a fault", |text| Now::Fault {
+            words: text.to_string(),
+        }),
+        ("a state that cannot be worked out", |text| Now::Broken {
+            words: text.to_string(),
+        }),
+        ("a stall", |text| Now::Stalled {
+            at: "merge".to_string(),
+            on: Vec::new(),
+            by: Vec::new(),
+            why: text.to_string(),
+        }),
+    ]
+}
+
+/// The list of one item whose work does this now.
+pub(super) fn listed_doing(now: Now) -> String {
+    let mut one = item(1, false, &[], &[]);
+    one.work.now = now;
+    list(&items(vec![one]), &Listing::default(), 0)
+}

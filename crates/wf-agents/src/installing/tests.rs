@@ -737,7 +737,7 @@ fn a_program_that_cannot_be_put_in_place_leaves_the_directory_free_for_the_engin
 }
 
 // The faults the new program finds are said as a bounded list that says how many it left out, as the list of the
-// rounds a stop waits for is (talk.rs STOP_LISTED), and never as every one of any number. Reference: principle
+// rounds a stop waits for is (talk/system.rs STOP_LISTED), and never as every one of any number. Reference: principle
 // a-look-brings-back-little (every command's output has a bound that a test holds and says what it left out).
 #[test]
 fn a_great_many_faults_are_said_in_a_bounded_list_that_says_how_many_it_left_out() {
