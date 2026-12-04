@@ -2191,8 +2191,9 @@ impl<A: Api> GitHub<A> {
     }
 
     /// [`GitHub::online`], and with it what the lists said of how many runners of this kind are online and how many of
-    /// those are busy: none where a layer could not be read, or a runner online says nothing of whether it is busy, since
-    /// a count of what part of the lists said is no count of the machine.
+    /// those are busy, each runner counted once by its name however many layers list it: none where a layer could not be
+    /// read, or a runner online says nothing of whether it is busy, since a count of what part of the lists said is no
+    /// count of the machine.
     pub(super) async fn online_seen(&self, runner: &str) -> (Online, Option<RunnersSeen>) {
         if runner == HOSTED {
             return (Online::Yes, None);
@@ -2200,7 +2201,9 @@ impl<A: Api> GitHub<A> {
         let listed = self.api.runners().await;
         let mut unread = Vec::new();
         let mut online = false;
-        let (mut count, mut busy, mut known) = (0usize, 0usize, true);
+        // The runners of the machine's label that are online, each once by its name: a runner the repository lists may
+        // be listed by the organisation too.
+        let mut of_machine: Vec<(String, Option<bool>)> = Vec::new();
         for layer in [Some(listed.repository), listed.organisation].into_iter().flatten() {
             match layer {
                 Ok(runners) => {
@@ -2210,18 +2213,20 @@ impl<A: Api> GitHub<A> {
                         .iter()
                         .filter(|r| r.online && r.labels.iter().any(|label| label.eq_ignore_ascii_case(runner)))
                     {
-                        count += 1;
-                        match r.busy {
-                            Some(true) => busy += 1,
-                            Some(false) => {}
-                            None => known = false,
+                        if r.name.is_empty() || !of_machine.iter().any(|(name, _)| *name == r.name) {
+                            of_machine.push((r.name.clone(), r.busy));
                         }
                     }
                 }
                 Err(why) => unread.push(why),
             }
         }
-        let seen = (unread.is_empty() && known).then_some(RunnersSeen { online: count, busy });
+        let known = of_machine.iter().all(|(_, busy)| busy.is_some());
+        let busy = of_machine.iter().filter(|(_, busy)| *busy == Some(true)).count();
+        let seen = (unread.is_empty() && known).then_some(RunnersSeen {
+            online: of_machine.len(),
+            busy,
+        });
         let online = match (online, unread.is_empty()) {
             (true, _) => Online::Yes,
             (false, true) => Online::No,

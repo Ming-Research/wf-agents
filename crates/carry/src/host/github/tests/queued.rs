@@ -38,11 +38,11 @@ fn runner(online: bool, labels: &[&str]) -> Runner {
 
 /// A runner that is online, busy as far as the engine knows or not, under a label that differs in case from the
 /// project's.
-fn online() -> Layer {
+pub(super) fn online() -> Layer {
     Ok(vec![runner(true, &["self-hosted", "14900K"])])
 }
 
-fn refused() -> Layer {
+pub(super) fn refused() -> Layer {
     Err("HTTP 403: Resource not accessible by personal access token".to_string())
 }
 

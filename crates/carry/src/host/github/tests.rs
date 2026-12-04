@@ -22,6 +22,8 @@
 //! - `nightly`: the nightly workflows of the project, whose latest runs on main the engine reads.
 //! - `nightly_steps`: the steps the runs of a nightly workflow measured at commits of main, which the watch reads from
 //!   each run's artifact, once for each run.
+//! - `loads`: what a wait for a runner, or a measurement that holds a machine, says of the machine's load to the work's
+//!   loop, which the engine judges the machine by; it asks GitHub for nothing the wait did not.
 //! - `queued`: a run that waits for a runner, which waits on while one is online and is cancelled where none is.
 //! - `pushed`: a push GitHub refuses, which only holds what asked where GitHub fails on its own.
 
@@ -34,6 +36,7 @@ mod failures;
 mod found;
 mod looking;
 mod looks;
+mod loads;
 mod measured;
 mod merging;
 mod nightly;
