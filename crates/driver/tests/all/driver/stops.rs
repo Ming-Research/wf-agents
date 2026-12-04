@@ -305,7 +305,7 @@ fn probe_the_time_of_the_stops_history() {
     out += &format!("straight {:?}; ", t.elapsed());
     let most = calls.iter().copied().max().unwrap_or_default();
     out += &format!("most {most}; calls {calls:?}; ");
-    for n in [1, most / 2, most] {
+    for n in [1, most] {
         for cut in [Cut::Fails, Cut::Dies] {
             let t = Instant::now();
             let p = play(Some((cut, n)));
@@ -317,8 +317,5 @@ fn probe_the_time_of_the_stops_history() {
             );
         }
     }
-    let t = Instant::now();
-    let _ = cut_at_every_call(&[Cut::Fails, Cut::Dies]);
-    out += &format!("whole {:?}", t.elapsed());
     panic!("PROBE {out}");
 }
