@@ -465,6 +465,7 @@ fn a_project_hosted_by_its_own_repository_that_names_nightly_workflows_is_refuse
         allowed_config: Vec::new(),
         github: None,
         commits: flow::agents::Commits::default(),
+        identity: Default::default(),
         tree: String::new(),
     };
     assert_eq!(needs_of_its_host(&own, &declaration), Vec::<String>::new());

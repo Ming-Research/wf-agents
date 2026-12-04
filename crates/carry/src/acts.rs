@@ -2674,6 +2674,9 @@ pub(crate) mod tests {
         let started = start_with(&repo, &Fake::new(&local)).await.unwrap();
         let built = commit(&started.place.dir, "farewell.txt", "Bye.\n");
         let main = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
+        // The repository is configured as someone else since: the engine's merge is by the installation's identity.
+        run(&repo.project.repo, &["config", "user.name", "Someone"]);
+        run(&repo.project.repo, &["config", "user.email", "someone@example.com"]);
         let host = Fake::new(&main).judges(Ok(Some(Verdict {
             failed: None,
             held: None,
@@ -2692,8 +2695,9 @@ pub(crate) mod tests {
             started.place.dir.join("weather.txt").is_file(),
             "the worktree holds main's change"
         );
-        let author = run(&repo.project.repo, &["log", "-1", "--format=%an <%ae>", &head]);
-        assert_eq!(author, "wf-agents <wf-agents@localhost>", "the engine made the commit");
+        let by = run(&repo.project.repo, &["log", "-1", "--format=%an <%ae>|%cn <%ce>", &head]);
+        let identity = repo.project.identity.written();
+        assert_eq!(by, format!("{identity}|{identity}"), "the engine made the commit");
         assert_eq!(host.asked(), [Asked::Main, Asked::Verdict(head)]);
         assert!(checked.took_in, "what the check writes says so");
     }
@@ -3763,5 +3767,40 @@ pub(crate) mod tests {
         assert!(repo.project.repo.join("farewell.txt").is_file());
         let subject = run(&repo.project.repo, &["log", "-1", "--format=%s", "main"]);
         assert_eq!(subject, "Greet the user", "the merge is named as the branch says");
+    }
+
+    // The local host refuses to merge a branch that holds a commit not on main by another than the installation's
+    // identity, saying it and leaving main as it was; the branch made again by the identity merges by the identity,
+    // whatever the repository is configured with by then. Fails where the other's commit is merged, or where the merge
+    // is by the identity git is configured with.
+    #[tokio::test]
+    async fn the_local_host_merges_by_the_installations_identity_and_refuses_a_commit_by_another() {
+        let repo = Repo::new("true");
+        let host = Local::new(repo.project.clone(), repo.check.clone());
+        let started = start_with(&repo, &host).await.unwrap();
+        let dir = &started.place.dir;
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let by_other = ["-c", "user.name=Other", "-c", "user.email=other@example.com"];
+        run(dir, &[&by_other[..], &["commit", "-q", "--allow-empty", "-m", "Other's"]].concat());
+        let other = run(dir, &["rev-parse", "HEAD"]);
+        let head = commit(dir, "farewell.txt", "Bye.\n");
+        let place = repo.place(WORK);
+        let refused = host.merge(&branch(&place), Some(&head), &mut Stop::never()).await;
+        let Err(NotMerged::Failed(failed)) = refused else {
+            panic!("{refused:?}");
+        };
+        assert!(
+            failed.why.contains(&format!("{other} by Other <other@example.com>, committed by Other <other@example.com>")),
+            "{failed:?}"
+        );
+        assert_eq!(run(&repo.project.repo, &["rev-parse", "main"]), main, "it merged");
+        run(dir, &["reset", "-q", "--hard", &main]);
+        let head = commit(dir, "farewell.txt", "Bye.\n");
+        run(&repo.project.repo, &["config", "user.name", "Someone"]);
+        run(&repo.project.repo, &["config", "user.email", "someone@example.com"]);
+        let merged = (host.merge(&branch(&place), Some(&head), &mut Stop::never()).await).expect("it merges");
+        let identity = repo.project.identity.written();
+        let by = run(&repo.project.repo, &["log", "-1", "--format=%an <%ae>|%cn <%ce>", &merged]);
+        assert_eq!(by, format!("{identity}|{identity}"));
     }
 }

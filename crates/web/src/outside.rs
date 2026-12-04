@@ -3,11 +3,13 @@
 //! requests the host says it came in by (crate `driver`, module `main_line`), and from the records of its works.
 //!
 //! A commit came in through the flow where the pull request it came in by is a pull request of a work of the project that
-//! the engine merged. Any other commit did not: one a person merged by hand, one pushed to main alone, one of a work
+//! the engine merged, or where it is the commit the engine's merge of such a work landed, which the engine made and
+//! pushed itself and which the host need not tie to the pull request. Any other commit did not: one a person merged by hand, one pushed to main alone, one of a work
 //! that was ended as merged outside the engine. A merge is not on main where the pull request of a work ended as merged,
-//! by the engine or outside it, is the pull request of no commit of main. Both are read from the host's own word of how
-//! each commit came in, so that they hold for the past as for the present, and for the squash, the merge commit and the
-//! rebase alike; nothing is read of what a commit's message says, which anyone may write.
+//! by the engine or outside it, is the pull request of no commit of main, and main does not hold the commit the engine's
+//! merge of it landed. Both are read from the host's own word of how each commit came in and from the engine's own record
+//! of what its merges landed, so that they hold for the past as for the present, and for the squash, the merge commit
+//! and the rebase alike; nothing is read of what a commit's message says, which anyone may write.
 //!
 //! Commits are counted only from a time ([`Reading::since`]): the engine has no pull request for the works it merged
 //! before it kept them, so that the commits of those cannot be told, and the latest of those works ends the stretch that
@@ -42,6 +44,8 @@ pub struct Work {
     pub pull: Option<u64>,
     /// How it was merged, and when, where it was.
     pub merged: Option<(MergedBy, u64)>,
+    /// The commit the engine's merge of it landed on main, where the engine kept one.
+    pub landed: Option<String>,
 }
 
 /// Why the engine cannot say which commits of a project's main came in through the flow.
@@ -166,11 +170,14 @@ pub fn read(line: &Line, works: &[Work]) -> Reading {
             });
         }
     };
-    // The pull requests of the works the engine merged, and the works it merged and kept none for.
+    // The pull requests of the works the engine merged and the commits their merges landed, and the works it merged and
+    // kept no pull request for.
     let mut through = BTreeSet::new();
+    let mut landed = BTreeSet::new();
     let mut untold = Vec::new();
     for work in works {
         if let Some((MergedBy::Engine, at)) = &work.merged {
+            landed.extend(work.landed.as_deref());
             match work.pull {
                 Some(pull) => {
                     through.insert(pull);
@@ -186,17 +193,23 @@ pub fn read(line: &Line, works: &[Work]) -> Reading {
     untold.sort_by_key(|u| u.work);
     let since = (untold.iter().map(|u| u.at).max()).or_else(|| works.iter().map(|work| work.added).min());
     let outside = |commit: &&MainCommit| {
-        since.is_some_and(|since| commit.time >= since) && !commit.pulls.iter().any(|pull| through.contains(pull))
+        since.is_some_and(|since| commit.time >= since)
+            && !commit.pulls.iter().any(|pull| through.contains(pull))
+            && !landed.contains(commit.sha.as_str())
     };
     let mut commits_outside: Vec<OutsideCommit> = commits.iter().filter(outside).map(OutsideCommit::of).collect();
     commits_outside.sort_by_key(|c| std::cmp::Reverse(c.time));
-    // The pull requests main holds, whichever commit and however old.
+    // The pull requests main holds, whichever commit and however old, and its commits.
     let held: BTreeSet<u64> = commits.iter().flat_map(|commit| commit.pulls.iter().copied()).collect();
+    let on_main: BTreeSet<&str> = commits.iter().map(|commit| commit.sha.as_str()).collect();
     let mut unreachable = Vec::new();
     for work in works {
         let Some((by, at)) = &work.merged else {
             continue;
         };
+        if matches!(by, MergedBy::Engine) && work.landed.as_deref().is_some_and(|commit| on_main.contains(commit)) {
+            continue;
+        }
         let (pull, by, why): (Option<u64>, By, Option<String>) = match by {
             MergedBy::Engine => (work.pull, By::Engine, None),
             MergedBy::Outside { pull, why } => (Some(*pull), By::Outside, why.clone()),
@@ -255,6 +268,7 @@ mod tests {
             added,
             pull,
             merged: Some((MergedBy::Engine, at)),
+            landed: None,
         }
     }
 
@@ -271,6 +285,7 @@ mod tests {
                 },
                 at,
             )),
+            landed: None,
         }
     }
 
@@ -293,6 +308,7 @@ mod tests {
                 added: 10,
                 pull: Some(7),
                 merged: None,
+                landed: None,
             },
         ];
         let line = Line::Read(vec![
@@ -377,6 +393,34 @@ mod tests {
             reading.unreachable,
             Vec::new(),
             "a work with no pull request is no unreachable merge"
+        );
+    }
+
+    // The commit the engine's merge of a work landed is through the flow though the host ties it to no pull request, as it
+    // need not tie a commit the engine pushed to main itself, and the work's merge is held by main where main holds that
+    // commit. Fails where a pull request alone tells the flow's commits. Well under a second.
+    #[test]
+    fn the_commit_the_engines_merge_landed_is_through_the_flow_though_no_pull_request_is_tied_to_it() {
+        let works = [
+            Work {
+                landed: Some("landed".to_string()),
+                ..engine(1, 10, Some(5), 100)
+            },
+            engine(2, 10, Some(6), 100),
+        ];
+        let line = Line::Read(vec![commit("landed", 50, &[]), commit("other", 60, &[])]);
+        let reading = read(&line, &works);
+        assert_eq!(shas(&reading), ["other"]);
+        assert_eq!(
+            reading.unreachable,
+            [UnreachableMerge {
+                work: 2,
+                item: 102,
+                at: 100,
+                pull: 6,
+                by: By::Engine,
+                why: None
+            }]
         );
     }
 

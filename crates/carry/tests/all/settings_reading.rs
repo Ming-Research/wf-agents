@@ -130,3 +130,35 @@ fn a_value_fault_and_an_unknown_key_are_said_together() {
     assert!(says(&faults, "stray_top: "), "{faults:?}");
     assert!(says(&faults, "agents.slots: "), "{faults:?}");
 }
+
+// Who every commit of the works is by has no default: settings with no `[commits]`, or with its name or its email
+// empty, are refused naming the key, and a value git could not write as a commit's author is refused saying so. Fails
+// where a missing identity is read as none, or a commit would be made as whoever git is configured as.
+#[test]
+fn the_identity_of_the_commits_is_required_and_named_where_it_is_missing() {
+    let table = "[commits]\nname = \"The Owner\"\nemail = \"owner@example.com\"\n";
+    assert!(SAMPLE.contains(table), "the sample writes the table");
+    assert!(!says(&faults_of(SAMPLE), "commits."), "{:?}", faults_of(SAMPLE));
+    let faults = faults_of(&SAMPLE.replace(table, ""));
+    assert!(says(&faults, "commits.name: missing."), "{faults:?}");
+    assert!(says(&faults, "commits.email: missing."), "{faults:?}");
+    let faults = faults_of(&SAMPLE.replace("email = \"owner@example.com\"", "email = \" \""));
+    assert!(says(&faults, "commits.email: missing."), "{faults:?}");
+    assert!(!says(&faults, "commits.name"), "{faults:?}");
+    let faults = faults_of(&SAMPLE.replace("name = \"The Owner\"", "name = \"The <Owner>\""));
+    assert!(says(&faults, "commits.name: \"The <Owner>\" cannot be written"), "{faults:?}");
+}
+
+// Git's variables of who makes a commit are the engine's to give every round, from `[commits]`: kept of the engine's
+// environment in `agents.env`, each is refused as the carrier's own. Fails where one may be kept, which would make the
+// round's commits as the engine's environment says.
+#[test]
+fn gits_variables_of_who_makes_a_commit_are_refused_in_agents_env() {
+    let at = "slots = 2\n";
+    assert!(SAMPLE.contains(at), "the sample writes the slots");
+    for variable in ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"] {
+        let faults = faults_of(&SAMPLE.replacen(at, &format!("{at}env = [\"{variable}\"]\n"), 1));
+        let said = format!("agents.env: {variable} is the carrier's own");
+        assert!(says(&faults, &said), "{variable}: {faults:?}");
+    }
+}

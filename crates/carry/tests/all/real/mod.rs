@@ -18,6 +18,7 @@ mod expected;
 mod failing;
 mod forms;
 mod going;
+mod identity;
 mod left;
 mod levels;
 mod login;
@@ -47,7 +48,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use carry::git::{self, Place};
-use carry::settings::{Agents, Engine, Items, Level, Owner, Project};
+use carry::settings::{Agents, Engine, Identity, Items, Level, Owner, Project};
 use carry::{Settings, session};
 use decide::{Decision, Pauser, RunId};
 use driver::{FirstWrite, NewItem};
@@ -165,6 +166,9 @@ pub struct Fake {
     pub build_leaves_an_edit: bool,
     /// Whether the build leaves a file git does not track in the worktree, which nothing sends it back for.
     pub build_leaves_a_file: bool,
+    /// Whether the build commits its file as another, by git's variables set in its own command, which outweigh the
+    /// round's, until a round of it is told its return was sent back for that, which makes that commit again.
+    pub build_commits_as_another: bool,
     /// Whether the build begins a merge and leaves it uncommitted, until a round of it is told its return was sent back
     /// for that, which takes the merge back.
     pub build_leaves_a_merge: bool,
@@ -290,6 +294,7 @@ impl Default for Fake {
             results_beside_tests: false,
             build_leaves_an_edit: false,
             build_leaves_a_file: false,
+            build_commits_as_another: false,
             build_leaves_a_merge: false,
             review_leaves_an_edit: false,
             build_loses_its_branch: false,
@@ -680,6 +685,7 @@ END {
     print "only_tests=" has("the only files your line changes")
     print "uncommitted=" has("changes to tracked files that are not committed")
     print "merging=" has("A merge is under way in the worktree and is not committed")
+    print "not_by=" has("every commit of the work is by")
     print "unformed=" has("not in the forms the tree")
     print "results=" has("The results of what you asked for")
     print "checked=" has("select the check")
@@ -787,7 +793,12 @@ built() {{
     fi
     echo "$n" >> "$file"
     git add "$file"
-    git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'Build the greeting'
+    if [ '{as_another}' = yes ] && [ "$not_by" = no ]; then
+        GIT_AUTHOR_NAME=Other GIT_AUTHOR_EMAIL=other@example.com GIT_COMMITTER_NAME=Other \
+            GIT_COMMITTER_EMAIL=other@example.com git commit -q -m 'Build the greeting'
+    else
+        git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'Build the greeting'
+    fi
 }}
 # What the build leaves of its work out of its commit, and takes back, before it commits, once the round is told its
 # return was sent back for it. A file git does not track is left every round, and nothing sends it back for that.
@@ -797,6 +808,10 @@ takes_back() {{
     fi
     if [ "$merging" = yes ]; then
         git merge --abort
+    fi
+    # The commit made as another is the branch's head: made again, it is by the round's identity.
+    if [ "$not_by" = yes ]; then
+        git commit -q --amend --no-edit --reset-author
     fi
 }}
 # What the build writes of the design tree where its tree is ill-formed: a decision with no line of an approach turned
@@ -1088,6 +1103,7 @@ fi
         results_beside = yes(fake.results_beside_tests),
         leaves_edit = yes(fake.build_leaves_an_edit),
         leaves_file = yes(fake.build_leaves_a_file),
+        as_another = yes(fake.build_commits_as_another),
         leaves_merge = yes(fake.build_leaves_a_merge),
         review_leaves = yes(fake.review_leaves_an_edit),
         loses_branch = yes(fake.build_loses_its_branch),
@@ -1214,6 +1230,15 @@ pub fn programs() -> carry::Registry {
     carry::Registry::new(vec![Arc::new(claude::Claude)], claude::NAME).expect("one program")
 }
 
+/// Who every commit of the tests' works is by: the identity the repository's configuration names
+/// (`repository::make_repository`), so that what a test commits in a worktree itself is by it too.
+pub fn tester() -> Identity {
+    Identity {
+        name: "Tester".to_string(),
+        email: "tester@example.com".to_string(),
+    }
+}
+
 /// A project in the repository at `repo`, hosted in its local repository.
 fn project(repo: &Path) -> Project {
     Project {
@@ -1222,6 +1247,7 @@ fn project(repo: &Path) -> Project {
         allowed_config: Vec::new(),
         github: None,
         commits: Default::default(),
+        identity: tester(),
         tree: "design/".to_string(),
     }
 }
@@ -1306,6 +1332,7 @@ impl Real {
             engine: Engine {
                 project: PROJECT.to_string(),
             },
+            commits: tester(),
             projects: [(PROJECT.to_string(), project(&repo))].into(),
             agents: Agents {
                 program: claude::NAME.to_string(),

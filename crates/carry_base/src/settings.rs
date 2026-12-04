@@ -28,6 +28,10 @@ pub struct Settings {
     /// The engine, which adds observations of its own. Left out, it names no project, which is refused with words.
     #[serde(default)]
     pub engine: Engine,
+    /// Who every commit of the works is by, as author and as committer: the agents' commits and the engine's own, and
+    /// the commit each work's merge lands on main. Left out, it names no one, which is refused with words.
+    #[serde(default)]
+    pub commits: Identity,
     /// The projects the works are done in, by the name the installation gives each: an item belongs to one of them,
     /// and its works run in that project's repository. Left out, there is none, which is refused with words.
     #[serde(default)]
@@ -62,6 +66,46 @@ pub struct Engine {
     /// out, it is empty, which is refused.
     #[serde(default)]
     pub project: String,
+}
+
+/// Who a commit is by, as git writes its author and its committer: a name and an email address. The installation's
+/// `[commits]` names the one every commit of the works is by (decision every-commit-is-by-the-installations-identity);
+/// there is no default, so that no commit is made as someone the owner did not name. Left out, both are empty, which is
+/// refused.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Identity {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub email: String,
+}
+
+impl Identity {
+    /// The identity as git writes it in a commit and in its log: `Name <email>`.
+    pub fn written(&self) -> String {
+        format!("{} <{}>", self.name, self.email)
+    }
+
+    /// What is wrong with it as the installation's `[commits]`, each in words with its key: a name or an address that
+    /// is missing, or that git could not write as it is (an angle bracket or a line's end in either, a space around
+    /// either).
+    fn wrong(&self) -> Vec<String> {
+        let mut wrong = Vec::new();
+        for (key, value) in [("name", &self.name), ("email", &self.email)] {
+            if value.trim().is_empty() {
+                wrong.push(format!(
+                    "commits.{key}: missing. Every commit of the works is by the installation's [commits], its name and \
+                     its email, as author and as committer: write both, as install.sample.toml shows."
+                ));
+            } else if value.trim() != value || value.contains(['<', '>', '\n', '\r', '\0']) {
+                wrong.push(format!(
+                    "commits.{key}: {value:?} cannot be written as git writes a commit's author: no space around it, \
+                     and no angle bracket or line's end in it"
+                ));
+            }
+        }
+        wrong
+    }
 }
 
 /// The copies of the database kept off the machine: in a private repository on GitHub, as assets of a release.
@@ -233,10 +277,14 @@ pub struct Project {
     /// Where the repository is on GitHub, which then carries out the acts of the project's works; with none, the local
     /// repository does.
     pub github: Option<GitHub>,
-    /// Who the engine's commits are by, and the words of each: not in the settings, but in `agents/commits.toml`
-    /// beside the flows, put here as the carriers are made (`carry::carry`).
+    /// The words of each of the engine's commits: not in the settings, but in `agents/commits.toml` beside the flows,
+    /// put here as the carriers are made (`carry::carry`).
     #[serde(skip)]
     pub commits: flow::agents::Commits,
+    /// Who every commit of the works is by: not in the project's table, but the installation's `[commits]`, put here
+    /// as the carriers are made (`carry::carry`).
+    #[serde(skip)]
+    pub identity: Identity,
     /// The directory of the repository that holds the project's design tree: not in the settings, but in the
     /// project's declaration, `wf-agents.toml` on its main, put here as the carriers are made.
     #[serde(skip)]
@@ -388,6 +436,7 @@ impl Agents {
                     || program.directory() == Some(variable)
                     || program.variables().iter().any(|(own, _)| own == variable)
             }) || variable == crate::cli::HOME
+                || crate::cli::COMMIT_IDENTITY.contains(&variable)
         };
         for variable in self.env.iter().filter(|variable| own(variable)) {
             wrong.push(format!(
@@ -1004,6 +1053,7 @@ impl Settings {
         if self.owner.language.trim().is_empty() {
             wrong.push("owner.language: the owner's language has a name".to_string());
         }
+        wrong.extend(self.commits.wrong());
         if self.engine.project.is_empty() {
             wrong.push(
                 "engine.project: missing. The engine adds observations of its own, and names the project they are of: \

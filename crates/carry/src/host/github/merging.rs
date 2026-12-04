@@ -1,72 +1,78 @@
-//! The merge of a work's pull request on GitHub: a request to merge it in the background, kept before it is sent and
-//! followed to the end GitHub gives it. Only what GitHub says of a request settles it: a pull request read open says no
-//! more than that nothing had landed when it was read, which is no answer for a request whose answer was cut off and
-//! that GitHub may still land. A new request is the question that finds out: GitHub names the request still pending,
-//! says the pull request is merged, or takes the new one, and then no earlier request is pending.
+//! The merge of a work's pull request on GitHub: the engine makes the commit that lands on main itself, by the
+//! installation's identity, and pushes it there, so that every commit on main is by that identity
+//! (decision the-engine-makes-the-commit-that-lands-on-main). GitHub's own merge would write GitHub as its committer,
+//! and its API takes no other.
+//!
+//! The commit has the tree of the commit the check judged. For a squash, its one parent is main's head as the check took
+//! it in. For a merge, its parents are that head and the commit judged. It is pushed to main, never forced, so a main
+//! that moved refuses it. For a squash it is pushed to the pull request's branch in the same atomic push, with the lease
+//! that the branch is still at the commit judged, so that GitHub may show the pull request merged: its head is then on
+//! main. The request is kept before it is sent.
+//!
+//! Only main settles a request. Each round first fetches main and looks there for the commit the merge lands, so that a
+//! push whose answer was cut off is found landed by the next round, whatever the pull request reads. A squash is found
+//! as the commit main's history has right after the head the check took in, holding the tree judged. A merge is found
+//! as the commit on main's line whose second parent is the commit judged. The pull request is read to find it and to
+//! tidy it: where it still reads open once the merge landed, it is closed, saying the commit that landed.
 
-use tokio::time::Instant;
-
-use super::api::{Api, Merging, Pull, State};
-use super::{Branch, Failed, GitHub, Host, NotMerged, Stop, answered_not_merged, fill};
-use crate::git;
+use super::api::{Api, Pull, State};
+use super::{Branch, Failed, GitHub, NotMerged, Stop, fill};
+use crate::git::{self, With};
 use crate::programs::Git;
 
-/// How often a merge request GitHub took is asked about until it has ended. The merge holds its project's turn while
-/// it is followed, GitHub gives no time a merge in the background takes, and each look costs a request of the App's
-/// limit: a merge GitHub made in the seconds a round of the merge took before is seen done within two.
-pub const MERGE_POLL: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// What a round does where the request it followed ended without merging and the pull request is not merged.
-#[derive(Clone, Copy)]
-enum Then {
-    /// Refuses, in GitHub's words: the request was the round's own.
-    Refuse,
-    /// Goes back and sends a request of its own: the request was another that GitHub named.
-    Send,
+/// How a work's merge lands on main: the methods of a project's declaration (`flow::agents::MERGE_METHODS`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Method {
+    /// One commit with the tree judged, whose one parent is main's head.
+    Squash,
+    /// One commit with the tree judged, whose parents are main's head and the commit judged.
+    Merge,
 }
 
-/// Where a round of the merge stands, which bounds it: it sends at most two requests, and follows at most one that
-/// GitHub named, so that it ends even where its cell has no line of its history to stop it at.
-#[derive(Default)]
-struct Round {
-    /// Whether the round followed a request that GitHub named in refusing a new one.
-    followed_named: bool,
+/// What GitHub answered the push that lands the merge.
+enum Pushed {
+    /// It took every reference: the merge landed.
+    Landed,
+    /// It refused, in these words, and took no reference: the push is atomic.
+    Refused(String),
 }
 
 impl<A: Api> GitHub<A> {
     /// Merges the work's pull request, the commit `checked` being the commit the check passed: gives the commit the
-    /// merge made on main.
+    /// merge landed on main.
     pub(super) async fn merge_pull(
         &self,
         branch: &Branch<'_>,
         checked: &str,
         stop: &mut Stop,
     ) -> Result<String, NotMerged> {
-        let mut round = Round::default();
-        loop {
-            if let Some(commit) = self.merge_round(branch, checked, stop, &mut round).await? {
-                return Ok(commit);
-            }
-        }
-    }
-
-    /// One reading of the work's pull requests and, where one is open, one request to merge it: the commit the merge
-    /// made, or none where a request that GitHub named ended without merging and the round goes back to send its own.
-    async fn merge_round(
-        &self,
-        branch: &Branch<'_>,
-        checked: &str,
-        stop: &mut Stop,
-        round: &mut Round,
-    ) -> Result<Option<String>, NotMerged> {
+        let method = self.method()?;
         let (main, name) = (&self.project.main, &branch.place.branch);
         let pulls = self.api.pulls(name).await?;
+        let now = self.main().await?;
+        // Main is read before anything the pull request reads settles a request: a push that landed and whose answer
+        // was cut off is found here, whatever GitHub shows of the pull request. A merge lands on top of the main the
+        // commit judged holds, so main holds one only where it moved past that commit.
+        let moved = self.moved_past(&now, checked).await?;
+        if moved.is_some()
+            && let Some(landed) = self.landed(method, &now, checked).await?
+        {
+            // The request that asked to merge `checked` landed, whatever the pull request now reads, and no other did.
+            for pull in pulls.iter().filter(|p| p.base == *main) {
+                stop.merge_settled(pull.number, checked, true);
+                stop.merges_not_landed(pull.number);
+            }
+            self.tidied(branch, &landed).await?;
+            return Ok(landed);
+        }
         // Only a pull request into main can be the work's merge: one merged into another branch put nothing on main.
+        // One merged into main whose merge is not found on main was merged by someone else, by GitHub's own merge.
         if let Some(merged) = pulls.iter().find(|p| p.state == State::Merged && p.base == *main) {
-            return self.found_merged(merged, branch, checked, stop).await.map(Some);
+            return self.found_merged(merged, branch, checked, stop).await;
         }
         let Some(open) = pulls.iter().find(|p| p.state == State::Open) else {
-            // A pull request that is closed and not merged is merged by no request sent before.
+            // A pull request that is closed and not merged, with nothing of it on main, is merged by no request sent
+            // before.
             for closed in pulls.iter().filter(|p| p.state == State::Closed) {
                 stop.merges_not_landed(closed.number);
             }
@@ -87,8 +93,7 @@ impl<A: Api> GitHub<A> {
                 open.url, open.head
             )));
         }
-        let now = self.main().await?;
-        if let Some(moved) = self.moved_past(&now, checked).await? {
+        if let Some(moved) = moved {
             return Err(moved);
         }
         (self.follow(open, branch).await).map_err(|failed| {
@@ -99,14 +104,9 @@ impl<A: Api> GitHub<A> {
                 failed.said(|why| format!("GitHub did not make the pull request {} ready: {why}", open.url))
             })?;
         }
-        // Titled as GitHub titles a squash by default, with the pull request's number, whatever the method.
-        let number = open.number.to_string();
-        let title = fill(
-            &self.config.words.merged,
-            &[("name", &self.title(branch)), ("number", &number)],
-        );
-        let method = &self.config.merge_method;
-        let message = self.message(branch, &now, checked).await?;
+        let landing = self.landing(method, open, branch, (&now, checked)).await?;
+        // A commit not by the installation's identity is refused before the request is kept, as nothing is sent.
+        self.refuses_not_by(&landing).await?;
         // The request is kept before it is sent: one the engine did not keep is not sent, so that a request in flight is
         // always known to be.
         if !stop.merge_sent(open.number, checked).await {
@@ -115,74 +115,161 @@ impl<A: Api> GitHub<A> {
                 open.url
             ))));
         }
-        let asked = self.api.merge(open.number, checked, method, &title, &message).await;
-        let said = match asked {
-            Ok(said) => said,
-            Err(failed) => {
-                // An answer that is cut off, a fault of the host's own or a command that did not end says nothing of
-                // whether it merged, so it settles nothing: a later request finds out.
-                if answered_not_merged(&failed) {
-                    stop.merge_settled(open.number, checked, false);
-                }
-                let failed = failed.said(|why| format!("GitHub did not merge the pull request {}: {why}", open.url));
-                return Err(NotMerged::Failed(failed));
+        match self.push_landing(method, branch, checked, &landing).await {
+            Ok(Pushed::Landed) => {
+                stop.merge_settled(open.number, checked, true);
+                stop.merges_not_landed(open.number);
+                self.tidied(branch, &landing).await?;
+                Ok(landing)
             }
-        };
-        let place = (open, branch, checked);
-        match said {
-            Merging::Accepted { uuid } => match self.followed(open, &uuid).await? {
-                Merging::Merged { commit } => {
-                    // A pull request merges once, and this request merged it: no earlier request did.
-                    stop.merge_settled(open.number, checked, true);
-                    stop.merges_not_landed(open.number);
-                    self.delete(branch).await?;
-                    Ok(Some(commit))
-                }
-                ended => {
-                    self.ended_without_merge(ended, checked, place, (stop, Then::Refuse))
-                        .await
-                }
-            },
-            Merging::Pending { uuid, head } => {
-                // GitHub did not take this request: another of the pull request is pending.
+            Ok(Pushed::Refused(words)) => {
                 stop.merge_settled(open.number, checked, false);
-                if round.followed_named {
-                    return Err(NotMerged::Failed(Failed::passing(format!(
-                        "GitHub names a pending request to merge the pull request {} again, after the one it named \
-                         ended: the next round follows it",
-                        open.url
-                    ))));
+                let now = self.main().await?;
+                if let Some(moved) = self.moved_past(&now, checked).await? {
+                    return Err(moved);
                 }
-                round.followed_named = true;
-                match self.followed(open, &uuid).await? {
-                    // What merged the pull request is the request GitHub named, at its head: the pull request is read
-                    // again for the head it was merged at.
-                    Merging::Merged { .. } => self.reread_merged(open, (branch, checked), stop).await.map(Some),
-                    ended => self.ended_without_merge(ended, &head, place, (stop, Then::Send)).await,
-                }
-            }
-            Merging::Merged { .. } => {
-                // GitHub says the pull request was merged before this request: this request merged nothing, and the one
-                // that did is the pull request's, as it reads.
-                stop.merge_settled(open.number, checked, false);
-                self.reread_merged(open, (branch, checked), stop).await.map(Some)
-            }
-            Merging::Enqueued => {
-                stop.merge_settled(open.number, checked, false);
-                Err(NotMerged::refused(queued(open)))
-            }
-            Merging::Failed { why } => {
-                stop.merge_settled(open.number, checked, false);
                 Err(NotMerged::refused(format!(
-                    "GitHub did not merge the pull request {}: {why}",
+                    "GitHub refused the push of {landing}, the merge of the pull request {}, to {main}: {words}",
                     open.url
                 )))
+            }
+            // A push whose answer was lost, or that GitHub failed of its own, says nothing of whether it landed: the
+            // next round reads main.
+            Err(failed) => Err(NotMerged::Failed(failed.said(|why| {
+                format!("the push of {landing}, the merge of the pull request {}: {why}", open.url)
+            }))),
+        }
+    }
+
+    /// The method of the project's declaration, as the merge lands it; another is refused, as the declaration is.
+    fn method(&self) -> Result<Method, NotMerged> {
+        match self.config.merge_method.as_str() {
+            "squash" => Ok(Method::Squash),
+            "merge" => Ok(Method::Merge),
+            other => Err(NotMerged::refused(format!(
+                "pull_request.merge_method: {other:?} is no method the engine merges by: one of {}",
+                flow::agents::MERGE_METHODS.join(", ")
+            ))),
+        }
+    }
+
+    /// The commit main holds as the merge of `checked`, main's head being `now` as GitHub last gave it, which `checked`
+    /// does not hold; none where main holds none. For a squash, the commit right after the head the check took in (where main's history and `checked`
+    /// meet) on main's line, where its one parent is that head and its tree the one judged. For a merge, the commit on
+    /// main's line whose second parent is `checked`.
+    async fn landed(&self, method: Method, now: &str, checked: &str) -> Result<Option<String>, NotMerged> {
+        let repo = &self.project.repo;
+        match method {
+            Method::Squash => {
+                let base = git::git(Git::Read, repo, &["merge-base", now, checked]).await?;
+                let range = format!("{base}..{now}");
+                let format = "--format=%H %T %P";
+                let args = ["log", "--first-parent", "--reverse", format, "--end-of-options", &range];
+                let line = git::git(Git::Read, repo, &args).await?;
+                let tree = git::git(Git::Read, repo, &["rev-parse", &format!("{checked}^{{tree}}")]).await?;
+                let next: Vec<&str> = line.lines().next().unwrap_or_default().split(' ').collect();
+                Ok(match next.as_slice() {
+                    [commit, landed_tree, parent] if *parent == base && *landed_tree == tree => Some(commit.to_string()),
+                    _ => None,
+                })
+            }
+            Method::Merge => {
+                let range = format!("{checked}..{now}");
+                let args = ["log", "--first-parent", "--format=%H %P", "--end-of-options", &range];
+                let lines = git::git(Git::Read, repo, &args).await?;
+                Ok((lines.lines())
+                    .map(|line| line.split(' ').collect::<Vec<_>>())
+                    .find(|commits| commits.get(2) == Some(&checked))
+                    .map(|commits| commits[0].to_string()))
             }
         }
     }
 
-    /// A pull request into main read merged, at a head: the latest request that asked to merge that head landed, where
-    /// one has no answer. Gives the commit it merged, once its branch is deleted, or why it is not the work's merge.
+    /// Makes the commit the merge lands, by the installation's identity, titled as GitHub titles a squash by default,
+    /// with the pull request's number, whatever the method, and with the message under it ([`GitHub::message`]); `now`
+    /// is main's head as GitHub last gave it, which `checked` holds.
+    async fn landing(
+        &self,
+        method: Method,
+        open: &Pull,
+        branch: &Branch<'_>,
+        (now, checked): (&str, &str),
+    ) -> Result<String, NotMerged> {
+        let number = open.number.to_string();
+        let title = fill(
+            &self.config.words.merged,
+            &[("name", &self.title(branch)), ("number", &number)],
+        );
+        let message = self.message(branch, now, checked).await?;
+        let tree = format!("{checked}^{{tree}}");
+        let mut args = vec!["commit-tree", tree.as_str(), "-p", now];
+        if method == Method::Merge {
+            args.extend(["-p", checked]);
+        }
+        args.extend(["-m", title.as_str()]);
+        if !message.is_empty() {
+            args.extend(["-m", message.as_str()]);
+        }
+        let with = With::by(&self.project.identity);
+        Ok(git::git_with(Git::Change, &self.project.repo, &with, &args).await?)
+    }
+
+    /// Pushes the commit the merge lands to main, never forcing it, and, for a squash, to the pull request's branch in
+    /// the same atomic push, with the lease that the branch is at `checked`: both or neither. The answer is GitHub's
+    /// refusal where it refused a reference, and a failure where the push did not say, or GitHub failed of its own.
+    async fn push_landing(
+        &self,
+        method: Method,
+        branch: &Branch<'_>,
+        checked: &str,
+        landing: &str,
+    ) -> Result<Pushed, Failed> {
+        let reference = branch.place.reference();
+        let lease = format!("--force-with-lease={reference}:{checked}");
+        let to_main = format!("{landing}:refs/heads/{}", self.project.main);
+        let to_branch = format!("{landing}:{reference}");
+        let mut args = vec!["push", "--porcelain", "--atomic", "--no-verify", "--recurse-submodules=no"];
+        if method == Method::Squash {
+            args.push(&lease);
+        }
+        args.push(&self.config.url);
+        args.push(&to_main);
+        if method == Method::Squash {
+            args.push(&to_branch);
+        }
+        let pushed = git::said_with(Git::Remote, &self.project.repo, &self.network().await?, &args).await?;
+        if pushed.ok {
+            return Ok(Pushed::Landed);
+        }
+        let words = format!("{}\n{}", pushed.out, pushed.err).trim().to_string();
+        // `--porcelain` gives each reference a line that begins with a flag, `!` for one refused, and for one whose
+        // answer the remote never gave, `[remote failure]`, which says nothing of whether it landed.
+        let refused = (pushed.out.lines())
+            .any(|line| line.starts_with('!') && !line.contains("[remote failure]"));
+        match (refused, super::push_fault(&words)) {
+            (true, None) => Ok(Pushed::Refused(words)),
+            (_, Some(obstacle)) => Err(Failed::held(words, obstacle, None)),
+            (false, None) => Err(Failed::passing(words)),
+        }
+    }
+
+    /// Tidies the work's pull request once its merge landed as `landed`: one that still reads open is closed, saying
+    /// the commit, as GitHub shows a pull request merged only where it saw its head reach main; then the work's branch
+    /// is deleted where the project says so.
+    async fn tidied(&self, branch: &Branch<'_>, landed: &str) -> Result<(), NotMerged> {
+        let pulls = self.api.pulls(&branch.place.branch).await?;
+        let main = &self.project.main;
+        if let Some(open) = pulls.iter().find(|p| p.state == State::Open && p.base == *main) {
+            let comment = fill(&self.config.words.landed, &[("commit", landed)]);
+            self.api.close(open.number, &comment).await?;
+        }
+        self.delete(branch).await?;
+        Ok(())
+    }
+
+    /// A pull request into main read merged, at a head, whose merge is not found on main as the engine lands one: a
+    /// person merged it with GitHub's own merge. The latest request that asked to merge that head landed, where one has
+    /// no answer. Gives the commit it merged, once its branch is deleted, or why it is not the work's merge.
     async fn found_merged(
         &self,
         merged: &Pull,
@@ -210,88 +297,6 @@ impl<A: Api> GitHub<A> {
         Ok(commit)
     }
 
-    /// GitHub said the pull request is merged: reads it once more, and finds it merged, as [`GitHub::found_merged`]
-    /// takes it, or fails in passing where it still reads open, so that the next round reads it again. It sends no
-    /// request after that answer.
-    async fn reread_merged(
-        &self,
-        open: &Pull,
-        (branch, checked): (&Branch<'_>, &str),
-        stop: &mut Stop,
-    ) -> Result<String, NotMerged> {
-        let main = &self.project.main;
-        let pulls = self.api.pulls(&branch.place.branch).await?;
-        match pulls.iter().find(|p| p.state == State::Merged && p.base == *main) {
-            Some(merged) => self.found_merged(merged, branch, checked, stop).await,
-            None => Err(NotMerged::Failed(Failed::passing(format!(
-                "GitHub says the pull request {} is merged, and it reads open: the next round reads it again",
-                open.url
-            )))),
-        }
-    }
-
-    /// The request that was followed, the one that asked to merge `head`, ended and not as merged. Where GitHub says it
-    /// failed, that request is answered as not landed, and the pull request is read again before any other request with
-    /// no answer is said not to have landed, as an earlier request whose answer was cut off may have landed and be shown
-    /// merged only now. A pull request found merged is merged, and its commit is given. One not merged leaves no
-    /// request pending: where main moved, the check is to be taken again; else the round refuses in GitHub's words
-    /// ([`Then::Refuse`]) or gives none, to go back and send a request of its own ([`Then::Send`]). An end in a queue
-    /// says nothing of the request.
-    async fn ended_without_merge(
-        &self,
-        ended: Merging,
-        head: &str,
-        (open, branch, checked): (&Pull, &Branch<'_>, &str),
-        (stop, then): (&mut Stop, Then),
-    ) -> Result<Option<String>, NotMerged> {
-        let Merging::Failed { why } = ended else {
-            return Err(NotMerged::refused(queued(open)));
-        };
-        // GitHub's own word on the request it followed.
-        stop.merge_settled(open.number, head, false);
-        let main = &self.project.main;
-        let pulls = self.api.pulls(&branch.place.branch).await?;
-        if let Some(merged) = pulls.iter().find(|p| p.state == State::Merged && p.base == *main) {
-            return self.found_merged(merged, branch, checked, stop).await.map(Some);
-        }
-        stop.merges_not_landed(open.number);
-        let now = self.main().await?;
-        if let Some(moved) = self.moved_past(&now, checked).await? {
-            return Err(moved);
-        }
-        match then {
-            Then::Send => Ok(None),
-            Then::Refuse => Err(NotMerged::refused(format!(
-                "GitHub did not merge the pull request {}: {why}",
-                open.url
-            ))),
-        }
-    }
-
-    /// Follows a request GitHub took, looking at it every [`Config::merge_poll`](super::Config::merge_poll), to the end
-    /// GitHub gives it: merged, in a queue or failed. Fails in passing where it has not ended in
-    /// [`Config::merge_follow_limit`](super::Config::merge_follow_limit): the request is left as it is, and the next
-    /// round finds it pending.
-    async fn followed(&self, open: &Pull, uuid: &str) -> Result<Merging, NotMerged> {
-        let (poll, limit) = (self.config.merge_poll, self.config.merge_follow_limit);
-        let began = Instant::now();
-        loop {
-            tokio::time::sleep(poll).await;
-            match self.api.merge_result(open.number, uuid).await? {
-                Merging::Pending { .. } | Merging::Accepted { .. } => {}
-                ended => return Ok(ended),
-            }
-            if began.elapsed() >= limit {
-                return Err(NotMerged::Failed(Failed::passing(format!(
-                    "GitHub has not ended the request to merge the pull request {} in {} seconds: the next round \
-                     follows it",
-                    open.url,
-                    limit.as_secs()
-                ))));
-            }
-        }
-    }
-
     /// Where main's head, `now`, as GitHub last gave it, is not held by the commit the check passed: main moved since the
     /// check took it in, and the merge would land what nothing checked.
     async fn moved_past(&self, now: &str, checked: &str) -> Result<Option<NotMerged>, NotMerged> {
@@ -306,12 +311,4 @@ impl<A: Api> GitHub<A> {
             checked: checked.to_string(),
         }))
     }
-}
-
-/// Why the engine does not take a pull request GitHub put in a merge queue as its merge.
-fn queued(open: &Pull) -> String {
-    format!(
-        "the pull request {} is in a merge queue, which the engine did not ask for: it merges the pull request directly",
-        open.url
-    )
 }

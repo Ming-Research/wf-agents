@@ -960,6 +960,7 @@ impl Inner {
                         &commit_lines::environment(
                             &self.data,
                             &of.project.commits,
+                            &of.project.identity,
                             Whose {
                                 item: round.item.number,
                                 work: round.work,
@@ -2821,7 +2822,8 @@ async fn kept_start(
 /// (`came`), after [`read_at_the_end`]: the work's change under the paths the project protects, the return saying why
 /// the work changes each file where it does the cell's work (`given`); the names of the design tree's entries the
 /// return's blocks give; the forms of the design tree's files; what a line of tests changed outside the tests, from the
-/// head the round began on (`counted`) to the one it `ended` on; and what the worktree holds uncommitted. `of` is the
+/// head the round began on (`counted`) to the one it `ended` on; the commits of the branch not on main that are not by
+/// the installation's identity; and what the worktree holds uncommitted. `of` is the
 /// round's cell in its flow, with the work as it is kept. `given` is what the return says why the work changes each file the
 /// project protects, and each file of its expected values, where it does the cell's work. Why where a look could not be
 /// made, which fails the round.
@@ -2890,6 +2892,19 @@ pub(crate) async fn looks_at_the_end(
         let tests = tests_only::paths(&of.declaration);
         let outside = tests_only::outside_in_run(&of.project, place, &of.main, counted, ended, tests).await?;
         (came.found).extend(outside.into_iter().map(|path| Unmet::NotATest { path }));
+    }
+    // Every return of a line that may change the work is held to commits by the installation's identity, one that asks
+    // for calls as well, since what it asks for may push them: each commit of the branch that main does not hold,
+    // whoever made it and whenever (decision every-commit-is-by-the-installations-identity).
+    if !cell.reads_only {
+        let identity = &of.project.identity;
+        let found = git::not_by(&place.dir, &of.main, &place.reference(), identity).await?;
+        (came.found).extend(found.into_iter().map(|commit| Unmet::NotByIdentity {
+            commit: commit.commit,
+            author: commit.author,
+            committer: commit.committer,
+            identity: identity.written(),
+        }));
     }
     // A return that does the cell's work, of a line that may change the work, leaves nothing of the work uncommitted:
     // its agent is here to put it right, which nothing later can, since nothing runs a cell for the worktree. A return

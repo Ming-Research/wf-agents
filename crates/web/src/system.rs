@@ -1057,6 +1057,8 @@ struct Part {
     ending: Option<Ended>,
     /// The pull request the engine kept for it that is its own, the latest, which it was checked through.
     pull: Option<u64>,
+    /// The commit the engine's latest merge of it landed on main, where it kept one.
+    landed: Option<String>,
     /// How its item was ended as merged outside the engine, where it was: the pull request said, when it was ended, and
     /// what whoever ended it said.
     merged_outside: Option<(u64, u64, Option<String>)>,
@@ -1251,8 +1253,8 @@ fn short_of_time_of(kept: Kept<'_>) -> Result<Vec<(u64, [usize; 3])>, Broken> {
 }
 
 impl Part {
-    /// What the work is to the reading of its project's main ([`outside::read`]): its pull request, and how and when it
-    /// was merged, where it was.
+    /// What the work is to the reading of its project's main ([`outside::read`]): its pull request, how and when it was
+    /// merged, where it was, and the commit the engine's merge landed.
     fn for_outside(&self) -> outside::Work {
         let merged = match (&self.ending, &self.merged_outside) {
             (Some(Ended::Merged { at, .. }), _) => Some((MergedBy::Engine, *at)),
@@ -1271,6 +1273,7 @@ impl Part {
             added: self.work_added,
             pull: self.pull,
             merged,
+            landed: self.landed.clone(),
         }
     }
 
@@ -1375,6 +1378,7 @@ impl Part {
             runs,
             ending,
             pull: kept.work.pulls.last().map(|pulled| pulled.number),
+            landed: kept.work.merges.last().map(|merged| merged.commit.clone()),
             merged_outside,
             stops,
             live,
@@ -2611,6 +2615,7 @@ mod tests {
             runs: Vec::new(),
             ending: None,
             pull: None,
+            landed: None,
             merged_outside: None,
             stops,
             live: false,

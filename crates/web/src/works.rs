@@ -6598,6 +6598,21 @@ pub(crate) mod tests {
                 vec![("changes", "the merge is under way")],
             ),
             (
+                UnmetOf::NotByIdentity {
+                    commit: "0be2cab".to_string(),
+                    author: "wf-agents <wf-agents@localhost>".to_string(),
+                    committer: "wf-agents <wf-agents@localhost>".to_string(),
+                    identity: "The Owner <owner@example.com>".to_string(),
+                },
+                "not_by_identity",
+                vec![
+                    ("commit", "0be2cab"),
+                    ("author", "wf-agents <wf-agents@localhost>"),
+                    ("committer", "wf-agents <wf-agents@localhost>"),
+                    ("identity", "The Owner <owner@example.com>"),
+                ],
+            ),
+            (
                 UnmetOf::TreeUnchanged {
                     name: "tree_question".to_string(),
                     blocks: vec![block("tree_answer")],

@@ -148,11 +148,21 @@ impl Repo {
                 allowed_config: Vec::new(),
                 github: None,
                 commits: crate::acts::writes().commits,
+                identity: tester(),
                 tree: "design/".to_string(),
             },
             check: check.to_string(),
             data,
         }
+    }
+}
+
+/// Who the tests' repositories' commits are by, as their configuration names it ([`make`]): the installation's identity
+/// of the tests' projects, so that what the tests commit is by it.
+pub(crate) fn tester() -> crate::settings::Identity {
+    crate::settings::Identity {
+        name: "Tester".to_string(),
+        email: "tester@example.com".to_string(),
     }
 }
 
@@ -222,6 +232,45 @@ fn a_place_is_named_by_the_work_and_the_installation() {
     assert_eq!(place.dir, Path::new("/data/worktrees/1-0a1b2c3d"));
     let installation = Uuid::parse_str("6a1f3c2e-8d4b-4e7a-9c5f-2b8e1d0a7f43").unwrap();
     assert_eq!(tag(&installation), "6a1f3c2e");
+}
+
+// Of the commits a branch holds and main does not, each whose author or committer is not the identity is named, newest
+// first, with who wrote and who committed it; a commit on main is not, whoever made it. Fails where main's commits are
+// read, or where another author or another committer alone is not seen.
+#[tokio::test]
+async fn the_commits_not_by_the_identity_are_those_the_branch_holds_and_main_does_not() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    let as_other = ["-c", "user.name=Other", "-c", "user.email=other@example.com"];
+    run(dir, &[&as_other[..], &["commit", "-q", "--allow-empty", "-m", "Main's"]].concat());
+    let main = run(dir, &["rev-parse", "HEAD"]);
+    run(dir, &["switch", "-q", "-c", "side"]);
+    commit(dir, "mine.txt", "Mine.\n");
+    let identity = tester();
+    assert_eq!(not_by(dir, &main, "side", &identity).await, Ok(Vec::new()));
+    let empty = ["commit", "-q", "--allow-empty", "-m"];
+    run(dir, &[&empty[..], &["Written by another", "--author=Other <other@example.com>"]].concat());
+    let written = run(dir, &["rev-parse", "HEAD"]);
+    let by_tester = "--author=Tester <tester@example.com>";
+    run(dir, &[&as_other[..], &empty[..], &["Committed by another", by_tester]].concat());
+    let committed = run(dir, &["rev-parse", "HEAD"]);
+    commit(dir, "after.txt", "After.\n");
+    let (other, ours) = ("Other <other@example.com>".to_string(), identity.written());
+    assert_eq!(
+        not_by(dir, &main, "side", &identity).await,
+        Ok(vec![
+            NotBy {
+                commit: committed,
+                author: ours.clone(),
+                committer: other.clone()
+            },
+            NotBy {
+                commit: written,
+                author: other,
+                committer: ours
+            },
+        ])
+    );
 }
 
 #[tokio::test]

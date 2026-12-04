@@ -43,8 +43,17 @@ fn message(dir: &Path) -> String {
 fn hooked(whose: Whose) -> (Repo, Vec<(String, String)>) {
     let repo = Repo::new("true");
     install(&repo.data).unwrap();
-    let given = environment(&repo.data, &words(), whose);
+    let given = environment(&repo.data, &words(), &owner(), whose);
     (repo, given)
+}
+
+/// The installation's identity the tests' rounds commit by: another than the one the tests' repositories' configuration
+/// names (`Tester`), so that a commit by it was made by the round's environment.
+fn owner() -> Identity {
+    Identity {
+        name: "The Owner".to_string(),
+        email: "owner@example.com".to_string(),
+    }
 }
 
 /// Writes the file in the directory and stages it.
@@ -193,17 +202,46 @@ fn the_hook_is_written_whole_executable_and_over_one_an_older_engine_left() {
     assert!(executable(&file));
 }
 
+// An agent's commit is by the installation's identity, author and committer, whatever the repository's configuration
+// names (the tests' repositories name `Tester`) and whatever the agent gives git on its command line: git's variables
+// stand above both. Fails where the round's environment leaves the identity to git's configuration, as it did when the
+// agents' home held it. Milliseconds: a copied repository and three commits.
 #[test]
-fn a_rounds_environment_gives_git_the_hook_directory_and_the_two_lines_filled_with_the_numbers() {
+fn an_agents_commit_is_by_the_installations_identity_whatever_git_is_configured_or_told() {
+    let (repo, given) = hooked(WHOSE);
+    let dir = repo.project.repo.clone();
+    staged(&dir, "a.txt");
+    run_with(&dir, &["commit", "-q", "-m", "Configured"], &given);
+    staged(&dir, "b.txt");
+    let told = ["-c", "user.name=Other", "-c", "user.email=other@example.com"];
+    run_with(&dir, &[&told[..], &["commit", "-q", "-m", "Told"]].concat(), &given);
+    let by = run(&dir, &["log", "-2", "--format=%an <%ae>|%cn <%ce>"]);
+    let owner = "The Owner <owner@example.com>|The Owner <owner@example.com>";
+    assert_eq!(by, format!("{owner}\n{owner}"));
+    // Without the round's identity, the configuration is what git takes: the test's repository names another.
+    staged(&dir, "c.txt");
+    run(&dir, &["commit", "-q", "-m", "Without"]);
+    assert_eq!(
+        run(&dir, &["log", "-1", "--format=%an <%ae>"]),
+        "Tester <tester@example.com>"
+    );
+}
+
+#[test]
+fn a_rounds_environment_gives_git_the_hook_directory_the_two_lines_and_the_identity() {
     let data = Path::new("/data");
     assert_eq!(
-        environment(data, &words(), WHOSE),
+        environment(data, &words(), &owner(), WHOSE),
         [
             ("GIT_CONFIG_COUNT", "1"),
             ("GIT_CONFIG_KEY_0", "core.hooksPath"),
             ("GIT_CONFIG_VALUE_0", "/data/hooks"),
             ("WF_ITEM_LINE", "Item: 36"),
             ("WF_WORK_LINE", "Work: W12"),
+            ("GIT_AUTHOR_NAME", "The Owner"),
+            ("GIT_AUTHOR_EMAIL", "owner@example.com"),
+            ("GIT_COMMITTER_NAME", "The Owner"),
+            ("GIT_COMMITTER_EMAIL", "owner@example.com"),
         ]
         .map(|(name, value)| (name.to_string(), value.to_string()))
     );

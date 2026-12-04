@@ -3,13 +3,14 @@
 //! their jobs' conclusions, never by the pull request's checks or a log, where only tests failed the fast workflow
 //! running them again, on the commit and on main's head; the work's pull request, which the check
 //! pushes the commit to and opens where the branch has none, as a draft whose title it keeps to the name of the work's
-//! merge and whose body to what the work says of itself, is what is merged, by GitHub once it is made ready, in a
-//! commit of that name. A work that has ended has, where it did not merge, its pull request closed.
+//! merge and whose body to what the work says of itself, is what is merged: by a commit of that name the engine makes
+//! by the installation's identity and pushes to main itself (`merging`). A work that has ended has, where it did not
+//! merge, its pull request closed.
 //!
 //! What it does is found again on GitHub, never by what the engine kept: the pull request by the work's branch, and a
 //! run of a workflow by the value its name holds, worked out from what asked for it. A check given again after the
 //! engine started again pushes nothing GitHub has, finds the pull request it opened, and waits for the runs it asked
-//! for on the same commit, or reads them where they have ended; a merge given again finds the pull request merged. The
+//! for on the same commit, or reads them where they have ended; a merge given again finds its commit on main. The
 //! pull request each check finds is said, through what it was given to say it with, so that the work keeps its number
 //! and address for its page.
 //!
@@ -123,7 +124,7 @@ pub struct Config {
     pub remote: String,
     /// How long a workflow's run may be unlisted or queued before the CI is taken never to have started.
     pub start: Duration,
-    /// How a pull request is merged: `squash`, `merge` or `rebase`.
+    /// How a pull request is merged: `squash` or `merge` (`flow::agents::MERGE_METHODS`).
     pub merge_method: String,
     /// Whether the work's branch on GitHub is deleted once it is merged.
     pub delete_branch: bool,
@@ -140,12 +141,6 @@ pub struct Config {
     pub fast_poll: Duration,
     /// How often GitHub is asked how a run goes before that.
     pub slow_poll: Duration,
-    /// How often GitHub is asked what became of a merge request it took, until it has ended.
-    pub merge_poll: Duration,
-    /// How long one merge request GitHub took is followed before the round gives it up. Following the request takes the
-    /// place of the one call that carried the merge before, whose limit this is ([`gh::LIMIT`]), and a request not ended
-    /// by then is not lost: the next round finds it pending.
-    pub merge_follow_limit: Duration,
     /// What gives the token that git's pushes and fetches are given in their environment, the engine's GitHub App's;
     /// none where the address needs none, as a repository on disk does.
     pub credential: Option<Credential>,
@@ -173,8 +168,6 @@ impl std::fmt::Debug for Config {
             .field("runners", &self.runners)
             .field("fast_poll", &self.fast_poll)
             .field("slow_poll", &self.slow_poll)
-            .field("merge_poll", &self.merge_poll)
-            .field("merge_follow_limit", &self.merge_follow_limit)
             .field("credential", &self.credential)
             .field("withheld", &self.withheld)
             .field("words", &self.words)
@@ -237,8 +230,6 @@ impl GitHub<Gh> {
             check,
             fast_poll: FAST_POLL,
             slow_poll: SLOW_POLL,
-            merge_poll: merging::MERGE_POLL,
-            merge_follow_limit: gh::LIMIT,
             credential: Some(credential.clone()),
             withheld: withheld(data, &project.repo, env("HOME"), &words.withheld),
             words,
@@ -337,6 +328,19 @@ impl<A: Api> GitHub<A> {
         Ok(Self::credentials(token.as_deref()))
     }
 
+    /// Refuses a commit that holds a commit main does not, as GitHub last gave it, whose author or committer is not the
+    /// installation's identity: no such commit leaves the machine (decision
+    /// every-commit-is-by-the-installations-identity). The look nearest to the push, as the round's own look is not:
+    /// an agent may name any commit for `run_tests`, and a commit may be made between rounds.
+    async fn refuses_not_by(&self, commit: &str) -> Result<(), Failed> {
+        let identity = &self.project.identity;
+        let found = git::not_by(&self.project.repo, &self.kept_main(), commit, identity).await?;
+        match git::refused_not_by(&format!("the commit {commit}"), &found, identity) {
+            Some(why) => Err(Failed::refused(why)),
+            None => Ok(()),
+        }
+    }
+
     /// Pushes the commit to the work's branch on GitHub, never forcing it: a branch there that holds a commit this one
     /// does not is refused. A commit the branch is at already is pushed as nothing.
     async fn push(&self, branch: &Branch<'_>, commit: &str) -> Result<(), Failed> {
@@ -344,8 +348,12 @@ impl<A: Api> GitHub<A> {
     }
 
     /// Pushes the commit to the branch on GitHub that the reference names, forcing it where `force` says so, or, with
-    /// no commit, deletes that branch.
+    /// no commit, deletes that branch. A commit that holds a commit not on main by another than the installation's
+    /// identity is refused before anything is pushed ([`GitHub::refuses_not_by`]).
     async fn push_to(&self, commit: &str, reference: &str, force: bool) -> Result<(), Failed> {
+        if !commit.is_empty() {
+            self.refuses_not_by(commit).await?;
+        }
         let target = format!("{}{commit}:{reference}", if force { "+" } else { "" });
         let args = [
             "push",
