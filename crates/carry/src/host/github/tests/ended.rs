@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use decide::Obstacle;
 
 use super::super::api::Outcome;
-use super::fast::{junit_green, named};
+use super::fast::{junit_green, measured, measuring, named, timings};
 use super::*;
 
 // GitHub's list of jobs may say a job of a completed run is in progress, and then that it waits for a runner, as it does
@@ -215,6 +215,43 @@ async fn a_job_listed_as_not_ended_after_one_more_read_is_said_so_and_the_call_a
         .expect("no failure")
         .expect("run");
     assert!(said.contains("- lint: passed"), "{said}");
+}
+
+// A measurement is waited for as a call of the fast workflow is: its job that GitHub still lists as not ended after the
+// line of the history of the measure workflow's waits is said in the result with its state and the wait, in the same
+// words, and the measurement is not said to have passed. Reference: the words of run_tests (`job_unsettled`).
+#[tokio::test]
+async fn a_measurements_job_listed_as_not_ended_after_the_line_is_said_so_in_the_result() {
+    let hub = Hub::new().with(measuring);
+    let head = hub.committed().await;
+    hub.github().of_workflow(
+        "measure.yml",
+        &head,
+        vec![check("bench", Outcome::Queued)],
+        Some(("measurement", timings())),
+    );
+    let place = hub.place();
+    let on_branch = branch(&place);
+    let mut stop = lines(&[("measure.yml", 0.0)]);
+    let said = (hub
+        .host
+        .run_tests(
+            &on_branch,
+            &measured(&["compare"]),
+            hub.call(),
+            &Mutex::new(()),
+            &mut stop,
+        )
+        .await)
+        .expect("no failure")
+        .expect("run");
+    assert!(
+        said.contains(
+            "- bench: GitHub still lists it as waiting for a runner, 0 seconds after it listed the run as completed"
+        ),
+        "{said}"
+    );
+    assert!(said.contains("not every job of it passed"), "{said}");
 }
 
 /// The verdict of the check on the commit, asked for as this round, with the line of the history this stop gives.
