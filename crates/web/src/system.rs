@@ -27,8 +27,8 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use axum::extract::rejection::QueryRejection;
-use axum::extract::{Query, State};
+use axum::extract::rejection::{ExtensionRejection, QueryRejection};
+use axum::extract::{Extension, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use decide::{CallId, CellId, Decision, End, RunId};
@@ -146,6 +146,10 @@ pub struct System {
     /// why the engine cannot say ([`crate::outside`]).
     #[serde(default)]
     pub outside_main: Vec<OutsideMain>,
+    /// How the engine's own load went over the span, day by day and route by route: the slots held and the works under
+    /// way are worked out of the works' records here, and what the samples say is put in by the route that reads them.
+    #[serde(default)]
+    pub load: crate::load::Load,
 }
 
 /// The head of a project's main branch could not be read: since when the looks at it have failed, and why the latest
@@ -865,6 +869,25 @@ fn day_of(weeks: &[u64], at: u64) -> u64 {
     // default: with no week at or before the time, days are counted from 1970 as the doc says.
     let from = weeks.iter().copied().filter(|start| *start <= at).max().unwrap_or(0);
     from + (at - from) / DAY * DAY
+}
+
+/// The days of the load, the latest first: each day of each week given, from when it begins up to now, and these days
+/// besides. A day of a week is counted from the week's start, as [`day_of`] counts it.
+fn days_of(weeks: &[u64], now: u64, besides: &[u64]) -> Vec<u64> {
+    let mut days: std::collections::BTreeSet<u64> = besides.iter().copied().collect();
+    let mut starts = weeks.to_vec();
+    starts.sort_unstable();
+    starts.dedup();
+    let until = now.saturating_add(1);
+    for (i, start) in starts.iter().enumerate() {
+        let end = starts.get(i + 1).map_or(until, |next| (*next).min(until));
+        let mut day = *start;
+        while day < end {
+            days.insert(day);
+            day = day.saturating_add(DAY);
+        }
+    }
+    days.into_iter().rev().collect()
 }
 
 /// What a program that left processes running was run for ([`work::Left`]), with the cell of the run it was run for.
@@ -1603,6 +1626,18 @@ impl System {
     /// How the system went over these weeks ([`System::of`]), from what each work adds to it as these parts keep it,
     /// each brought up to the work as the driver holds it now.
     pub fn kept(driver: &Driver, now: Time, weeks: &[u64], parts: &mut Parts) -> Result<System, Broken> {
+        System::kept_with(driver, now, weeks, parts, &[])
+    }
+
+    /// How the system went over these weeks ([`System::kept`]), with the days of the load worked out for each day of
+    /// the weeks up to now and for these days besides: the days the samples were kept on, which the weeks may not hold.
+    pub fn kept_with(
+        driver: &Driver,
+        now: Time,
+        weeks: &[u64],
+        parts: &mut Parts,
+        sampled_days: &[u64],
+    ) -> Result<System, Broken> {
         parts.bring_up(driver, now)?;
         let from = weeks.first().copied();
         let within = |at: u64| from.is_none_or(|from| at >= from);
@@ -1632,6 +1667,7 @@ impl System {
             unread_main: driver.unread_main().iter().map(UnreadMain::of).collect(),
             waited: WaitedFor::default(),
             outside_main: Vec::new(),
+            load: crate::load::Load::default(),
         };
         let judged = driver.judged(None, now);
         let mut short_days: BTreeMap<(u64, Option<String>), ShortDay> = BTreeMap::new();
@@ -1896,6 +1932,13 @@ impl System {
             // default: the last week runs to now.
             week.waited = WeekWaited::of(held(), (week.start, next.unwrap_or(now.0)), now.0, &crowds, slots);
         }
+        system.load.days = (days_of(weeks, now.0, sampled_days).into_iter())
+            .map(|day| crate::load::LoadDay {
+                day,
+                occupancy: Occupancy::of(&crowds, (day, day.saturating_add(DAY)), slots),
+                recorded: None,
+            })
+            .collect();
         system.by_project = (by_project.into_iter())
             .map(|(project, spent)| ProjectSpent { project, spent })
             .collect();
@@ -2224,11 +2267,14 @@ pub(crate) async fn under_way(State(handle): State<Handle>) -> Response {
 }
 
 /// Answers `GET /api/v1/system`, from the parts of the works these keep between reads ([`Parts`]): the engine's loop
-/// alone reads and brings them up, one read after another.
+/// alone reads and brings them up, one read after another. What the samples of the engine's load say is read from the
+/// store's file off the loop first, through a connection of its own, and put into the answer ([`crate::load::Load`]);
+/// where there is no file or it cannot be read, the answer says so and the rest of it is whole.
 pub(crate) async fn system(
     State(handle): State<Handle>,
     parts: Arc<Mutex<Parts>>,
     span: Result<Query<Span>, QueryRejection>,
+    samples: Result<Extension<store::Samples>, ExtensionRejection>,
 ) -> Response {
     let weeks = match span
         .map_err(|rejection| rejection.body_text())
@@ -2237,14 +2283,37 @@ pub(crate) async fn system(
         Ok(weeks) => weeks,
         Err(why) => return fail(StatusCode::BAD_REQUEST, format!("The span cannot be read: {why}.")),
     };
+    let sampled = match samples {
+        Ok(Extension(samples)) => {
+            let span = weeks.clone();
+            match tokio::task::spawn_blocking(move || samples.read(&span)).await {
+                Ok(Ok(sampled)) => Ok(sampled),
+                Ok(Err(fault)) => Err(service::store_fault_words(&fault)),
+                Err(e) => Err(e.to_string()),
+            }
+        }
+        Err(_) => Err("the engine keeps no samples of its load".to_string()),
+    };
+    let days: Vec<u64> = sampled
+        .as_ref()
+        .map(|sampled| sampled.days.iter().map(|day| day.day).collect())
+        // default: where the samples cannot be read no day is known by them, and the days the weeks give are worked out.
+        .unwrap_or_default();
     let read = move |driver: &Driver, now| {
         // Each part kept is that of a work at its revision, whatever a read before did, so a read goes on from them.
         // default: a poisoned lock over parts that each stand at their own revision is taken over.
         let mut parts = parts.lock().unwrap_or_else(PoisonError::into_inner);
-        System::kept(driver, now, &weeks, &mut parts)
+        System::kept_with(driver, now, &weeks, &mut parts, &days)
     };
     match handle.read_at(read).await {
-        Ok(Ok(system)) => Json(system).into_response(),
+        Ok(Ok(mut system)) => {
+            let load = std::mem::take(&mut system.load);
+            system.load = match sampled {
+                Ok(sampled) => load.with(sampled),
+                Err(why) => load.unread(why),
+            };
+            Json(system).into_response()
+        }
         Ok(Err(broken)) => fail(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("The system cannot be shown: {}.", broken.0),

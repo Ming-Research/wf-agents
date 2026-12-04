@@ -42,7 +42,7 @@ proc-macro2 = { workspace = true, features = ["span-locations"] }
 # store as it was before a migration, which no function of the store's makes.
 rusqlite.workspace = true
 # The tests of the engine as a program send it a signal.
-rustix = { workspace = true, features = ["process"] }
+rustix = { workspace = true, features = ["process", "time"] }
 syn = { workspace = true, features = ["full", "visit"] }
 test_support = { path = "../test_support" }
 third-party = { path = "../third-party" }
