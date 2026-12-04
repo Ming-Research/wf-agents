@@ -469,9 +469,12 @@ impl Fake {
     /// Completes every run by hand that is under way, as it ends with the jobs and results its commit is given.
     pub(crate) fn finish_runs(&self) {
         for asked in &mut self.kept().runs {
+            // A run that ended before keeps the time it ended at: a change of it is a change of the list of runs.
+            if !asked.run.completed {
+                asked.run.ended = Some(created(asked.run.id) + 1000);
+            }
             asked.run.started = true;
             asked.run.completed = true;
-            asked.run.ended = Some(created(asked.run.id) + 1000);
             asked.taken = true;
         }
     }
@@ -479,9 +482,12 @@ impl Fake {
     /// Completes every run by hand of this workflow that is under way, as [`Fake::finish_runs`] does for every workflow.
     pub(crate) fn finish_workflow(&self, workflow: &str) {
         for asked in (self.kept().runs.iter_mut()).filter(|d| d.workflow == workflow) {
+            // A run that ended before keeps the time it ended at: a change of it is a change of the list of runs.
+            if !asked.run.completed {
+                asked.run.ended = Some(created(asked.run.id) + 1000);
+            }
             asked.run.started = true;
             asked.run.completed = true;
-            asked.run.ended = Some(created(asked.run.id) + 1000);
             asked.taken = true;
         }
     }
