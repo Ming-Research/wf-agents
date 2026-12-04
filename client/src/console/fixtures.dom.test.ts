@@ -19,7 +19,7 @@ async function stated() {
 }
 
 describe("the made-up items' talks with the architect", () => {
-  it('give an item where the architect answered the owner and its answer is new, counted as new and not as a wait', async () => {
+  it('give an item where the architect answered the owner and its answer is unread, counted as unread and not as a wait', async () => {
     const { source, titled } = await stated();
     const item = titled('架构师回答了你的问题');
     expect([item.work.followed, item.work.news, item.work.unreadMessages]).toEqual([true, [], [{ kind: 'talk', n: 2 }]]);
@@ -32,7 +32,7 @@ describe("the made-up items' talks with the architect", () => {
     ]);
   });
 
-  it("give an item where the owner's last words wait for the architect's answer, with nothing new, and items with no talk", async () => {
+  it("give an item where the owner's last words wait for the architect's answer, with nothing unread, and items with no talk", async () => {
     const { source, titled } = await stated();
     const item = titled('你的话架构师还没回答');
     expect([item.work.followed, item.work.unreadMessages]).toEqual([true, []]);
