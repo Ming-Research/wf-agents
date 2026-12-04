@@ -51,11 +51,11 @@ fn an_item_not_begun_is_retitled_made_to_wait_cancelled_and_reopened_saying_why_
         "{shown}"
     );
     assert!(
-        shown.contains(": titled \"Say goodbye by name\", because \"Names matter.\"\n"),
+        shown.contains(": titled \"Say goodbye by name\", by the session architect, because \"Names matter.\"\n"),
         "{shown}"
     );
     assert!(
-        shown.contains(": came to depend on #2, because \"It greets first.\"\n"),
+        shown.contains(": came to depend on #2, by the session architect, because \"It greets first.\"\n"),
         "{shown}"
     );
     // The item #4 depends on is cancelled all the same: #4 keeps its dependency on it, and no longer waits for it.
@@ -87,9 +87,11 @@ fn an_item_not_begun_is_retitled_made_to_wait_cancelled_and_reopened_saying_why_
         "Work W4 is cancelled.\n"
     );
     // A cancel is said among what happened to the item, with why.
-    let shown = engine.until(&["show", "4"], |line| line.contains(": cancelled, because "));
+    let shown = engine.until(&["show", "4"], |line| {
+        line.contains(": cancelled, by the session architect, because ")
+    });
     assert!(
-        shown.ends_with(": cancelled, because \"Joined into item 1.\""),
+        shown.ends_with(": cancelled, by the session architect, because \"Joined into item 1.\""),
         "{shown}"
     );
     assert_eq!(
@@ -100,9 +102,11 @@ fn an_item_not_begun_is_retitled_made_to_wait_cancelled_and_reopened_saying_why_
         engine.says(&["reopen", "4", "--why", "Not joined after all."]),
         "#4 is reopened, paused: let it on with `wf-agents resume 4`.\n"
     );
-    let shown = engine.until(&["show", "4"], |line| line.contains(": reopened, because "));
+    let shown = engine.until(&["show", "4"], |line| {
+        line.contains(": reopened, by the session architect, because ")
+    });
     assert!(
-        shown.ends_with(": reopened, because \"Not joined after all.\""),
+        shown.ends_with(": reopened, by the session architect, because \"Not joined after all.\""),
         "{shown}"
     );
     // The item's history given alone, as `show` names it, holds everything that happened to it, in order.
@@ -112,11 +116,11 @@ fn an_item_not_begun_is_retitled_made_to_wait_cancelled_and_reopened_saying_why_
         "{history}"
     );
     assert!(
-        history.contains(": cancelled, because \"Joined into item 1.\"\n"),
+        history.contains(": cancelled, by the session architect, because \"Joined into item 1.\"\n"),
         "{history}"
     );
     assert!(
-        history.ends_with(": reopened, because \"Not joined after all.\"\n"),
+        history.ends_with(": reopened, by the session architect, because \"Not joined after all.\"\n"),
         "{history}"
     );
     assert_eq!(
@@ -144,10 +148,10 @@ fn an_item_done_in_a_session_is_ended_as_merged_outside_the_engine_from_the_comm
     );
     // It is said among what happened to the item, with why, as what it ended as; it is no cancel.
     let shown = engine.until(&["show", "2"], |line| {
-        line.contains(": merged outside the engine, because ")
+        line.contains(": merged outside the engine, by the session architect, because ")
     });
     assert!(
-        shown.ends_with(": merged outside the engine, because \"Tuned in a session.\""),
+        shown.ends_with(": merged outside the engine, by the session architect, because \"Tuned in a session.\""),
         "{shown}"
     );
     assert!(!shown.contains("cancelled"), "{shown}");
@@ -212,7 +216,7 @@ fn a_dependency_is_made_the_main_one_from_the_command_line_and_show_and_graph_sa
         "{shown}"
     );
     assert!(
-        shown.contains(": its dependency on #2 made the main one, because \"It stands under the wave.\"\n"),
+        shown.contains(": its dependency on #2 made the main one, by the session architect, because \"It stands under the wave.\"\n"),
         "{shown}"
     );
     assert_eq!(
@@ -426,7 +430,7 @@ fn the_plan_is_read_by_what_changed_the_candidates_a_search_a_walk_and_the_text_
     engine.says(&["set-title", "6", "Alone", "--why", "Clearer."]);
     let since = engine.says(&["changes", "--since", "6,1.1.0,3.1.0,5.1.0"]);
     assert!(
-        since.contains(": #6 (project script) titled \"Alone\", because \"Clearer.\".\n"),
+        since.contains(": #6 (project script) titled \"Alone\", by the session architect, because \"Clearer.\".\n"),
         "{since}"
     );
     assert!(

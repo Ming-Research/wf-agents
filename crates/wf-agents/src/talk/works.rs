@@ -294,7 +294,7 @@ pub(super) fn show(page: &WorkPage, now: u64) -> String {
 fn show_as(page: &WorkPage, now: u64, fit: Fit) -> String {
     let summary = &page.summary;
     let work = summary.number;
-    let happened = entries(page, Part::History);
+    let happened = entries(page, Part::History, fit);
     let (named_work, named_item) = (work_number(work), item_number(summary.item));
     let mut lines = vec![
         format!(
@@ -410,8 +410,8 @@ fn show_as(page: &WorkPage, now: u64, fit: Fit) -> String {
         }
     }
     lines.push("Runs:".to_string());
-    latest(&mut lines, &entries(page, Part::Runs), work, Part::Runs);
-    let sessions = entries(page, Part::Sessions);
+    latest(&mut lines, &entries(page, Part::Runs, fit), work, Part::Runs);
+    let sessions = entries(page, Part::Sessions, fit);
     if !sessions.is_empty() {
         lines.push("Sessions:".to_string());
         latest(&mut lines, &sessions, work, Part::Sessions);
@@ -456,7 +456,7 @@ fn dependencies(with: &[Dependency]) -> String {
 fn show_part(page: &WorkPage, part: Part, from: usize) -> String {
     let (number, said) = (page.summary.number, part.said());
     let work = work_number(number);
-    let all = entries(page, part);
+    let all = entries(page, part, Fit::Within(number));
     let from = from.max(1);
     if all.is_empty() {
         return format!("Work {work}, {said}: none.");
@@ -501,8 +501,8 @@ fn runs(page: &WorkPage) -> impl Iterator<Item = &Run> {
     })
 }
 
-/// The entries of a part of a work, in their order, each its lines.
-fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
+/// The entries of a part of a work, in their order, each its lines, each free text of the history as `fit` gives it.
+fn entries(page: &WorkPage, part: Part, fit: Fit) -> Vec<Vec<String>> {
     match part {
         Part::History => {
             // What was changed of the item, each cancel and reopen of it, and each thing a person did to its work, each at
@@ -510,7 +510,8 @@ fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
             let mut happened: Vec<(u64, String)> = (page.history.changes.iter())
                 .map(|change| {
                     // default: a change with no reason leaves it out.
-                    let why = (change.why.as_deref()).map_or_else(String::new, |why| format!(", because \"{why}\""));
+                    let why = (change.why.as_deref())
+                        .map_or_else(String::new, |why| format!(", because {}", fit.quoted(why)));
                     let line = format!(
                         "  {}: {}, by {}{why}",
                         utc(change.time),
@@ -526,7 +527,7 @@ fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
                         // default: a cancel with no reason is said as `no reason being given`.
                         let why = (why.as_deref()).map_or_else(
                             || ", no reason being given".to_string(),
-                            |why| format!(", because \"{why}\""),
+                            |why| format!(", because {}", fit.quoted(why)),
                         );
                         happened.push((
                             *time,
@@ -537,7 +538,7 @@ fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
                         // default: a merge outside with no reason is said as `no reason being given`.
                         let why = (why.as_deref()).map_or_else(
                             || ", no reason being given".to_string(),
-                            |why| format!(", because \"{why}\""),
+                            |why| format!(", because {}", fit.quoted(why)),
                         );
                         happened.push((
                             *time,
@@ -552,9 +553,10 @@ fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
                         happened.push((
                             *time,
                             format!(
-                                "  {}: reopened, by {}, because \"{why}\"",
+                                "  {}: reopened, by {}, because {}",
                                 utc(*time),
-                                who(actor.as_ref())
+                                who(actor.as_ref()),
+                                fit.quoted(why)
                             ),
                         ));
                     }
@@ -566,7 +568,8 @@ fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
                         actor,
                         ..
                     } => {
-                        let why = (why.as_deref()).map_or_else(String::new, |why| format!(", because \"{why}\""));
+                        let why =
+                            (why.as_deref()).map_or_else(String::new, |why| format!(", because {}", fit.quoted(why)));
                         happened.push((
                             *time,
                             format!("  {}: paused, by {}{why}", utc(*time), who(actor.as_ref())),
@@ -589,7 +592,8 @@ fn entries(page: &WorkPage, part: Part) -> Vec<Vec<String>> {
                         why,
                         ..
                     } => {
-                        let why = (why.as_deref()).map_or_else(String::new, |why| format!(", because \"{why}\""));
+                        let why =
+                            (why.as_deref()).map_or_else(String::new, |why| format!(", because {}", fit.quoted(why)));
                         happened.push((
                             *time,
                             format!("  {}: wrote {block}, by {}{why}", utc(*time), who(actor.as_ref())),
