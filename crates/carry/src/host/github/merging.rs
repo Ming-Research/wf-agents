@@ -16,7 +16,7 @@
 //! tidy it: where it still reads open once the merge landed, it is closed, saying the commit that landed.
 
 use super::api::{Api, Pull, State};
-use super::{Branch, Failed, GitHub, NotMerged, Stop, fill};
+use super::{Branch, Failed, GitHub, Host, NotMerged, Stop, fill};
 use crate::git::{self, With};
 use crate::programs::Git;
 

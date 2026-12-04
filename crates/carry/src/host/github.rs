@@ -99,16 +99,6 @@ pub const SLOW_POLL: Duration = Duration::from_secs(15);
 const NO_APP: &str = "github_app: the engine acts on GitHub as its GitHub App, and the settings name none: add a \
      table [github_app] with app_id, installation_id and private_key, as install.sample.toml shows";
 
-/// Whether the host answered that it did not merge: it refused the request (a status below 500 that is no limit), or
-/// its limit on requests held the request back. An answer cut off, a fault of the host's own (5xx) and a command that did
-/// not end say nothing of it.
-fn answered_not_merged(failed: &Failed) -> bool {
-    failed.kind == Some(decide::run::Failure::Other)
-        || failed
-            .hindrance
-            .is_some_and(|hindrance| hindrance.obstacle == decide::Obstacle::Limit)
-}
-
 /// Where a look at the network to GitHub connects: whether it resolves and takes a connection tells whether the acts'
 /// host can be reached.
 pub const LOOK: &str = "github.com:443";
