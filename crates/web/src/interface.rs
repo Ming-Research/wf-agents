@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::rejection::{PathRejection, QueryRejection};
-use axum::extract::{Path, Query, State};
+use axum::extract::rejection::{ExtensionRejection, PathRejection, QueryRejection};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Json, Response};
@@ -79,8 +79,10 @@ pub fn router_over(
     let add = move |handle: State<Handle>, body: Bytes| add(handle, to_add.clone(), projects.clone(), body);
     let change = move |handle: State<Handle>, body: Bytes| change(handle, levels.clone(), body);
     let parts = std::sync::Arc::new(std::sync::Mutex::new(crate::system::Parts::default()));
-    let system_now = move |handle: State<Handle>, span: Result<Query<crate::system::Span>, QueryRejection>| {
-        crate::system::system(handle, parts.clone(), span)
+    let system_now = move |handle: State<Handle>,
+                           span: Result<Query<crate::system::Span>, QueryRejection>,
+                           samples: Result<Extension<store::Samples>, ExtensionRejection>| {
+        crate::system::system(handle, parts.clone(), span, samples)
     };
     Router::new()
         .route("/api/v1/items", get(items).post(add))

@@ -1824,6 +1824,7 @@ describe('the console page', () => {
       'n / N next / previous question',
       'm / M next / previous area new to you',
       'f follow the item open in the window, or stop following it',
+      'hold f with no item selected, light the items you follow and dim the rest',
       'r mark what is new in the item open in the window as read',
       `${MESSAGE_BOX.key} ${MESSAGE_BOX.keyDoes}`,
       '1 – 9 the tree of the project of that place in the list',

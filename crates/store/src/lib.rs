@@ -56,6 +56,7 @@ mod mains;
 mod migrate;
 mod nightly;
 mod observations;
+mod samples;
 mod tables;
 mod talks;
 
@@ -89,6 +90,7 @@ pub use observations::{
     FromRound, Listing, NewObservation, NotMade, Observation, ObservationChange, Observations, Refusal, Selection,
     SlowStep, TagCount,
 };
+pub use samples::{RouteSample, Sample, Sampled, SampledDay, SampledRoute, Samples};
 pub use talks::{Message, Talk, TalkListed, TalkStanding, Talks, Unanswered, Who};
 
 /// A stretch of time in which measurements held a machine, or waited for it, the engine saw begin and end: the machine as
@@ -526,6 +528,10 @@ pub trait Storage {
     /// Keeps how a launch ended. A launch whose end is kept already keeps the first, and a store that was not told of an
     /// end has none for it: the launch ended without the engine saying how.
     fn keep_launch_end(&mut self, end: &LaunchEnd) -> Result<(), Fault>;
+
+    /// Keeps what the engine measured of its own load over one stretch, with what each route asked of in it had asked of
+    /// it, in one transaction. A sample at a time that has one is refused, and a launch the store does not keep is.
+    fn keep_sample(&mut self, sample: &Sample) -> Result<(), Fault>;
 
     /// Every reading of a nightly workflow of a project that was kept, in the order they were kept; none in a store that
     /// never kept one.
@@ -987,6 +993,13 @@ impl Storage for Store {
 
     fn keep_launch_end(&mut self, end: &LaunchEnd) -> Result<(), Fault> {
         launches::keep_end(&self.db, end)
+    }
+
+    fn keep_sample(&mut self, sample: &Sample) -> Result<(), Fault> {
+        let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        samples::keep(&tx, sample)?;
+        tx.commit()?;
+        Ok(())
     }
 
     fn nightly_reads(&self) -> Result<Vec<NightlyRead>, Fault> {
