@@ -977,13 +977,15 @@ fn may_declare_test_module(text: &str) -> bool {
         .match_indices(']')
         .any(|(at, _)| declares_module_from(bytes, at + 1))
         && text.contains("cfg"))
-        || inner_cfg_attribute(bytes)
+        || inner_cfg_attribute(text)
 }
 
 /// Whether a source has an inner attribute `#![cfg(..)]`, with the white space and comments Rust allows inside it. The
-/// prefilter passes each such source; `scan` decides whether the predicate holds only in a test build.
-fn inner_cfg_attribute(bytes: &[u8]) -> bool {
-    (0..bytes.len()).filter(|&at| bytes[at] == b'#').any(|at| {
+/// prefilter passes each such source; `scan` decides whether the predicate holds only in a test build. Only the `#`
+/// characters are visited, found by the text search, so the cost is per `#` and not per byte of the source.
+fn inner_cfg_attribute(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    text.match_indices('#').any(|(at, _)| {
         let bang = gap(bytes, at + 1);
         bytes.get(bang) == Some(&b'!') && {
             let open = gap(bytes, bang + 1);
