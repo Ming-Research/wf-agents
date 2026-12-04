@@ -4133,7 +4133,6 @@ pub(crate) fn time(work: &Work, at: Seq) -> Result<u64, Broken> {
     (work.time_of(at).map(|time| time.0)).ok_or_else(|| Broken(format!("the entry at {} has no time", at.0)))
 }
 
-/// Who did the thing a person's entry at this place belongs to: none where it was kept before who did it was kept.
 /// Who added the item of the work: who made the work's first pause, which the add writes; none where it was not kept.
 pub(crate) fn added_by(work: &Work) -> Option<work::Actor> {
     // default: a work with no pause has no add to say who made; the add always writes one, so this is a work kept
@@ -4142,6 +4141,7 @@ pub(crate) fn added_by(work: &Work) -> Option<work::Actor> {
     actor_of(work, first.at)
 }
 
+/// Who did the thing a person's entry at this place belongs to: none where it was kept before who did it was kept.
 pub(crate) fn actor_of(work: &Work, at: Seq) -> Option<work::Actor> {
     work.acted_for(at).map(|acted| acted.by.clone())
 }
