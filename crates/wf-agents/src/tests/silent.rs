@@ -957,9 +957,9 @@ fn mod_rs(path: &Path) -> bool {
     };
     match name {
         "mod.rs" => true,
-        // A `build.rs` in a `src` directory is the module `build`; any other is a build script, the root of its
-        // package.
-        "build.rs" => dir != "src",
+        // A build script is the `build.rs` of a package, which has its `Cargo.toml` beside it; any other `build.rs`,
+        // such as `src/cli/build.rs`, is a module.
+        "build.rs" => path.parent().is_some_and(|folder| folder.join("Cargo.toml").is_file()),
         "lib.rs" => dir == "src" || target(dir, outer),
         "main.rs" => dir == "src" || target(dir, outer) || target(outer, dir_name(path, 3)),
         _ => target(dir, outer),

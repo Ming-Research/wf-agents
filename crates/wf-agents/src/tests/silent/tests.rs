@@ -268,13 +268,16 @@ fn a_module_declared_as_a_test_inside_a_module_is_the_file_under_that_module() {
 
 #[test]
 fn a_module_declared_as_a_test_in_a_crate_root_that_is_not_main_or_lib_is_the_file_beside_it() {
-    // Rust Reference, "Module source filenames": a crate root (a `build.rs`, a file of `src/bin`) looks for its modules
-    // in its own directory, as `main.rs` and `lib.rs` do.
+    // Rust Reference, "Module source filenames": a crate root (a `build.rs` of a package, a file of `src/bin`) looks
+    // for its modules in its own directory, as `main.rs` and `lib.rs` do. A package's `build.rs` has its `Cargo.toml`
+    // beside it.
     let (dir, files) = written(&[
+        ("Cargo.toml", "[package]\nname = \"x\"\nversion = \"0.1.0\"\n"),
         ("build.rs", "#[cfg(test)]\nmod checks;\nfn main() {}\n"),
         ("checks.rs", BARE),
     ]);
-    assert_eq!(unreasoned(dir.path(), &files), Vec::<String>::new());
+    // The first file is the `Cargo.toml`, which is not Rust and is not read.
+    assert_eq!(unreasoned(dir.path(), &files[1..]), Vec::<String>::new());
 }
 
 #[test]
