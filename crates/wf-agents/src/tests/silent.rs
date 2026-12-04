@@ -1107,18 +1107,27 @@ fn the_prefilter_passes_every_form_of_a_declared_test_module() {
         "#[cfg(test)]\nmod r#type;\n",
         "#[cfg(test)]\npub(in crate::a) mod h;\n",
         "#[cfg(test)]\n#[path = \"../y.rs\"]\n#[allow(dead_code)]\nmod i;\n",
+        // A space between `pub` and its visibility, which Rust allows.
+        "#[cfg(test)]\npub (crate) mod j;\n",
+        // A name that is not ASCII, which Rust allows.
+        "#[cfg(test)]\nmod tëst;\n",
     ];
+    // Every form the prefilter misses is named in one failure, so one run shows each miss.
+    let mut missed = Vec::new();
     for form in forms {
         let one = scan(form).unwrap_or_else(|why| panic!("{form:?}: {why}"));
         assert!(
             !one.test_mods.is_empty() || !one.path_mods.is_empty(),
             "the scan finds no test module in {form:?}, so the sample checks nothing"
         );
-        assert!(
-            may_declare_test_module(form),
-            "the prefilter passes over {form:?}, which declares a test module"
-        );
+        if !may_declare_test_module(form) {
+            missed.push(form);
+        }
     }
+    assert!(
+        missed.is_empty(),
+        "the prefilter passes over these forms, which declare a test module: {missed:?}"
+    );
 }
 
 #[test]
@@ -1132,6 +1141,7 @@ fn the_prefilter_passes_over_a_source_that_declares_no_test_module() {
         // An inline test module has no file to declare; a function is not a module.
         "#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n",
         "#[cfg(test)]\nfn only_a_function() {}\n",
+        "#[cfg(test)]\npub (crate) fn only_a_function() {}\n",
     ];
     for form in forms {
         assert!(
