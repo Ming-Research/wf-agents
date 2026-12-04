@@ -85,6 +85,51 @@ export interface Occupancy {
   recorded: boolean;
 }
 
+/// What the samples of the engine's load say of one day, summed: how many minutes were sampled and how long they cover,
+/// the requests the pages made and how they went, the processor the engine's own process used, and how long its loop
+/// was busy.
+export interface Recorded {
+  minutes: number;
+  spanMs: number;
+  requests: number;
+  failures: number;
+  aborted: number;
+  totalMs: number;
+  cpuMs: number;
+  /// The processor of the busiest sampled minute, in thousandths of a core.
+  busiestCpuMilli: number;
+  loopBusyMs: number;
+  /// The longest the loop took one thing in a minute, the greatest of the day's.
+  loopLongestMs: number;
+}
+
+/// One day of the engine's load: the slots and works worked out of the works' records, and what the samples say, none
+/// where none was kept on the day.
+export interface LoadDay {
+  day: number;
+  occupancy: Occupancy;
+  recorded: Recorded | null;
+}
+
+/// What the pages asked of one route over the span.
+export interface RouteLoad {
+  method: string;
+  route: string;
+  requests: number;
+  failures: number;
+  aborted: number;
+  totalMs: number;
+  maxMs: number;
+}
+
+/// How the engine's own load went over the span, the latest day first; and why the samples could not be read, where they
+/// could not.
+export interface Load {
+  days: LoadDay[];
+  routes: RouteLoad[];
+  unread: string | null;
+}
+
 /// What the works waited for in a week: how long they stopped for each cause, in the order of `WAIT_REASONS`.
 export interface WeekWaited {
   totalMs: number[];
@@ -231,6 +276,9 @@ export interface System {
   /// What the works waited for over the span, how long CI took them, and how many slots they held. Absent from an engine
   /// that does not say.
   waited?: Waited;
+  /// How the engine's own load went over the span, day by day and route by route. Absent from an engine that does not
+  /// say.
+  load?: Load;
 }
 
 /// Why the engine cannot say which commits of a project's main came in through the flow: its commits could not be read,

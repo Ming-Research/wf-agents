@@ -55,6 +55,7 @@ mod carriers;
 mod clock;
 mod levels;
 mod projects;
+pub mod sampling;
 pub mod script;
 mod scripted;
 mod titles;
@@ -77,7 +78,7 @@ pub use carriers::{
     PingReply, Pull, PullsSaid, Release, ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller,
     Telling, Token, Tokens, Told, ToolCall, Tools, Try, YEAR_MS,
 };
-pub use clock::{Clock, SystemClock, TokioClock};
+pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::{Along, Children, Crowded, Going, Instead, Said, Under, Window};
 pub use levels::{Level, Levels, LevelsFault};
 pub use projects::Projects;
@@ -101,6 +102,10 @@ pub struct Service {
     flows: BTreeMap<String, Arc<Compiled>>,
     carriers: Carriers,
     clock: Arc<dyn Clock>,
+    /// How long the loop takes what comes to it is told by this, not by the clock of times.
+    stopwatch: Arc<dyn Stopwatch>,
+    /// How long the loop was busy since the last sample was kept.
+    busy: Busy,
     /// The way into the loop's own channel, which the carriers' replies are given. Held by the loop, so that the
     /// channel never closes while the loop runs.
     to: mpsc::UnboundedSender<Message>,
@@ -126,6 +131,23 @@ pub struct Service {
     adding: Arc<tokio::sync::Mutex<()>>,
     /// The usage limit of each account that stands, as last told to whoever listens: told again once it changed.
     limits: BTreeMap<String, driver::Limit>,
+}
+
+/// How long the loop took what came to it, in nanoseconds, since the last sample was kept.
+#[derive(Clone, Copy, Debug, Default)]
+struct Busy {
+    /// How long it took in all.
+    all: u64,
+    /// How long it took the one thing that took it longest.
+    longest: u64,
+}
+
+impl Busy {
+    /// One thing that took this long.
+    fn add(&mut self, nanos: u64) {
+        self.all = self.all.saturating_add(nanos);
+        self.longest = self.longest.max(nanos);
+    }
 }
 
 /// How many entries of the kind an event keeps the work holds, by which a carrier that waits to see the event kept is
@@ -170,6 +192,9 @@ pub enum Message {
         act: Act,
         reply: oneshot::Sender<Result<Acted, Refusal>>,
     },
+    /// What the engine measured of its own load over a stretch: the loop keeps it with the time its clock gives and how
+    /// long it was busy.
+    Sampled { stretch: sampling::Stretch },
     /// What the engine read of a nightly workflow of a project on main.
     Nightly { read: store::NightlyRead },
     /// The steps a run of a nightly workflow measured at commits of main.
@@ -524,6 +549,8 @@ impl Service {
             flows: by_name,
             carriers,
             clock,
+            stopwatch: Arc::new(RuntimeStopwatch::new()),
+            busy: Busy::default(),
             to,
             changed,
             wake: None,
@@ -643,8 +670,21 @@ impl Service {
         Ok(())
     }
 
-    /// Takes one thing: gives it to the driver, hands out what is to be done, and tells whoever listens what changed.
+    /// Takes one thing as [`Service::take_it`] does, and counts how long it took.
     pub fn take(&mut self, message: Message) -> Result<(), Fault> {
+        let began = self.stopwatch.nanos();
+        let taken = self.take_it(message);
+        self.busy.add(self.stopwatch.nanos().saturating_sub(began));
+        taken
+    }
+
+    /// The loop takes this stopwatch to tell how long it was busy, in place of the runtime's own.
+    pub fn set_stopwatch(&mut self, stopwatch: Arc<dyn Stopwatch>) {
+        self.stopwatch = stopwatch;
+    }
+
+    /// Takes one thing: gives it to the driver, hands out what is to be done, and tells whoever listens what changed.
+    fn take_it(&mut self, message: Message) -> Result<(), Fault> {
         let before = self.sizes();
         let mut items = false;
         let mut accounts = false;
@@ -734,6 +774,20 @@ impl Service {
                 let now = self.now()?;
                 let todos = (self.driver.outside(now, &project, &source, &content)).map_err(Fault::Driver)?;
                 self.hand(now, todos)?;
+            }
+            Message::Sampled { stretch } => {
+                let now = self.now()?;
+                let busy = std::mem::take(&mut self.busy);
+                let sample = store::Sample {
+                    time: now,
+                    launch: self.driver.launched().id,
+                    span_ms: stretch.span_ms,
+                    cpu_ms: stretch.cpu_ms,
+                    loop_busy_ms: busy.all / 1_000_000,
+                    loop_longest_ms: busy.longest / 1_000_000,
+                    routes: stretch.routes,
+                };
+                self.driver.keep_sample(&sample).map_err(Fault::Driver)?;
             }
             Message::Nightly { read } => {
                 // A reading that says no more than the one kept is kept nowhere twice, and tells nobody.
@@ -1859,6 +1913,12 @@ impl Handle {
         };
         // default: the send fails only where the loop has ended, as the doc says ("nothing where the loop has ended").
         let _ = self.to.send(message);
+    }
+
+    /// Says what the engine measured of its own load over a stretch, for the loop to keep with when it ended and how long
+    /// it was busy; whether the loop is still there to keep it.
+    pub fn sampled(&self, stretch: sampling::Stretch) -> bool {
+        self.to.send(Message::Sampled { stretch }).is_ok()
     }
 
     /// Says what the engine read of a nightly workflow of a project on main, for the loop to keep; nothing where the loop

@@ -15,10 +15,12 @@ import type {
   AccountUsage,
   Figure,
   Going,
+  Load,
   ProjectSettings,
   SettingsKey,
   SettingsPage,
   Occupancy,
+  Recorded,
   System,
   Week,
 } from './api';
@@ -224,6 +226,37 @@ export function fixtureSystem(starts: number[], projects: number | null = null):
       occupancy: occupancy(2400, 2900),
       uncounted: 1,
     },
+    load: fixtureLoad(now, occupancy),
+  };
+}
+
+/// The engine's load over three days ending now: the latest two sampled, the one before it not, as a day before the
+/// engine kept samples is; and three routes asked of, one of them slow and failing now and then.
+function fixtureLoad(now: number, occupancy: (taking: number, running: number) => Occupancy): Load {
+  const recorded = (minutes: number, requests: number, failures: number, totalMs: number): Recorded => ({
+    minutes,
+    spanMs: minutes * 60_000,
+    requests,
+    failures,
+    aborted: failures > 0 ? 1 : 0,
+    totalMs,
+    cpuMs: minutes * 60_000 * 0.4,
+    busiestCpuMilli: 1_200,
+    loopBusyMs: minutes * 60_000 * 0.25,
+    loopLongestMs: 3_200,
+  });
+  return {
+    days: [
+      { day: now, occupancy: occupancy(2400, 2900), recorded: recorded(600, 5_000, 2, 3_500_000) },
+      { day: now - 86_400_000, occupancy: occupancy(1800, 2100), recorded: recorded(1_440, 9_000, 0, 4_500_000) },
+      { day: now - 2 * 86_400_000, occupancy: occupancy(0, 0), recorded: null },
+    ],
+    routes: [
+      { method: 'GET', route: '/api/v1/items', requests: 4_000, failures: 2, aborted: 1, totalMs: 7_000_000, maxMs: 9_800 },
+      { method: 'GET', route: '/api/v1/works/{work}', requests: 9_000, failures: 0, aborted: 0, totalMs: 900_000, maxMs: 700 },
+      { method: 'POST', route: '/api/v1/works/{work}/acts', requests: 1_000, failures: 0, aborted: 0, totalMs: 100_000, maxMs: 400 },
+    ],
+    unread: null,
   };
 }
 

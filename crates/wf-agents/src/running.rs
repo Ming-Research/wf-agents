@@ -367,6 +367,25 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         };
         // The program says the commit it was built from, which installing a build reads from the engine it started.
         let router = router.merge(web::build::router(crate::COMMIT));
+        // What the engine measures of its own load: the pages' requests are counted for each route, the samples are read
+        // from the store's file through a connection of their own, and once for each stretch what the process used of the
+        // processor and what was asked of each route is said to the loop, which keeps it.
+        let samples = match store::Samples::open(data.join(store::FILE)) {
+            Ok(samples) => samples,
+            Err(fault) => {
+                let words = service::store_fault_words(&fault);
+                engine_log::say!("The samples of the engine's load cannot be read: {words}.");
+                service.fail_launch(format!("the samples of the engine's load cannot be read: {words}"));
+                return ExitCode::FAILURE;
+            }
+        };
+        let router = web::load::measuring(
+            router,
+            samples,
+            service.handle(),
+            Box::new(crate::processor::ProcessCpu),
+            service::sampling::EVERY,
+        );
         // A signal that ends the program ends the launch as the loop keeps it, and the process ends as it does where the
         // owner asked it to stop at once. It is taken before the engine says where it serves, which is what whoever starts it
         // waits for, so that none that comes after is left to end the program as it is.

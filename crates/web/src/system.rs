@@ -33,8 +33,8 @@ pub use part::Parts;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use axum::extract::rejection::QueryRejection;
-use axum::extract::{Query, State};
+use axum::extract::rejection::{ExtensionRejection, QueryRejection};
+use axum::extract::{Extension, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use decide::CellId;
@@ -147,6 +147,10 @@ pub struct System {
     /// why the engine cannot say ([`crate::outside`]).
     #[serde(default)]
     pub outside_main: Vec<OutsideMain>,
+    /// How the engine's own load went over the span, day by day and route by route: the slots held and the works under
+    /// way are worked out of the works' records here, and what the samples say is put in by the route that reads them.
+    #[serde(default)]
+    pub load: crate::load::Load,
 }
 
 /// The head of a project's main branch could not be read: since when the looks at it have failed, and why the latest
@@ -1031,11 +1035,14 @@ pub(crate) async fn under_way(State(handle): State<Handle>) -> Response {
 }
 
 /// Answers `GET /api/v1/system`, from the parts of the works these keep between reads ([`Parts`]): the engine's loop
-/// alone reads and brings them up, one read after another.
+/// alone reads and brings them up, one read after another. What the samples of the engine's load say is read from the
+/// store's file off the loop first, through a connection of its own, and put into the answer ([`crate::load::Load`]);
+/// where there is no file or it cannot be read, the answer says so and the rest of it is whole.
 pub(crate) async fn system(
     State(handle): State<Handle>,
     parts: Arc<Mutex<Parts>>,
     span: Result<Query<Span>, QueryRejection>,
+    samples: Result<Extension<store::Samples>, ExtensionRejection>,
 ) -> Response {
     let weeks = match span
         .map_err(|rejection| rejection.body_text())
@@ -1044,14 +1051,37 @@ pub(crate) async fn system(
         Ok(weeks) => weeks,
         Err(why) => return fail(StatusCode::BAD_REQUEST, format!("The span cannot be read: {why}.")),
     };
+    let sampled = match samples {
+        Ok(Extension(samples)) => {
+            let span = weeks.clone();
+            match tokio::task::spawn_blocking(move || samples.read(&span)).await {
+                Ok(Ok(sampled)) => Ok(sampled),
+                Ok(Err(fault)) => Err(service::store_fault_words(&fault)),
+                Err(e) => Err(e.to_string()),
+            }
+        }
+        Err(_) => Err("the engine keeps no samples of its load".to_string()),
+    };
+    let days: Vec<u64> = sampled
+        .as_ref()
+        .map(|sampled| sampled.days.iter().map(|day| day.day).collect())
+        // default: where the samples cannot be read no day is known by them, and the days the weeks give are worked out.
+        .unwrap_or_default();
     let read = move |driver: &Driver, now| {
         // Each part kept is that of a work at its revision, whatever a read before did, so a read goes on from them.
         // default: a poisoned lock over parts that each stand at their own revision is taken over.
         let mut parts = parts.lock().unwrap_or_else(PoisonError::into_inner);
-        System::kept(driver, now, &weeks, &mut parts)
+        System::kept_with(driver, now, &weeks, &mut parts, &days)
     };
     match handle.read_at(read).await {
-        Ok(Ok(system)) => Json(system).into_response(),
+        Ok(Ok(mut system)) => {
+            let load = std::mem::take(&mut system.load);
+            system.load = match sampled {
+                Ok(sampled) => load.with(sampled),
+                Err(why) => load.unread(why),
+            };
+            Json(system).into_response()
+        }
         Ok(Err(broken)) => fail(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("The system cannot be shown: {}.", broken.0),

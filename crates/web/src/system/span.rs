@@ -27,6 +27,26 @@ fn day_of(weeks: &[u64], at: u64) -> u64 {
     from + (at - from) / DAY * DAY
 }
 
+/// The days of the load, the latest first: each day of each week given, from when it begins up to now, and these days
+/// besides. A day of a week is counted from the week's start, as [`day_of`] counts it.
+fn days_of(weeks: &[u64], now: u64, besides: &[u64]) -> Vec<u64> {
+    let mut days: std::collections::BTreeSet<u64> = besides.iter().copied().collect();
+    let mut starts = weeks.to_vec();
+    starts.sort_unstable();
+    starts.dedup();
+    let until = now.saturating_add(1);
+    for (i, start) in starts.iter().enumerate() {
+        // default: the latest week has no week after it, and its days run to now.
+        let end = starts.get(i + 1).map_or(until, |next| (*next).min(until));
+        let mut day = *start;
+        while day < end {
+            days.insert(day);
+            day = day.saturating_add(DAY);
+        }
+    }
+    days.into_iter().rev().collect()
+}
+
 impl System {
     /// How the system went over these weeks, the earliest first, until now; over all time where there are none:
     /// worked out from every work's records.
@@ -37,6 +57,18 @@ impl System {
     /// How the system went over these weeks ([`System::of`]), from what each work adds to it as these parts keep it,
     /// each brought up to the work as the driver holds it now.
     pub fn kept(driver: &Driver, now: Time, weeks: &[u64], parts: &mut Parts) -> Result<System, Broken> {
+        System::kept_with(driver, now, weeks, parts, &[])
+    }
+
+    /// How the system went over these weeks ([`System::kept`]), with the days of the load worked out for each day of
+    /// the weeks up to now and for these days besides: the days the samples were kept on, which the weeks may not hold.
+    pub fn kept_with(
+        driver: &Driver,
+        now: Time,
+        weeks: &[u64],
+        parts: &mut Parts,
+        sampled_days: &[u64],
+    ) -> Result<System, Broken> {
         parts.bring_up(driver, now)?;
         let from = weeks.first().copied();
         let within = |at: u64| from.is_none_or(|from| at >= from);
@@ -66,6 +98,7 @@ impl System {
             unread_main: driver.unread_main().iter().map(UnreadMain::of).collect(),
             waited: WaitedFor::default(),
             outside_main: Vec::new(),
+            load: crate::load::Load::default(),
         };
         let judged = driver.judged(None, now);
         let mut short_days: BTreeMap<(u64, Option<String>), ShortDay> = BTreeMap::new();
@@ -332,6 +365,13 @@ impl System {
             // default: the last week runs to now.
             week.waited = WeekWaited::of(held(), (week.start, next.unwrap_or(now.0)), now.0, &crowds, slots);
         }
+        system.load.days = (days_of(weeks, now.0, sampled_days).into_iter())
+            .map(|day| crate::load::LoadDay {
+                day,
+                occupancy: Occupancy::of(&crowds, (day, day.saturating_add(DAY)), slots),
+                recorded: None,
+            })
+            .collect();
         system.by_project = (by_project.into_iter())
             .map(|(project, spent)| ProjectSpent { project, spent })
             .collect();

@@ -23,6 +23,7 @@ mod main_unread;
 mod moving_on;
 mod pausing;
 mod pinging;
+mod sampling;
 mod shared_wait;
 mod stopped;
 mod stopping;

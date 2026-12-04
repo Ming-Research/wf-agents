@@ -2545,6 +2545,21 @@ impl Driver {
         Ok(true)
     }
 
+    /// Keeps what the engine measured of its own load over a stretch, which nothing the driver decides reads: the store
+    /// keeps it for the owner's page and the monitors. A store that cannot keep it stops the driver, as one that cannot
+    /// keep a reading does.
+    pub fn keep_sample(&mut self, sample: &store::Sample) -> Result<(), Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        if let Err(fault) = self.store.keep_sample(sample) {
+            let fault = Fault::Store(fault);
+            self.stop(fault.clone(), false);
+            return Err(fault);
+        }
+        Ok(())
+    }
+
     /// Takes the nightly workflows a project declares now, which the engine says as it starts: only a workflow a project
     /// declares has what the engine read of it said. None names none, as a project that declares none.
     pub fn declare_nightly(&mut self, project: &str, workflows: &[String]) {
