@@ -1,7 +1,7 @@
 # Why this cell exists: so that the owner is asked about the choices of the plan that are the owner's, and about no
 # other. It asks once the plan's reviews passed the plan, on the line that wrote it, which knows where the plan is least
-# sure; what is asked, and how often, is tuned in its task alone. It brings the plan to an option the owner takes that
-# is not the plan's own.
+# sure; what it may ask is set in the words every asking cell is given. It brings the plan to an option the owner takes
+# that is not the plan's own.
 title = "The owner's choices"
 kind = "agent"
 line = "engineer"
