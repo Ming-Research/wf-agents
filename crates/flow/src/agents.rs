@@ -2786,10 +2786,19 @@ struct Reading<'a> {
 }
 
 impl Reading<'_> {
+    /// A path under `root`, as the held files name it: from `root`, its parts joined by `/`; or why it is none.
+    fn held_name(&self, path: &Path) -> Result<String, String> {
+        match path.strip_prefix(self.root) {
+            Ok(within) => (within.to_str())
+                .map(|within| within.replace('\\', "/"))
+                .ok_or_else(|| format!("{}: its name is not UTF-8", path.display())),
+            Err(_) => Err(format!("{}: not beside the flows", path.display())),
+        }
+    }
+
     /// The text of a file, whose path is from `root`.
     fn text(&self, path: &Path) -> Result<String, String> {
-        let name = path.strip_prefix(self.root).ok().and_then(|p| p.to_str());
-        match name.and_then(|name| self.held.get(&name.replace('\\', "/"))) {
+        match self.held.get(&self.held_name(path)?) {
             Some(text) => Ok(text.clone()),
             None => Err(format!("{}: no such file among those beside the flows", path.display())),
         }
@@ -2812,14 +2821,7 @@ impl Reading<'_> {
 
     /// Each `.toml` file directly in a directory, read into its shape, by its name without `.toml`.
     fn each<T: DeserializeOwned>(&self, dir: &Path, unknown: &mut Vec<String>) -> Result<BTreeMap<String, T>, String> {
-        let within = dir
-            .strip_prefix(self.root)
-            .ok()
-            .and_then(|p| p.to_str())
-            .map(|p| p.replace('\\', "/"));
-        let Some(within) = within else {
-            return Err(format!("{}: not beside the flows", dir.display()));
-        };
+        let within = self.held_name(dir)?;
         let before = format!("{within}/");
         let names: Vec<&str> = (self.held.keys())
             .filter_map(|key| key.strip_prefix(&before))
