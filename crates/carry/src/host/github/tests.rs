@@ -954,6 +954,32 @@ async fn a_push_github_refuses_fails_the_round_and_overwrites_nothing() {
     assert_eq!(hub.opened(), 0);
 }
 
+// The host pushes no commit whose history holds a commit main does not by another than the installation's identity,
+// wherever it is in that history: the round fails naming it and who made it, and GitHub keeps nothing of the work.
+// Fails where the push goes out whoever made the commits it carries.
+#[tokio::test]
+async fn a_commit_whose_history_holds_one_by_another_is_not_pushed() {
+    let hub = Hub::new();
+    hub.committed().await;
+    let dir = hub.place().dir;
+    let as_other = ["-c", "user.name=Other", "-c", "user.email=other@example.com"];
+    run(
+        &dir,
+        &[&as_other[..], &["commit", "-q", "--allow-empty", "-m", "Another's"]].concat(),
+    );
+    let theirs = run(&dir, &["rev-parse", "HEAD"]);
+    let head = commit(&dir, "after.txt", "After.\n");
+    hub.green(&head);
+    let failed = hub.verdict(&head).await.expect_err("the round fails");
+    let other = "Other <other@example.com>";
+    let named = format!("{theirs} by {other}, committed by {other}");
+    assert!(failed.contains(&named), "{failed}");
+    let reference = hub.place().reference();
+    let on_github = run(&hub.github().bare, &["for-each-ref", "--format=%(refname)", &reference]);
+    assert_eq!(on_github, "", "the work's branch was pushed");
+    assert_eq!(hub.opened(), 0);
+}
+
 #[tokio::test]
 async fn a_pull_request_closed_on_github_fails_the_round() {
     let hub = Hub::new();
