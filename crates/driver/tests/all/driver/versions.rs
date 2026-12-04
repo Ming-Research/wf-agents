@@ -824,3 +824,203 @@ fn the_engine_does_not_start_on_a_table_that_misreads_the_version_a_work_ended_o
         }
     );
 }
+
+/// A work of the flow `staged` on its first version, handed in the text and at its review T2, then put on
+/// [`renumbered`], where the review is T3, and let on again: what it recorded reads at T3 there.
+fn moved_to_the_renumbered_version() -> (H, WorkNumber) {
+    let mut h = H::with(vec![first()]);
+    let (_, work) = h.add_let_on(new_item("a", &[], "staged"));
+    h.hands_in(work, &[("text", None)]);
+    assert_eq!(h.round(work).1, "T2");
+    h.install(vec![renumbered()]);
+    h.lift_the_starts_pause();
+    assert_eq!(ran_at(&h, work), ["T1", "T3"]);
+    (h, work)
+}
+
+// What the store keeps is every name as recorded, and the work in memory reads it through the moves (decision
+// `a-move-is-read-through-the-renumberings`): where a save is not taken as the work was held, the work is brought to
+// what the store keeps and read through them again. Fails where the work comes back reading T2, the name it was
+// recorded under, for the review it now is at T3: the harness's check of every call finds the driver's work and the
+// store's, read through the moves, to differ. Runs in memory in milliseconds.
+#[test]
+fn a_save_the_store_did_not_take_leaves_a_moved_work_read_through_its_moves() {
+    let (mut h, work) = moved_to_the_renumbered_version();
+    h.arm(Plan::Diverge { n: 1 });
+    let now = h.now();
+    let event = Event::Paused {
+        by: Pauser::Owner,
+        why: Some("Wait for me.".to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+    };
+    let got = h
+        .dm()
+        .happened(now, work, event)
+        .expect_err("the store did not take it");
+    assert_eq!(got, Failed::Unsaved(divergence()));
+    assert_eq!(ran_at(&h, work), ["T1", "T3"]);
+    h.check();
+}
+
+// The pause the engine puts on a work whose save was not taken is itself kept through a store that may not take it, and
+// the work is then held at fault as the store keeps it: that work too is read through its moves. Fails where it is
+// held reading the names it was recorded under. Runs in memory in milliseconds.
+#[test]
+fn a_moved_work_whose_pause_the_store_did_not_take_is_held_at_fault_read_through_its_moves() {
+    let (mut h, work) = moved_to_the_renumbered_version();
+    h.arm(Plan::Diverge { n: 1 });
+    let now = h.now();
+    h.dm()
+        .pause_unsaved(now, work, &divergence(), "engine")
+        .expect("the driver goes on");
+    assert!(matches!(h.decision(work), Decision::Fault(_)), "{:?}", h.decision(work));
+    assert_eq!(ran_at(&h, work), ["T1", "T3"]);
+    h.faulty.insert(work);
+    h.check();
+}
+
+// A work cancelled, whose round has come back, has ended and is let go of by the engine once the carrier says so; where
+// the engine starts again on another version of its flow in between, it stays on the version it ended on, and is asked
+// again to be let go of, takes the word that it is, and takes no more asking for it. What the owner asks of it, a pause,
+// is refused for its end whatever version it ended on, and the engine's own adds nothing (decision
+// `a-work-that-ended-stays-on-its-version`). Fails where the work is not asked to be let go of at the start, where the
+// word that it is is refused, or where it is asked again after. Runs in memory in milliseconds.
+#[test]
+fn a_work_that_ended_on_an_earlier_version_before_it_was_let_go_of_is_asked_to_be_after_a_start_and_takes_the_word() {
+    let mut h = H::with(vec![first()]);
+    let (item, work) = h.add_let_on(new_item("a", &[], "staged"));
+    h.hands_in(work, &[("text", None)]);
+    let (run, ..) = h.round(work);
+    h.changes(vec![(item, Asked::Cancel)]).expect("the item is cancelled");
+    let spent = h.spent();
+    let todos = h.on(
+        work,
+        Event::Returned {
+            run,
+            came: Came::default(),
+            spent,
+        },
+    );
+    let release = |t: &Todo| t.work == work && matches!(t.effect, Effect::Release { end: End::Cancelled });
+    assert!(todos.iter().any(release), "{todos:?}");
+    let todos = h.install(vec![followed()]);
+    assert!(!h.d().work(work).expect("the work is there").on.installed());
+    assert!(todos.iter().any(release), "{todos:?}");
+    let owner = Event::Paused {
+        by: Pauser::Owner,
+        why: Some("Wait for me.".to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+    };
+    let got = h.refused(|d, now| d.happened(now, work, owner).map(drop));
+    assert_eq!(refusal(got), engine::Refused::HasEnded(End::Cancelled));
+    let engine = Event::Paused {
+        by: Pauser::Engine,
+        why: Some("The engine says.".to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+    };
+    assert_eq!(h.on(work, engine), Vec::<Todo>::new());
+    assert!(h.on(work, Event::Released).is_empty());
+    assert!(
+        !h.install(vec![followed()]).iter().any(release),
+        "asked again to be let go of after it was"
+    );
+}
+
+// What a work's time went to is kept as it ends and kept again as it ends again once it has been reopened, and a start
+// keeps nothing more of a work that has kept it (decision `a-work-keeps-what-its-time-went-to`). Fails where a start
+// keeps it again, where a work reopened and ended again keeps none, or where the first is kept over. Runs in memory in
+// milliseconds.
+#[test]
+fn a_work_reopened_and_ended_again_keeps_what_its_time_went_to_once_more_and_a_start_keeps_none_besides() {
+    let mut h = H::with(vec![first()]);
+    let (item, work) = h.add_let_on(new_item("a", &[], "staged"));
+    let (run, ..) = h.round(work);
+    h.changes(vec![(item, Asked::Cancel)]).expect("the item is cancelled");
+    let spent = h.spent();
+    let todos = h.on(
+        work,
+        Event::Returned {
+            run,
+            came: Came::default(),
+            spent,
+        },
+    );
+    h.released(todos);
+    let kept = |h: &H| h.d().work(work).expect("the work is there").work.kept_time.clone();
+    let first_time = kept(&h);
+    assert_eq!(first_time.len(), 1);
+    h.install(vec![first()]);
+    assert_eq!(kept(&h), first_time, "a start kept it again");
+    h.changes(vec![(item, Asked::Reopen)]).expect("the item is reopened");
+    assert_eq!(kept(&h), first_time, "a work reopened keeps nothing until it ends");
+    let (_, todos) = h
+        .changes(vec![(item, Asked::Cancel)])
+        .expect("the item is cancelled again");
+    h.released(todos);
+    assert_eq!(h.decision(work), Decision::Ended(End::Cancelled));
+    let again = kept(&h);
+    assert_eq!(again.len(), 2, "kept once more as it ended again");
+    assert_eq!(again[0], first_time[0]);
+    h.install(vec![first()]);
+    assert_eq!(kept(&h), again, "a start kept it again");
+}
+
+/// The second version of a flow whose review is renamed in its title: a version [`renumbered`] makes into the third.
+fn re_reviewed() -> Compiled {
+    let review = REVIEW.replace("title = \"Review\"", "title = \"Second review\"");
+    staged(
+        "[{ ids = { T2 = \"T3\" } }]",
+        &["main"],
+        &["text", "reviewed", "checked"],
+        &[("T1", WRITE), ("T2", CHECK), ("T3", &review), ("M1", MERGE)],
+    )
+}
+
+/// The third version: the review T3 is taken out, the merge taking the text as it is written.
+fn without_the_review() -> Compiled {
+    staged(
+        "[{ ids = { T2 = \"T3\" } }, { taken_out = [\"T3\"] }]",
+        &["main"],
+        &["text", "reviewed", "checked"],
+        &[("T1", WRITE), ("T2", CHECK), ("M1", MERGE_TEXT)],
+    )
+}
+
+// A cell a work ran at that no version has since is read as the latest version the work passed through that had it
+// has it, and the versions it passed through are known as the engine starts again, from the moves the store kept
+// (decision `a-move-is-read-through-the-renumberings`). The review of the first version, T2 there, is the review of the
+// second, T3, under a title of its own, and is taken out by the third: it is read as the second has it, titled so, and
+// is so after a start. Fails where the first version is taken for it, or where the versions passed through are not read
+// at the start. Runs in memory in milliseconds.
+#[test]
+fn a_cell_taken_out_is_read_as_the_latest_version_the_work_passed_through_has_it_also_after_a_start() {
+    let mut h = H::with(vec![first()]);
+    let (_, work) = h.add_let_on(new_item("a", &[], "staged"));
+    h.hands_in(work, &[("text", None)]);
+    assert_eq!(h.round(work).1, "T2");
+    h.install(vec![re_reviewed()]);
+    h.lift_the_starts_pause();
+    h.hands_in(work, &[("reviewed", None)]);
+    assert_eq!(h.round(work).1, "T2");
+    h.install(vec![without_the_review()]);
+    let ran = ran_at(&h, work);
+    assert_eq!(ran[0], "T1");
+    let taken_out: decide::CellId = ran[1].as_str().into();
+    assert!(taken_out.as_str().contains('@'), "the review is taken out: {ran:?}");
+    for start in 0..2 {
+        if start == 1 {
+            h.install(vec![without_the_review()]);
+        }
+        let kept = h.d().work(work).expect("the work is there");
+        assert_eq!(kept.passed.len(), 2, "start {start}");
+        let was = kept.came_from(&taken_out).expect("the cell taken out is read");
+        assert_eq!(
+            (was.id.as_str(), was.title.as_str()),
+            ("T3", "Second review"),
+            "start {start}"
+        );
+    }
+}

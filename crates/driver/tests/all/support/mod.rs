@@ -120,14 +120,24 @@ pub const READY_TEST: (&str, &str) = (
 /// engine's own cell, which waits while the verdict is no.
 /// Returns may be sent back twice, a run may make three calls, and a cell may go round three times.
 pub fn judged() -> Compiled {
-    let flow = r#"
+    judged_as(["write", "judge", "merge"], "")
+}
+
+/// The flow [`judged`] with its cells under these ids, in the order of the flow's cells, and this table of earlier ids,
+/// which is written beside them.
+pub fn judged_as(ids: [&str; 3], earlier: &str) -> Compiled {
+    let flow = format!(
+        r#"
         name = "judged"
-        order = ["write", "judge", "merge"]
+        order = ["{}", "{}", "{}"]
+        {earlier}
         [limits]
         runs = 3
         returns = 2
         calls = 3
-    "#;
+    "#,
+        ids[0], ids[1], ids[2]
+    );
     let parts = [
         ("lines/main.toml", ""),
         ("lines/other.toml", ""),
@@ -178,20 +188,29 @@ pub fn judged() -> Compiled {
         watches = ["text", "verdict"]
         outputs = ["merged"]
     "#;
-    compiled(flow, &parts, &[("write", write), ("judge", judge), ("merge", merge)])
+    compiled(&flow, &parts, &[(ids[0], write), (ids[1], judge), (ids[2], merge)])
 }
 
 /// A draft that waits for the items its item depends on to have merged and is run by the owner's start and a request,
 /// and the merge.
 pub fn short() -> Compiled {
-    let flow = r#"
+    short_as(["draft", "merge"], "")
+}
+
+/// The flow [`short`] with its cells under these ids and this table of earlier ids.
+pub fn short_as(ids: [&str; 2], earlier: &str) -> Compiled {
+    let flow = format!(
+        r#"
         name = "short"
-        order = ["draft", "merge"]
+        order = ["{}", "{}"]
+        {earlier}
         [limits]
         runs = 2
         returns = 2
         calls = 3
-    "#;
+    "#,
+        ids[0], ids[1]
+    );
     let parts = [
         ("lines/main.toml", ""),
         ("blocks/request.toml", "from = \"owner\"\n"),
@@ -222,7 +241,7 @@ pub fn short() -> Compiled {
         watches = ["plan"]
         outputs = ["merged"]
     "#;
-    compiled(flow, &parts, &[("draft", draft), ("merge", merge)])
+    compiled(&flow, &parts, &[(ids[0], draft), (ids[1], merge)])
 }
 
 /// A writer, run by the owner's start and a request, and the merge, with no dependencies block: a work on it does not
@@ -343,6 +362,21 @@ pub fn choosing() -> Compiled {
 /// Every flow the driver is given.
 pub fn flows() -> Vec<Compiled> {
     vec![judged(), short(), plain()]
+}
+
+/// The flows of [`flows`] but the plain one, with their cells under ids a table of earlier ids may renumber, which the
+/// history of `stops.rs` is played on until it moves its works.
+pub fn numbered_flows() -> Vec<Compiled> {
+    vec![judged_as(["W1", "J1", "M1"], ""), short_as(["D1", "M1"], "")]
+}
+
+/// The flows of [`numbered_flows`] as a later version of them: the judge and the draft each move to a stage of their
+/// own and so are renumbered, and nothing else differs, so that a work runs on as it would have on the first version.
+pub fn renumbered_flows() -> Vec<Compiled> {
+    vec![
+        judged_as(["W1", "R1", "M1"], r#"earlier_ids = [{ ids = { J1 = "R1" } }]"#),
+        short_as(["S1", "M1"], r#"earlier_ids = [{ ids = { D1 = "S1" } }]"#),
+    ]
 }
 
 /// The flow of a deliverable item as the repository defines it (`flow/deliver`), compiled against what the engine has
