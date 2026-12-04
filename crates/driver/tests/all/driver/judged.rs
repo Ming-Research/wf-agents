@@ -5,6 +5,7 @@
 use driver::history::Scope;
 use driver::judged::Judged;
 use engine::RanOn;
+use flow::Compiled;
 use work::Measures;
 
 use super::*;

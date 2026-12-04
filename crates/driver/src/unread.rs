@@ -699,12 +699,13 @@ mod tests {
         asking_of(card, true)
     }
 
-    /// The flow [`asking`] where the block `write_words` is a block of the cell's like another, and no cell has words.
+    /// The flow [`asking`] where the writer asks nothing and is not spoken to: no cell has words.
     fn asking_without_words() -> Compiled {
         asking_of(r#"card = ["text"]"#, false)
     }
 
-    /// The flow [`asking`] with this line for its card, and the block `write_words` the words of its writer if `words`.
+    /// The flow [`asking`] with this line for its card; its writer asks the owner and is spoken to in `write_words` if
+    /// `words`, and asks nothing if not.
     fn asking_of(card: &str, words: bool) -> Compiled {
         let text = format!(
             r#"
@@ -717,7 +718,8 @@ mod tests {
             calls = 3
         "#
         );
-        let write = r#"
+        let write = if words {
+            r#"
             title = "Write"
             kind = "agent"
             effort = "high"
@@ -729,7 +731,20 @@ mod tests {
             request = "last_and_latest"
             write_questions = "all"
             write_words = "all"
-        "#;
+        "#
+        } else {
+            r#"
+            title = "Write"
+            kind = "agent"
+            effort = "high"
+            line = "main"
+            task = "Write."
+            watches = ["request"]
+            outputs = ["text", "notes"]
+            [kinds]
+            request = "last_and_latest"
+        "#
+        };
         let merge = r#"
             title = "Merge"
             kind = "engine"
@@ -737,30 +752,31 @@ mod tests {
             watches = ["text", "main", "notes"]
             outputs = ["merged"]
         "#;
+        let mut files = test_support::texts(&[
+            (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+            ("lines/main.toml", ""),
+            ("blocks/request.toml", "from = \"owner\"\n"),
+            ("blocks/main.toml", "from = \"main\"\n"),
+            ("blocks/text.toml", ""),
+            ("blocks/notes.toml", ""),
+            ("blocks/merged.toml", "shown = true\n"),
+        ]);
+        if words {
+            files.extend(test_support::texts(&[
+                ("blocks/write_questions.toml", "from = \"answer\"\n"),
+                (
+                    "blocks/write_words.toml",
+                    "from = \"words\"\n[writes]\nowner = \"The owner:\\n\\n{words}\"\nreply = \"An agent:\\n\\n{reply}\"\n",
+                ),
+            ]));
+        }
         let source = Source {
             flow: text,
             cells: [("write", write), ("merge", merge)]
                 .iter()
                 .map(|(id, text)| (id.to_string(), text.to_string()))
                 .collect(),
-            files: test_support::texts(&[
-                (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
-                ("lines/main.toml", ""),
-                ("blocks/request.toml", "from = \"owner\"\n"),
-                ("blocks/main.toml", "from = \"main\"\n"),
-                ("blocks/text.toml", ""),
-                ("blocks/notes.toml", ""),
-                ("blocks/write_questions.toml", "from = \"answer\"\n"),
-                (
-                    "blocks/write_words.toml",
-                    if words {
-                        "from = \"words\"\n[writes]\nowner = \"The owner:\\n\\n{words}\"\nreply = \"An agent:\\n\\n{reply}\"\n"
-                    } else {
-                        "from = \"answer\"\n"
-                    },
-                ),
-                ("blocks/merged.toml", "shown = true\n"),
-            ]),
+            files,
         };
         let has = Has {
             sources: ["answer", "main", "words"].iter().map(|s| s.to_string()).collect(),
