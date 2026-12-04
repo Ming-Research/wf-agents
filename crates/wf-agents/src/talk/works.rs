@@ -1363,6 +1363,71 @@ mod tests {
         assert!(show(&work(0, 0, 0, 0, 0), 0).contains(", and has not changed.\nCells:\n"));
     }
 
+    // A text a person wrote, a letting on, a letting go and an end as merged outside the engine are each said in the
+    // history with who did it, and with no one kept they say that it was not kept, never the owner. Fails where one of
+    // these lines leaves out who, gives another, or says the owner for none.
+    #[test]
+    fn a_text_written_a_letting_on_a_letting_go_and_a_merge_outside_say_who_did_them() {
+        let page = |actor: Option<service::Actor>| {
+            let mut page = work(0, 0, 0, 0, 0);
+            page.steps.push(Step::Wrote {
+                at: 1,
+                time: 10,
+                block: "request".to_string(),
+                by: web::works::Writer::Owner,
+                changed: true,
+                value: None,
+                chars: 9,
+                actor: actor.clone(),
+                why: Some("It was too vague.".to_string()),
+            });
+            page.steps.push(Step::Resumed {
+                at: 2,
+                time: 20,
+                actor: actor.clone(),
+            });
+            page.steps.push(Step::LetGo {
+                at: 3,
+                time: 30,
+                cell: "plan".to_string(),
+                actor: actor.clone(),
+            });
+            page.steps.push(Step::MergedOutside {
+                at: 4,
+                time: 40,
+                why: Some("It went in by hand.".to_string()),
+                actor,
+            });
+            page
+        };
+        let lines = |who: &str| {
+            [
+                "Work W1, what happened to its item, 1 to 4 of 4:".to_string(),
+                format!("  {}: wrote request, by {who}, because \"It was too vague.\"", utc(10)),
+                format!("  {}: let on, by {who}", utc(20)),
+                format!("  {}: let plan go on, by {who}", utc(30)),
+                format!(
+                    "  {}: merged outside the engine, by {who}, because \"It went in by hand.\"",
+                    utc(40)
+                ),
+            ]
+            .join("\n")
+        };
+        let session = Some(service::Actor::Session("assistant".to_string()));
+        assert_eq!(
+            show_part(&page(session), Part::History, 1),
+            lines("the session assistant")
+        );
+        assert_eq!(
+            show_part(&page(Some(service::Actor::Owner)), Part::History, 1),
+            lines("the owner")
+        );
+        assert_eq!(
+            show_part(&page(None), Part::History, 1),
+            lines("someone who was not kept")
+        );
+    }
+
     // The item's own text is what the owner wrote in a block people write, as the flow declares them: never the owner's
     // words to a cell or an answer, which the owner wrote as well, nor what a cell or the outside wrote.
     #[test]
