@@ -1724,24 +1724,44 @@ fn every_test_module_is_a_declared_test_path() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-/// Temporary probe for `research/token-declaration-finder-measured.md`: `read_by_items` against `read_whole` on every
-/// candidate of the crates. It fails on purpose, so that its message carries the counts and the files where the two
-/// readings differ. The commit that finishes the finder removes it.
+/// Temporary probe for `research/token-declaration-finder-measured.md`: the two readings of the declarations, `read_by_items`
+/// and `read_whole`, over the candidates of the crates, five rounds in one process; the check's whole time with them; and
+/// the files where the two readings differ. It fails on purpose, so that its message carries the numbers. The commit that
+/// finishes the finder removes it.
 #[test]
 fn probe_items_read_the_real_tree_as_the_whole_file() {
+    use std::time::Instant;
     let root = root();
     let all = tracked(&root, &[":(glob)crates/**/*.rs".to_string()]);
-    let mut candidates = 0;
+    let texts: Vec<String> = all.iter().map(|path| text_of(path)).collect();
+    let candidates: Vec<(usize, &str)> = texts
+        .iter()
+        .enumerate()
+        .filter(|(_, text)| may_declare_test_module(text))
+        .map(|(at, text)| (at, text.as_str()))
+        .collect();
+    let mut report = Vec::new();
+    for round in 0..5 {
+        let started = Instant::now();
+        let by_items: Vec<_> = candidates.iter().map(|(_, text)| read_by_items(text)).collect();
+        let items_time = started.elapsed();
+        std::hint::black_box(by_items);
+        let started = Instant::now();
+        let whole: Vec<_> = candidates.iter().map(|(_, text)| read_whole(text)).collect();
+        let whole_time = started.elapsed();
+        std::hint::black_box(whole);
+        let started = Instant::now();
+        let _ = test_module_check(&root);
+        let check_time = started.elapsed();
+        report.push(format!(
+            "round {round}: read_by_items {items_time:?}, read_whole {whole_time:?}, whole check {check_time:?}"
+        ));
+    }
     let mut read_whole_only = 0;
     let mut differing = Vec::new();
-    for path in &all {
-        let text = text_of(path);
-        if !may_declare_test_module(&text) {
-            continue;
-        }
-        candidates += 1;
-        let whole = read_whole(&text);
-        match read_by_items(&text) {
+    for (at, text) in &candidates {
+        let whole = read_whole(text);
+        match read_by_items(text) {
             None => read_whole_only += 1,
             Some(items) => {
                 let same = match (items, whole) {
@@ -1750,12 +1770,16 @@ fn probe_items_read_the_real_tree_as_the_whole_file() {
                     _ => false,
                 };
                 if !same {
-                    differing.push(path.display().to_string());
+                    differing.push(all[*at].display().to_string());
                 }
             }
         }
     }
-    panic!("{candidates} candidates, {read_whole_only} read whole, differing: {differing:?}");
+    panic!(
+        "{} candidates, {read_whole_only} read whole, differing: {differing:?}\n{}",
+        candidates.len(),
+        report.join("\n")
+    );
 }
 
 #[test]
