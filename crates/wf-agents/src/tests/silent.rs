@@ -1517,7 +1517,7 @@ fn declares_module_from(bytes: &[u8], from: usize) -> bool {
     if joined {
         return false;
     }
-    let mut i = from + 3;
+    let mut i = gap(bytes, from + 3);
     if bytes[i..].starts_with(b"r#") {
         i += 2;
     }
