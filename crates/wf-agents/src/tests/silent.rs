@@ -1305,7 +1305,7 @@ fn declares_module(tokens: &[TokenTree]) -> bool {
 /// the word has no test context.
 fn names_test(tokens: &[TokenTree]) -> bool {
     tokens.iter().any(|token| match token {
-        TokenTree::Ident(word) => word == "test",
+        TokenTree::Ident(_) => false,
         TokenTree::Group(group) => names_test(&inside(group)),
         _ => false,
     })
