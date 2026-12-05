@@ -1265,7 +1265,7 @@ fn items(tokens: Vec<TokenTree>) -> Vec<Vec<TokenTree>> {
     while let Some(token) = tokens.next() {
         let ends = match &token {
             TokenTree::Punct(mark) => mark.as_char() == ';',
-            TokenTree::Group(group) => group.delimiter() == Delimiter::Brace,
+            TokenTree::Group(group) => group.delimiter() == Delimiter::Brace && begins_item(tokens.peek()),
             TokenTree::Ident(_) | TokenTree::Literal(_) => false,
         };
         piece.push(token);
