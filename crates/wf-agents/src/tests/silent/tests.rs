@@ -867,10 +867,10 @@ fn every_predicate_of_up_to_two_levels_is_read_as_its_truth_table_says() {
 }
 
 #[test]
-fn a_test_only_cfg_of_seventeen_atoms_is_a_test_cfg() {
-    // `all(test, ..)` with sixteen features holds in test builds and in no other, so `helper` is a test module and must
-    // lie under a test path. The predicate has seventeen distinct atoms.
-    let features: Vec<String> = (1..=16).map(|i| format!("feature = \"a{i}\"")).collect();
+fn a_test_only_cfg_of_twelve_atoms_is_a_test_cfg() {
+    // `all(test, ..)` with eleven features holds in test builds and in no other, so `helper` is a test module and must
+    // lie under a test path. The predicate has twelve distinct atoms, the most the guard reads.
+    let features: Vec<String> = (1..=11).map(|i| format!("feature = \"a{i}\"")).collect();
     let lib = format!("#[cfg(all(test, {}))]\nmod helper;\n", features.join(", "));
     let (dir, paths) = written(&[("src/lib.rs", lib.as_str()), ("src/helper.rs", BARE)]);
     let failures = test_module_failures(dir.path(), &paths, &paths, &[]);
@@ -880,13 +880,37 @@ fn a_test_only_cfg_of_seventeen_atoms_is_a_test_cfg() {
 }
 
 #[test]
-fn a_cfg_of_seventeen_atoms_that_holds_outside_a_test_build_is_no_test_cfg() {
-    // `any(test, ..)` with sixteen features holds in a build without `test` that has feature `a1`, so `helper` is no
+fn a_cfg_of_twelve_atoms_that_holds_outside_a_test_build_is_no_test_cfg() {
+    // `any(test, ..)` with eleven features holds in a build without `test` that has feature `a1`, so `helper` is no
     // test module, and the default without a reason in it is found.
-    let features: Vec<String> = (1..=16).map(|i| format!("feature = \"a{i}\"")).collect();
+    let features: Vec<String> = (1..=11).map(|i| format!("feature = \"a{i}\"")).collect();
     let lib = format!("#[cfg(any(test, {}))]\nmod helper;\n", features.join(", "));
     let (dir, files) = written(&[("src/lib.rs", lib.as_str()), ("src/helper.rs", BARE)]);
     let found = unreasoned(dir.path(), &files);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].starts_with("src/helper.rs:"), "{found:?}");
+}
+
+#[test]
+fn a_cfg_of_more_atoms_than_the_guard_reads_is_refused_by_both_scans() {
+    // `all(test, ..)` with twelve features has thirteen distinct atoms, one more than the guard reads. Neither scan
+    // searches it: each stops on the source, and says the count.
+    let features: Vec<String> = (1..=12).map(|i| format!("feature = \"a{i}\"")).collect();
+    let text = format!("#[cfg(all(test, {}))]\nmod helper;\n", features.join(", "));
+    let reads: [fn(&str) -> Result<Scan, String>; 2] = [scan, read_declarations];
+    for read in reads {
+        match read(&text) {
+            Ok(_) => panic!("a predicate of thirteen atoms is read"),
+            Err(why) => assert!(why.contains("13 atoms"), "{why}"),
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "src/lib.rs")]
+fn a_cfg_of_more_atoms_than_the_guard_reads_stops_the_check_and_names_its_file() {
+    let features: Vec<String> = (1..=12).map(|i| format!("feature = \"a{i}\"")).collect();
+    let lib = format!("#[cfg(all(test, {}))]\nmod helper;\n", features.join(", "));
+    let (dir, paths) = written(&[("src/lib.rs", lib.as_str()), ("src/helper.rs", BARE)]);
+    test_module_failures(dir.path(), &paths, &paths, &[]);
 }
