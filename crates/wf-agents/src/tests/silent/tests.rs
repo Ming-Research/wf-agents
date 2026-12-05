@@ -940,6 +940,67 @@ fn a_cfg_of_more_atoms_in_a_macro_is_refused_by_every_reading() {
 }
 
 #[test]
+fn every_macro_group_position_and_depth_refuses_thirteen_atoms_and_reads_twelve() {
+    // A `cfg` in a macro is read in four positions: an argument of `m!`, the body of an item macro, the body of a
+    // `macro_rules!`, and that body after an attribute the parser does not read. Each position is tried inside one to
+    // three groups of each kind. A predicate of thirteen atoms is refused by every reading, and one of twelve is read.
+    let predicate = |atoms: usize| {
+        let features: Vec<String> = (1..atoms).map(|i| format!("feature = \"a{i}\"")).collect();
+        format!("#[cfg(all(test, {}))]", features.join(", "))
+    };
+    type Reading = fn(&str) -> Result<Scan, String>;
+    let reads: [(&str, Reading); 3] = [
+        ("scan", scan),
+        ("read_declarations", read_declarations),
+        ("read_whole", read_whole),
+    ];
+    let mut missed = Vec::new();
+    for (open, close) in [("(", ")"), ("[", "]"), ("{", "}")] {
+        let semi = if open == "{" { "" } else { ";" };
+        for depth in 1..=3 {
+            let group = |inner: &str| format!("{}{inner}{}", open.repeat(depth), close.repeat(depth));
+            let positions = |cfg: &str| {
+                [
+                    format!("fn f() {{\n    m!{};\n}}\n", group(&format!("{cfg} 1"))),
+                    format!("m!{}{semi}\n", group(&format!("{cfg} struct S;"))),
+                    format!(
+                        "macro_rules! m {{\n    ($c:meta) => {{\n        {}\n    }};\n}}\n",
+                        group(&format!("{cfg} fn g() {{}}"))
+                    ),
+                    format!(
+                        "macro_rules! m {{\n    ($c:meta) => {{\n        #[cfg $c]\n        {}\n    }};\n}}\n",
+                        group(&format!("{cfg} fn g() {{}}"))
+                    ),
+                ]
+            };
+            for text in positions(&predicate(13)) {
+                for (name, read) in reads {
+                    match read(&text) {
+                        Ok(_) => missed.push(format!("{name} reads thirteen atoms in {text:?}")),
+                        Err(why) if !why.contains("13 atoms") => {
+                            missed.push(format!("{name} refuses {text:?} for {why:?}"));
+                        }
+                        Err(_) => {}
+                    }
+                }
+            }
+            for text in positions(&predicate(12)) {
+                for (name, read) in reads {
+                    if let Err(why) = read(&text) {
+                        missed.push(format!("{name} refuses twelve atoms in {text:?} for {why:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        missed.is_empty(),
+        "the limit is misread in a macro's group:\n{}",
+        missed.join("\n")
+    );
+}
+
+#[test]
 #[should_panic(expected = "src/lib.rs: a `cfg` predicate has 13 atoms, more than the guard reads (12)")]
 fn a_cfg_of_more_atoms_than_the_guard_reads_stops_the_check_and_names_its_file() {
     let features: Vec<String> = (1..=12).map(|i| format!("feature = \"a{i}\"")).collect();
