@@ -59,7 +59,7 @@ use crate::held::Stop;
 use crate::host::{Asking, Failed, Measure, Named, Verdict};
 use crate::programs::Git;
 use decide::Obstacle;
-use service::Along;
+use service::{Along, Queued};
 use work::timed::{Base, Job, Reading, Source, Step, Test};
 
 /// A request for runs of the workflows: the commit they run on, and which of the work's asks it is, by which its runs
@@ -194,6 +194,19 @@ pub(super) enum Online {
 /// run whose jobs wait on one another, as one that needs the others, is not told apart by this: a job runs first.
 fn waits_for_a_runner(jobs: &[Check]) -> bool {
     !jobs.iter().any(|j| j.outcome == Outcome::Pending) && jobs.iter().any(|j| j.outcome == Outcome::Queued)
+}
+
+/// Since when the jobs of a run that have not started have waited for a runner, as GitHub stamps them: the time it
+/// created the oldest of them, in milliseconds since 1970. None where no job waits, and where none that waits has a time
+/// from GitHub. That is the wait of a job counted as the history of a machine's waits counts them, from its creation
+/// to its start, so that what a run has waited is judged by what jobs usually do; the time the engine first looked is
+/// not it, for a look sees a run that waits at each of several jobs' short waits and takes them for one. The engine's
+/// clock and GitHub's are taken to agree to the second, to which GitHub's times are given.
+pub(super) fn queued_since(jobs: &[Check]) -> Option<u64> {
+    (jobs.iter())
+        .filter(|job| job.outcome == Outcome::Queued)
+        .filter_map(|job| job.created)
+        .min()
 }
 
 /// How long a run has waited for a runner and how long it has not, as the waits for it saw it at each look.
@@ -2047,16 +2060,18 @@ impl<A: Api> GitHub<A> {
                 *found = Some(run.id);
             }
             under_way |= mine.as_ref().is_some_and(|run| run.started);
-            // GitHub says a run queued only while none of its jobs runs, so that alone says it waits for a runner.
-            let queued = match &mine {
-                None => false,
-                Some(run) if run.completed => false,
-                Some(run) if !run.started => true,
+            // GitHub says a run queued only while none of its jobs runs, so that alone says it waits for a runner. Its
+            // jobs are read at every look, a run not yet started as well: the jobs, which GitHub answers unchanged at no
+            // cost where nothing changed, give from when the oldest of them that has not started has waited, as the
+            // waits the history of the machine is made of are counted.
+            let (queued, queued_since) = match &mine {
+                None => (false, None),
+                Some(run) if run.completed => (false, None),
                 Some(run) => {
                     let Some(jobs) = self.jobs_of(run.id, poll, stop).await? else {
                         return Ok(None);
                     };
-                    waits_for_a_runner(&jobs)
+                    (!run.started || waits_for_a_runner(&jobs), queued_since(&jobs))
                 }
             };
             let now = tokio::time::Instant::now();
@@ -2074,7 +2089,10 @@ impl<A: Api> GitHub<A> {
             if let Some(run) = &mine {
                 let along = Along::Runs {
                     at: run.url.clone(),
-                    queued_for: queued.then(|| plan.runner.to_string()),
+                    queued_for: queued.then(|| Queued {
+                        runner: plan.runner.to_string(),
+                        since: queued_since,
+                    }),
                 };
                 match plan.part {
                     Some(part) => stop.say_part(part, along),

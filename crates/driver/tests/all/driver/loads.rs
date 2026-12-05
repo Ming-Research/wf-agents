@@ -2,10 +2,12 @@
 //! runner longer than the machine's jobs usually do, or measurements hold the machine longer than its earlier
 //! stretches. The expectations come from the rule the decision states (a line drawn from the history of the machine
 //! itself: past the largest value left once the top one in twenty is set aside, by as much as that is past the median;
-//! 19 values at least) and from the definition of each term, never from the code's own output.
+//! 19 values at least, met in 19 separate hours at least; a run's wait counted from when its oldest job that has not
+//! started was created, as the history's waits are) and from the definition of each term, never from the code's own
+//! output.
 
-use driver::load::{RunnersSeen, Seen};
-use driver::{Along, Under};
+use driver::load::{JUDGED_EVERY, RunnersSeen, Seen};
+use driver::{Along, Queued, Under};
 use store::{MachineHold, ObservationChange, Observations, Storage};
 use work::timed::{Job, Reading};
 
@@ -17,9 +19,13 @@ const MACHINE: &str = "14900k";
 /// A minute, in milliseconds.
 const MINUTE: u64 = 60_000;
 
-/// A job of this name that ran on the machine, which waited this many milliseconds for a runner; none of the machine
-/// where it is given none. The jobs of one run have names of their own: a reading keeps one job of each name.
-fn job(name: String, machine: Option<&str>, queued_millis: u64) -> Job {
+/// An hour, in milliseconds.
+const HOUR: u64 = 60 * MINUTE;
+
+/// A job of this name that ran on the machine, which waited this many milliseconds for a runner and which GitHub created
+/// at this time; none of the machine where it is given none. The jobs of one run have names of their own: a reading
+/// keeps one job of each name.
+fn job(name: String, machine: Option<&str>, queued_millis: u64, created_at: u64) -> Job {
     Job {
         name,
         millis: Some(1_000),
@@ -28,16 +34,18 @@ fn job(name: String, machine: Option<&str>, queued_millis: u64) -> Job {
         named_check: true,
         machine: machine.map(str::to_string),
         runner: None,
-        created_at: None,
+        created_at: Some(created_at),
     }
 }
 
-/// A run of the fast workflow whose jobs ran on the machine and waited these milliseconds, and `others` jobs of
-/// another machine that waited for far longer.
-fn run_of(asking: &str, waits: &[u64], others: usize) -> Reading {
+/// A run of the fast workflow whose jobs ran on the machine and waited these milliseconds, the first created in hour
+/// `from_hour` and each next an hour after the one before, and `others` jobs of another machine that waited for far
+/// longer.
+fn run_of(asking: &str, waits: &[u64], others: usize, from_hour: u64) -> Reading {
+    let created = |n: u64| (from_hour + n) * HOUR;
     let jobs = (waits.iter().enumerate())
-        .map(|(n, wait)| job(format!("check-{n}"), Some(MACHINE), *wait))
-        .chain((0..others).map(|n| job(format!("other-{n}"), Some("github"), 1_000_000)))
+        .map(|(n, wait)| job(format!("check-{n}"), Some(MACHINE), *wait, created(n as u64)))
+        .chain((0..others).map(|n| job(format!("other-{n}"), Some("github"), 1_000_000, created(n as u64))))
         .collect();
     Reading {
         jobs,
@@ -59,16 +67,19 @@ fn under(h: &H, work: WorkNumber) -> Under {
     Under::Round { run, round }
 }
 
-/// The work's run waits for a runner of the machine, as what carries it out said it at this time.
-fn waits_for_runner(h: &mut H, work: WorkNumber, at: Time) {
+/// The work's run waits for a runner of the machine, as what carries it out says it: its oldest job that has not started
+/// was created at this time, where it says a time.
+fn waits_for_runner(h: &mut H, work: WorkNumber, since: Option<Time>) {
     let under = under(h, work);
     h.dm().along(
-        at,
         work,
         under,
         Some(Along::Runs {
             at: "link".to_string(),
-            queued_for: Some(MACHINE.to_string()),
+            queued_for: Some(Queued {
+                runner: MACHINE.to_string(),
+                since: since.map(|since| since.0),
+            }),
         }),
     );
 }
@@ -108,13 +119,13 @@ fn a_run_that_waits_past_the_line_of_its_machines_waits_is_said_once_until_it_is
     h.on(
         a,
         Event::Timed {
-            reading: run_of("call/1", &waits, 20),
+            reading: run_of("call/1", &waits, 20, 0),
         },
     );
     let began = h.now();
-    waits_for_runner(&mut h, a, began);
+    waits_for_runner(&mut h, a, Some(began));
     // The run of another work waits for the same machine from 10 s later: both are said in the one observation.
-    waits_for_runner(&mut h, b, Time(began.0 + 10_000));
+    waits_for_runner(&mut h, b, Some(Time(began.0 + 10_000)));
     // 27 s is under the line: nothing is said.
     let early = Time(began.0 + 27_000);
     assert_eq!(h.dm().machine_seen(early, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
@@ -166,34 +177,121 @@ fn a_run_that_waits_past_the_line_of_its_machines_waits_is_said_once_until_it_is
     assert!(said[0].1.contains("3 min"), "{}", said[0].1);
 }
 
-// A machine whose jobs the engine kept fewer than 19 waits of is not judged, however long a run waits for it: the
-// line of too few values stands on too little. The jobs of another machine, many more than 19, are no history of this
-// one. Fails where fewer values are judged, or where another machine's jobs count.
+// A machine whose jobs the engine kept waits of from fewer than 19 separate hours is not judged, however long a run
+// waits for it: the line of too few occasions stands on too little. The jobs of another machine, many more than 19, are
+// no history of this one. The 18 waits are 1 s .. 18 s, each met in an hour of its own; a 19th, in a 19th hour, gives the
+// line of 19 values: 18 s left, median 10 s, so 26 s, and the run that waited 10 min is past it. Fails where fewer
+// hours are judged, or where another machine's jobs count.
 #[test]
-fn a_run_is_not_said_to_wait_too_long_where_the_machines_jobs_are_too_few_to_draw_a_line() {
+fn a_run_is_not_said_to_wait_too_long_where_the_machines_waits_come_from_too_few_hours_to_draw_a_line() {
     let (mut h, a, _) = two_works();
     let waits: Vec<u64> = (1..=18).map(|n| n * 1_000).collect();
     h.on(
         a,
         Event::Timed {
-            reading: run_of("call/1", &waits, 30),
+            reading: run_of("call/1", &waits, 30, 0),
         },
     );
     let began = h.now();
-    waits_for_runner(&mut h, a, began);
+    waits_for_runner(&mut h, a, Some(began));
     let past = Time(began.0 + 600_000);
     assert_eq!(h.dm().machine_seen(past, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
     assert_eq!(said(&h), []);
-    // A 19th wait gives the line, of 19 values: 18 s left, median 10 s, so 26 s; the run that waited 10 min is past it.
     h.on(
         a,
         Event::Timed {
-            reading: run_of("call/2", &[19_000], 0),
+            reading: run_of("call/2", &[19_000], 0, 18),
         },
     );
     let again = Time(past.0 + 40_000);
     assert_eq!(h.dm().machine_seen(again, ENGINE, a, MACHINE, Seen::Beat), Ok(1));
     assert!(said(&h)[0].1.contains("26 s"), "{}", said(&h)[0].1);
+}
+
+// A machine whose jobs the engine kept enough waits of, but met within a few hours, is not judged: the jobs of one hour
+// met one state of the machine, and the line they draw stands on 4 occasions. The history has the shape of the recorded
+// case, its waits 2 s to 6 s: 24 waits, in 4 readings an hour apart; its line is 9 s, and a run that waited 15 s, and one
+// that waited 10 min, are not said. That the driver gives `over_line` the hours of the jobs it kept is what this adds to
+// the unit test of the rule. Fails where 19 values judge though they were met in 4 hours.
+#[test]
+fn a_run_is_not_said_to_wait_too_long_where_the_machines_waits_are_many_but_come_from_a_few_hours() {
+    let (mut h, a, _) = two_works();
+    for k in 0..4u64 {
+        let waits = [2_000, 3_000, 3_000, 3_000, 3_000, 6_000];
+        let jobs = (waits.iter().enumerate())
+            .map(|(n, wait)| job(format!("check-{n}"), Some(MACHINE), *wait, k * HOUR + n as u64 * 1_000))
+            .collect();
+        h.on(
+            a,
+            Event::Timed {
+                reading: Reading {
+                    jobs,
+                    ..reading(&format!("call/{k}"))
+                },
+            },
+        );
+    }
+    let began = h.now();
+    waits_for_runner(&mut h, a, Some(Time(began.0 - 15_000)));
+    assert_eq!(h.dm().machine_seen(began, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
+    assert_eq!(said(&h), [], "15 s is past the line of 9 s, which 4 hours cannot draw");
+    waits_for_runner(&mut h, a, Some(Time(began.0 - 10 * MINUTE)));
+    let later = Time(began.0 + JUDGED_EVERY);
+    assert_eq!(h.dm().machine_seen(later, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
+    assert_eq!(said(&h), []);
+}
+
+// A run is judged by what it has waited as its jobs are: from when GitHub created its oldest job that has not started,
+// and not from when the engine first looked at it. Several jobs of a run, each waiting 3 s in turn, are 3 s at each look,
+// not one wait that grows with the looks: at each of ten looks, each past the half minute after which a machine is judged
+// again, the run says its oldest queued job was created 3 s before, and nothing is said where the history holds 20
+// waits, each in an hour of its own, and its line is 27.5 s. Fails where the wait is counted from the first look.
+#[test]
+fn a_run_whose_jobs_each_wait_a_few_seconds_in_turn_is_not_said_to_wait_long_however_many_looks_there_are() {
+    let (mut h, a, _) = two_works();
+    let waits: Vec<u64> = (1..=20).map(|n| n * 1_000).collect();
+    h.on(
+        a,
+        Event::Timed {
+            reading: run_of("call/1", &waits, 0, 0),
+        },
+    );
+    let began = h.now();
+    for look in 0..10u64 {
+        let at = Time(began.0 + look * (JUDGED_EVERY + 4_000));
+        waits_for_runner(&mut h, a, Some(Time(at.0 - 3_000)));
+        assert_eq!(
+            h.dm().machine_seen(at, ENGINE, a, MACHINE, Seen::Beat),
+            Ok(0),
+            "look {look}"
+        );
+    }
+    assert_eq!(said(&h), []);
+}
+
+// A run that says it waits for a runner and not since when, as one with no job listed or none with a time, is not
+// judged however long it has been said to wait: the engine does not know from when it has waited, and the time it was
+// first said is no start. The history is long enough: a run that says its time 10 min back is said. Fails where the time
+// of the first look stands for the start.
+#[test]
+fn a_run_that_says_no_start_of_its_wait_is_not_said_to_wait_long() {
+    let (mut h, a, _) = two_works();
+    let waits: Vec<u64> = (1..=20).map(|n| n * 1_000).collect();
+    h.on(
+        a,
+        Event::Timed {
+            reading: run_of("call/1", &waits, 0, 0),
+        },
+    );
+    let began = h.now();
+    waits_for_runner(&mut h, a, None);
+    let past = Time(began.0 + 600_000);
+    assert_eq!(h.dm().machine_seen(past, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
+    assert_eq!(said(&h), []);
+    assert!(h.d().queued_of(a).is_empty(), "it waits since no time the engine knows");
+    waits_for_runner(&mut h, a, Some(Time(past.0 - 600_000)));
+    let later = Time(past.0 + JUDGED_EVERY);
+    assert_eq!(h.dm().machine_seen(later, ENGINE, a, MACHINE, Seen::Beat), Ok(1));
 }
 
 // A run that no longer waits (its round has ended) is not said, whatever it waited before.
@@ -204,11 +302,11 @@ fn a_run_whose_round_has_ended_is_not_said_to_wait() {
     h.on(
         a,
         Event::Timed {
-            reading: run_of("call/1", &waits, 0),
+            reading: run_of("call/1", &waits, 0, 0),
         },
     );
     let began = h.now();
-    waits_for_runner(&mut h, a, began);
+    waits_for_runner(&mut h, a, Some(began));
     h.hands_in(a, &[("text", None)]);
     let past = Time(began.0 + 600_000);
     assert_eq!(h.dm().machine_seen(past, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
@@ -229,16 +327,22 @@ fn gives_the_turn_back(h: &mut H, work: WorkNumber, at: Time) -> usize {
         .expect("the driver answers")
 }
 
-/// Gives the machine 19 stretches of measurements, the `n`th `n` minutes long, twenty minutes apart from the time
+/// Gives the machine 19 stretches of measurements, the `n`th `n` minutes long, `apart` milliseconds apart from the time
 /// `from`; gives the time after the last.
-fn nineteen_stretches(h: &mut H, work: WorkNumber, from: u64) -> Time {
+fn stretches_apart(h: &mut H, work: WorkNumber, from: u64, apart: u64) -> Time {
     let mut at = from;
     for n in 1..=19u64 {
         assert_eq!(takes_the_turn(h, work, Time(at), "measure"), 0);
         assert_eq!(gives_the_turn_back(h, work, Time(at + n * MINUTE)), 0);
-        at += 20 * MINUTE;
+        at += apart;
     }
     Time(at)
+}
+
+/// Gives the machine 19 stretches of measurements, the `n`th `n` minutes long, an hour apart from the time `from`: met
+/// in 19 separate hours; gives the time after the last.
+fn nineteen_stretches(h: &mut H, work: WorkNumber, from: u64) -> Time {
+    stretches_apart(h, work, from, HOUR)
 }
 
 // Where a measurement takes the turn on a machine and gives it back, the stretch is kept, as the time the engine saw
@@ -263,14 +367,13 @@ fn a_stretch_of_measurements_longer_than_the_earlier_ones_is_kept_and_said_once_
         ended: Time(began + length),
     };
     assert_eq!(kept[0], stretch(from.0, MINUTE));
-    assert_eq!(kept[18], stretch(from.0 + 18 * 20 * MINUTE, 19 * MINUTE));
+    assert_eq!(kept[18], stretch(from.0 + 18 * HOUR, 19 * MINUTE));
     // The engine starts again; the stretches are read from the store.
     h.restart();
     let b_under = under(&h, b);
     // A measurement of `a` takes the turn at `next`; the work `b` waits behind it.
     assert_eq!(takes_the_turn(&mut h, a, next, "rebuild"), 0);
     h.dm().along(
-        next,
         b,
         b_under,
         Some(Along::WaitsForMachine {
@@ -312,12 +415,27 @@ fn a_stretch_of_measurements_longer_than_the_earlier_ones_is_kept_and_said_once_
     assert_eq!(gives_the_turn_back(&mut h, a, Time(next.0 + 32 * MINUTE)), 0);
     assert_eq!(h.reader.machine_holds().expect("read").len(), 19);
     // `b` waits no more: the stretch ended, and is kept as the engine saw it.
-    h.dm().along(Time(next.0 + 33 * MINUTE), b, b_under, None);
+    h.dm().along(b, b_under, None);
     let ended = Time(next.0 + 34 * MINUTE);
     assert_eq!(h.dm().machine_seen(ended, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
     let kept = h.reader.machine_holds().expect("read");
     assert_eq!(kept.len(), 20);
     assert_eq!(kept[19], stretch(next.0, 34 * MINUTE));
+}
+
+// Stretches the engine saw within a few hours are not a history to judge a stretch by: the 19 of them, each 20 minutes
+// after the one before, are met in 7 separate hours, so that a stretch of an hour, past the line of 26 min that they
+// draw, is not said. Fails where 19 stretches are judged though they were met in 7 hours.
+#[test]
+fn a_stretch_is_not_said_where_the_earlier_ones_were_met_in_too_few_hours() {
+    let (mut h, a, _) = two_works();
+    let from = h.now();
+    let next = stretches_apart(&mut h, a, from.0, 20 * MINUTE);
+    assert_eq!(h.reader.machine_holds().expect("the stretches are read").len(), 19);
+    assert_eq!(takes_the_turn(&mut h, a, next, "rebuild"), 0);
+    let long = Time(next.0 + 60 * MINUTE);
+    assert_eq!(h.dm().machine_seen(long, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
+    assert_eq!(said(&h), []);
 }
 
 // A stretch in which a measurement found a run on the machine that the engine's turns do not know did not begin where

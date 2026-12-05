@@ -7,11 +7,22 @@
 //! changes nothing. What a test does to the fake GitHub after the engine has done something it waits for with `until`,
 //! never for a time.
 
-use super::super::api::{Layer, Outcome, Runner};
-use super::super::fast::Waiting;
+use super::super::api::{Check, Layer, Outcome, Runner};
+use super::super::fast::{Waiting, queued_since};
 use super::super::looks::Looks;
 use super::fast::{junit_green, named};
 use super::*;
+
+/// When the fake GitHub made its first run, which the creation times of the jobs in these tests are counted from.
+const CREATED: u64 = super::super::fake::CLOCK_START;
+
+/// A check as `check` makes it, GitHub having created it at this time, in milliseconds since 1970.
+fn created_at(name: &str, outcome: Outcome, created: Option<u64>) -> Check {
+    Check {
+        created,
+        ..check(name, outcome)
+    }
+}
 
 /// The window a run may wait for a runner before the runners are asked after, in these tests.
 const WINDOW: Duration = Duration::from_millis(100);
@@ -219,7 +230,8 @@ async fn a_run_on_githubs_own_machines_waits_on_and_the_runners_are_not_asked_af
 // A run that has started but whose jobs all wait for a runner is waiting for it, and its time, which a run may take, does
 // not run while it does: it waits longer than that time with no job under way and is not cut for it. It says the
 // runner it waits for from the first look, before the runners are asked after, and none once a job is under way; and
-// its jobs are looked at by one look at a time, which GitHub counts only as the jobs change.
+// its jobs are looked at by one look at a time, which GitHub counts only as the jobs change. What it says of the wait is
+// since when its job that waits was created, as GitHub stamps it.
 #[tokio::test]
 async fn a_started_run_whose_jobs_wait_for_a_runner_is_not_timed_while_they_wait_and_says_which() {
     let hub = on_14900k(Hub::new()).with(|config| {
@@ -228,8 +240,12 @@ async fn a_started_run_whose_jobs_wait_for_a_runner_is_not_timed_while_they_wait
     });
     let head = hub.committed().await;
     let results = || Some(("test-results", junit_green()));
-    hub.github()
-        .fast(&head, vec![check("test", Outcome::Queued)], results());
+    let created = CREATED + 7_000;
+    hub.github().fast(
+        &head,
+        vec![created_at("test", Outcome::Queued, Some(created))],
+        results(),
+    );
     hub.github().lists_runners(online(), None);
     hub.github().hold_runners();
     hub.github().runs_go_on();
@@ -265,7 +281,10 @@ async fn a_started_run_whose_jobs_wait_for_a_runner_is_not_timed_while_they_wait
             said.first(),
             Some(&Some(service::Along::Runs {
                 at: run.clone(),
-                queued_for: Some("14900k".to_string())
+                queued_for: Some(service::Queued {
+                    runner: "14900k".to_string(),
+                    since: Some(created)
+                })
             })),
             "{said:?}"
         );
@@ -474,6 +493,120 @@ async fn a_run_queued_longer_than_the_time_it_may_take_is_not_cut_for_it_once_it
     assert!(said.contains("1 of the 1 tests passed"), "{said}");
     assert!(!said.contains("did not complete within"), "{said}");
     assert!(cancelled(&hub).is_empty());
+}
+
+// Since when a run's jobs have waited is the time GitHub created the oldest of its jobs that has not started, as GitHub
+// stamps it: a job of another state, one that ran, is not counted, and a job with no time is passed over. Where none that
+// waits has a time, none is said. A run whose jobs come in turns, each waiting a few seconds, says the creation time of
+// the job that waits now, never an earlier one. Fails where the time is the earliest of every job, or where one with no
+// time stands for the oldest.
+#[test]
+fn the_wait_of_a_run_is_counted_from_the_creation_of_its_oldest_job_that_has_not_started() {
+    let queued = |name: &str, created: Option<u64>| created_at(name, Outcome::Queued, created);
+    let ran = |name: &str, created: u64| created_at(name, Outcome::Passed, Some(created));
+    // The first job ran at once, the second and the third were created later and wait.
+    let first = vec![
+        ran("one", CREATED),
+        queued("two", Some(CREATED + 30_000)),
+        queued("three", Some(CREATED + 20_000)),
+    ];
+    assert_eq!(queued_since(&first), Some(CREATED + 20_000));
+    // The second started; the third, created later, waits: the wait is the third's.
+    let next = vec![
+        ran("one", CREATED),
+        ran("two", CREATED + 30_000),
+        queued("three", Some(CREATED + 45_000)),
+    ];
+    assert_eq!(queued_since(&next), Some(CREATED + 45_000));
+    // A job with no time is passed over, and where none that waits has one, none is said.
+    let unknown = vec![queued("two", None), queued("three", Some(CREATED + 9_000))];
+    assert_eq!(queued_since(&unknown), Some(CREATED + 9_000));
+    assert_eq!(queued_since(&[queued("two", None)]), None);
+    assert_eq!(queued_since(&[ran("one", CREATED)]), None, "no job waits");
+    assert_eq!(queued_since(&[]), None, "no job is listed");
+}
+
+// A run no runner has taken says since when its job that waits has waited, as GitHub stamps it, from its first look, and
+// goes on saying it for as long as it waits, whatever the number of looks: where its jobs carry a time, the creation of
+// the oldest; where none does, none, said once more when the jobs lose their times. Its jobs are looked at at each look,
+// which GitHub counts only as they change: of the dozens of looks, the counted are the three that found a change. Fails
+// where the run says the time of its first look, the time of the run, or a time that moves with the looks; where it
+// reads no job of a run that has not started; or where each look of its jobs is counted.
+#[tokio::test]
+async fn a_run_no_runner_has_taken_says_the_creation_of_its_oldest_job_and_reads_its_jobs_at_each_look() {
+    let hub = on_14900k(Hub::new());
+    let head = hub.committed().await;
+    let results = || Some(("test-results", junit_green()));
+    let queued = |times: (Option<u64>, Option<u64>)| {
+        vec![
+            created_at("test", Outcome::Queued, times.0),
+            created_at("lint", Outcome::Queued, times.1),
+        ]
+    };
+    hub.github()
+        .fast(&head, queued((Some(CREATED + 9_000), Some(CREATED + 4_000))), results());
+    hub.github().lists_runners(online(), None);
+    hub.github().queue_runs();
+    let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
+    let reply = service::CallReply::new(WORK, HaltId(2), to);
+    let saying = reply.saying();
+    let held: Held<u8, service::CallReply> = Held::new();
+    let mut stop = held.hold(1, reply).expect("held").saying(saying);
+    let (place, asked) = (hub.place(), named(&["tools::tests::a"], &[]));
+    let (branch, call) = (branch(&place), hub.call());
+    let mut said = Vec::new();
+    let mut hear = |came: &mut tokio::sync::mpsc::UnboundedReceiver<service::Message>| {
+        while let Ok(message) = came.try_recv() {
+            if let service::Message::Along { along, .. } = message {
+                said.push(along);
+            }
+        }
+    };
+    let watching = async {
+        stopped_once_asked(&hub, 1).await;
+        until("twelve looks at its jobs", || hub.github().jobs_looked().len() >= 12).await;
+        hear(&mut came);
+        // The jobs lose their times: the run says it does not know since when they have waited.
+        hub.github().fast(&head, queued((None, None)), results());
+        let seen = hub.github().jobs_looked().len();
+        until("twelve more looks at its jobs", || {
+            hub.github().jobs_looked().len() >= seen + 12
+        })
+        .await;
+        hear(&mut came);
+        hub.github().fast(&head, vec![passed("test")], results());
+        hub.github().start_runs();
+        hub.github().finish_runs();
+    };
+    let repository = tokio::sync::Mutex::new(());
+    let (result, ()) = tokio::join!(
+        hub.host.run_tests(&branch, &asked, call, &repository, &mut stop),
+        watching
+    );
+    tokio::time::resume();
+    result.unwrap().expect("nothing stopped it");
+    let runs = |since| {
+        Some(service::Along::Runs {
+            at: "https://github.example/actions/runs/1000".to_string(),
+            queued_for: Some(service::Queued {
+                runner: "14900k".to_string(),
+                since,
+            }),
+        })
+    };
+    assert_eq!(
+        said,
+        [runs(Some(CREATED + 4_000)), runs(None)],
+        "said once for each change in twelve looks: it did not change with them"
+    );
+    let looks = hub.github().jobs_looked();
+    let counted = looks.iter().filter(|look| look.counted).count();
+    assert!(
+        looks.len() >= 24,
+        "it read its jobs at each look: {} looks",
+        looks.len()
+    );
+    assert!(counted <= 6, "{counted} of {} looks were counted", looks.len());
 }
 
 // What a run is timed by is the time it did not wait for a runner, which a look sets by what the last look found: the

@@ -9,12 +9,24 @@ use store::WorkNumber;
 use crate::history::{Line, Lines};
 use crate::judged::Against;
 
+/// The runner a CI run waits for and since when its jobs have.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Queued {
+    /// The label of the runner.
+    pub runner: String,
+    /// The time, in milliseconds since 1970, at which GitHub created the oldest job of the run that has not started: the
+    /// start of the wait that a job's own wait for a runner, which the history of a machine's waits is made of, is
+    /// counted from. None where the host did not say, as where the run has no job listed yet or none has a creation
+    /// time: the engine does not know from when it has waited, and does not take the time it first said so for it.
+    pub since: Option<u64>,
+}
+
 /// Where a round or a call stands as it goes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Along {
     /// It runs as the CI run at this link; where the run, or the jobs of it, wait for a runner, the runner they wait
-    /// for.
-    Runs { at: String, queued_for: Option<String> },
+    /// for ([`Queued`]).
+    Runs { at: String, queued_for: Option<Queued> },
     /// It waits for its turn on the machine of this runner's label, on which one measurement runs at a time, since this
     /// time, in milliseconds since 1970: behind the work whose measurement has the turn, where the engine's turns know
     /// one, and else behind a run on the machine they do not know, as one asked for before the engine started again.

@@ -1,7 +1,7 @@
 //! What the agents' rounds under way have come to so far, as what carries them out says it: kept by the work, the run
 //! and the round while the round is under way, and let go of once it is not.
 
-use driver::{Along, Going, Under};
+use driver::{Along, Going, Queued, Under};
 
 use super::outage::two;
 
@@ -20,19 +20,18 @@ fn what_each_round_under_way_has_come_to_is_held_by_its_work_run_and_round() {
     let (run_a, _, round_a, _) = h.round(a);
     let (run_b, _, round_b, _) = h.round(b);
     let under = |run, round| Under::Round { run, round };
-    let at = h.now();
     assert!(h.d().rounds_come_to().is_empty());
     assert!(
         h.dm()
-            .along(at, a, under(run_a, round_a), Some(Along::Going(going(10_000))))
+            .along(a, under(run_a, round_a), Some(Along::Going(going(10_000))))
     );
     assert!(
         h.dm()
-            .along(at, b, under(run_b, round_b), Some(Along::Going(going(20_000))))
+            .along(b, under(run_b, round_b), Some(Along::Going(going(20_000))))
     );
     assert!(
         h.dm()
-            .along(at, a, under(run_a, round_a), Some(Along::Going(going(12_000))))
+            .along(a, under(run_a, round_a), Some(Along::Going(going(12_000))))
     );
     let mut held = h.d().rounds_come_to();
     held.sort_by_key(|(work, ..)| *work);
@@ -43,7 +42,7 @@ fn what_each_round_under_way_has_come_to_is_held_by_its_work_run_and_round() {
     // Said again as it was, it changes nothing.
     assert!(
         !h.dm()
-            .along(at, a, under(run_a, round_a), Some(Along::Going(going(12_000))))
+            .along(a, under(run_a, round_a), Some(Along::Going(going(12_000))))
     );
 }
 
@@ -54,10 +53,9 @@ fn what_a_round_has_come_to_is_let_go_of_once_the_round_has_ended() {
     let (mut h, a, b) = two();
     let (run_a, _, round_a, _) = h.round(a);
     let (run_b, _, round_b, _) = h.round(b);
-    let at = h.now();
     for (work, run, round) in [(a, run_a, round_a), (b, run_b, round_b)] {
         h.dm()
-            .along(at, work, Under::Round { run, round }, Some(Along::Going(going(7_000))));
+            .along(work, Under::Round { run, round }, Some(Along::Going(going(7_000))));
     }
     assert_eq!(h.d().rounds_come_to().len(), 2);
     h.hands_in(a, &[("text", None)]);
@@ -71,9 +69,7 @@ fn what_a_round_has_come_to_is_let_go_of_once_the_round_has_ended() {
 fn a_round_that_says_where_it_waits_is_not_among_what_agents_rounds_have_come_to() {
     let (mut h, a, _) = two();
     let (run, _, round, _) = h.round(a);
-    let at = h.now();
     let changed = h.dm().along(
-        at,
         a,
         Under::Round { run, round },
         Some(Along::Runs {
@@ -85,32 +81,45 @@ fn a_round_that_says_where_it_waits_is_not_among_what_agents_rounds_have_come_to
     assert!(h.d().rounds_come_to().is_empty());
 }
 
-// A round that waits for a runner has waited since the first time what carries it out said so for that runner, as long
-// as it goes on saying so; once it says it runs, or names another runner, its wait begins again from the time it next
-// says so. Fails where each report resets the time, where one that runs keeps it, or where a round that ended keeps it.
+// A round that waits for a runner has waited since the time its run said its oldest job that has not started was
+// created, not since the time it was first said to wait: a time said later, for the next job of a run whose first has
+// started, is the new start; with no time said it is held as waiting for no time and is not among those that wait;
+// and one that says it runs, or names another runner, keeps nothing. Fails where the first time it was said stands for
+// the start, where a report with no time keeps the last, or where a round that ended keeps one.
 #[test]
-fn a_round_has_waited_for_a_runner_since_it_first_said_so_for_that_runner() {
+fn a_round_has_waited_for_a_runner_since_its_oldest_job_that_has_not_started_was_created() {
     let (mut h, a, _) = two();
     let (run, _, round, _) = h.round(a);
     let under = Under::Round { run, round };
-    let runs = |queued: Option<&str>| {
+    let runs = |runner: Option<&str>, since: Option<u64>| {
         Some(Along::Runs {
             at: "link".into(),
-            queued_for: queued.map(str::to_string),
+            queued_for: runner.map(|runner| Queued {
+                runner: runner.to_string(),
+                since,
+            }),
         })
     };
     let first = h.now();
-    h.dm().along(first, a, under, runs(Some("14900k")));
-    let later = h.now();
-    h.dm().along(later, a, under, runs(Some("14900k")));
-    assert_eq!(h.d().queued_of(a), vec![(under, "14900k", first)]);
-    h.dm().along(later, a, under, runs(None));
+    h.dm().along(a, under, runs(Some("14900k"), Some(first.0 - 3_000)));
+    assert_eq!(
+        h.d().queued_of(a),
+        vec![(under, "14900k", work::Time(first.0 - 3_000))],
+        "the wait began when the job was created, three seconds before it was said"
+    );
+    h.dm().along(a, under, runs(Some("14900k"), Some(first.0 + 5_000)));
+    assert_eq!(
+        h.d().queued_of(a),
+        vec![(under, "14900k", work::Time(first.0 + 5_000))],
+        "the next job's creation is the new start, though it is the same runner"
+    );
+    h.dm().along(a, under, runs(Some("14900k"), None));
+    assert_eq!(h.d().queued_of(a), vec![], "no time said is no start of a wait");
+    h.dm().along(a, under, runs(Some("14900k"), Some(first.0)));
+    h.dm().along(a, under, runs(None, None));
     assert_eq!(h.d().queued_of(a), vec![], "a run under way waits for no runner");
-    let again = h.now();
-    h.dm().along(again, a, under, runs(Some("14900k")));
-    let other = h.now();
-    h.dm().along(other, a, under, runs(Some("github")));
-    assert_eq!(h.d().queued_of(a), vec![(under, "github", other)]);
+    h.dm().along(a, under, runs(Some("github"), Some(first.0 + 9_000)));
+    assert_eq!(h.d().queued_of(a), vec![(under, "github", work::Time(first.0 + 9_000))]);
     h.hands_in(a, &[("text", None)]);
     assert_eq!(h.d().queued_of(a), vec![], "the round has ended");
 }

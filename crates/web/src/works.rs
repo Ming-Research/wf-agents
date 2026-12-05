@@ -4144,7 +4144,10 @@ pub(crate) fn viewed_at(driver: &Driver, number: WorkNumber, at_once: &driver::A
 /// the jobs of it, wait for where it says they wait for one.
 fn runs_at(said: Option<&Along>) -> (Option<String>, Option<String>) {
     match said {
-        Some(Along::Runs { at, queued_for }) => (Some(at.clone()), queued_for.clone()),
+        Some(Along::Runs { at, queued_for }) => (
+            Some(at.clone()),
+            queued_for.as_ref().map(|queued| queued.runner.clone()),
+        ),
         _ => (None, None),
     }
 }
@@ -6899,7 +6902,10 @@ pub(crate) mod tests {
         let link = "https://ci.example/runs/7";
         let waits = Along::Runs {
             at: link.to_string(),
-            queued_for: Some("14900k".to_string()),
+            queued_for: Some(driver::Queued {
+                runner: "14900k".to_string(),
+                since: None,
+            }),
         };
         let runs = Along::Runs {
             at: link.to_string(),

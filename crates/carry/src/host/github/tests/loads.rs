@@ -32,13 +32,48 @@ struct Waited {
     runners_asked: usize,
 }
 
-/// The kinds of request a wait made, in order, with a look repeated one after the other said once: how many times the
-/// host looks at a run before the test lets it start varies by one with the timing of the machine the test runs on, and
-/// what a report would add is a request of another kind or one more question of the runners, which each test counts.
+/// The kinds of request a wait made, in order, with a look repeated one after the other said once, a look being a request
+/// of the runs, or of the runs and then their jobs: how many times the host looks at a run before the test lets it start
+/// varies by one with the timing of the machine the test runs on, and what a report would add is a request of another
+/// kind or one more question of the runners, which each test counts.
 fn kinds(calls: &[&'static str]) -> Vec<&'static str> {
-    let mut kinds = calls.to_vec();
-    kinds.dedup();
+    let mut kinds: Vec<&'static str> = Vec::new();
+    for call in calls {
+        kinds.push(call);
+        for size in 1..=2 {
+            let end = kinds.len();
+            if end >= 2 * size && kinds[end - size..] == kinds[end - 2 * size..end - size] {
+                kinds.truncate(end - size);
+                break;
+            }
+        }
+    }
     kinds
+}
+
+// A look repeated is said once, whether it is one request or two, and a request of another kind between looks is said
+// each time. Fails where `kinds` of the same looks repeated a time more differ, or where a request that a report would
+// add disappears into the looks.
+#[test]
+fn a_look_that_repeats_is_said_once_and_a_request_between_looks_is_said_each_time() {
+    let looks = ["runs", "jobs", "runs", "jobs", "runs", "jobs"];
+    assert_eq!(kinds(&looks), ["runs", "jobs"]);
+    assert_eq!(kinds(&looks[..4]), kinds(&looks));
+    assert_eq!(kinds(&["runs", "runs", "runs"]), ["runs"]);
+    let asked = ["runs", "jobs", "runners", "runs", "jobs", "runs", "jobs"];
+    assert_eq!(kinds(&asked), ["runs", "jobs", "runners", "runs", "jobs"]);
+    let more = ["runs", "jobs", "runners", "runners", "runs", "jobs"];
+    assert_eq!(
+        kinds(&more),
+        ["runs", "jobs", "runners", "runs", "jobs"],
+        "two questions of the runners one after the other are one, as before"
+    );
+    let reported = ["runs", "jobs", "runners", "runs", "jobs", "runners"];
+    assert_ne!(
+        kinds(&reported),
+        kinds(&asked),
+        "a question of the runners more is seen"
+    );
 }
 
 /// The reports of a machine among what was said through the channel, as they were said; each of the work and the

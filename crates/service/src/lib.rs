@@ -81,7 +81,7 @@ pub use carriers::{
     Telling, Token, Tokens, Told, ToolCall, Tools, Try, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
-pub use driver::{Along, Children, Crowded, Going, Instead, Said, Under, Window};
+pub use driver::{Along, Children, Crowded, Going, Instead, Queued, Said, Under, Window};
 pub use fork_tool::written as fork_written;
 pub use levels::{Level, Levels, LevelsFault};
 pub use projects::Projects;
@@ -954,7 +954,7 @@ impl Service {
                 let going = matches!(along, Some(Along::Going(_)));
                 // What a work does now may have changed, though no record of it grew.
                 let now = self.now()?;
-                if self.driver.along(now, work, under, along) {
+                if self.driver.along(work, under, along) {
                     // default: nobody may be listening to the notice.
                     let _ = self.changed.send(Changed {
                         works: if going { Vec::new() } else { vec![work] },
