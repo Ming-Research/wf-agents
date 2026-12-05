@@ -1240,10 +1240,11 @@ fn attribute_file(inner: bool, group: &Group) -> Option<File> {
 
 /// Stops on a `cfg` attribute at any depth of the tokens with more atoms than `TEST_CFG_ATOMS`, as `parse_source` stops
 /// on a parsed file. An attribute the parser does not read holds no predicate the guard reads, so the walk goes on past
-/// it. The tokens of a macro are checked here too, through `OverLimit::visit_macro`, so `parse_source` and this walk
-/// refuse the same macro tokens. The walk also reads the tokens of an item that the parser keeps as tokens, which a
-/// parsed file does not visit, so a file the default check passes can stop the module check here. That stop names the
-/// file, and it is taken on purpose: the guard fails closed.
+/// it. The walk recurses into every token group, so a macro's tokens are checked too. `parse_source` reaches them
+/// through `OverLimit::visit_macro`, which calls this walk, so both readings refuse the same macro tokens. The walk also
+/// reads the tokens of an item that the parser keeps as tokens, which a parsed file does not visit, so a file the
+/// default check passes can stop the module check here. That stop names the file, and it is taken on purpose: the guard
+/// fails closed.
 fn refuse_wide_tokens(tokens: &[TokenTree]) -> Result<(), String> {
     for (at, token) in tokens.iter().enumerate() {
         if let Some((inner, group)) = attribute_at(tokens, at) {
