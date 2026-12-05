@@ -238,11 +238,19 @@ impl<'ast> Visit<'ast> for OverLimit {
             return;
         }
         if let Ok(meta) = list.parse_args::<Meta>() {
-            let atoms = atoms_of(&meta).len();
+            let atoms = occurrences(&meta);
             if atoms > TEST_CFG_ATOMS {
                 self.0 = Some(atoms);
             }
         }
+    }
+}
+
+/// Demonstration: counts each written atom, not each distinct one.
+fn occurrences(predicate: &Meta) -> usize {
+    match operands(predicate) {
+        Some((_, args)) => args.iter().map(occurrences).sum(),
+        None => 1,
     }
 }
 
