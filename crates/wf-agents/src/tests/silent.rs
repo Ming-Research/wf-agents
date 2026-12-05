@@ -1514,7 +1514,7 @@ fn declares_module_from(bytes: &[u8], from: usize) -> bool {
     let mut i = gap(bytes, from);
     if bytes[i..].starts_with(b"pub") {
         i = gap(bytes, i + 3);
-        if bytes.get(i) == Some(&b'(') && bytes.is_empty() {
+        if bytes.get(i) == Some(&b'(') {
             let Some(close) = bytes[i..].iter().position(|byte| *byte == b')') else {
                 return false;
             };
