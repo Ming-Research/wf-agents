@@ -50,6 +50,10 @@ pub struct Measures {
     /// The tokens its context grew by from its first call to its last, each rise from one call's prompt to the next
     /// counted, so that a compaction takes none back.
     pub added: u64,
+    /// Whether the program compacted the session before its first call, which then went on in a summary and read from
+    /// the cache what no compaction changes alone, whatever the message it was given made the prompt. False for a try
+    /// kept before this was kept, and for a program whose stream does not say it compacted.
+    pub compacted_first: bool,
     /// The characters of the message it was given.
     pub given: u64,
     /// What came before the session's messages in its prompt, which the cache reads only where it is what the call

@@ -1809,11 +1809,17 @@ const REPORT: [(&str, &str); 2] = [("program_tools", "t1"), ("program_agents", "
 /// The round under way says what its calls came to: its first call read this from the cache of a first prompt of this
 /// many tokens, with these parts before the session's messages.
 fn measured_as(s: &mut S, read: u64, context: u64, before: &[(&str, &str)]) {
+    measured_with(s, read, context, before, false);
+}
+
+/// The same, as the stream of the try said, or not, that its program compacted the session before its first call.
+fn measured_with(s: &mut S, read: u64, context: u64, before: &[(&str, &str)], compacted_first: bool) {
     let (run, _) = s.round();
     let measures = Measures {
         model_calls: 1,
         first_read: Some(read),
         first_context: Some(context),
+        compacted_first,
         before: (before.iter())
             .map(|(part, value)| (part.to_string(), value.to_string()))
             .collect(),
@@ -1985,6 +1991,57 @@ fn a_round_that_compacted_but_whose_first_prompt_was_not_shorter_is_still_a_miss
     assert_eq!(misses.len(), 1, "{misses:?}");
     assert_eq!(misses[0].cause, Cause::Fault);
     assert_eq!(goes_on(&model, &model, 100, 2_000, 1).len(), 1);
+}
+
+/// The driver as the round that compacted the session before its first call, as its stream said, has ended: its first
+/// call read `read` tokens of a prompt of `context`, in a session that held 1,000 and the round that began it.
+fn compacted_first_in(read: u64, context: u64) -> S {
+    let model = [("model", "a"), REPORT[0], REPORT[1]];
+    let mut s = S::with(warm("opus"), None);
+    measured_as(&mut s, 0, 2_000, &model);
+    s.hands_in(1_000, true);
+    measured_with(&mut s, read, context, &model, true);
+    s.compactions = 1;
+    s.asks(1_000);
+    s
+}
+
+// The shape of work 672 run 430, which the engine paused the work for, saying wf-agents lost the session's cache: the
+// session held 260783 tokens, the first call read the 21059 of the system prompt and the tools of a prompt of 346747,
+// longer than the session, for the program gave the session the round's message of 690,000 characters again after
+// the compaction its stream said came before the first call. Scaled to the session of these tests (1,000 tokens): no
+// miss, and nothing paused. Red before the change: a miss of cause fault, and the work paused.
+#[test]
+fn a_round_whose_stream_says_the_session_was_compacted_before_its_first_call_with_a_longer_first_prompt_is_no_miss() {
+    let s = compacted_first_in(80, 1_330);
+    let misses = s.driver.misses(s.work);
+    assert!(misses.is_empty(), "{misses:?}");
+    assert!(!decide::paused(&s.kept().records), "paused: {:?}", engine_pause(&s));
+}
+
+// The shape of work 672 run 522: a session of 296330 tokens, 21059 read of a prompt of 437574, the message of 870,000
+// characters given again. A prompt one and a half times the session, scaled. No miss, nothing paused.
+#[test]
+fn a_round_whose_stream_says_the_session_was_compacted_before_its_first_call_with_a_much_longer_first_prompt_is_no_miss()
+ {
+    let s = compacted_first_in(70, 1_480);
+    let misses = s.driver.misses(s.work);
+    assert!(misses.is_empty(), "{misses:?}");
+    assert!(!decide::paused(&s.kept().records), "paused: {:?}", engine_pause(&s));
+}
+
+// The same two rounds where the stream did not say the compaction came before the first call, as a compaction later in
+// the round, are a miss of cause fault and pause the work: the fault is still found.
+#[test]
+fn the_same_round_without_a_compaction_before_its_first_call_is_still_a_miss_and_pauses_its_work() {
+    let model = [("model", "a"), REPORT[0], REPORT[1]];
+    for context in [1_330, 1_480] {
+        let s = goes_on_in(&model, &model, 80, context, 1);
+        let misses = s.driver.misses(s.work);
+        assert_eq!(misses.len(), 1, "{misses:?}");
+        assert_eq!(misses[0].cause, Cause::Fault);
+        assert!(engine_pause(&s).is_some(), "the miss pauses the work");
+    }
 }
 
 // The shape of work 23 run 15: the engine's arguments the same, the effort changed, and the program's list of tools

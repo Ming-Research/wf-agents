@@ -620,6 +620,57 @@ fn a_file_before_the_program_of_each_try_was_kept_is_migrated_and_each_of_its_tr
     assert_eq!(loaded, before, "the rest is read as it was kept");
 }
 
+// A file made before a try kept whether its program compacted the session before its first call is migrated: each try
+// it kept reads as one whose stream did not say it, whatever a store of this version says of it, with every other column
+// as it was. Fails where the migration leaves the column out, gives the rows already kept another value, or gives them
+// none, which refuses a file that holds a try. Milliseconds.
+#[test]
+fn a_file_before_a_try_kept_whether_its_program_compacted_before_its_first_call_is_migrated_and_reads_each_try_as_not_said()
+ {
+    let mut work = of_the_new_form();
+    let ran = work.ran.last().expect("a try").clone();
+    let at = work.tick();
+    work.measured.push(work::measured::Measured {
+        at,
+        run: ran.run,
+        round: ran.round,
+        attempt: ran.attempt,
+        measures: work::Measures {
+            model_calls: 2,
+            first_read: Some(21_059),
+            first_context: Some(437_574),
+            compacted_first: true,
+            given: 867_097,
+            before: [("model".to_string(), "m".to_string())].into(),
+            ..work::Measures::default()
+        },
+    });
+    let (old, new) = kept_in("202612041600", &work);
+    let before = dump(&old.path);
+    assert!(!before["measured"].is_empty(), "the file holds the measures of a try");
+    let file = Connection::open(&old.path).expect("the database opens");
+    assert!(
+        file.prepare("SELECT compacted_first FROM measured").is_err(),
+        "a file made before the migration has no column for it"
+    );
+    drop(file);
+    let store = old.open();
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(
+        shape(&old.path),
+        shape(&new.path),
+        "the migrated file has other tables than a new one"
+    );
+    assert_eq!(
+        dump(&old.path)["measured"],
+        with_a_zero_added(&before["measured"]),
+        "each try is kept as it was, as one whose stream did not say it"
+    );
+    let loaded = store.load(WorkNumber(1)).expect("the work loads");
+    assert_eq!(loaded.measured.len(), 1);
+    assert!(!loaded.measured[0].measures.compacted_first);
+}
+
 // A file made before Pause all was a pause of each work is migrated: each pause it kept is carried as it was and names no batch, and the table of the
 // batches is added, empty. Fails where the migration changes a pause, puts one in a batch, or leaves the table out.
 // Milliseconds.

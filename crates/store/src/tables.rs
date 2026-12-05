@@ -577,8 +577,8 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     for (measured, before) in rows(
         db,
         "SELECT at, run, round, attempt, input_tokens, cache_read_tokens, cache_written_tokens, thinking_tokens, turns, \
-         model_calls, first_read, first_context, added, given, before, received, crossed, priced FROM measured WHERE work = ?1 \
-         ORDER BY at",
+         model_calls, first_read, first_context, added, given, before, received, crossed, priced, compacted_first \
+         FROM measured WHERE work = ?1 ORDER BY at",
         w,
         |row| {
             let measures = Measures {
@@ -591,6 +591,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 first_read: row.get(10)?,
                 first_context: row.get(11)?,
                 added: row.get(12)?,
+                compacted_first: row.get(18)?,
                 given: row.get(13)?,
                 before: Default::default(),
                 received: row.get(15)?,
@@ -1473,8 +1474,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
             db,
             "INSERT INTO measured (work, at, run, round, attempt, input_tokens, cache_read_tokens, \
              cache_written_tokens, thinking_tokens, turns, model_calls, first_read, first_context, added, given, before, \
-             received, crossed, priced) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+             received, crossed, priced, compacted_first) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
             params![
                 w,
                 m.at.0,
@@ -1494,7 +1495,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
                 json("measured", &n.before)?,
                 n.received,
                 n.crossed,
-                n.priced
+                n.priced,
+                n.compacted_first
             ],
         )?;
     }
