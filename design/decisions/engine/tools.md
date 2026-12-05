@@ -9,14 +9,22 @@ An agent asks for a tool in its return; the engine runs it and gives the result 
 - rejected: an agent proposed making the quick reads tools of the program, called during the round; the owner rejected it, because to the model both ways are one tool call, and of the costs claimed for a return only one barely held up.
 
 ### decision a-measurement-is-a-request-of-run-tests
-A request of `run_tests` may name measurements its project declares, each with the inputs it lets an agent set: the engine runs each one's workflow on the commit and gives the metrics its run wrote.
+A request of `run_tests` may name measurements its project declares, with the inputs and resolutions it lets an agent set: the engine runs each in slices and gives each comparison's interval.
 - rejected: an agent proposed no new capability, with performance measured by the project's own tests, which `run_tests` runs once on main's commit and once on the work's; the owner rejected it, because before and after would be two separate runs, not compared fairly on one machine in one run.
 - rejected: an agent proposed keeping `publish` and a request by which the engine starts any workflow of the project on that branch; the owner rejected it, because it is a new mechanism, the engine would read its result and count its quota, and it overlaps `measure`, a second way to do the same.
 - replaced: Leaving the commit of a request on a branch of the work's own, so that the agent could start a workflow on it itself with `gh` (`publish`), was on main; the owner changed it, because without `gh` an agent starts none, and a measurement is a request the engine runs.
 - replaced: One measure workflow for each project, which timed scripts a request named and gave each timing in seconds, was on main; the owner changed it, because the projects measure throughput and p99 by workflows of their own, so each work started its runs by hand and asked him to wait for them.
+- replaced: One run of each measurement, of a count of rounds its workflow fixed or an agent set, its file given as written, was on main; the owner changed it, because three projects each had a count and a stop of their own, and one measurement took up to 115 minutes.
+
+### decision a-measurement-stops-each-piece-by-the-interval-of-its-ratios
+A measurement's slices run 6, 6, 12, 24, ... rounds, and each piece ends by the 95% interval of each side's ratios to the reference, its twin's the control, or when `too_long` would pass.
+- rejected: an agent proposed ending a piece only where a side is told apart from the reference, or at `too_long`; the owner rejected it, because every piece the change leaves alone would then run to the limit.
+- rejected: an agent proposed a look after every 6 rounds; the owner rejected it, because with a spread of twice the resolution 13.8 in a hundred comparisons with no change stop as changed (data: `research/measurement-rounds-by-data.md`).
+- rejected: an agent proposed ending a comparison at the first look its twin's interval does not hold 1; the owner rejected it, because 3.0 to 12.3 in a hundred comparisons with no change then end with no conclusion by chance (data: `research/measurement-rounds-by-data.md`).
+- rejected: an agent proposed one level for all of a run's comparisons; the owner rejected it, because a first interval then needs 12 rounds and comparisons with no change take 2.04 times the rounds (data: `research/measurement-rounds-by-data.md`).
 
 ### decision a-measurement-is-kept-as-a-run-and-the-turns-it-asked-for
-Each measurement is kept as a run with its jobs, and each turn it asked for on a machine with its times, cores and ending; its result says how long it held the machine and why it stopped.
+Each slice of a measurement is kept as a run with its jobs, and each turn it asked for on a machine with its times, cores and ending; the result says how long they held it and why it stopped.
 - replaced: Keeping no run of a measurement, and the stretches a machine was held with no work and no ending, was on main; the owner changed it, because the records held no measurement, so no one knew how long one really held a machine and no review could challenge whether it was worth it.
 
 ### decision a-tools-result-is-no-datum

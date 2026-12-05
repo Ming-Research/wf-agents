@@ -1,6 +1,7 @@
-# The measurement `rust-build`: the whole rebuild after one change of the lowest crate, and, given a file and tests, one
-# request of a fast check after one change of that file, in single-thread seconds on one core, as the checkout this
-# script is run in builds them (`measure/` of the measure workflow, `.github/workflows/measure.yml`).
+# The measurement `rust-build`: the whole rebuild after one change of the lowest crate (the piece `whole`), and, given a
+# file and tests, one request of a fast check after one change of that file (the piece `request`), in single-thread
+# seconds on one core, as the checkout this script is run in builds them (`measure/` of the measure workflow,
+# `.github/workflows/measure.yml`).
 # `ci/measure_rust_build.py` measures, and says what the request's text may hold; this script gives it what is this
 # project's and this machine's.
 set -euo pipefail
@@ -9,6 +10,9 @@ set -euo pipefail
 export PATH="$HOME/.cargo/bin:/opt/node/bin:$PATH"
 tool="$MEASURE_CANDIDATE/ci/measure_rust_build.py"
 case "$MEASURE_PHASE" in
+  pieces)
+    python3 -I "$tool" pieces --profile ci
+    ;;
   prepare)
     # The page is built into the program (crates/page/build.rs), and a checkout of the measure workflow has none
     # built: build it as the project's workflows do, once for the checkout, so that every build after it finds it.
@@ -16,7 +20,7 @@ case "$MEASURE_PHASE" in
       (cd client && npm ci --no-audit --no-fund && npm run build)
     fi
     # A build directory of the tests from nothing is about 6 GB, and 8 GB after two changes
-    # (research/build-per-work-measured.md, "The machine"): two of them for a side.
+    # (research/build-per-work-measured.md, "The machine"): one for each piece of a side.
     python3 -I "$tool" prepare --profile ci --room-gib 16
     ;;
   time)

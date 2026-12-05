@@ -1095,9 +1095,11 @@ fn a_declaration_may_name_the_nightly_workflows_whose_results_the_engine_reads()
 
 // A project that measures declares each measurement by its name beside the fast and the full workflow, which it must
 // still have: one that declares none is read with none, and one that declares one is read with what it declares, the
-// inputs an agent may set left out where it may set none. One that leaves out what a measurement needs, or declares it
-// with no other workflow, is refused, and so is a measurement that is not well formed: every fault of it said at once,
-// each with its key. Well under a millisecond alone; no other test holds a measurement's declaration.
+// inputs an agent may set left out where it may set none, and the engine fills its inputs for a slice. One that leaves
+// out what a measurement needs, or declares it with no other workflow, is refused, and so is a measurement that is not
+// well formed: every fault of it said at once, each with its key, among them its sides, its reference and twin, its
+// resolutions and the slice's places in its inputs. Well under a millisecond alone; no other test holds a measurement's
+// declaration.
 #[test]
 fn a_declaration_may_name_measurements_each_with_its_workflow_inputs_and_metrics() {
     let text = declaration_text();
@@ -1109,7 +1111,11 @@ about = "the commit's image against where its change began"
 workflow = "redis-bench.yml"
 runner = "14900k"
 too_long = "3h"
-inputs = { mode = "compare", revisions = "base={base} head={commit} head-twin={commit}", call = "{call}" }
+sides = ["base", "twin", "head"]
+reference = "base"
+twin = "twin"
+resolution = { rps = 0.02 }
+inputs = { mode = "compare", revisions = "base={base} head={commit} head-twin={commit}", call = "{call}", slice = "{first} {rounds} {pieces}" }
 open = ["tests", "passes"]
 artifact = "measurement"
 file = "compare.csv"
@@ -1135,10 +1141,15 @@ metrics = { rps = "requests/s", p99_ms = "ms" }
         workflow: text_of("redis-bench.yml"),
         runner: text_of("14900k"),
         too_long: text_of("3h"),
+        sides: vec![text_of("base"), text_of("twin"), text_of("head")],
+        reference: text_of("base"),
+        twin: text_of("twin"),
+        resolution: BTreeMap::from([(text_of("rps"), agents::Resolution(0.02))]),
         inputs: pairs(&[
             ("call", "{call}"),
             ("mode", "compare"),
             ("revisions", "base={base} head={commit} head-twin={commit}"),
+            ("slice", "{first} {rounds} {pieces}"),
         ]),
         open: vec![text_of("tests"), text_of("passes")],
         artifact: text_of("measurement"),
@@ -1147,17 +1158,29 @@ metrics = { rps = "requests/s", p99_ms = "ms" }
         cores: None,
     };
     assert_eq!(named, BTreeMap::from([(text_of("compare"), compare.clone())]));
-    // The engine fills the commit, the base and the call, and gives each input an agent sets as it set it.
+    // The engine fills the commit, the base, the call and the slice, and gives each input an agent sets as it set it.
     let set = pairs(&[("tests", "set get")]);
+    let slice = agents::Slice {
+        first: 7,
+        rounds: 6,
+        pieces: vec![text_of("set"), text_of("get")],
+    };
     assert_eq!(
-        compare.inputs_of("c0ffee", "ba5e", "f00d", &set),
+        compare.inputs_of("c0ffee", "ba5e", "f00d", &slice, &set),
         [
             (text_of("call"), text_of("f00d")),
             (text_of("mode"), text_of("compare")),
             (text_of("revisions"), text_of("base=ba5e head=c0ffee head-twin=c0ffee")),
+            (text_of("slice"), text_of("7 6 set get")),
             (text_of("tests"), text_of("set get")),
         ]
     );
+    let first = agents::Slice {
+        first: 1,
+        rounds: 6,
+        pieces: Vec::new(),
+    };
+    assert_eq!(compare.inputs_of("c0ffee", "ba5e", "f00d", &first, &set)[3].1, "1 6 ");
     let lacking = measure.replace("too_long = \"3h\"\n", "");
     let refused = declared(&format!("{text}{fast}{full}{lacking}")).unwrap_err();
     assert!(refused.contains("missing field `too_long`"), "{refused}");
@@ -1173,18 +1196,39 @@ metrics = { rps = "requests/s", p99_ms = "ms" }
         .replace("head={commit} head-twin={commit}", "head=HEAD")
         .replace("open = [\"tests\", \"passes\"]", "open = [\"mode\", \"a b\"]")
         .replace("metrics = { rps = \"requests/s\", p99_ms = \"ms\" }", "metrics = {}")
-        .replace("file = \"compare.csv\"", "file = \" \"");
+        .replace("file = \"compare.csv\"", "file = \" \"")
+        .replace("sides = [\"base\", \"twin\", \"head\"]", "sides = [\"base\", \"base\"]")
+        .replace("twin = \"twin\"", "twin = \"base\"")
+        .replace("resolution = { rps = 0.02 }", "resolution = { rps = 1.5, wall = 0.01 }")
+        .replace(", slice = \"{first} {rounds} {pieces}\"", ", slice = \"{first}\"");
     let refused = declared(&format!("{text}{fast}{full}{wrong}")).unwrap_err();
     for fault in [
         "ci.measure.com pare: a measurement's name holds only letters, digits, `_` and `-`",
         "ci.measure.com pare.too_long: \"soon\" is no time such as 90m or 2h",
         "ci.measure.com pare.file: names nothing",
-        "ci.measure.com pare.inputs.call: a brace outside {commit}, {base} and {call}, which the engine fills",
+        "ci.measure.com pare.inputs.call: a brace outside {commit}, {base}, {call}, {first}, {rounds}, {pieces}, \
+         which the engine fills",
+        "ci.measure.com pare.inputs: no input holds {rounds}, how many rounds the slice runs",
+        "ci.measure.com pare.inputs: no input holds {pieces}, the pieces the slice measures",
+        "ci.measure.com pare.sides: names at least three sides, the reference, the twin and one compared with them",
+        "ci.measure.com pare.sides: names base twice",
+        "ci.measure.com pare.twin: base is the reference too; the twin is a second copy of it, a side of its own",
+        "ci.measure.com pare.resolution.rps: 1.5 is no part above 0 and under 1, such as 0.02",
+        "ci.measure.com pare.resolution.wall: is none of metrics",
         "ci.measure.com pare.inputs: no input holds {call}, by which the engine finds the run it asked for",
         "ci.measure.com pare.inputs: no input holds {commit}, which is what is measured",
         "ci.measure.com pare.open: mode is given in inputs as well",
         "ci.measure.com pare.open: \"a b\" is not an input's name: letters, digits, `_` and `-`",
         "ci.measure.com pare.metrics: names no column that holds a metric",
+    ] {
+        assert!(refused.contains(fault), "{fault}\n\n{refused}");
+    }
+    let elsewhere = (measure.replace("reference = \"base\"", "reference = \"main\""))
+        .replace("slice = \"{first} {rounds} {pieces}\"", "slice = \"{rounds} {pieces}\"");
+    let refused = declared(&format!("{text}{fast}{full}{elsewhere}")).unwrap_err();
+    for fault in [
+        "ci.measure.compare.reference: \"main\" is none of sides",
+        "ci.measure.compare.inputs: no input holds {first}, the number of the slice's first round",
     ] {
         assert!(refused.contains(fault), "{fault}\n\n{refused}");
     }

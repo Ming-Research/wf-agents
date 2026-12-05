@@ -573,13 +573,16 @@ struct Request {
     lock: bool,
 }
 
-/// A measurement a request names: its name, and the inputs of its workflow it sets, left out where it sets none.
+/// A measurement a request names: its name, the inputs of its workflow it sets, left out where it sets none, and the
+/// resolution of each metric it sets in place of the declaration's, left out where it sets none.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MeasureAsked {
     name: String,
     #[serde(default)]
     inputs: BTreeMap<String, String>,
+    #[serde(default)]
+    resolution: BTreeMap<String, flow::agents::Resolution>,
 }
 
 /// What a request names, each test and check trimmed and taken once, a blank one left out, and each measurement in the
@@ -626,7 +629,14 @@ fn asked(input: &str) -> Result<Named, String> {
             }
             inputs.insert(input, value);
         }
-        measure.push(Measure { name, inputs });
+        let resolution = (asked.resolution.into_iter())
+            .map(|(metric, part)| (metric.trim().to_string(), part))
+            .collect();
+        measure.push(Measure {
+            name,
+            inputs,
+            resolution,
+        });
     }
     Ok(Named {
         tests: once(request.tests),
@@ -1518,6 +1528,7 @@ pub(crate) mod tests {
                 commit,
                 workflow: String::new(),
                 again: 0,
+                slice: 0,
                 measure: String::new(),
                 base: None,
                 steps: Vec::new(),
@@ -1680,15 +1691,16 @@ pub(crate) mod tests {
         }
     }
 
-    // The measurements a request names are names, in the order named, with the inputs each sets, and both are data: a
-    // name that holds a character a shell would treat specially, or white space inside it, is refused saying which, and
-    // so is an input's value with such a character, though a value may hold spaces; nothing is named then. A
-    // measurement named twice runs twice, as with other inputs it measures something else. Well under a millisecond
-    // alone; no other test holds what a measurement's name and its inputs may hold.
+    // The measurements a request names are names, in the order named, with the inputs each sets and the resolution of
+    // each metric it sets, and both are data: a name that holds a character a shell would treat specially, or white
+    // space inside it, is refused saying which, and so is an input's value with such a character, though a value may
+    // hold spaces; nothing is named then. A resolution is a number, which the host judges against the measurement's
+    // metrics. A measurement named twice runs twice, as with other inputs it measures something else. Well under a
+    // millisecond alone; no other test holds what a measurement's name, its inputs and its resolution may hold.
     #[test]
     fn a_request_names_measurements_with_their_inputs_and_none_that_a_shell_would_read_as_more_than_data() {
-        let input = r#"{"measure": [{"name": " compare ", "inputs": {"tests": "set get", "cpus": "0-15,16"}},
-            {"name": "compare"}]}"#;
+        let input = r#"{"measure": [{"name": " compare ", "inputs": {"tests": "set get", "cpus": "0-15,16"},
+            "resolution": {" rps ": 0.01}}, {"name": "compare"}]}"#;
         let named = asked(input).expect("read");
         let set = BTreeMap::from([
             ("cpus".to_string(), "0-15,16".to_string()),
@@ -1699,14 +1711,17 @@ pub(crate) mod tests {
             [
                 Measure {
                     name: "compare".to_string(),
-                    inputs: set
+                    inputs: set,
+                    resolution: BTreeMap::from([("rps".to_string(), flow::agents::Resolution(0.01))]),
                 },
                 Measure {
                     name: "compare".to_string(),
-                    inputs: BTreeMap::new()
+                    inputs: BTreeMap::new(),
+                    resolution: BTreeMap::new(),
                 },
             ]
         );
+        assert!(asked(r#"{"measure": [{"name": "m", "resolution": {"rps": "fine"}}]}"#).is_err());
         assert!(named.tests.is_empty() && named.checks.is_empty() && !named.is_empty());
         for wrong in [
             "a b", "a;b", "$HOME", "a`b`", "a\"b", "a'b", "a|b", "a&b", "a>b", "(a)", "a*", "a/b", "",

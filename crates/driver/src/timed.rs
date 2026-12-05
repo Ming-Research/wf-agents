@@ -1232,6 +1232,7 @@ mod tests {
             commit: "c".to_string(),
             workflow: workflow.to_string(),
             again: 0,
+            slice: 0,
             measure: String::new(),
             base: None,
             steps: Vec::new(),
@@ -1531,6 +1532,7 @@ mod tests {
                 commit: "c".to_string(),
                 workflow: "w.yml".to_string(),
                 again: 0,
+                slice: 0,
                 measure: String::new(),
                 base: None,
                 steps: Vec::new(),
@@ -1577,6 +1579,7 @@ mod tests {
                 commit: commit.to_string(),
                 workflow: workflow.to_string(),
                 again: 0,
+                slice: 0,
                 measure: String::new(),
                 base: None,
                 steps: Vec::new(),
@@ -1660,6 +1663,7 @@ mod tests {
             .iter()
             .map(|reading| Reading {
                 source: Source::Measure,
+                slice: 0,
                 measure: "compare".to_string(),
                 steps: (reading.steps.iter())
                     .map(|step| work::timed::Step {
@@ -1955,6 +1959,7 @@ mod tests {
             commit: "c".to_string(),
             workflow: "fast.yml".to_string(),
             again: 0,
+            slice: 0,
             measure: String::new(),
             base: Some(work::timed::Base {
                 commit: base.0.to_string(),

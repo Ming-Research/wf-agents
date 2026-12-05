@@ -210,6 +210,7 @@ async fn the_steps_a_run_measured_are_read_once_for_each_commit_with_its_time_it
             commit: commit.clone(),
             workflow: WORKFLOW.to_string(),
             again: 0,
+            slice: 0,
             measure: String::new(),
             jobs: Vec::new(),
             tests: Vec::new(),

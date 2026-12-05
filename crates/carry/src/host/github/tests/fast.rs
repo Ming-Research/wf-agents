@@ -1378,9 +1378,10 @@ async fn what_a_failed_test_said_is_kept_whole() {
 }
 
 /// The measurement `compare`, as the tests' project declares it where it measures: `measure.yml` on the machine
-/// `14900k`, which the installation has, given the commit, the commit the change began from, the call and both
-/// commits in one input, letting an agent set `passes`, and reporting the requests a second and the 99th percentile of
-/// each line in `bench.csv` of the artifact `measurement`.
+/// `14900k`, which the installation has, given the commit, the commit the change began from, the call, both commits in
+/// one input and the slice in another, letting an agent set `passes`, comparing the sides `base` (the reference),
+/// `twin` and `head`, and reporting the requests a second, which decide to 2 in a hundred, and the 99th percentile of
+/// each piece in `bench.csv` of the artifact `measurement`.
 pub(super) fn measuring(config: &mut Config) {
     let pairs = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
@@ -1390,11 +1391,16 @@ pub(super) fn measuring(config: &mut Config) {
         workflow: "measure.yml".to_string(),
         runner: "14900k".to_string(),
         too_long: "1m".to_string(),
+        sides: vec!["base".to_string(), "twin".to_string(), "head".to_string()],
+        reference: "base".to_string(),
+        twin: "twin".to_string(),
+        resolution: BTreeMap::from([("rps".to_string(), flow::agents::Resolution(0.02))]),
         inputs: pairs(&[
             ("commit", "{commit}"),
             ("base", "{base}"),
             ("call", "{call}"),
             ("revisions", "base={base} head={commit}"),
+            ("slice", "{first} {rounds} {pieces}"),
         ]),
         open: vec!["passes".to_string()],
         artifact: "measurement".to_string(),
@@ -1414,21 +1420,51 @@ pub(super) fn measured(names: &[&str]) -> Named {
             .map(|name| Measure {
                 name: name.to_string(),
                 inputs: BTreeMap::new(),
+                resolution: BTreeMap::new(),
             })
             .collect(),
         ..Named::default()
     }
 }
 
-/// What `bench.csv` holds of a run of the measurement `compare`: each line's requests a second and 99th percentile.
-pub(super) const BENCH: &str = "line,test,rps,p99_ms\nbase,set,150000,0.31\nhead,set,161000.5,0.29\n";
+/// The twin's requests a second over the base's 150,000 in six rounds running: its least under 1 and its greatest over.
+pub(super) const TWIN: [f64; 6] = [149900.0, 150100.0, 150000.0, 149950.0, 150050.0, 150000.0];
 
-/// What the run of `compare` uploads: the host's description beside `bench.csv`.
-pub(super) fn timings() -> Vec<(String, Vec<u8>)> {
+/// What `bench.csv` of a slice holds: a row of each side for each of its rounds and pieces, the base's requests a second
+/// 150,000, the twin's about it, and the head's those `head` gives in each round of 6 running; the 99th percentile
+/// 0.31 ms and the head's 0.29; every run a second.
+pub(super) fn bench(rounds: std::ops::RangeInclusive<u32>, pieces: &[&str], head: [f64; 6]) -> String {
+    let mut text = "side,round,piece,took,rps,p99_ms\n".to_string();
+    for round in rounds {
+        let at = ((round - 1) % 6) as usize;
+        for piece in pieces {
+            text.push_str(&format!("base,{round},{piece},1,150000,0.31\n"));
+            text.push_str(&format!("twin,{round},{piece},1,{},0.31\n", TWIN[at]));
+            text.push_str(&format!("head,{round},{piece},1,{},0.29\n", head[at]));
+        }
+    }
+    text
+}
+
+/// A head whose requests a second are 7.3 in a hundred over the base's in every round: told apart at the first look.
+pub(super) const FASTER: [f64; 6] = [161000.5; 6];
+
+/// What the first slice of `compare` writes: six rounds of the piece `set`, whose head is told apart at once.
+pub(super) fn first_slice() -> String {
+    bench(1..=6, &["set"], FASTER)
+}
+
+/// What a run of `compare` uploads: the host's description beside `bench.csv`.
+pub(super) fn uploaded(bench: &str) -> Vec<(String, Vec<u8>)> {
     vec![
         ("host.txt".to_string(), b"cpus: 32".to_vec()),
-        ("bench.csv".to_string(), BENCH.as_bytes().to_vec()),
+        ("bench.csv".to_string(), bench.as_bytes().to_vec()),
     ]
+}
+
+/// What the first slice of `compare` uploads, which ends every piece.
+pub(super) fn timings() -> Vec<(String, Vec<u8>)> {
+    uploaded(&first_slice())
 }
 
 /// Main moves on GitHub, as other works merge, and the host fetches it: its head now.
@@ -1455,11 +1491,13 @@ impl service::Clock for Standing {
     }
 }
 
-// A measurement named runs its workflow once, on main's file, with the inputs its declaration gives, the commit, the
-// commit the work's change began from (not main's head once main has moved on) and the run's own value filled in,
-// and the inputs the request sets beside them. What it said is its run, each job, and what it measured as the file
-// holds it, with each metric's unit. Milliseconds alone, a repository on disk and GitHub in memory; the one test of a
-// measurement's inputs and of how its result is said.
+// A measurement named runs its first slice, on main's file, with the inputs its declaration gives, the commit, the
+// commit the work's change began from (not main's head once main has moved on), the run's own value and the slice, its
+// first six rounds of every piece, filled in, and the inputs the request sets beside them. A slice that ends every piece
+// is its last. What it said is its slices and rounds, what it held, the resolution its comparisons were judged by, each
+// comparison and twin's line, how many ended as changed against chance, each slice's jobs, and what it measured as the
+// file holds it. Milliseconds alone, a repository on disk and GitHub in memory; the one test of a measurement's inputs
+// and of how its whole result is said.
 #[tokio::test]
 async fn a_measurement_named_runs_its_workflow_with_the_inputs_declared_and_set_and_what_it_measured_is_said() {
     // The machines read a clock that stands, so that what the measurement held of its machine is the same each run.
@@ -1482,13 +1520,28 @@ async fn a_measurement_named_runs_its_workflow_with_the_inputs_declared_and_set_
     assert_eq!(
         said,
         format!(
-            "The measurement compare ran measure.yml on the commit {head}, whose change began from {began} \
-             (https://github.example/actions/runs/1000): every job of it passed.\n\n\
-             It held the machine 14900k for 0 seconds, after waiting 0 seconds for its turn, and timed on 1 core(s); \
-             it stopped because its run finished and every job of it passed.\n\n\
-             The jobs:\n- bench: passed in 60 s https://github.example/checks/bench\n\n\
-             It wrote 2 rows to bench.csv, whose metrics are `p99_ms` in ms, `rps` in requests/s:\n```\n{}\n```",
-            BENCH.trim_end()
+            "The measurement compare ran measure.yml on the commit {head}, whose change began from {began}, in 1 \
+             slice(s), to 6 rounds: every job of every slice passed.\n\n\
+             It held the machine 14900k in 1 turn(s), 0 seconds in all, after waiting 0 seconds in all for them, and \
+             timed on 1 core(s). It stopped because every piece ended.\n\n\
+             `rps` is judged to 2 in a hundred of the reference's value, as the declaration gives it.\n\n\
+             The comparisons, each a side's value over the reference's, round by round, with the interval at 95 in a \
+             hundred of the median of those ratios, as parts in a hundred off 1:\n\
+             - set, `p99_ms`, head over base, 6 rounds: medians 0.29 over 0.31 ms; -6.45 to -6.45; reported, deciding \
+             nothing\n\
+             - set, `p99_ms`, twin over base, 6 rounds: medians 0.31 over 0.31 ms; +0.00 to +0.00; the twin: its \
+             interval holds 1\n\
+             - set, `rps`, head over base, 6 rounds: medians 161000.5 over 150000 requests/s; +7.33 to +7.33; higher\n\
+             - set, `rps`, twin over base, 6 rounds: medians 150000 over 150000 requests/s; -0.07 to +0.07; the twin: \
+             its interval holds 1\n\n\
+             1 of the 1 comparisons that decide ended higher or lower, and 0 of their twins' intervals held no 1 at \
+             their last look. Where nothing changed, chance alone ends about 0.03 of them higher or lower at the first \
+             look, and each later look adds a little to that.\n\n\
+             The jobs of slice 1, rounds 1 to 6 (https://github.example/actions/runs/1000):\n\
+             - bench: passed in 60 s https://github.example/checks/bench\n\n\
+             What the slices wrote to bench.csv, whose metrics are `p99_ms` in ms, `rps` in requests/s:\n\
+             Slice 1, 18 rows:\n```\n{}\n```",
+            first_slice().trim_end()
         )
     );
     assert_eq!(
@@ -1501,6 +1554,7 @@ async fn a_measurement_named_runs_its_workflow_with_the_inputs_declared_and_set_
                 ("call".to_string(), "<call>".to_string()),
                 ("commit".to_string(), head.clone()),
                 ("revisions".to_string(), format!("base={began} head={head}")),
+                ("slice".to_string(), "1 6 ".to_string()),
                 ("passes".to_string(), "6".to_string()),
             ],
         }]
@@ -1558,8 +1612,9 @@ async fn tests_and_measurements_named_together_run_the_fast_workflow_and_then_ea
 
 // A measurement the project cannot run is refused before anything is pushed or asked for, and the tests named beside
 // it are not run either: where the project declares none; and, every reason at once, a measurement it does not
-// declare, an input the measurement does not let an agent set, and a machine the installation lacks. Milliseconds
-// alone; the one test of what refuses a measurement named.
+// declare, an input the measurement does not let an agent set, a resolution of a metric it does not have or that is
+// no part above 0 and under 1, and a machine the installation lacks. Milliseconds alone; the one test of what refuses
+// a measurement named.
 #[tokio::test]
 async fn a_measurement_the_project_cannot_run_is_refused_before_anything_is_pushed_and_runs_no_test_either() {
     let with_tests = |named: Named| Named {
@@ -1580,14 +1635,20 @@ async fn a_measurement_the_project_cannot_run_is_refused_before_anything_is_push
     assert!(hub.github().asked().is_empty(), "nothing was pushed or asked");
     let hub = Hub::new().with(measuring);
     hub.committed().await;
-    let mut asked = with_tests(measured(&["startup", "compare"]));
+    let mut asked = with_tests(measured(&["startup", "compare", "compare"]));
     asked.measure[1].inputs.insert("mode".to_string(), "scale".to_string());
+    asked.measure[2].resolution = BTreeMap::from([
+        ("wall".to_string(), flow::agents::Resolution(0.01)),
+        ("rps".to_string(), flow::agents::Resolution(1.5)),
+    ]);
     let said = hub.named_check(&asked).await.unwrap().expect("said");
     assert_eq!(
         said,
         "Nothing was run: the project declares no measurement startup; it declares `compare`. Nothing was pushed.\n\
          Nothing was run: the measurement compare does not let you set `mode`; it lets you set `passes`. Nothing was \
-         pushed."
+         pushed.\n\
+         Nothing was run: the measurement compare cannot take the resolution set: 1.5 for rps is no part above 0 and \
+         under 1, such as 0.02; it has no metric wall, but `p99_ms`, `rps`. Nothing was pushed."
     );
     assert!(hub.github().asked().is_empty(), "nothing was pushed or asked");
     let hub = Hub::new()
@@ -1629,15 +1690,15 @@ async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_give
     let (said, ()) = tokio::join!(hub.named_check(&asked), stopped_once_asked(&hub, 1));
     tokio::time::resume();
     let said = said.expect("said").expect("run");
-    assert!(said.contains("not every job of it passed"), "{said}");
+    assert!(said.contains("not every job passed"), "{said}");
     assert!(
         said.contains(
-            "What it measured is not known, and the engine reads no log to guess it: the run did not complete within \
-             1 second, the time it may take, and the engine cancelled it."
+            "What slice 1 measured is not known, and the engine reads no log to guess it: the run did not complete \
+             within 1 second, the time it may take, and the engine cancelled it."
         ),
         "{said}"
     );
-    assert!(!said.contains("It wrote"), "{said}");
+    assert!(!said.contains("rows:"), "{said}");
     assert!(
         hub.github().asked().contains(&Asked::Cancel(1000)),
         "the run is cancelled"
@@ -1655,7 +1716,7 @@ async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_give
     );
     assert!(
         said.contains(
-            "What it measured is not known, and the engine reads no log to guess it: RUN-ARTIFACT-MISSING \
+            "What slice 1 measured is not known, and the engine reads no log to guess it: RUN-ARTIFACT-MISSING \
              measurement."
         ),
         "{said}"
@@ -1663,8 +1724,9 @@ async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_give
 }
 
 // A measurement whose job failed is said so, with the end of what its failed step printed, and what it measured all
-// the same where its file can be read; one whose file is not as its declaration says is said with why, and none of it
-// is given. Milliseconds alone; the one test of a failed measurement and of a file refused.
+// the same where its file can be read, though a slice that failed judges nothing; one whose file is not as its
+// declaration says is said with why, and none of it is given. Milliseconds alone; the one test of a failed
+// measurement and of a file refused.
 #[tokio::test]
 async fn a_failed_measurement_is_said_with_its_step_and_a_file_not_as_declared_is_said_with_why() {
     let hub = Hub::new().with(measuring);
@@ -1677,13 +1739,18 @@ async fn a_failed_measurement_is_said_with_its_step_and_a_file_not_as_declared_i
     );
     hub.github().logged(7, &clippy_log());
     let said = hub.named_check(&measured(&["compare"])).await.unwrap().expect("run");
+    assert!(said.contains("not every job passed, as the jobs below say"), "{said}");
     assert!(
-        said.contains("not every job of it passed, as its jobs below say"),
+        said.contains("It stopped because the run of slice 1 finished and a job of it did not pass."),
         "{said}"
     );
     assert!(said.contains("- bench: failed (failure)"), "{said}");
     assert!(said.contains("The end of what its failed step printed:"), "{said}");
-    assert!(said.contains("It wrote 2 rows to bench.csv"), "{said}");
+    assert!(said.contains("Slice 1, 18 rows:"), "{said}");
+    assert!(
+        !said.contains("The comparisons"),
+        "a failed slice judges nothing: {said}"
+    );
     let hub = Hub::new().with(measuring);
     let head = hub.committed().await;
     let wrong = vec![("bench.csv".to_string(), b"line,rps\nbase,fast\n".to_vec())];
@@ -1696,9 +1763,17 @@ async fn a_failed_measurement_is_said_with_its_step_and_a_file_not_as_declared_i
     let said = hub.named_check(&measured(&["compare"])).await.unwrap().expect("run");
     assert!(
         said.contains(
-            "What it measured is not known, and the engine reads no log to guess it: RUN-ARTIFACT-UNREAD measurement: \
-             bench.csv has no column p99_ms, which the measurement's declaration names as a metric."
+            "What slice 1 measured is not known, and the engine reads no log to guess it: RUN-ARTIFACT-UNREAD \
+             measurement: bench.csv is not as the measurement's contract says:\n- it has no column side"
         ),
+        "{said}"
+    );
+    assert!(
+        said.contains("- it has no column p99_ms, which every file of a measurement, or its declaration, names"),
+        "{said}"
+    );
+    assert!(
+        said.contains("It stopped because the run of slice 1 finished, and what it measured could not be read."),
         "{said}"
     );
     assert!(!said.contains("base,fast"), "{said}");
@@ -1764,13 +1839,13 @@ async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_
         firn.github().finish_runs();
         whitefoot_asks.await
     });
-    assert!(firn_said.unwrap().expect("read").contains("every job of it passed"));
     assert!(
-        whitefoot_said
+        firn_said
             .unwrap()
             .expect("read")
-            .contains("It wrote 2 rows to bench.csv")
+            .contains("every job of every slice passed")
     );
+    assert!(whitefoot_said.unwrap().expect("read").contains("Slice 1, 18 rows:"));
     assert_eq!(whitefoot.dispatched().len(), 1);
     while let Ok(message) = came.try_recv() {
         if let service::Message::Along { along, .. } = message {
@@ -1822,7 +1897,12 @@ async fn a_measurement_on_githubs_own_machines_waits_for_no_other() {
         _ = &mut one_asks => panic!("its run goes on"),
         said = other.named_check(&asked) => said,
     };
-    assert!(other_said.unwrap().expect("read").contains("every job of it passed"));
+    assert!(
+        other_said
+            .unwrap()
+            .expect("read")
+            .contains("every job of every slice passed")
+    );
 }
 
 // A fast run on a machine a measurement holds may wait in the machine's gate, and that wait is the measurement's: it is

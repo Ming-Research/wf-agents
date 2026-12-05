@@ -1,7 +1,8 @@
 //! The base of the carriers: each module of the carriers that, with its tests, uses nothing of the carriers outside
 //! this crate. A module whose code or tests use the carriers above is in the crate `carry`, which is built on this one
 //! and names its public modules again as its own. What is here is what a round of the agents' program is run with
-//! and read as; nothing here runs git, reaches the project's host or starts the agents' program.
+//! and read as, and what a measurement's rows are judged by; nothing here runs git, reaches the project's host or
+//! starts the agents' program.
 //!
 //! - [`settings`]: the installation's settings, read from `install.toml`, and the settings a text names given with
 //!   their values.
@@ -19,6 +20,8 @@
 //! - [`failure`]: the kind of cause of a round that failed, told apart by the fields the program's stream names the
 //!   service's errors in and by the words of what it reported.
 //! - [`returns`]: what came back, read in the form of return of its flow against the cell it was entered for.
+//! - [`comparing`]: what a measurement's rows are judged by: the interval of each comparison's ratios, when each piece
+//!   ends, which rounds and pieces the next slice runs, and where the measurement stops for its time.
 
 #![cfg_attr(
     test,
@@ -30,6 +33,7 @@ extern crate test_support;
 
 pub mod account;
 pub mod cli;
+pub mod comparing;
 mod cost;
 pub mod failure;
 pub mod guard;

@@ -17,6 +17,7 @@ fn run(source: Source, commit: &str, time: u64, unit: &str, millis: u64) -> Read
         commit: "c".to_string(),
         workflow: "fast.yml".to_string(),
         again: 0,
+        slice: 0,
         measure: String::new(),
         base: Some(Base {
             commit: commit.to_string(),

@@ -5395,6 +5395,7 @@ mod tests {
             commit: "c0ffee".to_string(),
             workflow: "ci.yml".to_string(),
             again: 0,
+            slice: 0,
             measure: String::new(),
             base: None,
             steps: Vec::new(),

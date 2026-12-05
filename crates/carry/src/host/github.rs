@@ -19,10 +19,10 @@
 //! once the run's result is read; the work's own branch and its pull request are the check's. Where no commit is named,
 //! what the worktree holds that is not committed is said, and nothing is pushed. Each measurement it names is run by
 //! the workflow the project declares for it, on that commit, with the one the work's change began from among its inputs
-//! where the declaration puts it, one after the other and after the fast workflow where tests or checks are named too;
-//! on a machine of the project's own each waits for its turn, one measurement at a time there across the projects
-//! (`machines`). A workflow the project cannot run, or a measurement it does not declare as named, is refused before
-//! anything is pushed. A request that names no test, no check and no measurement runs nothing.
+//! where the declaration puts it, one after the other and after the fast workflow where tests or checks are named too,
+//! each in slices; on a machine of the project's own each slice waits for its turn, one slice at a time there across
+//! the projects (`machines`). A workflow the project cannot run, or a measurement it does not declare as named, is
+//! refused before anything is pushed. A request that names no test, no check and no measurement runs nothing.
 //!
 //! - `app`: the engine's GitHub App, as which every call of GitHub is made, pushes and fetches as well.
 //! - `api`: what is asked of GitHub besides pushing and fetching, and `gh`, which asks it with the `gh` command line.
@@ -33,7 +33,7 @@
 //! - `looks`: the looks at a workflow's runs, which every wait for a run of that workflow shares.
 //! - `looking`: what the check of the settings reads of GitHub for a project, by the reads the engine makes.
 //! - `machines`: the turns on the machines measurements run on, which every project's host shares.
-//! - `metrics`: what a measurement's run measured, as the CSV file it uploads holds it.
+//! - `metrics`: what a slice of a measurement measured, its CSV file read by the measurement's contract.
 //! - `nightly`: the workflows the project's schedule runs on main, whose latest results the engine reads and never runs.
 //! - `fake`: GitHub for the tests, with a bare repository on disk to push to.
 

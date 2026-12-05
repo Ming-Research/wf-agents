@@ -401,6 +401,8 @@ const EXPECTED_BESIDE: &[&str] = &[
     "agents/tools/run_tests.toml: request.properties.measure.items.properties.inputs (0 lines name it)",
     "agents/tools/run_tests.toml: request.properties.measure.items.properties.inputs.additionalProperties (0 lines name it)",
     "agents/tools/run_tests.toml: request.properties.measure.items.properties.name (0 lines name it)",
+    "agents/tools/run_tests.toml: request.properties.measure.items.properties.resolution (0 lines name it)",
+    "agents/tools/run_tests.toml: request.properties.measure.items.properties.resolution.additionalProperties (0 lines name it)",
     "agents/tools/run_tests.toml: request.properties.tests (0 lines name it)",
     "agents/tools/run_tests.toml: request.properties.tests.items (0 lines name it)",
     "agents/tools/version.toml: request (0 lines name it)",
@@ -420,12 +422,14 @@ const EXPECTED_BESIDE: &[&str] = &[
 ];
 
 // Each is a table whose keys are names the declaration gives, so that a planted key is a name and not an unknown field:
-// the measurements (`ci.measure`) and the inputs and metrics of each, the project's files, its settings (`project`), its
-// environment variables, and the words said of a change to each protected path (`protected.say`).
+// the measurements (`ci.measure`) and the inputs, metrics and resolutions of each (a resolution's key that is no metric
+// is refused as none of metrics), the project's files, its settings (`project`), its environment variables, and the
+// words said of a change to each protected path (`protected.say`).
 const EXPECTED_DECLARATION: &[&str] = &[
     "wf-agents.toml: ci.measure (0 lines name it)",
     "wf-agents.toml: ci.measure.<name>.inputs (0 lines name it)",
     "wf-agents.toml: ci.measure.<name>.metrics (0 lines name it)",
+    "wf-agents.toml: ci.measure.<name>.resolution (0 lines name it)",
     "wf-agents.toml: environment (0 lines name it)",
     "wf-agents.toml: files (0 lines name it)",
     "wf-agents.toml: project (0 lines name it)",

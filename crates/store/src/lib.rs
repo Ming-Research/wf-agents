@@ -146,8 +146,8 @@ impl HoldEnd {
     }
 }
 
-/// A turn on a machine that one measurement at a time runs on, which a measurement of a work asked for, and what came of
-/// it as the engine saw it; the table `machine_holds` says what each field is.
+/// A turn on a machine that one slice of a measurement at a time runs on, which a slice of a measurement of a work
+/// asked for, and what came of it as the engine saw it; the table `machine_holds` says what each field is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MachineHold {
     pub work: WorkNumber,

@@ -1971,8 +1971,10 @@ mod tests {
         let slow = good.replace("too_long = \"2h\"", "too_long = \"two hours\"").replace(
             "\n[pull_request]\n",
             "\n[ci.measure.bench]\nabout = \"the commit\"\nworkflow = \"bench.yml\"\nrunner = \"14900k\"\n\
-             too_long = \"30\"\ninputs = { commit = \"{commit}\", call = \"{call}\" }\nartifact = \"measurement\"\n\
-             file = \"bench.csv\"\nmetrics = { seconds = \"s\" }\n\n[pull_request]\n",
+             too_long = \"30\"\nsides = [\"base\", \"twin\", \"head\"]\nreference = \"base\"\ntwin = \"twin\"\n\
+             resolution = { seconds = 0.02 }\n\
+             inputs = { commit = \"{commit}\", call = \"{call}\", slice = \"{first} {rounds} {pieces}\" }\n\
+             artifact = \"measurement\"\nfile = \"bench.csv\"\nmetrics = { seconds = \"s\" }\n\n[pull_request]\n",
         );
         assert_ne!(slow, good, "the declaration names the limits that are replaced");
         with_project(&mut settings, dir.path(), "untimed", Some(&slow), false);

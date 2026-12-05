@@ -81,6 +81,8 @@ struct Kept {
     runners: Option<Runners>,
     /// Whether the runs by hand start and go on until they are finished or cancelled, as a run that takes minutes.
     going: bool,
+    /// How many runs by hand are asked for before those that go on as `going` says, where only later ones do.
+    going_after: Option<usize>,
     /// Whether a cancel takes no effect when it is asked, as GitHub's does not at once: the run goes on until a test
     /// finishes or cancels it.
     holds_cancel: bool,
@@ -410,6 +412,12 @@ impl Fake {
     /// Has every run by hand asked for from now on start and go on until it is finished or cancelled.
     pub(crate) fn runs_go_on(&self) {
         self.kept().going = true;
+    }
+
+    /// As [`Fake::runs_go_on`] for the runs by hand asked for after the first `runs`, which complete as they are asked
+    /// for: for a test of a measurement whose later slice goes on.
+    pub(crate) fn runs_go_on_after(&self, runs: usize) {
+        self.kept().going_after = Some(runs);
     }
 
     /// Has a cancel of a run take no effect when it is asked, as GitHub's does not at once: the run is asked to be
@@ -1079,7 +1087,8 @@ impl Api for Fake {
         if kept.another_call {
             made.push(("another".to_string(), true));
         }
-        let (ran, going, requeued) = (!kept.queued && !kept.requeued, kept.going, kept.requeued);
+        let after = kept.going_after.is_some_and(|runs| kept.runs.len() >= runs);
+        let (ran, going, requeued) = (!kept.queued && !kept.requeued, kept.going || after, kept.requeued);
         for (call, another) in made {
             let id = 1000 + kept.runs.len() as u64;
             let nth = (kept.runs.iter())
