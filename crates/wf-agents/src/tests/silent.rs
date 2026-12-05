@@ -1253,7 +1253,7 @@ fn refuse_wide_tokens(tokens: &[TokenTree]) -> Result<(), String> {
                 refuse_wide_cfg(&file)?;
             }
         }
-        if let TokenTree::Group(group) = token {
+        if let TokenTree::Group(group) = token && group.delimiter() != Delimiter::Bracket {
             refuse_wide_tokens(&inside(group))?;
         }
     }
