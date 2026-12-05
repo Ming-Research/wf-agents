@@ -64,4 +64,26 @@ change under either outcome.
 
 ## Results
 
-Not yet measured. The numbers are added here, with the run ids, after the probe runs.
+Measured (measured) on 6ef7c7eaa by the probe, in two `run_tests` runs: 47505022474 and 47505025011. Each run gives five
+rounds; round 0 is the first in the run. Medians over the five rounds, in milliseconds:
+
+| phase | run 47505022474 | run 47505025011 |
+|---|---|---|
+| 1. git listing of all crate sources | 1.65 | 1.60 |
+| 2. rest of the listing (declared paths, two `tracked` calls) | 3.93 | 3.83 |
+| 3. reading the 653 sources | 7.05 | 7.16 |
+| 4. text prefilter over the 653 sources | 14.34 | 14.67 |
+| 5. lexing the 82 candidates (2,284,338 bytes) | 39.34 | 39.94 |
+| 6. lexing all 653 sources (scale only) | 240.13 | 248.70 |
+| 7. syn parse of the candidates | 138.15 | 148.90 |
+| 8. `read_declarations` over the candidates | 163.21 | 181.52 |
+| 9. whole `test_module_check` | 194.46 | 214.36 |
+
+The whole check ran between 193 and 293 ms over the ten rounds, so one reading of it can sit over 200 ms.
+
+Against the criterion above: phases 1 to 5 come to 66.3 ms and 67.2 ms, under 100 ms. Phase 7 is 0.71 and 0.69 of phase 9,
+over one half. Neither rejection holds, so the token-level finder is built. Its lexing cost is the 39 to 40 ms of phase 5;
+phase 6 shows what lexing every source would cost, so the finder lexes only the candidates.
+
+The 82 candidates are the sources that pass `may_declare_test_module`. A grep count made before the probe gave 80
+(counted, rough). The probe's count is the one used here.
