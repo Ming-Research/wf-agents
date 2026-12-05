@@ -99,7 +99,8 @@ of each part.
    file. The search takes time in two to the power of the atoms: on the test binary, one reading each, the worst shape
    took 0.45 s at thirteen atoms, 0.96 s at fourteen, 2.0 s at fifteen and 4.4 s at sixteen, and seventeen atoms ran
    past 9 s. At the limit the worst shape took 0.216 s at twelve atoms and 0.023 s at eight (run 47456676515; one
-   reading each). Cargo's target
+   reading each). A doubling estimate had put eight atoms at about 0.014 s; that estimate was too low, since a small
+   predicate carries a fixed cost. Cargo's target
    directories
    (`examples`, `benches`, `tests` and `src/bin`) count as roots only beside a `Cargo.toml`. An inline
    `#[cfg(test)] mod tests { }` does not make its file a test file. A `mod` declared inside a test context is a test
