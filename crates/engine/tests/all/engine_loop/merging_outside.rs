@@ -114,8 +114,8 @@ fn a_merge_outside_the_engine_is_taken_by_a_work_whose_merge_round_failed_and_wa
 }
 
 // The same work whose merge request the engine sent and has no answer to takes it too: it is the owner's word that the
-// pull request merged. Once the engine's own request is known to have landed, the work ends as merged, not as merged
-// outside, and it is refused, changing nothing.
+// pull request merged. Once the engine's own request is known to have landed, the work has ended as merged, not as
+// merged outside, and it is refused, changing nothing.
 #[test]
 fn a_merge_outside_the_engine_is_refused_once_the_engines_own_merge_landed_and_not_while_it_has_no_answer() {
     let sent = Event::MergeSent {
@@ -136,6 +136,7 @@ fn a_merge_outside_the_engine_is_refused_once_the_engines_own_merge_landed_and_n
     w.on(sent);
     w.on(landed);
     w.on(failed_in_passing(merge));
+    assert_eq!(w.decision(), decide::Decision::Ended(decide::End::Merged));
     assert_eq!(w.refused(outside()), Refused::AlreadyStopped);
 }
 

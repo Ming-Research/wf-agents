@@ -41,8 +41,12 @@ The deciding code reads a work's whole records each time it decides, and keeps n
 - rejected: an agent proposed a reading of the records kept and added to as each record comes; the owner rejected it, because the deciding code stays a function of flow, configuration and records alone, and a kept reading is a second state that must agree with them.
 
 ### decision a-work-is-ended-only-when-no-round-of-it-is-under-way
-A cancelled work, or one merged outside the engine, has ended only once no run of it is open and no round of it is under way; until then it is shown as moving, and no pause is added to it.
+A cancelled work, one merged outside the engine or one whose merge landed has ended only once no run of it is open and no round is under way; until then the first two show as moving and take no pause.
 - replaced: Ending a cancelled work at once, the round being stopped finishing after, was on main; the owner changed it, because ended should mean that nothing of the work is running, in the walk, the reading and the release of the workspace alike.
+
+### decision a-landed-merge-ends-the-work-as-merged
+A work whose merge request is known to have landed on main has ended as merged once its open runs are abandoned and no round is under way, whatever became of the merge round.
+- replaced: Ending a work as merged only when its merge round finished was on main; the owner changed it, because a merge round that failed after the merge landed left the work open, main's new head ran the cells before it again, and neither a cancel nor a merge outside the engine could end it.
 
 ### decision a-work-at-its-last-cell-waits-for-the-people-who-write-what-runs-it
 A work at its last cell, which nothing new runs, waits for a new version of a block that runs it where a person or an outside source writes that block; it is stalled only where cells alone write them.

@@ -157,6 +157,9 @@ pub enum Abandoning {
     Cancelled,
     /// Its item was ended as merged by a pull request outside the engine.
     MergedOutside,
+    /// The merge request the engine sent for the work landed on main, so that what its run was still to do is no more
+    /// than what the work's end lets go of.
+    MergeLanded,
     /// Its cell is skipped now, or is no longer in the flow.
     NoLongerApplies,
     /// The owner turned to this cell before it, by a new version of this block, and the cell is to run first: the
@@ -216,11 +219,12 @@ pub fn decide(flow: &Flow, records: &Records) -> Decision {
 }
 
 /// How a work on these records ended, as the walk reads an end, by the last cell of its flow alone: merged, where that
-/// cell has a run that finished; else cancelled or merged outside the engine, whichever stands, where no run of the
-/// work is open and no round of it is under way, a round being stopped included; none where it has not ended. So a
-/// work that ended is read as ended from its records and its flow's last cell, whatever else that flow holds, and
-/// nothing of it is running (decisions a-work-that-ended-stays-on-its-version and
-/// a-work-is-ended-only-when-no-round-of-it-is-under-way).
+/// cell has a run that finished; else, where no run of the work is open and no round of it is under way, a round being
+/// stopped included, merged where a merge request the engine sent landed, else cancelled or merged outside the engine,
+/// whichever stands; none where it has not ended. So a work that ended is read as ended from its records and its flow's
+/// last cell, whatever else that flow holds, and nothing of it is running (decisions
+/// a-work-that-ended-stays-on-its-version, a-work-is-ended-only-when-no-round-of-it-is-under-way and
+/// a-landed-merge-ends-the-work-as-merged).
 pub fn ended(last: &CellId, records: &Records) -> Option<End> {
     let finished = |run| records.finished.iter().any(|f| f.run == run);
     if (records.started.iter()).any(|s| &s.cell == last && finished(s.run)) {
@@ -231,9 +235,16 @@ pub fn ended(last: &CellId, records: &Records) -> Option<End> {
     if open {
         return None;
     }
-    // Only a work that was stopped is asked whether a round of it is still under way: it has ended once the round
-    // being stopped has.
-    stopped_as(records).filter(|_| !round_under_way(records))
+    // Only a work that was stopped, or whose merge landed, is asked whether a round of it is still under way: it has
+    // ended once the round being stopped, or the merge round that is to return, has. A merge round that returned
+    // finishing nothing leaves the work merged all the same: the merge is on main.
+    if round_under_way(records) {
+        return None;
+    }
+    records
+        .merge_landed()
+        .map(|_| End::Merged)
+        .or_else(|| stopped_as(records))
 }
 
 /// How a work on these records that a person stopped from outside, and a round of which is still under way, ends once
@@ -266,14 +277,27 @@ fn round_under_way(records: &Records) -> bool {
 }
 
 /// Where a work on these records that ended as `end` says ended: at its cancel that stands, at its end as merged by a
-/// pull request outside the engine, or at its merge's finish, the last finish of all; none where the records hold no
-/// such entry. The engine lets go of what the work holds outside from there, and the page says when the work ended by
-/// the time of it.
+/// pull request outside the engine, or at its merge's finish, the last finish of all; where the merge landed, at the
+/// latest of that, the landing and the ends of the rounds and of the runs after it, so that nothing the failure of the
+/// merge round added, nor what a cell before the merge did on records kept before a landed merge ended a work, is read
+/// as after the end; none where the records hold no such entry. The engine lets go of what the work holds outside from
+/// there, and the page says when the work ended by the time of it.
 pub fn ended_at(end: End, records: &Records) -> Option<Seq> {
     match end {
         End::Cancelled => records.cancelled(),
         End::MergedOutside => records.merged_outside().map(|outside| outside.at),
-        End::Merged => records.finished.iter().map(|f| f.at).max(),
+        End::Merged => {
+            let finish = records.finished.iter().map(|f| f.at).max();
+            match records.merge_landed() {
+                Some(landing) => (records.returned.iter())
+                    .map(|r| r.at)
+                    .chain(records.abandoned.iter().map(|a| a.at))
+                    .chain(finish)
+                    .chain([landing])
+                    .max(),
+                None => finish,
+            }
+        }
     }
 }
 
@@ -307,6 +331,17 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
             } else {
                 Abandoning::Cancelled
             },
+        };
+    }
+    // A work whose merge landed has nothing more to run: each run of it that is open with no round under way is
+    // abandoned, and its calls are withdrawn with it. A round under way is the merge round, which is left to return.
+    if records.merge_landed().is_some()
+        && let Some(run) = walk.runs.values().find(|r| r.at_rest())
+    {
+        return Decision::Abandon {
+            cell: run.started.cell.clone(),
+            run: run.started.run,
+            because: Abandoning::MergeLanded,
         };
     }
     // One round of a work at a time: a round being stopped is under way until it has ended, and nothing else begins.

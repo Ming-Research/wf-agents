@@ -17,6 +17,8 @@ mod held;
 mod held_two;
 mod limits;
 mod marking;
+mod merge_landed;
+mod merge_landed_orders;
 mod merging_outside;
 mod must_write;
 mod named_tests;

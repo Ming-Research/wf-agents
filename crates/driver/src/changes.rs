@@ -15,12 +15,12 @@
 //! not ended. A work whose last cell has a run open, which merges as it finishes, is held to it as if it had merged: it
 //! is not made to depend on an item that has not ended, and an item it depends on is not reopened. A work with a round
 //! of its last cell under way, whose merge is being made, is not cancelled: the merge counts if it lands, and a cancel
-//! is judged again once the round has ended. Nor is one whose merge request the engine sent and has no answer to, or
-//! whose answer is that it landed: the merge may be on main, and what the engine records must be what main holds. A
-//! cancel is judged again once the request is answered as not landed, which the next round of the merge does by reading
-//! the pull request. An end as merged outside the engine is refused only while a round of the last cell is under way or
-//! the engine's own merge is known to have landed (which ends the work as merged); a work whose merge failed, and waits
-//! for a retry or for the owner, or whose request is in doubt, takes it.
+//! is judged again once the round has ended. Nor is one whose merge request the engine sent and has no answer to: the
+//! merge may be on main, and what the engine records must be what main holds. A cancel is judged again once the request
+//! is answered as not landed, which the next round of the merge does by reading the pull request. A work whose merge
+//! request is known to have landed has ended as merged, and takes no change. An end as merged outside the engine is
+//! refused only while a round of the last cell is under way or the work has ended; a work whose merge failed, and
+//! waits for a retry or for the owner, or whose request is in doubt, takes it.
 //!
 //! An item's dependency on another may be made that other's main one ([`ItemChange::Main`]): the store keeps which one
 //! is main, and moves it as the dependencies and the cancels move it (crate `store`, [`store::Mains`]). An act is
@@ -80,9 +80,6 @@ pub struct Planned {
     /// Whether, of that run, the latest merge request the engine sent has no answer, or its answer is that it landed:
     /// the merge may be on main ([`work::Work::merge_may_have_landed`]).
     pub merge_may_have_landed: bool,
-    /// Whether, of that run, the latest merge request the engine sent is known to have landed
-    /// ([`work::Work::merge_landed`]).
-    pub merge_landed: bool,
     /// How its work ended, where it has.
     pub ended: Option<End>,
     /// Whether its work's end is letting go of what it held, which a reopen would leave half done.
@@ -110,9 +107,6 @@ pub enum Unchangeable {
     /// The engine sent a merge request for its work's pull request and has no answer to it: the merge may be on main, so
     /// a cancel is not taken. The next round of the merge reads the pull request, which answers the request.
     MergeInDoubt,
-    /// The engine's merge request for its work's pull request landed, and the work ends as merged once its merge round
-    /// has finished: it is not cancelled, and is not ended as merged outside the engine.
-    MergeLanded,
     /// Its work has made its branch: what an item continues is what its branch was made from.
     Placed,
     /// It would depend on an item that depends on it already, by this way: from the item it was to depend on,
@@ -423,14 +417,10 @@ pub fn merge_under_way(flow: &Compiled, work: &Work) -> bool {
 }
 
 /// Whether the merge of a work whose last cell has a run open may be on main: a merge request the engine sent has no
-/// answer, or the answer of one is that it landed ([`Unchangeable::MergeInDoubt`], [`Unchangeable::MergeLanded`]).
+/// answer, or the answer of one is that it landed ([`Unchangeable::MergeInDoubt`]); a work whose merge landed ends as
+/// merged, which every change refuses ([`Unchangeable::Ended`]).
 pub fn merge_may_have_landed(flow: &Compiled, work: &Work) -> bool {
     merging(flow, work) && work.merge_may_have_landed()
-}
-
-/// Whether the merge of a work whose last cell has a run open is known to have landed on main.
-pub fn merge_landed(flow: &Compiled, work: &Work) -> bool {
-    merging(flow, work) && work.merge_landed()
 }
 
 /// Whether the work has made its branch: a run of a cell whose act starts a work has handed in its return. A run that
@@ -488,12 +478,10 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
     }
     match asked {
         Asked::Cancel if planned.merge_under_way => refused(Unchangeable::MergeUnderWay),
-        Asked::Cancel if planned.merge_landed => refused(Unchangeable::MergeLanded),
         Asked::Cancel if planned.merge_may_have_landed => refused(Unchangeable::MergeInDoubt),
         Asked::Reopen | Asked::Cancel => Ok(true),
         Asked::MergedOutside(pull) if *pull == 0 => Err(Refused::BadPull),
         Asked::MergedOutside(_) if planned.merge_under_way => refused(Unchangeable::MergeUnderWay),
-        Asked::MergedOutside(_) if planned.merge_landed => refused(Unchangeable::MergeLanded),
         Asked::MergedOutside(_) => Ok(true),
         Asked::Item(change) => match change {
             ItemChange::Title(title) if title.trim().is_empty() => Err(Refused::BlankTitle),

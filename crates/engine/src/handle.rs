@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use decide::run::{self, Answer, Failure, Pausing, Requires, Step, Told, Unmet};
 use decide::{
     Abandoned, BlockId, CellId, Cleared, Decision, Done, End, Finished, Follow, FollowCause, HaltId, Halted, Heard,
-    Held, LetGo, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn, Reach, ReadMark, Retry, Returned, Room, Round,
-    RunId, Seq, Started, Waited, Who, Write, Written, decide, decide_in, hold_in, told,
+    Held, LetGo, MergeSent, MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn, Reach, ReadMark,
+    Retry, Returned, Room, Round, RunId, Seq, Started, Waited, Who, Write, Written, decide, decide_in, hold_in, told,
 };
 use flow::{Compiled, Kind};
 
@@ -17,8 +17,8 @@ use crate::handed_in;
 use crate::remark::{self, NoRemark};
 use crate::spoken;
 use work::{
-    Ask, Back, BeganOn, Filled, ForkBegan, Forked, Given, Halt, Left, LeftBehind, Measured, MergeSent, MergeSettled,
-    Merged, Moment, Pinged, Pulled, Ran, SaidSession, Session, ShortOfTime, Taken, Talked, Time, Timed, Work,
+    Ask, Back, BeganOn, Filled, ForkBegan, Forked, Given, Halt, Left, LeftBehind, Measured, Merged, Moment, Pinged,
+    Pulled, Ran, SaidSession, Session, ShortOfTime, Taken, Talked, Time, Timed, Work,
 };
 
 /// Takes one thing that happened to the work, at the time the driver's clock gives, and gives what is to be done for
@@ -551,18 +551,16 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         }
         Event::MergedOutside { pull, why } => {
             // A work that has ended, or is stopped, takes no merge outside the engine. Nor does one whose last cell has
-            // a round under way, which merges the work as it ends, or whose merge the engine made and landed, which
-            // ends the work as merged once its round has finished. One whose merge failed and waits, or whose request
-            // has no answer, takes it: its run is abandoned, as a cancel's is.
-            let last = flow.flow.cells().last();
-            let under_way = last.is_some_and(|last| work.run_under_way(&last.id).is_some());
-            let landed = last.is_some_and(|last| {
-                let r = &work.records;
-                (r.started.iter()).any(|s| s.cell == last.id && !r.abandoned.iter().any(|a| a.run == s.run))
-                    && work.merge_landed()
-            });
+            // a round under way, which merges the work as it ends. One whose merge landed ends as merged as the walk
+            // next reads it, which is as this is handled. One whose merge failed and waits, or whose request has no
+            // answer, takes it: its run is abandoned, as a cancel's is.
+            let under_way = flow
+                .flow
+                .cells()
+                .last()
+                .is_some_and(|last| work.run_under_way(&last.id).is_some());
             let ended = matches!(decide(&flow.flow, &work.records), Decision::Ended(_));
-            if work.records.stopped().is_some() || ended || under_way || landed {
+            if work.records.stopped().is_some() || ended || under_way || work.records.merge_landed().is_some() {
                 return Err(Refused::AlreadyStopped);
             }
             let at = work.tick();
@@ -1055,29 +1053,31 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
         }
         Event::MergeSent { pull, checked } => {
             let at = work.tick();
-            work.merge_sent.push(MergeSent { at, pull, checked });
+            work.records.merge_sent.push(MergeSent { at, pull, checked });
         }
         Event::MergeSettled { pull, checked, landed } => {
             // The latest request for this pull request that has no answer and asked to merge the commit is the one
             // answered: said where there is none, nothing is kept.
-            let unanswered = (work.merge_sent.iter().rev())
-                .find(|m| m.pull == pull && m.checked == checked && !work.merge_settled.iter().any(|s| s.sent == m.at))
+            let unanswered = (work.records.merge_sent.iter().rev())
+                .find(|m| {
+                    m.pull == pull && m.checked == checked && !work.records.merge_settled.iter().any(|s| s.sent == m.at)
+                })
                 .map(|m| m.at);
             if let Some(sent) = unanswered {
                 let at = work.tick();
-                work.merge_settled.push(MergeSettled { at, sent, landed });
+                work.records.merge_settled.push(MergeSettled { at, sent, landed });
             }
         }
         Event::MergesNotLanded { pull } => {
             // Each request for this pull request that has no answer is answered, the earliest first, in an entry of its
             // own: said where none waits, nothing is kept.
-            let unanswered: Vec<Seq> = (work.merge_sent.iter())
-                .filter(|m| m.pull == pull && !work.merge_settled.iter().any(|s| s.sent == m.at))
+            let unanswered: Vec<Seq> = (work.records.merge_sent.iter())
+                .filter(|m| m.pull == pull && !work.records.merge_settled.iter().any(|s| s.sent == m.at))
                 .map(|m| m.at)
                 .collect();
             for sent in unanswered {
                 let at = work.tick();
-                work.merge_settled.push(MergeSettled {
+                work.records.merge_settled.push(MergeSettled {
                     at,
                     sent,
                     landed: false,

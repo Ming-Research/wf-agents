@@ -297,10 +297,6 @@ fn unchangeable_words(item: ItemNumber, why: &Unchangeable) -> String {
              the request, so let the work go on; to keep it from merging, close its pull request on GitHub first, let the \
              work go on so that the merge reads that, and cancel it then"
         ),
-        Unchangeable::MergeLanded => format!(
-            "the merge of the work of {item} has landed on main, so it is neither cancelled nor ended as merged outside \
-             the engine: the work ends as merged once its round of the merge has finished"
-        ),
         Unchangeable::Merging(on) => format!(
             "the work of {item} is merging, and a merged item depends on nothing that has not ended: {item} cannot \
              depend on {on}, which has not ended"
@@ -477,7 +473,7 @@ mod tests {
         let item = ItemNumber(7);
         let on = ItemNumber(3);
         let n = |numbers: &[u64]| numbers.iter().map(|n| ItemNumber(*n)).collect::<Vec<_>>();
-        let cases: [(Unchangeable, &[&str]); 17] = [
+        let cases: [(Unchangeable, &[&str]); 16] = [
             (Unchangeable::Ended(End::Merged), &["#7 has merged", "takes no change"]),
             (
                 Unchangeable::Ended(End::MergedOutside),
@@ -498,13 +494,6 @@ mod tests {
                     "does not know whether it landed",
                     "asks GitHub what became of the request",
                     "close its pull request on GitHub first",
-                ],
-            ),
-            (
-                Unchangeable::MergeLanded,
-                &[
-                    "merge of the work of #7 has landed on main",
-                    "neither cancelled nor ended as merged outside",
                 ],
             ),
             (
@@ -556,7 +545,7 @@ mod tests {
             says(&words, parts);
             all.insert(words);
         }
-        assert_eq!(all.len(), 17, "two reasons are said alike: {all:?}");
+        assert_eq!(all.len(), 16, "two reasons are said alike: {all:?}");
     }
 
     #[test]

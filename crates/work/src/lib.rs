@@ -95,10 +95,6 @@ pub struct Work {
     /// Each merge the engine made of the work's branch, with the commit the check judged and the commit the merge
     /// landed, in order.
     pub merges: Vec<Merged>,
-    /// Each merge request the engine sent for the work's pull request, in order, kept before the request was sent.
-    pub merge_sent: Vec<MergeSent>,
-    /// Each time the engine learned for certain whether a merge request it sent landed, in order.
-    pub merge_settled: Vec<MergeSettled>,
     /// Why the work's item was cancelled, by the place of each cancel, as whoever cancelled it said; none for a cancel
     /// where nothing was said, as one kept before a cancel said why.
     pub why_cancelled: BTreeMap<Seq, String>,
@@ -208,8 +204,6 @@ impl Work {
             short_of_time,
             pulls,
             merges,
-            merge_sent,
-            merge_settled,
             why_cancelled,
             why_reopened,
             flows,
@@ -243,8 +237,6 @@ impl Work {
             short_of_time: short_of_time.clone(),
             pulls: pulls.clone(),
             merges: merges.clone(),
-            merge_sent: merge_sent.clone(),
-            merge_settled: merge_settled.clone(),
             why_cancelled: why_cancelled.clone(),
             why_reopened: why_reopened.clone(),
             flows: flows.clone(),
@@ -306,6 +298,8 @@ impl Work {
             .chain(r.follows.iter().map(|e| e.at))
             .chain(r.clears.iter().map(|e| e.at))
             .chain(r.read_marks.iter().map(|e| e.at))
+            .chain(r.merge_sent.iter().map(|e| e.at))
+            .chain(r.merge_settled.iter().map(|e| e.at))
             .chain(self.sessions.iter().map(|s| s.at))
             .chain(self.filled.iter().map(|f| f.at))
             .chain(self.ran.iter().map(|r| r.at))
@@ -320,8 +314,6 @@ impl Work {
             .chain(self.short_of_time.iter().map(|s| s.at))
             .chain(self.pulls.iter().map(|p| p.at))
             .chain(self.merges.iter().map(|m| m.at))
-            .chain(self.merge_sent.iter().map(|m| m.at))
-            .chain(self.merge_settled.iter().map(|m| m.at))
             .chain(self.flows.iter().map(|f| f.at))
             .chain(self.kept_time.iter().map(|k| k.at))
             .chain(self.talked.iter().map(|t| t.at))
@@ -395,17 +387,13 @@ impl Work {
     /// none. Every request counts, not the latest alone: a request left with no answer stays in doubt however a later
     /// one was answered, until the host says what became of it.
     pub fn merge_may_have_landed(&self) -> bool {
-        self.merge_sent.iter().any(|sent| {
-            self.merge_settled
+        let r = &self.records;
+        r.merge_sent.iter().any(|sent| {
+            r.merge_settled
                 .iter()
                 .find(|s| s.sent == sent.at)
                 .is_none_or(|s| s.landed)
         })
-    }
-
-    /// Whether a merge request the engine sent for the work is known to have landed.
-    pub fn merge_landed(&self) -> bool {
-        self.merge_settled.iter().any(|s| s.landed)
     }
 
     /// Whether a round of the work or a tool run for it is under way: a round began and has not ended, whatever became
@@ -461,30 +449,6 @@ pub struct Merged {
     pub checked: String,
     /// The commit the merge landed on main, whole.
     pub commit: String,
-}
-
-/// A merge request the engine sent for the work's pull request, kept before the request was sent: the pull request's
-/// number on the host and the commit the check judged, which the request asks to merge. What came of it is in
-/// [`MergeSettled`], once the engine knows for certain. A [`Merged`] is another thing: the commit main came to, kept
-/// once main's head was read.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MergeSent {
-    /// The place of the entry in the order of what happened to the work.
-    pub at: Seq,
-    pub pull: u64,
-    /// The commit the check judged, whole.
-    pub checked: String,
-}
-
-/// The engine learned for certain whether the merge request kept at `sent` landed: the host answered that it merged or
-/// refused it, or a later read of the pull request found it merged, or not merged.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MergeSettled {
-    /// The place of the entry in the order of what happened to the work.
-    pub at: Seq,
-    /// The place of the merge request it answers.
-    pub sent: Seq,
-    pub landed: bool,
 }
 
 /// A time, as whatever drives the engine reads its clock: milliseconds since the start of 1970. The engine reads no
@@ -944,55 +908,55 @@ mod tests {
     // with no answer stays in doubt where a later one was answered as not landed.
     #[test]
     fn a_merge_request_may_have_landed_until_it_is_answered_as_not_landed() {
-        let sent = |at, pull| MergeSent {
+        let sent = |at, pull| decide::MergeSent {
             at: Seq(at),
             pull,
             checked: "abc".to_string(),
         };
-        let settled = |at, sent, landed| MergeSettled {
+        let settled = |at, sent, landed| decide::MergeSettled {
             at: Seq(at),
             sent: Seq(sent),
             landed,
         };
         let mut work = Work::default();
         assert!(!work.merge_may_have_landed(), "no request was sent");
-        assert!(!work.merge_landed());
-        work.merge_sent.push(sent(3, 7));
+        assert!(work.records.merge_landed().is_none());
+        work.records.merge_sent.push(sent(3, 7));
         assert!(work.merge_may_have_landed(), "no answer");
-        assert!(!work.merge_landed(), "no answer is no landing known");
-        work.merge_settled.push(settled(4, 3, false));
+        assert!(work.records.merge_landed().is_none(), "no answer is no landing known");
+        work.records.merge_settled.push(settled(4, 3, false));
         assert!(!work.merge_may_have_landed(), "answered as not landed");
         // A second request is unanswered: the answer to the first does not count for it.
-        work.merge_sent.push(sent(5, 7));
+        work.records.merge_sent.push(sent(5, 7));
         assert!(work.merge_may_have_landed());
-        work.merge_settled.push(settled(6, 5, true));
+        work.records.merge_settled.push(settled(6, 5, true));
         assert!(work.merge_may_have_landed(), "answered as landed");
-        assert!(work.merge_landed());
+        assert!(work.records.merge_landed().is_some());
         // An earlier request with no answer is in doubt where a later one was answered as not landed, and where it was
         // answered as landed too.
         let mut work = Work::default();
-        work.merge_sent.push(sent(3, 7));
-        work.merge_sent.push(sent(5, 7));
-        work.merge_settled.push(settled(6, 5, false));
+        work.records.merge_sent.push(sent(3, 7));
+        work.records.merge_sent.push(sent(5, 7));
+        work.records.merge_settled.push(settled(6, 5, false));
         assert!(work.merge_may_have_landed(), "the first has no answer");
-        assert!(!work.merge_landed());
-        work.merge_settled.push(settled(7, 3, true));
+        assert!(work.records.merge_landed().is_none());
+        work.records.merge_settled.push(settled(7, 3, true));
         assert!(
-            work.merge_landed(),
+            work.records.merge_landed().is_some(),
             "the first landed, though the later one is the latest"
         );
         let mut work = Work::default();
-        work.merge_sent.push(sent(3, 7));
-        work.merge_settled.push(settled(4, 3, false));
-        work.merge_sent.push(sent(5, 7));
-        work.merge_settled.push(settled(6, 5, false));
+        work.records.merge_sent.push(sent(3, 7));
+        work.records.merge_settled.push(settled(4, 3, false));
+        work.records.merge_sent.push(sent(5, 7));
+        work.records.merge_settled.push(settled(6, 5, false));
         assert!(!work.merge_may_have_landed(), "every request is answered as not landed");
-        assert!(!work.merge_landed());
+        assert!(work.records.merge_landed().is_none());
         let mut work = Work::default();
-        work.merge_sent.push(sent(3, 7));
-        work.merge_sent.push(sent(5, 7));
-        work.merge_settled.push(settled(6, 5, true));
-        work.merge_settled.push(settled(7, 3, true));
+        work.records.merge_sent.push(sent(3, 7));
+        work.records.merge_sent.push(sent(5, 7));
+        work.records.merge_settled.push(settled(6, 5, true));
+        work.records.merge_settled.push(settled(7, 3, true));
         assert_eq!(
             work.tick(),
             Seq(8),

@@ -1123,12 +1123,14 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
         landed: false,
     });
     d.on(sent());
-    let requests: Vec<(u64, &str)> = (d.work.merge_sent.iter())
+    let requests: Vec<(u64, &str)> = (d.work.records.merge_sent.iter())
         .map(|m| (m.pull, m.checked.as_str()))
         .collect();
     assert_eq!(requests, [(7, "0123abc"), (7, "0123abc")]);
-    let answers: Vec<(decide::Seq, bool)> = (d.work.merge_settled.iter()).map(|s| (s.sent, s.landed)).collect();
-    assert_eq!(answers, [(d.work.merge_sent[0].at, false)]);
+    let answers: Vec<(decide::Seq, bool)> = (d.work.records.merge_settled.iter())
+        .map(|s| (s.sent, s.landed))
+        .collect();
+    assert_eq!(answers, [(d.work.records.merge_sent[0].at, false)]);
     assert!(d.work.merge_may_have_landed(), "the second request has no answer");
     let kept = &d.work.timed[0].reading;
     let jobs: Vec<(&str, Option<u64>, Option<bool>, bool)> = (kept.jobs.iter())

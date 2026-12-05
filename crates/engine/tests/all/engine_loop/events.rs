@@ -356,8 +356,8 @@ fn a_merge_request_and_its_answer_are_kept_each_at_a_place_of_its_own_and_an_ans
     // An answer with no request is kept for none.
     let before = w.work.clone();
     assert_eq!(w.on(settled(7, "c0ffee", false)), vec![]);
-    assert!(w.work.merge_settled.is_empty());
-    assert_eq!(w.work.merge_sent, before.merge_sent);
+    assert!(w.work.records.merge_settled.is_empty());
+    assert_eq!(w.work.records.merge_sent, before.records.merge_sent);
     assert_eq!(w.on(sent(7, "c0ffee")), vec![]);
     let first = w.work.tick().0 - 1;
     assert_eq!(w.work.moments.len(), moments + 1, "kept as a moment of its own");
@@ -365,13 +365,13 @@ fn a_merge_request_and_its_answer_are_kept_each_at_a_place_of_its_own_and_an_ans
     // An answer for another commit, or another pull request, is the answer of no request.
     w.on(settled(7, "beef", true));
     w.on(settled(8, "c0ffee", true));
-    assert!(w.work.merge_settled.is_empty());
+    assert!(w.work.records.merge_settled.is_empty());
     // An answer for the commit the request asked for answers it, once.
     w.on(settled(7, "c0ffee", false));
     let answered = w.work.tick().0 - 1;
     w.on(settled(7, "c0ffee", true));
     assert_eq!(w.work.tick().0 - 1, answered, "answered once");
-    let kept: Vec<(u64, u64, bool)> = (w.work.merge_settled.iter())
+    let kept: Vec<(u64, u64, bool)> = (w.work.records.merge_settled.iter())
         .map(|s| (s.at.0, s.sent.0, s.landed))
         .collect();
     assert_eq!(kept, [(answered, first, false)]);
@@ -379,7 +379,7 @@ fn a_merge_request_and_its_answer_are_kept_each_at_a_place_of_its_own_and_an_ans
     // A second request is another request, and its answer says it landed.
     w.on(sent(7, "c0ffee"));
     w.on(settled(7, "c0ffee", true));
-    assert!(w.work.merge_landed());
+    assert!(w.work.records.merge_landed().is_some());
     assert_eq!(w.work.records.started.len(), started, "no cell runs for it");
 }
 
@@ -400,7 +400,11 @@ fn what_the_host_says_of_requests_with_cut_answers_leaves_each_request_with_its_
         checked: "c0ffee".to_string(),
         landed,
     };
-    let answers = |w: &W| -> Vec<(u64, bool)> { (w.work.merge_settled.iter()).map(|s| (s.sent.0, s.landed)).collect() };
+    let answers = |w: &W| -> Vec<(u64, bool)> {
+        (w.work.records.merge_settled.iter())
+            .map(|s| (s.sent.0, s.landed))
+            .collect()
+    };
     // Said where no request waits, nothing is kept.
     let before = w.work.clone();
     assert_eq!(w.on(Event::MergesNotLanded { pull: 7 }), vec![]);
@@ -422,7 +426,7 @@ fn what_the_host_says_of_requests_with_cut_answers_leaves_each_request_with_its_
     assert!(w.work.merge_may_have_landed());
     w.on(settled(true));
     assert_eq!(answers(&w), [(second, false), (first, true)], "then the first");
-    assert!(w.work.merge_landed());
+    assert!(w.work.records.merge_landed().is_some());
     // A pull request merges once: no other request of it landed, and a request of another pull request is its own.
     w.on(sent(7));
     let third = w.work.tick().0 - 1;
@@ -432,7 +436,7 @@ fn what_the_host_says_of_requests_with_cut_answers_leaves_each_request_with_its_
         [(second, false), (first, true), (third, false)],
         "one entry for each request that had none, and none for the other pull request's"
     );
-    assert!(w.work.merge_sent.iter().any(|m| m.at.0 == other));
+    assert!(w.work.records.merge_sent.iter().any(|m| m.at.0 == other));
     assert_eq!(w.on(Event::MergesNotLanded { pull: 7 }), vec![]);
     assert_eq!(answers(&w).len(), 3, "said again, it keeps nothing");
 }
@@ -458,8 +462,10 @@ fn a_request_that_merges_answers_the_earlier_requests_of_the_pull_request_as_not
     assert!(w.work.merge_may_have_landed());
     w.on(settled(true));
     w.on(Event::MergesNotLanded { pull: 7 });
-    let kept: Vec<(bool, u64)> = (w.work.merge_settled.iter()).map(|s| (s.landed, s.sent.0)).collect();
-    let (first, second) = (w.work.merge_sent[0].at.0, w.work.merge_sent[1].at.0);
+    let kept: Vec<(bool, u64)> = (w.work.records.merge_settled.iter())
+        .map(|s| (s.landed, s.sent.0))
+        .collect();
+    let (first, second) = (w.work.records.merge_sent[0].at.0, w.work.records.merge_sent[1].at.0);
     assert_eq!(kept, [(true, second), (false, first)]);
     // Late shown: the request that failed is answered not landed, then the earlier one landed.
     let (mut w, ..) = W::requested();
@@ -468,8 +474,10 @@ fn a_request_that_merges_answers_the_earlier_requests_of_the_pull_request_as_not
     w.on(settled(false));
     w.on(settled(true));
     w.on(Event::MergesNotLanded { pull: 7 });
-    let kept: Vec<(bool, u64)> = (w.work.merge_settled.iter()).map(|s| (s.landed, s.sent.0)).collect();
-    let (first, second) = (w.work.merge_sent[0].at.0, w.work.merge_sent[1].at.0);
+    let kept: Vec<(bool, u64)> = (w.work.records.merge_settled.iter())
+        .map(|s| (s.landed, s.sent.0))
+        .collect();
+    let (first, second) = (w.work.records.merge_sent[0].at.0, w.work.records.merge_sent[1].at.0);
     assert_eq!(kept, [(false, second), (true, first)]);
 }
 

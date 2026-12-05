@@ -99,6 +99,14 @@ pub struct Records {
     /// engine kept marks have none, and read so. Whether a message is read is worked out beside the records, from these and the messages' own places.
     #[serde(default)]
     pub read_marks: Vec<ReadMark>,
+    /// Each merge request the engine sent for the work's pull request, in order, kept before the request was sent.
+    /// Records kept before the engine kept them have none, and read so.
+    #[serde(default)]
+    pub merge_sent: Vec<MergeSent>,
+    /// Each time the engine learned for certain whether a merge request it sent landed, in order. Records kept before
+    /// the engine kept them have none, and read so.
+    #[serde(default)]
+    pub merge_settled: Vec<MergeSettled>,
 }
 
 impl Records {
@@ -178,6 +186,8 @@ impl Records {
             follows: kept(&self.follows, |e| e.at, place),
             clears: kept(&self.clears, |e| e.at, place),
             read_marks: kept(&self.read_marks, |e| e.at, place),
+            merge_sent: kept(&self.merge_sent, |e| e.at, place),
+            merge_settled: kept(&self.merge_settled, |e| e.at, place),
         }
     }
 
@@ -215,6 +225,8 @@ impl Records {
             .chain(self.follows.iter().map(|e| e.at))
             .chain(self.clears.iter().map(|e| e.at))
             .chain(self.read_marks.iter().map(|e| e.at))
+            .chain(self.merge_sent.iter().map(|e| e.at))
+            .chain(self.merge_settled.iter().map(|e| e.at))
             .chain(self.cancels.iter().copied())
             .chain(self.reopens.iter().copied())
             .chain(self.outside_merges.iter().map(|e| e.at))
@@ -261,6 +273,12 @@ impl Records {
     /// The merge outside the engine that stands, if the work's item was ended by one.
     pub fn merged_outside(&self) -> Option<&OutsideMerge> {
         self.outside_merges.iter().max_by_key(|e| e.at)
+    }
+
+    /// Where the engine learned for certain that a merge request it sent for the work landed on main: the first such
+    /// answer. A pull request merges once, so no other request lands after it.
+    pub fn merge_landed(&self) -> Option<Seq> {
+        self.merge_settled.iter().filter(|s| s.landed).map(|s| s.at).min()
     }
 
     /// Where a person stopped the work from outside, so that nothing of it goes on: the cancel that stands, or the
@@ -566,6 +584,29 @@ pub struct OutsideMerge {
     pub at: Seq,
     pub pull: u64,
     pub why: Option<String>,
+}
+
+/// A merge request the engine sent for the work's pull request, kept before the request was sent: the pull request's
+/// number on the host and the commit the check judged, which the request asks to merge. What came of it is in
+/// [`MergeSettled`], once the engine knows for certain.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeSent {
+    /// The place of the entry in the order of what happened to the work.
+    pub at: Seq,
+    pub pull: u64,
+    /// The commit the check judged, whole.
+    pub checked: String,
+}
+
+/// The engine learned for certain whether the merge request kept at `sent` landed: the host answered that it merged or
+/// refused it, or a later read of the pull request found it merged, or not merged.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeSettled {
+    /// The place of the entry in the order of what happened to the work.
+    pub at: Seq,
+    /// The place of the merge request it answers.
+    pub sent: Seq,
+    pub landed: bool,
 }
 
 /// What the owner's clear reached.

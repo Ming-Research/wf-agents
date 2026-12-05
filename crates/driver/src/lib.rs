@@ -1594,7 +1594,6 @@ impl Driver {
                     item: Item::new(adding, now, first.clone(), Vec::new()),
                     merging: false,
                     merge_may_have_landed: false,
-                    merge_landed: false,
                     merge_under_way: false,
                     ended: None,
                     letting_go: false,
@@ -1696,7 +1695,6 @@ impl Driver {
                     merging: changes::merging(&held.flow, &held.work),
                     merge_under_way: changes::merge_under_way(&held.flow, &held.work),
                     merge_may_have_landed: changes::merge_may_have_landed(&held.flow, &held.work),
-                    merge_landed: changes::merge_landed(&held.flow, &held.work),
                     ended: match held.standing {
                         Standing::Ended(end) => Some(end),
                         _ => None,

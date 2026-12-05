@@ -170,7 +170,7 @@ fn kept_count(event: &Event) -> fn(&work::Work) -> usize {
     match event {
         Event::BeganOn { .. } => |work| work.began_on.len(),
         // default: the other event a carrier waits to see kept is the merge request the engine sends.
-        _ => |work| work.merge_sent.len(),
+        _ => |work| work.records.merge_sent.len(),
     }
 }
 
