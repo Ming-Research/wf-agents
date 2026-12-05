@@ -83,7 +83,8 @@ of each part.
    <why this value is right>` on its line or in the comment lines that end directly above it, and an empty reason, a
    doc comment or a blank line between does not count. Which sources are tests is read from `[tests].paths` of
    `wf-agents.toml` by each guard, never listed again; a declaration, a file or a source that cannot be read or
-   parsed, and no source at all, fail the guard, and no file or function is exempt by name. The silent test,
+   parsed, a source with a `cfg` of more than twelve atoms, and no source at all, fail the guard, and no file or
+   function is exempt by name. The silent test,
    `no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why`, checks the default reasons. Its
    sibling `every_test_module_is_a_declared_test_path` checks that each test module the crates declare by
    `#[cfg(test)] mod name;` (found by name beside the declaring file; a directory module means every tracked file
@@ -93,7 +94,12 @@ of each part.
    A source that is a test whole by `#![cfg(..)]` fails it too, wherever a module declares it. A `cfg` counts when it
    holds in a test build and in no other build, read with Rust's meaning of `not`, `all` and `any`: `test`, `any(test)`,
    `not(not(test))` and `all(test, ..)` count, `not(test)` and `any(test, ..)` do not. A predicate that holds in no
-   build, such as `all(test, feature = "x", not(feature = "x"))`, does not count either. Cargo's target directories
+   build, such as `all(test, feature = "x", not(feature = "x"))`, does not count either. The guard reads a `cfg` by
+   searching over its atoms, `test` counted, and a predicate of more than twelve atoms fails the guard, which names its
+   file. The search takes time in two to the power of the atoms: on the test binary, one reading each, the worst shape
+   took 0.45 s at thirteen atoms, 0.96 s at fourteen, 2.0 s at fifteen and 4.4 s at sixteen, and seventeen atoms ran
+   past 9 s. Twelve atoms come to about 0.2 s by that growth; that is an estimate, not a measurement. Cargo's target
+   directories
    (`examples`, `benches`, `tests` and `src/bin`) count as roots only beside a `Cargo.toml`. An inline
    `#[cfg(test)] mod tests { }` does not make its file a test file. A `mod` declared inside a test context is a test
    module too: a test item, a test impl or trait item, or a statement, expression, match arm, struct-expression field or

@@ -23,7 +23,8 @@
 //! Which sources are tests is read from the project's declaration (`[tests].paths` of `wf-agents.toml`, as the engine
 //! reads it): the files `git ls-files` gives under `crates/` less those its `tests.rs` and `tests/` patterns name, less
 //! each file a `#[cfg(test)] mod name;` names. A declaration, a file or a source that cannot be read, a source
-//! that does not parse, and no source at all, stop the guard. It reports every place in one message.
+//! that does not parse, a source with a `cfg` predicate of more atoms than `TEST_CFG_ATOMS`, and no source at all,
+//! stop the guard. It reports every place in one message.
 //!
 //! Its test `no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why` checks only that claim. Its
 //! test `every_test_module_is_a_declared_test_path` checks that each test module that a crate declares by
@@ -45,7 +46,7 @@ use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
     Arm, Attribute, Block, Expr, ExprAssign, ExprCall, ExprIf, ExprLet, ExprLit, ExprMatch, ExprMethodCall, ExprPath,
-    ExprWhile, FieldValue, ImplItem, Item, ItemMod, Lit, Local, Macro, Meta, MetaNameValue, Pat, Stmt, Token,
+    ExprWhile, FieldValue, File, ImplItem, Item, ItemMod, Lit, Local, Macro, Meta, MetaNameValue, Pat, Stmt, Token,
     TraitItem, Type, Variant,
 };
 
@@ -186,6 +187,11 @@ fn comment_lines(text: &str, stream: TokenStream) -> Result<Vec<String>, String>
     Ok(rows.into_iter().map(|row| row.into_iter().collect()).collect())
 }
 
+/// The most atoms a `cfg` predicate may have, `test` among them, that the guard reads. Reading one searches over its
+/// atoms, in time two to the power of their number at most, so a file with a predicate over this many stops the guard,
+/// which names the file. The cost of the limit is in docs/testing.md.
+const TEST_CFG_ATOMS: usize = 12;
+
 /// Whether the attributes mark a test: `#[test]`, a test attribute of a runtime (`#[tokio::test]`), or a `cfg` that
 /// holds only in a test build, as `#[cfg(test)]` and `#[cfg(all(test, ..))]` do, which `#[cfg(not(test))]` does not.
 fn is_test(attrs: &[Attribute]) -> bool {
@@ -200,16 +206,57 @@ fn is_test(attrs: &[Attribute]) -> bool {
 /// Whether a `cfg` predicate holds only in a test build: some build with `test` makes it hold, and no build without
 /// `test` does. A build gives each atom of the predicate one value, the same wherever the atom is written, so every
 /// assignment of the atoms is a build. `test`, `any(test)`, `not(not(test))` and `all(test, ..)` hold only in a test
-/// build; `not(test)`, `any(test, ..)`, and a predicate that holds in no build, do not.
+/// build; `not(test)`, `any(test, ..)`, and a predicate that holds in no build, do not. The search is over the atoms,
+/// so `refuse_wide_cfg` stops the guard on a predicate of more than `TEST_CFG_ATOMS` atoms before it gets here.
 fn test_only(predicate: &Meta) -> bool {
     // `known[0]` is the atom `test`: `Some(true)` asks about builds with `test`, `Some(false)` about builds without it.
-    let mut atoms = vec!["test".to_string()];
-    atom_names(predicate, &mut atoms);
+    let atoms = atoms_of(predicate);
     let mut known = vec![None; atoms.len()];
     known[0] = Some(true);
     let in_test = can_be(predicate, true, &atoms, &known);
     known[0] = Some(false);
     in_test && !can_be(predicate, true, &atoms, &known)
+}
+
+/// The atoms of a predicate, `test` first, each once.
+fn atoms_of(predicate: &Meta) -> Vec<String> {
+    let mut atoms = vec!["test".to_string()];
+    atom_names(predicate, &mut atoms);
+    atoms
+}
+
+/// The first `cfg` attribute whose predicate has more atoms than `TEST_CFG_ATOMS`, with its atom count.
+#[derive(Default)]
+struct OverLimit(Option<usize>);
+
+impl<'ast> Visit<'ast> for OverLimit {
+    fn visit_attribute(&mut self, attr: &'ast Attribute) {
+        let Meta::List(list) = &attr.meta else {
+            return;
+        };
+        if self.0.is_some() || !list.path.is_ident("cfg") {
+            return;
+        }
+        if let Ok(meta) = list.parse_args::<Meta>() {
+            let atoms = atoms_of(&meta).len();
+            if atoms > TEST_CFG_ATOMS {
+                self.0 = Some(atoms);
+            }
+        }
+    }
+}
+
+/// Stops the reading of a file that has a `cfg` predicate of more atoms than `TEST_CFG_ATOMS`, as a source that does
+/// not parse stops it.
+fn refuse_wide_cfg(file: &File) -> Result<(), String> {
+    let mut over = OverLimit::default();
+    over.visit_file(file);
+    match over.0 {
+        Some(atoms) => Err(format!(
+            "a `cfg` predicate has {atoms} atoms, more than the guard reads ({TEST_CFG_ATOMS})"
+        )),
+        None => Ok(()),
+    }
 }
 
 /// The operator of a `cfg` predicate and its operands: `not` of one predicate, or `all` or `any` of any number. Any
@@ -917,7 +964,8 @@ struct Scan {
 /// Reads a source, or says why it does not parse. A test whole is a test module, so the modules it declares are test
 /// modules too and are recorded; its findings are not checked.
 fn scan(text: &str) -> Result<Scan, String> {
-    let file = syn::parse_file(text).map_err(|e| format!("{e} (line {})", e.span().start().line))?;
+    let file = syn::parse_file(text).map_err(|e| format!("it does not parse: {e} (line {})", e.span().start().line))?;
+    refuse_wide_cfg(&file)?;
     let test = is_test(&file.attrs);
     let mut finder = Finder {
         testing: usize::from(test),
@@ -1042,19 +1090,19 @@ fn sources_of(root: &Path, tests: &[String]) -> Vec<PathBuf> {
     tracked(root, &specs)
 }
 
-/// Each of `files` read and scanned, or the guard stopped where one does not parse.
+/// Each of `files` read and scanned, or the guard stopped where one cannot be read.
 fn read_scans(files: &[PathBuf]) -> Vec<(&PathBuf, Scan)> {
     read_with(files, scan)
 }
 
-/// Each of `files` read by `read`, or the guard stopped where one does not parse.
+/// Each of `files` read by `read`, or the guard stopped where one cannot be read; the message names the file.
 fn read_with(files: &[PathBuf], read: fn(&str) -> Result<Scan, String>) -> Vec<(&PathBuf, Scan)> {
     let mut scanned: Vec<(&PathBuf, Scan)> = Vec::new();
     for path in files {
         let text = text_of(path);
         match read(&text) {
             Ok(one) => scanned.push((path, one)),
-            Err(why) => panic!("{}: does not parse: {why}", path.display()),
+            Err(why) => panic!("{}: {why}", path.display()),
         }
     }
     scanned
@@ -1063,7 +1111,8 @@ fn read_with(files: &[PathBuf], read: fn(&str) -> Result<Scan, String>) -> Vec<(
 /// The modules a source declares as tests, and whether it is a test whole, as `scan` gives them. It does not search
 /// for findings, and it does not visit an item whose lines hold no `mod` word, since such an item declares no module.
 fn read_declarations(text: &str) -> Result<Scan, String> {
-    let file = syn::parse_file(text).map_err(|e| format!("{e} (line {})", e.span().start().line))?;
+    let file = syn::parse_file(text).map_err(|e| format!("it does not parse: {e} (line {})", e.span().start().line))?;
+    refuse_wide_cfg(&file)?;
     let test = is_test(&file.attrs);
     let mut finder = Finder {
         testing: usize::from(test),
