@@ -454,8 +454,10 @@ impl Scanner {
 
     /// After `#[cfg(test)]`: where it marks `mod <name>;`, the module's name, whose file is a test whole. Other
     /// attributes may stand between them; a `#[path = "..."]` among them names the file instead. A `#[path]` that is
-    /// no plain text names no file, so the module is read as code and what its file holds is checked.
+    /// no plain text names no file, so the module is read as code and what its file holds is checked. A module inside
+    /// a block is no test module here; its line is kept in `inside_blocks` instead.
     fn test_module(&mut self) {
+        let line = self.line(self.at);
         let mut i = self.at;
         let blank = |i: &mut usize, s: &Scanner| {
             while s.get(*i).is_some_and(char::is_whitespace) {
@@ -499,6 +501,12 @@ impl Scanner {
         let name: String = self.chars[begins..i].iter().collect();
         blank(&mut i, self);
         if self.get(i) != Some(';') || name.is_empty() {
+            return;
+        }
+        // Rust takes the file of a module declared inside a block from that block's directory, which this scan does not
+        // follow, so the guard stops on the module rather than list a file that may be the wrong one.
+        if !self.open.is_empty() {
+            self.scanned.inside_blocks.push(line);
             return;
         }
         match path {
@@ -913,6 +921,13 @@ fn without_test_files(all: Vec<PathBuf>) -> Vec<(PathBuf, Scanned)> {
         .collect();
     let mut tests: Vec<PathBuf> = Vec::new();
     for (path, s) in &scanned {
+        if let Some(line) = s.inside_blocks.first() {
+            panic!(
+                "{}:{line}: a test module declared inside a block; Rust takes its file from the block's directory, \
+                 which this guard does not follow, so declare it at the top of its file",
+                path.display()
+            );
+        }
         // A module declared with a `#[path]` is the file the path names, and the directory named after that file.
         if let Some(dir) = path.parent() {
             for file in s.test_paths.iter().map(|rel| dir.join(rel)) {

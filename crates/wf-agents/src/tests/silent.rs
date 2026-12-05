@@ -179,12 +179,12 @@ fn blank_block_comments(rows: &mut [Vec<char>]) {
 }
 
 /// The lines of the source with what is not a comment blanked where it could look like one: the text of each literal,
-/// and the block comments. A source that cannot be read as tokens is said so.
-fn comment_lines(text: &str, stream: TokenStream) -> Result<Vec<String>, String> {
+/// and the block comments.
+fn comment_lines(text: &str, stream: TokenStream) -> Vec<String> {
     let mut rows: Vec<Vec<char>> = text.split('\n').map(|line| line.chars().collect()).collect();
     blank_literals(stream, &mut rows);
     blank_block_comments(&mut rows);
-    Ok(rows.into_iter().map(|row| row.into_iter().collect()).collect())
+    rows.into_iter().map(|row| row.into_iter().collect()).collect()
 }
 
 /// The most atoms a `cfg` predicate may have, `test` among them, that the guard reads. Reading one searches over its
@@ -993,7 +993,7 @@ fn scan(text: &str) -> Result<Scan, String> {
     let mut missing: Vec<(usize, String)> = if finder.found.is_empty() {
         Vec::new()
     } else {
-        let owned = comment_lines(text, stream)?;
+        let owned = comment_lines(text, stream);
         let lines: Vec<&str> = owned.iter().map(String::as_str).collect();
         (finder.found.into_iter())
             .filter(|(line, _)| !reasoned(&lines, *line))
@@ -1205,21 +1205,27 @@ fn dir_name(path: &Path, up: usize) -> &str {
 }
 
 /// Whether a source is a mod-rs file, as the Rust reference names them, so that its modules are in its own directory:
-/// a `mod.rs`, a `build.rs`, or a crate root. A crate root is `src/lib.rs` or `src/main.rs`, a file of a target
-/// directory (see `target_dir`), or a `main.rs` in a directory of such a target.
+/// a `mod.rs`, a `build.rs`, or a crate root. A crate root is `src/lib.rs` or `src/main.rs` of a package (see
+/// `in_package_src`), a file of a target directory (see `target_dir`), or a `main.rs` in a directory of such a target.
 fn mod_rs(path: &Path) -> bool {
     let name = dir_name(path, 0);
-    let dir = dir_name(path, 1);
     match name {
         "mod.rs" => true,
         // A build script is the `build.rs` of a package, which has its `Cargo.toml` beside it. A `build.rs` in a target
         // directory is the root of that target, as its other files are. Any other `build.rs`, such as
         // `src/cli/build.rs`, is a module.
         "build.rs" => target_dir(path, 1) || path.parent().is_some_and(is_package),
-        "lib.rs" => dir == "src" || target_dir(path, 1),
-        "main.rs" => dir == "src" || target_dir(path, 1) || target_dir(path, 2),
+        "lib.rs" => in_package_src(path) || target_dir(path, 1),
+        "main.rs" => in_package_src(path) || target_dir(path, 1) || target_dir(path, 2),
         _ => target_dir(path, 1),
     }
+}
+
+/// Whether a file is in the `src` of a package, where its crate root is: the directory of the file is `src`, and the
+/// directory above that is a package (see `is_package`). A `src` directory of no package is a module's name, as the
+/// `lib.rs` in `src/x/src` is.
+fn in_package_src(path: &Path) -> bool {
+    dir_name(path, 1) == "src" && path.ancestors().nth(2).is_some_and(is_package)
 }
 
 /// Whether the directory `up` steps above `path` (1 is the directory of `path`) is one of Cargo's target directories:
@@ -1411,6 +1417,10 @@ fn is_name_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80
 }
 
+/// A `Cargo.toml` for the package at the root of a sample, which makes the root's `src/bin`, `examples`, `benches` and
+/// `tests` directories targets of Cargo, and its `src/lib.rs` and `src/main.rs` crate roots.
+const PACKAGE: &str = "[package]\nname = \"a\"\nversion = \"0.1.0\"\n";
+
 #[test]
 fn a_test_module_must_follow_the_names() {
     let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
@@ -1420,6 +1430,7 @@ fn a_test_module_must_follow_the_names() {
         std::fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
         path
     };
+    write("Cargo.toml", PACKAGE);
     let lib = write(
         "src/lib.rs",
         "#[cfg(test)]\nmod helper;\n#[cfg(test)]\nmod plain;\n#[cfg(test)]\nmod tests;\n",
@@ -1839,7 +1850,8 @@ fn a_module_declared_as_a_test_leaves_its_file_and_the_files_under_it_out() {
         std::fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
         path
     };
-    // The crate root is `src/lib.rs`, the file the rule takes as a root; a `lib.rs` elsewhere is not one.
+    // The crate root is `src/lib.rs` of the package at the root; a `lib.rs` elsewhere is not one.
+    write("Cargo.toml", PACKAGE);
     let lib = write("src/lib.rs", "#[cfg(test)]\nmod tests;\nmod kept;\n");
     let tests = write("src/tests.rs", bare);
     let kept = write("src/kept.rs", bare);
@@ -1857,11 +1869,7 @@ fn a_lib_rs_or_main_rs_is_a_crate_root_only_beside_its_package() {
     assert!(!mod_rs(&lib), "{}", lib.display());
     assert!(!mod_rs(&main), "{}", main.display());
     std::fs::create_dir_all(dir.path().join("src/x")).unwrap_or_else(|e| panic!("{e}"));
-    std::fs::write(
-        dir.path().join("src/x/Cargo.toml"),
-        "[package]\nname = \"x\"\nversion = \"0.1.0\"\n",
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(dir.path().join("src/x/Cargo.toml"), PACKAGE).unwrap_or_else(|e| panic!("{e}"));
     assert!(mod_rs(&lib), "{}", lib.display());
     assert!(mod_rs(&main), "{}", main.display());
 }
@@ -2017,6 +2025,7 @@ fn a_path_in_an_inline_module_is_taken_from_the_inline_modules_directory() {
         std::fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
         path
     };
+    write("Cargo.toml", PACKAGE);
     let text = "mod outer {\n    #[cfg(test)]\n    #[path = \"x.rs\"]\n    mod m;\n}\n";
     let lib = write("src/lib.rs", text);
     let foo = write("src/foo.rs", text);

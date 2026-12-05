@@ -34,9 +34,12 @@ fn flagged_with_reason(statements: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// A directory with the files written, each at its place under it, and the paths of the files.
+/// A directory with the files written, each at its place under it, and the paths of the files. The directory is a
+/// package, with its `Cargo.toml` at the root as the crates of the repository have, so that a `src/lib.rs` in it is a
+/// crate root.
 fn written(files: &[(&str, &str)]) -> (tempfile::TempDir, Vec<PathBuf>) {
     let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(dir.path().join("Cargo.toml"), PACKAGE).unwrap_or_else(|e| panic!("{e}"));
     let paths = (files.iter())
         .map(|(name, text)| {
             let path = dir.path().join(name);
@@ -49,10 +52,6 @@ fn written(files: &[(&str, &str)]) -> (tempfile::TempDir, Vec<PathBuf>) {
 }
 
 const BARE: &str = "fn f(o: Option<u8>) {\n    o.unwrap_or(0);\n}\n";
-
-/// A `Cargo.toml` for the package at the root of a sample, which makes the root's `src/bin`, `examples`, `benches` and
-/// `tests` directories targets of Cargo.
-const PACKAGE: &str = "[package]\nname = \"a\"\nversion = \"0.1.0\"\n";
 
 /// A result inside another pattern is still a result: an error that the other case takes in is dropped as one is
 /// where the pattern is `Ok(..)` alone.
@@ -276,12 +275,10 @@ fn a_module_declared_as_a_test_in_a_crate_root_that_is_not_main_or_lib_is_the_fi
     // for its modules in its own directory, as `main.rs` and `lib.rs` do. A package's `build.rs` has its `Cargo.toml`
     // beside it.
     let (dir, files) = written(&[
-        ("Cargo.toml", "[package]\nname = \"x\"\nversion = \"0.1.0\"\n"),
         ("build.rs", "#[cfg(test)]\nmod checks;\nfn main() {}\n"),
         ("checks.rs", BARE),
     ]);
-    // The first file is the `Cargo.toml`, which is not Rust and is not read.
-    assert_eq!(unreasoned(dir.path(), &files[1..]), Vec::<String>::new());
+    assert_eq!(unreasoned(dir.path(), &files), Vec::<String>::new());
 }
 
 #[test]
@@ -474,12 +471,9 @@ fn a_build_file_in_a_bin_directory_is_a_crate_root_whose_modules_lie_beside_it()
     // in `src/bin` is the root of a binary target, not a build script, so its child `x` is `src/bin/x.rs`, and that
     // file is named.
     let (dir, paths) = written(&[
-        ("Cargo.toml", PACKAGE),
         ("src/bin/build.rs", "#[cfg(test)]\nmod x;\nfn main() {}\n"),
         ("src/bin/x.rs", BARE),
     ]);
-    // The first file is the `Cargo.toml`, which is not Rust and is not read.
-    let paths = paths[1..].to_vec();
     let sources = vec![paths[0].clone(), paths[1].clone()];
     let failures = test_module_failures(dir.path(), &paths, &sources, &[]);
     assert_eq!(failures.len(), 1, "{failures:?}");
@@ -491,7 +485,6 @@ fn a_bin_build_file_exempts_the_child_beside_it_and_not_a_directory_of_its_name(
     // The child `x` of the target root `src/bin/build.rs` is the test module `src/bin/x.rs`. The file
     // `src/bin/build/x.rs` is no test module, so the default without a reason in it is found.
     let (dir, files) = written(&[
-        ("Cargo.toml", PACKAGE),
         ("src/bin/build.rs", "#[cfg(test)]\nmod x;\nfn main() {}\n"),
         ("src/bin/x.rs", BARE),
         (
@@ -499,8 +492,7 @@ fn a_bin_build_file_exempts_the_child_beside_it_and_not_a_directory_of_its_name(
             "fn f(o: Option<u8>) -> u8 {\n    o.unwrap_or(0)\n}\n",
         ),
     ]);
-    // The first file is the `Cargo.toml`, which is not Rust and is not read.
-    let found = unreasoned(dir.path(), &files[1..]);
+    let found = unreasoned(dir.path(), &files);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].starts_with("src/bin/build/x.rs:"), "{found:?}");
 }
@@ -594,8 +586,9 @@ fn the_check_on_a_git_repository_names_what_its_declaration_leaves_out() {
         "wf-agents.toml",
         "[tests]\npaths = [\":(glob)crates/**/tests.rs\", \":(glob)crates/**/tests/**\"]\n",
     );
-    // `helper` follows no name, so its file is named. `tests.rs` is a test path, and its `#[path]` to `prod.rs`
-    // leaves the test paths, so it is named too.
+    // `crates/a` is a package, so its `src/lib.rs` is the crate root. `helper` follows no name, so its file is named.
+    // `tests.rs` is a test path, and its `#[path]` to `prod.rs` leaves the test paths, so it is named too.
+    write("crates/a/Cargo.toml", PACKAGE);
     write(
         "crates/a/src/lib.rs",
         "#[cfg(test)]\nmod helper;\n#[cfg(test)]\nmod tests;\n",
@@ -654,7 +647,6 @@ fn a_macro_whose_arguments_are_not_a_list_of_expressions_is_searched_for_what_de
 #[test]
 fn a_test_module_declared_deeper_inside_inline_modules_and_in_a_bin_or_example_root_is_found_by_its_place() {
     let (dir, files) = written(&[
-        ("Cargo.toml", PACKAGE),
         (
             "src/lib.rs",
             "mod a {\n    mod b {\n        #[cfg(test)]\n        mod t;\n    }\n}\nmod t;\n",
@@ -666,8 +658,7 @@ fn a_test_module_declared_deeper_inside_inline_modules_and_in_a_bin_or_example_r
         ("examples/demo.rs", "#[cfg(test)]\nmod checks;\nfn main() {}\n"),
         ("examples/checks.rs", BARE),
     ]);
-    // The first file is the `Cargo.toml`, which is not Rust and is not read.
-    let found = unreasoned(dir.path(), &files[1..]);
+    let found = unreasoned(dir.path(), &files);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].starts_with("src/t.rs:2:"), "{found:?}");
 }
