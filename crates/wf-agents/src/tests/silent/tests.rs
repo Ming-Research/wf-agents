@@ -897,7 +897,8 @@ fn a_cfg_of_more_atoms_than_the_guard_reads_is_refused_by_both_scans() {
     // searches it: each stops on the source, and says the count.
     let features: Vec<String> = (1..=12).map(|i| format!("feature = \"a{i}\"")).collect();
     let text = format!("#[cfg(all(test, {}))]\nmod helper;\n", features.join(", "));
-    let reads: [fn(&str) -> Result<Scan, String>; 2] = [scan, read_declarations];
+    type Reading = fn(&str) -> Result<Scan, String>;
+    let reads: [Reading; 2] = [scan, read_declarations];
     for read in reads {
         match read(&text) {
             Ok(_) => panic!("a predicate of thirteen atoms is read"),
