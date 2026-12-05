@@ -65,7 +65,7 @@ The crate `test_support`, the test runners' configuration and the scripts that a
 - rejected: an agent proposed counting the runners' configuration as tests; the owner rejected it, because a change to which tests run would then reach the merge without the owner's yes, these files being unprotected.
 
 ### decision the-python-tests-of-the-ci-scripts-run-only-in-the-full-workflow
-The `_test.py` files are test paths; the eight that ci.yml runs as steps run only in the full workflow, and `.config/nightly_groups_test.py` runs inside the carry test `the_groups_script_keeps_its_cases`.
+The `_test.py` files are test paths; eight run as steps in ci.yml, only in the full workflow; `.config/nightly_groups_test.py` runs inside the carry test `the_groups_script_keeps_its_cases`.
 - rejected: an agent proposed running these Python tests in the fast workflow too and naming them to `run_tests`; the owner rejected it, because the change touches the protected CI files and the test contract, and the fast workflow's extra time was not measured.
 
 ### decision the-whole-rebuild-of-each-commit-of-main-is-measured-each-night-under-the-gate
