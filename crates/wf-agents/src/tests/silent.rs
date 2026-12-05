@@ -190,7 +190,7 @@ fn comment_lines(text: &str, stream: TokenStream) -> Result<Vec<String>, String>
 /// The most atoms a `cfg` predicate may have, `test` among them, that the guard reads. Reading one searches over its
 /// atoms, in time two to the power of their number at most, so a file with a predicate over this many stops the guard,
 /// which names the file. The cost of the limit is in docs/testing.md.
-const TEST_CFG_ATOMS: usize = 12;
+const TEST_CFG_ATOMS: usize = 11;
 
 /// Whether the attributes mark a test: `#[test]`, a test attribute of a runtime (`#[tokio::test]`), or a `cfg` that
 /// holds only in a test build, as `#[cfg(test)]` and `#[cfg(all(test, ..))]` do, which `#[cfg(not(test))]` does not.
