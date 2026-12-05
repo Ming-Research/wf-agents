@@ -82,8 +82,9 @@ of each part.
    `Err(..)`, or in a `throw`, refuses the failure and needs nothing; any other place needs a comment `// default:
    <why this value is right>` on its line or in the comment lines that end directly above it, and an empty reason, a
    doc comment or a blank line between does not count. Which sources are tests is read from `[tests].paths` of
-   `wf-agents.toml` by each guard, never listed again; a declaration, a file or a source that cannot be read or
-   parsed, a source with a `cfg` of more than twelve atoms, and no source at all, fail the guard, and no file or
+   `wf-agents.toml` by each guard, never listed again; a declaration, a file or a source that cannot be read, a source
+   that the default check cannot parse, a source with a `cfg` of more than twelve atoms, and no source at all, fail the
+   guard, and no file or
    function is exempt by name. The silent test,
    `no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why`, checks the default reasons. Its
    sibling `every_test_module_is_a_declared_test_path` checks that each test module the crates declare by
@@ -104,10 +105,12 @@ of each part.
    roots only beside a `Cargo.toml`, and `src/lib.rs` and `src/main.rs` are crate roots only where their `src` lies in
    a package. An inline `#[cfg(test)] mod tests { }` does not make its file a test file. A `mod` declared inside a
    test context is a test module too: a test item, a test impl or trait item, or a statement, expression, match arm,
-   struct-expression field or enum variant that a test attribute marks. The sibling parses only the sources that a
-   text prefilter passes, which holds every source that declares a test module or is a test whole. Within each parsed
-   source the walk does not visit an item none of whose lines holds the word `mod`, since such an item declares no
-   module.
+   struct-expression field or enum variant that a test attribute marks. The sibling reads only the sources that a
+   text prefilter passes, which holds every source that declares a test module or is a test whole. It reads each from
+   its tokens and parses only the top-level items that declare a module beside the word `test` (in a test whole, any
+   item that declares a module). A source it cannot read that way is parsed whole. A `cfg` of more than twelve atoms
+   anywhere in a source fails the sibling too. A syntax error in an item the sibling does not parse is not reported by
+   it; the build reports it in any source a crate compiles.
    Each guard has
    tests on small sources: each way to default or to drop a failure found with no reason and passed with one, a reason
    too far, empty or in a doc comment not counting, what refuses passed, and each failure to read stopping the guard.

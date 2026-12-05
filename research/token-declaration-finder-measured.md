@@ -87,3 +87,32 @@ phase 6 shows what lexing every source would cost, so the finder lexes only the 
 
 The 82 candidates are the sources that pass `may_declare_test_module`. A grep count made before the probe gave 80
 (counted, rough). The probe's count is the one used here.
+
+## Finder results, after the finder was built
+
+The finder reads each candidate from its tokens and parses only the top-level items that declare a module beside the word
+`test`; `read_whole` is the old whole-file reader, kept as the fallback and as the reference for the tests. Each run below
+gives five rounds in one process. The requests of one return run at the same time on the runner, so the runs share it.
+
+Real-tree comparison (measured): on 449ac1402, run 47506221390, the 82 candidates give 0 read whole and 0 differing from
+`read_whole`.
+
+Times (measured), medians over five rounds, with the spread in brackets, in milliseconds:
+
+| commit, run | what the commit breaks | `read_by_items` | `read_whole` | whole check |
+|---|---|---|---|---|
+| 449ac1402, 47506221390 | nothing | 131.5 [87.6 to 167.0] | 259.9 [181.6 to 341.8] | 151.5 [117.9 to 190.5] |
+| 873904d83, 47506216497 | the word `test` is never named | 82.0 [81.6 to 84.4] | 169.8 [169.0 to 171.4] | 109.9 [107.0 to 116.8] |
+| 2ed7fdd57, 47506219148 | every brace group ends a piece | 83.1 [83.1 to 84.9] | 170.0 [169.0 to 176.9] | 113.8 [112.5 to 115.5] |
+| b9849fac2, 47506211454 | a test whole's inner attributes are not read | 80.4 [79.6 to 81.1] | 173.4 [169.7 to 175.7] | 116.1 [111.3 to 118.1] |
+
+The three single-break runs agree within a few milliseconds. The unbroken run, 449ac1402, is higher and more spread out
+than they are. The cause is not known (guess: the runner, since five requests ran together). It was not measured again.
+
+The timed test `silent::every_test_module_is_a_declared_test_path`, on 1e7f9944b, took 0.130 s (run 47505864190), 0.123 s
+(run 47505860574), 0.179 s in run 47506221390 and 0.124 s in run 47506216497.
+
+Reading: the token reader costs about 80 ms and the whole-file reader about 170 ms, on the same runners. Lexing the
+candidates is 39 to 40 ms of the 80 (phase 5 above). The rest is a guess, not measured: the token walks, which run in this
+crate's unoptimised code (`profile.ci` keeps workspace crates at opt-level 0). The check's whole time is 110 to 115 ms on
+the single-break runs.
