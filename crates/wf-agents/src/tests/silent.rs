@@ -1492,7 +1492,7 @@ fn undeclared_test_modules(entries: &[PathBuf], all: &[PathBuf]) -> Vec<PathBuf>
 fn may_declare_test_module(text: &str) -> bool {
     let bytes = text.as_bytes();
     (text.contains("test") && text.match_indices("mod").any(|(at, _)| declares_module_from(bytes, at)))
-        || inner_cfg_attribute(text)
+        || (inner_cfg_attribute(text) && text.is_empty())
 }
 
 /// Whether a source has an inner attribute `#![cfg(..)]`, with the white space and comments Rust allows inside it. The
