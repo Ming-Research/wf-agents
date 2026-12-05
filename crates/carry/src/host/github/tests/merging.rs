@@ -243,6 +243,85 @@ async fn a_request_that_landed_is_settled_as_landed_before_the_branch_is_deleted
     assert_eq!(told, [sent(pull, &head), settled(pull, &head, true), not_landed(pull)]);
 }
 
+// GitHub saw the work's head reach main between the round's read of the pull request and its close, and refused the close
+// as the pull request was closed already (work 683: "HTTP 422 ... This issue was closed by another request"). The pull
+// request, read again, is no longer open: the round has tidied what it was to, deletes the branch and gives the commit
+// that landed. Fails where that refusal fails a merge that is on main.
+#[tokio::test]
+async fn a_pull_request_github_closed_itself_between_the_read_and_the_close_is_tidied_and_the_merge_given() {
+    let (hub, head, pull) = checked_on(Hub::new().with(|config| config.delete_branch = true)).await;
+    hub.github().reaches(State::Open);
+    hub.github().refuse_closes(
+        "HTTP 422: Validation Failed; This issue was closed by another request. Reload it and try again.",
+        State::Merged,
+    );
+    let (merged, told) = merged_told(&hub, &head, true).await;
+    let landed = hub.main_on_github();
+    assert_eq!(merged, Ok(landed));
+    assert_eq!(told, [sent(pull, &head), settled(pull, &head, true), not_landed(pull)]);
+    let asked = hub.github().asked();
+    assert!(
+        (asked.iter()).any(|a| matches!(a, Asked::Close { .. })),
+        "the close was asked"
+    );
+    assert!(
+        (asked.iter()).any(|a| matches!(a, Asked::Delete(_))),
+        "the branch was deleted"
+    );
+}
+
+// A close that GitHub refuses of a pull request that still reads open fails the round, saying why, after the request was
+// settled as landed: only the refusal of a pull request that is no longer open is no fault. Fails where any refusal of
+// the close is let pass.
+#[tokio::test]
+async fn a_close_github_refuses_of_a_pull_request_still_open_fails_the_round_after_the_request_landed() {
+    let (hub, head, pull) = checked_on(Hub::new().with(|config| config.delete_branch = true)).await;
+    hub.github().reaches(State::Open);
+    hub.github().refuse_closes("HTTP 403: Forbidden", State::Open);
+    let (merged, told) = merged_told(&hub, &head, true).await;
+    let Err(NotMerged::Failed(failed)) = merged else {
+        panic!("the merge was given: {merged:?}")
+    };
+    assert!(failed.to_string().contains("HTTP 403: Forbidden"), "{failed}");
+    assert!(
+        failed.to_string().contains("did not close the pull request"),
+        "{failed}"
+    );
+    assert_eq!(told, [sent(pull, &head), settled(pull, &head, true), not_landed(pull)]);
+    assert!(
+        !(hub.github().asked().iter()).any(|a| matches!(a, Asked::Delete(_))),
+        "the branch of a pull request left open is not deleted"
+    );
+}
+
+// A close GitHub refuses, followed by a read of the pull requests that fails, tells nothing of whether the pull request
+// is still open: the round fails with the close's words and deletes no branch, and the next round, reading it merged,
+// tidies it. Fails where a read that fails reads the pull request as no longer open and lets a refusal pass.
+#[tokio::test]
+async fn a_close_github_refuses_followed_by_a_read_that_fails_fails_the_round_with_the_closes_words() {
+    let (hub, head, pull) = checked_on(Hub::new().with(|config| config.delete_branch = true)).await;
+    hub.github().reaches(State::Open);
+    hub.github().refuse_closes(
+        "HTTP 422: Validation Failed; This issue was closed by another request. Reload it and try again.",
+        State::Merged,
+    );
+    hub.github().refuse_reads_after_a_refused_close("HTTP 502: Bad Gateway");
+    let (merged, told) = merged_told(&hub, &head, true).await;
+    let Err(NotMerged::Failed(failed)) = merged else {
+        panic!("the merge was given: {merged:?}")
+    };
+    assert!(failed.to_string().contains("closed by another request"), "{failed}");
+    assert!(
+        failed.to_string().contains("did not close the pull request"),
+        "{failed}"
+    );
+    assert_eq!(told, [sent(pull, &head), settled(pull, &head, true), not_landed(pull)]);
+    assert!(
+        !(hub.github().asked().iter()).any(|a| matches!(a, Asked::Delete(_))),
+        "the branch of a pull request that may be open is not deleted"
+    );
+}
+
 // The pull request was closed on GitHub, as the owner does to keep a request in doubt from merging, and nothing of the
 // work is on main: the next round reads it closed and not merged, so no request of it landed. Fails where a closed pull
 // request settles nothing.

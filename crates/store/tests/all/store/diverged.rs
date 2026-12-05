@@ -203,12 +203,12 @@ fn changes() -> Vec<Change> {
             ("merges", Entry::At(m.at))
         },
         |w| {
-            let m = &mut w.merge_sent[0];
+            let m = &mut w.records.merge_sent[0];
             m.pull += 1;
             ("merge_sent", Entry::At(m.at))
         },
         |w| {
-            let s = &mut w.merge_settled[0];
+            let s = &mut w.records.merge_settled[0];
             s.landed = !s.landed;
             ("merge_settled", Entry::At(s.at))
         },
@@ -268,8 +268,18 @@ fn removals() -> Vec<Change> {
         |w| ("ran", Entry::At(w.ran.pop().expect("a try").at)),
         |w| ("pulls", Entry::At(w.pulls.pop().expect("a pull").at)),
         |w| ("merges", Entry::At(w.merges.pop().expect("a merge").at)),
-        |w| ("merge_settled", Entry::At(w.merge_settled.pop().expect("an answer").at)),
-        |w| ("merge_sent", Entry::At(w.merge_sent.pop().expect("a request").at)),
+        |w| {
+            (
+                "merge_settled",
+                Entry::At(w.records.merge_settled.pop().expect("an answer").at),
+            )
+        },
+        |w| {
+            (
+                "merge_sent",
+                Entry::At(w.records.merge_sent.pop().expect("a request").at),
+            )
+        },
     ]
 }
 

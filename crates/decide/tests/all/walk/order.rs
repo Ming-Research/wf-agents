@@ -270,3 +270,83 @@ fn a_work_merged_outside_is_being_stopped_as_that_while_its_round_is_under_way_a
     v.cancel();
     assert_eq!(decide::stopping(&v.records), None);
 }
+
+// The engine's merge request landed on main while the merge's round was under way, and the round failed after it: the
+// engine paused the work in the same step. The work has no merge to make, and its run is abandoned as a cancelled
+// work's is, and then it has ended as merged. It ended at its run's abandon, after the failure's own pause, so that
+// the pause is no failure to let go of what the work holds. Fails where the work is held at the cell whose round
+// failed, until a person lets it on.
+#[test]
+fn a_work_whose_merge_landed_abandons_its_run_at_rest_and_has_ended_as_merged_whatever_failed_after() {
+    let mut w = World::with_gate(vec![cell("a", &["brief"], &[])]);
+    w.person_writes("brief");
+    let a = w.start("a");
+    let sent = w.merge_is_sent(616);
+    let landed = w.merge_is_settled(sent, true);
+    // The round is under way: it is the merge round, left to return and to finish its run.
+    assert_ne!(w.decide(), Decision::Ended(End::Merged));
+    assert!(!matches!(w.decide(), Decision::Abandon { .. }), "{:?}", w.decide());
+    assert_eq!(decide::ended(&"a".into(), &w.records), None);
+    w.fails("a", "HTTP 422");
+    assert_eq!(w.decide(), abandon("a", a, Abandoning::MergeLanded));
+    assert_eq!(decide::ended(&"a".into(), &w.records), None, "its run is still open");
+    w.abandon();
+    assert_eq!(w.decide(), Decision::Ended(End::Merged));
+    let abandoned = w.records.abandoned.last().expect("the run is abandoned").at;
+    let paused = w.records.pauses.last().expect("the failure paused the work").at;
+    assert!(paused > landed && abandoned > paused);
+    assert_eq!(decide::ended_at(End::Merged, &w.records), Some(abandoned));
+}
+
+// A merge request with no answer, or answered as not landed, ends nothing: the merge round that failed goes on as any
+// other, and the work waits where it was. Fails where a request that may not have landed ends the work.
+#[test]
+fn a_work_whose_merge_request_has_no_answer_or_did_not_land_has_not_ended() {
+    let mut w = World::with_gate(vec![cell("a", &["brief"], &[])]);
+    w.person_writes("brief");
+    w.start("a");
+    let sent = w.merge_is_sent(616);
+    w.fails("a", "GitHub did not answer");
+    assert_eq!(decide::ended(&"a".into(), &w.records), None);
+    assert!(
+        !matches!(w.decide(), Decision::Abandon { .. } | Decision::Ended(_)),
+        "{:?}",
+        w.decide()
+    );
+    w.merge_is_settled(sent, false);
+    assert_eq!(decide::ended(&"a".into(), &w.records), None);
+    assert!(
+        !matches!(w.decide(), Decision::Abandon { .. } | Decision::Ended(_)),
+        "{:?}",
+        w.decide()
+    );
+}
+
+// The records as they stood before a place hold no landing at or after it, so that what was decided then is decided
+// again from them. Fails where `before` drops the merge requests or keeps one it should not.
+#[test]
+fn the_records_before_a_place_hold_the_merge_requests_and_answers_before_it_alone() {
+    let mut w = World::with_gate(vec![cell("a", &["brief"], &[])]);
+    let sent = w.merge_is_sent(616);
+    let landed = w.merge_is_settled(sent, true);
+    let before = w.records.before(landed);
+    assert_eq!((before.merge_sent.len(), before.merge_settled.len()), (1, 0));
+    assert_eq!(before.merge_landed(), None);
+    let after = w.records.before(Seq(landed.0 + 1));
+    assert_eq!(after.merge_landed(), Some(landed));
+    assert!(after.next_place() > landed, "the answer takes a place of its own");
+}
+
+// A work whose merge landed and whose merge run finished ended where the run finished, as any merged work does: the
+// landing does not move it.
+#[test]
+fn a_work_whose_merge_landed_and_whose_run_finished_ended_at_that_finish() {
+    let mut w = World::new(vec![cell("merge", &["brief"], &[])]);
+    w.person_writes("brief");
+    w.start("merge");
+    let sent = w.merge_is_sent(616);
+    w.merge_is_settled(sent, true);
+    let finished = w.finish("merge", &[]);
+    assert_eq!(w.decide(), Decision::Ended(End::Merged));
+    assert_eq!(decide::ended_at(End::Merged, &w.records), Some(finished));
+}

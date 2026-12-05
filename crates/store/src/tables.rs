@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::{
     Abandoned, Answered, BlockId, CallsLine, CellId, Cleared, Done, Finished, Follow, FollowCause, HaltId, Halted,
-    Heard, Held, Hurried, LetGo, OutsideMerge, Pause, PutIn, Questioned, Reach, ReadMark, Returned, Round, RunId, Seq,
-    Started, Write, Written, holds_nothing,
+    Heard, Held, Hurried, LetGo, MergeSent, MergeSettled, OutsideMerge, Pause, PutIn, Questioned, Reach, ReadMark,
+    Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
 };
 use rusqlite::types::ToSql;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
@@ -14,9 +14,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work::timed::{Base, Job, Reading, Short, ShortHow, ShortOfTime, Source, Step, Test};
 use work::{
-    Acted, BeganOn, Filled, ForkBegan, Forked, KeptTime, LaunchId, LeftBehind, Measured, Measures, MergeSent,
-    MergeSettled, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn, Remark, SaidSession, Session, Spent,
-    Talked, Time, Timed, Took, Work,
+    Acted, BeganOn, Filled, ForkBegan, Forked, KeptTime, LaunchId, LeftBehind, Measured, Measures, Merged, Moment,
+    Observed, OnFlow, Pinged, Pulled, Ran, RanOn, Remark, SaidSession, Session, Spent, Talked, Time, Timed, Took, Work,
 };
 
 use crate::{Divergence, Entry, Fault, WorkNumber, cached, execute};
@@ -715,7 +714,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             })
         },
     )?;
-    out.merge_sent = rows(
+    out.records.merge_sent = rows(
         db,
         "SELECT at, pull, checked FROM merge_sent WHERE work = ?1 ORDER BY at",
         w,
@@ -727,7 +726,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             })
         },
     )?;
-    out.merge_settled = rows(
+    out.records.merge_settled = rows(
         db,
         "SELECT at, sent, landed FROM merge_settled WHERE work = ?1 ORDER BY at",
         w,
@@ -1112,10 +1111,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     let forked = grown("forked", &held.forked, &given.forked, |f| Entry::At(f.at))?;
     let pulls = grown("pulls", &held.pulls, &given.pulls, |p| Entry::At(p.at))?;
     let merges = grown("merges", &held.merges, &given.merges, |m| Entry::At(m.at))?;
-    let merge_sent = grown("merge_sent", &held.merge_sent, &given.merge_sent, |m| Entry::At(m.at))?;
-    let merge_settled = grown("merge_settled", &held.merge_settled, &given.merge_settled, |m| {
-        Entry::At(m.at)
-    })?;
+    let merge_sent = grown("merge_sent", &h.merge_sent, &g.merge_sent, |m| Entry::At(m.at))?;
+    let merge_settled = grown("merge_settled", &h.merge_settled, &g.merge_settled, |m| Entry::At(m.at))?;
     let timed = grown("timed", &held.timed, &given.timed, |t| Entry::At(t.at))?;
     let short_of_time = grown("short_of_time", &held.short_of_time, &given.short_of_time, |s| {
         Entry::At(s.at)

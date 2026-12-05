@@ -6,6 +6,7 @@
 //! dependencies, that its work has gone too far for, or that would leave a work that merges as its last run finishes
 //! depending on an item that has not ended, is refused and changes nothing, nor do the changes asked with it.
 
+use driver::attention::Heed;
 use driver::changes::Refused;
 use driver::{Asked, MERGED, NotMade, Unchangeable, WAITING};
 use store::{Change, ItemChange, Storage};
@@ -345,9 +346,10 @@ fn a_cancel_is_refused_while_an_earlier_merge_request_has_no_answer_whatever_a_l
     assert_eq!(h.decision(wa), Decision::Ended(End::Cancelled));
 }
 
-// The request landed and the round failed after it, in the deletion of the branch or the read of main: the run of the
-// merge is open, and the work will end as merged once it has finished. A cancel is refused, and so is the owner's word
-// that it merged outside the engine, which would end it as something it is not. Fails where either is taken.
+// The request landed and the round failed after it, in the deletion of the branch or the read of main: the work has
+// ended as merged, whatever became of its round. A cancel is refused, and so is the owner's word that it merged outside
+// the engine, which would end it as something it is not: both as a work that has merged. Fails where the work stays
+// open with its run of the merge, or where either is taken.
 #[test]
 fn a_cancel_and_a_merge_outside_the_engine_are_refused_once_the_merge_request_landed_and_the_round_failed_after() {
     let mut h = H::new();
@@ -355,15 +357,73 @@ fn a_cancel_and_a_merge_outside_the_engine_are_refused_once_the_merge_request_la
     h.let_on(wa);
     h.hands_in(wa, &[("plan", None)]);
     merge_round_failed_after_sending(&mut h, wa, Some(true));
+    assert_eq!(h.decision(wa), Decision::Ended(End::Merged));
     assert_eq!(
         refused(&mut h, vec![(a, Asked::Cancel)]),
-        unchangeable(a, Unchangeable::MergeLanded)
+        unchangeable(a, Unchangeable::Ended(End::Merged))
     );
     assert_eq!(
         refused(&mut h, vec![(a, Asked::MergedOutside(9))]),
-        unchangeable(a, Unchangeable::MergeLanded)
+        unchangeable(a, Unchangeable::Ended(End::Merged))
     );
     assert!(h.d().work(wa).unwrap().work.records.cancelled().is_none());
+}
+
+// The request landed and the round failed after it in a way that pauses the work, as work 683's did: the work has ended as
+// merged all the same, holding the pause the failure gave, and the planner has it as one that ended, not as one that
+// is paused or that waits for a person. Fails where the pause keeps the work from ending or from being read so.
+#[test]
+fn a_work_whose_merge_landed_and_whose_round_failed_for_good_after_it_is_read_as_ended_and_not_as_waiting() {
+    let mut h = H::new();
+    let (_, wa) = h.add(new_item("a", &[], "short"));
+    h.let_on(wa);
+    h.hands_in(wa, &[("plan", None)]);
+    let (run, cell, ..) = h.round(wa);
+    assert_eq!(cell, "merge");
+    for event in [
+        Event::MergeSent {
+            pull: 7,
+            checked: "c0ffee".to_string(),
+        },
+        Event::MergeSettled {
+            pull: 7,
+            checked: "c0ffee".to_string(),
+            landed: true,
+        },
+    ] {
+        h.on(wa, event);
+    }
+    let spent = h.spent();
+    h.on(
+        wa,
+        Event::Failed {
+            run,
+            why: "HTTP 422: This issue was closed by another request.".to_string(),
+            failure: decide::run::Failure::Other,
+            resets: None,
+            hindrance: None,
+            spent,
+        },
+    );
+    assert_eq!(h.decision(wa), Decision::Ended(End::Merged));
+    assert!(
+        decide::pause(&h.d().work(wa).unwrap().work.records).is_some(),
+        "the failure paused the work"
+    );
+    let heeds: Vec<Heed> = (h.d().attention().expect("the driver answers").into_iter())
+        .map(|line| line.heed)
+        .collect();
+    assert!(heeds.contains(&Heed::Ended {
+        work: wa,
+        end: End::Merged
+    }));
+    let of_work = |heed: &Heed| match heed {
+        Heed::ForAPerson { work } | Heed::Stalled { work } | Heed::PauseOver { work, .. } | Heed::Idle { work, .. } => {
+            *work == wa
+        }
+        _ => false,
+    };
+    assert!(!heeds.iter().any(of_work), "{heeds:?}");
 }
 
 // A merge round that failed before it sent any request leaves nothing on main: the work, paused or waiting to try again,
@@ -376,7 +436,7 @@ fn a_cancel_asked_after_a_merge_round_failed_before_it_sent_any_request_is_taken
     h.hands_in(wa, &[("plan", None)]);
     merge_round_failed_before_sending(&mut h, wa);
     assert!(
-        h.d().work(wa).unwrap().work.merge_sent.is_empty(),
+        h.d().work(wa).unwrap().work.records.merge_sent.is_empty(),
         "no request was sent"
     );
     let (changed, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("the cancel is taken");

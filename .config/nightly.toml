@@ -139,3 +139,17 @@ paths = [
   "wf-agents.toml",
 ]
 rust = ["binary_id(=carry::all) & test(/^real::/)"]
+
+[group.merge-orders]
+why = "The test that takes a work whose merge is being made through every order of up to four steps of what can happen to it (the merge request sent and answered either way, the round returning or failing, the owner letting on, pausing, cancelling or ending the item as merged outside the engine, and main moving), and holds each state it reaches to the design: a work ends as merged only where its merge landed or its merge's run finished, one whose merge landed with no round under way has ended as merged and not otherwise, what has ended stays so and starts no run, and what the work holds is let go of once. It catches an order nobody thought of, which the tests run before every merge, each taking one order, cannot: with a wrong implementation made on purpose, it alone was red where a merge request that was sent and did not land was read as landed (the work cancelled after it ended as merged), and where every event after the work had ended gave the release again (the work let go of twice), while the other 23 tests of this change stayed green. Four steps is the fewest that reach an event after the work has ended (the request sent, answered as landed, the round failing, and then one more), which is what letting go twice needs, and the steps are all the kinds of event the loop takes for such a work; it takes 0.33 s in the fast run of 5 December 2026, each step cloning the work to go back. `paths` holds the crates the loop and the walk are made of, the words of the flows the test includes, and the workspace's manifest and lock."
+paths = [
+  "Cargo.lock",
+  "Cargo.toml",
+  "crates/decide/",
+  "crates/engine/",
+  "crates/flow/",
+  "crates/test_support/",
+  "crates/work/",
+  "flow/agents/",
+]
+rust = ["binary_id(=engine::all) & test(=engine_loop::merge_landed_orders::no_order_of_what_happens_to_a_work_whose_merge_is_being_made_ends_it_wrongly_or_lets_it_go_twice)"]

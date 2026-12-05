@@ -266,13 +266,28 @@ impl<A: Api> GitHub<A> {
 
     /// Tidies the work's pull request once its merge landed as `landed`: one that still reads open is closed, saying
     /// the commit, as GitHub shows a pull request merged only where it saw its head reach main; then the work's branch
-    /// is deleted where the project says so.
+    /// is deleted where the project says so. GitHub may see the head reach main between the read of the pull request
+    /// and its close, and then refuses the close, the pull request being closed already: one that reads open no longer
+    /// is tidied, and only a refusal of a pull request that still reads open fails.
     async fn tidied(&self, branch: &Branch<'_>, landed: &str) -> Result<(), NotMerged> {
         let pulls = self.api.pulls(&branch.place.branch).await?;
         let main = &self.project.main;
         if let Some(open) = pulls.iter().find(|p| p.state == State::Open && p.base == *main) {
             let comment = fill(&self.config.words.landed, &[("commit", landed)]);
-            self.api.close(open.number, &comment).await?;
+            if let Err(failed) = self.api.close(open.number, &comment).await {
+                let now = self.api.pulls(&branch.place.branch).await;
+                let still_open = match &now {
+                    Ok(pulls) => pulls.iter().any(|p| p.number == open.number && p.state == State::Open),
+                    // default: a read that fails says nothing of the pull request, so it counts as still open and the close's
+                    // own failure is the one given, which fails the round rather than tidying one that may be open.
+                    Err(_) => true,
+                };
+                if still_open {
+                    return Err(failed
+                        .said(|why| format!("GitHub did not close the pull request {}: {why}", open.url))
+                        .into());
+                }
+            }
         }
         self.delete(branch).await?;
         Ok(())

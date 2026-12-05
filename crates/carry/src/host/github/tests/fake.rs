@@ -30,6 +30,13 @@ struct Kept {
     pulls: Vec<(String, Pull)>,
     /// Why the deletion of a branch is refused, where it is.
     refuses_delete: Option<String>,
+    /// Why the close of a pull request is refused, where it is, and what the pull request reads once it was: merged
+    /// where GitHub saw its head reach the base between a read of it and the close.
+    refuses_close: Option<(String, State)>,
+    /// Why the reads of a branch's pull requests are refused from the first refused close on, where they are.
+    refuses_reads_after_close: Option<String>,
+    /// Why the reads of a branch's pull requests are refused now, set by a refused close.
+    refuses_reads: Option<String>,
     /// Why the list of every open pull request is refused, where it is.
     refuses_listing: Option<String>,
     /// What an open pull request reads once a push puts its head on its base, as GitHub shows a pull request merged
@@ -506,6 +513,16 @@ impl Fake {
         self.kept().refuses_listing = Some(why.to_string());
     }
 
+    /// Refuses every close of a pull request, with these words, the pull request reading `then` from then on.
+    pub(crate) fn refuse_closes(&self, why: &str, then: State) {
+        self.kept().refuses_close = Some((why.to_string(), then));
+    }
+
+    /// Refuses every read of a branch's pull requests from the first refused close on, with these words.
+    pub(crate) fn refuse_reads_after_a_refused_close(&self, why: &str) {
+        self.kept().refuses_reads_after_close = Some(why.to_string());
+    }
+
     /// Refuses every deletion of a branch, with these words.
     pub(crate) fn refuse_deletes(&self, why: &str) {
         self.kept().refuses_delete = Some(why.to_string());
@@ -821,6 +838,9 @@ impl Api for Fake {
         self.kept().calls.push("pulls");
         let mut kept = self.kept();
         kept.asked.push(Asked::Pulls(branch.to_string()));
+        if let Some(why) = &kept.refuses_reads {
+            return Err(answered(why));
+        }
         if kept.hidden > 0 {
             kept.hidden -= 1;
             return Ok(Vec::new());
@@ -1231,9 +1251,16 @@ impl Api for Fake {
             number,
             comment: comment.to_string(),
         });
+        let refuses = kept.refuses_close.clone();
+        let reads = kept.refuses_reads_after_close.clone();
         let (_, pull) = (kept.pulls.iter_mut())
             .find(|(_, p)| p.number == number)
             .ok_or_else(|| answered("HTTP 404: Not Found"))?;
+        if let Some((why, then)) = refuses {
+            pull.state = then;
+            kept.refuses_reads = reads;
+            return Err(answered(&why));
+        }
         pull.state = State::Closed;
         Ok(())
     }

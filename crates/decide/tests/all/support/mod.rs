@@ -6,8 +6,9 @@ use std::collections::BTreeMap;
 
 use decide::{
     Abandoned, Abandoning, Answered, BlockId, Cause, Cell, CellId, Decision, Done, Finished, Flow, HaltId, Halted,
-    Hurried, LetGo, Maker, OutsideMerge, Outsider, Outsiders, Pause, Pauser, PutIn, Questioned, Records, Returned,
-    Round, RunId, Seq, Started, Test, TestKind, TestName, Waited, Who, Write, Written, decide,
+    Hurried, LetGo, Maker, MergeSent, MergeSettled, OutsideMerge, Outsider, Outsiders, Pause, Pauser, PutIn,
+    Questioned, Records, Returned, Round, RunId, Seq, Started, Test, TestKind, TestName, Waited, Who, Write, Written,
+    decide,
 };
 
 /// The owner's word of this name: a named test of the choice of the same name, which people write, that holds unless
@@ -671,6 +672,24 @@ impl World {
     pub fn cancel(&mut self) {
         let at = self.tick();
         self.records.cancels.push(at);
+    }
+
+    /// The engine sends a request to merge the work's pull request, keeping it first: the place names the request.
+    pub fn merge_is_sent(&mut self, pull: u64) -> Seq {
+        let at = self.tick();
+        self.records.merge_sent.push(MergeSent {
+            at,
+            pull,
+            checked: "c0ffee".to_string(),
+        });
+        at
+    }
+
+    /// The engine learns for certain whether the request kept at `sent` landed.
+    pub fn merge_is_settled(&mut self, sent: Seq, landed: bool) -> Seq {
+        let at = self.tick();
+        self.records.merge_settled.push(MergeSettled { at, sent, landed });
+        at
     }
 
     /// A person ends the work's item as merged by this pull request, which was merged outside the engine.

@@ -545,7 +545,16 @@ async fn a_carrier_waiting_to_see_a_merge_request_kept_is_answered_that_it_was_a
             .expect("the loop takes it");
         answer
     };
-    let sent = |service: &Service| service.driver().work(work).expect("the work").work.merge_sent.len();
+    let sent = |service: &Service| {
+        service
+            .driver()
+            .work(work)
+            .expect("the work")
+            .work
+            .records
+            .merge_sent
+            .len()
+    };
     let mut answer = asks(&mut service);
     assert_eq!(answer.try_recv(), Ok(true), "the work kept it");
     assert_eq!(sent(&service), 1);
