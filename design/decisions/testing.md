@@ -51,9 +51,9 @@ The check that each test module is a declared test path is a test of its own; it
 
 ### decision a-cfg-is-read-exactly-up-to-twelve-atoms-and-a-larger-one-stops-the-guard
 The guard reads whether a `cfg` holds only in test builds by a search over its distinct atoms, `test` counted; a predicate of more than twelve atoms stops the guard, which names its file.
-- rejected: an agent proposed no bound, the search exact for any number of atoms; the owner did not choose it, because the search takes two to the power of the atoms, 4.4 s at sixteen and over 9 s at seventeen (data: `docs/testing.md`).
-- rejected: an agent proposed a bound of eight atoms; the owner did not choose it, because a predicate of nine to twelve atoms would then be refused, where twelve costs about 0.2 s at its worst against 0.014 s for eight (data: `docs/testing.md`).
-- rejected: an agent proposed a SAT solver as a new dependency, with no bound; the owner did not choose it, because the guard would then depend on that dependency's result, and deciding satisfiability stays exponential in the worst case.
+- rejected: an agent proposed no bound, the search exact for any number of atoms; the owner rejected it, because the search takes two to the power of the atoms, 4.4 s at sixteen and over 9 s at seventeen (data: `docs/testing.md`).
+- rejected: an agent proposed a bound of eight atoms; the owner rejected it, because a predicate of nine to twelve atoms would then be refused, where twelve costs about 0.2 s at its worst against 0.014 s for eight (data: `docs/testing.md`).
+- rejected: an agent proposed a SAT solver as a new dependency, with no bound; the owner rejected it, because the guard would then depend on that dependency's result, and deciding satisfiability stays exponential in the worst case.
 
 ### decision the-test-support-crate-and-the-test-runners-configuration-are-not-tests
 The crate `test_support`, the test runners' configuration and the scripts that are not `_test.py` files are not in the project's test paths; a line that changes only tests cannot change them.
