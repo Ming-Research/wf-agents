@@ -1400,6 +1400,7 @@ pub(super) fn measuring(config: &mut Config) {
         artifact: "measurement".to_string(),
         file: "bench.csv".to_string(),
         metrics: pairs(&[("rps", "requests/s"), ("p99_ms", "ms")]),
+        cores: Some(1),
     };
     let ci = config.ci.as_mut().expect("a declaration");
     ci.measure.insert("compare".to_string(), compare);
@@ -1445,6 +1446,15 @@ async fn main_moves(hub: &Hub) -> String {
     moved
 }
 
+/// A clock that stands at one time.
+struct Standing;
+
+impl service::Clock for Standing {
+    fn now(&self) -> Result<work::Time, String> {
+        Ok(work::Time(1_700_000_000_000))
+    }
+}
+
 // A measurement named runs its workflow once, on main's file, with the inputs its declaration gives, the commit, the
 // commit the work's change began from (not main's head once main has moved on) and the run's own value filled in,
 // and the inputs the request sets beside them. What it said is its run, each job, and what it measured as the file
@@ -1452,7 +1462,10 @@ async fn main_moves(hub: &Hub) -> String {
 // measurement's inputs and of how its result is said.
 #[tokio::test]
 async fn a_measurement_named_runs_its_workflow_with_the_inputs_declared_and_set_and_what_it_measured_is_said() {
-    let hub = Hub::new().with(measuring);
+    // The machines read a clock that stands, so that what the measurement held of its machine is the same each run.
+    let hub = Hub::new()
+        .with(measuring)
+        .with(|config| config.machines = Arc::new(Machines::new(Arc::new(Standing))));
     let head = hub.committed().await;
     let began = run(&hub.place().dir, &["rev-parse", "HEAD~1"]);
     let moved = main_moves(&hub).await;
@@ -1471,6 +1484,8 @@ async fn a_measurement_named_runs_its_workflow_with_the_inputs_declared_and_set_
         format!(
             "The measurement compare ran measure.yml on the commit {head}, whose change began from {began} \
              (https://github.example/actions/runs/1000): every job of it passed.\n\n\
+             It held the machine 14900k for 0 seconds, after waiting 0 seconds for its turn, and timed on 1 core(s); \
+             it stopped because its run finished and every job of it passed.\n\n\
              The jobs:\n- bench: passed in 60 s https://github.example/checks/bench\n\n\
              It wrote 2 rows to bench.csv, whose metrics are `p99_ms` in ms, `rps` in requests/s:\n```\n{}\n```",
             BENCH.trim_end()
@@ -1862,7 +1877,10 @@ fn takes_budget_and_work(config: &mut Config) {
 
 /// A stop through which what the host says reaches the loop for this call, knowing these medians of the project's
 /// earlier fast runs; and the way to hear what it said.
-fn hosted(call: Asking, medians: &[(&str, f64)]) -> (Stop, tokio::sync::mpsc::UnboundedReceiver<service::Message>) {
+pub(super) fn hosted(
+    call: Asking,
+    medians: &[(&str, f64)],
+) -> (Stop, tokio::sync::mpsc::UnboundedReceiver<service::Message>) {
     let Asking::Call(id) = call else {
         panic!("a call of run_tests is asked for");
     };

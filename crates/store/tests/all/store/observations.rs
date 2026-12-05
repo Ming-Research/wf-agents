@@ -354,26 +354,56 @@ fn an_observation_that_says_a_machine_is_loaded_is_kept_once_for_its_machine_and
     assert_eq!(say(&mut store, "14900k", "queue", 14), Ok(Some(6)));
 }
 
-// The stretches in which measurements held a machine, kept as they ended, are read back in the order they began, and one
-// kept twice is kept once: the engine that reads its history after it started again has each stretch once.
+// The turns a measurement asked for on a machine, kept as they ended, are read back in the order they were asked for, and
+// one kept twice is kept once, whatever came of it the second time: the engine that reads its history after it started
+// again has each turn once, as it was first kept. One that never took the turn and has no cores is kept as it is.
 #[test]
-fn the_stretches_a_machine_was_held_are_kept_once_each_and_read_back_in_the_order_they_began() {
-    let (_db, mut store, _) = with_an_item();
+fn the_turns_asked_for_on_a_machine_are_kept_once_each_and_read_back_in_the_order_they_were_asked() {
+    let (_db, mut store, work) = with_an_item();
     assert_eq!(store.machine_holds(), Ok(Vec::new()));
-    let hold = |machine: &str, began: u64, ended: u64| store::MachineHold {
+    let hold = |machine: &str, asked: u64, ended: u64| store::MachineHold {
+        work,
+        asking: "call/3".to_string(),
+        measure: "rust-build".to_string(),
+        again: 0,
         machine: machine.to_string(),
-        began: Time(began),
+        asked: Time(asked),
+        began: Some(Time(asked + 100)),
         ended: Time(ended),
+        cores: Some(1),
+        how: store::HoldEnd::Finished,
+        unseen: false,
     };
     store.keep_machine_hold(&hold("14900k", 5_000, 9_000)).expect("kept");
-    store.keep_machine_hold(&hold("vps", 1_000, 2_000)).expect("kept");
-    store
-        .keep_machine_hold(&hold("14900k", 5_000, 9_000))
-        .expect("kept again");
+    let waited = store::MachineHold {
+        began: None,
+        cores: None,
+        how: store::HoldEnd::Stopped,
+        unseen: true,
+        ..hold("vps", 1_000, 2_000)
+    };
+    store.keep_machine_hold(&waited).expect("kept");
+    let again = store::MachineHold {
+        how: store::HoldEnd::Failed,
+        ..hold("14900k", 5_000, 9_500)
+    };
+    store.keep_machine_hold(&again).expect("kept again");
     assert_eq!(
         store.machine_holds(),
-        Ok(vec![hold("vps", 1_000, 2_000), hold("14900k", 5_000, 9_000)])
+        Ok(vec![waited, hold("14900k", 5_000, 9_000)]),
+        "the first of two turns asked at one time is kept"
     );
+    // Every way a turn ends is kept and read back as it was.
+    for (n, how) in store::HoldEnd::ALL.into_iter().enumerate() {
+        let turn = store::MachineHold {
+            how,
+            again: n as u32 + 1,
+            ..hold("14900k", 20_000 + n as u64, 21_000)
+        };
+        store.keep_machine_hold(&turn).expect("kept");
+        let read = store.machine_holds().expect("read");
+        assert!(read.contains(&turn), "{how:?} is read back as it was kept");
+    }
 }
 
 // What the engine reads of its own observations is read of them alone: their tags and their changes are theirs, an

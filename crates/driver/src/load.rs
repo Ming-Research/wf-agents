@@ -6,9 +6,9 @@
 //! - A run that waits for a runner of the machine, longer than the jobs of the machine's earlier runs waited
 //!   ([`queue_waits`], [`over_line`]).
 //! - A stretch in which measurements held the machine, or waited for the turn on it, longer than the machine's earlier
-//!   stretches ([`Loads::stretches`]). A measurement takes a machine alone, so a run of another workflow that a
-//!   measurement has kept waiting is in the machine's gate, which GitHub does not list as queued: only the stretch tells
-//!   it.
+//!   stretches, which are worked out from the turns each measurement asked for ([`Loads::hold_history`]). A measurement
+//!   takes a machine alone, so a run of another workflow that a measurement has kept waiting is in the machine's gate,
+//!   which GitHub does not list as queued: only the stretch tells it.
 //!
 //! The engine sees the turns it gives measurements and the runs it waits for, and nothing else of a machine; what it
 //! does not see is not said to be idle. A run's wait is counted as the history's values are: from when GitHub created
@@ -55,6 +55,9 @@ pub enum Seen {
     /// turns do not know, as one asked for before the engine started again or started by a person: the stretch it is in
     /// did not begin with the engine's own turns.
     Foreign,
+    /// A measurement of the work asked for the turn on the machine, and what came of it, which the engine keeps
+    /// ([`MachineHold`]): said once, when its wait or its hold ended however it ended.
+    Held(MachineHold),
 }
 
 /// A stretch of measurements holding a machine that is under way.
@@ -66,8 +69,9 @@ struct Stretch {
 }
 
 /// What the engine keeps in memory of the machines: when each was last judged, what its runners last said, whose
-/// measurement holds each, the stretch of holding under way, and the stretches it saw before. What the outside says at
-/// a moment, lost in a stop, and no record decides anything of it but the stretches kept ([`MachineHold`]).
+/// measurement holds each, the stretch of holding under way, and the turns measurements asked for before. What the
+/// outside says at a moment, lost in a stop, and no record decides anything of it but the turns kept ([`MachineHold`]),
+/// which the history of the stretches is worked out from.
 #[derive(Debug, Default)]
 pub struct Loads {
     runners: BTreeMap<String, (Time, RunnersSeen)>,
@@ -82,7 +86,7 @@ pub struct Loads {
 }
 
 impl Loads {
-    /// The stretches the store kept.
+    /// The turns the store kept.
     pub fn new(holds: Vec<MachineHold>) -> Loads {
         Loads {
             holds,
@@ -112,6 +116,7 @@ impl Loads {
             Seen::Foreign => {
                 self.foreign.insert(machine.to_string());
             }
+            Seen::Held(hold) => self.holds.push(hold),
         }
     }
 
@@ -135,12 +140,12 @@ impl Loads {
         holders
     }
 
-    /// Takes the stretches as they stand at this time: where a measurement holds a machine or waits for its turn
+    /// Takes the stretch under way as it stands at this time: where a measurement holds a machine or waits for its turn
     /// (`waiting` names the machines where one waits), a stretch is under way, begun now where none was; one in which a
     /// measurement found a run the engine's turns do not know ([`Seen::Foreign`]) began at a time not known. A stretch
-    /// under way that nothing holds or waits for has ended: gives each that ended and began where the engine saw it
-    /// begin, which are kept ([`MachineHold`]) and are the history of the next.
-    pub fn stretches(&mut self, now: Time, waiting: &BTreeSet<String>) -> Vec<MachineHold> {
+    /// under way that nothing holds or waits for has ended, and is no more: its history is the turns its measurements
+    /// kept ([`Loads::hold_history`]).
+    pub fn stretches(&mut self, now: Time, waiting: &BTreeSet<String>) {
         let present: BTreeSet<String> = (self.holding().into_iter().map(str::to_string))
             .chain(waiting.iter().cloned())
             .collect();
@@ -155,21 +160,10 @@ impl Loads {
             .filter(|machine| !present.contains(*machine))
             .cloned()
             .collect();
-        let mut ended = Vec::new();
         for machine in over {
             self.foreign.remove(&machine);
-            if let Some(stretch) = self.stretches.remove(&machine)
-                && !stretch.unseen
-            {
-                ended.push(MachineHold {
-                    machine,
-                    began: stretch.began,
-                    ended: now,
-                });
-            }
+            self.stretches.remove(&machine);
         }
-        self.holds.extend(ended.iter().cloned());
-        ended
     }
 
     /// The works whose runs wait in the machine's gate behind a measurement.
@@ -188,13 +182,33 @@ impl Loads {
             .map(|stretch| stretch.began)
     }
 
-    /// The lengths, in milliseconds, of the stretches the engine saw on the machine, each with when it began, which a
-    /// stretch under way is judged by.
+    /// The lengths, in milliseconds, of the stretches of the machine's earlier turns, each with when it began, which a
+    /// stretch under way is judged by: a stretch is the turns whose times from asked to ended touch or overlap, from the
+    /// first asked to the last ended, and one with a turn the engine did not see all of ([`MachineHold::unseen`]) is
+    /// left out.
     pub fn hold_history(&self, machine: &str) -> Vec<(Time, f64)> {
-        (self.holds.iter())
-            .filter(|hold| hold.machine == machine)
-            .map(|hold| (hold.began, hold.ended.0.saturating_sub(hold.began.0) as f64))
-            .collect()
+        let mut turns: Vec<&MachineHold> = self.holds.iter().filter(|hold| hold.machine == machine).collect();
+        turns.sort_by_key(|hold| (hold.asked, hold.ended));
+        let mut lengths = Vec::new();
+        // The stretch being built: when it began, when it ends so far, and whether any turn of it is unseen.
+        let mut stretch: Option<(u64, u64, bool)> = None;
+        for hold in turns {
+            stretch = match stretch {
+                Some((began, ended, unseen)) if hold.asked.0 <= ended => {
+                    Some((began, ended.max(hold.ended.0), unseen || hold.unseen))
+                }
+                done => {
+                    if let Some((began, ended, false)) = done {
+                        lengths.push((Time(began), ended.saturating_sub(began) as f64));
+                    }
+                    Some((hold.asked.0, hold.ended.0, hold.unseen))
+                }
+            };
+        }
+        if let Some((began, ended, false)) = stretch {
+            lengths.push((Time(began), ended.saturating_sub(began) as f64));
+        }
+        lengths
     }
 
     /// What its runners last said, and when.
@@ -409,6 +423,7 @@ mod tests {
             commit: "c".to_string(),
             workflow: "fast.yml".to_string(),
             again: 0,
+            measure: String::new(),
             base: None,
             steps: Vec::new(),
             jobs,
@@ -453,6 +468,21 @@ mod tests {
         assert!(queue_waits(readings.iter(), "other").is_empty());
     }
 
+    // The waits of a measurement's jobs for a runner are the machine's waits like any run's: a job of a reading of source
+    // `measure` is in the machine's history. Fails where a measurement's job is left out.
+    #[test]
+    fn the_history_of_a_machine_holds_the_waits_of_the_jobs_of_a_measurement_too() {
+        let mut measured = reading(vec![job(Some("14900k"), Some(5_000), Some(20_000))]);
+        measured.source = Source::Measure;
+        measured.measure = "compare".to_string();
+        let fast = reading(vec![job(Some("14900k"), Some(4_000), Some(10_000))]);
+        let readings = [fast, measured];
+        assert_eq!(
+            queue_waits(readings.iter(), "14900k"),
+            [(Time(10_000), 4_000.0), (Time(20_000), 5_000.0)]
+        );
+    }
+
     /// `n` values of `wait` milliseconds, the `k`th met `step` milliseconds after the one before it.
     fn history(n: usize, wait: f64, step: u64) -> Vec<(Time, f64)> {
         (0..n).map(|k| (Time(k as u64 * step), wait)).collect()
@@ -494,10 +524,10 @@ mod tests {
         );
     }
 
-    // A stretch begins where a measurement holds the turn or waits for it, and ends where none does; a stretch the engine
-    // saw is kept with when it began and ended, and one that began with a run the engine's turns did not know is not.
+    // A stretch under way begins where a measurement holds the turn or waits for it, and ends where none does; one that
+    // began with a measurement run the engine's turns did not know has a beginning that is not known.
     #[test]
-    fn a_stretch_is_kept_only_where_the_engine_saw_it_begin_and_end() {
+    fn a_stretch_under_way_begins_where_a_measurement_holds_or_waits_and_ends_where_none_does() {
         let mut loads = Loads::new(Vec::new());
         let none = BTreeSet::new();
         loads.seen(
@@ -506,11 +536,11 @@ mod tests {
             WorkNumber(1),
             Seen::Holds(Some("rust-build".to_string())),
         );
-        assert!(loads.stretches(Time(1_000), &none).is_empty());
+        loads.stretches(Time(1_000), &none);
         assert_eq!(loads.stretch_of("m"), Some(Time(1_000)));
         // Another measurement waits as the first lets go: the stretch goes on.
         loads.seen(Time(5_000), "m", WorkNumber(1), Seen::Holds(None));
-        assert!(loads.stretches(Time(5_000), &some(&["m"])).is_empty());
+        loads.stretches(Time(5_000), &some(&["m"]));
         assert_eq!(loads.stretch_of("m"), Some(Time(1_000)), "back to back is one stretch");
         loads.seen(
             Time(5_100),
@@ -519,17 +549,12 @@ mod tests {
             Seen::Holds(Some("rust-build".to_string())),
         );
         loads.seen(Time(9_000), "m", WorkNumber(2), Seen::Holds(None));
-        let ended = loads.stretches(Time(9_000), &none);
-        assert_eq!(
-            ended,
-            [MachineHold {
-                machine: "m".to_string(),
-                began: Time(1_000),
-                ended: Time(9_000)
-            }]
-        );
-        assert_eq!(loads.hold_history("m"), [(Time(1_000), 8_000.0)]);
+        loads.stretches(Time(9_000), &none);
         assert_eq!(loads.stretch_of("m"), None);
+        assert!(
+            loads.hold_history("m").is_empty(),
+            "a stretch is no history until its turns are kept"
+        );
         // A stretch whose holder waits for a measurement run the turns did not know began at a time not known.
         loads.seen(
             Time(20_000),
@@ -541,7 +566,7 @@ mod tests {
         loads.stretches(Time(20_000), &none);
         assert_eq!(loads.stretch_of("m"), None, "its beginning is not known");
         loads.seen(Time(30_000), "m", WorkNumber(3), Seen::Holds(None));
-        assert!(loads.stretches(Time(30_000), &none).is_empty());
+        loads.stretches(Time(30_000), &none);
         // The next stretch begins as any, with nothing carried over from the one before.
         loads.seen(
             Time(40_000),
@@ -551,7 +576,73 @@ mod tests {
         );
         loads.stretches(Time(40_000), &none);
         assert_eq!(loads.stretch_of("m"), Some(Time(40_000)));
-        assert_eq!(loads.hold_history("m"), [(Time(1_000), 8_000.0)], "it is no history");
+    }
+
+    /// A turn on the machine `m` asked for at `asked` and ended at `ended`.
+    fn turn(work: u64, asked: u64, ended: u64, unseen: bool) -> MachineHold {
+        MachineHold {
+            work: WorkNumber(work),
+            asking: format!("call/{work}"),
+            measure: "rust-build".to_string(),
+            again: 0,
+            machine: "m".to_string(),
+            asked: Time(asked),
+            began: Some(Time(asked + 1)),
+            ended: Time(ended),
+            cores: Some(1),
+            how: store::HoldEnd::Finished,
+            unseen,
+        }
+    }
+
+    // The stretches a machine had are worked out from the turns kept: turns that overlap or touch are one stretch, from
+    // the first asked to the last ended; a stretch with a turn the engine did not see all of is left out; another
+    // machine's turns are no part of it; and a turn the engine is told of is part of the history from then on.
+    #[test]
+    fn the_history_of_a_machine_is_the_stretches_its_turns_make_and_leaves_out_one_with_an_unseen_turn() {
+        let other = MachineHold {
+            machine: "other".to_string(),
+            ..turn(9, 0, 100_000, false)
+        };
+        let mut loads = Loads::new(vec![
+            // One stretch of three turns: the second asked while the first held, the third as the second ended.
+            turn(1, 1_000, 5_000, false),
+            turn(2, 2_000, 8_000, false),
+            turn(3, 8_000, 9_000, false),
+            // Apart from it, one turn alone.
+            turn(4, 20_000, 23_000, false),
+            // A stretch with an unseen turn is no part of the history.
+            turn(5, 30_000, 31_000, false),
+            turn(6, 30_500, 40_000, true),
+            other,
+        ]);
+        assert_eq!(
+            loads.hold_history("m"),
+            [(Time(1_000), 8_000.0), (Time(20_000), 3_000.0)]
+        );
+        assert_eq!(loads.hold_history("other"), [(Time(0), 100_000.0)]);
+        assert!(loads.hold_history("none").is_empty());
+        loads.seen(
+            Time(60_000),
+            "m",
+            WorkNumber(7),
+            Seen::Held(turn(7, 50_000, 54_000, false)),
+        );
+        assert_eq!(
+            loads.hold_history("m"),
+            [(Time(1_000), 8_000.0), (Time(20_000), 3_000.0), (Time(50_000), 4_000.0)]
+        );
+    }
+
+    // A turn that was told to stop or failed while it waited is a stretch like another, which the history has no gap
+    // for: its time from asked to ended is the machine's, and it has no time the turn was taken.
+    #[test]
+    fn a_turn_that_never_took_the_turn_is_in_the_history_from_when_it_asked() {
+        let mut waited = turn(1, 1_000, 4_000, false);
+        waited.began = None;
+        waited.how = store::HoldEnd::Stopped;
+        let loads = Loads::new(vec![waited]);
+        assert_eq!(loads.hold_history("m"), [(Time(1_000), 3_000.0)]);
     }
 
     // A machine is judged once in half a minute, however often what waits for it says so.

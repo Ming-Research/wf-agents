@@ -355,6 +355,17 @@ fn with_nulls_added(rows: Vec<Vec<String>>, count: usize) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// The rows of a table as a dump gives them, each with an empty text after its last column, as a column a migration adds
+/// with the empty text as its default gives them.
+fn with_an_empty_text_added(rows: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    (rows.into_iter())
+        .map(|mut row| {
+            row.push("Text(\"\")".to_string());
+            row
+        })
+        .collect()
+}
+
 /// The work as a file made before the migration written at this minute holds it, and a current file that holds it: the rows a store of this version keeps, each copied into the earlier file in the columns its table has there.
 pub(crate) fn kept_in(minute: &str, work: &Work) -> (Db, Db) {
     kept_in_works(minute, &[work])
@@ -748,11 +759,15 @@ fn a_file_before_the_runs_again_of_a_commit_were_told_apart_is_migrated_and_read
     );
     let after = dump(&old.path);
     // The runs kept before the commit of main a run stood on was known have none: its three columns are null. The runs
-    // kept before the readings of main were are numbered in the order of their works and places, and have no project.
+    // kept before the readings of main were are numbered in the order of their works and places, and have no project. The
+    // runs kept before measurements were have no measurement: its column is the empty text.
     assert_eq!(
         after["timed"],
-        with_reading_numbers(with_nulls_added(with_a_zero_added(&before["timed"]), 3)),
-        "each run is kept, as the first of its commit and as one that stood on no known commit of main"
+        with_reading_numbers(with_an_empty_text_added(with_nulls_added(
+            with_a_zero_added(&before["timed"]),
+            3
+        ))),
+        "each run is kept, as the first of its commit, as one that stood on no known commit of main and of no measurement"
     );
     assert_eq!(
         after["timed_tests"],

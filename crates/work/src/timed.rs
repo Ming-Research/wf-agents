@@ -19,6 +19,9 @@ pub enum Source {
     /// A run of a nightly workflow on main that no work asked for, with a reading for each commit of main it measured
     /// the seconds of steps at: it has no job and no test, and the commit it is a reading of stands on itself.
     Nightly,
+    /// A run of a measurement's workflow, which a call of `run_tests` that named the measurement asked for: it has the
+    /// jobs of the run and no test and no step, and says which measurement it is of ([`Reading::measure`]).
+    Measure,
 }
 
 impl Source {
@@ -29,14 +32,21 @@ impl Source {
             Source::Full => "full",
             Source::Command => "command",
             Source::Nightly => "nightly",
+            Source::Measure => "measure",
         }
     }
 
     /// The source a name the store keeps names; none for any other.
     pub fn named(name: &str) -> Option<Source> {
-        [Source::Fast, Source::Full, Source::Command, Source::Nightly]
-            .into_iter()
-            .find(|s| s.as_str() == name)
+        [
+            Source::Fast,
+            Source::Full,
+            Source::Command,
+            Source::Nightly,
+            Source::Measure,
+        ]
+        .into_iter()
+        .find(|s| s.as_str() == name)
     }
 }
 
@@ -201,6 +211,11 @@ pub struct Reading {
     /// for a reading kept before it was.
     #[serde(default)]
     pub again: u32,
+    /// The name of the measurement the run is of, as the project declares it, for a run of the source `measure`: a
+    /// request may name several, which share the workflow's file, so the name tells their runs apart; empty for every
+    /// other run, and for a reading kept before it was.
+    #[serde(default)]
+    pub measure: String,
     pub jobs: Vec<Job>,
     pub tests: Vec<Test>,
     /// The commit of main the run's commit stood on, for a run of the fast workflow whose commit is known to stand on one;
@@ -243,12 +258,13 @@ impl Reading {
     }
 
     /// Whether this is the same run as that other: the same asking of the same source on the same commit, of the same
-    /// workflow, run again the same number of times.
+    /// workflow and the same measurement, run again the same number of times.
     pub fn same_run(&self, other: &Reading) -> bool {
         self.asking == other.asking
             && self.source == other.source
             && self.commit == other.commit
             && self.workflow == other.workflow
+            && self.measure == other.measure
             && self.again == other.again
     }
 }
@@ -295,6 +311,7 @@ mod tests {
             commit: "c".to_string(),
             workflow: "w.yml".to_string(),
             again: 0,
+            measure: String::new(),
             base: None,
             steps: Vec::new(),
             jobs: vec![
@@ -348,6 +365,7 @@ mod tests {
             commit: "c".to_string(),
             workflow: workflow.to_string(),
             again: 0,
+            measure: String::new(),
             base: None,
             steps: Vec::new(),
             jobs: Vec::new(),
@@ -367,6 +385,7 @@ mod tests {
             commit: "c".to_string(),
             workflow: "fast.yml".to_string(),
             again,
+            measure: String::new(),
             base: None,
             steps: Vec::new(),
             jobs: Vec::new(),
@@ -375,6 +394,37 @@ mod tests {
         assert!(run(1).same_run(&run(1)));
         assert!(!run(0).same_run(&run(1)));
         assert!(!run(1).same_run(&run(2)));
+    }
+
+    // A request may name several measurements, which share the workflow's file, and one more than once: the runs of one
+    // asking on one commit and workflow are told apart by the measurement and the entry of it, and only the same entry of
+    // the same measurement read again is the same run. Every source is read back by the name it is kept by.
+    #[test]
+    fn two_measurements_of_one_asking_are_two_runs_and_one_entry_read_again_is_one() {
+        let run = |measure: &str, again: u32| Reading {
+            asking: "call/1".to_string(),
+            source: Source::Measure,
+            commit: "c".to_string(),
+            workflow: "measure.yml".to_string(),
+            again,
+            measure: measure.to_string(),
+            base: None,
+            steps: Vec::new(),
+            jobs: Vec::new(),
+            tests: Vec::new(),
+        };
+        assert!(run("a", 0).same_run(&run("a", 0)));
+        assert!(!run("a", 0).same_run(&run("b", 0)));
+        assert!(!run("a", 0).same_run(&run("a", 1)));
+        for source in [
+            Source::Fast,
+            Source::Full,
+            Source::Command,
+            Source::Nightly,
+            Source::Measure,
+        ] {
+            assert_eq!(Source::named(source.as_str()), Some(source));
+        }
     }
 
     // A time is read to the millisecond, and one that is no time is refused rather than read as nothing.

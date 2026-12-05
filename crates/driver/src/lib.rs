@@ -3862,15 +3862,24 @@ impl Driver {
         machine: &str,
         seen: load::Seen,
     ) -> Result<usize, Fault> {
+        // A turn that ended is kept with the work and the machine it was asked for, before it is a part of the history the
+        // machine's load is judged by.
+        if let load::Seen::Held(hold) = &seen
+            && let Err(fault) = self.store.keep_machine_hold(hold)
+        {
+            let fault = Fault::Store(fault);
+            self.stop(fault.clone(), true);
+            return Err(fault);
+        }
         self.loads.seen(now, machine, work, seen);
         self.note_machines(now, engine_project)
     }
 
-    /// Takes the stretches in which measurements hold a machine or wait for its turn as they stand, keeping each that
-    /// ended, and says, in one observation of the engine's own project for each machine and kind, a machine whose load is
-    /// past the line of its own history ([`load`]): runs that wait for a runner longer than the machine's jobs usually
-    /// do, and measurements that hold it longer than its earlier stretches. A machine is judged once in half a minute, and
-    /// no observation is added of a machine and kind whose latest is not handled. Gives how many it added.
+    /// Takes the stretches in which measurements hold a machine or wait for its turn as they stand, and says, in one
+    /// observation of the engine's own project for each machine and kind, a machine whose load is past the line of its
+    /// own history ([`load`]): runs that wait for a runner longer than the machine's jobs usually do, and measurements
+    /// that hold it longer than its earlier stretches. A machine is judged once in half a minute, and no observation is
+    /// added of a machine and kind whose latest is not handled. Gives how many it added.
     pub fn note_machines(&mut self, now: Time, engine_project: &str) -> Result<usize, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
@@ -3890,13 +3899,7 @@ impl Driver {
             }
         }
         let machines: BTreeSet<String> = waiting.keys().cloned().collect();
-        for hold in self.loads.stretches(now, &machines) {
-            if let Err(fault) = self.store.keep_machine_hold(&hold) {
-                let fault = Fault::Store(fault);
-                self.stop(fault.clone(), true);
-                return Err(fault);
-            }
-        }
+        self.loads.stretches(now, &machines);
         let mut added = 0;
         // Each machine a run under way waits for a runner of, with how long each has waited, the longest first.
         let mut queues: BTreeMap<String, Vec<(WorkNumber, u64)>> = BTreeMap::new();
@@ -5394,6 +5397,7 @@ mod tests {
             commit: "c0ffee".to_string(),
             workflow: "ci.yml".to_string(),
             again: 0,
+            measure: String::new(),
             base: None,
             steps: Vec::new(),
             jobs: Vec::new(),

@@ -146,6 +146,7 @@ mod tests {
                 ("rps".to_string(), "requests/s".to_string()),
                 ("p99_ms".to_string(), "ms".to_string()),
             ]),
+            cores: None,
         }
     }
 

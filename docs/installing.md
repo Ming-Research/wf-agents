@@ -207,6 +207,11 @@ for the jobs already running to end. The engine runs one measurement at a time o
 measurements do not wait for each other at the gate. A measurement's workflow fails, naming this guide, where the gate
 is not installed.
 
+A measurement's declaration may say `cores`, how many cores its workflow times on, which only the workflow knows. The
+result an agent is given says it beside how long the measurement waited for its turn, how long it held the machine and
+why it stopped; where the declaration leaves it out, the result says the project does not say. The engine keeps each turn
+a measurement asks for on a self-hosted machine, with its cores, in `machine_holds` of its store.
+
 The measurements an agent asks for are not the only ones that take the gate. This project's workflow
 `.github/workflows/whole-rebuild.yml` measures, each night, the whole rebuild at each commit main took since its last
 run that measured, and takes the gate once for all of them: a night's commits take about 27 seconds each by the clock

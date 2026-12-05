@@ -25,6 +25,7 @@ fn run() -> Reading {
         commit: "0123abc".to_string(),
         workflow: "ci.yml".to_string(),
         again: 0,
+        measure: String::new(),
         base: None,
         steps: Vec::new(),
         jobs: Vec::new(),
@@ -109,4 +110,69 @@ fn a_file_before_the_machines_were_kept_is_migrated_with_no_machine_for_its_test
         "the run kept after has them"
     );
     assert_eq!(count(&old.path, "SELECT count(*) FROM machines"), 2);
+}
+
+/// The turn of a measurement of the work 1 on the machine `14900k` that ended at `ended`.
+fn turn(ended: u64) -> store::MachineHold {
+    store::MachineHold {
+        work: WorkNumber(1),
+        asking: "call/1".to_string(),
+        measure: "rust-build".to_string(),
+        again: 0,
+        machine: "14900k".to_string(),
+        asked: Time(1_000),
+        began: Some(Time(1_200)),
+        ended: Time(ended),
+        cores: Some(1),
+        how: store::HoldEnd::OverLimit,
+        unseen: false,
+    }
+}
+
+// Reference: the migration's own words (db/migrations/202612050900-keep-each-measurement-run-and-each-turn-it-asked-for-on-a-machine.sql):
+// a file made before it has runs that name no measurement and the stretches of holds a machine had; opened, each run it
+// held reads as it was with an empty measurement, the stretches are gone, and the file has the tables and the columns a
+// new file has, so that a measurement's run and the turn it asked for are kept and read back as they were. Fails where
+// the migration loses a run, keeps the old stretches as turns, or makes the table or the column otherwise.
+#[test]
+fn a_file_before_the_measurements_were_kept_is_migrated_and_then_keeps_a_measurement_run_and_its_turn() {
+    let mut d = Driver::new();
+    d.on(Event::Timed { reading: run() });
+    let (old, new) = kept_in("202612050900", &d.work);
+    assert_eq!(done(&old.path), done_before("202612050900"));
+    {
+        let file = rusqlite::Connection::open(&old.path).expect("the database opens");
+        file.execute(
+            "INSERT INTO machine_holds (machine, began, ended) VALUES ('14900k', 1000, 2000)",
+            [],
+        )
+        .expect("a stretch of the kind kept before");
+    }
+    let mut store = old.open();
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(shape(&old.path), shape(&new.path));
+    assert_eq!(store.load(WorkNumber(1)), Ok(d.work.clone()));
+    assert_eq!(store.machine_holds(), Ok(Vec::new()), "a stretch is no turn of a work");
+    // A measurement's run is kept beside the run kept before, and so is the turn it asked for.
+    d.on(Event::Timed {
+        reading: Reading {
+            asking: "call/1".to_string(),
+            source: Source::Measure,
+            workflow: "measure.yml".to_string(),
+            measure: "rust-build".to_string(),
+            tests: Vec::new(),
+            ..run()
+        },
+    });
+    store.save(WorkNumber(1), &d.work).expect("the work is saved");
+    store.keep_machine_hold(&turn(9_000)).expect("the turn is kept");
+    let reopened = old.open();
+    let kept = reopened.load(WorkNumber(1)).expect("the work loads");
+    assert_eq!(kept, d.work);
+    assert_eq!(
+        kept.timed[0].reading.measure, "",
+        "the run kept before names no measurement"
+    );
+    assert_eq!(kept.timed[1].reading.measure, "rust-build");
+    assert_eq!(reopened.machine_holds(), Ok(vec![turn(9_000)]));
 }

@@ -784,6 +784,7 @@ fn read_test(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, co
         commit: commit.to_string(),
         workflow: "ci.yml".to_string(),
         again: 0,
+        measure: String::new(),
         base: None,
         steps: Vec::new(),
         jobs: Vec::new(),
@@ -1297,6 +1298,7 @@ fn read_tests(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, c
         commit: commit.to_string(),
         workflow: "ci.yml".to_string(),
         again: 0,
+        measure: String::new(),
         base: None,
         steps: Vec::new(),
         jobs: Vec::new(),
@@ -1384,6 +1386,7 @@ fn read_lint(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, co
         commit: commit.to_string(),
         workflow: "ci.yml".to_string(),
         again: 0,
+        measure: String::new(),
         base: None,
         steps: Vec::new(),
         jobs: vec![work::timed::Job {

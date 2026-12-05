@@ -47,10 +47,11 @@ use driver::load::{RunnersSeen, Seen as OfMachine};
 use driver::red_main::{Known, RedCheck, RedTest};
 use driver::timed::{Judged, Merge, slower};
 use flow::agents::{Ci, CiFast, CiFull, Measurement, MeasurementWords, ResultWords, RunWords, Tool, fill};
-use store::WorkNumber;
+use store::{HoldEnd, MachineHold, WorkNumber};
 use uuid::Uuid;
 
 use super::api::{Api, Check, File, Outcome, Run, WINDOW};
+use super::machines::HoldOf;
 use super::metrics::{self, Table};
 use super::results::{self, Became, Case};
 use super::{GitHub, log, output};
@@ -286,6 +287,19 @@ struct Ran<T = results::Run> {
     /// uploaded none or its results could not be read.
     steps: Vec<results::Seconds>,
     ends: Vec<StepEnd>,
+    /// Whether the engine cancelled the run for taking longer than it may, and so judged nothing.
+    cut: Cut,
+}
+
+/// Whether, and how far, the engine cut a run short for taking longer than the time it may take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cut {
+    /// It did not: the run ended as it did by itself, or as someone else made it.
+    Never,
+    /// It cancelled the run, and the run ended cancelled.
+    OverLimit,
+    /// It cancelled the run, and GitHub had not ended it a time the run may take after.
+    Unended,
 }
 
 /// How what a run uploaded in its artifact is read.
@@ -671,21 +685,11 @@ fn by_time(words: &flow::agents::Check, needed: usize, judged: &Judged) -> (Opti
     ((!said.is_empty()).then(|| said.join("\n\n")), notes)
 }
 
-/// What the jobs and the tests of a run came to, as the work's records keep it: each job that ran to a conclusion or
-/// that GitHub gave a time for, with whether it passed and whether its name is one of the checks the fast workflow runs
-/// by name (`named`), and each test the run ran, with its time where it gave one and the machine it ran on, by the
-/// runner the project's declaration names for the workflow (`declared`); one of the candidates `judging` gives that
-/// took longer than its limit said so. A run whose results could not be read has its jobs only.
-fn reading(
-    ran: &Ran,
-    source: Source,
-    workflow: &str,
-    declared: &str,
-    request: Request<'_>,
-    named: &[String],
-    judging: Option<&Judging<'_>>,
-) -> Reading {
-    let jobs = (ran.jobs.iter())
+/// What the jobs of a run came to, as the work's records keep them: each that ran to a conclusion or that GitHub gave a time
+/// for, with whether it passed and whether its name is one of the checks the fast workflow runs by name (`named`), and
+/// the machine it ran on, by the runner the project's declaration names for the workflow (`declared`).
+fn jobs_read(jobs: &[Check], declared: &str, named: &[String]) -> Vec<Job> {
+    (jobs.iter())
         .filter_map(|job| {
             let passed = match job.outcome {
                 Outcome::Passed => Some(true),
@@ -707,7 +711,44 @@ fn reading(
                 created_at: job.created,
             })
         })
-        .collect();
+        .collect()
+}
+
+/// What a measurement's run came to, as the work's records keep it: its jobs, and no test and no step, since what it
+/// measured is the project's own. `measure` is the measurement's name, `again` the number of entries of the same name
+/// the request had before this one.
+fn measure_reading(ran: &Ran<Table>, measuring: &Measuring<'_>, request: Request<'_>) -> Reading {
+    let declared = measuring.declared;
+    Reading {
+        asking: request.asking.name(),
+        source: Source::Measure,
+        commit: request.commit.to_string(),
+        workflow: declared.workflow.clone(),
+        again: measuring.again,
+        measure: measuring.name.to_string(),
+        base: None,
+        steps: Vec::new(),
+        jobs: jobs_read(&ran.jobs, &declared.runner, &[]),
+        tests: Vec::new(),
+    }
+    .normalised()
+}
+
+/// What the jobs and the tests of a run came to, as the work's records keep it: each job that ran to a conclusion or
+/// that GitHub gave a time for, with whether it passed and whether its name is one of the checks the fast workflow runs
+/// by name (`named`), and each test the run ran, with its time where it gave one and the machine it ran on, by the
+/// runner the project's declaration names for the workflow (`declared`); one of the candidates `judging` gives that
+/// took longer than its limit said so. A run whose results could not be read has its jobs only.
+fn reading(
+    ran: &Ran,
+    source: Source,
+    workflow: &str,
+    declared: &str,
+    request: Request<'_>,
+    named: &[String],
+    judging: Option<&Judging<'_>>,
+) -> Reading {
+    let jobs = jobs_read(&ran.jobs, declared, named);
     let tests = match &ran.results {
         Ok(run) => (run.cases.iter())
             .filter(|case| !matches!(case.outcome, results::Outcome::Skipped | results::Outcome::NotStarted))
@@ -746,6 +787,7 @@ fn reading(
         commit: request.commit.to_string(),
         workflow: workflow.to_string(),
         again: request.again,
+        measure: String::new(),
         base: None,
         steps,
         jobs,
@@ -895,6 +937,9 @@ pub(super) struct Measuring<'a> {
     pub(super) declared: &'a Measurement,
     pub(super) set: &'a BTreeMap<String, String>,
     pub(super) place: usize,
+    /// How many entries of the request before this one name the same measurement: what tells the runs of one request apart
+    /// that are of one measurement.
+    pub(super) again: u32,
 }
 
 impl<A: Api> GitHub<A> {
@@ -1055,6 +1100,7 @@ impl<A: Api> GitHub<A> {
                 declared: measurement,
                 set: &asked.inputs,
                 place,
+                again: named[..place].iter().filter(|before| before.name == asked.name).count() as u32,
             });
         }
         Ok(match refused.is_empty() {
@@ -1129,22 +1175,46 @@ impl<A: Api> GitHub<A> {
             measures: true,
             part: None,
         };
+        // What each way out of this leaves of the turn asked for: the engine keeps it, as it ended ([`HoldRecord`]).
+        let mut record = None;
         let turn = match declared.runner == HOSTED {
             true => None,
             false => {
                 let Some((asked, _, _)) = self.runs_of(&plan, Duration::ZERO, Seeking::Earlier, stop).await? else {
                     return Ok(None);
                 };
-                match asked.iter().any(|run| !run.cancelled) {
-                    true => None,
+                let mut hold = (self.config.machines).hold(
+                    stop,
+                    HoldOf {
+                        machine: &declared.runner,
+                        work: request.work,
+                        asking: request.asking.name(),
+                        measure: measuring.name,
+                        again: measuring.again,
+                        cores: declared.cores,
+                    },
+                )?;
+                let turn = match asked.iter().any(|run| !run.cancelled) {
+                    // Its run is on the machine already, so the engine's turns do not know of it and it takes none: what
+                    // was on the machine before it asked is not known.
+                    true => {
+                        hold.unseen();
+                        None
+                    }
                     false => match (self.config.machines)
-                        .turn(&declared.runner, request.work, self.config.fast_poll, stop)
+                        .turn_held(&mut hold, self.config.fast_poll)
                         .await?
                     {
                         Some(turn) => Some(turn),
-                        None => return Ok(None),
+                        None => {
+                            // default: where the clock cannot be read the end is not known, and no turn is kept for it.
+                            let _ = hold.end(HoldEnd::Stopped);
+                            return Ok(None);
+                        }
                     },
-                }
+                };
+                record = Some(hold);
+                turn
             }
         };
         // The engine says while the turn is held, and that it no longer is where this ends, however it ends.
@@ -1157,10 +1227,27 @@ impl<A: Api> GitHub<A> {
             }
         });
         let Some(ran) = self.execute(&plan, request.commit, stop, &Metrics(declared)).await? else {
+            if let Some(record) = record.as_mut() {
+                // default: where the clock cannot be read the end is not known, and no turn is kept for it.
+                let _ = record.end(HoldEnd::Stopped);
+            }
             return Ok(None);
         };
+        let hold = match record.as_mut() {
+            Some(record) => Some(record.end(how_ended(&ran).hold_end())?),
+            None => None,
+        };
         drop(held);
-        Ok(Some(measured(words, said, measuring, request.commit, base, &ran)))
+        stop.timed(measure_reading(&ran, measuring, request));
+        Ok(Some(measured(
+            words,
+            said,
+            measuring,
+            request.commit,
+            base,
+            &ran,
+            hold.as_ref(),
+        )))
     }
 
     /// Why the check before a merge cannot run the project's full workflows, in the words of the check's file, or those
@@ -2220,12 +2307,18 @@ impl<A: Api> GitHub<A> {
             }
         };
         let ends = self.step_ends(&jobs, &reader.unexplained(&jobs, &results)).await?;
+        let cut = match (cancelled_at.is_some() && (unended || run.cancelled), unended) {
+            (false, _) => Cut::Never,
+            (true, true) => Cut::Unended,
+            (true, false) => Cut::OverLimit,
+        };
         Ok(Some(Ran {
             run,
             jobs,
             results,
             steps,
             ends,
+            cut,
         }))
     }
 
@@ -2601,6 +2694,80 @@ fn said(
     lines.join("\n\n")
 }
 
+/// How a measurement's run ended, which is how its turn ended where it took one: the ways a run that was read ends.
+#[derive(Clone, Copy)]
+enum RunEnd {
+    Finished,
+    JobFailed,
+    Cancelled,
+    OverLimit,
+    Unended,
+}
+
+impl RunEnd {
+    /// How the turn the run ended on is kept.
+    fn hold_end(self) -> HoldEnd {
+        match self {
+            RunEnd::Finished => HoldEnd::Finished,
+            RunEnd::JobFailed => HoldEnd::JobFailed,
+            RunEnd::Cancelled => HoldEnd::Cancelled,
+            RunEnd::OverLimit => HoldEnd::OverLimit,
+            RunEnd::Unended => HoldEnd::Unended,
+        }
+    }
+
+    /// Why the measurement stopped, in words for the agent.
+    fn said(self, said: &MeasurementWords) -> &str {
+        match self {
+            RunEnd::Finished => &said.end_finished,
+            RunEnd::JobFailed => &said.end_job_failed,
+            RunEnd::Cancelled => &said.end_cancelled,
+            RunEnd::OverLimit => &said.end_over_limit,
+            RunEnd::Unended => &said.end_unended,
+        }
+    }
+}
+
+/// How a measurement's run ended, by what became of it.
+fn how_ended(ran: &Ran<Table>) -> RunEnd {
+    match (ran.cut, ran.run.cancelled) {
+        (Cut::Unended, _) => RunEnd::Unended,
+        (Cut::OverLimit, _) => RunEnd::OverLimit,
+        (Cut::Never, true) => RunEnd::Cancelled,
+        (Cut::Never, false) if ran.jobs.iter().any(red_job) => RunEnd::JobFailed,
+        (Cut::Never, false) => RunEnd::Finished,
+    }
+}
+
+/// What a measurement held of its machine and why it stopped, in words for the agent, from what the engine kept of its
+/// turn (`hold`; none where the measurement ran on a machine of the host's own, which it shares with none).
+fn held_said(said: &MeasurementWords, how: RunEnd, hold: Option<&MachineHold>) -> String {
+    let end = how.said(said);
+    let length = |from: work::Time, to: work::Time| super::span(Duration::from_millis(to.0.saturating_sub(from.0)));
+    match hold {
+        None => fill(&said.held_hosted, &[("end", end)]),
+        Some(hold) => match hold.began {
+            None => fill(&said.held_already_running, &[("machine", &hold.machine), ("end", end)]),
+            Some(began) => {
+                let cores = match hold.cores {
+                    Some(cores) => fill(&said.cores, &[("cores", &cores.to_string())]),
+                    None => said.cores_unknown.clone(),
+                };
+                fill(
+                    &said.held,
+                    &[
+                        ("machine", &hold.machine),
+                        ("waited", &length(hold.asked, began)),
+                        ("held", &length(began, hold.ended)),
+                        ("cores", &cores),
+                        ("end", end),
+                    ],
+                )
+            }
+        },
+    }
+}
+
 /// What became of a measurement's run, in words for the agent: a line of its run, saying whether every job of it
 /// passed; each job, with how it ended, and beneath one that failed the end of what its failed step printed; and what
 /// it measured, its file's lines as the file holds them, with each metric's unit, or why what it measured is not known.
@@ -2611,6 +2778,7 @@ fn measured(
     commit: &str,
     base: &str,
     ran: &Ran<Table>,
+    hold: Option<&MachineHold>,
 ) -> String {
     let declared = measuring.declared;
     let came = match ran.jobs.iter().any(red_job) {
@@ -2628,7 +2796,7 @@ fn measured(
             ("came", came),
         ],
     );
-    let mut lines = vec![head];
+    let mut lines = vec![head, held_said(said, how_ended(ran), hold)];
     let ends: Vec<&StepEnd> = ran.ends.iter().collect();
     let jobs: Vec<String> = ran.jobs.iter().map(|job| job_said(words, job, &ends, None)).collect();
     if !jobs.is_empty() {
@@ -2941,6 +3109,7 @@ mod machines {
                 job("tree", &["ubuntu-24.04"]),
             ],
             steps: Vec::new(),
+            cut: Cut::Never,
             results: Ok(results::Run {
                 cases: vec![
                     case("test 1 of 3", "a", Some("said by its own file")),

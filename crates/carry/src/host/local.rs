@@ -202,6 +202,7 @@ impl Host for Local {
             commit: commit.clone(),
             workflow: String::new(),
             again: 0,
+            measure: String::new(),
             base: None,
             steps: Vec::new(),
             jobs: Vec::new(),

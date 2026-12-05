@@ -357,14 +357,26 @@ async fn a_change_kept_before_the_engine_stopped_is_not_to_be_given_again() {
 }
 
 // What a wait says of a machine, as a carrier says it to the loop, reaches the driver: a measurement that takes the turn
-// on a machine and gives it back is a stretch the store keeps, with the machine's name and when it began and ended by
-// the loop's clock. Fails where the loop drops what the waits say of a machine, or does not take the stretches as they
-// stand when it is said.
+// on a machine, gives it back and says its turn ended has the turn kept in the store, with what the host said of it.
+// Fails where the loop drops what the waits say of a machine, or does not keep the turn that is said to have ended.
 #[tokio::test(start_paused = true)]
-async fn what_a_wait_says_of_a_machine_reaches_the_driver_and_the_stretch_it_saw_is_kept() {
+async fn what_a_wait_says_of_a_machine_reaches_the_driver_and_the_turn_that_ended_is_kept() {
     let (mut service, _rigs, dir) = rigged();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
     assert!(act_on(&mut service, work, Act::Resume).0.is_ok());
+    let turn = store::MachineHold {
+        work,
+        asking: "call/1".to_string(),
+        measure: "rebuild".to_string(),
+        again: 0,
+        machine: "14900k".to_string(),
+        asked: Time(1_000),
+        began: Some(Time(1_500)),
+        ended: Time(6_500),
+        cores: Some(1),
+        how: store::HoldEnd::Finished,
+        unseen: false,
+    };
     let mut say = |seen: driver::load::Seen| {
         service
             .take(Message::Machine {
@@ -376,14 +388,13 @@ async fn what_a_wait_says_of_a_machine_reaches_the_driver_and_the_stretch_it_saw
     };
     say(driver::load::Seen::Holds(Some("rebuild".to_string())));
     tokio::time::advance(Duration::from_secs(5)).await;
+    say(driver::load::Seen::Held(turn.clone()));
     say(driver::load::Seen::Holds(None));
     let kept = Store::open(dir.path().join("store.sqlite"))
         .expect("the store opens")
         .machine_holds()
-        .expect("the stretches are read");
-    assert_eq!(kept.len(), 1, "{kept:?}");
-    assert_eq!(kept[0].machine, "14900k");
-    assert_eq!(kept[0].ended.0 - kept[0].began.0, 5_000);
+        .expect("the turns are read");
+    assert_eq!(kept, [turn]);
 }
 
 // The loop alone reads the clock, so whoever else needs the time asks the loop for it.

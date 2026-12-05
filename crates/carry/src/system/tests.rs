@@ -657,6 +657,7 @@ fn run_tests_is_told_of_measurements_only_where_the_project_declares_them_and_na
             ("p99_ms".to_string(), "ms".to_string()),
             ("rps".to_string(), "requests/s".to_string()),
         ]),
+        cores: None,
     };
     let mut measuring = none.clone();
     let declared = &mut measuring

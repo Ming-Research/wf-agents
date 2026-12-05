@@ -6,9 +6,10 @@
 //! ([`stopped_once_asked`]), so that the requests of one wait are the same in each run of it.
 
 use driver::load::{RunnersSeen, Seen};
+use store::{HoldEnd, MachineHold};
 
 use super::super::api::{Layer, Runner};
-use super::fast::{junit_green, measured, measuring, named, timings};
+use super::fast::{clippy_log, hosted, job, junit_green, measured, measuring, named, timings};
 use super::queued::{on_14900k, online, refused};
 use super::*;
 
@@ -78,7 +79,7 @@ fn a_look_that_repeats_is_said_once_and_a_request_between_looks_is_said_each_tim
 
 /// The reports of a machine among what was said through the channel, as they were said; each of the work and the
 /// machine of these tests.
-fn reports(heard: &mut tokio::sync::mpsc::UnboundedReceiver<service::Message>) -> Vec<Seen> {
+pub(super) fn reports(heard: &mut tokio::sync::mpsc::UnboundedReceiver<service::Message>) -> Vec<Seen> {
     let mut said = Vec::new();
     while let Ok(message) = heard.try_recv() {
         if let service::Message::Machine { work, machine, seen } = message {
@@ -284,9 +285,23 @@ async fn a_run_in_the_gate_behind_a_measurement_says_so_and_that_it_no_longer_do
     assert_eq!(kinds(&calls), kinds(&clear_calls), "the same requests were made");
 }
 
+/// The turns the host said ended among what it said of the machine, which they are taken out of, as it said them.
+pub(super) fn turns_of(said: &mut Vec<Seen>) -> Vec<MachineHold> {
+    let (turns, rest): (Vec<Seen>, Vec<Seen>) = said.drain(..).partition(|seen| matches!(seen, Seen::Held(_)));
+    *said = rest;
+    (turns.into_iter())
+        .filter_map(|seen| match seen {
+            Seen::Held(hold) => Some(hold),
+            _ => None,
+        })
+        .collect()
+}
+
 /// A request for the measurement `compare` on the machine, whose run GitHub lists as `runners` say, and what it said of
-/// the machine to the work's loop, with why it failed where it did.
-async fn measures(runners: Option<(Layer, Option<Layer>)>) -> (Result<Option<String>, String>, Vec<Seen>) {
+/// the machine to the work's loop, with why it failed where it did, and the turns it said ended.
+async fn measures(
+    runners: Option<(Layer, Option<Layer>)>,
+) -> (Result<Option<String>, String>, Vec<Seen>, Vec<MachineHold>) {
     let hub = on_14900k(Hub::new().with(measuring));
     let head = hub.committed().await;
     hub.github().of_workflow(
@@ -314,15 +329,37 @@ async fn measures(runners: Option<(Layer, Option<Layer>)>) -> (Result<Option<Str
             ended
         }
     };
-    (ended.map_err(|failed| failed.why), reports(&mut heard))
+    let mut said = reports(&mut heard);
+    let turns = turns_of(&mut said);
+    (ended.map_err(|failed| failed.why), said, turns)
 }
 
 // A measurement says the turn it holds on the machine when it takes it, the machine at each look of its run, and that
 // the turn is given back when its run has been read. Fails where the turn is not said as taken, or not as given back.
 #[tokio::test]
 async fn a_measurement_says_the_turn_it_holds_when_it_takes_it_and_when_it_gives_it_back() {
-    let (ended, said) = measures(None).await;
-    assert!(ended.expect("measured").is_some());
+    let (ended, said, turns) = measures(None).await;
+    let text = ended.expect("measured").expect("a result");
+    assert!(
+        text.contains("timed on 1 core(s); it stopped because its run finished and every job of it passed."),
+        "{text}"
+    );
+    assert!(text.contains("It held the machine 14900k for "), "{text}");
+    // Its turn is said once, as it ended, by the measurement's name and the call that asked for it.
+    let [turn] = &turns[..] else {
+        panic!("one turn is said: {turns:?}")
+    };
+    assert_eq!(
+        (turn.work, turn.asking.as_str(), turn.measure.as_str(), turn.again),
+        (WORK, "call/1", "compare", 0)
+    );
+    assert_eq!(
+        (turn.machine.as_str(), turn.cores, turn.how),
+        (MACHINE, Some(1), HoldEnd::Finished)
+    );
+    assert!(!turn.unseen, "{turn:?}");
+    let began = turn.began.expect("it took the turn");
+    assert!(turn.asked <= began && began <= turn.ended, "{turn:?}");
     assert_eq!(
         said.first(),
         Some(&Seen::Holds(Some("compare".to_string()))),
@@ -341,13 +378,339 @@ async fn a_measurement_says_the_turn_it_holds_when_it_takes_it_and_when_it_gives
 // holding under way for ever.
 #[tokio::test]
 async fn a_measurement_that_fails_says_the_turn_is_given_back() {
-    let (ended, said) = measures(Some((Ok(Vec::new()), Some(Ok(Vec::new()))))).await;
+    let (ended, said, turns) = measures(Some((Ok(Vec::new()), Some(Ok(Vec::new()))))).await;
     let why = ended.expect_err("no runner of its kind is online");
     assert!(why.starts_with("RUN-NO-RUNNER"), "{why}");
+    // Its turn is said as ended all the same, as one that failed, which took the turn.
+    let [turn] = &turns[..] else {
+        panic!("one turn is said: {turns:?}")
+    };
+    assert_eq!(turn.how, HoldEnd::Failed);
+    assert!(turn.began.is_some(), "{turn:?}");
     assert_eq!(
         said.first(),
         Some(&Seen::Holds(Some("compare".to_string()))),
         "{said:?}"
     );
     assert_eq!(said.last(), Some(&Seen::Holds(None)), "{said:?}");
+}
+
+/// The call `call` for the measurement `compare`, asked with this stop.
+async fn asks_for_compare(hub: &Hub, call: Asking, stop: &mut Stop) -> Result<Option<String>, String> {
+    let place = hub.place();
+    let branch = branch(&place);
+    let repository = Mutex::new(());
+    let asked = measured(&["compare"]);
+    (hub.host.run_tests(&branch, &asked, call, &repository, stop).await).map_err(|failed| failed.why)
+}
+
+/// The turns, among what the host said through the channel, that it said ended, as it said them.
+fn turns_said(heard: &mut tokio::sync::mpsc::UnboundedReceiver<service::Message>) -> Vec<MachineHold> {
+    let mut said = reports(heard);
+    turns_of(&mut said)
+}
+
+// A measurement's run is read into a reading of the run, with its jobs and neither a test nor a step, which says the
+// measurement it is of; a request that names a measurement twice has a reading for each, told apart by the number of
+// the entry before it of the same name, and a turn for each. Fails where no reading is said, where it is said as the
+// source of another kind of run, where the second entry's reading is the first's, or where a turn is not said for each.
+#[tokio::test]
+async fn a_measurement_leaves_a_reading_of_its_run_with_its_jobs_and_a_turn_for_each_entry_of_the_request() {
+    let hub = on_14900k(Hub::new().with(measuring));
+    let head = hub.committed().await;
+    hub.github().of_workflow(
+        "measure.yml",
+        &head,
+        vec![passed("bench")],
+        Some(("measurement", timings())),
+    );
+    let call = hub.call();
+    let (mut stop, mut heard) = hosted(call, &[]);
+    let place = hub.place();
+    let branch = branch(&place);
+    let asked = measured(&["compare", "compare"]);
+    let repository = Mutex::new(());
+    (hub.host.run_tests(&branch, &asked, call, &repository, &mut stop).await)
+        .expect("asked")
+        .expect("nothing stopped it");
+    let mut messages = Vec::new();
+    while let Ok(message) = heard.try_recv() {
+        messages.push(message);
+    }
+    let readings: Vec<work::Reading> = (messages.iter())
+        .filter_map(|message| match message {
+            service::Message::Happened {
+                event: engine::Event::Timed { reading },
+                ..
+            } => Some(reading.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(readings.len(), 2, "{readings:?}");
+    for (n, reading) in readings.iter().enumerate() {
+        assert_eq!(reading.source, work::Source::Measure);
+        assert_eq!(
+            (
+                reading.asking.as_str(),
+                reading.workflow.as_str(),
+                reading.measure.as_str()
+            ),
+            ("call/1", "measure.yml", "compare")
+        );
+        assert_eq!(reading.again, n as u32);
+        assert_eq!(reading.commit, head);
+        assert!(reading.tests.is_empty() && reading.steps.is_empty() && reading.base.is_none());
+        let names: Vec<&str> = reading.jobs.iter().map(|job| job.name.as_str()).collect();
+        assert_eq!(names, ["bench"]);
+        assert_eq!(reading.jobs[0].passed, Some(true));
+    }
+    assert!(!readings[0].same_run(&readings[1]), "the entries are runs of their own");
+    let mut said: Vec<Seen> = (messages.into_iter())
+        .filter_map(|message| match message {
+            service::Message::Machine { seen, .. } => Some(seen),
+            _ => None,
+        })
+        .collect();
+    let turns = turns_of(&mut said);
+    assert_eq!(turns.iter().map(|turn| turn.again).collect::<Vec<_>>(), [0, 1]);
+    assert!(
+        turns
+            .iter()
+            .all(|turn| turn.how == HoldEnd::Finished && turn.asking == "call/1")
+    );
+}
+
+// A measurement on a machine of GitHub's own has a machine to itself: it takes no turn, says none ended, and tells the
+// agent it held none. Fails where a turn is said for it, or where the result says it held a machine.
+#[tokio::test]
+async fn a_measurement_on_githubs_own_machine_takes_no_turn_and_says_it_held_none() {
+    let hub = Hub::new().with(|config| {
+        measuring(config);
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.measure.get_mut("compare").expect("declared").runner = "github".to_string();
+    });
+    let head = hub.committed().await;
+    hub.github().of_workflow(
+        "measure.yml",
+        &head,
+        vec![passed("bench")],
+        Some(("measurement", timings())),
+    );
+    let call = hub.call();
+    let (mut stop, mut heard) = hosted(call, &[]);
+    let text = asks_for_compare(&hub, call, &mut stop)
+        .await
+        .expect("asked")
+        .expect("nothing stopped it");
+    assert!(
+        text.contains(
+            "It ran on a machine of GitHub's own, which no other measurement shares, so it held none; it stopped \
+             because its run finished and every job of it passed."
+        ),
+        "{text}"
+    );
+    assert_eq!(reports(&mut heard), []);
+}
+
+// How the measurement's turn ended is told by what became of its run: the engine cancelled it for taking longer than its
+// declaration lets it, or someone else cancelled it. Each is said as the way its turn ended, and in the result. The wait
+// passes on the stopped clock; the one test of the turns of a run cut short.
+#[tokio::test]
+async fn a_measurement_cancelled_by_the_engine_or_by_a_person_says_its_turn_ended_so() {
+    let hub = Hub::new().with(measuring).with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.fast.too_long = "1m".to_string();
+        ci.measure.get_mut("compare").expect("declared").too_long = "1s".to_string();
+    });
+    let head = hub.committed().await;
+    hub.github().runs_go_on();
+    hub.github().of_workflow(
+        "measure.yml",
+        &head,
+        vec![check("bench", Outcome::Pending)],
+        Some(("measurement", timings())),
+    );
+    let call = hub.call();
+    let (mut stop, mut heard) = hosted(call, &[]);
+    let (text, ()) = tokio::join!(asks_for_compare(&hub, call, &mut stop), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    let text = text.expect("said").expect("run");
+    assert!(
+        text.contains(
+            "it stopped because the engine cancelled its run for taking longer than its declaration lets it."
+        ),
+        "{text}"
+    );
+    let turns = turns_said(&mut heard);
+    assert_eq!(
+        turns.iter().map(|turn| turn.how).collect::<Vec<_>>(),
+        [HoldEnd::OverLimit]
+    );
+    // A person cancels the run of the next request while it goes on.
+    let call = hub.call();
+    let (mut stop, mut heard) = hosted(call, &[]);
+    let (text, ()) = tokio::join!(asks_for_compare(&hub, call, &mut stop), async {
+        until("the run of the next request", || hub.dispatched().len() >= 2).await;
+        hub.github().cancel_runs();
+    });
+    let text = text.expect("said").expect("run");
+    assert!(
+        text.contains("it stopped because its run was cancelled by someone else."),
+        "{text}"
+    );
+    let turns = turns_said(&mut heard);
+    assert_eq!(
+        turns.iter().map(|turn| turn.how).collect::<Vec<_>>(),
+        [HoldEnd::Cancelled]
+    );
+}
+
+// Where the engine cancels a measurement's run and the cancel never takes effect, its turn is said to have ended as one
+// whose run GitHub had not ended, and the result says so. The waits pass on the stopped clock. Fails where it is said as
+// one cancelled for taking too long, as one cancelled by someone else, or as finished.
+#[tokio::test]
+async fn a_measurement_whose_cancel_never_takes_effect_says_its_turn_ended_with_a_run_github_had_not_ended() {
+    let hub = Hub::new().with(measuring).with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.fast.too_long = "1m".to_string();
+        ci.measure.get_mut("compare").expect("declared").too_long = "1s".to_string();
+    });
+    let head = hub.committed().await;
+    hub.github().runs_go_on();
+    hub.github().hold_cancels();
+    hub.github().of_workflow(
+        "measure.yml",
+        &head,
+        vec![check("bench", Outcome::Pending)],
+        Some(("measurement", timings())),
+    );
+    let call = hub.call();
+    let (mut stop, mut heard) = hosted(call, &[]);
+    let (text, ()) = tokio::join!(asks_for_compare(&hub, call, &mut stop), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    let text = text.expect("said").expect("run");
+    assert!(
+        text.contains(
+            "it stopped because the engine cancelled its run for taking longer than its declaration lets it, and \
+             GitHub had not ended it a time the run may take after."
+        ),
+        "{text}"
+    );
+    let turns = turns_said(&mut heard);
+    assert_eq!(
+        turns.iter().map(|turn| turn.how).collect::<Vec<_>>(),
+        [HoldEnd::Unended]
+    );
+}
+
+// Where the project's declaration does not say how many cores the measurement times on, the result says that, and keeps
+// no cores with the turn. Fails where a number of cores is said, or the turn is kept with one.
+#[tokio::test]
+async fn a_measurement_whose_declaration_names_no_cores_says_so_and_keeps_the_turn_with_none() {
+    let hub = Hub::new().with(measuring).with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.measure.get_mut("compare").expect("declared").cores = None;
+    });
+    let head = hub.committed().await;
+    hub.github().of_workflow(
+        "measure.yml",
+        &head,
+        vec![passed("bench")],
+        Some(("measurement", timings())),
+    );
+    let call = hub.call();
+    let (mut stop, mut heard) = hosted(call, &[]);
+    let text = asks_for_compare(&hub, call, &mut stop)
+        .await
+        .expect("asked")
+        .expect("run");
+    assert!(
+        text.contains("and timed on a number of cores the project does not say;"),
+        "{text}"
+    );
+    assert!(!text.contains("core(s)"), "{text}");
+    let turns = turns_said(&mut heard);
+    assert_eq!(turns.iter().map(|turn| turn.cores).collect::<Vec<_>>(), [None]);
+}
+
+// A measurement whose job did not pass says its turn ended as one whose run was read and a job failed. Fails where it is
+// said finished.
+#[tokio::test]
+async fn a_measurement_with_a_failed_job_says_its_turn_ended_with_a_job_that_failed() {
+    let hub = Hub::new().with(measuring);
+    let head = hub.committed().await;
+    hub.github().of_workflow(
+        "measure.yml",
+        &head,
+        vec![job("bench", Outcome::Failed("failure".to_string()), 7)],
+        Some(("measurement", timings())),
+    );
+    hub.github().logged(7, &clippy_log());
+    let call = hub.call();
+    let (mut stop, mut heard) = hosted(call, &[]);
+    let text = asks_for_compare(&hub, call, &mut stop)
+        .await
+        .expect("asked")
+        .expect("run");
+    assert!(
+        text.contains("it stopped because its run finished and a job of it did not pass."),
+        "{text}"
+    );
+    let turns = turns_said(&mut heard);
+    assert_eq!(
+        turns.iter().map(|turn| turn.how).collect::<Vec<_>>(),
+        [HoldEnd::JobFailed]
+    );
+}
+
+// A measurement told to stop while it waits for the turn leaves the line, and says its turn ended as stopped, asked at
+// the time it was and never taken: the machine's history has the time it waited. Fails where nothing is said of a wait
+// that was cut short, or where a turn that was never taken says when it was.
+#[tokio::test]
+async fn a_measurement_told_to_stop_while_it_waits_for_its_turn_says_its_turn_ended_stopped_and_never_taken() {
+    let hub = on_14900k(Hub::new().with(measuring));
+    hub.committed().await;
+    let machines = hub.host.config.machines.clone();
+    let holder = machines
+        .turn(MACHINE, WorkNumber(7), Duration::from_millis(10), &Stop::never())
+        .await
+        .expect("asked")
+        .expect("a turn");
+    let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let reply = service::CallReply::new(WORK, HaltId(1), to);
+    let (saying, hosting) = (reply.saying(), reply.hosting());
+    let held: crate::held::Held<u8, service::CallReply> = crate::held::Held::new();
+    let mut stop = held.hold(1, reply).expect("held").saying(saying).hosting(hosting);
+    let call = hub.call();
+    let mut messages = Vec::new();
+    let (text, ()) = tokio::join!(asks_for_compare(&hub, call, &mut stop), async {
+        until("it waits for its turn", || {
+            while let Ok(message) = heard.try_recv() {
+                messages.push(message);
+            }
+            messages.iter().any(|m| matches!(m, service::Message::Along { .. }))
+        })
+        .await;
+        let (to, _) = tokio::sync::mpsc::unbounded_channel();
+        held.stop(1, service::CallReply::new(WORK, HaltId(1), to));
+    });
+    assert_eq!(text, Ok(None), "told to stop, it gives no result");
+    while let Ok(message) = heard.try_recv() {
+        messages.push(message);
+    }
+    let turns: Vec<MachineHold> = (messages.into_iter())
+        .filter_map(|message| match message {
+            service::Message::Machine {
+                seen: Seen::Held(turn), ..
+            } => Some(turn),
+            _ => None,
+        })
+        .collect();
+    let [turn] = &turns[..] else {
+        panic!("one turn is said: {turns:?}")
+    };
+    assert_eq!((turn.how, turn.began, turn.unseen), (HoldEnd::Stopped, None, false));
+    assert!(turn.asked <= turn.ended, "{turn:?}");
+    assert!(machines.held(MACHINE), "the turn of the other was never taken from it");
+    drop(holder);
 }

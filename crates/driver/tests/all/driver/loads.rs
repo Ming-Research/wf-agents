@@ -8,7 +8,7 @@
 
 use driver::load::{JUDGED_EVERY, RunnersSeen, Seen};
 use driver::{Along, Queued, Under};
-use store::{MachineHold, ObservationChange, Observations, Storage};
+use store::{HoldEnd, MachineHold, ObservationChange, Observations, Storage};
 use work::timed::{Job, Reading};
 
 use super::test_times::{ENGINE, observed_works, reading, timed};
@@ -327,13 +327,41 @@ fn gives_the_turn_back(h: &mut H, work: WorkNumber, at: Time) -> usize {
         .expect("the driver answers")
 }
 
+/// The turn a measurement of the work asked for at `asked` and took at once, which ended at `ended`, in the form the host
+/// says it in; `unseen` where the engine did not see all that was on the machine.
+fn turn_of(work: WorkNumber, asked: u64, ended: u64, unseen: bool) -> MachineHold {
+    MachineHold {
+        work,
+        asking: format!("call/{asked}"),
+        measure: "measure".to_string(),
+        again: 0,
+        machine: MACHINE.to_string(),
+        asked: Time(asked),
+        began: Some(Time(asked)),
+        ended: Time(ended),
+        cores: Some(1),
+        how: HoldEnd::Finished,
+        unseen,
+    }
+}
+
+/// The host says the turn the work's measurement asked for ended: the driver keeps it.
+fn says_the_turn_ended(h: &mut H, work: WorkNumber, hold: MachineHold) -> usize {
+    let at = hold.ended;
+    h.dm()
+        .machine_seen(at, ENGINE, work, MACHINE, Seen::Held(hold))
+        .expect("the driver answers")
+}
+
 /// Gives the machine 19 stretches of measurements, the `n`th `n` minutes long, `apart` milliseconds apart from the time
-/// `from`; gives the time after the last.
+/// `from`, each as a measurement takes the turn, gives it back and says its turn ended; gives the time after the last.
 fn stretches_apart(h: &mut H, work: WorkNumber, from: u64, apart: u64) -> Time {
     let mut at = from;
     for n in 1..=19u64 {
         assert_eq!(takes_the_turn(h, work, Time(at), "measure"), 0);
-        assert_eq!(gives_the_turn_back(h, work, Time(at + n * MINUTE)), 0);
+        let ended = at + n * MINUTE;
+        assert_eq!(gives_the_turn_back(h, work, Time(ended)), 0);
+        assert_eq!(says_the_turn_ended(h, work, turn_of(work, at, ended, false)), 0);
         at += apart;
     }
     Time(at)
@@ -345,30 +373,26 @@ fn nineteen_stretches(h: &mut H, work: WorkNumber, from: u64) -> Time {
     stretches_apart(h, work, from, HOUR)
 }
 
-// Where a measurement takes the turn on a machine and gives it back, the stretch is kept, as the time the engine saw
-// it begin and end; a stretch longer than the line of 19 earlier ones is said once, with who holds the turn and who
-// waits for it. The stretches are 1 min .. 19 min: the largest left is 18 min after the top one is set aside, the
-// median 10 min, the line 26 min. A stretch of 25 min is not past it, and one of 27 min is. A stretch lasts while a
-// measurement holds the turn or another waits for it. The history is read from the store again where the engine starts
-// again. Fails where a stretch under the line is said, where the history is lost by a restart, where the stretch is
-// said without who holds the turn, who waits for it and whose run waits in the machine's gate behind it, where a stretch
-// is said twice, or where a stretch ends while a measurement still waits for the turn.
+// Where a measurement takes the turn on a machine and gives it back, the turn is kept with the time it was asked for and
+// ended; a stretch longer than the line of 19 earlier ones, worked out from those turns and met in 19 separate hours, is
+// said once, with who holds the turn and who waits for it. The stretches are 1 min .. 19 min: the largest left is 18 min
+// after the top one is set aside, the median 10 min, the line 26 min. A stretch of 25 min is not past it, and one of
+// 27 min is. A stretch lasts while a measurement holds the turn or another waits for it. The history is read from the
+// store again where the engine starts again. Fails where a stretch under the line is said, where the history is lost by
+// a restart, where the stretch is said without who holds the turn, who waits for it and whose run waits in the
+// machine's gate behind it, where a stretch is said twice, or where a turn that ended is not kept.
 #[test]
-fn a_stretch_of_measurements_longer_than_the_earlier_ones_is_kept_and_said_once_with_who_holds_and_waits() {
+fn a_stretch_of_measurements_longer_than_the_earlier_ones_is_said_once_with_who_holds_and_waits() {
     let (mut h, a, b) = two_works();
     let (_, c) = h.add_let_on(new_item("C", &[], "timed"));
     let from = h.now();
     let next = nineteen_stretches(&mut h, a, from.0);
-    let kept = h.reader.machine_holds().expect("the stretches are read");
+    let kept = h.reader.machine_holds().expect("the turns are read");
     assert_eq!(kept.len(), 19);
-    let stretch = |began: u64, length: u64| MachineHold {
-        machine: MACHINE.to_string(),
-        began: Time(began),
-        ended: Time(began + length),
-    };
-    assert_eq!(kept[0], stretch(from.0, MINUTE));
-    assert_eq!(kept[18], stretch(from.0 + 18 * HOUR, 19 * MINUTE));
-    // The engine starts again; the stretches are read from the store.
+    assert_eq!(kept[0], turn_of(a, from.0, from.0 + MINUTE, false));
+    let last = from.0 + 18 * HOUR;
+    assert_eq!(kept[18], turn_of(a, last, last + 19 * MINUTE, false));
+    // The engine starts again; the turns are read from the store.
     h.restart();
     let b_under = under(&h, b);
     // A measurement of `a` takes the turn at `next`; the work `b` waits behind it.
@@ -413,14 +437,19 @@ fn a_stretch_of_measurements_longer_than_the_earlier_ones_is_kept_and_said_once_
     assert_eq!(h.dm().machine_seen(still, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
     // The measurement gives the turn back, and `b` still waits for it: the stretch goes on.
     assert_eq!(gives_the_turn_back(&mut h, a, Time(next.0 + 32 * MINUTE)), 0);
-    assert_eq!(h.reader.machine_holds().expect("read").len(), 19);
-    // `b` waits no more: the stretch ended, and is kept as the engine saw it.
+    // Its turn is kept as the host says it ended, and nothing is kept of the stretch, which is worked out from turns.
+    assert_eq!(
+        says_the_turn_ended(&mut h, a, turn_of(a, next.0, next.0 + 32 * MINUTE, false)),
+        0
+    );
+    let kept = h.reader.machine_holds().expect("read");
+    assert_eq!(kept.len(), 20);
+    assert_eq!(kept[19], turn_of(a, next.0, next.0 + 32 * MINUTE, false));
+    // `b` waits no more: the stretch ends, and nothing more is kept.
     h.dm().along(b, b_under, None);
     let ended = Time(next.0 + 34 * MINUTE);
     assert_eq!(h.dm().machine_seen(ended, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
-    let kept = h.reader.machine_holds().expect("read");
-    assert_eq!(kept.len(), 20);
-    assert_eq!(kept[19], stretch(next.0, 34 * MINUTE));
+    assert_eq!(h.reader.machine_holds().expect("read").len(), 20);
 }
 
 // Stretches the engine saw within a few hours are not a history to judge a stretch by: the 19 of them, each 20 minutes
@@ -439,10 +468,10 @@ fn a_stretch_is_not_said_where_the_earlier_ones_were_met_in_too_few_hours() {
 }
 
 // A stretch in which a measurement found a run on the machine that the engine's turns do not know did not begin where
-// the engine saw it: it is neither kept nor judged, since its length is not known. Fails where it is kept as a stretch
-// that began when the engine first saw it hold, or where its length is said.
+// the engine saw it: it is not judged, since its length is not known, and the turn the host says ended is kept as one the
+// engine did not see all of. Fails where its length is said, or where its turn is kept as one seen whole.
 #[test]
-fn a_stretch_that_did_not_begin_with_the_engines_own_turns_is_neither_kept_nor_said() {
+fn a_stretch_that_did_not_begin_with_the_engines_own_turns_is_not_said_and_its_turn_is_kept_unseen() {
     let (mut h, a, _) = two_works();
     let from = h.now();
     let next = nineteen_stretches(&mut h, a, from.0);
@@ -453,9 +482,12 @@ fn a_stretch_that_did_not_begin_with_the_engines_own_turns_is_neither_kept_nor_s
     assert_eq!(h.dm().machine_seen(long, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
     assert_eq!(said(&h), []);
     assert_eq!(gives_the_turn_back(&mut h, a, Time(long.0 + 1_000)), 0);
+    let unseen = turn_of(a, next.0, long.0 + 1_000, true);
+    assert_eq!(says_the_turn_ended(&mut h, a, unseen.clone()), 0);
+    let kept = h.reader.machine_holds().expect("read");
+    assert_eq!(kept.len(), 20);
     assert_eq!(
-        h.reader.machine_holds().expect("read").len(),
-        19,
-        "the stretch with a run the engine did not know is not kept"
+        kept[19], unseen,
+        "the turn is kept, as one the engine did not see all of"
     );
 }
