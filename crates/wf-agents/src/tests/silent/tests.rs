@@ -927,29 +927,3 @@ fn a_cfg_that_repeats_one_atom_counts_that_atom_once() {
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert!(failures[0].contains("src/helper.rs:"), "{failures:?}");
 }
-
-// Probes for design review point 2: the time of test_only at the bound (12 atoms) and at 8 atoms. Removed by the next commit.
-fn probe_parse(text: &str) -> Meta {
-    syn::parse_str::<Meta>(text).unwrap_or_else(|e| panic!("{text}: {e}"))
-}
-
-fn probe_exhaustive(n: usize) {
-    let mut parts = vec!["test".to_string()];
-    for i in 1..n {
-        parts.push(format!("any(feature = \"f{i}\", not(feature = \"f{i}\"))"));
-    }
-    parts.push(format!("feature = \"f{n}\""));
-    parts.push(format!("not(feature = \"f{n}\")"));
-    let predicate = probe_parse(&format!("all({})", parts.join(", ")));
-    assert!(!test_only(&predicate));
-}
-
-#[test]
-fn probe_exhaustive_11() {
-    probe_exhaustive(11);
-}
-
-#[test]
-fn probe_exhaustive_7() {
-    probe_exhaustive(7);
-}
