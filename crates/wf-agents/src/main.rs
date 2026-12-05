@@ -25,18 +25,22 @@ mod carried;
 #[allow(clippy::print_stderr)] // the command line's own output, not the engine's log
 mod installing;
 #[cfg(test)]
+#[path = "tests/names.rs"]
 mod names;
 mod processor;
 mod reference;
 mod running;
 #[cfg(test)]
+#[path = "tests/silent.rs"]
 mod silent;
 mod situations;
 #[allow(clippy::print_stderr)] // the command line's own output, not the engine's log
 mod talk;
 #[cfg(test)]
+#[path = "tests/test_programs.rs"]
 mod test_programs;
 #[cfg(test)]
+#[path = "tests/third_party.rs"]
 mod third_party;
 
 use std::net::{Ipv4Addr, SocketAddr};
@@ -1803,7 +1807,7 @@ fn page(dirs: Vec<PathBuf>, port: u16) -> ExitCode {
 
 // The build script's own code, which the tests of the program hold to what it should do: it is not part of the program.
 #[cfg(test)]
-#[path = "../build_support/commit.rs"]
+#[path = "tests/commit.rs"]
 mod commit;
 
 #[cfg(test)]

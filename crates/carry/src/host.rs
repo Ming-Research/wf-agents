@@ -21,6 +21,7 @@ pub mod github;
 mod local;
 
 #[cfg(test)]
+#[path = "host/tests/fake.rs"]
 pub(crate) mod fake;
 
 use std::future::Future;
