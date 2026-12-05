@@ -45,15 +45,15 @@ A test module is a test path if it is named `tests.rs` or lies under a `tests/` 
 - rejected: an agent proposed amending principle solve-within-the-design-first to allow a listed exception to the name rule, deleted once the modules are renamed; the owner rejected it, because a list would return and the exception could stay long, and the rule keeps only the names.
 
 ### decision the-test-module-check-is-a-test-of-its-own
-The check that each test module is a declared test path is a test of its own; of the sources a text prefilter passes, it reads tokens and parses only the items that declare a module beside `test`.
+The test-module check, a test of its own, reads each prefiltered source's tokens, parses only the items that declare a module beside `test`, and parses a source whole if its tokens cannot be read.
 - rejected: an agent proposed one test that checks both the default reasons and the test modules; the owner rejected it, because one name would carry two meanings (principle one-name-one-meaning).
 - rejected: an agent proposed a separate test with its time limit raised for it alone; the owner rejected it, because the limit would then change for every new test, or one test would be an exception to the rule (principle solve-within-the-design-first).
 - rejected: an agent proposed amending principle one-name-one-meaning to let one test check both claims until the rename; the owner rejected it, because the name should say one thing and the principle stays as it is.
 - rejected: an agent proposed parsing only the sources whose test modules carry an attribute, which leaves gaps (modules in inline test modules and test fn bodies are unchecked); the owner rejected it, because every test module must be checked.
-- rejected: an agent proposed prefiltering only the sources that hold a `#[path]` module; the owner rejected it, because it saves at most an estimated 0.03 s and cannot guarantee the check under the limit.
+- rejected: an agent proposed prefiltering only the sources that hold a `#[path]` module; the owner rejected it, because it saves at most 0.03 s, worked out from timing probes whose results are not kept in the repository (good to about 0.04 s), and cannot guarantee the check under the limit.
 - rejected: an agent proposed keeping the full check and raising the time limit of every new test to 0.25 s; the owner rejected it, because that changes the rule for all new tests, which the owner decides, and the owner kept 200 ms.
 - rejected: an agent proposed running this check as a program that CI starts, outside the nextest run; the owner rejected it, because that needs new CI wiring and a change to the protected workflows.
-- rejected: an agent proposed one source read shared by this check and the default-reason check, through a cache; the owner rejected it, because a cache in memory cannot pass between tests (one process each) and a disk cache depends on test order.
+- rejected: an agent proposed one source read shared by this check and the default-reason check, through a cache; the owner first chose it, knowing it needs a new cache mechanism, then rejected it: a memory cache cannot pass between tests (one process each), and a disk cache depends on test order.
 
 ### decision a-cfg-is-read-exactly-up-to-twelve-atoms-and-a-larger-one-stops-the-guard
 The guard reads whether a `cfg` holds only in test builds by a search over its distinct atoms, `test` counted; a predicate of more than twelve atoms stops the guard, which names its file.
