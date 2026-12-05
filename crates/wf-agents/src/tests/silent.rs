@@ -1546,6 +1546,64 @@ fn every_test_module_is_a_declared_test_path() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// Temporary probe for `research/token-declaration-finder-measured.md`: the time of each phase of `test_module_check`,
+/// over five rounds in one process. It fails on purpose, so that its message carries the times. The commit that builds
+/// the token-level finder removes it.
+#[test]
+fn probe_declaration_check_phases() {
+    use std::time::{Duration, Instant};
+    let root = root();
+    let mut report = Vec::new();
+    for round in 0..5 {
+        let mut last = Instant::now();
+        let mut lap = || {
+            let now = Instant::now();
+            let took: Duration = now - last;
+            last = now;
+            took
+        };
+        let all = tracked(&root, &[":(glob)crates/**/*.rs".to_string()]);
+        let git_all = lap();
+        let declaration = text_of(&root.join("wf-agents.toml"));
+        let specs = declared_tests(&declaration).unwrap_or_else(|why| panic!("wf-agents.toml: {why}"));
+        let _files = sources_of(&root, &specs);
+        let _declared = tracked(&root, &specs);
+        let git_rest = lap();
+        let texts: Vec<String> = all.iter().map(|path| text_of(path)).collect();
+        let read = lap();
+        let candidates: Vec<&str> = texts
+            .iter()
+            .map(String::as_str)
+            .filter(|text| may_declare_test_module(text))
+            .collect();
+        let prefilter = lap();
+        let bytes: usize = candidates.iter().map(|text| text.len()).sum();
+        let lexed = candidates
+            .iter()
+            .filter(|text| text.parse::<TokenStream>().is_ok())
+            .count();
+        let lex = lap();
+        let lexed_all = texts.iter().filter(|text| text.parse::<TokenStream>().is_ok()).count();
+        let lex_all = lap();
+        let parsed = candidates.iter().filter(|text| parse_source(text).is_ok()).count();
+        let parse = lap();
+        let read_ok = candidates.iter().filter(|text| read_declarations(text).is_ok()).count();
+        let read_decl = lap();
+        let started = Instant::now();
+        let _ = test_module_check(&root);
+        let check = started.elapsed();
+        report.push(format!(
+            "round {round}: git listing {git_all:?}, git rest {git_rest:?}, read {read:?} ({} files), prefilter {prefilter:?} \
+             ({} candidates, {bytes} bytes), lex candidates {lex:?} ({lexed} ok), lex all {lex_all:?} ({lexed_all} ok), \
+             parse candidates {parse:?} ({parsed} ok), read_declarations candidates {read_decl:?} ({read_ok} ok), \
+             whole check {check:?}",
+            texts.len(),
+            candidates.len()
+        ));
+    }
+    panic!("{}", report.join("\n"));
+}
+
 #[test]
 fn the_prefilter_passes_every_form_of_a_declared_test_module() {
     // Each form declares a test module, which `scan` must find, so that the form is a real sample for the prefilter.
