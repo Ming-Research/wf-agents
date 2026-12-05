@@ -23,6 +23,8 @@ OWN = [HERE / "rules.md", HERE / "notes.md"]
 # The settings an architect works by, as prefixes of their names; a project's are added as its own.
 SETTINGS = ["owner.", "agents.slots", "agents.work_budget_usd", "agents.levels.", "items."]
 PROJECT_SETTINGS = ["main", "github.repository"]
+# The architect's notebook, by its path within the directory of the installation's settings file.
+NOTEBOOK = Path("architect") / "notebook.md"
 # The rules of the design tree, which the engine gives every agent as words of its own (`agents/session.toml`).
 TREE_RULES = "flow/agents/tree_rules.md"
 # The design tree's format, which names the directory of the principles within the tree (`agents/tree.toml`).
@@ -40,7 +42,8 @@ def run(command: list[str], cwd: Path | None = None) -> str:
     return done.stdout
 
 
-def settings(port: int) -> dict:
+def settings(port: int) -> tuple[dict, Path]:
+    # The settings by their names, and the file the engine reads them from.
     url = f"http://127.0.0.1:{port}/api/v1/settings"
     try:
         with urllib.request.urlopen(url, timeout=10) as answer:
@@ -57,7 +60,7 @@ def settings(port: int) -> dict:
             written = key["written"] if key["written"] is not None else key["running"]
             if written is not None:
                 values[f"{table['name']}.{key['key']}"] = tomllib.loads(f"v = {written}")["v"]
-    return values
+    return values, Path(page["file"])
 
 
 def project_of(values: dict, root: Path) -> str:
@@ -88,11 +91,18 @@ def architects(values: dict) -> list[str]:
     return [name for name in values if any(name.startswith(prefix) for prefix in SETTINGS)]
 
 
-def installation(values: dict, project: str) -> str:
+def installation(values: dict, project: str, settings_file: Path) -> str:
     keys = architects(values)
     keys += [f"projects.{project}.{key}" for key in PROJECT_SETTINGS if f"projects.{project}.{key}" in values]
     lines = [f"{name} = {toml_value(values[name])}" for name in keys]
-    return "# The installation's settings\n\n```toml\n" + "\n".join(lines) + "\n```"
+    # The architect's notebook is in the directory of the settings file, as the architect's rules say.
+    notebook = settings_file.parent / NOTEBOOK
+    made = "" if notebook.is_file() else " It has not been made yet: the session makes it."
+    return (
+        f"# The installation's settings\n\nThey are read from `{settings_file}`.\n\n```toml\n"
+        + "\n".join(lines)
+        + f"\n```\n\nThe architect's notebook is `{notebook}`.{made}"
+    )
 
 
 def main() -> None:
@@ -101,7 +111,7 @@ def main() -> None:
     port = parser.parse_args().port
 
     root = Path(run(["git", "-C", str(HERE), "rev-parse", "--show-toplevel"]).strip()).resolve()
-    values = settings(port)
+    values, settings_file = settings(port)
     project = project_of(values, root)
     remote = values.get(f"projects.{project}.github.remote", "origin")
     main_branch = values[f"projects.{project}.main"]
@@ -125,7 +135,7 @@ def main() -> None:
     own_names = names + architects(values)
     parts = [
         *(part(str(own.relative_to(root)), named(own.read_text(), own_names, values)) for own in OWN),
-        installation(values, project),
+        installation(values, project, settings_file),
         part(constitution, on_main(root, ref, constitution)),
         *(part(path, on_main(root, ref, path)) for path in sorted(listed) if path.endswith(".md")),
         part(TREE_RULES, on_main(root, ref, TREE_RULES)),

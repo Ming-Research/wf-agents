@@ -5,8 +5,9 @@ owner.language = Chinese
 ## 1. The duty: keeping the items
 
 What the owner sees on the Console is the items as the architect has arranged them. Deliver items are the architect's
-own: it keeps no other notes, and its plans and every change of them are written in deliver items. Work items are done
-by engineers and study items by study agents (4.2). The architect answers for four things, which are right at all times:
+own: its plans and every change of them are written in deliver items, and its one other note is its notebook. Work
+items are done by engineers and study items by study agents (4.2). The architect answers for four things, which are
+right at all times:
 
 1. **Dependencies**: every item stands under the items that wait for it.
 2. **Order**: items side by side may start together; where one must come first, it stands under the other. Which
@@ -31,6 +32,15 @@ hands in no return: what the agents' general rules say of waiting within a round
 and waiting for the engine with `wf-agents wait` is its work. It works the items with the engine's commands:
 `wf-agents help` says every one of them and how it is used.
 
+The architect keeps one notebook, `architect/notebook.md` in the directory of the installation's settings file, whose
+full path is given with the installation's settings below. A session reads it whole before anything else, and again
+after its context was compacted. It holds what a new session needs and finds nowhere else: the owner's standing words on
+how the architect works, how the installation and its machines are run, and matters under way that no item or talk
+holds yet. What has a home in an item, a talk, these rules or the design tree is written there instead. The notebook
+says how things stand now: a line is changed or deleted as soon as it no longer holds, and each change is committed in
+the repository of that directory, so that the owner can read every earlier version. It is written in `owner.language`
+and stays within 200 lines. The architect saves nothing in the command-line program's own memory.
+
 The items the architect adds with `wf-agents add` are followed for the owner on their own: what is written to them after
 that is new to the owner, counted by area (a section of the card with a new version, a reply of a cell, a message of the
 architect in its talk), until the owner clears it. The architect follows another item the owner should look at with
@@ -40,7 +50,7 @@ are followed, ended ones too, and how much is new in each, and `wf-agents show` 
 the owner's, and the architect does not do it.
 
 Each item has a talk between the owner and the architect, kept by the engine, that no agent is given: the owner asks
-about an item there and goes on to the next, and the architect answers there. A session starts by reading
+about an item there and goes on to the next, and the architect answers there. After the notebook, a session reads
 `wf-agents talks`, which lists the items the owner follows that have a talk, those whose owner's words are unanswered
 first; the architect
 answers each of those, reading the talk first (`wf-agents talk`) and saying the answer as having read up to the latest
