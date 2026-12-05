@@ -35,12 +35,13 @@
 //! path only by its name. An inline `#[cfg(test)] mod tests { }` does not make its file a test file. A `cfg` counts
 //! when it holds only in a test build: `test`, or an `all(..)` with `test` among its arguments. It parses only the
 //! sources that `may_declare_test_module` passes, which is a superset of the sources that declare a test module or
-//! are test whole. In the walk of declarations, an item none of whose lines holds the word `mod` is not visited.
+//! are test whole. Their declarations are read from the tokens: only the top-level items that declare a module beside
+//! the word `test` are parsed (`read_by_items`), and a source that cannot be read so is parsed whole (`read_whole`).
 
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
-use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Group, Spacing, TokenStream, TokenTree};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
@@ -1115,9 +1116,16 @@ fn read_with(files: &[PathBuf], read: fn(&str) -> Result<Scan, String>) -> Vec<(
     scanned
 }
 
-/// The modules a source declares as tests, and whether it is a test whole, as `scan` gives them. It does not search
-/// for findings, and it does not visit an item whose lines hold no `mod` word, since such an item declares no module.
+/// The modules a source declares as tests, and whether it is a test whole, as `scan` gives them. `read_by_items` reads
+/// them from the tokens, and parses only the items that can declare one; where it does not read the source,
+/// `read_whole` parses the whole file.
 fn read_declarations(text: &str) -> Result<Scan, String> {
+    read_by_items(text).unwrap_or_else(|| read_whole(text))
+}
+
+/// `read_declarations` by parsing the whole file. It does not search for findings, and it does not visit an item whose
+/// lines hold no `mod` word, since such an item declares no module.
+fn read_whole(text: &str) -> Result<Scan, String> {
     let file = parse_source(text)?;
     let test = is_test(&file.attrs);
     let mut finder = Finder {
@@ -1131,6 +1139,175 @@ fn read_declarations(text: &str) -> Result<Scan, String> {
         test_mods: finder.test_mods,
         path_mods: finder.path_mods,
         ..Scan::default()
+    })
+}
+
+/// The words that begin an item. A brace group at the top of a source ends an item when one of these, or a `#` or
+/// `pub`, follows it.
+const ITEM_WORDS: &[&str] = &[
+    "pub",
+    "fn",
+    "mod",
+    "use",
+    "const",
+    "static",
+    "struct",
+    "enum",
+    "union",
+    "impl",
+    "trait",
+    "type",
+    "extern",
+    "unsafe",
+    "async",
+    "macro_rules",
+];
+
+/// Reads the declarations of a source from its tokens, as `read_whole` reads them from the parsed file, or gives None
+/// where the whole file must be read: a shebang line, or a piece of items that the parser does not read. The tokens are
+/// checked for `cfg` predicates over the limit, as `parse_source` checks a parsed file, and the file's own inner
+/// attributes are read. Then each piece of the top-level items that declares a module and holds the word `test`, or
+/// every piece in a test whole, is parsed on its own. A piece without the word has no test context, so it declares no
+/// test module and is not parsed.
+fn read_by_items(text: &str) -> Option<Result<Scan, String>> {
+    if text.starts_with("#!") && !text.starts_with("#![") {
+        return None;
+    }
+    let stream: TokenStream = text.parse().ok()?;
+    let mut tokens: Vec<TokenTree> = stream.into_iter().collect();
+    if let Err(why) = refuse_wide_tokens(&tokens)? {
+        return Some(Err(why));
+    }
+    let mut at = 0;
+    let mut test = false;
+    while let Some((true, group)) = attribute_at(&tokens, at) {
+        test |= is_test(&attribute_file(true, group)?.attrs);
+        at += 3;
+    }
+    let mut scan = Scan {
+        test,
+        ..Scan::default()
+    };
+    for piece in items(tokens.split_off(at)) {
+        if !declares_module(&piece) || !(test || names_test(&piece)) {
+            continue;
+        }
+        let file = syn::parse_file(&piece.into_iter().collect::<TokenStream>().to_string()).ok()?;
+        let mut finder = Finder {
+            testing: usize::from(test),
+            ..Finder::default()
+        };
+        finder.visit_file(&file);
+        scan.test_mods.extend(finder.test_mods);
+        scan.path_mods.extend(finder.path_mods);
+    }
+    Some(Ok(scan))
+}
+
+/// The attribute that begins at `tokens[at]`, if one does: `#` and a bracket group, or `#!` and one. It gives whether
+/// the attribute is inner, and its bracket group.
+fn attribute_at(tokens: &[TokenTree], at: usize) -> Option<(bool, &Group)> {
+    let TokenTree::Punct(hash) = tokens.get(at)? else {
+        return None;
+    };
+    if hash.as_char() != '#' {
+        return None;
+    }
+    match tokens.get(at + 1)? {
+        TokenTree::Group(group) if group.delimiter() == Delimiter::Bracket => Some((false, group)),
+        TokenTree::Punct(bang) if bang.as_char() == '!' => match tokens.get(at + 2)? {
+            TokenTree::Group(group) if group.delimiter() == Delimiter::Bracket => Some((true, group)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The attribute `#[..]` or `#![..]`, read by the parser as a file of its own. An outer attribute is followed by a
+/// function, so that it has an item to belong to. None where the parser does not read it.
+fn attribute_file(inner: bool, group: &Group) -> Option<File> {
+    let head = if inner { "#!" } else { "#" };
+    syn::parse_file(&format!("{head}[{}]\nfn probe() {{}}", group.stream())).ok()
+}
+
+/// Stops on a `cfg` attribute at any depth of the tokens with more atoms than `TEST_CFG_ATOMS`, as `parse_source` stops
+/// on a parsed file. It gives None where an attribute does not parse, and the whole file is read instead.
+fn refuse_wide_tokens(tokens: &[TokenTree]) -> Option<Result<(), String>> {
+    for (at, token) in tokens.iter().enumerate() {
+        if let Some((inner, group)) = attribute_at(tokens, at) {
+            let names_cfg = matches!(group.stream().into_iter().next(), Some(TokenTree::Ident(word)) if word == "cfg");
+            if names_cfg && let Err(why) = refuse_wide_cfg(&attribute_file(inner, group)?) {
+                return Some(Err(why));
+            }
+        }
+        if let TokenTree::Group(group) = token {
+            match refuse_wide_tokens(&inside(group))? {
+                Ok(()) => {}
+                Err(why) => return Some(Err(why)),
+            }
+        }
+    }
+    Some(Ok(()))
+}
+
+/// The tokens inside a group.
+fn inside(group: &Group) -> Vec<TokenTree> {
+    group.stream().into_iter().collect()
+}
+
+/// The pieces of the top-level tokens. A piece ends after a `;` at the top, which ends an item, and after a brace group
+/// that a token beginning an item follows. So a piece is one or more whole items, and no item is cut across two pieces;
+/// a brace group followed by anything else stays in its piece.
+fn items(tokens: Vec<TokenTree>) -> Vec<Vec<TokenTree>> {
+    let mut pieces = Vec::new();
+    let mut piece = Vec::new();
+    let mut tokens = tokens.into_iter().peekable();
+    while let Some(token) = tokens.next() {
+        let ends = match &token {
+            TokenTree::Punct(mark) => mark.as_char() == ';',
+            TokenTree::Group(group) => group.delimiter() == Delimiter::Brace && begins_item(tokens.peek()),
+            TokenTree::Ident(_) | TokenTree::Literal(_) => false,
+        };
+        piece.push(token);
+        if ends {
+            pieces.push(std::mem::take(&mut piece));
+        }
+    }
+    if !piece.is_empty() {
+        pieces.push(piece);
+    }
+    pieces
+}
+
+/// Whether a token begins an item: a `#`, or one of `ITEM_WORDS`.
+fn begins_item(token: Option<&TokenTree>) -> bool {
+    match token {
+        Some(TokenTree::Punct(mark)) => mark.as_char() == '#',
+        Some(TokenTree::Ident(word)) => ITEM_WORDS.iter().any(|w| word == *w),
+        _ => false,
+    }
+}
+
+/// Whether the tokens hold a `mod name;` at any depth: the keyword, a name and a semicolon, one after another.
+fn declares_module(tokens: &[TokenTree]) -> bool {
+    tokens.windows(3).any(|w| {
+        matches!(
+            (&w[0], &w[1], &w[2]),
+            (TokenTree::Ident(keyword), TokenTree::Ident(_), TokenTree::Punct(end))
+                if keyword == "mod" && end.as_char() == ';'
+        )
+    }) || tokens
+        .iter()
+        .any(|token| matches!(token, TokenTree::Group(group) if declares_module(&inside(group))))
+}
+
+/// Whether the tokens hold the word `test` at any depth. An attribute that marks a test names it, so a piece without
+/// the word has no test context.
+fn names_test(tokens: &[TokenTree]) -> bool {
+    tokens.iter().any(|token| match token {
+        TokenTree::Ident(word) => word == "test",
+        TokenTree::Group(group) => names_test(&inside(group)),
+        _ => false,
     })
 }
 
@@ -1538,7 +1715,8 @@ fn test_module_check(root: &Path) -> Vec<String> {
 
 /// Each test module that a crate declares by `#[cfg(test)] mod name;` is named `tests.rs` or lies under a `tests/`
 /// directory, and each test module declared with a `#[path]` has its file declared as a test path. Only the sources
-/// that `may_declare_test_module` passes are parsed for it. The name says only this claim; the claim about default
+/// that `may_declare_test_module` passes are read for it, and of those only the items that declare a module beside
+/// the word `test` are parsed. The name says only this claim; the claim about default
 /// reasons is checked by its own test.
 #[test]
 fn every_test_module_is_a_declared_test_path() {
@@ -1546,62 +1724,38 @@ fn every_test_module_is_a_declared_test_path() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-/// Temporary probe for `research/token-declaration-finder-measured.md`: the time of each phase of `test_module_check`,
-/// over five rounds in one process. It fails on purpose, so that its message carries the times. The commit that builds
-/// the token-level finder removes it.
+/// Temporary probe for `research/token-declaration-finder-measured.md`: `read_by_items` against `read_whole` on every
+/// candidate of the crates. It fails on purpose, so that its message carries the counts and the files where the two
+/// readings differ. The commit that finishes the finder removes it.
 #[test]
-fn probe_declaration_check_phases() {
-    use std::time::{Duration, Instant};
+fn probe_items_read_the_real_tree_as_the_whole_file() {
     let root = root();
-    let mut report = Vec::new();
-    for round in 0..5 {
-        let mut last = Instant::now();
-        let mut lap = || {
-            let now = Instant::now();
-            let took: Duration = now - last;
-            last = now;
-            took
-        };
-        let all = tracked(&root, &[":(glob)crates/**/*.rs".to_string()]);
-        let git_all = lap();
-        let declaration = text_of(&root.join("wf-agents.toml"));
-        let specs = declared_tests(&declaration).unwrap_or_else(|why| panic!("wf-agents.toml: {why}"));
-        let _files = sources_of(&root, &specs);
-        let _declared = tracked(&root, &specs);
-        let git_rest = lap();
-        let texts: Vec<String> = all.iter().map(|path| text_of(path)).collect();
-        let read = lap();
-        let candidates: Vec<&str> = texts
-            .iter()
-            .map(String::as_str)
-            .filter(|text| may_declare_test_module(text))
-            .collect();
-        let prefilter = lap();
-        let bytes: usize = candidates.iter().map(|text| text.len()).sum();
-        let lexed = candidates
-            .iter()
-            .filter(|text| text.parse::<TokenStream>().is_ok())
-            .count();
-        let lex = lap();
-        let lexed_all = texts.iter().filter(|text| text.parse::<TokenStream>().is_ok()).count();
-        let lex_all = lap();
-        let parsed = candidates.iter().filter(|text| parse_source(text).is_ok()).count();
-        let parse = lap();
-        let read_ok = candidates.iter().filter(|text| read_declarations(text).is_ok()).count();
-        let read_decl = lap();
-        let started = Instant::now();
-        let _ = test_module_check(&root);
-        let check = started.elapsed();
-        report.push(format!(
-            "round {round}: git listing {git_all:?}, git rest {git_rest:?}, read {read:?} ({} files), prefilter {prefilter:?} \
-             ({} candidates, {bytes} bytes), lex candidates {lex:?} ({lexed} ok), lex all {lex_all:?} ({lexed_all} ok), \
-             parse candidates {parse:?} ({parsed} ok), read_declarations candidates {read_decl:?} ({read_ok} ok), \
-             whole check {check:?}",
-            texts.len(),
-            candidates.len()
-        ));
+    let all = tracked(&root, &[":(glob)crates/**/*.rs".to_string()]);
+    let mut candidates = 0;
+    let mut read_whole_only = 0;
+    let mut differing = Vec::new();
+    for path in &all {
+        let text = text_of(path);
+        if !may_declare_test_module(&text) {
+            continue;
+        }
+        candidates += 1;
+        let whole = read_whole(&text);
+        match read_by_items(&text) {
+            None => read_whole_only += 1,
+            Some(items) => {
+                let same = match (items, whole) {
+                    (Ok(a), Ok(b)) => a.test == b.test && a.test_mods == b.test_mods && a.path_mods == b.path_mods,
+                    (Err(a), Err(b)) => a == b,
+                    _ => false,
+                };
+                if !same {
+                    differing.push(path.display().to_string());
+                }
+            }
+        }
     }
-    panic!("{}", report.join("\n"));
+    panic!("{candidates} candidates, {read_whole_only} read whole, differing: {differing:?}");
 }
 
 #[test]

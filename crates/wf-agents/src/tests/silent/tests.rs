@@ -918,3 +918,94 @@ fn a_cfg_that_repeats_one_atom_counts_that_atom_once() {
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert!(failures[0].contains("src/helper.rs:"), "{failures:?}");
 }
+
+#[test]
+fn the_declarations_the_pieces_read_are_the_ones_the_whole_file_reads() {
+    // Each snippet alone, with `#![cfg(test)]` first, and each pair of snippets in both orders, is one source. The
+    // snippets have attributes on items after a brace group, braces in an item's header, a `mod` in a body, a test
+    // whole and a macro definition, so that a piece cut in the wrong place would read differently.
+    const SNIPPETS: &[&str] = &[
+        "fn a() {}",
+        "#[cfg(test)] fn b() { mod c; }",
+        "mod d;",
+        "#[cfg(test)] mod e;",
+        "#[cfg(test)] const F: [u8; { 3 }] = [0; 3];",
+        "#[test] fn g() { mod h; }",
+        "pub mod i;",
+        "#[cfg(not(test))] mod j;",
+        "#[cfg(test)] mod k { mod l; }",
+        "#[cfg(test)] struct M { a: u8 }",
+        "static N: M = M { a: 1 };",
+        "#[path = \"p.rs\"] mod q;",
+        "#[cfg(test)] #[path = \"r.rs\"] mod s;",
+        "impl X { #[cfg(test)] fn t() { mod u; } }",
+        "#[cfg(test)] macro_rules! mac { () => { mod v; } }",
+        "fn w() -> Foo<{ 2 }> { loop {} }",
+        "#[cfg(all(test, feature = \"x\"))] mod y;",
+        "#[cfg(any(test, unix))] mod z;",
+    ];
+    let mut sources: Vec<String> = Vec::new();
+    for first in SNIPPETS {
+        sources.push(format!("{first}\n"));
+        sources.push(format!("#![cfg(test)]\n{first}\n"));
+        for second in SNIPPETS {
+            sources.push(format!("{first}\n{second}\n"));
+        }
+    }
+    let mut differing = Vec::new();
+    for text in &sources {
+        let whole = read_whole(text);
+        let pieces = read_by_items(text).unwrap_or_else(|| panic!("the pieces do not read this source:\n{text}"));
+        let same = match (pieces, whole) {
+            (Ok(a), Ok(b)) => a.test == b.test && a.test_mods == b.test_mods && a.path_mods == b.path_mods,
+            (Err(a), Err(b)) => a == b,
+            _ => false,
+        };
+        if !same {
+            differing.push(text.clone());
+        }
+    }
+    assert!(
+        differing.is_empty(),
+        "{} sources are read differently:\n{}",
+        differing.len(),
+        differing.join("\n---\n")
+    );
+}
+
+#[test]
+fn a_brace_in_an_item_header_keeps_the_item_whole_so_a_module_in_its_body_is_read() {
+    let scan =
+        read_declarations("#[cfg(test)] fn f() -> Foo<{ 2 }> { mod p; }\n").unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(scan.test_mods, vec!["p".to_string()]);
+}
+
+#[test]
+fn a_module_after_a_brace_group_that_ends_an_item_is_read_with_its_own_attribute() {
+    let scan = read_declarations("fn a() {}\n#[cfg(test)] mod p;\n").unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(scan.test_mods, vec!["p".to_string()]);
+    // The attribute belongs to the function, so the module after the function is no test module.
+    let scan = read_declarations("#[cfg(test)] fn a() {}\nmod p;\n").unwrap_or_else(|why| panic!("{why}"));
+    assert!(scan.test_mods.is_empty(), "{:?}", scan.test_mods);
+}
+
+#[test]
+fn a_source_with_a_shebang_line_is_read_whole() {
+    let scan = read_declarations("#!/usr/bin/env run\n#[cfg(test)] mod p;\n").unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(scan.test_mods, vec!["p".to_string()]);
+}
+
+#[test]
+fn a_wide_cfg_on_an_item_that_declares_no_module_stops_the_reading_as_well() {
+    // The item declares no module, so it is not parsed; its `cfg` predicate is still checked, by both readings.
+    let features: Vec<String> = (1..=12).map(|i| format!("feature = \"a{i}\"")).collect();
+    let text = format!("#[cfg(all({}))]\nfn helper() {{}}\n", features.join(", "));
+    type Reading = fn(&str) -> Result<Scan, String>;
+    let reads: [Reading; 2] = [read_declarations, read_whole];
+    for read in reads {
+        match read(&text) {
+            Ok(_) => panic!("a predicate of thirteen atoms is read"),
+            Err(why) => assert!(why.contains("13 atoms"), "{why}"),
+        }
+    }
+}
