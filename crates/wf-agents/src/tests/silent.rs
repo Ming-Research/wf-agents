@@ -1181,7 +1181,7 @@ fn read_by_items(text: &str) -> Option<Result<Scan, String>> {
     let mut at = 0;
     let mut test = false;
     while let Some((true, group)) = attribute_at(&tokens, at) {
-        let _ = group;
+        test |= is_test(&attribute_file(true, group)?.attrs);
         at += 3;
     }
     let mut scan = Scan {
