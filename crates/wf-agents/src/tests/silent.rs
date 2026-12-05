@@ -1849,6 +1849,24 @@ fn a_module_declared_as_a_test_leaves_its_file_and_the_files_under_it_out() {
 }
 
 #[test]
+fn a_lib_rs_or_main_rs_is_a_crate_root_only_beside_its_package() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    // Here `src/x` is a module named `src` in no package, so its `lib.rs` and `main.rs` are ordinary modules.
+    let lib = dir.path().join("src/x/src/lib.rs");
+    let main = dir.path().join("src/x/src/main.rs");
+    assert!(!mod_rs(&lib), "{}", lib.display());
+    assert!(!mod_rs(&main), "{}", main.display());
+    std::fs::create_dir_all(dir.path().join("src/x")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        dir.path().join("src/x/Cargo.toml"),
+        "[package]\nname = \"x\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(mod_rs(&lib), "{}", lib.display());
+    assert!(mod_rs(&main), "{}", main.display());
+}
+
+#[test]
 fn a_pathspec_of_the_declaration_is_turned_into_the_one_that_leaves_it_out() {
     assert_eq!(
         excluding(":(glob)crates/**/tests/**"),

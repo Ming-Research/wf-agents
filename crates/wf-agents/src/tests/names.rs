@@ -76,6 +76,9 @@ pub(crate) struct Scanned {
     tests: Vec<String>,
     /// The files that the modules it declares as tests name with a `#[path]`, as the attribute gives them.
     test_paths: Vec<String>,
+    /// The lines of the modules it declares as tests inside a block, an inline module or a function. Rust takes such a
+    /// module's file from the block's directory, which this scan does not follow, so the guard stops on each.
+    inside_blocks: Vec<usize>,
     external: Vec<External>,
 }
 
@@ -895,6 +898,12 @@ pub(crate) fn rust_sources() -> Vec<(PathBuf, Scanned)> {
     for krate in entries(&root().join("crates")) {
         files(&krate.join("src"), &["rs"], &mut all);
     }
+    without_test_files(all)
+}
+
+/// Each of the sources `all` that is no test module's file, read: a file named as a test by its module's name or its
+/// `#[path]` is left out, with every file under it.
+fn without_test_files(all: Vec<PathBuf>) -> Vec<(PathBuf, Scanned)> {
     let scanned: Vec<(PathBuf, Scanned)> = (all.into_iter())
         .map(|p| {
             let text = text_of(&p);
@@ -1220,8 +1229,30 @@ fn a_test_module_declared_with_a_path_names_its_file_and_one_with_no_plain_path_
     let scanned = Scanner::scan(text, true);
     assert_eq!(scanned.test_paths, ["tests/x.rs"]);
     assert!(scanned.tests.is_empty(), "{:?}", scanned.tests);
+    assert!(scanned.inside_blocks.is_empty(), "{:?}", scanned.inside_blocks);
     let texts: Vec<&str> = scanned.literals.iter().map(|l| l.text.as_str()).collect();
     assert_eq!(texts, ["seen"]);
+}
+
+#[test]
+fn a_test_module_declared_by_its_name_inside_a_block_is_marked_as_one_the_guard_cannot_follow() {
+    let scanned = Scanner::scan("mod outer {\n    #[cfg(test)]\n    mod m;\n}\n", true);
+    assert_eq!(scanned.inside_blocks, [2]);
+    assert!(scanned.tests.is_empty(), "{:?}", scanned.tests);
+}
+
+#[test]
+#[should_panic(expected = "src/lib.rs:2: a test module declared inside a block")]
+fn a_test_module_declared_with_a_path_inside_a_block_stops_the_guard_and_names_its_file() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let lib = dir.path().join("src/lib.rs");
+    std::fs::create_dir_all(dir.path().join("src")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        &lib,
+        "mod outer {\n    #[cfg(test)]\n    #[path = \"x.rs\"]\n    mod m;\n}\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    without_test_files(vec![lib]);
 }
 
 #[test]
