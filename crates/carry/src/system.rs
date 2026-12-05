@@ -213,7 +213,7 @@ fn measurements(
                     ("name", name),
                     ("about", &measurement.about),
                     ("workflow", &measurement.workflow),
-                    ("runner", &measurement.runner),
+                    ("runner", &measurement.runners.join(", ")),
                     ("open", &open),
                     ("metrics", &metrics.join(&said.units_join)),
                 ],

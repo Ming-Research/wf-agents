@@ -781,8 +781,8 @@ fn a_time_is_read_in_seconds_minutes_hours_or_days() {
 #[test]
 fn a_declaration_of_ci_that_lacks_one_of_its_two_workflows_or_a_time_limit_is_refused_with_where_it_was_read() {
     let text = declaration_text();
-    let fast = "\n[ci.fast]\nworkflow = \"fast.yml\"\nrunner = \"github\"\ntoo_long = \"2h\"\n";
-    let full = "\n[ci.full]\nworkflows = [\"ci.yml\"]\nrunner = \"github\"\ntoo_long = \"2h\"\n";
+    let fast = "\n[ci.fast]\nworkflow = \"fast.yml\"\nrunners = [\"github\"]\ntoo_long = \"2h\"\n";
+    let full = "\n[ci.full]\nworkflows = [\"ci.yml\"]\nrunners = [\"github\"]\ntoo_long = \"2h\"\n";
     let refused = declared(&format!("{text}{fast}")).unwrap_err();
     assert!(refused.starts_with("main:wf-agents.toml: "), "{refused}");
     assert!(refused.contains("missing field `full`"), "{refused}");
@@ -813,8 +813,8 @@ fn a_declaration_may_name_the_inputs_of_the_budget_and_the_work_and_a_budget_of_
     let text = declaration_text();
     let both = |fast: &str, full: &str| {
         format!(
-            "{text}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunner = \"github\"\ntoo_long = \"25m\"\n{fast}\n[ci.full]\n\
-             workflows = [\"ci.yml\"]\nrunner = \"github\"\ntoo_long = \"2h\"\n{full}"
+            "{text}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunners = [\"github\"]\ntoo_long = \"25m\"\n{fast}\n[ci.full]\n\
+             workflows = [\"ci.yml\"]\nrunners = [\"github\"]\ntoo_long = \"2h\"\n{full}"
         )
     };
     let ci = |extra: &str| both(extra, "");
@@ -860,8 +860,8 @@ fn a_declaration_may_name_the_longest_a_test_may_take_as_a_time_of_a_millisecond
     let text = declaration_text();
     let ci = |before: &str| {
         format!(
-            "{text}\n[ci]\n{before}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunner = \"github\"\ntoo_long = \"25m\"\n\n[ci.full]\n\
-             workflows = [\"ci.yml\"]\nrunner = \"github\"\ntoo_long = \"2h\"\n"
+            "{text}\n[ci]\n{before}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunners = [\"github\"]\ntoo_long = \"25m\"\n\n[ci.full]\n\
+             workflows = [\"ci.yml\"]\nrunners = [\"github\"]\ntoo_long = \"2h\"\n"
         )
     };
     let none = declared(&ci("")).unwrap().ci.expect("it declares both");
@@ -948,8 +948,8 @@ fn a_limit_that_the_grammar_of_a_time_does_not_allow_is_refused_where_the_declar
     let text = declaration_text();
     let ci = |before: &str, fast: &str| {
         format!(
-            "{text}\n[ci]\n{before}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunner = \"github\"\ntoo_long = \"25m\"\n{fast}\n\n\
-             [ci.full]\nworkflows = [\"ci.yml\"]\nrunner = \"github\"\ntoo_long = \"2h\"\n"
+            "{text}\n[ci]\n{before}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunners = [\"github\"]\ntoo_long = \"25m\"\n{fast}\n\n\
+             [ci.full]\nworkflows = [\"ci.yml\"]\nrunners = [\"github\"]\ntoo_long = \"2h\"\n"
         )
     };
     let mut missed = Vec::new();
@@ -999,8 +999,8 @@ fn a_declaration_may_name_the_nightly_workflows_whose_results_the_engine_reads()
     let text = declaration_text();
     let ci = |nightly: &str| {
         format!(
-            "{text}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunner = \"github\"\ntoo_long = \"25m\"\n\n[ci.full]\n\
-             workflows = [\"ci.yml\"]\nrunner = \"github\"\ntoo_long = \"2h\"\n{nightly}"
+            "{text}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunners = [\"github\"]\ntoo_long = \"25m\"\n\n[ci.full]\n\
+             workflows = [\"ci.yml\"]\nrunners = [\"github\"]\ntoo_long = \"2h\"\n{nightly}"
         )
     };
     let none = declared(&ci("")).unwrap().ci.expect("it declares both");
@@ -1093,6 +1093,65 @@ fn a_declaration_may_name_the_nightly_workflows_whose_results_the_engine_reads()
     );
 }
 
+// A workflow names the machines it may run on in the order of preference, as a list; the engine picks one for each run, so
+// a measurement must give its workflow the machine picked by an input that holds `{runner}`. An empty list, an empty or a
+// repeated name, a measurement that gives no `{runner}`, and the key of the single machine of an earlier engine are
+// refused, each said with its key. Well under a millisecond alone; no other test holds the machines of a declaration.
+#[test]
+fn a_declaration_names_the_machines_a_workflow_may_run_on_in_order_and_refuses_what_is_not_a_list_of_them() {
+    let text = declaration_text();
+    let fast = "\n[ci.fast]\nworkflow = \"fast.yml\"\nrunners = [\"14900k\", \"nuc\"]\ntoo_long = \"2h\"\n";
+    let full = "\n[ci.full]\nworkflows = [\"ci.yml\"]\nrunners = [\"14900k\"]\ntoo_long = \"2h\"\n";
+    let read = declared(&format!("{text}{fast}{full}")).expect("it reads");
+    let ci = read.ci.expect("both");
+    assert_eq!(ci.fast.runners, ["14900k", "nuc"], "in the order written");
+    assert_eq!(
+        ci.fast.runner_input, "runner",
+        "the input the machine is given in, by default"
+    );
+    let refused = |fast: &str, full: &str| declared(&format!("{text}{fast}{full}")).unwrap_err();
+    let said = refused(&fast.replace("[\"14900k\", \"nuc\"]", "[]"), full);
+    assert!(said.contains("ci.fast.runners: names at least one machine"), "{said}");
+    let said = refused(fast, &full.replace("[\"14900k\"]", "[\"nuc\", \"nuc\"]"));
+    assert!(said.contains("ci.full.runners: names nuc twice"), "{said}");
+    let said = refused(&fast.replace("\"nuc\"", "\" \""), full);
+    assert!(said.contains("ci.fast.runners: names nothing as a machine"), "{said}");
+    // The key of an earlier engine, one machine, is not read as a list of one.
+    let said = refused(
+        &fast.replace("runners = [\"14900k\", \"nuc\"]", "runner = \"14900k\""),
+        full,
+    );
+    assert!(said.contains("runner"), "{said}");
+    // A measurement whose inputs give no `{runner}` is refused: the machine the engine picked would not reach the run.
+    let measure = r#"
+[ci.measure.compare]
+about = "a"
+workflow = "bench.yml"
+runners = ["nuc"]
+too_long = "3h"
+sides = ["base", "twin", "head"]
+reference = "base"
+twin = "twin"
+resolution = { rps = 0.02 }
+inputs = { call = "{call}", commit = "{commit}", first = "{first}", rounds = "{rounds}", pieces = "{pieces}" }
+artifact = "measurement"
+file = "compare.csv"
+metrics = { rps = "requests/s" }
+"#;
+    let said = refused(fast, &format!("{full}{measure}"));
+    assert!(
+        said.contains(
+            "ci.measure.compare.inputs: no input holds {runner}, which is the machine the engine picked for the run"
+        ),
+        "{said}"
+    );
+    let said = refused(fast, &format!("{full}{}", measure.replace("[\"nuc\"]", "[]")));
+    assert!(
+        said.contains("ci.measure.compare.runners: names at least one machine"),
+        "{said}"
+    );
+}
+
 // A project that measures declares each measurement by its name beside the fast and the full workflow, which it must
 // still have: one that declares none is read with none, and one that declares one is read with what it declares, the
 // inputs an agent may set left out where it may set none, and the engine fills its inputs for a slice. One that leaves
@@ -1103,19 +1162,19 @@ fn a_declaration_may_name_the_nightly_workflows_whose_results_the_engine_reads()
 #[test]
 fn a_declaration_may_name_measurements_each_with_its_workflow_inputs_and_metrics() {
     let text = declaration_text();
-    let fast = "\n[ci.fast]\nworkflow = \"fast.yml\"\nrunner = \"github\"\ntoo_long = \"2h\"\n";
-    let full = "\n[ci.full]\nworkflows = [\"ci.yml\"]\nrunner = \"github\"\ntoo_long = \"2h\"\n";
+    let fast = "\n[ci.fast]\nworkflow = \"fast.yml\"\nrunners = [\"github\"]\ntoo_long = \"2h\"\n";
+    let full = "\n[ci.full]\nworkflows = [\"ci.yml\"]\nrunners = [\"github\"]\ntoo_long = \"2h\"\n";
     let measure = r#"
 [ci.measure.compare]
 about = "the commit's image against where its change began"
 workflow = "redis-bench.yml"
-runner = "14900k"
+runners = ["14900k"]
 too_long = "3h"
 sides = ["base", "twin", "head"]
 reference = "base"
 twin = "twin"
 resolution = { rps = 0.02 }
-inputs = { mode = "compare", revisions = "base={base} head={commit} head-twin={commit}", call = "{call}", slice = "{first} {rounds} {pieces}" }
+inputs = { mode = "compare", revisions = "base={base} head={commit} head-twin={commit}", call = "{call}", runner = "{runner}", slice = "{first} {rounds} {pieces}" }
 open = ["tests", "passes"]
 artifact = "measurement"
 file = "compare.csv"
@@ -1139,7 +1198,7 @@ metrics = { rps = "requests/s", p99_ms = "ms" }
     let compare = agents::Measurement {
         about: text_of("the commit's image against where its change began"),
         workflow: text_of("redis-bench.yml"),
-        runner: text_of("14900k"),
+        runners: vec![text_of("14900k")],
         too_long: text_of("3h"),
         sides: vec![text_of("base"), text_of("twin"), text_of("head")],
         reference: text_of("base"),
@@ -1149,6 +1208,7 @@ metrics = { rps = "requests/s", p99_ms = "ms" }
             ("call", "{call}"),
             ("mode", "compare"),
             ("revisions", "base={base} head={commit} head-twin={commit}"),
+            ("runner", "{runner}"),
             ("slice", "{first} {rounds} {pieces}"),
         ]),
         open: vec![text_of("tests"), text_of("passes")],
@@ -1166,11 +1226,12 @@ metrics = { rps = "requests/s", p99_ms = "ms" }
         pieces: vec![text_of("set"), text_of("get")],
     };
     assert_eq!(
-        compare.inputs_of("c0ffee", "ba5e", "f00d", &slice, &set),
+        compare.inputs_of("c0ffee", "ba5e", "f00d", "nuc", &slice, &set),
         [
             (text_of("call"), text_of("f00d")),
             (text_of("mode"), text_of("compare")),
             (text_of("revisions"), text_of("base=ba5e head=c0ffee head-twin=c0ffee")),
+            (text_of("runner"), text_of("nuc")),
             (text_of("slice"), text_of("7 6 set get")),
             (text_of("tests"), text_of("set get")),
         ]
@@ -1180,14 +1241,17 @@ metrics = { rps = "requests/s", p99_ms = "ms" }
         rounds: 6,
         pieces: Vec::new(),
     };
-    assert_eq!(compare.inputs_of("c0ffee", "ba5e", "f00d", &first, &set)[3].1, "1 6 ");
+    assert_eq!(
+        compare.inputs_of("c0ffee", "ba5e", "f00d", "nuc", &first, &set)[4].1,
+        "1 6 "
+    );
     let lacking = measure.replace("too_long = \"3h\"\n", "");
     let refused = declared(&format!("{text}{fast}{full}{lacking}")).unwrap_err();
     assert!(refused.contains("missing field `too_long`"), "{refused}");
     let refused = declared(&format!("{text}{measure}")).unwrap_err();
     assert!(refused.contains("missing field `fast`"), "{refused}");
     // The form of an earlier engine, one measure workflow, is no measurement.
-    let earlier = "\n[ci.measure]\nworkflow = \"measure.yml\"\nrunner = \"14900k\"\ntoo_long = \"30m\"\n";
+    let earlier = "\n[ci.measure]\nworkflow = \"measure.yml\"\nrunners = [\"14900k\"]\ntoo_long = \"30m\"\n";
     assert!(declared(&format!("{text}{fast}{full}{earlier}")).is_err());
     let wrong = measure
         .replace("[ci.measure.compare]", "[ci.measure.\"com pare\"]")
@@ -1206,7 +1270,7 @@ metrics = { rps = "requests/s", p99_ms = "ms" }
         "ci.measure.com pare: a measurement's name holds only letters, digits, `_` and `-`",
         "ci.measure.com pare.too_long: \"soon\" is no time such as 90m or 2h",
         "ci.measure.com pare.file: names nothing",
-        "ci.measure.com pare.inputs.call: a brace outside {commit}, {base}, {call}, {first}, {rounds}, {pieces}, \
+        "ci.measure.com pare.inputs.call: a brace outside {commit}, {base}, {call}, {runner}, {first}, {rounds}, {pieces}, \
          which the engine fills",
         "ci.measure.com pare.inputs: no input holds {rounds}, how many rounds the slice runs",
         "ci.measure.com pare.inputs: no input holds {pieces}, the pieces the slice measures",
@@ -1894,8 +1958,8 @@ fn a_time_whose_seconds_do_not_fit_is_refused_and_one_that_just_fits_is_read() {
     let text = declaration_text();
     let ci = |fast: &str| {
         format!(
-            "{text}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunner = \"github\"\ntoo_long = \"{fast}\"\n\n[ci.full]\n\
-             workflows = [\"ci.yml\"]\nrunner = \"github\"\ntoo_long = \"2h\"\n"
+            "{text}\n[ci.fast]\nworkflow = \"fast.yml\"\nrunners = [\"github\"]\ntoo_long = \"{fast}\"\n\n[ci.full]\n\
+             workflows = [\"ci.yml\"]\nrunners = [\"github\"]\ntoo_long = \"2h\"\n"
         )
     };
     assert!(declared(&ci("2h")).is_ok());

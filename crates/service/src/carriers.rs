@@ -1117,6 +1117,9 @@ pub struct ToolCall {
     /// For a call of the tool that runs the project's tests: the named checks that are red on the main of the work's
     /// project, which a failed check of the result is said to be among.
     pub red_checks_on_main: Vec<driver::red_main::RedCheck>,
+    /// For a call of the tool that runs the project's tests: the machine the work's latest run of the project's CI was
+    /// placed on, where the work's build is kept; none where it has had none.
+    pub built_on: Option<String>,
 }
 
 /// The way to say once that a round ended, or that it failed.

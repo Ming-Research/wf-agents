@@ -55,7 +55,11 @@ test_too_long = "200ms"
 [ci.fast]
 # Builds and runs only the tests and checks it is given.
 workflow = "fast.yml"
-runner = "14900k"
+# The machines it may run on, in the order of preference: the engine picks one for each run, the one where the work's build
+# is kept where that has an idle runner, else the first with an idle runner, and gives it as the input `runner`, which the
+# workflow runs on and names its run with. Only the owner's fast machine: a request there waits seconds for a runner, and
+# a machine without main's build builds each work's first run from nothing (`research/nuc-fast-check-measured.md`).
+runners = ["14900k"]
 checks = ["lint"]
 # The input that takes the number of the work a run is for, whose checkout and build the owner's machine keeps.
 work_input = "work"
@@ -66,7 +70,8 @@ too_long = "25m"
 [ci.full]
 # Every job required to merge, run once before the merge.
 workflows = ["ci.yml"]
-runner = "14900k"
+# The machines it may run on, as for the fast workflow.
+runners = ["14900k"]
 too_long = "2h"
 # As for the fast workflow: the check before a merge builds in the work's checkout and build.
 work_input = "work"
@@ -98,19 +103,24 @@ step_seconds = ["whole-rebuild.yml"]
 # comparison of a side with the reference by the interval of their ratios, round by round, until each piece is told
 # apart or found within its resolution, or the time `too_long` gives is used. On a self-hosted runner the engine runs one
 # slice at a time on the machine, of whatever project names that runner, and each slice waits for its turn; on `github`
-# each run has a machine of its own. On a self-hosted runner, the step that times first sources the machine's gate,
+# each run has a machine of its own. A machine the installation names `engine_only` (`[machines]` of the settings) has
+# only the engine's jobs, so the engine holds it for a slice: it sends no new run there from the moment the slice is
+# asked for, and dispatches the slice once the runs it placed there have ended and no runner there is busy, so that the
+# workflow takes no gate. On any other self-hosted machine, the step that times first sources the machine's gate,
 # `$HOME/.wf-agents-runner/measure-gate.sh`, and calls `wait_for_a_quiet_machine`, which holds the machine's other jobs
 # off until the step ends; the step fails, naming wf-agents' `docs/installing.md`, where the gate is not installed. This
-# project's measurements all run through its measure workflow, which times the measurement the input `measure` names,
-# the file `measure/<name>`, on the commit its change began from, a twin of that commit and the commit measured, and
-# writes a row for each round, piece and side (`.github/workflows/measure.yml`, `ci/measure.py`).
+# project's measurements all run through its measure workflow, on the engine-only NUC, which times the measurement the
+# input `measure` names, the file `measure/<name>`, on the commit its change began from, a twin of that commit and the
+# commit measured, and writes a row for each round, piece and side (`.github/workflows/measure.yml`, `ci/measure.py`).
 [ci.measure.rust-build]
 # What it measures, which an agent is told beside its name.
 about = """single-thread seconds on one core of the whole rebuild after a change of the lowest crate (the piece \
 `whole`), and, given `file=PATH tests=NAME,NAME` (and `candidate_file=PATH` where the change moved the file), of a \
 fast check's request after a line put on top of that Rust file (the piece `request`) (`ci/measure_rust_build.py`)"""
 workflow = "measure.yml"
-runner = "14900k"
+# The machines it may run on, in the order of preference. The NUC measures single-thread seconds about twice those of the
+# 14900K (`research/nuc-fast-check-measured.md`) and no job but the engine's runs on it.
+runners = ["nuc"]
 # How many cores the workflow times on, which the result tells an agent beside how long the measurement held the machine,
 # and which is kept with each turn the measurement took: `MEASURE_CORE` of `.github/workflows/measure.yml` holds each
 # timed run to one core. A measurement that does not say it is told as a number of cores not said.
@@ -134,10 +144,11 @@ twin = "twin"
 resolution = { total = 0.02 }
 # The inputs the workflow is always given. The engine fills `{commit}`, the commit measured; `{base}`, the commit the
 # work's change began from; `{call}`, a value only the request knows, which the workflow's `run-name` holds, so that the
-# engine finds the run; and, of the slice, `{first}`, its first round's number from 1, `{rounds}`, how many rounds it
-# runs, and `{pieces}`, the pieces it measures apart by spaces, empty for every piece. One input holds `{call}`, one
-# `{commit}`, and one each of `{first}`, `{rounds}` and `{pieces}`.
-inputs = { commit = "{commit}", base = "{base}", call = "{call}", measure = "rust-build", first = "{first}", rounds = "{rounds}", pieces = "{pieces}" }
+# engine finds the run; `{runner}`, the machine the engine picked, which the workflow runs on and names its run with;
+# and, of the slice, `{first}`, its first round's number from 1, `{rounds}`, how many rounds it runs, and `{pieces}`, the
+# pieces it measures apart by spaces, empty for every piece. One input holds each of `{call}`, `{commit}` and
+# `{runner}`, and one each of `{first}`, `{rounds}` and `{pieces}`.
+inputs = { commit = "{commit}", base = "{base}", call = "{call}", runner = "{runner}", measure = "rust-build", first = "{first}", rounds = "{rounds}", pieces = "{pieces}" }
 # The inputs an agent may set; one it does not set takes the workflow's default. What an agent gives holds only
 # letters, digits, spaces and `_-.,/:=+`.
 open = ["arguments"]

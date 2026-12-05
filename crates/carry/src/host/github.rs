@@ -242,10 +242,10 @@ impl<A: Api> GitHub<A> {
         }
     }
 
-    /// Tells the machines this project's measurements run on that it measures there, so that the one whose turn it is
-    /// on such a machine waits while a run of this project's is not complete there, as of any project.
+    /// Tells the machines this project's workflows may run on that it runs there, so that the measurement whose turn it
+    /// is on such a machine waits while a run of this project's is not complete there, as of any project.
     pub fn share_machines(host: &Arc<GitHub<A>>) {
-        for machine in host.measured_on() {
+        for machine in host.declared_machines() {
             let weak: Weak<GitHub<A>> = Arc::downgrade(host);
             let busy: Weak<dyn machines::Busy> = weak;
             host.config.machines.share(&machine, busy);
@@ -709,8 +709,19 @@ impl<A: Api> Host for GitHub<A> {
 }
 
 impl<A: Api> machines::Busy for GitHub<A> {
-    fn going<'a>(&'a self, machine: &'a str) -> Pin<Box<dyn Future<Output = Result<Vec<String>, Failed>> + Send + 'a>> {
-        Box::pin(self.measuring_on(machine))
+    fn going<'a>(
+        &'a self,
+        machine: &'a str,
+        engine_only: bool,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<String>, Failed>> + Send + 'a>> {
+        Box::pin(self.running_on(machine, engine_only))
+    }
+
+    fn busy_runners<'a>(
+        &'a self,
+        machine: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<String>, Failed>> + Send + 'a>> {
+        Box::pin(self.busy_on(machine))
     }
 }
 

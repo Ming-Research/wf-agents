@@ -703,6 +703,7 @@ mod tests {
             measure: String::new(),
             base: None,
             steps: Vec::new(),
+            picked: None,
             jobs: Vec::new(),
             tests: (tests.iter())
                 .map(|(name, passed)| Test {

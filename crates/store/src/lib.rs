@@ -161,6 +161,9 @@ pub struct MachineHold {
     pub cores: Option<u32>,
     pub how: HoldEnd,
     pub unseen: bool,
+    /// Whether the engine saw, while the measurement was under way on a machine the installation names engine-only, a
+    /// runner busy with a job that is none of the measurement's run.
+    pub disturbed: bool,
 }
 
 /// The name of the store's file in the data directory.
@@ -1007,7 +1010,7 @@ impl Storage for Store {
     fn machine_holds(&self) -> Result<Vec<MachineHold>, Fault> {
         let mut query = cached(
             &self.db,
-            "SELECT work, asking, measure, again, machine, asked, began, ended, cores, how, unseen FROM machine_holds \
+            "SELECT work, asking, measure, again, machine, asked, began, ended, cores, how, unseen, disturbed FROM machine_holds \
              ORDER BY asked, machine, work, asking, measure, again",
         )?;
         let rows = query.query_map([], |row| {
@@ -1023,11 +1026,12 @@ impl Storage for Store {
                 row.get::<_, Option<u32>>(8)?,
                 row.get::<_, String>(9)?,
                 row.get::<_, bool>(10)?,
+                row.get::<_, bool>(11)?,
             ))
         })?;
         let mut holds = Vec::new();
         for row in rows {
-            let (work, asking, measure, again, machine, asked, began, ended, cores, how, unseen) = row?;
+            let (work, asking, measure, again, machine, asked, began, ended, cores, how, unseen, disturbed) = row?;
             let how = HoldEnd::named(&how).ok_or_else(|| Fault::Value {
                 table: "machine_holds",
                 message: format!("{how:?} is no way a turn on a machine ends"),
@@ -1044,6 +1048,7 @@ impl Storage for Store {
                 cores,
                 how,
                 unseen,
+                disturbed,
             });
         }
         Ok(holds)
@@ -1053,8 +1058,8 @@ impl Storage for Store {
         execute(
             &self.db,
             "INSERT OR IGNORE INTO machine_holds \
-             (work, asking, measure, again, machine, asked, began, ended, cores, how, unseen) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             (work, asking, measure, again, machine, asked, began, ended, cores, how, unseen, disturbed) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             rusqlite::params![
                 hold.work.0,
                 hold.asking,
@@ -1066,7 +1071,8 @@ impl Storage for Store {
                 hold.ended.0,
                 hold.cores,
                 hold.how.as_str(),
-                hold.unseen
+                hold.unseen,
+                hold.disturbed
             ],
         )?;
         Ok(())

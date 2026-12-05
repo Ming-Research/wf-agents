@@ -376,6 +376,7 @@ async fn what_a_wait_says_of_a_machine_reaches_the_driver_and_the_turn_that_ende
         cores: Some(1),
         how: store::HoldEnd::Finished,
         unseen: false,
+        disturbed: false,
     };
     let mut say = |seen: driver::load::Seen| {
         service

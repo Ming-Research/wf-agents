@@ -1348,6 +1348,7 @@ impl Real {
             backup: None,
             github_app: None,
             wait: Default::default(),
+            machines: Default::default(),
         };
         let flow = compiled(on);
         let tokens = Arc::new(service::KeptTokens::new());

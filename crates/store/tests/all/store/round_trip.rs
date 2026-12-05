@@ -817,6 +817,7 @@ fn the_commit_a_run_stood_on_and_the_seconds_of_its_steps_load_back_as_they_were
         steps,
         jobs: Vec::new(),
         tests: Vec::new(),
+        picked: None,
     };
     let base = |work| work::timed::Base {
         commit: "89abcde".to_string(),
@@ -875,6 +876,50 @@ fn the_commit_a_run_stood_on_and_the_seconds_of_its_steps_load_back_as_they_were
             (None, Vec::new()),
         ]
     );
+}
+
+// The machine the engine placed a run on and why are kept with its reading and load back as they were: each reason the
+// schema allows (`timed.picked_why`), and none for a run that says none, as a host's own command and a run kept before
+// the engine placed runs. The driver saves after each event and compares what it loads, so a column that is not written
+// or not read fails here.
+#[test]
+fn the_machine_a_run_was_placed_on_and_why_load_back_as_they_were_kept() {
+    let mut d = Driver::saved();
+    let reading = |n: usize, picked: Option<work::timed::Picked>| work::Reading {
+        asking: format!("call/{n}"),
+        source: work::Source::Fast,
+        commit: "0123abc".to_string(),
+        workflow: "fast.yml".to_string(),
+        again: 0,
+        slice: 0,
+        measure: String::new(),
+        base: None,
+        steps: Vec::new(),
+        jobs: Vec::new(),
+        tests: Vec::new(),
+        picked,
+    };
+    let reasons = ["build_here", "first", "queued", "only", "from_title"];
+    for (n, why) in reasons.iter().enumerate() {
+        let picked = work::timed::Picked {
+            machine: "nuc".to_string(),
+            why: why.to_string(),
+        };
+        d.on(Event::Timed {
+            reading: reading(n + 1, Some(picked)),
+        });
+    }
+    d.on(Event::Timed {
+        reading: reading(reasons.len() + 1, None),
+    });
+    let kept: Vec<Option<(String, String)>> = (d.work.timed.iter())
+        .map(|t| t.reading.picked.as_ref().map(|p| (p.machine.clone(), p.why.clone())))
+        .collect();
+    let want: Vec<Option<(String, String)>> = (reasons.iter())
+        .map(|why| Some(("nuc".to_string(), why.to_string())))
+        .chain([None])
+        .collect();
+    assert_eq!(kept, want);
 }
 
 // Reference: the records a store keeps are what the work's tables give back whole (principle state-from-records), so a
@@ -1023,6 +1068,7 @@ fn a_run_again_of_a_commit_and_a_test_judged_over_the_line_load_back_as_kept() {
         measure: String::new(),
         base: None,
         steps: Vec::new(),
+        picked: None,
         jobs: Vec::new(),
         tests: vec![work::timed::Test {
             unit: "carry".to_string(),
@@ -1087,6 +1133,7 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
         measure: String::new(),
         base: None,
         steps: Vec::new(),
+        picked: None,
         jobs: vec![
             // Where each job ran: a runner of the machine `14900k`, GitHub's own machine, and none the host said.
             work::timed::Job {

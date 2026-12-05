@@ -385,12 +385,12 @@ export function fixtureProjects(): ProjectSettings[] {
           {
             name: 'ci.fast',
             leftOut: false,
-            keys: [own('ci.fast', 'workflow'), own('ci.fast', 'runner'), own('ci.fast', 'too_long')],
+            keys: [own('ci.fast', 'workflow'), own('ci.fast', 'runners'), own('ci.fast', 'too_long')],
           },
           {
             name: 'ci.full',
             leftOut: false,
-            keys: [own('ci.full', 'workflows'), own('ci.full', 'runner'), own('ci.full', 'too_long')],
+            keys: [own('ci.full', 'workflows'), own('ci.full', 'runners'), own('ci.full', 'too_long')],
           },
           {
             name: 'pull_request',

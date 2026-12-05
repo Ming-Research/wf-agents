@@ -206,6 +206,7 @@ impl Host for Local {
             measure: String::new(),
             base: None,
             steps: Vec::new(),
+            picked: None,
             jobs: Vec::new(),
             tests: Vec::new(),
         });

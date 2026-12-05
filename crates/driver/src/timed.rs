@@ -1236,6 +1236,7 @@ mod tests {
             measure: String::new(),
             base: None,
             steps: Vec::new(),
+            picked: None,
             jobs: Vec::new(),
             tests: (tests.iter())
                 .map(|(name, millis, machine)| Test {
@@ -1536,6 +1537,7 @@ mod tests {
                 measure: String::new(),
                 base: None,
                 steps: Vec::new(),
+                picked: None,
                 jobs: vec![Job {
                     name: "test".to_string(),
                     millis: Some(1),
@@ -1583,6 +1585,7 @@ mod tests {
                 measure: String::new(),
                 base: None,
                 steps: Vec::new(),
+                picked: None,
                 jobs: (jobs.iter())
                     .map(|(name, millis)| Job {
                         name: name.to_string(),
@@ -1977,6 +1980,7 @@ mod tests {
                 .collect(),
             jobs: Vec::new(),
             tests: Vec::new(),
+            picked: None,
         }
     }
 
@@ -2178,6 +2182,7 @@ mod tests {
         let others: Vec<Reading> = (readings.iter())
             .map(|r| Reading {
                 steps: Vec::new(),
+                picked: None,
                 ..r.clone()
             })
             .collect();

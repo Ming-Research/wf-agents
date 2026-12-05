@@ -441,15 +441,55 @@ fn the_full_workflow_runs_by_hand_and_on_the_pull_requests_of_neither_a_work_nor
     }
 }
 
-// A workflow the engine runs by hand takes the commit to test and the value that finds its run, and its name holds that
-// value, so that the engine tells its run from every other of the workflow; each job tests that commit.
+// A job on a machine only the engine dispatches to has no other source than the engine: every self-hosted job of the three
+// workflows the engine dispatches (fast, ci, measure) takes the machine from the input the engine fills, and no workflow,
+// a comment included, names the label `nuc` itself, so that no push, schedule, pull request or hand-made run can put a job
+// there by the file alone. Fails where a dispatched workflow keeps a machine of its own for a job, or where a workflow
+// names `nuc`.
 #[test]
-fn each_workflow_the_engine_runs_takes_a_commit_and_a_call_and_names_its_run_by_the_call() {
+fn only_the_engine_puts_a_job_on_the_machine_it_dispatches_to_alone() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows");
+    let mut files: Vec<String> = std::fs::read_dir(&dir)
+        .expect("the workflows are listed")
+        .map(|entry| entry.expect("an entry").file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".yml"))
+        .collect();
+    files.sort();
+    assert!(files.len() >= 7, "the workflows are found: {files:?}");
+    for file in &files {
+        let text = workflow(file);
+        for line in text.lines() {
+            let named = (line.split(|c: char| !c.is_alphanumeric())).any(|word| word.eq_ignore_ascii_case("nuc"));
+            assert!(
+                !named,
+                "{file} names the label of a machine only the engine dispatches to: {line:?}"
+            );
+        }
+        if ["fast.yml", "ci.yml", "measure.yml"].contains(&file.as_str()) {
+            let hosted: Vec<&str> = (text.lines())
+                .filter(|line| line.trim_start().starts_with("runs-on:") && line.contains("self-hosted"))
+                .collect();
+            assert!(!hosted.is_empty(), "{file} has a job on a machine of the project's own");
+            for line in hosted {
+                assert!(
+                    line.contains("inputs.runner"),
+                    "{file}: a self-hosted job picks no machine: {line:?}"
+                );
+            }
+        }
+    }
+}
+
+// A workflow the engine runs by hand takes the commit to test, the value that finds its run and the machine the engine
+// picked, and its name holds the value and the machine, so that the engine tells its run from every other of the workflow
+// and, after it started again, knows which machine the run is on; each job tests that commit.
+#[test]
+fn each_workflow_the_engine_runs_takes_a_commit_a_call_and_a_machine_and_names_its_run_by_them() {
     for file in ["ci.yml", "fast.yml"] {
         let text = workflow(file);
         let dispatch = under(&block(&text, "on"), "workflow_dispatch");
         let inputs = children(&under(&dispatch, "inputs")[1..]);
-        for input in ["commit", "call"] {
+        for input in ["commit", "call", "runner"] {
             assert!(
                 inputs.iter().any(|i| i == input),
                 "{file}: no input {input} in {inputs:?}"
@@ -457,6 +497,10 @@ fn each_workflow_the_engine_runs_takes_a_commit_and_a_call_and_names_its_run_by_
         }
         let run_name = text.lines().find(|l| l.starts_with("run-name:")).unwrap_or_default();
         assert!(run_name.contains("inputs.call"), "{file}: {run_name:?}");
+        assert!(
+            run_name.contains(" on ") && run_name.contains("inputs.runner"),
+            "{file}: {run_name:?}"
+        );
     }
     let jobs = workflow("ci.yml");
     let jobs = block(&jobs, "jobs");
@@ -1730,17 +1774,16 @@ fn measure_workspace(dir: &Path) -> (PathBuf, String, String) {
 }
 
 // The measure workflow's steps, run one after another as GitHub runs them, on a workspace of two commits, with the
-// harness this repository has and a gate of the test's own that only says it was taken. The step that makes the
-// checkouts removes a scratch directory an earlier run left; the prepare step asks the measurement for its pieces and
-// runs it once in each checkout for the pieces the slice names, before the gate; the step that times refuses where the
-// machine has no gate, and otherwise takes it and times the slice's rounds of those pieces in the three checkouts, by
-// the work's own file of that name in each, so that a measurement the work adds is timed in the checkout that lacks
-// it; it writes `measurement.csv`, a row for each round, piece and side. The last step takes the checkouts and the
-// scratch directory away. What the harness does with the times is the harness's own tests' (`ci/measure_test.py`);
-// this is the one run of the workflow's shell before main runs it. Two rounds of one piece of a measurement that does
-// nothing: about a second.
+// harness this repository has. The step that makes the checkouts removes a scratch directory an earlier run left; the
+// prepare step asks the measurement for its pieces and runs it once in each checkout for the pieces the slice names; the
+// step that times takes no gate (the machine is the engine's, which sent no other run there) and times the slice's
+// rounds of those pieces in the three checkouts, by the work's own file of that name in each, so that a measurement the
+// work adds is timed in the checkout that lacks it; it writes `measurement.csv`, a row for each round, piece and side.
+// The last step takes the checkouts and the scratch directory away. What the harness does with the times is the
+// harness's own tests' (`ci/measure_test.py`); this is the one run of the workflow's shell before main runs it. Two
+// rounds of one piece of a measurement that does nothing: about a second.
 #[test]
-fn the_measure_workflow_prepares_then_times_each_measurement_in_three_checkouts_under_the_gate() {
+fn the_measure_workflow_prepares_then_times_each_measurement_in_three_checkouts_taking_no_gate() {
     let dir = tempfile::tempdir().expect("a directory");
     let (workspace, base, commit) = measure_workspace(&dir.path().join("work"));
     let candidate = workspace.join("candidate");
@@ -1787,25 +1830,12 @@ fn the_measure_workflow_prepares_then_times_each_measurement_in_three_checkouts_
     let prepared = format!("{pieces}prepare base base\nprepare twin base\nprepare candidate candidate\n");
     assert_eq!(read(&temp.join("added")), prepared);
 
-    // No gate on the machine: nothing is timed.
+    // The machine has no gate, and none is asked for: the step that times runs.
     let csv = temp.join("measurement/measurement.csv");
-    let (ok, said) = run("wait_for_a_quiet_machine", &workspace, &env);
-    assert!(
-        !ok && said.contains("the machine has no measurement gate: docs/installing.md"),
-        "{said}"
-    );
-    assert_eq!(read(&temp.join("added")), prepared);
-    assert!(!csv.exists());
-
-    std::fs::create_dir_all(home.join(".wf-agents-runner")).expect("a directory");
-    std::fs::write(
-        home.join(".wf-agents-runner/measure-gate.sh"),
-        "wait_for_a_quiet_machine() { echo taken >> \"$RUNNER_TEMP/gate\"; }\n",
-    )
-    .expect("the gate");
-    let (ok, said) = run("wait_for_a_quiet_machine", &workspace, &env);
+    assert!(!home.join(".wf-agents-runner").exists(), "the machine has no gate");
+    let (ok, said) = run("measure.py time", &workspace, &env);
     assert!(ok, "{said}");
-    assert_eq!(read(&temp.join("gate")), "taken\n");
+    assert!(!temp.join("gate").exists(), "no gate was taken");
     // Rounds 7 and 8 of the piece `two`, the sides' order rotated by the round's number.
     let timed = "time base base 7 two\ntime twin base 7 two\ntime candidate candidate 7 two\n\
                  time twin base 8 two\ntime candidate candidate 8 two\ntime base base 8 two\n";
@@ -1985,10 +2015,15 @@ fn each_declared_measurement_is_given_and_read_as_its_workflow_takes_and_uploads
         let runs_on: Vec<&str> = (jobs.iter().copied())
             .filter(|l| l.trim().starts_with("runs-on:"))
             .collect();
-        let runner = text_of("runner");
+        // The machine the engine picked, given in the input that holds `{runner}`, which the jobs run on.
+        let runner_input = format!("inputs.{}", holding("{runner}"));
         assert!(
-            !runs_on.is_empty() && runs_on.iter().all(|l| l.contains(&runner)),
-            "{name}: {file} runs on {runs_on:?}, not on {runner}"
+            !runs_on.is_empty() && runs_on.iter().all(|l| l.contains(&runner_input)),
+            "{name}: {file} runs on {runs_on:?}, not on the machine given in {runner_input}"
+        );
+        assert!(
+            run_name.contains(" on ") && run_name.contains(&runner_input),
+            "{name}: {file}'s {run_name:?} holds no {runner_input}"
         );
         // The step that uploads, up to the next step.
         let at = (jobs.iter())

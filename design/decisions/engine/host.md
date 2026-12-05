@@ -53,9 +53,16 @@ A work's merge puts under its title what the work wrote in the blocks the check 
 - rejected: an agent proposed leaving out the commits' messages that say scratch, work in progress or a revert; the owner rejected it, because it works only on the words on a list: another wording or an unmarked temporary commit gets through, and the list is a rule on natural language in the engine.
 
 ### decision a-measurement-times-while-no-other-job-runs-on-its-machine
-A measurement on a self-hosted machine takes the machine's gate and waits for the jobs running there to end; each runner's job-started hook waits while the gate is held.
+A measurement on a machine the installation names engine-only closes it and waits for the engine's runs there to end; on any other self-hosted machine it takes the machine's gate and waits.
 - rejected: an agent proposed that the engine hold back every run on the runner's label while a measurement times, and that the timings taken beside a job be taken again; the owner rejected it, because jobs the engine does not start, such as a pull request's, could not be held back.
 - rejected: an agent proposed that a measurement's workflow take every runner of its label with placeholder jobs before it times; the owner rejected it, because every project's workflow would carry them, the count of runners would be given it, and two measurements would each hold some.
+- replaced: The gate on every self-hosted machine, held by each runner's job-started hook, was on main; the owner changed it, because on a machine only the engine dispatches to the engine knows every job, so none needs to wait at a gate.
+- rejected: an agent proposed closing and emptying every machine and watching for a job beside the measurement, with no setting; the owner rejected it, because on the 14900K, where other jobs run too, each measurement would hold back fast requests and report gated runners as jobs beside it.
+
+### decision the-engine-places-each-run-on-a-machine-its-workflow-may-run-on
+The engine places each fast, full and measurement run on a declared machine: the work's build machine if it has an idle runner, else the first declared with one, else the build machine.
+- rejected: an agent proposed one label that every machine's runners share, GitHub giving each job to any idle runner; the owner rejected it, because GitHub does not prefer the machine where the work's build is, and the engine could not know what runs on each machine.
+- rejected: an agent proposed the fast workflow on the 14900K, then the NUC where the 14900K has no idle runner; the owner rejected it, because a wait of 2 s at the median costs less than twice the run time and a first build from nothing (data: `research/nuc-fast-check-measured.md`).
 
 ### decision the-engine-reads-the-nightly-workflows-of-a-project
 The engine reads each `[ci.nightly]` workflow's latest runs on main as it starts and once an hour, one request each, and runs none; what it reads is kept in the installation's records, not a work's.

@@ -43,7 +43,7 @@ name: fast
 # the main branch and gives the commit to test, so that this file, as main holds it, is what runs on the owner's
 # machine, and never a work's own copy of it; a branch made before this file was there is run the same way. The
 # run's name holds the value only that one request knows (`call`), by which the engine finds the run it asked for.
-run-name: fast ${{ inputs.call }}
+run-name: fast ${{ inputs.call }} on ${{ inputs.runner }}
 
 on:
   workflow_dispatch:
@@ -53,6 +53,9 @@ on:
         required: true
       call:
         description: A value only the request that asks for this run knows, which the run's name holds
+        required: true
+      runner:
+        description: The machine the engine picked for the run, the label of the runners its jobs run on, which the run's name holds
         required: true
       tests:
         description: >-
@@ -87,7 +90,7 @@ jobs:
   # Only when named: the full CI runs it once, at the merge, and a work runs it here while it fixes what that found.
   lint:
     if: ${{ contains(fromJSON(inputs.checks || '[]'), 'lint') }}
-    runs-on: [self-hosted, 14900k]
+    runs-on: [self-hosted, "${{ inputs.runner }}"]
     timeout-minutes: 15
     env:
       CARGO_TERM_COLOR: always
@@ -148,7 +151,7 @@ jobs:
   # The tests named, in one job: they are few, so that the build of the page and the compiling are paid once.
   test:
     if: ${{ inputs.tests != '' }}
-    runs-on: [self-hosted, 14900k]
+    runs-on: [self-hosted, "${{ inputs.runner }}"]
     timeout-minutes: 15
     env:
       CARGO_TERM_COLOR: always

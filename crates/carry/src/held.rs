@@ -78,6 +78,9 @@ pub(crate) struct Stop {
     /// When what is carried out began, as the work's records say it, so that a host that looks for what it began for it
     /// before finds it however long ago, and the engine started again since; none where nothing says.
     began: Option<work::Time>,
+    /// The machine the work's latest run of the project's CI ran on, where the work's build is kept; none where the work
+    /// has had no run, or where none was given.
+    built_on: Option<String>,
 }
 
 /// Where what is carried out stands, as it says it, and what was said last of it.
@@ -114,6 +117,7 @@ impl Stop {
             red_checks_on_main: Vec::new(),
             known_on_main: Vec::new(),
             began: None,
+            built_on: None,
         }
     }
 
@@ -179,6 +183,17 @@ impl Stop {
     /// When what is carried out began, as the work's records say it; none where they do not.
     pub(crate) fn began_at(&self) -> Option<work::Time> {
         self.began
+    }
+
+    /// The stop, which gives the host the machine where the work's build is kept.
+    pub(crate) fn built_on_machine(mut self, built_on: Option<String>) -> Stop {
+        self.built_on = built_on;
+        self
+    }
+
+    /// The machine where the work's build is kept, as the work's latest run of the project's CI says it.
+    pub(crate) fn built_on(&self) -> Option<&str> {
+        self.built_on.as_deref()
     }
 
     /// The stop, which gives the host the tests that are red on the main of the work's project.

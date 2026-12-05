@@ -36,7 +36,7 @@ const READS: [&str; 11] = [
 fn hub() -> Hub {
     Hub::new().with(|config| {
         let ci = config.ci.as_mut().expect("the tests' project declares its CI");
-        ci.fast.runner = "14900k".to_string();
+        ci.fast.runners = vec!["14900k".to_string()];
         ci.nightly = Some(flow::agents::CiNightly {
             workflows: vec!["nightly.yml".to_string()],
             results: "test-results".to_string(),

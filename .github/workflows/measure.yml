@@ -16,12 +16,12 @@ name: measure
 # from one slice to the next: each builds its sides again.
 #
 # It runs in two steps. The prepare step runs the measurement once in each checkout, untimed, for what it must have
-# before it times, such as a build from nothing, while the machine's other jobs go on. The step that times takes the
-# machine's gate first (`runner/measure-gate.sh`, installed as `docs/installing.md` says): no job starts on the
-# machine, and the jobs running there end, before the first timing, and the gate is let go when the step ends. In each
-# round it runs each piece once in each checkout, in an order that rotates by the round's number, so that no side
-# always runs first. The engine runs one slice at a time on the machine, so measurements do not wait for each other
-# within a slice, and one that waits takes its turn between two slices of another.
+# before it times, such as a build from nothing. In each round the step that times runs each piece once in each
+# checkout, in an order that rotates by the round's number, so that no side always runs first. It runs on a machine the
+# installation names engine-only, one with no job but the engine's: the engine sent no new run to the machine from the
+# moment it was asked for this slice, and dispatched this slice once the runs it had sent there had ended, so the
+# machine is the slice's alone and no gate is taken. The engine runs one slice at a time on the machine, so measurements
+# do not wait for each other within a slice, and one that waits takes its turn between two slices of another.
 #
 # It uploads what it measured as `measurement.csv` in the artifact `measurement`, which the engine reads by the
 # measurement's declaration (crates/carry/src/host/github/metrics.rs): the columns `side,round,piece,took` and then each
@@ -30,8 +30,9 @@ name: measure
 #
 # It runs only by hand, which only someone who may write to the repository can ask for, and always on the main branch's
 # file, never on a work's own copy, as the fast workflow does. The run's name holds the value only the request that
-# asked for it knows (`call`), by which the engine finds it.
-run-name: measure ${{ inputs.call }}
+# asked for it knows (`call`), by which the engine finds it, and the machine the engine picked (`runner`), by which it
+# knows after it started again which machine the run is on.
+run-name: measure ${{ inputs.call }} on ${{ inputs.runner }}
 
 on:
   workflow_dispatch:
@@ -44,6 +45,9 @@ on:
         required: true
       call:
         description: A value only the request that asks for this run knows, which the run's name holds
+        required: true
+      runner:
+        description: The machine the engine picked for the run, the label of the runner its job runs on, which the run's name holds
         required: true
       measure:
         description: The measurement to time, by its name, which its declaration gives
@@ -71,9 +75,9 @@ permissions:
 
 jobs:
   measure:
-    runs-on: [self-hosted, 14900k]
+    runs-on: [self-hosted, "${{ inputs.runner }}"]
     # Equal to the longest `too_long` of the measurements in wf-agents.toml, the time all the slices of one may take
-    # together, which no one slice passes; the wait for the gate counts in it.
+    # together, which no one slice passes.
     timeout-minutes: 60
     env:
       # The processor a measurement holds what it times to: one of the first performance core's two threads, which the
@@ -132,11 +136,6 @@ jobs:
       - name: Time the measurement
         run: |
           set -euo pipefail -f
-          gate="$HOME/.wf-agents-runner/measure-gate.sh"
-          [ -f "$gate" ] || { echo "::error::the machine has no measurement gate: docs/installing.md says how to install it, under 'The gate on a machine that measurements run on'"; exit 1; }
-          # The gate is held to the end of this step.
-          source "$gate"
-          wait_for_a_quiet_machine
           mkdir -p "$RUNNER_TEMP/measurement"
           rm -f "$RUNNER_TEMP/measurement/measurement.csv"
           python3 -I harness/ci/measure.py time "$MEASURE" --base "$RUNNER_TEMP/base" --twin "$RUNNER_TEMP/twin" \

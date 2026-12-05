@@ -12,14 +12,24 @@
 //! person started by hand. A request whose own run GitHub lists already, asked for before the engine started again, takes no
 //! turn: its run is on the machine, and it waits for it, while the one whose turn it is waits for that run to end.
 //!
-//! The turns keep the requests in order in the engine, where the owner's page shows each wait. The machine's own gate
-//! (`runner/measure-gate.sh`, docs/installing.md) keeps the machine's other jobs out while a measurement times, of
-//! whatever workflow: a run of another workflow on a machine a measurement holds may wait in that gate, so its time is
-//! not counted against its limit while the turn is held.
+//! The turns keep the requests in order in the engine, where the owner's page shows each wait. On a machine the
+//! installation names engine-only (`[machines] engine_only`), where every job is dispatched by the engine, the engine
+//! keeps the account of the runs it placed there: a measurement closes the machine from the moment it asks, so that no
+//! run is placed on it, and its turn is given once the runs placed there have ended and GitHub lists no unfinished run or
+//! busy runner there; no job waits at a gate. On any other machine the machine's own gate (`runner/measure-gate.sh`,
+//! docs/installing.md) keeps the machine's other jobs out while a measurement times, of whatever workflow: a run of
+//! another workflow on a machine a measurement holds may wait in that gate, so its time is not counted against its limit
+//! while the turn is held.
+//!
+//! The account is kept in memory under one lock, so that a run is placed on a machine and a machine is closed in a
+//! single order whichever comes first: GitHub lists a run only some seconds after it is dispatched, so what it lists
+//! cannot tell that a run was just placed. What GitHub lists covers what memory cannot know: runs from before the engine
+//! started again, and jobs the engine did not dispatch.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
@@ -32,16 +42,191 @@ use work::Time;
 use crate::held::Stop;
 use crate::host::Failed;
 
-/// What lists the runs on a machine of the measurements one project declares that have not completed: the link of
-/// each; or why GitHub could not say, of the kind the host tells.
+/// What lists, for the project that shares a machine, what is on the machine now.
 pub trait Busy: Send + Sync {
-    fn going<'a>(&'a self, machine: &'a str) -> Pin<Box<dyn Future<Output = Result<Vec<String>, Failed>> + Send + 'a>>;
+    /// The runs on a machine that have not completed, by their links: where the machine is engine-only, each run by hand
+    /// of any workflow the project declares for it that is titled as run on it; otherwise each run by hand of a workflow
+    /// of a measurement the project declares for it. Or why GitHub could not say, of the kind the host tells.
+    fn going<'a>(
+        &'a self,
+        machine: &'a str,
+        engine_only: bool,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<String>, Failed>> + Send + 'a>>;
+
+    /// The names of the runners of the machine's label that are busy, as the repository's runners and its organisation's
+    /// list them.
+    fn busy_runners<'a>(
+        &'a self,
+        machine: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<String>, Failed>> + Send + 'a>>;
 }
 
-/// The machines measurements run on, each by its runner's label as the declarations name it.
+/// The machines the projects' runs go to, each by its runner's label as the declarations name it.
 pub struct Machines {
     clock: Arc<dyn Clock>,
     of: Mutex<BTreeMap<String, Arc<Machine>>>,
+    /// The labels of the machines on which every job is dispatched by the engine, as the installation says.
+    engine_only: BTreeSet<String>,
+    /// What the engine placed on each machine, and which machines are closed.
+    accounts: Arc<Accounts>,
+}
+
+/// What the engine keeps in memory of what it placed on the machines, all under one lock.
+struct Accounts {
+    of: Mutex<BTreeMap<String, Account>>,
+    /// A count that goes up at every change, so that what waits for a machine to open or to empty looks again.
+    changed: watch::Sender<u64>,
+}
+
+/// What the engine placed on one machine.
+#[derive(Default)]
+struct Account {
+    /// How many requests of measurements hold the machine closed, from their asking to their end.
+    closed: usize,
+    /// The runs placed on the machine that have not ended.
+    placed: usize,
+    /// Of those, the runs none of whose jobs has taken a runner yet.
+    unstarted: usize,
+}
+
+impl Accounts {
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Account>> {
+        // default: a poisoned lock is taken over; each change of the account is one assignment.
+        self.of.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Changes the account of a machine, and tells what waits that it changed.
+    fn edit(&self, label: &str, change: impl FnOnce(&mut Account)) {
+        change(self.lock().entry(label.to_string()).or_default());
+        self.changed.send_modify(|n| *n += 1);
+    }
+}
+
+/// Why the engine placed a run on the machine it did, as the work's records keep it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Why {
+    /// The work's build is on it, and it has an idle runner.
+    BuildHere,
+    /// It is the first of those declared that is open and has an idle runner.
+    First,
+    /// None had an idle runner: the run queues on the machine of the work's build, or the first open.
+    Queued,
+    /// It is the only machine declared.
+    Only,
+    /// A run asked for before the engine started again was on it already, which its title says.
+    Found,
+}
+
+impl Why {
+    /// Its name as the work's records keep it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Why::BuildHere => "build_here",
+            Why::First => "first",
+            Why::Queued => "queued",
+            Why::Only => "only",
+            Why::Found => "from_title",
+        }
+    }
+}
+
+/// One machine a run may be placed on, as `choose` sees it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Candidate<'a> {
+    pub machine: &'a str,
+    /// A measurement holds it closed.
+    pub closed: bool,
+    /// How many runners of it are idle, those the engine has just placed runs on not counted; none where it has no limit
+    /// (GitHub's own machines), or where the runners could not be told.
+    pub idle: Option<u32>,
+}
+
+/// The machine a run is placed on, the work's build on `built_on` where it is: among the machines declared that are
+/// not closed, the one the work's build is on where it has an idle runner, else the first with an idle runner; where
+/// none has one, the one the work's build is on where it is open, else the first open. The place in `declared` and
+/// why; none where every machine is closed.
+pub(crate) fn choose(declared: &[Candidate<'_>], built_on: Option<&str>) -> Option<(usize, Why)> {
+    let open: Vec<usize> = (0..declared.len()).filter(|&n| !declared[n].closed).collect();
+    let first = *open.first()?;
+    if declared.len() == 1 {
+        return Some((first, Why::Only));
+    }
+    let built = built_on.and_then(|machine| open.iter().copied().find(|&n| declared[n].machine == machine));
+    let idle = |n: &usize| declared[*n].idle.is_none_or(|idle| idle > 0);
+    if let Some(built) = built.filter(|n| idle(n)) {
+        return Some((built, Why::BuildHere));
+    }
+    if let Some(first_idle) = open.iter().copied().find(idle) {
+        return Some((first_idle, Why::First));
+    }
+    // default: with no idle runner anywhere the run queues on the work's build if it is open, else on the first open:
+    // the rule of the pick.
+    Some((built.unwrap_or(first), Why::Queued))
+}
+
+/// No machine of those a run may be placed on is open: every one is held closed by a measurement.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Wait {
+    /// The first machine declared, which the wait is said for.
+    pub machine: String,
+    /// The work whose measurement holds the turn on it, where one does.
+    pub behind: Option<WorkNumber>,
+}
+
+/// A run placed on a machine, counted in the engine's account of it until this is dropped, which is where the run has
+/// ended however it ended.
+pub(crate) struct Placed {
+    accounts: Arc<Accounts>,
+    machine: String,
+    why: Why,
+    started: AtomicBool,
+}
+
+impl Placed {
+    /// The machine the run is on.
+    pub(crate) fn machine(&self) -> &str {
+        &self.machine
+    }
+
+    /// Why it was placed there.
+    pub(crate) fn why(&self) -> Why {
+        self.why
+    }
+
+    /// Says that a job of the run has taken a runner, so that the machine's idle runners are counted without it.
+    pub(crate) fn started(&self) {
+        if !self.started.swap(true, Ordering::SeqCst) {
+            self.accounts.edit(&self.machine, |account| {
+                account.unstarted = account.unstarted.saturating_sub(1)
+            });
+        }
+    }
+}
+
+impl Drop for Placed {
+    fn drop(&mut self) {
+        let started = self.started.load(Ordering::SeqCst);
+        self.accounts.edit(&self.machine, |account| {
+            account.placed = account.placed.saturating_sub(1);
+            if !started {
+                account.unstarted = account.unstarted.saturating_sub(1);
+            }
+        });
+    }
+}
+
+/// A machine held closed to new runs, until this is dropped.
+struct Closing {
+    accounts: Arc<Accounts>,
+    machine: String,
+}
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        self.accounts.edit(&self.machine, |account| {
+            account.closed = account.closed.saturating_sub(1)
+        });
+    }
 }
 
 /// One machine: whose turn it is, and what lists the runs of each project's measurements on it.
@@ -90,6 +275,10 @@ pub(crate) struct HoldRecord<'a> {
     hold: MachineHold,
     taken: Taken,
     said: bool,
+    /// What the wait for the run says, where a runner of the machine was busy with a job that is none of the run's.
+    beside: Option<Arc<AtomicBool>>,
+    /// The machine held closed to new runs, where it is engine-only, until the request is dropped.
+    _closing: Option<Closing>,
 }
 
 /// What a wait for a turn saw of its own: when the permit was taken, and whether a run the engine's turns do not know was
@@ -118,6 +307,12 @@ impl HoldRecord<'_> {
         self.hold.asked
     }
 
+    /// Takes what the wait for the run says of a job beside it: the turn is kept as disturbed where it says one was seen,
+    /// whenever the turn ends.
+    pub(crate) fn watch(&mut self, beside: Arc<AtomicBool>) {
+        self.beside = Some(beside);
+    }
+
     /// Where the engine did not see all that was on the machine, as where the run was on it before the request was made:
     /// the stretch it is in is not counted in the machine's history.
     pub(crate) fn unseen(&mut self) {
@@ -137,6 +332,9 @@ impl HoldRecord<'_> {
             .map_err(|why| format!("the time cannot be read: {why}"))?;
         self.hold.began = self.taken.began;
         self.hold.unseen |= self.taken.foreign;
+        if let Some(beside) = &self.beside {
+            self.hold.disturbed |= beside.load(Ordering::Relaxed);
+        }
         self.said = true;
         self.stop.machine(&self.hold.machine, Seen::Held(self.hold.clone()));
         Ok(self.hold.clone())
@@ -173,17 +371,135 @@ impl Machines {
                 cores: of.cores,
                 how: HoldEnd::Failed,
                 unseen: false,
+                disturbed: false,
             },
             taken: Taken::default(),
             said: false,
+            beside: None,
+            _closing: self.close(of.machine),
         })
     }
 
-    /// No machine yet, the time a wait begins read from the clock given.
+    /// No machine yet, the time a wait begins read from the clock given, and no machine engine-only.
     pub fn new(clock: Arc<dyn Clock>) -> Machines {
         Machines {
             clock,
             of: Mutex::new(BTreeMap::new()),
+            engine_only: BTreeSet::new(),
+            accounts: Arc::new(Accounts {
+                of: Mutex::new(BTreeMap::new()),
+                changed: watch::Sender::new(0),
+            }),
+        }
+    }
+
+    /// The machines, those of these labels being the ones on which every job is dispatched by the engine.
+    #[must_use]
+    pub fn engine_only(mut self, labels: impl IntoIterator<Item = String>) -> Machines {
+        self.engine_only = labels.into_iter().collect();
+        self
+    }
+
+    /// Whether every job on the machine of this label is dispatched by the engine, as the installation says.
+    pub(crate) fn is_engine_only(&self, label: &str) -> bool {
+        self.engine_only.contains(label)
+    }
+
+    /// Holds the machine closed to new runs, where it is engine-only, until what is returned is dropped.
+    fn close(&self, label: &str) -> Option<Closing> {
+        self.is_engine_only(label).then(|| {
+            self.accounts.edit(label, |account| account.closed += 1);
+            Closing {
+                accounts: self.accounts.clone(),
+                machine: label.to_string(),
+            }
+        })
+    }
+
+    /// The time now, as the clock the machines were made with reads it.
+    pub(crate) fn now(&self) -> Result<Time, String> {
+        self.clock
+            .now()
+            .map_err(|why| format!("the time cannot be read: {why}"))
+    }
+
+    /// The machine a measurement is asked for on, of those its declaration names: the first that no other measurement
+    /// holds closed, or else the first.
+    pub(crate) fn measurement_machine<'a>(&self, declared: &'a [String]) -> &'a str {
+        let account = self.accounts.lock();
+        let open = declared
+            .iter()
+            .find(|machine| account.get(machine.as_str()).is_none_or(|kept| kept.closed == 0));
+        // default: a declaration that names no machine is refused where it is read, so `declared` is never empty here.
+        open.or(declared.first()).map_or("", String::as_str)
+    }
+
+    /// Tells, by a count that goes up, that the account of a machine changed.
+    pub(crate) fn changes(&self) -> watch::Receiver<u64> {
+        self.accounts.changed.subscribe()
+    }
+
+    /// How many runs the engine placed on the machine that have not ended.
+    pub(crate) fn placed(&self, label: &str) -> usize {
+        // default: a machine with no account has had no run placed on it.
+        self.accounts.lock().get(label).map_or(0, |account| account.placed)
+    }
+
+    /// Places a run on one of the machines declared, in one step with the check that the machine is open: the machine
+    /// [`choose`] gives, or why none can be. `idle` says how many runners of a machine are idle as GitHub lists them,
+    /// none where it has no limit or cannot say.
+    pub(crate) fn place(
+        &self,
+        declared: &[String],
+        built_on: Option<&str>,
+        idle: &dyn Fn(&str) -> Option<u32>,
+    ) -> Result<Placed, Wait> {
+        let mut account = self.accounts.lock();
+        let candidates: Vec<Candidate<'_>> = (declared.iter())
+            .map(|machine| {
+                let kept = account.get(machine);
+                Candidate {
+                    machine,
+                    closed: kept.is_some_and(|kept| kept.closed > 0),
+                    idle: idle(machine.as_str())
+                        // default: a machine with no account has no run placed on it that has not started.
+                        .map(|idle| idle.saturating_sub(kept.map_or(0, |kept| kept.unstarted as u32))),
+                }
+            })
+            .collect();
+        let Some((place, why)) = choose(&candidates, built_on) else {
+            // default: a declaration that names no machine is refused where it is read, so `declared` is never empty here.
+            let machine = declared.first().cloned().unwrap_or_default();
+            drop(account);
+            let behind = *self.machine(&machine).holder.borrow();
+            return Err(Wait { machine, behind });
+        };
+        let machine = declared[place].clone();
+        let kept = account.entry(machine.clone()).or_default();
+        kept.placed += 1;
+        kept.unstarted += 1;
+        drop(account);
+        self.accounts.changed.send_modify(|n| *n += 1);
+        Ok(Placed {
+            accounts: self.accounts.clone(),
+            machine,
+            why,
+            started: AtomicBool::new(false),
+        })
+    }
+
+    /// Places a run that is on a machine already, as a run asked for before the engine started again, which its title
+    /// says: the machine is not asked whether it is open.
+    pub(crate) fn place_found(&self, machine: &str) -> Placed {
+        self.accounts.edit(machine, |account| {
+            account.placed += 1;
+            account.unstarted += 1;
+        });
+        Placed {
+            accounts: self.accounts.clone(),
+            machine: machine.to_string(),
+            why: Why::Found,
+            started: AtomicBool::new(false),
         }
     }
 
@@ -295,7 +611,10 @@ impl Machines {
             machine: machine.clone(),
             _permit: permit,
         };
+        let engine_only = self.is_engine_only(label);
         loop {
+            // Looked at before the lists are read, so that a change after it is not missed.
+            let mut changed = self.accounts.changed.subscribe();
             // default: a poisoned lock is taken over, and a project that has been dropped (its weak link gone) has no
             // runs to wait for, so leaving it out is correct.
             let sharing: Vec<Arc<dyn Busy>> = (machine.sharing.lock().unwrap_or_else(PoisonError::into_inner))
@@ -303,18 +622,31 @@ impl Machines {
                 .filter_map(Weak::upgrade)
                 .collect();
             let mut going = Vec::new();
-            for busy in sharing {
-                going.extend(busy.going(label).await?);
+            for project in &sharing {
+                going.extend(project.going(label, engine_only).await?);
             }
-            if going.is_empty() {
+            // What the engine placed here is its own; what GitHub lists with none placed is not known to it.
+            let placed = if engine_only { self.placed(label) } else { 0 };
+            // The runners are listed only once nothing is placed there and no run is listed on it: the last look at an
+            // engine-only machine, for a job the engine did not dispatch, which the two before it do not show.
+            let mut busy = BTreeSet::new();
+            if engine_only && placed == 0 && going.is_empty() {
+                for project in &sharing {
+                    busy.extend(project.busy_runners(label).await?);
+                }
+            }
+            if going.is_empty() && busy.is_empty() && placed == 0 {
                 return Ok(Some(turn));
             }
-            // The stretch this turn is in did not begin with the engine's own turns.
-            taken.foreign = true;
-            stop.machine(label, Seen::Foreign);
+            if placed == 0 {
+                // The stretch this turn is in did not begin with the engine's own turns.
+                taken.foreign = true;
+                stop.machine(label, Seen::Foreign);
+            }
             stop.say(Some(waits(None)));
             tokio::select! {
                 () = tokio::time::sleep(poll) => {}
+                Ok(()) = changed.changed() => {}
                 () = stop.told() => return Ok(None),
             }
         }
@@ -323,7 +655,7 @@ impl Machines {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use super::*;
     use crate::held::Held;
@@ -337,21 +669,40 @@ mod tests {
         }
     }
 
-    /// A project whose runs on a machine are as many as `going` says, each looked at counted.
+    /// A project whose runs on a machine are as many as `going` says, each looked at counted, and whose busy runners are
+    /// as many as `busy` says.
     #[derive(Default)]
     struct Runs {
         going: AtomicUsize,
+        busy: AtomicUsize,
         looked: AtomicUsize,
+        /// How many times the runners were listed.
+        listed: AtomicUsize,
+        /// GitHub cannot say which runners are busy.
+        unreadable: AtomicBool,
     }
 
     impl Busy for Runs {
         fn going<'a>(
             &'a self,
             machine: &'a str,
+            _engine_only: bool,
         ) -> Pin<Box<dyn Future<Output = Result<Vec<String>, Failed>> + Send + 'a>> {
             self.looked.fetch_add(1, Ordering::SeqCst);
             let going = self.going.load(Ordering::SeqCst);
             Box::pin(async move { Ok((0..going).map(|n| format!("{machine}/{n}")).collect()) })
+        }
+
+        fn busy_runners<'a>(
+            &'a self,
+            machine: &'a str,
+        ) -> Pin<Box<dyn Future<Output = Result<Vec<String>, Failed>> + Send + 'a>> {
+            self.listed.fetch_add(1, Ordering::SeqCst);
+            if self.unreadable.load(Ordering::SeqCst) {
+                return Box::pin(async { Err(Failed::passing("the runners cannot be listed")) });
+            }
+            let busy = self.busy.load(Ordering::SeqCst);
+            Box::pin(async move { Ok((0..busy).map(|n| format!("{machine}-runner-{n}")).collect()) })
         }
     }
 
@@ -638,5 +989,257 @@ mod tests {
             assert!(waiting.await.unwrap().is_some());
         }
         assert!(beside.end(HoldEnd::Finished).unwrap().unseen);
+    }
+
+    /// A machine as `choose` sees it.
+    fn open(machine: &str, idle: Option<u32>) -> Candidate<'_> {
+        Candidate {
+            machine,
+            closed: false,
+            idle,
+        }
+    }
+
+    // Where the machines are chosen from: the work's build first where it has an idle runner, else the first that has
+    // one; where none has one the run queues on the work's build, else on the first; a closed machine is never chosen,
+    // and where every one is closed there is none. Pure, so each rule is one case; the one test of the rule.
+    #[test]
+    fn a_run_is_placed_on_the_machine_of_the_works_build_that_has_an_idle_runner_else_the_first_that_has_one() {
+        let (a, b) = ("a", "b");
+        // The only machine declared is the only one chosen, whatever it has idle.
+        assert_eq!(choose(&[open(a, Some(0))], None), Some((0, Why::Only)));
+        // The work's build is on the second and it has an idle runner: it is chosen over the first, which has one too.
+        assert_eq!(
+            choose(&[open(a, Some(2)), open(b, Some(1))], Some(b)),
+            Some((1, Why::BuildHere))
+        );
+        // The work's build has no idle runner: the first that has one.
+        assert_eq!(
+            choose(&[open(a, Some(2)), open(b, Some(0))], Some(b)),
+            Some((0, Why::First))
+        );
+        // No build known: the first with an idle runner; a machine with no limit counts as idle.
+        assert_eq!(choose(&[open(a, Some(0)), open(b, None)], None), Some((1, Why::First)));
+        // None has an idle runner: the run queues where the work's build is, else on the first.
+        assert_eq!(
+            choose(&[open(a, Some(0)), open(b, Some(0))], Some(b)),
+            Some((1, Why::Queued))
+        );
+        assert_eq!(
+            choose(&[open(a, Some(0)), open(b, Some(0))], None),
+            Some((0, Why::Queued))
+        );
+        // A closed machine is never chosen, the work's build or not.
+        let closed = Candidate {
+            closed: true,
+            ..open(b, Some(5))
+        };
+        assert_eq!(choose(&[open(a, Some(0)), closed], Some(b)), Some((0, Why::Queued)));
+        assert_eq!(choose(&[closed], None), None, "every machine closed");
+        assert_eq!(choose(&[], None), None, "no machine");
+    }
+
+    /// Machines whose `nuc` is engine-only.
+    fn engine_only_nuc() -> Machines {
+        Machines::new(Arc::new(Still(7))).engine_only(["nuc".to_string()])
+    }
+
+    /// Where the runners of every machine are idle.
+    fn plenty(_: &str) -> Option<u32> {
+        Some(8)
+    }
+
+    // The account counts the runs placed on a machine until each is dropped, and the idle runners a machine is chosen by
+    // lose the runs placed there that have not started. Nothing here runs a program or waits; the one test of the count.
+    #[test]
+    fn the_account_counts_the_runs_placed_until_each_is_dropped_and_takes_those_not_started_from_the_idle_runners() {
+        let machines = engine_only_nuc();
+        let declared = ["14900k".to_string(), "nuc".to_string()];
+        let first = machines.place(&declared, None, &|_| Some(1)).expect("placed");
+        assert_eq!((first.machine(), first.why()), ("14900k", Why::First));
+        assert_eq!(machines.placed("14900k"), 1);
+        // Its one idle runner is taken by the run just placed, which has not started: the next goes where one is idle.
+        let second = machines.place(&declared, None, &|_| Some(1)).expect("placed");
+        assert_eq!(second.machine(), "nuc");
+        // A run that has started no longer takes an idle runner from the count GitHub's list gives.
+        first.started();
+        let third = machines.place(&declared, None, &|_| Some(1)).expect("placed");
+        assert_eq!((third.machine(), third.why()), ("14900k", Why::First));
+        drop((first, second, third));
+        assert_eq!((machines.placed("14900k"), machines.placed("nuc")), (0, 0));
+    }
+
+    // A measurement closes an engine-only machine from its request to its end, however it ends, and a run is then placed
+    // elsewhere, or waits where there is no other; a machine that is not engine-only is never closed. Its waits pass on
+    // the stopped clock; the one test of closing and opening.
+    #[tokio::test(start_paused = true)]
+    async fn a_measurement_closes_an_engine_only_machine_from_its_request_to_its_end_and_no_other_machine() {
+        let machines = engine_only_nuc();
+        let stop = Stop::never();
+        let declared = ["nuc".to_string(), "14900k".to_string()];
+        let hold = machines
+            .hold(
+                &stop,
+                HoldOf {
+                    machine: "nuc",
+                    ..of_3()
+                },
+            )
+            .unwrap();
+        let placed = machines.place(&declared, None, &plenty).expect("placed");
+        assert_eq!(
+            placed.machine(),
+            "14900k",
+            "the machine the measurement holds is skipped"
+        );
+        drop(placed);
+        let only_nuc = ["nuc".to_string()];
+        assert!(
+            machines.place(&only_nuc, None, &plenty).is_err(),
+            "the only machine is closed"
+        );
+        assert_eq!(
+            machines.measurement_machine(&declared),
+            "14900k",
+            "a second measurement goes to the other"
+        );
+        drop(hold);
+        let opened = machines
+            .place(&only_nuc, None, &plenty)
+            .expect("opened at the end of the request");
+        assert_eq!(opened.machine(), "nuc");
+        // Not engine-only: the same request closes nothing.
+        let hold = machines.hold(&stop, of_3()).unwrap();
+        let beside = machines
+            .place(&["14900k".to_string()], None, &plenty)
+            .expect("not closed");
+        assert_eq!(beside.why(), Why::Only);
+        drop(hold);
+    }
+
+    // A turn on an engine-only machine is given only once the runs the engine placed there have ended, though GitHub lists
+    // none yet (a run just dispatched is not listed for some seconds), and once no run and no runner GitHub lists is busy;
+    // a run or a runner it lists that the engine placed none of is a stretch it did not see begin. The runners are listed
+    // only once the two before them say the machine is empty, not at each look while a run placed there or a run listed
+    // on it is waited for. Fails where the turn is given early, or where the runners are listed in the waits for a placed
+    // run and a listed run (each of about six looks here). Its waits pass on the stopped clock; the one test of the wait
+    // for empty.
+    #[tokio::test(start_paused = true)]
+    async fn the_turn_on_an_engine_only_machine_waits_for_the_runs_placed_there_and_for_what_github_lists() {
+        let machines = Arc::new(engine_only_nuc());
+        let github = Arc::new(Runs::default());
+        machines.share("nuc", Arc::downgrade(&github) as Weak<dyn Busy>);
+        let declared = ["nuc".to_string()];
+        let placed = machines.place(&declared, None, &plenty).expect("placed");
+        let stop = Stop::never();
+        let waiting = machines.turn("nuc", WorkNumber(1), POLL, &stop);
+        tokio::pin!(waiting);
+        tokio::select! {
+            _ = &mut waiting => panic!("the turn is given while a run placed there has not ended"),
+            () = tokio::time::sleep(Duration::from_millis(30)) => {}
+        }
+        assert_eq!(
+            github.listed.load(Ordering::SeqCst),
+            0,
+            "the runners are not listed while a run placed there is waited for"
+        );
+        github.going.store(1, Ordering::SeqCst);
+        drop(placed);
+        tokio::select! {
+            _ = &mut waiting => panic!("the turn is given while a run GitHub lists is on the machine"),
+            () = tokio::time::sleep(Duration::from_millis(30)) => {}
+        }
+        assert_eq!(
+            github.listed.load(Ordering::SeqCst),
+            0,
+            "the runners are not listed while a run listed on the machine is waited for"
+        );
+        github.going.store(0, Ordering::SeqCst);
+        github.busy.store(1, Ordering::SeqCst);
+        tokio::select! {
+            _ = &mut waiting => panic!("the turn is given while a runner there is busy"),
+            () = tokio::time::sleep(Duration::from_millis(30)) => {}
+        }
+        assert!(
+            github.listed.load(Ordering::SeqCst) > 0,
+            "the runners are listed once nothing else is waited for"
+        );
+        github.busy.store(0, Ordering::SeqCst);
+        assert!(waiting.await.unwrap().is_some());
+    }
+
+    // Where GitHub cannot say which runners of an engine-only machine are busy, the turn is not given: the wait ends with
+    // why GitHub could not say, since an unread list says nothing of the machine being empty. Fails where the turn is
+    // given, or where the wait goes on without saying why.
+    #[tokio::test(start_paused = true)]
+    async fn the_turn_on_an_engine_only_machine_is_not_given_where_github_cannot_say_which_runners_are_busy() {
+        let machines = Arc::new(engine_only_nuc());
+        let github = Arc::new(Runs::default());
+        github.unreadable.store(true, Ordering::SeqCst);
+        machines.share("nuc", Arc::downgrade(&github) as Weak<dyn Busy>);
+        let Err(failed) = machines.turn("nuc", WorkNumber(1), POLL, &Stop::never()).await else {
+            panic!("the turn is given though the runners could not be listed")
+        };
+        assert_eq!(failed.why, "the runners cannot be listed");
+    }
+
+    // The placement and the closing are one order whichever comes first: a run placed before a measurement asks is waited
+    // for by it, and a run asked for after it is not placed there. Run in both orders, with nothing between the two.
+    #[tokio::test(start_paused = true)]
+    async fn a_placement_and_a_close_are_ordered_and_the_turn_follows_the_placed_run_in_both_orders() {
+        for placed_first in [true, false] {
+            let machines = Arc::new(engine_only_nuc());
+            let stop = Stop::never();
+            let declared = ["nuc".to_string()];
+            let (placed, hold) = match placed_first {
+                true => {
+                    let placed = machines
+                        .place(&declared, None, &plenty)
+                        .expect("placed before the close");
+                    (
+                        Some(placed),
+                        machines
+                            .hold(
+                                &stop,
+                                HoldOf {
+                                    machine: "nuc",
+                                    ..of_3()
+                                },
+                            )
+                            .unwrap(),
+                    )
+                }
+                false => {
+                    let hold = machines
+                        .hold(
+                            &stop,
+                            HoldOf {
+                                machine: "nuc",
+                                ..of_3()
+                            },
+                        )
+                        .unwrap();
+                    assert!(
+                        machines.place(&declared, None, &plenty).is_err(),
+                        "not placed after the close"
+                    );
+                    (None, hold)
+                }
+            };
+            let mut hold = hold;
+            let waiting = machines.turn_held(&mut hold, POLL);
+            tokio::pin!(waiting);
+            match placed {
+                Some(placed) => {
+                    tokio::select! {
+                        _ = &mut waiting => panic!("the turn is given while the run placed first has not ended"),
+                        () = tokio::time::sleep(Duration::from_millis(30)) => {}
+                    }
+                    drop(placed);
+                    assert!(waiting.await.unwrap().is_some(), "{placed_first}");
+                }
+                None => assert!(waiting.await.unwrap().is_some(), "{placed_first}"),
+            }
+        }
     }
 }

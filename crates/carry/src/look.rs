@@ -152,7 +152,7 @@ async fn on_github(against: &Against<'_>, flows: &[flow::Compiled], clock: Arc<d
         }
     };
     let gh_dir = temp.join("gh");
-    let machines = Arc::new(Machines::new(clock.clone()));
+    let machines = Arc::new(Machines::new(clock.clone()).engine_only(settings.machines.engine_only.clone()));
     // What is wrong with the declarations is said by the settings' own check, and a held project's, with it.
     let (declared, _) = projects::declared(settings, programs, beside, flows);
     // Where there is an App, it is the one every project is read as, so that its installation's token is got once, as

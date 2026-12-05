@@ -1082,6 +1082,7 @@ impl Api for Fake {
             .ok_or_else(|| answered("HTTP 422: No ref found for the branch"))?;
         let commit = input("commit").ok_or_else(|| answered("HTTP 422: Required input 'commit' not provided"))?;
         let call = input("call").unwrap_or_default();
+        let runner = input("runner").unwrap_or_default();
         let mut kept = self.kept();
         let mut made = vec![(call, false)];
         if kept.another_call {
@@ -1102,7 +1103,7 @@ impl Api for Fake {
                 nth,
                 run: Run {
                     id,
-                    title: format!("fast {call}"),
+                    title: format!("fast {call} on {runner}"),
                     started: ran,
                     completed: ran && !going,
                     cancelled: false,

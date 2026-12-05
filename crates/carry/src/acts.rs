@@ -300,6 +300,7 @@ impl<H: Host> Rounds for Acts<H> {
             .known_tests(round.known_tests.clone())
             .suites(round.lines.suites.clone())
             .known_on_main(round.lines.on_main.clone())
+            .built_on_machine(round.lines.built_on.clone())
             .began(began(&round));
         let inner = self.inner.clone();
         // A cell with no act is an agent's and has no such line; the act goes with its limit, for the words of a stop.
@@ -3169,6 +3170,7 @@ pub(crate) mod tests {
             measure: String::new(),
             base: None,
             steps: Vec::new(),
+            picked: None,
             jobs: Vec::new(),
             tests: Vec::new(),
         };

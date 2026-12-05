@@ -79,9 +79,9 @@ main = "main"
 # gh = "gh"
 # # The runners the project's repository has: `github` for GitHub's own machines, and the label of each self-hosted
 # # runner registered for it. A workflow of the project (its `ci.fast`, `ci.full` and each `ci.measure.<name>` in
-# # wf-agents.toml) names the runner it runs on, and is not run where the repository lacks it. A self-hosted runner's
-# # label names one machine for every project that has it: the engine runs one measurement at a time there, of whatever
-# # project, and a request waits for its turn, as the owner's page says.
+# # wf-agents.toml) names the runners it may run on, in the order of preference, and is not run where the repository
+# # lacks one of them. A self-hosted runner's label names one machine for every project that has it: the engine runs one
+# # measurement at a time there, of whatever project, and a request waits for its turn, as the owner's page says.
 # runners = ["github"]
 
 # The GitHub App the engine acts as on GitHub, needed where a project's repository or the copies of the database are
@@ -275,6 +275,16 @@ queued_minutes = 15
 # wait` gives that as something to handle, in minutes, with the work it waits behind. A measurement may take an hour or
 # more, so the wait behind one is ordinary for a while. Left out, it is 60.
 machine_minutes = 60
+
+# What is true of the machines the projects' `github.runners` list. A machine is one fact for every project that lists it,
+# so this table belongs to none of them. Left out, there is none engine-only.
+# [machines]
+# # The labels of the self-hosted machines on which every job is dispatched by the engine: none by a push, a schedule, a
+# # pull request or a hand, which is the owner's promise. On such a machine a measurement closes the machine from the
+# # moment it is asked for, waits for the engine's runs there to end, and takes no gate; the engine sends no new run
+# # there meanwhile. On any other machine a measurement takes the machine's gate (`docs/installing.md`). Each is a label
+# # some project's `github.runners` lists, and none is `github`.
+# engine_only = ["nuc"]
 
 # The copies of the engine's database. Every day while the engine runs, it copies the database whole into
 # `backups/` in the data directory and keeps the newest `keep` there. Without this table, that is all: the copies share

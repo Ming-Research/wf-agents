@@ -178,6 +178,7 @@ pub(crate) fn newest(db: &Connection, commits: usize) -> Result<Vec<OfProject>, 
                 base,
                 // default: a reading with no rows of steps has none, which is a legal list.
                 steps: steps.remove(&number).unwrap_or_default(),
+                picked: None,
             }
             .normalised(),
         ));

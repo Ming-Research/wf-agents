@@ -13,7 +13,7 @@ fn compare() -> Measurement {
     Measurement {
         about: "the commit's image against where its change began".to_string(),
         workflow: "redis-bench.yml".to_string(),
-        runner: "14900k".to_string(),
+        runners: vec!["14900k".to_string()],
         too_long: "1h".to_string(),
         sides: vec!["base".to_string(), "twin".to_string(), "head".to_string()],
         reference: "base".to_string(),

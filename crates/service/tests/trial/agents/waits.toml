@@ -146,6 +146,8 @@ queue_title = "Runs wait for a runner of the machine {machine}"
 queue_text = "{runs} run(s) of the works {works} have waited for a runner of the machine {machine}; the longest is the work {oldest_work}'s, which has waited {oldest}, past the line of {line} that the earlier waits of the machine's jobs draw. {runners} The engine sees only the runs it waits for itself: a job it did not start is no run it knows, and shows only as a busy runner."
 hold_title = "Measurements hold the machine {machine}"
 hold_text = "Measurements have held the machine {machine}, or waited for the turn on it, without a break for {held}, past the line of {line} that the machine's earlier stretches draw. Holding it: {holding}. Waiting for the turn: {waiting}. Runs held back in its gate behind them: {behind}. {runners} The engine sees only the turns it gives measurements: a run on the machine that holds its gate with no turn of the engine's, as the nightly rebuild, shows nowhere here."
+beside_title = "A job began beside a measurement on the machine {machine}"
+beside_text = "While {holding} held the machine {machine}, the runners {busy} were busy with a job that is none of the measurement's run, though the engine dispatches every job there and holds the machine for the measurement alone, so that the measurement's readings may be disturbed. {runners} Look for what started it: a workflow with the label of the machine that the engine did not dispatch, or a runner given the label of a machine the installation names engine-only."
 load_runners = "Its runners, as the engine listed them {ago} ago: {busy} of the {online} online ones were busy."
 load_runners_unlisted = "The engine has not listed its runners yet, so it cannot say how many are busy."
 

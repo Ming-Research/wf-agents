@@ -229,6 +229,21 @@ pub struct Reading {
     /// What each step of the run's commands took, where the run reported it; none for a reading kept before it was.
     #[serde(default)]
     pub steps: Vec<Step>,
+    /// The machine the engine placed the run on, and why; none for a host's own command, and for a reading kept before it
+    /// was.
+    #[serde(default)]
+    pub picked: Option<Picked>,
+}
+
+/// Where the engine placed a run among the machines its workflow may run on, and why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Picked {
+    /// The machine, as the declaration names it.
+    pub machine: String,
+    /// Why: `build_here` (the work's build is there and it has an idle runner), `first` (the first declared that is open
+    /// and has an idle runner), `queued` (none had an idle runner, so the run queues), `only` (it is the one machine
+    /// declared) or `from_title` (a run asked for before the engine started again was there already, which its title says).
+    pub why: String,
 }
 
 /// A [`Reading`] at its place in the order of what happened to the work.
@@ -320,6 +335,7 @@ mod tests {
             measure: String::new(),
             base: None,
             steps: Vec::new(),
+            picked: None,
             jobs: vec![
                 Job {
                     name: "b".to_string(),
@@ -375,6 +391,7 @@ mod tests {
             measure: String::new(),
             base: None,
             steps: Vec::new(),
+            picked: None,
             jobs: Vec::new(),
             tests: Vec::new(),
         };
@@ -396,6 +413,7 @@ mod tests {
             measure: String::new(),
             base: None,
             steps: Vec::new(),
+            picked: None,
             jobs: Vec::new(),
             tests: Vec::new(),
         };
@@ -419,6 +437,7 @@ mod tests {
             measure: measure.to_string(),
             base: None,
             steps: Vec::new(),
+            picked: None,
             jobs: Vec::new(),
             tests: Vec::new(),
         };

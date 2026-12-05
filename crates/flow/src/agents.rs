@@ -271,6 +271,13 @@ pub struct ObservedWords {
     /// for it, `{behind}` the works whose runs wait in the machine's gate behind them, and `{runners}` as `queue_text`
     /// says it.
     pub hold_text: String,
+    /// The title of the one the engine adds where a job that is none of a measurement's began on a machine only the
+    /// engine dispatches to, while the measurement held it, with `{machine}`.
+    pub beside_title: String,
+    /// Its text, with `{machine}`, `{holding}` the measurements that hold the turn with the work and since when, `{busy}`
+    /// the runners that were busy with a job that is none of the measurement's run, and `{runners}` as `queue_text`
+    /// says it.
+    pub beside_text: String,
     /// What the engine last heard of the machine's runners, where it listed them: `{busy}` of the `{online}` online ones
     /// were busy, `{ago}` before.
     pub load_runners: String,
@@ -777,6 +784,8 @@ impl Declaration {
                     faults.push(format!("{key}: {why}"));
                 }
             }
+            faults.extend(runners_faults("ci.fast.runners", &ci.fast.runners));
+            faults.extend(runners_faults("ci.full.runners", &ci.full.runners));
             for (name, measurement) in &ci.measure {
                 faults.extend(measurement.faults(name));
             }
@@ -1190,6 +1199,9 @@ pub const MEASURED_BASE: &str = "{base}";
 /// What the engine fills in the inputs a measurement's declaration gives its workflow: a value only the request that
 /// asks for the run knows, which the run's name must hold, so that the engine finds the run it asked for.
 pub const MEASURED_CALL: &str = "{call}";
+/// What the engine fills in the inputs a measurement's declaration gives its workflow: the machine the engine picked for
+/// the run, which the workflow runs on and names its run with.
+pub const MEASURED_RUNNER: &str = "{runner}";
 /// What the engine fills in the inputs a measurement's declaration gives its workflow: the number of the slice's first
 /// round, counted from 1 over the whole measurement.
 pub const MEASURED_FIRST: &str = "{first}";
@@ -1200,9 +1212,10 @@ pub const MEASURED_ROUNDS: &str = "{rounds}";
 pub const MEASURED_PIECES: &str = "{pieces}";
 
 /// What the engine fills, each in some input of a measurement's declaration, with why each must be in one.
-const MEASURED_NEEDED: [(&str, &str); 5] = [
+const MEASURED_NEEDED: [(&str, &str); 6] = [
     (MEASURED_CALL, "by which the engine finds the run it asked for"),
     (MEASURED_COMMIT, "which is what is measured"),
+    (MEASURED_RUNNER, "which is the machine the engine picked for the run"),
     (MEASURED_FIRST, "the number of the slice's first round"),
     (MEASURED_ROUNDS, "how many rounds the slice runs"),
     (MEASURED_PIECES, "the pieces the slice measures"),
@@ -1239,18 +1252,20 @@ pub struct Slice {
 /// run of the workflow that runs some rounds of some pieces, and judges each piece after each slice by the interval of
 /// its ratios over the reference side (`carry::comparing`). The file has the columns `side`, `round`, `piece` and
 /// `took` (the seconds the row took by the clock), then each metric: one row for each side, round and piece the slice
-/// ran. On a machine of the project's own, one measurement runs at a time, each slice taking its turn, and the step of
-/// its workflow that times takes the machine's gate first (`runner/measure-gate.sh`, `docs/installing.md`).
+/// ran. On a machine of the project's own, one measurement runs at a time, each slice taking its turn: on a machine the
+/// installation names engine-only the engine holds the machine for the slice, and on any other the step of its workflow
+/// that times takes the machine's gate first (`runner/measure-gate.sh`, `docs/installing.md`).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Measurement {
     /// What it measures, which an agent is told beside its name.
     pub about: String,
     /// The workflow, by its file's name, always run by its file on the main branch.
     pub workflow: String,
-    /// Where it runs, as for the fast workflow: `github`, GitHub's own machines, where each run has a machine of its
-    /// own; or the label of a self-hosted runner, a machine on which the engine runs one slice of a measurement at a
-    /// time, of whatever project.
-    pub runner: String,
+    /// Where it may run, as for the fast workflow: the machines in the order of preference, each `github`, GitHub's own
+    /// machines, where each run has a machine of its own; or the label of a self-hosted runner, a machine on which the
+    /// engine runs one slice of a measurement at a time, of whatever project. The engine picks one for each slice and
+    /// fills [`MEASURED_RUNNER`] with it.
+    pub runners: Vec<String>,
     /// How long all the runs of one measurement may take together, its slices', such as `1h`: a slice that would not
     /// end within what is left is not asked for, and a run not complete by then is cancelled and said so. The wait for
     /// the machine, and for a runner, is not counted.
@@ -1269,8 +1284,8 @@ pub struct Measurement {
     /// that has none is reported, and decides nothing.
     pub resolution: BTreeMap<String, Resolution>,
     /// The inputs the workflow is always given, each by its name with its value: a text in which the engine fills
-    /// [`MEASURED_COMMIT`], [`MEASURED_BASE`], [`MEASURED_CALL`], [`MEASURED_FIRST`], [`MEASURED_ROUNDS`] and
-    /// [`MEASURED_PIECES`], and nothing else. Each but the base is in one of them.
+    /// [`MEASURED_COMMIT`], [`MEASURED_BASE`], [`MEASURED_CALL`], [`MEASURED_RUNNER`], [`MEASURED_FIRST`],
+    /// [`MEASURED_ROUNDS`] and [`MEASURED_PIECES`], and nothing else. Each but the base is in one of them.
     pub inputs: BTreeMap<String, String>,
     /// The inputs an agent may set, by their names as the workflow takes them; one it does not set takes the workflow's
     /// own default.
@@ -1297,6 +1312,7 @@ impl Measurement {
         commit: &str,
         base: &str,
         call: &str,
+        runner: &str,
         slice: &Slice,
         set: &BTreeMap<String, String>,
     ) -> Vec<(String, String)> {
@@ -1309,6 +1325,7 @@ impl Measurement {
             let value = (value.replace(MEASURED_COMMIT, commit))
                 .replace(MEASURED_BASE, base)
                 .replace(MEASURED_CALL, call)
+                .replace(MEASURED_RUNNER, runner)
                 .replace(MEASURED_FIRST, &first)
                 .replace(MEASURED_ROUNDS, &rounds)
                 .replace(MEASURED_PIECES, &pieces);
@@ -1336,9 +1353,9 @@ impl Measurement {
         if let Err(why) = span(&self.too_long) {
             faults.push(format!("{key}.too_long: {why}"));
         }
+        faults.extend(runners_faults(&format!("{key}.runners"), &self.runners));
         for (what, value) in [
             ("workflow", &self.workflow),
-            ("runner", &self.runner),
             ("artifact", &self.artifact),
             ("file", &self.file),
         ] {
@@ -1386,6 +1403,7 @@ impl Measurement {
             MEASURED_COMMIT,
             MEASURED_BASE,
             MEASURED_CALL,
+            MEASURED_RUNNER,
             MEASURED_FIRST,
             MEASURED_ROUNDS,
             MEASURED_PIECES,
@@ -1432,6 +1450,25 @@ impl Measurement {
     }
 }
 
+/// What is wrong with the machines a workflow may run on, each in words with its key: none named, a name that is empty, and
+/// a name written twice.
+fn runners_faults(key: &str, runners: &[String]) -> Vec<String> {
+    let mut faults = Vec::new();
+    if runners.is_empty() {
+        faults.push(format!(
+            "{key}: names at least one machine, `github` or a self-hosted runner's label"
+        ));
+    }
+    for (n, name) in runners.iter().enumerate() {
+        if name.trim().is_empty() {
+            faults.push(format!("{key}: names nothing as a machine"));
+        } else if runners[..n].contains(name) {
+            faults.push(format!("{key}: names {name} twice"));
+        }
+    }
+    faults
+}
+
 /// Whether a text is a name a measurement, or an input of its workflow, may have: one or more letters, digits, `_` and
 /// `-`, which a shell treats as nothing special.
 pub fn is_a_name(text: &str) -> bool {
@@ -1446,8 +1483,12 @@ pub fn is_a_name(text: &str) -> bool {
 pub struct CiFast {
     /// The workflow, by its file's name, always run by its file on the main branch.
     pub workflow: String,
-    /// Where it runs: `github`, GitHub's own machines, or the label of a self-hosted runner.
-    pub runner: String,
+    /// Where it may run, in the order of preference: each `github`, GitHub's own machines, or the label of a
+    /// self-hosted runner. The engine picks one for each run and gives it in the input `runner_input` names.
+    pub runners: Vec<String>,
+    /// The input that takes the machine the engine picked, which the workflow runs its jobs on and names its run with.
+    #[serde(default = "runner_input")]
+    pub runner_input: String,
     /// The input that takes the commit to check out and test.
     #[serde(default = "commit_input")]
     pub commit_input: String,
@@ -1493,8 +1534,11 @@ pub struct CiFast {
 pub struct CiFull {
     /// The workflows, by their files' names, always run by their files on the main branch.
     pub workflows: Vec<String>,
-    /// Where they run, as for the fast workflow.
-    pub runner: String,
+    /// Where they may run, as for the fast workflow.
+    pub runners: Vec<String>,
+    /// The input that takes the machine the engine picked, as for the fast workflow.
+    #[serde(default = "runner_input")]
+    pub runner_input: String,
     /// How long a run may take, such as `2h`, `90m` or `30s`: one not complete by then is cancelled, and the check
     /// before the merge fails, its jobs not complete said so.
     pub too_long: String,
@@ -1515,6 +1559,10 @@ pub struct CiFull {
     /// The artifact a run uploads its JUnit files in.
     #[serde(default = "results")]
     pub results: String,
+}
+
+fn runner_input() -> String {
+    "runner".to_string()
 }
 
 fn commit_input() -> String {
@@ -2256,6 +2304,10 @@ pub struct MeasurementWords {
     /// The slices whose runs were on the machine already when they were asked for, so that they took no turn:
     /// `{machine}` and `{slices}` their numbers.
     pub held_already_running: String,
+    /// What it says after what it held where a runner of the machine its slices ran on was busy with a job that is none of
+    /// their runs while they were timed, so that what they read may be disturbed: `{machine}`, and `{slices}` their
+    /// numbers.
+    pub disturbed: String,
     /// Why it stopped, after what it held: `{end}`, one of the three `end_` words.
     pub stopped: String,
     /// Every piece ended.

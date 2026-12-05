@@ -261,7 +261,8 @@ fn carry_keeping(
     // the watch of main's commits, to tell how young a commit is.
     let clock: Arc<dyn service::Clock> = Arc::new(service::SystemClock);
     // The machines the projects' measurements run on, whose turns every project's host on GitHub shares.
-    let machines = Arc::new(host::github::Machines::new(clock.clone()));
+    let machines =
+        Arc::new(host::github::Machines::new(clock.clone()).engine_only(settings.machines.engine_only.clone()));
     // The engine's GitHub App, once a project on GitHub has made it, which every project on GitHub shares.
     let mut github_app: Option<Arc<host::github::App>> = None;
     let (declared, faults) = projects::declared(&settings, programs.registered(), &beside, flows);
