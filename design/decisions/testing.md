@@ -50,7 +50,7 @@ The check that each test module is a declared test path is a test of its own; it
 - rejected: an agent proposed a separate test with its time limit raised for it alone; the owner rejected it, because the limit would then change for every new test, or one test would be an exception to the rule (principle solve-within-the-design-first).
 - rejected: an agent proposed amending principle one-name-one-meaning to let one test check both claims until the rename; the owner rejected it, because the name should say one thing and the principle stays as it is.
 - rejected: an agent proposed parsing only the sources whose test modules carry an attribute, which leaves gaps (modules in inline test modules and test fn bodies are unchecked); the owner rejected it, because every test module must be checked.
-- rejected: an agent proposed prefiltering only the sources that hold a `#[path]` module; the owner rejected it, because it saves at most an estimated 0.03 s and cannot keep the check under the limit.
+- rejected: an agent proposed prefiltering only the sources that hold a `#[path]` module; the owner rejected it, because it saves at most an estimated 0.03 s and cannot guarantee the check under the limit.
 - rejected: an agent proposed keeping the full check and raising the time limit of every new test to 0.25 s; the owner rejected it, because that changes the rule for all new tests, which the owner decides, and the owner kept 200 ms.
 
 ### decision a-cfg-is-read-exactly-up-to-twelve-atoms-and-a-larger-one-stops-the-guard
