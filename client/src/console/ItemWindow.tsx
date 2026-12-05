@@ -331,6 +331,9 @@ export type ItemPanelProps = {
   sayInTalk: (item: number, said: NewTalkMessage) => Promise<TalkAdded | null>;
   /// Whether the window is out, which lets F follow the item.
   open?: boolean;
+  /// Told with the item's number once its body and its talk are drawn, read or failed, and with none when it is not
+  /// drawn any more: the window keeps where it is scrolled only for what it has drawn.
+  onDrawn?: (item: number | null) => void;
   /// Tells the messages of the item's conversation that are unread once the owner turned one, by a press on its mark or
   /// by words said to the one who wrote it, to stand in the page until the engine says them too; told again with none
   /// where the engine refused it.
@@ -475,6 +478,7 @@ function ItemView({
   loadTalk,
   sayInTalk,
   open = true,
+  onDrawn,
   onUnread,
   onFollow,
   onTitle,
@@ -588,6 +592,15 @@ function ItemView({
   const talkShown =
     talk === null ? talkSaid : [...talk, ...talkSaid.filter((m) => !talk.some((x) => x.n === m.n))];
   const talkRead = talk !== null || talkFailed !== null;
+  // The window is drawn once the body and the talk are read, or could not be: until then it is not as the owner reads it.
+  const drawn = (bodyRead || bodyFailed !== null) && talkRead;
+  const drawnTold = useRef(onDrawn);
+  drawnTold.current = onDrawn;
+  useEffect(() => {
+    if (!drawn) return;
+    drawnTold.current?.(item.number);
+    return () => drawnTold.current?.(null);
+  }, [drawn, item.number]);
   // What the owner said in the talk, once the engine took it: it stands in the talk at once, and the item is followed,
   // as the engine follows an item the owner speaks in, here and on the console at once.
   const saidInTalk = (m: TalkMessage) => {

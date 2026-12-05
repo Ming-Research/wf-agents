@@ -26,6 +26,7 @@ paths = ["client/"]
 page = [
   "src/console/console.browser.test.tsx",
   "src/console/named.browser.test.tsx",
+  "src/console/place-in-console.browser.test.tsx",
   "src/console/replies.browser.test.tsx",
 ]
 

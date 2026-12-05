@@ -40,3 +40,7 @@ The console tab, each project and each card show one blue number, the messages o
 ### decision m-and-m-walk-the-messages-not-read
 m and M go to the next and the previous message not read, in the item open and then in the next item that has one, opening the fold it stands in; what is new in a card has no key.
 - replaced: m and M walking every area that is new, the card's sections and the messages alike, was on main; the owner changed it, because the keys should go to the conversations the blue number counts.
+
+### decision the-windows-place-is-kept-in-the-history-record
+The console's item window keeps where it is scrolled in the history record, and goes back to it once on arriving at that record; a record the page makes holds none.
+- rejected: an agent proposed keeping the place by item in the browser's sessionStorage and restoring it whenever the item's window is drawn; the owner rejected it, because the window would move to an old place when the owner opens an item anew, which the owner did not ask for.
