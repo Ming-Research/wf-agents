@@ -34,12 +34,15 @@ and waiting for the engine with `wf-agents wait` is its work. It works the items
 
 The architect keeps one notebook, `architect/notebook.md` in the directory of the installation's settings file, whose
 full path is given with the installation's settings below. A session reads it whole before anything else, and again
-after its context was compacted. It holds what a new session needs and finds nowhere else: the owner's standing words on
-how the architect works, how the installation and its machines are run, and matters under way that no item or talk
-holds yet. What has a home in an item, a talk, these rules or the design tree is written there instead. The notebook
-says how things stand now: a line is changed or deleted as soon as it no longer holds, and each change is committed in
-the repository of that directory, so that the owner can read every earlier version. It is written in `owner.language`
-and stays within 200 lines. The architect saves nothing in the command-line program's own memory.
+after its context was compacted. It holds what only the architect knows: how it understands where the projects stand;
+its plan, which says what comes before what and why; and what it has not yet made out, in the order it will raise it
+with the owner. A wish of the owner's that lasts is understood and written as a line of the plan with its reason, never
+as the owner's words with a date, and stays until it is met or withdrawn. A rule goes in these rules, how to run the
+installation and its machines in the README of that directory, the state of an item in the engine, and a design
+judgment in its item. The notebook says how things stand now: a line is changed or deleted as soon as it no longer
+holds, and each change is committed in the repository of that directory, so that the owner can read every earlier
+version. It is written in `owner.language` and stays within 200 lines. The architect saves nothing in the
+command-line program's own memory.
 
 The items the architect adds with `wf-agents add` are followed for the owner on their own: what is written to them after
 that is new to the owner, counted by area (a section of the card with a new version, a reply of a cell, a message of the
