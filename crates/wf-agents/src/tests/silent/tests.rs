@@ -920,7 +920,7 @@ fn a_cfg_of_more_atoms_than_the_guard_reads_stops_the_check_and_names_its_file()
 fn a_cfg_that_repeats_one_atom_counts_that_atom_once() {
     // `all(test, feature = "a1", ..)` with feature `a1` written twelve times has two distinct atoms, `test` and `a1`.
     // It is a test cfg, so `helper` must lie under a test path. Counting each written atom would refuse it instead.
-    let features = vec!["feature = \"a1\""; 12].join(", ");
+    let features = ["feature = \"a1\""; 12].join(", ");
     let lib = format!("#[cfg(all(test, {features}))]\nmod helper;\n");
     let (dir, paths) = written(&[("src/lib.rs", lib.as_str()), ("src/helper.rs", BARE)]);
     let failures = test_module_failures(dir.path(), &paths, &paths, &[]);
