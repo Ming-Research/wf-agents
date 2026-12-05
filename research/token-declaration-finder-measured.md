@@ -1,14 +1,13 @@
 # Token-level declaration finder: where the declaration check's time goes
 
 Item #672 (work W672). Whom it serves: the owner, who chose option 3 of the question `check-time-of-the-module-test-on-the-merge`
-(keep the 200 ms limit and find the test declarations on tokens), and the engineer who builds that finder. It is kept until
-the finder is built and its time is measured again, and then it is deleted or rewritten with the new numbers.
+(keep the 200 ms limit and find the test declarations on tokens), and the engineer who builds that finder. It is kept as the
+record of the measurement the finder rests on: the question, the criterion written before the measurement, the phase
+numbers and the finder's times. Its results are updated with each later measurement of the finder.
 
-Files, all in `research/`:
-
-- `token-declaration-finder-measured.md` (this file);
-- the probe `silent::probe_declaration_check_phases` in `crates/wf-agents/src/tests/silent.rs`. It is temporary: the commit
-  that builds the finder removes it.
+This file is the only file of the measurement. The probe that measured the phases (`silent::probe_declaration_check_phases`
+and the timed probes of the finder) was in the code at 6ef7c7eaa and 449ac1402, and a9f7e4a74 removed it. The numbers below
+were taken with the probe, so they describe the code of those commits; the code of the final commit is timed separately.
 
 Each claim says how it is known: (measured) by the probe on the CI runner, (read) from the source, (counted) by a command on
 the repository at the commit named.
