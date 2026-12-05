@@ -95,13 +95,72 @@ pub use observations::{
 pub use samples::{RouteSample, Sample, Sampled, SampledDay, SampledRoute, Samples};
 pub use talks::{Message, Talk, TalkListed, TalkStanding, Talks, Unanswered, Who};
 
-/// A stretch of time in which measurements held a machine, or waited for it, the engine saw begin and end: the machine as
-/// the projects declare its runner, and when it began and ended.
+/// How a measurement's turn on a machine ended, as the table `machine_holds` says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoldEnd {
+    /// Its run was read and every job of it passed.
+    Finished,
+    /// Its run was read and a job of it did not pass.
+    JobFailed,
+    /// Its run was cancelled by someone else than the engine.
+    Cancelled,
+    /// The engine cancelled its run for taking longer than the declaration lets it.
+    OverLimit,
+    /// The engine cancelled its run, and GitHub had not ended it a time the run may take after.
+    Unended,
+    /// The engine was told to stop while it waited for the turn or its run went on.
+    Stopped,
+    /// The host or its clock failed while it waited for the turn or its run went on, or the request was dropped before
+    /// it said how it ended.
+    Failed,
+}
+
+impl HoldEnd {
+    /// Every way, in the order the schema lists them.
+    pub const ALL: [HoldEnd; 7] = [
+        HoldEnd::Finished,
+        HoldEnd::JobFailed,
+        HoldEnd::Cancelled,
+        HoldEnd::OverLimit,
+        HoldEnd::Unended,
+        HoldEnd::Stopped,
+        HoldEnd::Failed,
+    ];
+
+    /// The name the store keeps it by.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HoldEnd::Finished => "finished",
+            HoldEnd::JobFailed => "job_failed",
+            HoldEnd::Cancelled => "cancelled",
+            HoldEnd::OverLimit => "over_limit",
+            HoldEnd::Unended => "unended",
+            HoldEnd::Stopped => "stopped",
+            HoldEnd::Failed => "failed",
+        }
+    }
+
+    /// What a name the store keeps names; none for any other.
+    pub fn named(name: &str) -> Option<HoldEnd> {
+        HoldEnd::ALL.into_iter().find(|how| how.as_str() == name)
+    }
+}
+
+/// A turn on a machine that one measurement at a time runs on, which a measurement of a work asked for, and what came of
+/// it as the engine saw it; the table `machine_holds` says what each field is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MachineHold {
+    pub work: WorkNumber,
+    pub asking: String,
+    pub measure: String,
+    pub again: u32,
     pub machine: String,
-    pub began: Time,
+    pub asked: Time,
+    pub began: Option<Time>,
     pub ended: Time,
+    pub cores: Option<u32>,
+    pub how: HoldEnd,
+    pub unseen: bool,
 }
 
 /// The name of the store's file in the data directory.
@@ -507,10 +566,11 @@ pub trait Storage {
         kind: &str,
     ) -> Result<Option<u64>, Fault>;
 
-    /// Every stretch in which measurements held a machine that the engine saw begin and end, the earliest first.
+    /// Every turn on a machine that a measurement asked for and the engine saw end, the earliest asked first.
     fn machine_holds(&self) -> Result<Vec<MachineHold>, Fault>;
 
-    /// Keeps a stretch in which measurements held a machine, which ended.
+    /// Keeps a turn on a machine that a measurement asked for, which ended; one kept before for the same work, asking,
+    /// measurement, entry and time asked is kept as it was.
     fn keep_machine_hold(&mut self, hold: &MachineHold) -> Result<(), Fault>;
 
     /// Every observation the engine added, as [`Observations::all`] gives them: those not deleted, the newest first.
@@ -947,18 +1007,44 @@ impl Storage for Store {
     fn machine_holds(&self) -> Result<Vec<MachineHold>, Fault> {
         let mut query = cached(
             &self.db,
-            "SELECT machine, began, ended FROM machine_holds ORDER BY began, machine",
+            "SELECT work, asking, measure, again, machine, asked, began, ended, cores, how, unseen FROM machine_holds \
+             ORDER BY asked, machine, work, asking, measure, again",
         )?;
         let rows = query.query_map([], |row| {
-            Ok(MachineHold {
-                machine: row.get(0)?,
-                began: Time(row.get(1)?),
-                ended: Time(row.get(2)?),
-            })
+            Ok((
+                WorkNumber(row.get(0)?),
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, u32>(3)?,
+                row.get::<_, String>(4)?,
+                Time(row.get(5)?),
+                row.get::<_, Option<u64>>(6)?.map(Time),
+                Time(row.get(7)?),
+                row.get::<_, Option<u32>>(8)?,
+                row.get::<_, String>(9)?,
+                row.get::<_, bool>(10)?,
+            ))
         })?;
         let mut holds = Vec::new();
         for row in rows {
-            holds.push(row?);
+            let (work, asking, measure, again, machine, asked, began, ended, cores, how, unseen) = row?;
+            let how = HoldEnd::named(&how).ok_or_else(|| Fault::Value {
+                table: "machine_holds",
+                message: format!("{how:?} is no way a turn on a machine ends"),
+            })?;
+            holds.push(MachineHold {
+                work,
+                asking,
+                measure,
+                again,
+                machine,
+                asked,
+                began,
+                ended,
+                cores,
+                how,
+                unseen,
+            });
         }
         Ok(holds)
     }
@@ -966,8 +1052,22 @@ impl Storage for Store {
     fn keep_machine_hold(&mut self, hold: &MachineHold) -> Result<(), Fault> {
         execute(
             &self.db,
-            "INSERT OR IGNORE INTO machine_holds (machine, began, ended) VALUES (?1, ?2, ?3)",
-            rusqlite::params![hold.machine, hold.began.0, hold.ended.0],
+            "INSERT OR IGNORE INTO machine_holds \
+             (work, asking, measure, again, machine, asked, began, ended, cores, how, unseen) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            rusqlite::params![
+                hold.work.0,
+                hold.asking,
+                hold.measure,
+                hold.again,
+                hold.machine,
+                hold.asked.0,
+                hold.began.map(|began| began.0),
+                hold.ended.0,
+                hold.cores,
+                hold.how.as_str(),
+                hold.unseen
+            ],
         )?;
         Ok(())
     }

@@ -21,9 +21,11 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
+use driver::load::Seen;
 use service::{Along, Clock};
-use store::WorkNumber;
+use store::{HoldEnd, MachineHold, WorkNumber};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+use work::Time;
 
 use crate::held::Stop;
 use crate::host::Failed;
@@ -75,7 +77,106 @@ impl std::fmt::Debug for Machines {
     }
 }
 
+/// What a measurement's request for the turn on a machine came to, kept from the moment it asks: its work, what asked, the
+/// measurement, when it asked, when it took the turn and whether the engine saw all that was on the machine. It says
+/// itself to the engine when it ends ([`HoldRecord::end`]), and where it is dropped before that, which is how every way
+/// out of a request, a failure included, leaves the turn it asked for kept: as the way it was left says (`Failed` until
+/// told otherwise).
+pub(crate) struct HoldRecord<'a> {
+    stop: &'a Stop,
+    clock: Arc<dyn Clock>,
+    hold: MachineHold,
+    taken: Taken,
+    said: bool,
+}
+
+/// What a wait for a turn saw of its own: when the permit was taken, and whether a run the engine's turns do not know was
+/// on the machine then.
+#[derive(Default)]
+pub(crate) struct Taken {
+    began: Option<Time>,
+    foreign: bool,
+}
+
+/// Who asks for a turn: the request of a measurement.
+pub(crate) struct HoldOf<'a> {
+    pub machine: &'a str,
+    pub work: WorkNumber,
+    /// What asked for it, as `timed` keeps it.
+    pub asking: String,
+    pub measure: &'a str,
+    pub again: u32,
+    /// The cores the measurement's workflow times on, as the project declares them.
+    pub cores: Option<u32>,
+}
+
+impl HoldRecord<'_> {
+    /// The time it asked, which its wait for the turn says as the time that wait began.
+    pub(crate) fn asked(&self) -> Time {
+        self.hold.asked
+    }
+
+    /// Where the engine did not see all that was on the machine, as where the run was on it before the request was made:
+    /// the stretch it is in is not counted in the machine's history.
+    pub(crate) fn unseen(&mut self) {
+        self.hold.unseen = true;
+    }
+
+    /// Ends the turn as this way, says it to the engine, and gives it as it was said: ended at the time the clock reads
+    /// now. Said once; an `Err` is that the clock could not be read, and nothing is said then.
+    pub(crate) fn end(&mut self, how: HoldEnd) -> Result<MachineHold, String> {
+        if self.said {
+            return Ok(self.hold.clone());
+        }
+        self.hold.how = how;
+        self.hold.ended = self
+            .clock
+            .now()
+            .map_err(|why| format!("the time cannot be read: {why}"))?;
+        self.hold.began = self.taken.began;
+        self.hold.unseen |= self.taken.foreign;
+        self.said = true;
+        self.stop.machine(&self.hold.machine, Seen::Held(self.hold.clone()));
+        Ok(self.hold.clone())
+    }
+}
+
+impl Drop for HoldRecord<'_> {
+    /// A request left in any way not told of says how it was left.
+    fn drop(&mut self) {
+        // default: where the clock cannot be read, the end is not known, and no turn is kept for it.
+        let _ = self.end(self.hold.how);
+    }
+}
+
 impl Machines {
+    /// What the request of a measurement for the turn on a machine comes to, from now: the clock is read for when it asks.
+    pub(crate) fn hold<'a>(&self, stop: &'a Stop, of: HoldOf<'_>) -> Result<HoldRecord<'a>, String> {
+        let asked = self
+            .clock
+            .now()
+            .map_err(|why| format!("the time cannot be read: {why}"))?;
+        Ok(HoldRecord {
+            stop,
+            clock: self.clock.clone(),
+            hold: MachineHold {
+                work: of.work,
+                asking: of.asking,
+                measure: of.measure.to_string(),
+                again: of.again,
+                machine: of.machine.to_string(),
+                asked,
+                began: None,
+                ended: asked,
+                cores: of.cores,
+                how: HoldEnd::Failed,
+                unseen: false,
+            },
+            taken: Taken::default(),
+            said: false,
+        })
+    }
+
     /// No machine yet, the time a wait begins read from the clock given.
     pub fn new(clock: Arc<dyn Clock>) -> Machines {
         Machines {
@@ -122,7 +223,9 @@ impl Machines {
     /// since when and behind which work, again each time the work that has the turn changes; then, the turn its own,
     /// for every run of a measurement there that has not completed to end, looking each `poll`, saying while one is
     /// listed that it waits behind no work of the turns'. Gives the turn, or none where it was told to stop. An `Err`
-    /// is why GitHub could not say whether the machine is free, or why the time could not be read.
+    /// is why GitHub could not say whether the machine is free, or why the time could not be read. A turn whose end the
+    /// engine does not keep, which the tests of the turns take.
+    #[cfg(test)]
     pub(crate) async fn turn(
         &self,
         label: &str,
@@ -134,6 +237,29 @@ impl Machines {
             .clock
             .now()
             .map_err(|why| format!("the time cannot be read: {why}"))?;
+        self.turn_asked(label, work, since, poll, stop, &mut Taken::default())
+            .await
+    }
+
+    /// [`Machines::turn`] for a request whose turn is kept ([`HoldRecord`]): the wait begins at the time the request
+    /// asked, and what the wait saw is kept with it.
+    pub(crate) async fn turn_held(&self, hold: &mut HoldRecord<'_>, poll: Duration) -> Result<Option<Turn>, Failed> {
+        let (label, work, since) = (hold.hold.machine.clone(), hold.hold.work, hold.asked());
+        self.turn_asked(&label, work, since, poll, hold.stop, &mut hold.taken)
+            .await
+    }
+
+    /// The wait of [`Machines::turn`], which begins at `since`: when the permit is taken and whether a run the turns do
+    /// not know was on the machine are left in `taken`.
+    async fn turn_asked(
+        &self,
+        label: &str,
+        work: WorkNumber,
+        since: Time,
+        poll: Duration,
+        stop: &Stop,
+        taken: &mut Taken,
+    ) -> Result<Option<Turn>, Failed> {
         let waits = |behind: Option<WorkNumber>| Along::WaitsForMachine {
             machine: label.to_string(),
             since: since.0,
@@ -158,6 +284,11 @@ impl Machines {
             }
         };
         machine.holder.send_replace(Some(work));
+        taken.began = Some(
+            self.clock
+                .now()
+                .map_err(|why| format!("the time cannot be read: {why}"))?,
+        );
         let turn = Turn {
             machine: machine.clone(),
             _permit: permit,
@@ -177,7 +308,8 @@ impl Machines {
                 return Ok(Some(turn));
             }
             // The stretch this turn is in did not begin with the engine's own turns.
-            stop.machine(label, driver::load::Seen::Foreign);
+            taken.foreign = true;
+            stop.machine(label, Seen::Foreign);
             stop.say(Some(waits(None)));
             tokio::select! {
                 () = tokio::time::sleep(poll) => {}
@@ -193,7 +325,6 @@ mod tests {
 
     use super::*;
     use crate::held::Held;
-    use work::Time;
 
     /// A clock that always reads the same time.
     struct Still(u64);
@@ -388,5 +519,122 @@ mod tests {
         let _ = second.await;
         let next = (machines.turn("14900k", WorkNumber(5), POLL, &Stop::never()).await).unwrap();
         assert!(next.is_some(), "the line goes on without the one that left it");
+    }
+
+    /// A clock that reads ten milliseconds later each time it is read, from ten.
+    struct Stepping(std::sync::atomic::AtomicU64);
+
+    impl Clock for Stepping {
+        fn now(&self) -> Result<Time, String> {
+            Ok(Time(self.0.fetch_add(10, Ordering::SeqCst) + 10))
+        }
+    }
+
+    /// The request of a measurement of the work 3 for the machine `14900k`.
+    fn of_3() -> HoldOf<'static> {
+        HoldOf {
+            machine: "14900k",
+            work: WorkNumber(3),
+            asking: "call/4".to_string(),
+            measure: "rust-build",
+            again: 0,
+            cores: Some(1),
+        }
+    }
+
+    // A request whose turn is kept reads the clock once for when it asked, which its wait says as the time it began, once
+    // for when it took the turn and once for when it ended, and says its turn once as it ended: said again, or dropped
+    // after, it says nothing more. Its waits pass on the stopped clock; the one test of the times of a turn kept.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_kept_reads_the_clock_for_when_it_asked_took_the_turn_and_ended_and_says_it_once() {
+        let machines = Machines::new(Arc::new(Stepping(std::sync::atomic::AtomicU64::new(0))));
+        let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
+        let reply = service::CallReply::new(WorkNumber(3), decide::HaltId(4), to);
+        let stop = Stop::never().hosting(reply.hosting()).saying(reply.saying());
+        let mut hold = machines.hold(&stop, of_3()).unwrap();
+        let turn = machines.turn_held(&mut hold, POLL).await.unwrap().expect("a turn");
+        let ended = hold.end(HoldEnd::Finished).unwrap();
+        assert_eq!(
+            (ended.asked, ended.began, ended.ended),
+            (Time(10), Some(Time(20)), Time(30))
+        );
+        assert_eq!(
+            (ended.how, ended.cores, ended.unseen),
+            (HoldEnd::Finished, Some(1), false)
+        );
+        assert_eq!(
+            hold.end(HoldEnd::Failed).unwrap(),
+            ended,
+            "said once, as it first ended"
+        );
+        drop(hold);
+        drop(turn);
+        let mut kept = Vec::new();
+        let mut waited_since = None;
+        while let Ok(message) = came.try_recv() {
+            match message {
+                service::Message::Machine {
+                    seen: Seen::Held(turn), ..
+                } => kept.push(turn),
+                service::Message::Along {
+                    along: Some(Along::WaitsForMachine { since, .. }),
+                    ..
+                } => waited_since = Some(since),
+                _ => {}
+            }
+        }
+        assert_eq!(kept, [ended]);
+        assert_eq!(waited_since, Some(10), "its wait began when it asked");
+    }
+
+    // A request dropped before it said how it ended, as one that failed or was cut off, says its turn ended as failed; one
+    // that was told to stop leaves the line and is said as stopped, with the turn never taken.
+    #[tokio::test(start_paused = true)]
+    async fn a_request_dropped_says_its_turn_ended_as_failed_and_one_told_to_stop_as_stopped() {
+        let machines = Machines::new(Arc::new(Stepping(std::sync::atomic::AtomicU64::new(0))));
+        let (to, mut came) = tokio::sync::mpsc::unbounded_channel();
+        let reply = service::CallReply::new(WorkNumber(3), decide::HaltId(4), to);
+        let stop = Stop::never().hosting(reply.hosting());
+        drop(machines.hold(&stop, of_3()).unwrap());
+        let mut stopped = machines.hold(&stop, HoldOf { again: 1, ..of_3() }).unwrap();
+        stopped.end(HoldEnd::Stopped).unwrap();
+        drop(stopped);
+        let mut ways = Vec::new();
+        while let Ok(message) = came.try_recv() {
+            if let service::Message::Machine {
+                seen: Seen::Held(turn), ..
+            } = message
+            {
+                ways.push((turn.again, turn.how, turn.began));
+            }
+        }
+        assert_eq!(ways, [(0, HoldEnd::Failed, None), (1, HoldEnd::Stopped, None)]);
+    }
+
+    // A turn given while a run the turns do not know is on the machine is said as one the engine did not see all of; a
+    // turn given clear is not. Its waits pass on the stopped clock; the one test of what a turn kept says of what it saw.
+    #[tokio::test(start_paused = true)]
+    async fn a_turn_kept_that_waited_for_a_run_the_engine_does_not_know_is_said_unseen_and_one_given_clear_is_not() {
+        let machines = Machines::new(Arc::new(Still(7)));
+        let whitefoot = Arc::new(Runs::default());
+        machines.share("14900k", Arc::downgrade(&whitefoot) as Weak<dyn Busy>);
+        let stop = Stop::never();
+        let mut clear = machines.hold(&stop, of_3()).unwrap();
+        let turn = machines.turn_held(&mut clear, POLL).await.unwrap().expect("a turn");
+        assert!(!clear.end(HoldEnd::Finished).unwrap().unseen);
+        drop(turn);
+        whitefoot.going.store(1, Ordering::SeqCst);
+        let mut beside = machines.hold(&stop, HoldOf { again: 1, ..of_3() }).unwrap();
+        {
+            let waiting = machines.turn_held(&mut beside, POLL);
+            tokio::pin!(waiting);
+            tokio::select! {
+                _ = &mut waiting => panic!("the turn is given while a run of whitefoot's is on the machine"),
+                () = tokio::time::sleep(Duration::from_millis(30)) => {}
+            }
+            whitefoot.going.store(0, Ordering::SeqCst);
+            assert!(waiting.await.unwrap().is_some());
+        }
+        assert!(beside.end(HoldEnd::Finished).unwrap().unseen);
     }
 }

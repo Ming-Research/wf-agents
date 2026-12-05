@@ -1144,6 +1144,7 @@ metrics = { rps = "requests/s", p99_ms = "ms" }
         artifact: text_of("measurement"),
         file: text_of("compare.csv"),
         metrics: pairs(&[("p99_ms", "ms"), ("rps", "requests/s")]),
+        cores: None,
     };
     assert_eq!(named, BTreeMap::from([(text_of("compare"), compare.clone())]));
     // The engine fills the commit, the base and the call, and gives each input an agent sets as it set it.
@@ -1187,9 +1188,27 @@ metrics = { rps = "requests/s", p99_ms = "ms" }
     ] {
         assert!(refused.contains(fault), "{fault}\n\n{refused}");
     }
+    // The cores a measurement times on may be left out, which the project then does not say, or given; none is no cores.
+    let cored = |cores: &str| {
+        declared(&format!(
+            "{text}{fast}{full}{}",
+            measure.replace("metrics =", &format!("{cores}metrics ="))
+        ))
+    };
+    let cores = |declaration: Result<_, String>| {
+        let declaration: Declaration = declaration.expect("the declaration is read");
+        declaration.ci.expect("all three").measure["compare"].cores
+    };
+    assert_eq!(cores(cored("")), None);
+    assert_eq!(cores(cored("cores = 4\n")), Some(4));
+    let refused = cored("cores = 0\n").unwrap_err();
+    assert!(
+        refused.contains("ci.measure.compare.cores: a measurement times on at least one core"),
+        "{refused}"
+    );
 }
 
-// How an entry of the design tree is found is the tree's rules', the same for every project: a `[format]` in
+// How an entry of the design tree is found is the tree's rules'', the same for every project: a `[format]` in
 // `agents/tree.toml` that names no kind, or whose heading or reference lacks the place of the kind or of the name,
 // could find no entry, and one that lacks a kind the forms are checked for gives the check nothing to check by: each is
 // refused as the files are read, with where it was read; one that holds all is taken as written.

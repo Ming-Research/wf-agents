@@ -2297,6 +2297,7 @@ mod tests {
                 commit: "c".to_string(),
                 workflow: "w.yml".to_string(),
                 again: 0,
+                measure: String::new(),
                 base: None,
                 steps: Vec::new(),
                 jobs: Vec::new(),
@@ -2319,6 +2320,15 @@ mod tests {
                 (tools(65_000, 70_000), true),
                 (tools(73_000, 80_000), true),
             ]
+        );
+        // A measurement's run is a run of the CI like another: a call that only a measurement was read for waited for CI.
+        let mut measured = reading("call/2");
+        measured.reading.source = work::Source::Measure;
+        measured.reading.measure = "rust-build".to_string();
+        work.timed = vec![measured];
+        assert_eq!(
+            ci_waits(&work, Time(90_000)),
+            [(tools(1000, 5000), true), (tools(65_000, 70_000), true)]
         );
         // No run was read for any: nothing waited for CI.
         work.timed.clear();

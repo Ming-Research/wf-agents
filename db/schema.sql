@@ -854,13 +854,17 @@ CREATE TABLE machines (
 
 -- A run of the project's CI that the host read, and how it came to the work: `asking` is what asked for it (`call/<call>`
 -- of `run_tests`, or `run/<run>/round/<round>` of the check before the merge), `source` is `fast` (the fast workflow),
--- `full` (the full workflows) or `command` (a host's run of the project's check command, which has no job and no
--- test), `commit_id` is the commit it ran on, and `workflow` is the workflow it is a run of, by the name of its file
--- (empty for a host's command). The same asking of the same source on the same commit and workflow is kept once; the
--- check before a merge asks for each of the project's full workflows under one asking, so it has a run for each. The
--- check asks for the same tests of one commit again where a test it is judging for its time took longer than the project's
--- limit, and each such run is told from the one before it by `again`: none for the run first asked for, and one more for
--- each run again, so that the same asking, source, commit, workflow and `again` is kept once. A run of the fast workflow
+-- `full` (the full workflows), `measure` (a measurement a call of `run_tests` named: it has jobs and no test and no step)
+-- or `command` (a host's run of the project's check command, which has no job and no test), `commit_id` is the commit it
+-- ran on, and `workflow` is the workflow it is a run of, by the name of its file (empty for a host's command). A run of a
+-- measurement says which measurement it is of in `measure`, the name the project declares it by, since every measurement
+-- of a project may share one workflow; it is empty for every other run. The same asking of the same source on the same
+-- commit, workflow and measurement is kept once; the check before a merge asks for each of the project's full workflows
+-- under one asking, so it has a run for each. The check asks for the same tests of one commit again where a test it is
+-- judging for its time took longer than the project's limit, and each such run is told from the one before it by `again`:
+-- none for the run first asked for, and one more for each run again, so that the same asking, source, commit, workflow,
+-- measurement and `again` is kept once; a call that names the same measurement more than once has `again` count its
+-- entries, so that each is a run of its own. A run of the fast workflow
 -- says the commit of main its commit stood on: the newest commit of main its commit contains, `base_commit`, when that
 -- commit was made, `base_time`, and the work whose merge made it, `base_work`, from the work line of the commit's message;
 -- all three are null for a run that stood on no known commit of main, and `base_work` for a commit whose message names
@@ -883,6 +887,7 @@ CREATE TABLE timed (
     base_commit TEXT,
     base_time INTEGER,
     base_work INTEGER,
+    measure TEXT NOT NULL DEFAULT '',
     UNIQUE (work, at),
     UNIQUE (project, workflow, asking, commit_id),
     CHECK (
@@ -965,16 +970,37 @@ CREATE TABLE reported_slow_steps (
     PRIMARY KEY (base, command, step, unit, machine)
 );
 
--- A stretch of time in which a measurement of some work held the turn on a machine that one measurement at a time runs on,
--- or waited for it, with no moment in it in which none did: the machine (the runner label the projects declare), when it
--- began and when it ended, in milliseconds since 1970. A stretch is kept only where the engine saw it begin and end: one
--- under way as the engine started, or that began with a measurement run on the machine that the engine's turns did not
--- know, is not here, since its beginning is not known. The line a stretch under way is judged by is drawn from these.
+-- Each time a measurement of a work asked for the turn on a machine that one measurement at a time runs on, and what came
+-- of it, as the engine saw it: the work, what asked for it (`asking`, as in `timed`), the measurement's name and `again`
+-- (as in `timed`, which tell the entries of one call apart), the machine (the runner label the projects declare), when it
+-- asked (`asked`) and when it took the turn (`began`, NULL where it never did: it was told to stop or failed while it
+-- waited, or its run was on the machine already when it was asked), when it ended (`ended`), the cores its workflow times
+-- on as the project declares them (`cores`, NULL where it declares none) and how it ended (`how`): `finished`, `job_failed`
+-- (a job of its run did not pass), `cancelled` (its run was cancelled by someone else), `over_limit` (the engine cancelled
+-- it for taking longer than its declaration lets), `unended` (the engine cancelled it and GitHub had not ended it a
+-- time the run may take after), `stopped` (the engine was told to stop while it waited or ran) or `failed` (the host or
+-- its clock failed, or the request was dropped before it said how it ended). Times are milliseconds since 1970. `unseen` is 1 where the engine did not see all that was on the
+-- machine in this wait: it found a run of a measurement its turns do not know, or its run was on the machine already when
+-- it was asked, so that the time before `asked` is not known. A stretch in which the machine was held or waited for, with
+-- no moment in it in which none was, is the union of the rows' times from `asked` to `ended`, and is not counted
+-- where one of its rows is unseen; the line a stretch under way is judged by is drawn from these. A hold under way as
+-- the engine stopped is not here, since its end is not known. A run on a machine of the host's own, where each run has
+-- one of its own, takes no turn and has no row.
 CREATE TABLE machine_holds (
+    work INTEGER NOT NULL REFERENCES works (number),
+    asking TEXT NOT NULL,
+    measure TEXT NOT NULL,
+    again INTEGER NOT NULL,
     machine TEXT NOT NULL,
-    began INTEGER NOT NULL,
+    asked INTEGER NOT NULL,
+    began INTEGER,
     ended INTEGER NOT NULL,
-    PRIMARY KEY (machine, began)
+    cores INTEGER,
+    how TEXT NOT NULL CHECK (
+        how IN ('finished', 'job_failed', 'cancelled', 'over_limit', 'unended', 'stopped', 'failed')
+    ),
+    unseen INTEGER NOT NULL CHECK (unseen IN (0, 1)),
+    PRIMARY KEY (work, asking, measure, again, asked)
 );
 
 -- What the engine said in an observation of a machine's load that went past the line of its own history: the machine,

@@ -1223,6 +1223,10 @@ pub struct Measurement {
     pub file: String,
     /// The columns of the file that hold a metric, each with its unit, such as `requests/s` or `ms`.
     pub metrics: BTreeMap<String, String>,
+    /// How many cores the workflow times on, which only the workflow knows: told to the agent beside what the
+    /// measurement held of its machine, and kept with each turn on the machine. None where the project does not say.
+    #[serde(default)]
+    pub cores: Option<u32>,
 }
 
 impl Measurement {
@@ -1309,6 +1313,9 @@ impl Measurement {
         }
         if self.metrics.is_empty() {
             faults.push(format!("{key}.metrics: names no column that holds a metric"));
+        }
+        if self.cores == Some(0) {
+            faults.push(format!("{key}.cores: a measurement times on at least one core"));
         }
         faults
     }
@@ -2130,6 +2137,26 @@ pub struct MeasurementWords {
     pub units_join: String,
     /// Nothing it measured is known: `{why}`.
     pub unreadable: String,
+    /// What it held of the machine it ran on, said after the head: `{machine}`, `{waited}` how long it waited for its turn,
+    /// `{held}` how long it held it, `{cores}` as `cores` or `cores_unknown` says, and `{end}`, one of the `end_` words.
+    pub held: String,
+    /// The cores it timed on, where the project declares them: `{cores}` how many.
+    pub cores: String,
+    /// The cores it timed on, where the project does not say.
+    pub cores_unknown: String,
+    /// What it held where it ran on a machine of the host's own, which each run has to itself: `{end}`.
+    pub held_hosted: String,
+    /// What it held where its run was on the machine already when it was asked for, so that it took no turn: `{machine}`
+    /// and `{end}`.
+    pub held_already_running: String,
+    /// Why it stopped, one of these where it was read: its run finished and every job passed; finished and a job did not
+    /// pass; was cancelled by someone else than the engine; was cancelled by the engine for taking longer than its
+    /// declaration lets it; or was cancelled by the engine and GitHub had not ended it a time the run may take after.
+    pub end_finished: String,
+    pub end_job_failed: String,
+    pub end_cancelled: String,
+    pub end_over_limit: String,
+    pub end_unended: String,
 }
 
 /// What `run_tests` says of the commit it runs, whichever host runs it: the commit is the one named, or else the last of

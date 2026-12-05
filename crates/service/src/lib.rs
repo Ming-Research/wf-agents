@@ -3358,6 +3358,7 @@ mod tests {
                 commit: "c0ffee".to_string(),
                 workflow: "fast.yml".to_string(),
                 again: 0,
+                measure: String::new(),
                 base: Some(work::timed::Base {
                     commit: format!("c{n:03}"),
                     time: n,

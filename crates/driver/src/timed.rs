@@ -1232,6 +1232,7 @@ mod tests {
             commit: "c".to_string(),
             workflow: workflow.to_string(),
             again: 0,
+            measure: String::new(),
             base: None,
             steps: Vec::new(),
             jobs: Vec::new(),
@@ -1530,6 +1531,7 @@ mod tests {
                 commit: "c".to_string(),
                 workflow: "w.yml".to_string(),
                 again: 0,
+                measure: String::new(),
                 base: None,
                 steps: Vec::new(),
                 jobs: vec![Job {
@@ -1575,6 +1577,7 @@ mod tests {
                 commit: commit.to_string(),
                 workflow: workflow.to_string(),
                 again: 0,
+                measure: String::new(),
                 base: None,
                 steps: Vec::new(),
                 jobs: (jobs.iter())
@@ -1601,6 +1604,78 @@ mod tests {
                     .collect(),
             },
         }
+    }
+
+    // A measurement's reading has jobs, and may carry anything a reading can: none of what reads the tests, the steps or the
+    // check of a work takes it for a fast, full or nightly run. The reading here has tests that would move a median, steps
+    // that would move a line and a base, and asks for the same run as the full check. Fails where the median of a test, the
+    // facts of the datum, the check of a merged work or a slower step changes by a reading of source `measure`, or where
+    // a work with only a measurement has a check or times.
+    #[test]
+    fn a_measurement_reading_beside_the_fast_and_full_ones_changes_nothing_they_say() {
+        let mut without = Work::default();
+        without.timed.push(ran(
+            1,
+            "call/1",
+            "a",
+            Source::Fast,
+            "fast.yml",
+            &[],
+            &[("t1", true, 10)],
+        ));
+        without.timed.push(ran(
+            2,
+            "run/1/round/1",
+            "b",
+            Source::Full,
+            "ci.yml",
+            &[("test", 100)],
+            &[("t1", true, 12)],
+        ));
+        let mut measure = ran(
+            3,
+            "run/1/round/1",
+            "b",
+            Source::Measure,
+            "measure.yml",
+            &[("bench", 900)],
+            &[("t1", true, 5_000), ("t9", true, 7)],
+        );
+        measure.reading.measure = "compare".to_string();
+        let mut with = without.clone();
+        with.timed.push(measure.clone());
+        assert_eq!(
+            fast_medians(std::iter::once(&with)),
+            fast_medians(std::iter::once(&without))
+        );
+        assert_eq!(Merge::of(WorkNumber(5), &with), Merge::of(WorkNumber(5), &without));
+        assert_eq!(facts(&with, &[], 19), facts(&without, &[], 19));
+        let mut only = Work::default();
+        only.timed.push(measure);
+        assert_eq!(Merge::of(WorkNumber(5), &only), None, "a measurement is no check");
+        assert_eq!(facts(&only, &[], 19), Facts::NoneRead, "a measurement times no test");
+        // The steps: the same runs with a measurement's copy of each, whose steps took far longer.
+        let usual = history("carry", 25, 1_000, 3, 4_000);
+        let measured: Vec<Reading> = usual
+            .iter()
+            .map(|reading| Reading {
+                source: Source::Measure,
+                measure: "compare".to_string(),
+                steps: (reading.steps.iter())
+                    .map(|step| work::timed::Step {
+                        millis: step.millis * 100,
+                        ..step.clone()
+                    })
+                    .collect(),
+                ..reading.clone()
+            })
+            .collect();
+        let alone = steps_slower(usual.iter().map(|r| (Some("p"), r)), None);
+        assert!(!alone.is_empty(), "the runs alone have a slower step");
+        assert_eq!(
+            steps_slower(usual.iter().chain(&measured).map(|r| (Some("p"), r)), None),
+            alone
+        );
     }
 
     // The check of a merged work is every run of the full workflows its latest check asked for, one for each workflow,
@@ -1880,6 +1955,7 @@ mod tests {
             commit: "c".to_string(),
             workflow: "fast.yml".to_string(),
             again: 0,
+            measure: String::new(),
             base: Some(work::timed::Base {
                 commit: base.0.to_string(),
                 time: base.1,

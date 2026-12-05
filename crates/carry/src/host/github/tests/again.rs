@@ -401,6 +401,51 @@ async fn a_call_given_again_while_its_measurement_goes_on_waits_for_that_run_and
     assert_eq!(hub.calls().len(), 2);
 }
 
+// The engine stopped while a measurement's run went on, and the call given again finds that run on the machine already:
+// it takes no turn, so its turn is said to have ended with none taken and as one the engine did not see all of, and its
+// result says its run was on the machine already. Fails where the call asks for another run, takes a turn, or says its
+// turn was seen whole.
+#[tokio::test]
+async fn a_call_given_again_while_its_measurement_goes_on_says_its_turn_ended_unseen_and_never_taken() {
+    let hub = Hub::new().with(measuring).sharing();
+    let head = hub.committed().await;
+    hub.github().of_workflow(
+        "measure.yml",
+        &head,
+        vec![passed("bench")],
+        Some(("measurement", timings())),
+    );
+    hub.github().runs_go_on();
+    let asked = measured(&["compare"]);
+    let call = hub.call();
+    cut_off(&hub, hub.tests_asked(&asked, call)).await;
+    let (mut stop, mut heard) = super::fast::hosted(call, &[]);
+    let place = hub.place();
+    let branch = branch(&place);
+    let repository = tokio::sync::Mutex::new(());
+    let (said, ()) = tokio::join!(
+        hub.host.run_tests(&branch, &asked, call, &repository, &mut stop),
+        hub.finished_after_a_while(1)
+    );
+    let said = said.unwrap().expect("nothing stopped it");
+    assert!(
+        said.contains(
+            "Its run was on the machine 14900k already when it was asked for, so it took no turn and how long it held \
+             the machine is not known; it stopped because its run finished and every job of it passed."
+        ),
+        "{said}"
+    );
+    assert_eq!(hub.dispatched().len(), 1, "no other run was asked for");
+    let mut said = super::loads::reports(&mut heard);
+    let turns = super::loads::turns_of(&mut said);
+    let [turn] = &turns[..] else {
+        panic!("one turn is said: {turns:?}")
+    };
+    assert_eq!(turn.began, None);
+    assert!(turn.unseen, "{turn:?}");
+    assert_eq!(turn.how, store::HoldEnd::Finished);
+}
+
 // The engine stopped while the full workflows ran for the check before the merge, and the run ended before it started
 // again: the check, given again, reads that run's result.
 #[tokio::test]

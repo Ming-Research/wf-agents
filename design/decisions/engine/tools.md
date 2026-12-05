@@ -15,6 +15,10 @@ A request of `run_tests` may name measurements its project declares, each with t
 - replaced: Leaving the commit of a request on a branch of the work's own, so that the agent could start a workflow on it itself with `gh` (`publish`), was on main; the owner changed it, because without `gh` an agent starts none, and a measurement is a request the engine runs.
 - replaced: One measure workflow for each project, which timed scripts a request named and gave each timing in seconds, was on main; the owner changed it, because the projects measure throughput and p99 by workflows of their own, so each work started its runs by hand and asked him to wait for them.
 
+### decision a-measurement-is-kept-as-a-run-and-the-turns-it-asked-for
+Each measurement is kept as a run with its jobs, and each turn it asked for on a machine with its times, cores and ending; its result says how long it held the machine and why it stopped.
+- replaced: Keeping no run of a measurement, and the stretches a machine was held with no work and no ending, was on main; the owner changed it, because the records held no measurement, so no one knew how long one really held a machine and no review could challenge whether it was worth it.
+
 ### decision a-tools-result-is-no-datum
 A tool's result is not a datum for the cell that asked for it: the run that asked goes on with it, and it runs no cell.
 - rejected: an agent proposed treating a tool's result as a new datum for the cell that asked for it; the owner rejected it, because what the cell asked for comes back within the same run, which is not a new run and wakes no other cell.

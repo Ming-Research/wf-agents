@@ -110,6 +110,10 @@ after a line put on top of that Rust file; the medians and their differences fro
 (`ci/measure_rust_build.py`)"""
 workflow = "measure.yml"
 runner = "14900k"
+# How many cores the workflow times on, which the result tells an agent beside how long the measurement held the machine,
+# and which is kept with each turn the measurement took: `MEASURE_CORE` of `.github/workflows/measure.yml` holds each
+# timed run to one core. A measurement that does not say it is told as a number of cores not said.
+cores = 1
 # How long a run may take once it has started: one not complete by then is cancelled, and said so. The wait for the
 # machine and for a runner do not count. Its first builds, of each side from nothing, and 15 timed runs of about a
 # minute each come to about 25 minutes (worked out, not measured), and a longer limit takes a merge to set.
