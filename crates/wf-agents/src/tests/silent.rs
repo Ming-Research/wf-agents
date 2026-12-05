@@ -246,6 +246,14 @@ impl<'ast> Visit<'ast> for OverLimit {
     }
 }
 
+/// Parses a source, or says why it does not parse, and stops on a `cfg` predicate of more atoms than the guard reads.
+/// Every read of a source goes through here, so that stop is written once.
+fn parse_source(text: &str) -> Result<File, String> {
+    let file = syn::parse_file(text).map_err(|e| format!("it does not parse: {e} (line {})", e.span().start().line))?;
+    refuse_wide_cfg(&file)?;
+    Ok(file)
+}
+
 /// Stops the reading of a file that has a `cfg` predicate of more atoms than `TEST_CFG_ATOMS`, as a source that does
 /// not parse stops it.
 fn refuse_wide_cfg(file: &File) -> Result<(), String> {
@@ -964,8 +972,7 @@ struct Scan {
 /// Reads a source, or says why it does not parse. A test whole is a test module, so the modules it declares are test
 /// modules too and are recorded; its findings are not checked.
 fn scan(text: &str) -> Result<Scan, String> {
-    let file = syn::parse_file(text).map_err(|e| format!("it does not parse: {e} (line {})", e.span().start().line))?;
-    refuse_wide_cfg(&file)?;
+    let file = parse_source(text)?;
     let test = is_test(&file.attrs);
     let mut finder = Finder {
         testing: usize::from(test),
@@ -1111,8 +1118,7 @@ fn read_with(files: &[PathBuf], read: fn(&str) -> Result<Scan, String>) -> Vec<(
 /// The modules a source declares as tests, and whether it is a test whole, as `scan` gives them. It does not search
 /// for findings, and it does not visit an item whose lines hold no `mod` word, since such an item declares no module.
 fn read_declarations(text: &str) -> Result<Scan, String> {
-    let file = syn::parse_file(text).map_err(|e| format!("it does not parse: {e} (line {})", e.span().start().line))?;
-    refuse_wide_cfg(&file)?;
+    let file = parse_source(text)?;
     let test = is_test(&file.attrs);
     let mut finder = Finder {
         testing: usize::from(test),
