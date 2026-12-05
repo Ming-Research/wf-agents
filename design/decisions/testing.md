@@ -53,7 +53,7 @@ The test-module check, a test of its own, reads each prefiltered source's tokens
 - rejected: an agent proposed prefiltering only the sources that hold a `#[path]` module; the owner rejected it, because it saves at most 0.03 s, worked out from timing probes whose results are not kept in the repository (good to about 0.04 s), and cannot guarantee the check under the limit.
 - rejected: an agent proposed keeping the full check and raising the time limit of every new test to 0.25 s; the owner rejected it, because that changes the rule for all new tests, which the owner decides, and the owner kept 200 ms.
 - rejected: an agent proposed running this check as a program that CI starts, outside the nextest run; the owner rejected it, because that needs new CI wiring and a change to the protected workflows.
-- rejected: an agent proposed one source read shared by this check and the default-reason check, through a cache; the owner first chose it, knowing it needs a new cache mechanism, then rejected it: a memory cache cannot pass between tests (one process each), and a disk cache depends on test order.
+- rejected: an agent proposed one source read shared by this check and the default-reason check, through a cache; the owner rejected it, because a memory cache cannot pass between tests (one process each) and a disk cache depends on test order, though the owner had first chosen it.
 
 ### decision a-cfg-is-read-exactly-up-to-twelve-atoms-and-a-larger-one-stops-the-guard
 The guard reads whether a `cfg` holds only in test builds by a search over its distinct atoms, `test` counted; a predicate of more than twelve atoms stops the guard, which names its file.
