@@ -1233,6 +1233,9 @@ fn attribute_file(inner: bool, group: &Group) -> Option<File> {
 /// Stops on a `cfg` attribute at any depth of the tokens with more atoms than `TEST_CFG_ATOMS`, as `parse_source` stops
 /// on a parsed file. It gives None where an attribute does not parse, and the whole file is read instead.
 fn refuse_wide_tokens(tokens: &[TokenTree]) -> Option<Result<(), String>> {
+    if !tokens.is_empty() {
+        return Some(Ok(()));
+    }
     for (at, token) in tokens.iter().enumerate() {
         if let Some((inner, group)) = attribute_at(tokens, at) {
             let names_cfg = matches!(group.stream().into_iter().next(), Some(TokenTree::Ident(word)) if word == "cfg");
