@@ -901,27 +901,38 @@ fn a_cfg_of_more_atoms_than_the_guard_reads_is_refused_by_both_scans() {
 #[test]
 fn a_cfg_of_more_atoms_in_a_macro_is_refused_by_every_reading() {
     // The parser does not read the tokens of a macro, so a `cfg` there is found from the tokens: as an argument of
-    // `m!(..)`, as an item of `m! { .. }`, and in a `macro_rules!` body after `#[$meta]`, an attribute the parser does
-    // not read, which must not hide the `cfg` after it.
+    // `m!(..)`, as an item of `m! { .. }`, and in a `macro_rules!` body after `#[cfg($c)]`, whose predicate is a macro
+    // variable that does not parse: that attribute must not stop the search before the `cfg` after it.
     let features: Vec<String> = (1..=12).map(|i| format!("feature = \"a{i}\"")).collect();
     let wide = format!("#[cfg(all(test, {}))]", features.join(", "));
     let texts = [
         format!("fn f() {{\n    m!({wide} 1);\n}}\n"),
         format!("m! {{\n    {wide}\n    struct S;\n}}\n"),
         format!(
-            "macro_rules! m {{\n    ($meta:meta) => {{\n        #[$meta]\n        {wide}\n        fn g() {{}}\n    }};\n}}\n"
+            "macro_rules! m {{\n    ($c:meta) => {{\n        #[cfg($c)]\n        {wide}\n        fn g() {{}}\n    }};\n}}\n"
         ),
     ];
     type Reading = fn(&str) -> Result<Scan, String>;
-    let reads: [Reading; 3] = [scan, read_declarations, read_whole];
+    let reads: [(&str, Reading); 3] = [
+        ("scan", scan),
+        ("read_declarations", read_declarations),
+        ("read_whole", read_whole),
+    ];
+    // Every reading that misses is named, so one run shows each miss.
+    let mut missed = Vec::new();
     for text in &texts {
-        for read in reads {
+        for (name, read) in reads {
             match read(text) {
-                Ok(_) => panic!("a predicate of thirteen atoms in a macro is read in:\n{text}"),
+                Ok(_) => missed.push(format!("{name} reads {text:?}")),
                 Err(why) => assert!(why.contains("13 atoms"), "{why}"),
             }
         }
     }
+    assert!(
+        missed.is_empty(),
+        "a predicate of thirteen atoms in a macro is read by:\n{}",
+        missed.join("\n")
+    );
 }
 
 #[test]
