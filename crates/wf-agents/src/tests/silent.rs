@@ -1102,7 +1102,7 @@ fn read_with(files: &[PathBuf], read: fn(&str) -> Result<Scan, String>) -> Vec<(
         let text = text_of(path);
         match read(&text) {
             Ok(one) => scanned.push((path, one)),
-            Err(_) => panic!("{}: it does not parse", path.display()),
+            Err(why) => panic!("{}: {why}", path.display()),
         }
     }
     scanned
