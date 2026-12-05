@@ -908,10 +908,22 @@ fn a_cfg_of_more_atoms_than_the_guard_reads_is_refused_by_both_scans() {
 }
 
 #[test]
-#[should_panic(expected = "src/lib.rs")]
+#[should_panic(expected = "src/lib.rs: a `cfg` predicate has 13 atoms, more than the guard reads (12)")]
 fn a_cfg_of_more_atoms_than_the_guard_reads_stops_the_check_and_names_its_file() {
     let features: Vec<String> = (1..=12).map(|i| format!("feature = \"a{i}\"")).collect();
     let lib = format!("#[cfg(all(test, {}))]\nmod helper;\n", features.join(", "));
     let (dir, paths) = written(&[("src/lib.rs", lib.as_str()), ("src/helper.rs", BARE)]);
     test_module_failures(dir.path(), &paths, &paths, &[]);
+}
+
+#[test]
+fn a_cfg_that_repeats_one_atom_counts_that_atom_once() {
+    // `all(test, feature = "a1", ..)` with feature `a1` written twelve times has two distinct atoms, `test` and `a1`.
+    // It is a test cfg, so `helper` must lie under a test path. Counting each written atom would refuse it instead.
+    let features = vec!["feature = \"a1\""; 12].join(", ");
+    let lib = format!("#[cfg(all(test, {features}))]\nmod helper;\n");
+    let (dir, paths) = written(&[("src/lib.rs", lib.as_str()), ("src/helper.rs", BARE)]);
+    let failures = test_module_failures(dir.path(), &paths, &paths, &[]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].contains("src/helper.rs:"), "{failures:?}");
 }
