@@ -418,6 +418,9 @@ impl Read {
             }
             Some("user") if v["parent_tool_use_id"].is_null() => self.refusals.extend(refusals(&v)),
             Some("assistant") if v["parent_tool_use_id"].is_null() => said.extend(self.used(&v)),
+            Some("system") if v["subtype"] == "compact_boundary" && v["parent_tool_use_id"].is_null() => {
+                said.push(Said::Compacted);
+            }
             Some("system") if v["subtype"] == "init" => {
                 self.begun = Some(Begun {
                     version: v["claude_code_version"].as_str().map(str::to_string),

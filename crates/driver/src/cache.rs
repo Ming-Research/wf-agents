@@ -8,7 +8,11 @@
 //! A round whose session the program compacted before its first call is no miss: the session it goes on in is a
 //! summary, and the cache holds nothing of what was cut ([`compacted_before_its_first_call`]), as it holds nothing of a
 //! session after the cache's lifetime, which keep-warm pings keep from happening while a line waits
-//! ([`crate::warm`]). Of a miss, [`Cause`] says why, from the records alone (principle `state-from-records`). A miss
+//! ([`crate::warm`]). The try's stream says it where its program says it compacted before its first call
+//! (`compacted_first`); its first prompt may then be longer than what the session held, for the program gives the
+//! session the round's whole message again after a compaction, and a large message outweighs what the compaction cut.
+//! A try kept before that was kept, or of a program whose stream does not say, is told by the size of its first
+//! prompt alone. Of a miss, [`Cause`] says why, from the records alone (principle `state-from-records`). A miss
 //! after what comes before the session's messages in the prompt changed since the call before (the model, the account,
 //! whose cache is its own, the program's version, the system prompt, the schema, and the tools and agents the program
 //! says it gave the model) is what the agents' program does by design, and is expected. Where none changed and both
@@ -94,12 +98,18 @@ pub fn missed(read: u64, held: u64) -> bool {
     held > 0 && read.saturating_mul(2) < held
 }
 
-/// Whether the program compacted the session before the round's first call: the round's records say it compacted the
-/// session (`compactions`) and its first prompt is shorter than what the session held. Neither alone says it: a
-/// compaction later in the round leaves the first prompt at least what the session held, and a first prompt shorter
-/// than that with no compaction recorded is of a cause the records do not say ([`Cause::Unknown`]).
-pub fn compacted_before_its_first_call(compactions: u32, first_context: Option<u64>, held: u64) -> bool {
-    compactions > 0 && cut_down(first_context, held)
+/// Whether the program compacted the session before the round's first call: its stream said so (`compacted_first`),
+/// or, where it did not say, the round's records say it compacted the session (`compactions`) and its first prompt is
+/// shorter than what the session held. Neither of those two alone says it: a compaction later in the round leaves the
+/// first prompt at least what the session held, and a first prompt shorter than that with no compaction recorded is of
+/// a cause the records do not say ([`Cause::Unknown`]).
+pub fn compacted_before_its_first_call(
+    compacted_first: bool,
+    compactions: u32,
+    first_context: Option<u64>,
+    held: u64,
+) -> bool {
+    compacted_first || (compactions > 0 && cut_down(first_context, held))
 }
 
 /// Whether the round's first prompt is shorter than what its session held, which a session gone on in never is unless
@@ -161,7 +171,7 @@ fn miss_of(
     // default: a round with no spent record has no compaction to excuse a miss, so the miss is told as one nothing
     // explained.
     let compactions = work.spent.get(&(run, number)).map_or(0, |spent| spent.compactions);
-    if compacted_before_its_first_call(compactions, measures.first_context, held) {
+    if compacted_before_its_first_call(measures.compacted_first, compactions, measures.first_context, held) {
         return None;
     }
     let (last, before) = last_call(line_of, work, line, run, number)?;
@@ -284,25 +294,38 @@ mod tests {
     }
 
     // The shape of work 35 run 36: the round compacted once and its first prompt (49462) was far under what the
-    // session held (461234). Each of the two alone is not it.
+    // session held (461234), and its stream did not say it. Each of the two alone is not it.
     #[test]
     fn a_session_was_compacted_before_the_first_call_where_it_is_recorded_and_the_first_prompt_is_shorter() {
-        assert!(compacted_before_its_first_call(1, Some(49_462), 461_234));
+        assert!(compacted_before_its_first_call(false, 1, Some(49_462), 461_234));
         assert!(
-            !compacted_before_its_first_call(1, Some(461_300), 461_234),
+            !compacted_before_its_first_call(false, 1, Some(461_300), 461_234),
             "a compaction later in the round leaves the first prompt as long as what was held"
         );
         assert!(
-            !compacted_before_its_first_call(1, Some(461_234), 461_234),
+            !compacted_before_its_first_call(false, 1, Some(461_234), 461_234),
             "as long as what was held is not shorter"
         );
         assert!(
-            !compacted_before_its_first_call(0, Some(49_462), 461_234),
+            !compacted_before_its_first_call(false, 0, Some(49_462), 461_234),
             "a shorter prompt with no compaction recorded is not known to be one"
         );
         assert!(
-            !compacted_before_its_first_call(1, None, 461_234),
+            !compacted_before_its_first_call(false, 1, None, 461_234),
             "no first prompt, none shorter"
+        );
+    }
+
+    // The shapes of work 672 runs 430 and 522: the stream said the program compacted the session before the first call,
+    // and the first prompt (346747, 437574) was longer than what the session held (260783, 296330), for the program gave
+    // the session the round's message of 700,000 and 870,000 characters again after the compaction.
+    #[test]
+    fn a_session_the_stream_says_was_compacted_before_the_first_call_was_compacted_whatever_the_first_prompt() {
+        assert!(compacted_before_its_first_call(true, 1, Some(346_747), 260_783));
+        assert!(compacted_before_its_first_call(true, 1, Some(437_574), 296_330));
+        assert!(
+            !compacted_before_its_first_call(false, 1, Some(437_574), 296_330),
+            "with no word of the stream the same sizes are not known to be it"
         );
     }
 

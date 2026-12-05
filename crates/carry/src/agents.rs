@@ -3437,6 +3437,7 @@ fn measures(
         first_read: calls.first.map(|(read, _)| read),
         first_context: calls.first.map(|(_, whole)| whole),
         added: calls.added,
+        compacted_first: calls.compacted_first,
         given,
         before,
         received: stream.began(),

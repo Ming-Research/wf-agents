@@ -291,6 +291,9 @@ pub enum Said {
     Tool { id: String, name: String, on: String },
     /// The usage of the account the program runs under.
     Usage(UsageSaid),
+    /// The program compacted the session of the session's own agent: what the calls after it go on in is a summary,
+    /// which the prompt cache holds none of.
+    Compacted,
     /// The round is to be stopped, as failed for this kind of cause: the program will not end by itself, as one that
     /// waits for the network without end does not.
     Stop(Failure),

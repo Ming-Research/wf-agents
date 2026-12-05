@@ -64,6 +64,25 @@ All eleven shrunk pairs of the same line within the cache's life (of 1541 pairs)
 
 Seven of the eleven have a compaction recorded in the round. The three with none (works 11 and 20) have no recorded
 cause: the first two held 614k and 808k, probably compactions the engine did not yet mark, and run 30 of work 11 is not
-known. A round that compacted but whose prompt was not smaller than what was held is judged as before: the compaction
-came after its first call. Calls that look like shrinks in a loose grouping (different lines sharing a system prompt, a call ten hours after the
+known. A round that compacted but whose prompt was not smaller than what was held is judged as before, where the
+stream does not say the compaction came before its first call (see the correction below). Calls that look like shrinks in a loose grouping (different lines sharing a system prompt, a call ten hours after the
 one before, as work 4 run 17) are another session or past the cache's life and are not judged.
+
+## Correction to question 3: a compaction before the first call may leave a first prompt longer than what was held
+
+Measured on the kept streams of work 672 (item 718). After a compaction the program gives the session the round's whole
+message again (the hook of `compacted_command`), so the first prompt is the summary plus the message, which is longer
+than what the session held where the message is large:
+
+| work, run | held | `post_tokens` of the compaction | first prompt | first read | message (characters) |
+|---|---|---|---|---|---|
+| 672, 430 | 260783 | 178299 | 346747 | 21059 | 691815 |
+| 672, 522 | 296330 | 228864 | 437574 | 21059 | 867097 |
+
+In both streams the line of `compact_boundary` comes before the first call of the model. Run 430 is on the same line
+as run 429, which ended less than two and a half seconds before it began (the records' times 1796427789824 and
+1796427792210), so its cache was alive: the work's stop of two and a half hours was long before. The "first prompt shorter than held" test did not see these
+compactions, and the engine paused the work as a fault of wf-agents. Of the 298 rounds of the installation that have a
+`.compacted` mark and a kept stream, 113 have the line before the first call and 183 after it (counted on 2026-12-04
+over `rounds/*/*.stream.jsonl`), so both orders occur and only the stream tells which. The try now keeps it
+(`compacted_first`).

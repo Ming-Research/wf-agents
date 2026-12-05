@@ -721,7 +721,8 @@ CREATE TABLE ran (
 -- of its message, what came before the session's messages in its prompt (`before`, JSON: each part by its name, with
 -- its value or digest), and, each 1 or 0, whether its program said it took the message in, whether its context went
 -- past the lines of a signal the run guard stops a round on, and whether what its round took was priced from its
--- calls, no result saying it.
+-- calls, no result saying it; and, 1 or 0, whether its program compacted the session before the first call
+-- (`compacted_first`), 0 for a try kept before this was kept.
 CREATE TABLE measured (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -742,6 +743,7 @@ CREATE TABLE measured (
     received INTEGER NOT NULL,
     crossed INTEGER NOT NULL,
     priced INTEGER NOT NULL,
+    compacted_first INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );

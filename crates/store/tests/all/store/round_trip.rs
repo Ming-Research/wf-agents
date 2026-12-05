@@ -187,6 +187,7 @@ fn what_a_try_measured_and_a_keep_warm_ping_load_back_as_they_were() {
             first_read: (attempt == 1).then_some(500),
             first_context: (attempt == 1).then_some(1_500),
             added: 89,
+            compacted_first: attempt == 2,
             given: 83,
             before: [("model".to_string(), format!("m{attempt}"))].into(),
             received: attempt == 1,

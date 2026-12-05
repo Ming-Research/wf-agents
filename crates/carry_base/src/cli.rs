@@ -406,6 +406,9 @@ pub struct Calls {
     pub fresh: u64,
     pub read: u64,
     pub written: u64,
+    /// Whether the program compacted the session before the first call: the first call goes on in a summary, and what
+    /// it read from the cache is only what no compaction changes.
+    pub compacted_first: bool,
 }
 
 impl Calls {
@@ -603,6 +606,7 @@ impl Stream {
             match said {
                 program::Said::Own { fresh, read, written } => self.own.take(fresh, read, written),
                 program::Said::Tool { id, name, on } => self.tools.push((id, name, on)),
+                program::Said::Compacted => self.own.compacted_first |= self.own.count == 0,
                 program::Said::Usage(said) => {
                     self.usage = Some(usage(said));
                     self.usages += 1;
@@ -1182,6 +1186,43 @@ mod tests {
         }
         assert!(not_kept > 0, "the stream holds partial messages no call depends on");
         assert_eq!(stream.own.count, 2, "and its calls are still told");
+    }
+
+    /// The fixture's stream with the line the program prints as it compacts the session (the shape of work 672 run 522's
+    /// line, its metadata left out) put before the line at this place.
+    fn stream_compacted_before(place: usize) -> Stream {
+        let compacted = r#"{"type":"system","subtype":"compact_boundary","uuid":"d364ad84","session_id":"00000000-0000-5000-8000-000000000001"}"#;
+        let mut stream = Stream::default();
+        for (n, line) in STREAM.lines().enumerate() {
+            if n == place {
+                stream.line(compacted.as_bytes());
+            }
+            stream.line(line.as_bytes());
+        }
+        stream
+    }
+
+    // A compaction the stream tells before the session's own agent made a call is the one a round's first call goes on
+    // in a summary after; one it tells after a call is not, and a stream that tells none has none. The fixture's first
+    // call begins at its third line and its second at its twenty-first. Fails where either order is taken for the other,
+    // and where a subagent's compaction is counted.
+    #[test]
+    fn the_stream_tells_whether_the_program_compacted_the_session_before_the_first_call() {
+        let before = stream_compacted_before(2);
+        assert!(before.own.compacted_first);
+        assert_eq!(before.own.count, 2, "the calls are told as they were");
+        let after = stream_compacted_before(20);
+        assert!(!after.own.compacted_first, "a compaction after the first call");
+        assert_eq!(after.own.count, 2);
+        let mut none = Stream::default();
+        for line in STREAM.lines() {
+            none.line(line.as_bytes());
+        }
+        assert!(!none.own.compacted_first);
+        let mut sub = Stream::default();
+        let boundary = r#"{"type":"system","subtype":"compact_boundary","parent_tool_use_id":"toolu_9"}"#;
+        sub.line(boundary.as_bytes());
+        assert!(!sub.own.compacted_first, "a subagent's compaction is not the session's");
     }
 
     #[test]
