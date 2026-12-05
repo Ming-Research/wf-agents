@@ -901,16 +901,20 @@ fn a_cfg_of_more_atoms_than_the_guard_reads_is_refused_by_both_scans() {
 #[test]
 fn a_cfg_of_more_atoms_in_a_macro_is_refused_by_every_reading() {
     // The parser does not read the tokens of a macro, so a `cfg` there is found from the tokens: as an argument of
-    // `m!(..)`, as an item of `m! { .. }`, and in a `macro_rules!` body after `#[cfg($c)]`, whose predicate is a macro
-    // variable that does not parse: that attribute must not stop the search before the `cfg` after it.
+    // `m!(..)`, as an item of `m! { .. }`, and in a `macro_rules!` body. In a body, the walk must go on past an
+    // attribute whose predicate is a macro variable, `#[cfg($c)]`, and past one that syn does not read, `#[cfg $c]`.
     let features: Vec<String> = (1..=12).map(|i| format!("feature = \"a{i}\"")).collect();
     let wide = format!("#[cfg(all(test, {}))]", features.join(", "));
+    let macro_rules = |attribute: &str| {
+        format!(
+            "macro_rules! m {{\n    ($c:meta) => {{\n        #[{attribute}]\n        {wide}\n        fn g() {{}}\n    }};\n}}\n"
+        )
+    };
     let texts = [
         format!("fn f() {{\n    m!({wide} 1);\n}}\n"),
         format!("m! {{\n    {wide}\n    struct S;\n}}\n"),
-        format!(
-            "macro_rules! m {{\n    ($c:meta) => {{\n        #[cfg($c)]\n        {wide}\n        fn g() {{}}\n    }};\n}}\n"
-        ),
+        macro_rules("cfg($c)"),
+        macro_rules("cfg $c"),
     ];
     type Reading = fn(&str) -> Result<Scan, String>;
     let reads: [(&str, Reading); 3] = [
