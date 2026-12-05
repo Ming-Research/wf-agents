@@ -890,3 +890,65 @@ fn a_cfg_of_seventeen_atoms_that_holds_outside_a_test_build_is_no_test_cfg() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].starts_with("src/helper.rs:"), "{found:?}");
 }
+
+// Probes for review v19 point 1: the time of `test_only` on two shapes. Removed by the next commit.
+fn probe_parse(text: &str) -> Meta {
+    syn::parse_str::<Meta>(text).unwrap_or_else(|e| panic!("{text}: {e}"))
+}
+
+/// `all(test, any(all(f1, f2), ..))` with n feature atoms: a test cfg, found by a true leaf.
+fn probe_pairs(n: usize) {
+    let pairs: Vec<String> = (0..n / 2)
+        .map(|p| format!("all(feature = \"f{}\", feature = \"f{}\")", 2 * p + 1, 2 * p + 2))
+        .collect();
+    let predicate = probe_parse(&format!("all(test, any({}))", pairs.join(", ")));
+    assert!(test_only(&predicate));
+}
+
+/// `all(test, any(f1, not(f1)), .., any(f(n-1), not(f(n-1))), fn, not(fn))` with n feature atoms: unsat in every build,
+/// and no partial build decides it before all n feature atoms are set.
+fn probe_exhaustive(n: usize) {
+    let mut parts = vec!["test".to_string()];
+    for i in 1..n {
+        parts.push(format!("any(feature = \"f{i}\", not(feature = \"f{i}\"))"));
+    }
+    parts.push(format!("feature = \"f{n}\""));
+    parts.push(format!("not(feature = \"f{n}\")"));
+    let predicate = probe_parse(&format!("all({})", parts.join(", ")));
+    assert!(!test_only(&predicate));
+}
+
+#[test]
+fn probe_pairs_16() {
+    probe_pairs(16);
+}
+
+#[test]
+fn probe_pairs_20() {
+    probe_pairs(20);
+}
+
+#[test]
+fn probe_pairs_24() {
+    probe_pairs(24);
+}
+
+#[test]
+fn probe_exhaustive_12() {
+    probe_exhaustive(12);
+}
+
+#[test]
+fn probe_exhaustive_16() {
+    probe_exhaustive(16);
+}
+
+#[test]
+fn probe_exhaustive_20() {
+    probe_exhaustive(20);
+}
+
+#[test]
+fn probe_exhaustive_24() {
+    probe_exhaustive(24);
+}
