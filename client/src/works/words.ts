@@ -4,6 +4,7 @@
 // names of the marks are the table's (`marks.tsx`).
 
 import type {
+  Ends,
   HaltRow,
   Cause,
   Failure,
@@ -419,7 +420,7 @@ export function itemsWords(items: number[]): string {
 }
 
 /// The words of a work's state, the one catalogue every view names one from: the item's state line in the console, a
-/// row of the Works list, the System view's tiles, a stretch of a work's bar and the browser's notifications. A work
+/// row of the Works list, the System view's tiles and a stretch of a work's bar. A work
 /// that waits for anyone but the owner is waiting for them, by name (`waitingFor`).
 export const STATE = {
   owner: 'Waiting for you',
@@ -467,11 +468,39 @@ export const NOT_KEPT = 'The flow this work ran on was not kept: its cells are n
 /// A work that waits for whoever else gives what it waits for, by name.
 export const waitingFor = (who: string): string => `Waiting for ${who}`;
 
-/// What the button of a card that ends a wait says, and what it does on pointing at it.
+/// What the owner does that ends a wait, for each kind of end, in words: `action` is what a browser's notification of the
+/// wait says to do, and `label` and `title` are what the button of a card says, and what it does on pointing at it, for
+/// the kinds that have a button.
 export const ENDS_WORDS = {
-  goOn: { label: 'Let it go on', title: 'Give the run its next round past its limit' },
-  letGo: { label: 'Let it go on', title: 'Run the cell again past its limit' },
-  resume: { label: 'Resume', title: "Lift the engine's pause and let the work go on" },
+  answer: { action: 'pick an answer' },
+  goOn: {
+    action: 'let it go on past its limit',
+    label: 'Let it go on',
+    title: 'Give the run its next round past its limit',
+  },
+  letGo: {
+    action: 'let it go on past its limit',
+    label: 'Let it go on',
+    title: 'Run the cell again past its limit',
+  },
+  write: { action: (block: string): string => `write ${block}` },
+  resume: {
+    action: "lift the engine's pause",
+    label: 'Resume',
+    title: "Lift the engine's pause and let the work go on",
+  },
+  outside: { action: "mend the agents' command line" },
+} as const satisfies Record<
+  Ends['kind'],
+  { action: string | ((block: string) => string); label?: string; title?: string }
+>;
+
+/// What a browser's notification says besides the action of a wait: the title of the installation's wait, which no work
+/// owns; the title of a followed item that merged; and a title that puts the action after the item's number.
+export const NOTIFY = {
+  installation: 'Let the paused works go on',
+  merged: (number: number): string => `${itemName(number)} merged`,
+  titled: (number: number, action: string): string => `${itemName(number)}: ${action}`,
 } as const;
 
 /// What the card of a block the owner may write says on its button, which writes the value picked, and on pointing at
@@ -848,7 +877,7 @@ export function stoppedAt(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>)
   return s.cells.find((c) => c.open !== null)?.cell ?? null;
 }
 
-/// The first line of a text, for a line of a list or a notification.
+/// The first line of a text, for a line of a list.
 // default: `split` gives at least one part; the empty text is for the indexing type only.
 export const firstLine = (text: string): string => text.trim().split('\n')[0] ?? '';
 

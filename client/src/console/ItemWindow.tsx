@@ -1438,8 +1438,8 @@ function WaitButton({ wait, waiting, send }: { wait: Wait; waiting: boolean; sen
   const ends = wait.ends;
   if (ends.kind === 'outside') return <p className="cw-stop-do">{ends.what}</p>;
   const todo = actOf(ends);
-  if (todo === null || !(ends.kind in ENDS_WORDS)) return null;
-  const words = ENDS_WORDS[ends.kind as keyof typeof ENDS_WORDS];
+  const words = ENDS_WORDS[ends.kind];
+  if (todo === null || !('label' in words)) return null;
   return (
     <div className="cw-stop-acts">
       <Button title={words.title} disabled={waiting} onClick={() => send(todo)}>

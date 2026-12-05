@@ -1,29 +1,47 @@
 // The browser's notifications of what waits on the owner, as the engine's one list of it says (principle
 // one-count-of-what-waits), and apart from it, of each item the owner follows whose work merged since the items were
-// read before, once, by its item, a click opening it in the console; no other item's, no cancel, and nothing it counts
-// or tells again each hour, which is what waits alone. A work that waits for more than when the items were read before
-// is told of once, by its item, with why it waits for its latest wait, what it asks for a question, and a click on it
-// opens the console on the item at the card of that wait; what the whole installation waits on the owner for, which no
-// work does, is told of once each time it begins, and a click on it opens the console, where the bar holds the control
-// that ends it; while any is left, the owner is told again each hour how many there are, in the bar's words, and a
-// click opens the first of them. A notification that takes the place of one before it alerts again. The page asks the
-// browser for leave once, at the owner's first click on it as browsers want, and never again whatever the answer; it
-// tells nothing while the owner looks at the page, and nothing at all, nor asks, on a page that is not the engine's own
-// (`on`).
+// read before. Each says what to do, or what happened, in its title, and which thing it is about in its body, since a
+// system notification shows one line of title and a few of body, and the first words are the ones seen:
+//
+// - A work that waits for more than when the items were read before is told of once, by its item: the title is the
+//   item's number and what the owner does that ends its latest wait (`actionOf`), the body the item's title, and a
+//   click opens the console on the item at the card of that wait.
+// - What the whole installation waits on the owner for, which no work does, is told of once each time it begins: the
+//   title is what to do, the body the engine's sentence of why, and a click opens the console, where the bar holds the
+//   control that ends it.
+// - An item the owner follows whose work merged is told of once: the title is its number and that it merged, the body
+//   its title, and a click opens it in the console. No other item's, and no cancel.
+// - While anything waits, the owner is told again each hour how many things wait, in the bar's words: the body lists
+//   the first three, each by its item's number and what to do, and a click opens the first of them. It counts what
+//   waits alone, which a merged item does not.
+//
+// A notification that takes the place of one before it alerts again. The page asks the browser for leave once, at the
+// owner's first click on it as browsers want, and never again whatever the answer; it tells nothing while the owner
+// looks at the page, and nothing at all, nor asks, on a page that is not the engine's own (`on`).
 
 import { useEffect, useRef } from 'react';
 
 import { hashOf } from './route';
 import type { InstallationWait, Item, Items } from './works-api';
-import { type Wait, installationWaits, targetOf, waitsOf } from './works/waiting';
-import { STATE, firstLine, itemName, plain, sentence, stateOf, waitCount } from './works/words';
+import { type Ends, type Wait, installationWaits, targetOf, waitsOf } from './works/waiting';
+import { ENDS_WORDS, NOTIFY, itemName, plain, waitCount } from './works/words';
 
-/// What a notification of a wait says: the cell the work waits at, as a line names it, then the wait's reason, the
-/// first line of what a question asks, as a sentence, its names bare.
-export function bodyOf(item: Item, wait: Wait): string {
-  const why = plain(sentence(firstLine(wait.why)));
-  const { cell } = stateOf(item.work);
-  return cell === null ? why : `${cell} · ${why}`;
+/// What the owner does that ends a wait, as a notification says it.
+export function actionOf(ends: Ends): string {
+  switch (ends.kind) {
+    case 'answer':
+      return ENDS_WORDS.answer.action;
+    case 'goOn':
+      return ENDS_WORDS.goOn.action;
+    case 'letGo':
+      return ENDS_WORDS.letGo.action;
+    case 'write':
+      return ENDS_WORDS.write.action(ends.block);
+    case 'resume':
+      return ENDS_WORDS.resume.action;
+    case 'outside':
+      return ENDS_WORDS.outside.action;
+  }
 }
 
 /// Where this browser keeps that the page asked for leave.
@@ -99,14 +117,27 @@ export function openingOf(item: Item): { wait: Wait; opens: string } | null {
   return wait === undefined ? null : { wait, opens: hashOf(targetOf(item, wait)) };
 }
 
-/// What the hourly notification opens: the first item that waits, at the card of its first wait.
-export function firstOpening(items: Item[]): string | null {
-  for (const i of items) {
-    const wait = waitsOf(i.work)[0];
-    if (wait !== undefined) return hashOf(targetOf(i, wait));
-  }
-  return null;
+/// A thing that waits on the owner as the hourly notification lists it: a line of words, and what a click on it opens.
+export interface Listed {
+  line: string;
+  opens: string;
 }
+
+/// Everything that waits on the owner, in the order the bar counts it: each item's waits, items in the list's order,
+/// then the installation's. The hourly notification counts them, lists the first three and opens the first.
+export function waitList(items: Item[], installation: InstallationWait[]): Listed[] {
+  const out: Listed[] = [];
+  for (const i of items) {
+    for (const w of waitsOf(i.work)) {
+      out.push({ line: `${itemName(i.number)} · ${actionOf(w.ends)}`, opens: hashOf(targetOf(i, w)) });
+    }
+  }
+  out.push(...installation.map((): Listed => ({ line: NOTIFY.installation, opens: '#/console' })));
+  return out;
+}
+
+/// How many things the hourly notification lists in its body.
+const LISTED = 3;
 
 /// Whether each work had merged when the items were read, by the work's number.
 export function mergedByWork(items: Item[]): Map<number, boolean> {
@@ -123,15 +154,16 @@ export function newlyDone(before: ReadonlyMap<number, boolean> | null, items: It
 }
 
 /// What a notification of an item the owner follows that is done says, and what it opens: the item in the console.
-export function doneOf(item: Item): { title: string; opens: string } {
+export function doneOf(item: Item): { title: string; body: string; opens: string } {
   return {
-    title: `${STATE.merged}: ${itemName(item.number)} ${item.title}`,
+    title: NOTIFY.merged(item.number),
+    body: item.title,
     opens: hashOf({ view: 'console', item: item.number }),
   };
 }
 
 /// A notification that takes the place of one with its tag, and alerts again as it does.
-function tell(title: string, body: string | undefined, tag: string, opens: string) {
+function tell(title: string, body: string, tag: string, opens: string) {
   const options: NotificationOptions & { renotify: boolean } = { body, tag, renotify: true };
   const n = new Notification(title, options);
   n.onclick = () => {
@@ -148,8 +180,7 @@ export function useNotifications(items: Items | null, on: boolean): void {
   const before = useRef<Map<number, number> | null>(null);
   const merged = useRef<Map<number, boolean> | null>(null);
   const known = useRef<Set<string> | null>(null);
-  const left = useRef(0);
-  const first = useRef<string | null>(null);
+  const listed = useRef<Listed[]>([]);
   useEffect(() => (on ? askOnce() : undefined), [on]);
   useEffect(() => {
     if (!on || items === null) return;
@@ -160,8 +191,7 @@ export function useNotifications(items: Items | null, on: boolean): void {
     before.current = heldByWork(items.items);
     merged.current = mergedByWork(items.items);
     known.current = new Set(installation.map(waitId));
-    left.current = [...before.current.values()].reduce((a, b) => a + b, 0) + installation.length;
-    first.current = firstOpening(items.items);
+    listed.current = waitList(items.items, installation);
     if (
       (fresh.length === 0 && freshInstallation.length === 0 && done.length === 0) ||
       !can() ||
@@ -170,30 +200,30 @@ export function useNotifications(items: Items | null, on: boolean): void {
     )
       return;
     for (const w of freshInstallation) {
-      tell(`${STATE.owner}: ${plain(sentence(firstLine(w.why)))}`, undefined, `wf-agents-${w.key}`, '#/console');
+      tell(NOTIFY.installation, plain(w.why), `wf-agents-${w.key}`, '#/console');
     }
     for (const i of fresh) {
       const opening = openingOf(i);
       if (opening === null) continue;
       tell(
-        `${STATE.owner}: ${itemName(i.number)} ${i.title}`,
-        bodyOf(i, opening.wait),
+        NOTIFY.titled(i.number, actionOf(opening.wait.ends)),
+        i.title,
         `wf-agents-item-${i.number}`,
         opening.opens,
       );
     }
     for (const i of done) {
-      const { title, opens } = doneOf(i);
-      tell(title, undefined, `wf-agents-done-${i.number}`, opens);
+      const { title, body, opens } = doneOf(i);
+      tell(title, body, `wf-agents-done-${i.number}`, opens);
     }
   }, [items, on]);
   useEffect(() => {
     if (!on) return;
     const timer = setInterval(() => {
-      const n = left.current;
-      if (n === 0 || !can() || Notification.permission !== 'granted' || looking()) return;
-      // default: a reminder opens the console, the page's centre, where no item opens first.
-      tell(waitCount(n), undefined, 'wf-agents-waits', first.current ?? '#/console');
+      const list = listed.current;
+      if (list.length === 0 || !can() || Notification.permission !== 'granted' || looking()) return;
+      const body = list.slice(0, LISTED).map((l) => l.line).join('\n');
+      tell(waitCount(list.length), body, 'wf-agents-waits', list[0].opens);
     }, AGAIN_MS);
     return () => clearInterval(timer);
   }, [on]);
