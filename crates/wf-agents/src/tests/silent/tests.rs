@@ -952,3 +952,18 @@ fn probe_exhaustive_20() {
 fn probe_exhaustive_24() {
     probe_exhaustive(24);
 }
+
+#[test]
+fn probe_exhaustive_13() {
+    probe_exhaustive(13);
+}
+
+#[test]
+fn probe_exhaustive_14() {
+    probe_exhaustive(14);
+}
+
+#[test]
+fn probe_exhaustive_15() {
+    probe_exhaustive(15);
+}
