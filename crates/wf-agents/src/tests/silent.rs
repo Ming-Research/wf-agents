@@ -972,7 +972,7 @@ struct Scan {
 /// Reads a source, or says why it does not parse. A test whole is a test module, so the modules it declares are test
 /// modules too and are recorded; its findings are not checked.
 fn scan(text: &str) -> Result<Scan, String> {
-    let file = syn::parse_file(text).map_err(|_| "it does not parse".to_string())?;
+    let file = parse_source(text)?;
     let test = is_test(&file.attrs);
     let mut finder = Finder {
         testing: usize::from(test),
