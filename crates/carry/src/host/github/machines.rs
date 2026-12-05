@@ -4,10 +4,12 @@
 //! so a measurement there waits for none.
 //!
 //! A request waits for its turn on the machine in the order it came, saying so as it waits, and holds the turn until
-//! the run it asks for has ended and been read, or what asked for it stopped waiting. The one whose turn it is waits
-//! further while GitHub lists a run of a measurement's workflow on the machine that has not completed, of any project:
-//! a run asked for before the engine started again, which the turns kept in memory do not know of, or one a person
-//! started by hand. A request whose own run GitHub lists already, asked for before the engine started again, takes no
+//! the run it asks for has ended and been read, or what asked for it stopped waiting. A measurement runs in slices,
+//! each a run, and each slice asks for its turn anew: a measurement that waits takes the machine between two slices of
+//! another, so that no measurement holds the machine for all its slices while others wait. The one whose turn it is
+//! waits further while GitHub lists a run of a measurement's workflow on the machine that has not completed, of any
+//! project: a run asked for before the engine started again, which the turns kept in memory do not know of, or one a
+//! person started by hand. A request whose own run GitHub lists already, asked for before the engine started again, takes no
 //! turn: its run is on the machine, and it waits for it, while the one whose turn it is waits for that run to end.
 //!
 //! The turns keep the requests in order in the engine, where the owner's page shows each wait. The machine's own gate

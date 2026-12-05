@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests of `measure_rust_build.py`, the measurement `rust-build`: its reading of the request's text, the paths it
-refuses, the line it puts on top of a file and takes away, and both phases run on a checkout made in a temporary
+refuses, the line it puts on top of a file and takes away, and its three phases run on a checkout made in a temporary
 directory with stand-ins, short Python scripts, in place of `whole_rebuild.py`, `fast_rust_tests.py` and `cargo
 metadata`; and which packages a change of a file reaches. Each scenario that `research/carry-lower-crate-measured.md`
 writes down for a later measurement is read as the measurement reads it.
@@ -201,23 +201,44 @@ class Paths(unittest.TestCase):
 
 
 class Phases(unittest.TestCase):
-    def test_time_measures_the_whole_rebuild_and_the_request_on_one_core_and_writes_their_pieces(self):
+    def test_the_pieces_are_the_whole_rebuild_and_the_request_where_a_file_and_tests_are_given(self):
+        request = f"file=crates/upper/src/lib.rs tests={TESTS}"
+        for arguments, pieces in [("", ["whole"]), (request, ["whole", "request"])]:
+            with self.subTest(arguments=arguments), tempfile.TemporaryDirectory() as tmp:
+                c = Checkout(Path(tmp), arguments=arguments)
+                self.assertEqual(c.run("pieces", "--profile", "ci")[:2], (0, ""))
+                self.assertEqual(c.rows.read_text().splitlines(), pieces)
+                self.assertEqual(c.calls(), [], "naming the pieces builds nothing")
+
+    def test_the_whole_rebuild_is_measured_on_one_core_and_writes_the_four_metrics(self):
         with tempfile.TemporaryDirectory() as tmp:
-            c = Checkout(Path(tmp), arguments=f"file=crates/upper/src/lib.rs tests={TESTS}")
+            c = Checkout(Path(tmp), arguments=f"file=crates/upper/src/lib.rs tests={TESTS}", MEASURE_PIECE="whole")
             code, said, cores = c.run("time", "--profile", "ci", "--core", "2")
             self.assertEqual((code, said), (0, ""))
-            self.assertEqual([call["tool"] for call in c.calls()], ["whole", "fast", "fast"])
-            whole, before, timed = c.calls()
-            scratch = Path(tmp) / "scratch/base"
+            [whole] = c.calls()
             # The whole rebuild, held to the core, in a build directory of its own, its jobs held by its own tool.
             self.assertEqual(whole["tool"], "whole")
-            self.assertEqual(whole["target"], str(scratch / "whole"))
+            self.assertEqual(whole["target"], str(Path(tmp) / "scratch/base/whole"))
             for flag in (["--lowest"], ["--profile", "ci"], ["--core", "2"],
                          ["--manifest-path", str(c.root.resolve() / "Cargo.toml")]):
                 self.assertIn(" ".join(flag), " ".join(whole["args"]))
+            # whole_rebuild.py is given the core and holds its measured builds to it itself.
+            self.assertEqual(cores, [None])
+            # `compiling` is the library, program, test and third-party crates together, a kind of none a true 0.
+            self.assertEqual(c.written(), [("total", "14.900000"), ("compiling", "13.500000"),
+                                           ("linking", "1.000000"), ("cargo", "0.400000")])
+
+    def test_the_request_is_brought_up_to_date_then_measured_on_one_core_and_writes_the_four_metrics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            c = Checkout(Path(tmp), arguments=f"file=crates/upper/src/lib.rs tests={TESTS}", MEASURE_PIECE="request")
+            code, said, cores = c.run("time", "--profile", "ci", "--core", "2")
+            self.assertEqual((code, said), (0, ""))
+            before, timed = c.calls()
+            scratch = Path(tmp) / "scratch/base"
             # Before the request is timed, its directory is brought up to date, untimed, on every core, with the file
-            # as it is: the whole rebuild put the lowest crate's file back newer than that directory was built from.
-            self.assertEqual((before["tool"], before["target"], before["jobs"]), ("fast", str(scratch / "request"), None))
+            # as it is: the whole rebuild, or the request of the round before, left files newer than it was built from.
+            self.assertEqual((before["tool"], before["target"], before["jobs"]),
+                             ("fast", str(scratch / "request"), None))
             self.assertEqual(before["first"], "//! The upper crate.")
             self.assertNotIn("--json", before["args"])
             # The request: on one core with one job, in its own build directory, with the line on top of the file.
@@ -225,33 +246,34 @@ class Phases(unittest.TestCase):
             self.assertEqual(timed["first"], rb.LINE.decode().rstrip("\n"))
             self.assertEqual(timed["args"][-2:], ["upper::tests::a", "upper::tests::b"])
             self.assertIn("--cargo-profile ci --profile ci", " ".join(timed["args"]))
-            # whole_rebuild.py is given the core and holds its measured builds to it itself, and builds the file put
-            # back on every core; the timed request is held to the core from outside.
-            self.assertEqual(cores, [None, None, 2])
+            # The timed request is held to the core from outside.
+            self.assertEqual(cores, [None, 2])
             self.assertEqual(c.file.read_bytes(), c.original)
-            written = dict(c.written())
-        self.assertEqual(list(written), [
-            "whole-library", "whole-program", "whole-test", "whole-third-party", "whole-links", "whole-cargo",
-            "whole-total", "request-finding", "request-preparing", "request-cargo", "request-compiling",
-            "request-linking", "request-tests", "request-own", "request-total",
-        ])
-        self.assertEqual((written["whole-total"], written["request-total"]), ("14.900000", "4.800000"))
-        # A piece that took no time is written as 0, not left out.
-        self.assertEqual(written["request-preparing"], "0.000000")
+            self.assertEqual(c.written(), [("total", "4.800000"), ("compiling", "3.000000"), ("linking", "0.600000"),
+                                           ("cargo", "0.500000")])
 
-    def test_with_no_request_only_the_whole_rebuild_is_measured(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            c = Checkout(Path(tmp))
-            self.assertEqual(c.run("time", "--profile", "ci", "--core", "2")[:2], (0, ""))
-            self.assertEqual([call["tool"] for call in c.calls()], ["whole"])
-            self.assertEqual([piece for piece, _ in c.written()][-1], "whole-total")
+    def test_a_piece_the_request_does_not_ask_for_or_none_is_refused_and_builds_nothing(self):
+        for arguments, piece, why in [("", "request", "'request' is no piece of this request's: it measures whole"),
+                                      ("", "all", "'all' is no piece of this request's"),
+                                      ("", None, "the harness gave no MEASURE_PIECE")]:
+            with self.subTest(piece=piece), tempfile.TemporaryDirectory() as tmp:
+                c = Checkout(Path(tmp), arguments=arguments)
+                c.environ.pop("MEASURE_PIECE", None)
+                if piece is not None:
+                    c.environ["MEASURE_PIECE"] = piece
+                code, said, _ = c.run("time", "--profile", "ci", "--core", "2")
+                self.assertEqual(code, 1)
+                self.assertIn(why, said)
+                self.assertEqual(c.calls(), [])
+                self.assertEqual(c.written(), [])
 
     def test_the_candidate_changes_the_file_at_its_own_path(self):
         with tempfile.TemporaryDirectory() as tmp:
             c = Checkout(Path(tmp), side="candidate", arguments=f"file=crates/gone.rs tests={TESTS} "
-                                                                 "candidate_file=crates/upper/src/lib.rs")
+                                                                 "candidate_file=crates/upper/src/lib.rs",
+                         MEASURE_PIECE="request")
             self.assertEqual(c.run("time", "--profile", "ci", "--core", "2")[:2], (0, ""))
-            self.assertEqual(c.calls()[2]["first"], rb.LINE.decode().rstrip("\n"))
+            self.assertEqual(c.calls()[1]["first"], rb.LINE.decode().rstrip("\n"))
             # The base has no such file at the candidate's path: it is refused there before anything is built.
             c.environ["MEASURE_SIDE"] = "base"
             c.log.unlink()
@@ -266,7 +288,8 @@ class Phases(unittest.TestCase):
             ({"STAND_IN_EXIT": "1"}, "fast_rust_tests.py failed with 1 in the base checkout"),
         ]:
             with self.subTest(why=why), tempfile.TemporaryDirectory() as tmp:
-                c = Checkout(Path(tmp), arguments=f"file=crates/upper/src/lib.rs tests={TESTS}", **extra)
+                c = Checkout(Path(tmp), arguments=f"file=crates/upper/src/lib.rs tests={TESTS}",
+                             MEASURE_PIECE="request", **extra)
                 code, said, _ = c.run("time", "--profile", "ci", "--core", "2")
                 self.assertEqual(code, 1)
                 self.assertIn(why, said)
@@ -278,7 +301,8 @@ class Phases(unittest.TestCase):
         # change of lower's reaches both, as `upper` uses `lower`.
         for file, refused in [("crates/upper/src/lib.rs", True), ("crates/lower/src/lib.rs", False)]:
             with self.subTest(file=file), tempfile.TemporaryDirectory() as tmp:
-                c = Checkout(Path(tmp), arguments=f"file={file} tests={TESTS}", STAND_IN_COMPILED="lower,upper")
+                c = Checkout(Path(tmp), arguments=f"file={file} tests={TESTS}", STAND_IN_COMPILED="lower,upper",
+                             MEASURE_PIECE="request")
                 (c.root / "crates/lower/src").mkdir(parents=True)
                 (c.root / "crates/lower/src/lib.rs").write_bytes(c.original)
                 code, said, _ = c.run("time", "--profile", "ci", "--core", "2")
@@ -288,7 +312,7 @@ class Phases(unittest.TestCase):
                     self.assertEqual(c.written(), [])
                 else:
                     self.assertEqual((code, said), (0, ""))
-                    self.assertEqual(dict(c.written())["request-total"], "4.800000")
+                    self.assertEqual(dict(c.written())["total"], "4.800000")
                 self.assertEqual((c.root / file).read_bytes(), c.original)
 
     def test_a_change_reaches_the_package_that_holds_the_file_and_every_member_that_uses_it(self):
@@ -310,27 +334,30 @@ class Phases(unittest.TestCase):
 
     def test_a_text_that_is_refused_builds_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
-            c = Checkout(Path(tmp), arguments="file=crates/upper/src/lib.rs")
-            for phase in (["prepare", "--room-gib", "0"], ["time", "--core", "2"]):
+            c = Checkout(Path(tmp), arguments="file=crates/upper/src/lib.rs", MEASURE_PIECE="whole",
+                         MEASURE_PIECES="whole")
+            for phase in (["pieces"], ["prepare", "--room-gib", "0"], ["time", "--core", "2"]):
                 code, said, _ = c.run(*phase, "--profile", "ci")
                 self.assertEqual(code, 1)
                 self.assertIn("file is given without tests", said)
             self.assertEqual(c.calls(), [])
-
-    def test_prepare_checks_the_room_then_builds_both_directories_on_every_core_untimed(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            c = Checkout(Path(tmp), arguments=f"file=crates/upper/src/lib.rs tests={TESTS}")
-            self.assertEqual(c.run("prepare", "--profile", "ci", "--room-gib", "0")[:2], (0, ""))
-            whole, request = c.calls()
-            self.assertEqual((whole["tool"], request["tool"]), ("whole", "fast"))
-            self.assertNotIn("--core", whole["args"])
-            self.assertNotIn("--json", whole["args"] + request["args"])
-            self.assertEqual((request["jobs"], request["first"]), (None, "//! The upper crate."))
             self.assertEqual(c.written(), [])
-            c.log.unlink()
+
+    def test_prepare_checks_the_room_then_builds_the_directory_of_each_piece_named_on_every_core_untimed(self):
+        for pieces, tools in [("whole request", ["whole", "fast"]), ("request", ["fast"]), ("whole", ["whole"])]:
+            with self.subTest(pieces=pieces), tempfile.TemporaryDirectory() as tmp:
+                c = Checkout(Path(tmp), arguments=f"file=crates/upper/src/lib.rs tests={TESTS}", MEASURE_PIECES=pieces)
+                self.assertEqual(c.run("prepare", "--profile", "ci", "--room-gib", "0")[:2], (0, ""))
+                calls = c.calls()
+                self.assertEqual([call["tool"] for call in calls], tools)
+                self.assertFalse(any("--core" in call["args"] or "--json" in call["args"] for call in calls))
+                self.assertTrue(all(call["jobs"] is None for call in calls))
+                self.assertEqual(c.written(), [])
+        with tempfile.TemporaryDirectory() as tmp:
+            c = Checkout(Path(tmp), arguments=f"file=crates/upper/src/lib.rs tests={TESTS}", MEASURE_PIECES="whole")
             code, said, _ = c.run("prepare", "--profile", "ci", "--room-gib", "1e9")
             self.assertEqual(code, 1)
-            self.assertIn("GiB free, and the two build directories of a side need 1e+09", said)
+            self.assertIn("GiB free, and the build directories of a side need 1e+09", said)
             self.assertEqual(c.calls(), [])
 
 

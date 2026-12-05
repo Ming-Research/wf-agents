@@ -3165,6 +3165,7 @@ pub(crate) mod tests {
             commit,
             workflow: String::new(),
             again: 0,
+            slice: 0,
             measure: String::new(),
             base: None,
             steps: Vec::new(),

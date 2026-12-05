@@ -203,14 +203,17 @@ A measurement that a project declares on a self-hosted runner (`[ci.measure.<nam
 machine that other jobs run on too. The gate, `runner/measure-gate.sh`, keeps them apart: every runner of the machine
 runs it as its job-started hook, so that a job that starts while a measurement times waits in the hook; and the step
 of a measurement's workflow that times sources it and calls `wait_for_a_quiet_machine`, which takes the gate and waits
-for the jobs already running to end. The engine runs one measurement at a time on the machine, of whatever project, so
-measurements do not wait for each other at the gate. A measurement's workflow fails, naming this guide, where the gate
-is not installed.
+for the jobs already running to end. The engine runs a measurement in slices, each a run of its workflow, until each
+piece is told apart or found within its resolution, and runs one slice at a time on the machine, of whatever project:
+each slice takes a turn of its own, so a measurement that waits takes the machine between two slices of another, and
+measurements do not wait for each other at the gate. A measurement's `too_long` is the time all its slices may take
+together: a slice may take what the slices before it left, and one that would not end within it is not asked for. A
+measurement's workflow fails, naming this guide, where the gate is not installed.
 
 A measurement's declaration may say `cores`, how many cores its workflow times on, which only the workflow knows. The
-result an agent is given says it beside how long the measurement waited for its turn, how long it held the machine and
-why it stopped; where the declaration leaves it out, the result says the project does not say. The engine keeps each turn
-a measurement asks for on a self-hosted machine, with its cores, in `machine_holds` of its store.
+result an agent is given says it beside how long the measurement's slices waited for their turns, how long they held
+the machine and why it stopped; where the declaration leaves it out, the result says the project does not say. The
+engine keeps each turn a slice asks for on a self-hosted machine, with its cores, in `machine_holds` of its store.
 
 The measurements an agent asks for are not the only ones that take the gate. This project's workflow
 `.github/workflows/whole-rebuild.yml` measures, each night, the whole rebuild at each commit main took since its last

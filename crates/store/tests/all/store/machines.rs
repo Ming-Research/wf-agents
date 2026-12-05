@@ -25,6 +25,7 @@ fn run() -> Reading {
         commit: "0123abc".to_string(),
         workflow: "ci.yml".to_string(),
         again: 0,
+        slice: 0,
         measure: String::new(),
         base: None,
         steps: Vec::new(),
@@ -159,6 +160,7 @@ fn a_file_before_the_measurements_were_kept_is_migrated_and_then_keeps_a_measure
             asking: "call/1".to_string(),
             source: Source::Measure,
             workflow: "measure.yml".to_string(),
+            slice: 0,
             measure: "rust-build".to_string(),
             tests: Vec::new(),
             ..run()
@@ -175,4 +177,51 @@ fn a_file_before_the_measurements_were_kept_is_migrated_and_then_keeps_a_measure
     );
     assert_eq!(kept.timed[1].reading.measure, "rust-build");
     assert_eq!(reopened.machine_holds(), Ok(vec![turn(9_000)]));
+}
+
+// Reference: the migration's own words (db/migrations/202612060900-keep-which-slice-of-a-measurement-each-run-is.sql):
+// a file made before it holds a measurement's one run; opened, the run reads as it was, as its measurement's first
+// slice, and the file has the column a new file has, so that two slices of one measurement are kept as two runs, each
+// with the turn it took, and read back as they were. Fails where the migration loses the run or makes the column
+// otherwise, or where a second slice is kept as the first again, or is not kept.
+#[test]
+fn a_file_before_the_slices_were_kept_is_migrated_and_then_keeps_two_slices_of_one_measurement_as_two_runs() {
+    let measured = |slice: u32| Reading {
+        asking: "call/1".to_string(),
+        source: Source::Measure,
+        workflow: "measure.yml".to_string(),
+        slice,
+        measure: "rust-build".to_string(),
+        tests: Vec::new(),
+        ..run()
+    };
+    let mut d = Driver::new();
+    d.on(Event::Timed { reading: measured(0) });
+    let (old, new) = kept_in("202612060900", &d.work);
+    assert_eq!(done(&old.path), done_before("202612060900"));
+    let mut store = old.open();
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(shape(&old.path), shape(&new.path));
+    assert_eq!(store.load(WorkNumber(1)), Ok(d.work.clone()));
+    // The second slice is a run of its own, and so is the turn it took, asked for after the first's.
+    d.on(Event::Timed { reading: measured(1) });
+    assert_eq!(d.work.timed.len(), 2, "the second slice is not the first read again");
+    store.save(WorkNumber(1), &d.work).expect("the work is saved");
+    let second = store::MachineHold {
+        asked: Time(10_000),
+        began: Some(Time(10_100)),
+        ..turn(19_000)
+    };
+    store.keep_machine_hold(&turn(9_000)).expect("the first turn is kept");
+    store.keep_machine_hold(&second).expect("the second turn is kept");
+    let reopened = old.open();
+    let kept = reopened.load(WorkNumber(1)).expect("the work loads");
+    assert_eq!(kept, d.work);
+    let slices: Vec<u32> = kept.timed.iter().map(|t| t.reading.slice).collect();
+    assert_eq!(slices, [0, 1]);
+    assert_eq!(reopened.machine_holds(), Ok(vec![turn(9_000), second]));
+    assert_eq!(
+        count(&old.path, "SELECT count(*) FROM timed WHERE measure = 'rust-build'"),
+        2
+    );
 }

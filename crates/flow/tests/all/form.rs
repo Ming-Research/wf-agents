@@ -374,7 +374,8 @@ fn the_engineer_s_form_is_made_of_the_files_beside_the_repository_s_flows() {
 // them, which an agent once asked to leave a commit on GitHub for a workflow of its own, is not a request. The commit is
 // a string, so that an agent runs the tests on a commit of its worktree and not only on the last of its branch, and
 // `lock` is a boolean, so that only `true` or `false` asks or does not ask for the lock files to be made. A measurement
-// is named, with the inputs of its workflow it sets, each a text, and nothing beside them.
+// is named, with the inputs of its workflow it sets, each a text, and the resolution it sets for each metric, each a
+// number, and nothing beside them.
 #[test]
 fn a_request_to_run_tests_names_tests_checks_measurements_a_commit_and_whether_to_lock_and_nothing_else() {
     let beside = agents::read(&repository_flows()).expect("the files beside the flows are read");
@@ -387,7 +388,8 @@ fn a_request_to_run_tests_names_tests_checks_measurements_a_commit_and_whether_t
         "type": "object",
         "properties": {
             "name": { "type": "string" },
-            "inputs": { "type": "object", "additionalProperties": { "type": "string" } }
+            "inputs": { "type": "object", "additionalProperties": { "type": "string" } },
+            "resolution": { "type": "object", "additionalProperties": { "type": "number" } }
         },
         "required": ["name"],
         "additionalProperties": false

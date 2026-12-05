@@ -1685,8 +1685,10 @@ fn every_script_of_the_workflows_parses() {
 /// A workspace as the measure workflow's job has it: `candidate/`, a repository of two commits checked out at the
 /// second, and `harness/ci/measure.py`, this repository's harness. The commit the work began from has the measurement
 /// `seen`; the work's commit changes the file `version` the measurements read and adds the measurement `added`. Each
-/// measurement writes, to a file of the runner's temporary directory named as it is, a line for each run: its phase,
-/// its side and the `version` of the checkout it runs in, so that what is written says where and when each ran.
+/// measurement measures the pieces `one` and `two`, writes the metric `seconds` of each, and writes, to a file of the
+/// runner's temporary directory named as it is, a line for each run: its phase, its side, the `version` of the
+/// checkout it runs in, and its round and piece where it has them, so that what is written says where and when each
+/// ran.
 fn measure_workspace(dir: &Path) -> (PathBuf, String, String) {
     let candidate = dir.join("candidate");
     std::fs::create_dir_all(candidate.join("measure")).expect("a directory");
@@ -1706,8 +1708,14 @@ fn measure_workspace(dir: &Path) -> (PathBuf, String, String) {
         String::from_utf8_lossy(&ended.stdout).trim().to_string()
     };
     git(&["init", "-q", "-b", "main"]);
-    let writes =
-        |name: &str| format!("echo \"$MEASURE_PHASE $MEASURE_SIDE $(cat version)\" >> \"$RUNNER_TEMP/{name}\"\n");
+    let writes = |name: &str| {
+        format!(
+            "echo $MEASURE_PHASE $MEASURE_SIDE $(cat version) ${{MEASURE_ROUND:-}} ${{MEASURE_PIECE:-}} >> \
+             \"$RUNNER_TEMP/{name}\"\n\
+             case $MEASURE_PHASE in pieces) printf 'one\\ntwo\\n' >> \"$MEASURE_ROWS\" ;; \
+             time) echo seconds,1.5 >> \"$MEASURE_ROWS\" ;; esac\n"
+        )
+    };
     std::fs::write(candidate.join("measure/seen"), writes("seen")).expect("a measurement");
     std::fs::write(candidate.join("version"), "base\n").expect("the version");
     git(&["add", "."]);
@@ -1723,13 +1731,14 @@ fn measure_workspace(dir: &Path) -> (PathBuf, String, String) {
 
 // The measure workflow's steps, run one after another as GitHub runs them, on a workspace of two commits, with the
 // harness this repository has and a gate of the test's own that only says it was taken. The step that makes the
-// checkouts removes a scratch directory an earlier run left; the prepare step runs each measurement once in each
-// checkout, before the gate; the step that times refuses where the machine has no gate, and otherwise takes it and
-// times each measurement in pairs in the three checkouts, by the work's own file of that name in each, so that a
-// measurement the work adds is timed in the checkout that lacks it; it writes `measurement.csv` with the medians first.
-// The last step takes the checkouts and the scratch directory away. What the harness does with the times is the harness's
-// own tests' (`ci/measure_test.py`); this is the one run of the workflow's shell before main runs it. Two pairs of two
-// measurements that do nothing: about a second.
+// checkouts removes a scratch directory an earlier run left; the prepare step asks the measurement for its pieces and
+// runs it once in each checkout for the pieces the slice names, before the gate; the step that times refuses where the
+// machine has no gate, and otherwise takes it and times the slice's rounds of those pieces in the three checkouts, by
+// the work's own file of that name in each, so that a measurement the work adds is timed in the checkout that lacks
+// it; it writes `measurement.csv`, a row for each round, piece and side. The last step takes the checkouts and the
+// scratch directory away. What the harness does with the times is the harness's own tests' (`ci/measure_test.py`);
+// this is the one run of the workflow's shell before main runs it. Two rounds of one piece of a measurement that does
+// nothing: about a second.
 #[test]
 fn the_measure_workflow_prepares_then_times_each_measurement_in_three_checkouts_under_the_gate() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -1748,10 +1757,12 @@ fn the_measure_workflow_prepares_then_times_each_measurement_in_three_checkouts_
         ("GITHUB_ENV", path(&github_env)),
         ("GITHUB_RUN_ID", "7".into()),
         ("GITHUB_RUN_ATTEMPT", "1".into()),
-        ("PAIRS", "2".into()),
+        ("FIRST", "7".into()),
+        ("ROUNDS", "2".into()),
+        ("PIECES", "two".into()),
         ("COMMIT", commit.clone()),
         ("BASE", base.clone()),
-        ("MEASURE", "seen\nadded\n".into()),
+        ("MEASURE", "added".into()),
         ("ARGUMENTS", String::new()),
     ];
     let run = |marker: &str, dir: &Path, env: &[(&str, String)]| {
@@ -1772,8 +1783,8 @@ fn the_measure_workflow_prepares_then_times_each_measurement_in_three_checkouts_
 
     let (ok, said) = run("measure.py prepare", &workspace, &env);
     assert!(ok, "{said}");
-    let prepared = "prepare base base\nprepare twin base\nprepare candidate candidate\n";
-    assert_eq!(read(&temp.join("seen")), prepared);
+    let pieces = "pieces candidate candidate\n";
+    let prepared = format!("{pieces}prepare base base\nprepare twin base\nprepare candidate candidate\n");
     assert_eq!(read(&temp.join("added")), prepared);
 
     // No gate on the machine: nothing is timed.
@@ -1783,7 +1794,7 @@ fn the_measure_workflow_prepares_then_times_each_measurement_in_three_checkouts_
         !ok && said.contains("the machine has no measurement gate: docs/installing.md"),
         "{said}"
     );
-    assert_eq!(read(&temp.join("seen")), prepared);
+    assert_eq!(read(&temp.join("added")), prepared);
     assert!(!csv.exists());
 
     std::fs::create_dir_all(home.join(".wf-agents-runner")).expect("a directory");
@@ -1795,26 +1806,35 @@ fn the_measure_workflow_prepares_then_times_each_measurement_in_three_checkouts_
     let (ok, said) = run("wait_for_a_quiet_machine", &workspace, &env);
     assert!(ok, "{said}");
     assert_eq!(read(&temp.join("gate")), "taken\n");
-    let timed = "time base base\ntime twin base\ntime candidate candidate\n\
-                 time twin base\ntime candidate candidate\ntime base base\n";
-    assert_eq!(read(&temp.join("seen")), format!("{prepared}{timed}"));
-    assert_eq!(read(&temp.join("added")), format!("{prepared}{timed}"));
+    // Rounds 7 and 8 of the piece `two`, the sides' order rotated by the round's number.
+    let timed = "time base base 7 two\ntime twin base 7 two\ntime candidate candidate 7 two\n\
+                 time twin base 8 two\ntime candidate candidate 8 two\ntime base base 8 two\n";
+    assert_eq!(read(&temp.join("added")), format!("{prepared}{pieces}{timed}"));
+    assert!(!temp.join("seen").exists(), "only the measurement named ran");
     let table = read(&csv);
     let lines: Vec<&str> = table.lines().collect();
-    assert_eq!(lines[0], "measure,side,pair,piece,seconds");
-    let heads: Vec<String> = lines[1..11]
+    assert_eq!(lines[0], "side,round,piece,took,seconds");
+    let rows: Vec<String> = lines[1..]
         .iter()
-        .map(|l| l.rsplit_once(',').expect("a row").0.to_string())
+        .map(|l| {
+            let values: Vec<&str> = l.split(',').collect();
+            assert_eq!(values.len(), 5, "{table}");
+            assert!(values[3].parse::<f64>().is_ok_and(|took| took > 0.0), "{table}");
+            format!("{},{},{},{}", values[0], values[1], values[2], values[4])
+        })
         .collect();
-    let mut medians = Vec::new();
-    for name in ["seen", "added"] {
-        for side in ["base", "twin", "candidate", "twin-base", "candidate-base"] {
-            medians.push(format!("{name},{side},median,wall"));
-        }
-    }
-    assert_eq!(heads, medians, "{table}");
-    assert_eq!(lines.len(), 1 + 10 + 2 * 2 * 3, "{table}");
-    assert!(lines[11].starts_with("seen,base,1,wall,"), "{table}");
+    assert_eq!(
+        rows,
+        [
+            "base,7,two,1.5",
+            "twin,7,two,1.5",
+            "candidate,7,two,1.5",
+            "twin,8,two,1.5",
+            "candidate,8,two,1.5",
+            "base,8,two,1.5"
+        ],
+        "{table}"
+    );
 
     let (ok, said) = run("git worktree remove", &candidate, &env);
     assert!(ok, "{said}");
@@ -1842,7 +1862,9 @@ fn the_measure_workflow_runs_nothing_for_a_base_that_is_no_commit_or_a_name_that
             ("GITHUB_ENV", path(&temp.join("github-env"))),
             ("GITHUB_RUN_ID", "7".into()),
             ("GITHUB_RUN_ATTEMPT", "1".into()),
-            ("PAIRS", "1".into()),
+            ("FIRST", "1".into()),
+            ("ROUNDS", "1".into()),
+            ("PIECES", String::new()),
             ("COMMIT", commit.clone()),
             ("BASE", base.into()),
             ("MEASURE", measure.into()),
@@ -1875,8 +1897,8 @@ fn the_measure_workflow_runs_nothing_for_a_base_that_is_no_commit_or_a_name_that
 // references: GitHub's `workflow_dispatch` refuses a dispatch that leaves out a required input or gives one the workflow
 // does not take; `actions/upload-artifact` puts a single file it is given at the root of the artifact under its own name;
 // and the declaration's comment says what each key means (the input that holds `{call}` is the one the run's name
-// holds, that of `{commit}` the commit checked out, `too_long` the time a run may take, which the job's limit equals,
-// as measure.yml says). The measure workflow's harness refuses a name with no file `measure/<name>`. Reading two
+// holds, that of `{commit}` the commit checked out, `too_long` the time the slices of one may take together, which the
+// job's limit equals, as measure.yml says). The measure workflow's harness refuses a name with no file `measure/<name>`. Reading two
 // files: under a millisecond.
 #[test]
 fn each_declared_measurement_is_given_and_read_as_its_workflow_takes_and_uploads_it() {

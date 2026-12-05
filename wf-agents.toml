@@ -93,45 +93,61 @@ results = "test-results"
 step_seconds = ["whole-rebuild.yml"]
 
 # The measurements an agent may name to `run_tests`, each a table `[ci.measure.<name>]` named by the name the agent gives
-# it: a workflow the engine runs by hand on main's file, which uploads what it measured as a CSV file in an artifact. On
-# a self-hosted runner the engine runs one measurement at a time on the machine, of whatever project names that runner,
-# and a request waits for its turn; on `github` each run has a machine of its own. On a self-hosted runner, the step
-# that times first sources the machine's gate, `$HOME/.wf-agents-runner/measure-gate.sh`, and calls
-# `wait_for_a_quiet_machine`, which holds the machine's other jobs off until the step ends; the step fails, naming
-# wf-agents' `docs/installing.md`, where the gate is not installed. This project's measurements all run through its
-# measure workflow, which times the measurement the input `measure` names, the file `measure/<name>`, on the commit
-# its change began from, a twin of that commit and the commit measured, and writes the medians and their differences
-# first (`.github/workflows/measure.yml`, `ci/measure.py`).
+# it: a workflow the engine runs by hand on main's file, which uploads what it measured as a CSV file in an artifact. The
+# engine runs it in slices, each a run of the workflow of 6, 6, 12, 24, ... rounds, and after each judges every
+# comparison of a side with the reference by the interval of their ratios, round by round, until each piece is told
+# apart or found within its resolution, or the time `too_long` gives is used. On a self-hosted runner the engine runs one
+# slice at a time on the machine, of whatever project names that runner, and each slice waits for its turn; on `github`
+# each run has a machine of its own. On a self-hosted runner, the step that times first sources the machine's gate,
+# `$HOME/.wf-agents-runner/measure-gate.sh`, and calls `wait_for_a_quiet_machine`, which holds the machine's other jobs
+# off until the step ends; the step fails, naming wf-agents' `docs/installing.md`, where the gate is not installed. This
+# project's measurements all run through its measure workflow, which times the measurement the input `measure` names,
+# the file `measure/<name>`, on the commit its change began from, a twin of that commit and the commit measured, and
+# writes a row for each round, piece and side (`.github/workflows/measure.yml`, `ci/measure.py`).
 [ci.measure.rust-build]
 # What it measures, which an agent is told beside its name.
-about = """single-thread seconds on one core: the whole rebuild after a change of the lowest crate, and, given \
-`file=PATH tests=NAME,NAME` (and `candidate_file=PATH` where the change moved the file), a fast check's request \
-after a line put on top of that Rust file; the medians and their differences from the base first \
-(`ci/measure_rust_build.py`)"""
+about = """single-thread seconds on one core of the whole rebuild after a change of the lowest crate (the piece \
+`whole`), and, given `file=PATH tests=NAME,NAME` (and `candidate_file=PATH` where the change moved the file), of a \
+fast check's request after a line put on top of that Rust file (the piece `request`) (`ci/measure_rust_build.py`)"""
 workflow = "measure.yml"
 runner = "14900k"
 # How many cores the workflow times on, which the result tells an agent beside how long the measurement held the machine,
 # and which is kept with each turn the measurement took: `MEASURE_CORE` of `.github/workflows/measure.yml` holds each
 # timed run to one core. A measurement that does not say it is told as a number of cores not said.
 cores = 1
-# How long a run may take once it has started: one not complete by then is cancelled, and said so. The wait for the
-# machine and for a runner do not count. Its first builds, of each side from nothing, and 15 timed runs of about a
-# minute each come to about 25 minutes (worked out, not measured), and a longer limit takes a merge to set.
+# How long all the slices of one measurement may take together once each has started: a slice not complete by what is
+# left of it is cancelled, and said so, and no slice is begun that would not end within it. The wait for the machine
+# and for a runner do not count. The one run of five rounds measured (`research/measurement-rounds-by-data.md`,
+# question 5) took 850 s, 472 s of it a slice's fixed part (the checkouts, each side's builds from nothing, the gate,
+# the upload) and 75.5 s each round; so a first slice of 6 rounds takes about 925 s, and the slices to 6, 12 and 24
+# rounds about 3,230 s, within the hour. A longer limit takes a merge to set.
 too_long = "1h"
+# The names the rows give the sides; the reference each other side is compared with, the commit the change began from;
+# and its twin, a second checkout of that commit, whose comparison is the run's own noise.
+sides = ["base", "twin", "candidate"]
+reference = "base"
+twin = "twin"
+# The part of the base's value that each metric that decides is judged to: a comparison whose interval lies within it
+# ends with no change. The metrics with none are reported and decide nothing. 2 in a hundred is what question 6 of
+# `research/measurement-rounds-by-data.md` gives from the five rounds of its one run, which ruled out 0.5 and 1 in a
+# hundred; it rests on those five rounds alone.
+resolution = { total = 0.02 }
 # The inputs the workflow is always given. The engine fills `{commit}`, the commit measured; `{base}`, the commit the
-# work's change began from; and `{call}`, a value only the request knows, which the workflow's `run-name` holds, so
-# that the engine finds the run. One input holds `{call}`, and one holds `{commit}`.
-inputs = { commit = "{commit}", base = "{base}", call = "{call}", measure = "rust-build" }
+# work's change began from; `{call}`, a value only the request knows, which the workflow's `run-name` holds, so that the
+# engine finds the run; and, of the slice, `{first}`, its first round's number from 1, `{rounds}`, how many rounds it
+# runs, and `{pieces}`, the pieces it measures apart by spaces, empty for every piece. One input holds `{call}`, one
+# `{commit}`, and one each of `{first}`, `{rounds}` and `{pieces}`.
+inputs = { commit = "{commit}", base = "{base}", call = "{call}", measure = "rust-build", first = "{first}", rounds = "{rounds}", pieces = "{pieces}" }
 # The inputs an agent may set; one it does not set takes the workflow's default. What an agent gives holds only
 # letters, digits, spaces and `_-.,/:=+`.
 open = ["arguments"]
-# The artifact, and the CSV file in it, that hold what the run measured: a header line naming the columns, then a row
-# for each thing measured.
+# The artifact, and the CSV file in it, that hold what a slice measured: a header line naming the columns `side`,
+# `round`, `piece`, `took` and each metric, then a row for each round, piece and side.
 artifact = "measurement"
 file = "measurement.csv"
-# The columns of the file that hold a metric, each with its unit: each holds a number in every row. Every other column
-# says what a row measured.
-metrics = { seconds = "s" }
+# The columns of the file that hold a metric, each with its unit: each holds a number in every row. `total` is the
+# piece's whole time, `compiling` and `linking` the crates compiled and linked, and `cargo` Cargo's own.
+metrics = { total = "s", compiling = "s", linking = "s", cargo = "s" }
 
 # How a pull request of the project is merged where GitHub is its host: squash or merge; and whether a work's branch on
 # GitHub is deleted once it is merged.

@@ -752,8 +752,8 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     let runs = rows(
         db,
-        "SELECT at, asking, source, commit_id, workflow, again, base_commit, base_time, base_work, measure FROM timed \
-         WHERE work = ?1 ORDER BY at",
+        "SELECT at, asking, source, commit_id, workflow, again, base_commit, base_time, base_work, measure, slice \
+         FROM timed WHERE work = ?1 ORDER BY at",
         w,
         |row| {
             Ok((
@@ -766,6 +766,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 row.get::<_, Option<String>>(6)?.zip(row.get::<_, Option<u64>>(7)?),
                 row.get::<_, Option<u64>>(8)?,
                 row.get::<_, String>(9)?,
+                row.get::<_, u32>(10)?,
             ))
         },
     )?;
@@ -838,7 +839,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )? {
         steps.entry(at).or_default().push(step);
     }
-    for (at, asking, source, commit, workflow, again, base, base_work, measure) in runs {
+    for (at, asking, source, commit, workflow, again, base, base_work, measure, slice) in runs {
         let source = Source::named(&source).ok_or_else(|| Fault::Value {
             table: "timed",
             message: format!("{source:?} is no source of a run's times"),
@@ -852,6 +853,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                 workflow,
                 again,
                 measure,
+                slice,
                 base: base.map(|(commit, time)| Base {
                     commit,
                     time,
@@ -1592,7 +1594,7 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
         execute(
             db,
             "INSERT INTO timed (work, at, asking, source, commit_id, workflow, again, base_commit, base_time, base_work, \
-             measure) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             measure, slice) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 w,
                 t.at.0,
@@ -1604,7 +1606,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
                 r.base.as_ref().map(|b| &b.commit),
                 r.base.as_ref().map(|b| b.time),
                 r.base.as_ref().and_then(|b| b.work),
-                r.measure
+                r.measure,
+                r.slice
             ],
         )?;
         // Before anything else is inserted: the steps of the run name it by the number the store gave it.

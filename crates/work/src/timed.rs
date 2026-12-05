@@ -216,6 +216,10 @@ pub struct Reading {
     /// other run, and for a reading kept before it was.
     #[serde(default)]
     pub measure: String,
+    /// Which slice of a measurement's runs this is, from 0: a measurement runs in slices, each a run of its own; 0 for
+    /// every other run, and for a reading kept before it was.
+    #[serde(default)]
+    pub slice: u32,
     pub jobs: Vec<Job>,
     pub tests: Vec<Test>,
     /// The commit of main the run's commit stood on, for a run of the fast workflow whose commit is known to stand on one;
@@ -258,7 +262,7 @@ impl Reading {
     }
 
     /// Whether this is the same run as that other: the same asking of the same source on the same commit, of the same
-    /// workflow and the same measurement, run again the same number of times.
+    /// workflow and the same measurement, run again the same number of times, and the same slice of it.
     pub fn same_run(&self, other: &Reading) -> bool {
         self.asking == other.asking
             && self.source == other.source
@@ -266,6 +270,7 @@ impl Reading {
             && self.workflow == other.workflow
             && self.measure == other.measure
             && self.again == other.again
+            && self.slice == other.slice
     }
 }
 
@@ -311,6 +316,7 @@ mod tests {
             commit: "c".to_string(),
             workflow: "w.yml".to_string(),
             again: 0,
+            slice: 0,
             measure: String::new(),
             base: None,
             steps: Vec::new(),
@@ -365,6 +371,7 @@ mod tests {
             commit: "c".to_string(),
             workflow: workflow.to_string(),
             again: 0,
+            slice: 0,
             measure: String::new(),
             base: None,
             steps: Vec::new(),
@@ -385,6 +392,7 @@ mod tests {
             commit: "c".to_string(),
             workflow: "fast.yml".to_string(),
             again,
+            slice: 0,
             measure: String::new(),
             base: None,
             steps: Vec::new(),
@@ -396,9 +404,9 @@ mod tests {
         assert!(!run(1).same_run(&run(2)));
     }
 
-    // A request may name several measurements, which share the workflow's file, and one more than once: the runs of one
-    // asking on one commit and workflow are told apart by the measurement and the entry of it, and only the same entry of
-    // the same measurement read again is the same run. Every source is read back by the name it is kept by.
+    // A request may name several measurements, which share the workflow's file, and one more than once, and each runs in
+    // slices: the runs of one asking on one commit and workflow are told apart by the measurement, the entry of it and
+    // the slice, and only the same slice of the same entry of the same measurement read again is the same run. Every source is read back by the name it is kept by.
     #[test]
     fn two_measurements_of_one_asking_are_two_runs_and_one_entry_read_again_is_one() {
         let run = |measure: &str, again: u32| Reading {
@@ -407,6 +415,7 @@ mod tests {
             commit: "c".to_string(),
             workflow: "measure.yml".to_string(),
             again,
+            slice: 0,
             measure: measure.to_string(),
             base: None,
             steps: Vec::new(),
@@ -416,6 +425,13 @@ mod tests {
         assert!(run("a", 0).same_run(&run("a", 0)));
         assert!(!run("a", 0).same_run(&run("b", 0)));
         assert!(!run("a", 0).same_run(&run("a", 1)));
+        // Each slice of a measurement is a run of its own.
+        let second = Reading {
+            slice: 1,
+            ..run("a", 0)
+        };
+        assert!(!run("a", 0).same_run(&second));
+        assert!(second.same_run(&second.clone()));
         for source in [
             Source::Fast,
             Source::Full,

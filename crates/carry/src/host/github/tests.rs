@@ -17,6 +17,8 @@
 //! - `looking`: what the check of the settings reads of GitHub for a project, which changes nothing there.
 //! - `looks`: what the waits for runs of a workflow cost GitHub's limit on requests.
 //! - `measured`: the file this repository's measure workflow writes, read as the engine reads a measurement's file.
+//! - `sliced`: a measurement run in slices: the rounds and pieces of the next, the time it may take, the turn it asks
+//!   for anew, a slice that fails, a request given again, and the resolution the result says.
 //! - `merging`: the merge the host lands on main by a push of its own, which the engine keeps before it is sent and
 //!   settles by what main holds.
 //! - `nightly`: the nightly workflows of the project, whose latest runs on main the engine reads.
@@ -45,6 +47,7 @@ mod nightly_steps;
 mod pushed;
 mod queued;
 mod red;
+mod sliced;
 mod slow;
 mod slow_edges;
 mod starts;

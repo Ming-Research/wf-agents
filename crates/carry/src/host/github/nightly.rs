@@ -624,6 +624,7 @@ impl<A: Api> GitHub<A> {
                     commit: commit.to_string(),
                     workflow: workflow.to_string(),
                     again: 0,
+                    slice: 0,
                     measure: String::new(),
                     jobs: Vec::new(),
                     tests: Vec::new(),

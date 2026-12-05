@@ -17,14 +17,14 @@ words_local = '''
   Add `"lock": true` to have the engine update the lock files on your last commit first.'''
 
 # What a request that cannot be read as that shape is told, nothing having been run: `{error}` what the reading said.
-unreadable = "Nothing was run: the request is not `{\"tests\": [...], \"checks\": [...], \"commit\": \"...\"}`, with `\"measure\": [{\"name\": \"...\", \"inputs\": {...}}]` where the project declares measurements and `\"lock\": true` for the project's lock files; `tests` and `checks` hold names, the commit is one name, and each may be left out: {error}."
+unreadable = "Nothing was run: the request is not `{\"tests\": [...], \"checks\": [...], \"commit\": \"...\"}`, with `\"measure\": [{\"name\": \"...\", \"inputs\": {...}, \"resolution\": {...}}]` where the project declares measurements and `\"lock\": true` for the project's lock files; `tests` and `checks` hold names, the commit is one name, and each may be left out: {error}."
 
 # What it is told where the check could not be run at all, whatever the host: `{why}` what stopped it.
 could_not_check = "The check could not be run: {why}"
 
 [request]
 type = "object"
-properties = { tests = { type = "array", items = { type = "string" } }, checks = { type = "array", items = { type = "string" } }, measure = { type = "array", items = { type = "object", properties = { name = { type = "string" }, inputs = { type = "object", additionalProperties = { type = "string" } } }, required = ["name"], additionalProperties = false } }, commit = { type = "string" }, lock = { type = "boolean" } }
+properties = { tests = { type = "array", items = { type = "string" } }, checks = { type = "array", items = { type = "string" } }, measure = { type = "array", items = { type = "object", properties = { name = { type = "string" }, inputs = { type = "object", additionalProperties = { type = "string" } }, resolution = { type = "object", additionalProperties = { type = "number" } } }, required = ["name"], additionalProperties = false } }, commit = { type = "string" }, lock = { type = "boolean" } }
 additionalProperties = false
 
 # How much of a result is given, after what each test said is cut as `[result]` says. The engine keeps it whole in its
@@ -112,28 +112,64 @@ short_title = "The tests the fast check's time did not let finish:"
 stopped = "stopped: the fast check's time ran out"
 not_started = "not run: the fast check's time was used up"
 
-# What a result says of a measurement it ran: its run and its jobs, said as [result] says jobs, and what it measured, as
-# the CSV file its run uploaded holds it. `{...}` are filled in a run.
+# What a result says of a measurement, which the engine runs in slices: its slices and rounds, what it held of its machine
+# and why it stopped, the resolution each deciding metric is judged by, a line for each comparison and its twin's, how
+# many ended as changed against what chance gives, each slice's jobs, said as [result] says jobs, and last what each
+# slice wrote, as the CSV file its run uploaded holds it. `{...}` are filled in a run.
 [measurement]
-head = "The measurement {name} ran {workflow} on the commit {commit}, whose change began from {base} ({url}): {came}."
-came_passed = "every job of it passed"
-came_failed = "not every job of it passed, as its jobs below say"
-measured = "It wrote {rows} rows to {file}, whose metrics are {units}:\n{table}"
-unit = "`{metric}` in {unit}"
-units_join = ", "
-unreadable = "What it measured is not known, and the engine reads no log to guess it: {why}."
-# What it held of its machine, said after the head: `{machine}`, `{waited}` how long it waited for its turn, `{held}` how
-# long it held it, `{cores}` as `cores` or `cores_unknown` says, and `{end}`, why it stopped, as `end_*` say.
-held = "It held the machine {machine} for {held}, after waiting {waited} for its turn, and timed on {cores}; it stopped because {end}."
+head = "The measurement {name} ran {workflow} on the commit {commit}, whose change began from {base}, in {slices} slice(s), to {rounds} rounds: {came}."
+came_passed = "every job of every slice passed"
+came_failed = "not every job passed, as the jobs below say"
+# What it held of its machine, said after the head: `{machine}`, `{turns}`, `{waited}` and `{held}` the turns' waits and
+# holds together, `{cores}` as `cores` or `cores_unknown` says; then the slices that took no turn, and why it stopped.
+held = "It held the machine {machine} in {turns} turn(s), {held} in all, after waiting {waited} in all for them, and timed on {cores}."
 cores = "{cores} core(s)"
 cores_unknown = "a number of cores the project does not say"
-held_hosted = "It ran on a machine of GitHub's own, which no other measurement shares, so it held none; it stopped because {end}."
-held_already_running = "Its run was on the machine {machine} already when it was asked for, so it took no turn and how long it held the machine is not known; it stopped because {end}."
-end_finished = "its run finished and every job of it passed"
-end_job_failed = "its run finished and a job of it did not pass"
-end_cancelled = "its run was cancelled by someone else"
-end_over_limit = "the engine cancelled its run for taking longer than its declaration lets it"
-end_unended = "the engine cancelled its run for taking longer than its declaration lets it, and GitHub had not ended it a time the run may take after"
+held_hosted = "It ran on machines of GitHub's own, which no other measurement shares, so it held none."
+held_already_running = "The runs of slice(s) {slices} were on the machine {machine} already when they were asked for, so they took no turn, and how long they held it is not known."
+stopped = "It stopped because {end}."
+end_every = "every piece ended"
+end_time = "a further slice would not end within the {left} left of the {limit} its slices may take together"
+end_slice = "the run of slice {slice} {how}"
+how_job_failed = "finished and a job of it did not pass"
+how_cancelled = "was cancelled by someone else"
+how_over_limit = "was cancelled by the engine for taking longer than what was left of the time its slices may take together"
+how_unended = "was cancelled by the engine for taking longer than what was left of the time its slices may take together, and GitHub had not ended it a time the run may take after"
+how_unread = "finished, and what it measured could not be read"
+# The resolution each deciding metric's comparisons are judged by, once a metric: `{part}` and `{declared}` in parts in a
+# hundred.
+resolution = "`{metric}` is judged to {part} in a hundred of the reference's value, as the declaration gives it."
+resolution_set = "`{metric}` is judged to {part} in a hundred of the reference's value, as the request set it; the declaration gives {declared}."
+resolution_set_none = "`{metric}` is judged to {part} in a hundred of the reference's value, as the request set it; the declaration gives it none, and reports it only."
+# Each comparison is a piece, a metric and a side over the reference, round by round; its interval holds the median of
+# those ratios 95 times in a hundred. The twin's line follows each: a second copy of the reference, its interval is this
+# run's own noise.
+comparisons_title = "The comparisons, each a side's value over the reference's, round by round, with the interval at 95 in a hundred of the median of those ratios, as parts in a hundred off 1:"
+comparison = "- {piece}, `{metric}`, {side} over {reference}, {rounds} rounds: {medians}; {interval}; {state}"
+medians = "medians {side} over {reference} {unit}"
+interval = "{low} to {high}"
+no_interval = "no interval, as {ratios} of its {rounds} rounds gave a ratio{unratioed} and an interval needs 6"
+unratioed = ", the reference's value not above zero in {unratioed}"
+state_higher = "higher"
+state_lower = "lower"
+state_within = "within {part} in a hundred"
+state_biased = "no conclusion, as its twin's interval held no 1 at two looks running"
+state_beyond = "ended for time: it needs about {rounds} rounds, {time} more, far more than the time left allows"
+state_unresolved = "not told apart when the time ran out: it needs about {rounds} rounds, {time} more"
+state_going = "not yet told apart when the measurement stopped"
+state_reported = "reported, deciding nothing"
+twin_holds = "the twin: its interval holds 1"
+twin_off = "the twin: its interval holds no 1"
+twin_none = "the twin"
+# `{chance}` is the comparisons that decide times 2/64, the chance six ratios all fall on one side of 1.
+counts = "{changed} of the {deciding} comparisons that decide ended higher or lower, and {off} of their twins' intervals held no 1 at their last look. Where nothing changed, chance alone ends about {chance} of them higher or lower at the first look, and each later look adds a little to that."
+slice_jobs = "The jobs of slice {slice}, rounds {first} to {last}{pieces} ({url}):\n{jobs}"
+pieces = " of {pieces}"
+measured_title = "What the slices wrote to {file}, whose metrics are {units}:"
+unit = "`{metric}` in {unit}"
+units_join = ", "
+measured = "Slice {slice}, {rows} rows:\n{table}"
+unreadable = "What slice {slice} measured is not known, and the engine reads no log to guess it: {why}."
 
 # What it says of the commit it runs, whatever the host. `merge_under_way`, `uncommitted` and `untracked` are said only
 # where no commit is named: a commit that is named is the one run, whatever the worktree holds.
@@ -158,6 +194,11 @@ no_measure = "Nothing was run: the project declares no measurement, so none can 
 unknown_measure = "Nothing was run: the project declares no measurement {name}; it declares {declared}. Nothing was pushed."
 not_open = "Nothing was run: the measurement {name} does not let you set {inputs}; it lets you set {open}. Nothing was pushed."
 none_open = "no input"
+# Said where a measurement named is set a resolution it cannot take: `{why}` each reason, `resolution_no_metric` or
+# `resolution_no_part`, joined by `; `.
+resolution_refused = "Nothing was run: the measurement {name} cannot take the resolution set: {why}. Nothing was pushed."
+resolution_no_metric = "it has no metric {metric}, but {metrics}"
+resolution_no_part = "{value} for {metric} is no part above 0 and under 1, such as 0.02"
 # Said where the tests named are known by the medians of their times in the project's earlier fast runs to take longer
 # than the budget, so that nothing is run: `{budget}` in seconds, `{tests}` each as `test` of [result] says it, its
 # `{became}` one of the three below, `{median}` and `{sum}` in whole seconds.
@@ -207,7 +248,7 @@ no_measure = "Nothing was run: the check runs the project's tests alone, so no m
 # are the declaration's, `{metrics}` each metric as `unit` of [measurement] says it, and `{open}` as `open` says the
 # inputs an agent may set, `{inputs}` each between backticks, or nothing where it may set none.
 [places.measure]
-declared = "\n  Add `\"measure\": [{\"name\": \"...\", \"inputs\": {...}}]` to run measurements this project declares on `commit`: {measurements}. `inputs` sets inputs the measurement lets you set, each a text of letters, digits, spaces and `_-.,/:=+`; one you leave out takes the default its workflow's file in `.github/workflows/` gives. A measurement on the project's own machine runs only while no other measurement runs there, so it may wait its turn. The result gives what it measured as its run wrote it."
+declared = "\n  Add `\"measure\": [{\"name\": \"...\", \"inputs\": {...}}]` to run measurements this project declares on `commit`: {measurements}. `inputs` sets inputs the measurement lets you set, each a text of letters, digits, spaces and `_-.,/:=+`; one you leave out takes the default its workflow's file in `.github/workflows/` gives. A measurement on the project's own machine runs only while no other measurement runs there, so it may wait its turn. It runs in slices until each piece is told apart or within its resolution; `\"resolution\": {\"metric\": 0.01}` sets that part in place of the declared one."
 each = "`{name}`, {about} ({workflow} on {runner}{open}; metrics {metrics})"
 open = "; you may set {inputs}"
 none = ""

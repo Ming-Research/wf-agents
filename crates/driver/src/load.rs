@@ -423,6 +423,7 @@ mod tests {
             commit: "c".to_string(),
             workflow: "fast.yml".to_string(),
             again: 0,
+            slice: 0,
             measure: String::new(),
             base: None,
             steps: Vec::new(),

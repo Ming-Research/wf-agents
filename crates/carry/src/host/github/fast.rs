@@ -20,9 +20,11 @@
 //!   new to the project that took longer in the full workflows than the project's limit for one test.
 //! - a measurement: the workflow a measurement the project declares names (`ci.measure.<name>`), run for each
 //!   measurement a request names, on the commit, with the commit the work's change began from among its inputs where
-//!   the declaration puts it there; it reports what it measured as a CSV file, which the engine gives as the file holds
-//!   it, after checking that each metric the declaration names is a number in every row, and works out nothing of its
-//!   own from it. On a machine of the project's own, it waits for its turn (`machines`).
+//!   the declaration puts it there. It is run in slices, each a run of 6, 6, 12, 24, ... rounds of the pieces still
+//!   measured; each reports a row for each round, piece and side as a CSV file, which the engine reads by the
+//!   measurement's contract (`metrics`), and after each slice the engine judges every comparison of a side with the
+//!   reference by the interval of their ratios (`comparing`), until each piece has ended or the time the declaration
+//!   gives the slices together is used. On a machine of the project's own, each slice waits for its turn (`machines`).
 //! - full: the workflows that hold every job required to merge; the check before a merge runs them, once, all together,
 //!   on the commit to merge, and nothing else does.
 //!
@@ -46,7 +48,9 @@ use std::time::Duration;
 use driver::load::{RunnersSeen, Seen as OfMachine};
 use driver::red_main::{Known, RedCheck, RedTest};
 use driver::timed::{Judged, Merge, slower};
-use flow::agents::{Ci, CiFast, CiFull, Measurement, MeasurementWords, ResultWords, RunWords, Tool, fill};
+use flow::agents::{
+    Ci, CiFast, CiFull, Measurement, MeasurementWords, Resolution, ResultWords, RunWords, Slice, Tool, fill,
+};
 use store::{HoldEnd, MachineHold, WorkNumber};
 use uuid::Uuid;
 
@@ -55,6 +59,7 @@ use super::machines::HoldOf;
 use super::metrics::{self, Table};
 use super::results::{self, Became, Case};
 use super::{GitHub, log, output};
+use crate::comparing;
 use crate::git;
 use crate::held::Stop;
 use crate::host::{Asking, Failed, Measure, Named, Verdict};
@@ -338,14 +343,23 @@ impl Reader for Junit {
     }
 }
 
-/// The CSV file a measurement's run uploads what it measured in, as its declaration names it.
-struct Metrics<'a>(&'a Measurement);
+/// The CSV file a slice of a measurement uploads what it measured in, as its declaration names it, read against the
+/// slice asked for and the metrics that decide for the request.
+struct Metrics<'a> {
+    declared: &'a Measurement,
+    slice: &'a Slice,
+    deciding: &'a [String],
+}
 
 impl Reader for Metrics<'_> {
     type Read = Table;
 
     fn read(&self, files: &[File]) -> Result<Table, String> {
-        metrics::read(files, self.0)
+        let asked = metrics::Asked {
+            slice: self.slice,
+            deciding: self.deciding,
+        };
+        metrics::read(files, self.declared, &asked)
     }
 
     /// Every job that failed: a measurement reports no test of its own to say why one did.
@@ -714,10 +728,10 @@ fn jobs_read(jobs: &[Check], declared: &str, named: &[String]) -> Vec<Job> {
         .collect()
 }
 
-/// What a measurement's run came to, as the work's records keep it: its jobs, and no test and no step, since what it
-/// measured is the project's own. `measure` is the measurement's name, `again` the number of entries of the same name
-/// the request had before this one.
-fn measure_reading(ran: &Ran<Table>, measuring: &Measuring<'_>, request: Request<'_>) -> Reading {
+/// What a slice of a measurement came to, as the work's records keep it: its jobs, and no test and no step, since what
+/// it measured is the project's own. `measure` is the measurement's name, `again` the number of entries of the same name
+/// the request had before this one, and `slice` which slice of the measurement's it is, from 0.
+fn measure_reading(ran: &Ran<Table>, measuring: &Measuring<'_>, request: Request<'_>, slice: u32) -> Reading {
     let declared = measuring.declared;
     Reading {
         asking: request.asking.name(),
@@ -726,6 +740,7 @@ fn measure_reading(ran: &Ran<Table>, measuring: &Measuring<'_>, request: Request
         workflow: declared.workflow.clone(),
         again: measuring.again,
         measure: measuring.name.to_string(),
+        slice,
         base: None,
         steps: Vec::new(),
         jobs: jobs_read(&ran.jobs, &declared.runner, &[]),
@@ -787,6 +802,7 @@ fn reading(
         commit: request.commit.to_string(),
         workflow: workflow.to_string(),
         again: request.again,
+        slice: 0,
         measure: String::new(),
         base: None,
         steps,
@@ -936,10 +952,84 @@ pub(super) struct Measuring<'a> {
     pub(super) name: &'a str,
     pub(super) declared: &'a Measurement,
     pub(super) set: &'a BTreeMap<String, String>,
+    /// The resolution of each metric the request sets in place of the declaration's.
+    pub(super) resolution: &'a BTreeMap<String, Resolution>,
     pub(super) place: usize,
     /// How many entries of the request before this one name the same measurement: what tells the runs of one request apart
     /// that are of one measurement.
     pub(super) again: u32,
+}
+
+impl Measuring<'_> {
+    /// What its rows are judged by: the reference, the twin, the other sides in the declaration's order, and each
+    /// metric, in the order of the declaration's, with the resolution in force: the request's, else the declaration's,
+    /// else none.
+    fn rule(&self) -> comparing::Declared {
+        let declared = self.declared;
+        comparing::Declared {
+            reference: declared.reference.clone(),
+            twin: declared.twin.clone(),
+            others: (declared.sides.iter())
+                .filter(|side| **side != declared.reference && **side != declared.twin)
+                .cloned()
+                .collect(),
+            metrics: (declared.metrics.keys())
+                .map(|name| comparing::Metric {
+                    name: name.clone(),
+                    resolution: (self.resolution.get(name))
+                        .or_else(|| declared.resolution.get(name))
+                        .map(|part| part.0),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// What a slice is run for: the measurement, the commit the work's change began from, the request, and the metrics
+/// that decide for it.
+struct Of<'a> {
+    measuring: &'a Measuring<'a>,
+    base: &'a str,
+    request: Request<'a>,
+    deciding: &'a [String],
+}
+
+/// A slice that ran: what it asked for, what its run came to, and the turn it took on its machine, none where it ran
+/// on GitHub's own.
+struct SliceRan {
+    asked: Slice,
+    ran: Ran<Table>,
+    hold: Option<MachineHold>,
+}
+
+/// How a slice that ends the measurement ended: its number from 0, how its run ended, and whether its file could not be
+/// read.
+#[derive(Clone, Copy)]
+struct SliceEnd {
+    number: u32,
+    how: RunEnd,
+    unread: bool,
+}
+
+/// Why a measurement stopped.
+#[derive(Clone, Copy)]
+enum Stopped {
+    /// Every piece ended, and none at the last look for want of time for a further slice of it.
+    Ended,
+    /// No piece goes on, and the last look ended one as a further slice of it would not end in the time left.
+    Time,
+    /// A slice did not finish with every job passed, or gave no file the engine could read.
+    Slice(SliceEnd),
+}
+
+/// What the slices of a measurement came to: the comparisons, why it stopped, the rule they were judged by, and the time
+/// its slices may take together and what was left of it.
+struct Ended<'a> {
+    judged: &'a comparing::Judged,
+    stopped: Stopped,
+    rule: &'a comparing::Declared,
+    left: Duration,
+    limit: Duration,
 }
 
 impl<A: Api> GitHub<A> {
@@ -1041,8 +1131,9 @@ impl<A: Api> GitHub<A> {
 
     /// The measurements a request names as the project declares them, or why the request cannot be run, in the words of
     /// the tool's file, every reason at once, each once: the project declares no measurement; it declares none of a
-    /// name named; a measurement named is set an input it does not let an agent set; or it runs on a machine the
-    /// installation lacks. A request that names none does not ask this.
+    /// name named; a measurement named is set an input it does not let an agent set, or a resolution of a metric it does
+    /// not have or that is no part above 0 and under 1; or it runs on a machine the installation lacks. A request that
+    /// names none does not ask this.
     pub(super) fn measurements<'a>(
         &'a self,
         ci: Option<&'a Ci>,
@@ -1091,6 +1182,27 @@ impl<A: Api> GitHub<A> {
                 ));
                 continue;
             }
+            let metrics: Vec<String> = measurement.metrics.keys().map(|metric| format!("`{metric}`")).collect();
+            let wrong: Vec<String> = (asked.resolution.iter())
+                .filter_map(|(metric, part)| match () {
+                    () if !measurement.metrics.contains_key(metric) => Some(fill(
+                        &words.resolution_no_metric,
+                        &[("metric", metric), ("metrics", &metrics.join(", "))],
+                    )),
+                    () if !part.is_a_part() => Some(fill(
+                        &words.resolution_no_part,
+                        &[("metric", metric), ("value", &part.0.to_string())],
+                    )),
+                    () => None,
+                })
+                .collect();
+            if !wrong.is_empty() {
+                refuse(fill(
+                    &words.resolution_refused,
+                    &[("name", name), ("why", &wrong.join("; "))],
+                ));
+                continue;
+            }
             if let Some(missing) = self.runner_missing(&measurement.runner)? {
                 refuse(missing);
                 continue;
@@ -1099,6 +1211,7 @@ impl<A: Api> GitHub<A> {
                 name,
                 declared: measurement,
                 set: &asked.inputs,
+                resolution: &asked.resolution,
                 place,
                 again: named[..place].iter().filter(|before| before.name == asked.name).count() as u32,
             });
@@ -1109,8 +1222,8 @@ impl<A: Api> GitHub<A> {
         })
     }
 
-    /// The machines this project's measurements run on that one measurement at a time runs on, each once: every runner
-    /// they name but GitHub's own machines.
+    /// The machines this project's measurements run on that one slice of a measurement at a time runs on, each once:
+    /// every runner they name but GitHub's own machines.
     pub(super) fn measured_on(&self) -> Vec<String> {
         let ci = self.config.ci.as_ref();
         let mut machines: Vec<String> = (ci.into_iter().flat_map(|ci| ci.measure.values()))
@@ -1142,11 +1255,13 @@ impl<A: Api> GitHub<A> {
         Ok(going)
     }
 
-    /// Runs the measurement on the commit, pushed already, and says what became of it; none where it was told to stop.
-    /// Its workflow is run by its file on main, given the inputs its declaration gives, the commit, the commit the
-    /// work's change began from and the call filled in, and those the request sets. On a machine of the project's own
-    /// the run waits for its turn first, and holds it until its result is read; a run the request asked for before,
-    /// which GitHub lists, is on the machine already and takes no turn.
+    /// Runs the measurement on the commit, pushed already, in slices, and says what became of it; none where it was told
+    /// to stop. The first slice runs 6 rounds of every piece; after each, the comparisons are judged
+    /// ([`comparing::judge`]), and the next slice, as many rounds again of the pieces still measured, is asked for
+    /// where one goes on and the time its declaration lets the slices take together leaves room for it. A slice whose
+    /// run did not finish with every job passed, or whose file could not be read, ends the measurement, the comparisons
+    /// as the slices before it left them. The engine started again finds each slice's run by its call, reads it again,
+    /// and so asks for the same next slice: no run is asked for twice.
     pub(super) async fn run_measurement(
         &self,
         measuring: &Measuring<'_>,
@@ -1160,15 +1275,118 @@ impl<A: Api> GitHub<A> {
         let said = (tool.measurement.as_ref()).ok_or("the words of run_tests have no [measurement]")?;
         let key = format!("ci.measure.{}.too_long", measuring.name);
         let limit = flow::agents::span(&declared.too_long).map_err(|why| format!("{key}: {why}"))?;
-        let asking = format!(
+        let rule = measuring.rule();
+        let deciding: Vec<String> = (rule.metrics.iter())
+            .filter(|metric| metric.resolution.is_some())
+            .map(|metric| metric.name.clone())
+            .collect();
+        let mut ran: Vec<SliceRan> = Vec::new();
+        let mut read: Vec<comparing::Slice> = Vec::new();
+        let mut used = Duration::ZERO;
+        let mut asked = Slice {
+            first: 1,
+            rounds: comparing::FIRST,
+            pieces: Vec::new(),
+        };
+        let (judged, stopped) = loop {
+            let number = ran.len() as u32;
+            let left = limit.saturating_sub(used);
+            let of = Of {
+                measuring,
+                base,
+                request,
+                deciding: &deciding,
+            };
+            let Some(slice) = self.run_slice(&of, &asked, number, left, stop).await? else {
+                return Ok(None);
+            };
+            // The slice's time is its jobs' from their start to their end, as GitHub keeps them, which a slice read again
+            // after the engine started again gives the same.
+            let seconds: u64 = slice.ran.jobs.iter().filter_map(|job| job.took).sum();
+            used += Duration::from_secs(seconds);
+            let how = how_ended(&slice.ran);
+            let rows = match (&slice.ran.results, how) {
+                (Ok(table), RunEnd::Finished) => Some(table.rows.clone()),
+                // default: a run that did not finish, or whose file could not be read, gives no rows to judge; the
+                // measurement ends at it, and the result says how its run ended and why its file was not read.
+                _ => None,
+            };
+            let unread = slice.ran.results.is_err();
+            ran.push(slice);
+            let Some(rows) = rows else {
+                let end = SliceEnd { number, how, unread };
+                break (comparing::judge(&rule, &read, limit.as_secs_f64()), Stopped::Slice(end));
+            };
+            read.push(comparing::Slice {
+                rows,
+                seconds: seconds as f64,
+            });
+            let judged = comparing::judge(&rule, &read, limit.as_secs_f64());
+            match &judged.next {
+                Some(next) => {
+                    asked = Slice {
+                        first: next.first,
+                        rounds: next.rounds,
+                        pieces: next.pieces.clone(),
+                    };
+                }
+                None => {
+                    let stopped = if judged.time_ran_out {
+                        Stopped::Time
+                    } else {
+                        Stopped::Ended
+                    };
+                    break (judged, stopped);
+                }
+            }
+        };
+        let ended = Ended {
+            judged: &judged,
+            stopped,
+            rule: &rule,
+            left: limit.saturating_sub(used),
+            limit,
+        };
+        Ok(Some(measured(
+            words,
+            said,
+            measuring,
+            request.commit,
+            base,
+            &ran,
+            &ended,
+        )))
+    }
+
+    /// Runs one slice of the measurement, the `number`th from 0, and gives what its run came to with the turn it took;
+    /// none where it was told to stop. Its workflow is run by its file on main, given the inputs its declaration gives,
+    /// the commit, the commit the work's change began from, the call and the slice filled in, and those the request
+    /// sets, and may take `limit`. On a machine of the project's own the run waits for its turn first, and holds it
+    /// until its result is read, so that a measurement that waits takes the machine between two slices of another; a
+    /// run the request asked for before, which GitHub lists, is on the machine already and takes no turn.
+    async fn run_slice(
+        &self,
+        of: &Of<'_>,
+        slice: &Slice,
+        number: u32,
+        limit: Duration,
+        stop: &Stop,
+    ) -> Result<Option<SliceRan>, Failed> {
+        let (measuring, request) = (of.measuring, of.request);
+        let declared = measuring.declared;
+        let mut asking = format!(
             "{}/measurement/{}/{}",
             declared.workflow, measuring.place, measuring.name
         );
+        // The first slice is asked for as a measurement's one run was before it ran in slices.
+        if number > 0 {
+            asking.push_str(&format!("/slice/{number}"));
+        }
         let call = self.call(request, &asking);
         let plan = Plan {
             workflow: &declared.workflow,
             results: &declared.artifact,
-            inputs: declared.inputs_of(request.commit, base, &call, measuring.set),
+            inputs: declared.inputs_of(request.commit, of.base, &call, slice, measuring.set),
             call,
             limit,
             runner: &declared.runner,
@@ -1226,7 +1444,12 @@ impl<A: Api> GitHub<A> {
                 _turn: turn,
             }
         });
-        let Some(ran) = self.execute(&plan, request.commit, stop, &Metrics(declared)).await? else {
+        let reader = Metrics {
+            declared,
+            slice,
+            deciding: of.deciding,
+        };
+        let Some(ran) = self.execute(&plan, request.commit, stop, &reader).await? else {
             if let Some(record) = record.as_mut() {
                 // default: where the clock cannot be read the end is not known, and no turn is kept for it.
                 let _ = record.end(HoldEnd::Stopped);
@@ -1238,16 +1461,12 @@ impl<A: Api> GitHub<A> {
             None => None,
         };
         drop(held);
-        stop.timed(measure_reading(&ran, measuring, request));
-        Ok(Some(measured(
-            words,
-            said,
-            measuring,
-            request.commit,
-            base,
-            &ran,
-            hold.as_ref(),
-        )))
+        stop.timed(measure_reading(&ran, measuring, request, number));
+        Ok(Some(SliceRan {
+            asked: slice.clone(),
+            ran,
+            hold,
+        }))
     }
 
     /// Why the check before a merge cannot run the project's full workflows, in the words of the check's file, or those
@@ -2716,14 +2935,14 @@ impl RunEnd {
         }
     }
 
-    /// Why the measurement stopped, in words for the agent.
+    /// How a slice's run that ends the measurement ended, in words for the agent.
     fn said(self, said: &MeasurementWords) -> &str {
         match self {
-            RunEnd::Finished => &said.end_finished,
-            RunEnd::JobFailed => &said.end_job_failed,
-            RunEnd::Cancelled => &said.end_cancelled,
-            RunEnd::OverLimit => &said.end_over_limit,
-            RunEnd::Unended => &said.end_unended,
+            RunEnd::Finished => &said.how_unread,
+            RunEnd::JobFailed => &said.how_job_failed,
+            RunEnd::Cancelled => &said.how_cancelled,
+            RunEnd::OverLimit => &said.how_over_limit,
+            RunEnd::Unended => &said.how_unended,
         }
     }
 }
@@ -2739,49 +2958,188 @@ fn how_ended(ran: &Ran<Table>) -> RunEnd {
     }
 }
 
-/// What a measurement held of its machine and why it stopped, in words for the agent, from what the engine kept of its
-/// turn (`hold`; none where the measurement ran on a machine of the host's own, which it shares with none).
-fn held_said(said: &MeasurementWords, how: RunEnd, hold: Option<&MachineHold>) -> String {
-    let end = how.said(said);
-    let length = |from: work::Time, to: work::Time| super::span(Duration::from_millis(to.0.saturating_sub(from.0)));
-    match hold {
-        None => fill(&said.held_hosted, &[("end", end)]),
-        Some(hold) => match hold.began {
-            None => fill(&said.held_already_running, &[("machine", &hold.machine), ("end", end)]),
-            Some(began) => {
-                let cores = match hold.cores {
-                    Some(cores) => fill(&said.cores, &[("cores", &cores.to_string())]),
-                    None => said.cores_unknown.clone(),
-                };
-                fill(
-                    &said.held,
-                    &[
-                        ("machine", &hold.machine),
-                        ("waited", &length(hold.asked, began)),
-                        ("held", &length(began, hold.ended)),
-                        ("cores", &cores),
-                        ("end", end),
-                    ],
-                )
-            }
-        },
+/// What a measurement held of its machine and why it stopped, in words for the agent, from what the engine kept of each
+/// slice's turn: on a machine of the host's own, which it shares with none, nothing; else the turns its slices took,
+/// their waits and holds together, and the slices whose runs were on the machine already, which took none.
+fn held_said(said: &MeasurementWords, declared: &Measurement, ran: &[SliceRan], ended: &Ended<'_>) -> String {
+    let end = match ended.stopped {
+        Stopped::Ended => said.end_every.clone(),
+        Stopped::Time => fill(
+            &said.end_time,
+            &[("left", &super::span(ended.left)), ("limit", &super::span(ended.limit))],
+        ),
+        Stopped::Slice(end) => {
+            let how = match end.unread && matches!(end.how, RunEnd::Finished) {
+                true => &said.how_unread,
+                false => end.how.said(said),
+            };
+            fill(
+                &said.end_slice,
+                &[("slice", &(end.number + 1).to_string()), ("how", how)],
+            )
+        }
+    };
+    let stopped = fill(&said.stopped, &[("end", &end)]);
+    if declared.runner == HOSTED {
+        return format!("{} {stopped}", said.held_hosted);
+    }
+    let mut parts = Vec::new();
+    let turns: Vec<(&MachineHold, work::Time)> = (ran.iter().filter_map(|slice| slice.hold.as_ref()))
+        .filter_map(|hold| hold.began.map(|began| (hold, began)))
+        .collect();
+    if let Some((first, _)) = turns.first() {
+        let (mut waited, mut held) = (0u64, 0u64);
+        for (hold, began) in &turns {
+            waited += began.0.saturating_sub(hold.asked.0);
+            held += hold.ended.0.saturating_sub(began.0);
+        }
+        let cores = match first.cores {
+            Some(cores) => fill(&said.cores, &[("cores", &cores.to_string())]),
+            None => said.cores_unknown.clone(),
+        };
+        parts.push(fill(
+            &said.held,
+            &[
+                ("machine", &first.machine),
+                ("turns", &turns.len().to_string()),
+                ("waited", &super::span(Duration::from_millis(waited))),
+                ("held", &super::span(Duration::from_millis(held))),
+                ("cores", &cores),
+            ],
+        ));
+    }
+    let already: Vec<String> = (ran.iter().enumerate())
+        .filter(|(_, slice)| slice.hold.as_ref().is_some_and(|hold| hold.began.is_none()))
+        .map(|(number, _)| (number + 1).to_string())
+        .collect();
+    if !already.is_empty() {
+        parts.push(fill(
+            &said.held_already_running,
+            &[("machine", &declared.runner), ("slices", &already.join(", "))],
+        ));
+    }
+    parts.push(stopped);
+    parts.join(" ")
+}
+
+/// A number as the result says it: at most six decimals, with no zeros at its end.
+fn number(value: f64) -> String {
+    let text = format!("{value:.6}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    match text {
+        "-0" => "0".to_string(),
+        _ => text.to_string(),
     }
 }
 
-/// What became of a measurement's run, in words for the agent: a line of its run, saying whether every job of it
-/// passed; each job, with how it ended, and beneath one that failed the end of what its failed step printed; and what
-/// it measured, its file's lines as the file holds them, with each metric's unit, or why what it measured is not known.
+/// A part as parts in a hundred: `0.02` is 2.
+fn hundred(part: f64) -> String {
+    number(part * 100.0)
+}
+
+/// What a ratio is off 1, in parts in a hundred, with its sign, to two decimals.
+fn off_one(ratio: f64) -> String {
+    format!("{:+.2}", (ratio - 1.0) * 100.0)
+}
+
+/// A comparison's line, or its twin's: the piece, the metric, the side over the reference, the rounds, the two medians
+/// with the metric's unit, the interval in parts in a hundred off 1 or why it has none, and what it came to.
+fn comparison_said(
+    said: &MeasurementWords,
+    declared: &Measurement,
+    rule: &comparing::Declared,
+    comparison: &comparing::Comparison,
+) -> String {
+    use comparing::State;
+    let metric = &comparison.metric;
+    // default: every comparison is of a metric the declaration names, which has a unit.
+    let unit = declared.metrics.get(metric).map_or("", String::as_str);
+    let medians = fill(
+        &said.medians,
+        &[
+            ("reference", &number(comparison.medians.0)),
+            ("side", &number(comparison.medians.1)),
+            ("unit", unit),
+        ],
+    );
+    let interval = match comparison.interval {
+        Some((low, high)) => fill(&said.interval, &[("low", &off_one(low)), ("high", &off_one(high))]),
+        None => {
+            let ratios = comparison.rounds - comparison.unratioed;
+            let unratioed = match comparison.unratioed {
+                0 => String::new(),
+                n => fill(&said.unratioed, &[("unratioed", &n.to_string())]),
+            };
+            fill(
+                &said.no_interval,
+                &[
+                    ("ratios", &ratios.to_string()),
+                    ("rounds", &comparison.rounds.to_string()),
+                    ("unratioed", &unratioed),
+                ],
+            )
+        }
+    };
+    let resolution = (rule.metrics.iter())
+        .find(|m| m.name == *metric)
+        .and_then(|m| m.resolution);
+    let estimate = |text: &str| match comparison.estimate {
+        Some(estimate) => fill(
+            text,
+            &[
+                ("rounds", &estimate.rounds.to_string()),
+                ("time", &super::span(Duration::from_secs_f64(estimate.seconds.max(0.0)))),
+            ],
+        ),
+        None => String::new(),
+    };
+    let state = match comparison.state {
+        State::Higher => said.state_higher.clone(),
+        State::Lower => said.state_lower.clone(),
+        // default: a comparison within its resolution is of a deciding metric, which has one.
+        State::Within => fill(&said.state_within, &[("part", &hundred(resolution.unwrap_or(0.0)))]),
+        State::Biased => said.state_biased.clone(),
+        State::Beyond => estimate(&said.state_beyond),
+        State::Unresolved => estimate(&said.state_unresolved),
+        State::Going => said.state_going.clone(),
+        State::Reported => said.state_reported.clone(),
+        State::Twin(Some(true)) => said.twin_holds.clone(),
+        State::Twin(Some(false)) => said.twin_off.clone(),
+        State::Twin(None) => said.twin_none.clone(),
+    };
+    fill(
+        &said.comparison,
+        &[
+            ("piece", &comparison.piece),
+            ("metric", metric),
+            ("side", &comparison.side),
+            ("reference", &rule.reference),
+            ("rounds", &comparison.rounds.to_string()),
+            ("medians", &medians),
+            ("interval", &interval),
+            ("state", &state),
+        ],
+    )
+}
+
+/// What became of a measurement, in words for the agent: a line of its slices and rounds, saying whether every job of
+/// them passed; what it held of its machine and why it stopped; the resolution each deciding metric is judged by, and
+/// who set it; a line for each comparison and each twin's; how many comparisons ended as changed and how many chance
+/// gives; each slice's jobs, with how each ended, and beneath one that failed the end of what its failed step printed;
+/// and last, what each slice measured, its file's lines as the file holds them, so that the bound of a result cuts them
+/// first.
 fn measured(
     words: &ResultWords,
     said: &MeasurementWords,
     measuring: &Measuring<'_>,
     commit: &str,
     base: &str,
-    ran: &Ran<Table>,
-    hold: Option<&MachineHold>,
+    ran: &[SliceRan],
+    ended: &Ended<'_>,
 ) -> String {
     let declared = measuring.declared;
-    let came = match ran.jobs.iter().any(red_job) {
+    let judged = ended.judged;
+    let came = match (ran.iter()).any(|slice| slice.ran.jobs.iter().any(red_job)) {
         true => &said.came_failed,
         false => &said.came_passed,
     };
@@ -2792,33 +3150,90 @@ fn measured(
             ("workflow", &declared.workflow),
             ("commit", commit),
             ("base", base),
-            ("url", &ran.run.url),
+            ("slices", &ran.len().to_string()),
+            ("rounds", &judged.rounds.to_string()),
             ("came", came),
         ],
     );
-    let mut lines = vec![head, held_said(said, how_ended(ran), hold)];
-    let ends: Vec<&StepEnd> = ran.ends.iter().collect();
-    let jobs: Vec<String> = ran.jobs.iter().map(|job| job_said(words, job, &ends, None)).collect();
-    if !jobs.is_empty() {
-        lines.push(format!("{}\n{}", words.jobs_title, jobs.join("\n")));
+    let mut lines = vec![head, held_said(said, declared, ran, ended)];
+    let resolutions: Vec<String> = (ended.rule.metrics.iter())
+        .filter_map(|metric| {
+            let part = hundred(metric.resolution?);
+            let name = metric.name.as_str();
+            Some(match (measuring.resolution.get(name), declared.resolution.get(name)) {
+                (None, _) => fill(&said.resolution, &[("metric", name), ("part", &part)]),
+                (Some(_), Some(declared)) => fill(
+                    &said.resolution_set,
+                    &[("metric", name), ("part", &part), ("declared", &hundred(declared.0))],
+                ),
+                (Some(_), None) => fill(&said.resolution_set_none, &[("metric", name), ("part", &part)]),
+            })
+        })
+        .collect();
+    if !resolutions.is_empty() {
+        lines.push(resolutions.join("\n"));
     }
-    lines.push(match &ran.results {
-        Ok(table) => {
-            let units: Vec<String> = (declared.metrics.iter())
-                .map(|(metric, unit)| fill(&said.unit, &[("metric", metric), ("unit", unit)]))
-                .collect();
-            fill(
+    if !judged.comparisons.is_empty() {
+        let compared: Vec<String> = (judged.comparisons.iter())
+            .map(|comparison| comparison_said(said, declared, ended.rule, comparison))
+            .collect();
+        lines.push(format!("{}\n{}", said.comparisons_title, compared.join("\n")));
+        if judged.deciding > 0 {
+            lines.push(fill(
+                &said.counts,
+                &[
+                    ("changed", &judged.changed().to_string()),
+                    ("deciding", &judged.deciding.to_string()),
+                    ("off", &judged.twins_off(ended.rule).to_string()),
+                    ("chance", &format!("{:.2}", judged.chance)),
+                ],
+            ));
+        }
+    }
+    for (number, slice) in ran.iter().enumerate() {
+        let ends: Vec<&StepEnd> = slice.ran.ends.iter().collect();
+        let jobs: Vec<String> = (slice.ran.jobs.iter())
+            .map(|job| job_said(words, job, &ends, None))
+            .collect();
+        let pieces = match slice.asked.pieces.is_empty() {
+            true => String::new(),
+            false => fill(&said.pieces, &[("pieces", &slice.asked.pieces.join(", "))]),
+        };
+        let last = slice.asked.first + slice.asked.rounds - 1;
+        lines.push(fill(
+            &said.slice_jobs,
+            &[
+                ("slice", &(number + 1).to_string()),
+                ("first", &slice.asked.first.to_string()),
+                ("last", &last.to_string()),
+                ("pieces", &pieces),
+                ("url", &slice.ran.run.url),
+                ("jobs", &jobs.join("\n")),
+            ],
+        ));
+    }
+    let units: Vec<String> = (declared.metrics.iter())
+        .map(|(metric, unit)| fill(&said.unit, &[("metric", metric), ("unit", unit)]))
+        .collect();
+    let mut wrote = vec![fill(
+        &said.measured_title,
+        &[("file", &declared.file), ("units", &units.join(&said.units_join))],
+    )];
+    for (number, slice) in ran.iter().enumerate() {
+        let slice_number = (number + 1).to_string();
+        wrote.push(match &slice.ran.results {
+            Ok(table) => fill(
                 &said.measured,
                 &[
-                    ("rows", &table.rows.to_string()),
-                    ("file", &declared.file),
-                    ("units", &units.join(&said.units_join)),
+                    ("slice", &slice_number),
+                    ("rows", &table.rows.len().to_string()),
                     ("table", &output::fenced(&table.text)),
                 ],
-            )
-        }
-        Err(why) => fill(&said.unreadable, &[("why", why)]),
-    });
+            ),
+            Err(why) => fill(&said.unreadable, &[("slice", &slice_number), ("why", why)]),
+        });
+    }
+    lines.push(wrote.join("\n"));
     lines.join("\n\n")
 }
 

@@ -381,11 +381,12 @@ async fn a_call_given_again_while_its_measurement_goes_on_waits_for_that_run_and
     let said = said.unwrap().expect("nothing stopped it");
     let ran = format!("The measurement compare ran measure.yml on the commit {head}, whose change began from ");
     assert!(said.starts_with(&ran), "{said}");
+    assert!(said.contains("every job of every slice passed."), "{said}");
     assert!(
-        said.contains("(https://github.example/actions/runs/1000): every job of it passed."),
+        said.contains("The jobs of slice 1, rounds 1 to 6 (https://github.example/actions/runs/1000):"),
         "{said}"
     );
-    assert!(said.contains("It wrote 2 rows to bench.csv"), "{said}");
+    assert!(said.contains("Slice 1, 18 rows:"), "{said}");
     let waited = waited.unwrap().expect("nothing stopped it");
     assert!(
         waited.contains("(https://github.example/actions/runs/1001)"),
@@ -430,8 +431,8 @@ async fn a_call_given_again_while_its_measurement_goes_on_says_its_turn_ended_un
     let said = said.unwrap().expect("nothing stopped it");
     assert!(
         said.contains(
-            "Its run was on the machine 14900k already when it was asked for, so it took no turn and how long it held \
-             the machine is not known; it stopped because its run finished and every job of it passed."
+            "The runs of slice(s) 1 were on the machine 14900k already when they were asked for, so they took no \
+             turn, and how long they held it is not known. It stopped because every piece ended."
         ),
         "{said}"
     );

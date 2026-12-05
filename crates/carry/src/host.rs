@@ -414,12 +414,16 @@ pub struct Named {
     pub lock: bool,
 }
 
-/// A measurement an agent names: the name the project's declaration gives it, and the inputs of its workflow the agent
-/// sets, each by its name with its value.
+/// A measurement an agent names: the name the project's declaration gives it, the inputs of its workflow the agent
+/// sets, each by its name with its value, and the resolution of each metric the agent sets in place of the
+/// declaration's, as a part of the reference's value: finer or coarser than the declaration's, or given to a metric the
+/// declaration only reports. The host refuses one of no metric of the measurement, or that is no part above 0 and
+/// under 1.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Measure {
     pub name: String,
     pub inputs: std::collections::BTreeMap<String, String>,
+    pub resolution: std::collections::BTreeMap<String, flow::agents::Resolution>,
 }
 
 impl Named {

@@ -864,9 +864,10 @@ CREATE TABLE machines (
 -- commit, workflow and measurement is kept once; the check before a merge asks for each of the project's full workflows
 -- under one asking, so it has a run for each. The check asks for the same tests of one commit again where a test it is
 -- judging for its time took longer than the project's limit, and each such run is told from the one before it by `again`:
--- none for the run first asked for, and one more for each run again, so that the same asking, source, commit, workflow,
--- measurement and `again` is kept once; a call that names the same measurement more than once has `again` count its
--- entries, so that each is a run of its own. A run of the fast workflow
+-- none for the run first asked for, and one more for each run again; a call that names the same measurement more than
+-- once has `again` count its entries, so that each is a run of its own. A measurement runs in slices, each a run of its
+-- own: `slice` says which slice of the measurement's runs a run is, from 0, and is 0 for every other run. So the same
+-- asking, source, commit, workflow, measurement, `again` and `slice` is kept once. A run of the fast workflow
 -- says the commit of main its commit stood on: the newest commit of main its commit contains, `base_commit`, when that
 -- commit was made, `base_time`, and the work whose merge made it, `base_work`, from the work line of the commit's message;
 -- all three are null for a run that stood on no known commit of main, and `base_work` for a commit whose message names
@@ -890,6 +891,7 @@ CREATE TABLE timed (
     base_time INTEGER,
     base_work INTEGER,
     measure TEXT NOT NULL DEFAULT '',
+    slice INTEGER NOT NULL DEFAULT 0,
     UNIQUE (work, at),
     UNIQUE (project, workflow, asking, commit_id),
     CHECK (
@@ -972,8 +974,8 @@ CREATE TABLE reported_slow_steps (
     PRIMARY KEY (base, command, step, unit, machine)
 );
 
--- Each time a measurement of a work asked for the turn on a machine that one measurement at a time runs on, and what came
--- of it, as the engine saw it: the work, what asked for it (`asking`, as in `timed`), the measurement's name and `again`
+-- Each time a slice of a measurement of a work asked for the turn on a machine that one slice at a time runs on, and what
+-- came of it, as the engine saw it: the work, what asked for it (`asking`, as in `timed`), the measurement's name and `again`
 -- (as in `timed`, which tell the entries of one call apart), the machine (the runner label the projects declare), when it
 -- asked (`asked`) and when it took the turn (`began`, NULL where it never did: it was told to stop or failed while it
 -- waited, or its run was on the machine already when it was asked), when it ended (`ended`), the cores its workflow times

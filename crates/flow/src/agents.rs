@@ -1190,13 +1190,57 @@ pub const MEASURED_BASE: &str = "{base}";
 /// What the engine fills in the inputs a measurement's declaration gives its workflow: a value only the request that
 /// asks for the run knows, which the run's name must hold, so that the engine finds the run it asked for.
 pub const MEASURED_CALL: &str = "{call}";
+/// What the engine fills in the inputs a measurement's declaration gives its workflow: the number of the slice's first
+/// round, counted from 1 over the whole measurement.
+pub const MEASURED_FIRST: &str = "{first}";
+/// What the engine fills in the inputs a measurement's declaration gives its workflow: how many rounds the slice runs.
+pub const MEASURED_ROUNDS: &str = "{rounds}";
+/// What the engine fills in the inputs a measurement's declaration gives its workflow: the pieces the slice measures,
+/// apart by spaces; empty for every piece, as in the first slice.
+pub const MEASURED_PIECES: &str = "{pieces}";
+
+/// What the engine fills, each in some input of a measurement's declaration, with why each must be in one.
+const MEASURED_NEEDED: [(&str, &str); 5] = [
+    (MEASURED_CALL, "by which the engine finds the run it asked for"),
+    (MEASURED_COMMIT, "which is what is measured"),
+    (MEASURED_FIRST, "the number of the slice's first round"),
+    (MEASURED_ROUNDS, "how many rounds the slice runs"),
+    (MEASURED_PIECES, "the pieces the slice measures"),
+];
+
+/// The resolution of a metric: the part of the reference's value its comparisons tell, above 0 and under 1, as a
+/// declaration or a request writes it, such as `0.02` for 2 in a hundred. It is compared as the number it is: what reads
+/// one refuses one that is no number above 0 and under 1, so that none kept is NaN, and equality is an equivalence.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(transparent)]
+pub struct Resolution(pub f64);
+
+impl Eq for Resolution {}
+
+impl Resolution {
+    /// Whether it is a part: above 0 and under 1.
+    pub fn is_a_part(self) -> bool {
+        self.0 > 0.0 && self.0 < 1.0
+    }
+}
+
+/// A slice of a measurement's rounds, as the engine asks its workflow for one: its first round, counted from 1 over
+/// the whole measurement, how many rounds it runs, and the pieces it measures, none for every piece.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Slice {
+    pub first: u32,
+    pub rounds: u32,
+    pub pieces: Vec<String>,
+}
 
 /// A measurement an agent may name to `run_tests` (`[ci.measure.<name>]` of the declaration): a workflow run by hand on
 /// its file on the main branch, given the inputs the declaration gives it and those of the inputs it leaves open that
-/// the agent sets, which uploads what it measured as a CSV file in an artifact: a header line naming the columns, then
-/// a row for each thing measured. The columns the declaration names as metrics each hold a number in every row; every
-/// other column says what the row measured. On a machine of the project's own, one measurement runs at a time, and the
-/// step of its workflow that times takes the machine's gate first (`runner/measure-gate.sh`, `docs/installing.md`).
+/// the agent sets, which uploads what it measured as a CSV file in an artifact. The engine runs it in slices, each a
+/// run of the workflow that runs some rounds of some pieces, and judges each piece after each slice by the interval of
+/// its ratios over the reference side (`carry::comparing`). The file has the columns `side`, `round`, `piece` and
+/// `took` (the seconds the row took by the clock), then each metric: one row for each side, round and piece the slice
+/// ran. On a machine of the project's own, one measurement runs at a time, each slice taking its turn, and the step of
+/// its workflow that times takes the machine's gate first (`runner/measure-gate.sh`, `docs/installing.md`).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Measurement {
     /// What it measures, which an agent is told beside its name.
@@ -1204,14 +1248,29 @@ pub struct Measurement {
     /// The workflow, by its file's name, always run by its file on the main branch.
     pub workflow: String,
     /// Where it runs, as for the fast workflow: `github`, GitHub's own machines, where each run has a machine of its
-    /// own; or the label of a self-hosted runner, a machine on which the engine runs one measurement at a time, of
-    /// whatever project.
+    /// own; or the label of a self-hosted runner, a machine on which the engine runs one slice of a measurement at a
+    /// time, of whatever project.
     pub runner: String,
-    /// How long a run may take once it has started, such as `3h`: one not complete by then is cancelled and said so.
-    /// The wait for the machine, and for a runner, is not counted.
+    /// How long all the runs of one measurement may take together, its slices', such as `1h`: a slice that would not
+    /// end within what is left is not asked for, and a run not complete by then is cancelled and said so. The wait for
+    /// the machine, and for a runner, is not counted.
     pub too_long: String,
+    /// The names its rows give the sides it compares, at least three: the reference, the twin and each side compared
+    /// with them.
+    pub sides: Vec<String>,
+    /// The side of `sides` every other is compared with, as the ratio of its value over this side's.
+    pub reference: String,
+    /// The side of `sides` that is a second copy of the reference, the control: its ratios over the reference's are the
+    /// measurement's own noise, and an interval of them that holds no 1 at two looks running ends a piece with no
+    /// conclusion.
+    pub twin: String,
+    /// The part of the reference's value each metric that decides is to be told to, such as `0.02`: a piece is measured
+    /// until each of its comparisons of these metrics is told apart or known to lie within it. A metric of `metrics`
+    /// that has none is reported, and decides nothing.
+    pub resolution: BTreeMap<String, Resolution>,
     /// The inputs the workflow is always given, each by its name with its value: a text in which the engine fills
-    /// [`MEASURED_COMMIT`], [`MEASURED_BASE`] and [`MEASURED_CALL`], and nothing else. One of them holds the call.
+    /// [`MEASURED_COMMIT`], [`MEASURED_BASE`], [`MEASURED_CALL`], [`MEASURED_FIRST`], [`MEASURED_ROUNDS`] and
+    /// [`MEASURED_PIECES`], and nothing else. Each but the base is in one of them.
     pub inputs: BTreeMap<String, String>,
     /// The inputs an agent may set, by their names as the workflow takes them; one it does not set takes the workflow's
     /// own default.
@@ -1230,19 +1289,29 @@ pub struct Measurement {
 }
 
 impl Measurement {
-    /// What the workflow is given: each input the declaration gives, filled with the commit measured, the commit it is
-    /// measured against and the call, then each the agent set, as it set it; in the order of their names, each once.
+    /// What the workflow is given for a slice: each input the declaration gives, filled with the commit measured, the
+    /// commit it is measured against, the call and the slice, then each the agent set, as it set it; in the order of
+    /// their names, each once.
     pub fn inputs_of(
         &self,
         commit: &str,
         base: &str,
         call: &str,
+        slice: &Slice,
         set: &BTreeMap<String, String>,
     ) -> Vec<(String, String)> {
+        let (first, rounds, pieces) = (
+            slice.first.to_string(),
+            slice.rounds.to_string(),
+            slice.pieces.join(" "),
+        );
         let given = (self.inputs.iter()).map(|(name, value)| {
             let value = (value.replace(MEASURED_COMMIT, commit))
                 .replace(MEASURED_BASE, base)
-                .replace(MEASURED_CALL, call);
+                .replace(MEASURED_CALL, call)
+                .replace(MEASURED_FIRST, &first)
+                .replace(MEASURED_ROUNDS, &rounds)
+                .replace(MEASURED_PIECES, &pieces);
             (name.clone(), value)
         });
         let set = (set.iter()).map(|(name, value)| (name.clone(), value.clone()));
@@ -1251,9 +1320,11 @@ impl Measurement {
 
     /// What is wrong with the measurement of this name, each in words with its key: a name or an input's name that
     /// holds other than letters, digits, `_` and `-`; a time limit that is no time; an input given that names a place
-    /// other than the three the engine fills; none that holds the call, by which the engine finds the run, or the
-    /// commit, which is what is measured; an input both given and left open; no metric; and a workflow, artifact or
-    /// file not named.
+    /// other than those the engine fills; none that holds the call, by which the engine finds the run, the commit, which
+    /// is what is measured, or the slice's first round, its rounds or its pieces; an input both given and left open; no
+    /// metric; a workflow, artifact or file not named; fewer than three sides, a side that is no name or is named twice,
+    /// a reference or twin that is no side, or one side as both; and a resolution of no metric, or that is no part above
+    /// 0 and under 1.
     pub fn faults(&self, name: &str) -> Vec<String> {
         let key = format!("ci.measure.{name}");
         let mut faults = Vec::new();
@@ -1275,7 +1346,50 @@ impl Measurement {
                 faults.push(format!("{key}.{what}: names nothing"));
             }
         }
-        let filled = [MEASURED_COMMIT, MEASURED_BASE, MEASURED_CALL];
+        if self.sides.len() < 3 {
+            faults.push(format!(
+                "{key}.sides: names at least three sides, the reference, the twin and one compared with them"
+            ));
+        }
+        for (n, side) in self.sides.iter().enumerate() {
+            if !is_a_name(side) {
+                faults.push(format!(
+                    "{key}.sides: {side:?} is no side's name: letters, digits, `_` and `-`"
+                ));
+            } else if self.sides[..n].contains(side) {
+                faults.push(format!("{key}.sides: names {side} twice"));
+            }
+        }
+        for (what, side) in [("reference", &self.reference), ("twin", &self.twin)] {
+            if !self.sides.contains(side) {
+                faults.push(format!("{key}.{what}: {side:?} is none of sides"));
+            }
+        }
+        if self.reference == self.twin {
+            faults.push(format!(
+                "{key}.twin: {} is the reference too; the twin is a second copy of it, a side of its own",
+                self.twin
+            ));
+        }
+        for (metric, part) in &self.resolution {
+            if !self.metrics.contains_key(metric) {
+                faults.push(format!("{key}.resolution.{metric}: is none of metrics"));
+            }
+            if !part.is_a_part() {
+                faults.push(format!(
+                    "{key}.resolution.{metric}: {} is no part above 0 and under 1, such as 0.02",
+                    part.0
+                ));
+            }
+        }
+        let filled = [
+            MEASURED_COMMIT,
+            MEASURED_BASE,
+            MEASURED_CALL,
+            MEASURED_FIRST,
+            MEASURED_ROUNDS,
+            MEASURED_PIECES,
+        ];
         for (input, value) in &self.inputs {
             if !is_a_name(input) {
                 faults.push(format!(
@@ -1288,15 +1402,12 @@ impl Measurement {
             }
             if rest.contains('{') || rest.contains('}') {
                 faults.push(format!(
-                    "{key}.inputs.{input}: a brace outside {}, {} and {}, which the engine fills",
-                    MEASURED_COMMIT, MEASURED_BASE, MEASURED_CALL
+                    "{key}.inputs.{input}: a brace outside {}, which the engine fills",
+                    filled.join(", ")
                 ));
             }
         }
-        for (place, why) in [
-            (MEASURED_CALL, "by which the engine finds the run it asked for"),
-            (MEASURED_COMMIT, "which is what is measured"),
-        ] {
+        for (place, why) in MEASURED_NEEDED {
             if !self.inputs.values().any(|value| value.contains(place)) {
                 faults.push(format!("{key}.inputs: no input holds {place}, {why}"));
             }
@@ -2120,43 +2231,101 @@ fn at_a_line_start(text: &str, words: &str) -> Option<usize> {
     None
 }
 
-/// What a result of `run_tests` says of a measurement it ran: its run, how its jobs ended, as `[result]` says jobs, and
-/// what it measured, as the file it uploaded holds it. `{...}` are filled in a run.
+/// What a result of `run_tests` says of a measurement it ran in slices: its slices and rounds, what it held of its
+/// machine and why it stopped, the resolution each deciding metric is judged by, each comparison and each twin's line,
+/// how many comparisons ended as changed against what chance gives, each slice's jobs, as `[result]` says jobs, and
+/// what each slice measured, as the file it uploaded holds it. `{...}` are filled in a run.
 #[derive(Clone, Debug, Deserialize)]
 pub struct MeasurementWords {
     /// What opens it: `{name}` the measurement, `{workflow}` its workflow, `{commit}` the commit measured, `{base}` the
-    /// commit the work's change began from, `{url}` of the run, `{came}` how its jobs ended, one of the two following.
+    /// commit the work's change began from, `{slices}` how many slices ran, `{rounds}` the most rounds a piece ran,
+    /// `{came}` how their jobs ended, one of the two following.
     pub head: String,
     pub came_passed: String,
     pub came_failed: String,
-    /// What it measured: `{file}` the file, `{rows}` how many rows it holds, `{units}` each metric as `unit` says it,
-    /// joined by `units_join`, and `{table}` the file's lines as it holds them.
-    pub measured: String,
-    /// A metric: `{metric}` its column, `{unit}` its unit.
-    pub unit: String,
-    pub units_join: String,
-    /// Nothing it measured is known: `{why}`.
-    pub unreadable: String,
-    /// What it held of the machine it ran on, said after the head: `{machine}`, `{waited}` how long it waited for its turn,
-    /// `{held}` how long it held it, `{cores}` as `cores` or `cores_unknown` says, and `{end}`, one of the `end_` words.
+    /// What it held of the machine it ran on, where it took a turn: `{machine}`, `{turns}` how many turns its slices
+    /// took, `{waited}` how long they waited for them together, `{held}` how long they held them together, and `{cores}`
+    /// as `cores` or `cores_unknown` says.
     pub held: String,
     /// The cores it timed on, where the project declares them: `{cores}` how many.
     pub cores: String,
     /// The cores it timed on, where the project does not say.
     pub cores_unknown: String,
-    /// What it held where it ran on a machine of the host's own, which each run has to itself: `{end}`.
+    /// What it held where it ran on machines of the host's own, which each run has to itself.
     pub held_hosted: String,
-    /// What it held where its run was on the machine already when it was asked for, so that it took no turn: `{machine}`
-    /// and `{end}`.
+    /// The slices whose runs were on the machine already when they were asked for, so that they took no turn:
+    /// `{machine}` and `{slices}` their numbers.
     pub held_already_running: String,
-    /// Why it stopped, one of these where it was read: its run finished and every job passed; finished and a job did not
-    /// pass; was cancelled by someone else than the engine; was cancelled by the engine for taking longer than its
-    /// declaration lets it; or was cancelled by the engine and GitHub had not ended it a time the run may take after.
-    pub end_finished: String,
-    pub end_job_failed: String,
-    pub end_cancelled: String,
-    pub end_over_limit: String,
-    pub end_unended: String,
+    /// Why it stopped, after what it held: `{end}`, one of the three `end_` words.
+    pub stopped: String,
+    /// Every piece ended.
+    pub end_every: String,
+    /// A further slice would not end in the time left: `{left}` that time, `{limit}` the time its slices may take
+    /// together.
+    pub end_time: String,
+    /// A slice's run ended the measurement: `{slice}` its number from 1, `{how}` one of the `how_` words.
+    pub end_slice: String,
+    /// How a slice's run that ended the measurement ended: it finished and a job did not pass; it was cancelled by
+    /// someone else than the engine; it was cancelled by the engine for taking longer than what was left of the time
+    /// the slices may take; that, and GitHub had not ended it a time the run may take after; or it finished and what it
+    /// measured could not be read.
+    pub how_job_failed: String,
+    pub how_cancelled: String,
+    pub how_over_limit: String,
+    pub how_unended: String,
+    pub how_unread: String,
+    /// The resolution a deciding metric's comparisons are judged by, as the declaration gives it: `{metric}`, `{part}`
+    /// in parts in a hundred.
+    pub resolution: String,
+    /// The same, where the request set it: `{metric}`, `{part}`, and `{declared}` the declaration's.
+    pub resolution_set: String,
+    /// The same, where the request set it and the declaration gives the metric none: `{metric}`, `{part}`.
+    pub resolution_set_none: String,
+    /// What opens the comparisons.
+    pub comparisons_title: String,
+    /// A comparison's line, or a twin's: `{piece}`, `{metric}`, `{side}`, `{reference}` the reference side, `{rounds}`
+    /// how many rounds it was judged on, `{medians}` as `medians` says, `{interval}` as `interval` or `no_interval`
+    /// says, and `{state}` one of the `state_` or `twin_` words.
+    pub comparison: String,
+    /// The medians of the side's values and the reference's, the side's first as in its ratio: `{side}`, `{reference}`,
+    /// `{unit}` the metric's.
+    pub medians: String,
+    /// The interval of the ratios, each end as parts in a hundred off 1: `{low}`, `{high}`.
+    pub interval: String,
+    /// No interval: `{ratios}` how many of its `{rounds}` gave a ratio, and `{unratioed}` as `unratioed` says, or empty.
+    pub no_interval: String,
+    /// How many rounds gave no ratio for the reference's value not above zero: `{unratioed}`.
+    pub unratioed: String,
+    /// What a comparison came to: higher, lower, within `{part}` in a hundred, biased by its twin, ended for time with
+    /// `{rounds}` its estimate and `{time}` the time the rounds still to run would take, the same where the time ran
+    /// out, going on where the measurement stopped first, and reported only.
+    pub state_higher: String,
+    pub state_lower: String,
+    pub state_within: String,
+    pub state_biased: String,
+    pub state_beyond: String,
+    pub state_unresolved: String,
+    pub state_going: String,
+    pub state_reported: String,
+    /// A twin's line: its interval holds 1, holds no 1, or it has none.
+    pub twin_holds: String,
+    pub twin_off: String,
+    pub twin_none: String,
+    /// How many comparisons ended as changed against chance: `{changed}` of `{deciding}`, `{off}` the twins' intervals
+    /// that held no 1, `{chance}` how many chance alone ends as changed at the first look.
+    pub counts: String,
+    /// A slice's jobs: `{slice}` its number from 1, `{first}` and `{last}` its rounds, `{pieces}` as `pieces` says or
+    /// empty for every piece, `{url}` its run, `{jobs}` each job as `[result]` says it.
+    pub slice_jobs: String,
+    pub pieces: String,
+    /// What opens what the slices wrote: `{file}`, `{units}` each metric as `unit` says it, joined by `units_join`.
+    pub measured_title: String,
+    pub unit: String,
+    pub units_join: String,
+    /// What a slice wrote: `{slice}`, `{rows}` how many rows its file holds, `{table}` its lines as it holds them.
+    pub measured: String,
+    /// What a slice measured is not known: `{slice}`, `{why}`.
+    pub unreadable: String,
 }
 
 /// What `run_tests` says of the commit it runs, whichever host runs it: the commit is the one named, or else the last of
@@ -2199,6 +2368,13 @@ pub struct GithubWords {
     /// A measurement is named with inputs it does not let an agent set: `{name}`, `{inputs}` those, `{open}` those it
     /// lets an agent set, or `none_open` where it lets none.
     pub not_open: String,
+    /// A measurement named is set a resolution it cannot take: `{name}`, `{why}` each reason, as one of the two
+    /// following says it, joined by `; `.
+    pub resolution_refused: String,
+    /// The metric is none of the measurement's: `{metric}`, `{metrics}` its metrics.
+    pub resolution_no_metric: String,
+    /// The value is no part above 0 and under 1: `{metric}`, `{value}`.
+    pub resolution_no_part: String,
     pub none_open: String,
     /// The tests named are known by their earlier fast runs to take longer than the budget, so nothing is run:
     /// `{budget}` in seconds, `{tests}` each as a line of `test` of `[result]` with `{became}` one of the following.

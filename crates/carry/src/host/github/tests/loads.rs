@@ -341,10 +341,10 @@ async fn a_measurement_says_the_turn_it_holds_when_it_takes_it_and_when_it_gives
     let (ended, said, turns) = measures(None).await;
     let text = ended.expect("measured").expect("a result");
     assert!(
-        text.contains("timed on 1 core(s); it stopped because its run finished and every job of it passed."),
+        text.contains("timed on 1 core(s). It stopped because every piece ended."),
         "{text}"
     );
-    assert!(text.contains("It held the machine 14900k for "), "{text}");
+    assert!(text.contains("It held the machine 14900k in 1 turn(s), "), "{text}");
     // Its turn is said once, as it ended, by the measurement's name and the call that asked for it.
     let [turn] = &turns[..] else {
         panic!("one turn is said: {turns:?}")
@@ -504,8 +504,8 @@ async fn a_measurement_on_githubs_own_machine_takes_no_turn_and_says_it_held_non
         .expect("nothing stopped it");
     assert!(
         text.contains(
-            "It ran on a machine of GitHub's own, which no other measurement shares, so it held none; it stopped \
-             because its run finished and every job of it passed."
+            "It ran on machines of GitHub's own, which no other measurement shares, so it held none. It stopped \
+             because every piece ended."
         ),
         "{text}"
     );
@@ -537,7 +537,8 @@ async fn a_measurement_cancelled_by_the_engine_or_by_a_person_says_its_turn_ende
     let text = text.expect("said").expect("run");
     assert!(
         text.contains(
-            "it stopped because the engine cancelled its run for taking longer than its declaration lets it."
+            "It stopped because the run of slice 1 was cancelled by the engine for taking longer than what was left \
+             of the time its slices may take together."
         ),
         "{text}"
     );
@@ -555,7 +556,7 @@ async fn a_measurement_cancelled_by_the_engine_or_by_a_person_says_its_turn_ende
     });
     let text = text.expect("said").expect("run");
     assert!(
-        text.contains("it stopped because its run was cancelled by someone else."),
+        text.contains("It stopped because the run of slice 1 was cancelled by someone else."),
         "{text}"
     );
     let turns = turns_said(&mut heard);
@@ -591,8 +592,8 @@ async fn a_measurement_whose_cancel_never_takes_effect_says_its_turn_ended_with_
     let text = text.expect("said").expect("run");
     assert!(
         text.contains(
-            "it stopped because the engine cancelled its run for taking longer than its declaration lets it, and \
-             GitHub had not ended it a time the run may take after."
+            "It stopped because the run of slice 1 was cancelled by the engine for taking longer than what was left \
+             of the time its slices may take together, and GitHub had not ended it a time the run may take after."
         ),
         "{text}"
     );
@@ -625,7 +626,7 @@ async fn a_measurement_whose_declaration_names_no_cores_says_so_and_keeps_the_tu
         .expect("asked")
         .expect("run");
     assert!(
-        text.contains("and timed on a number of cores the project does not say;"),
+        text.contains("and timed on a number of cores the project does not say."),
         "{text}"
     );
     assert!(!text.contains("core(s)"), "{text}");
@@ -653,7 +654,7 @@ async fn a_measurement_with_a_failed_job_says_its_turn_ended_with_a_job_that_fai
         .expect("asked")
         .expect("run");
     assert!(
-        text.contains("it stopped because its run finished and a job of it did not pass."),
+        text.contains("It stopped because the run of slice 1 finished and a job of it did not pass."),
         "{text}"
     );
     let turns = turns_said(&mut heard);
