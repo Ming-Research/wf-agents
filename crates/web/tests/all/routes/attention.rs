@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
-use service::{Along, CallReply, Round, RoundReply, Rounds, Scripted, ToolCall, Tools};
+use service::{Along, CallReply, Queued, Round, RoundReply, Rounds, Scripted, ToolCall, Tools};
 use store::{ItemChange, Storage, Store, WorkNumber};
 
 use crate::routes::{
@@ -240,20 +240,25 @@ async fn a_pause_with_no_reason_and_slots_free_while_items_could_be_let_on_are_g
     assert_eq!(kinds(&after), Vec::<String>::new(), "{after}");
 }
 
-/// The trial's acts, each of whose rounds is said to wait for the runner `14900k` from as it begins, which no record of
-/// the work tells.
+/// The trial's acts, each of whose rounds is said to wait for the runner `14900k`, its oldest job that has not started
+/// created ten milliseconds after the round was given, which no record of the work tells.
 struct Queueing {
     acts: Arc<dyn Rounds>,
+    began: tokio::time::Instant,
 }
 
 impl Rounds for Queueing {
     fn give(&self, round: Round, reply: RoundReply) {
         let saying = reply.saying(round.number);
+        let began = self.began;
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(10)).await;
             saying.say(Some(Along::Runs {
                 at: "https://ci.example/runs/9".to_string(),
-                queued_for: Some("14900k".to_string()),
+                queued_for: Some(Queued {
+                    runner: "14900k".to_string(),
+                    since: Some(START + began.elapsed().as_millis() as u64),
+                }),
             }));
         });
         self.acts.give(round, reply);
@@ -283,10 +288,11 @@ async fn a_round_waiting_for_a_runner_and_a_turn_held_while_another_waits_are_gi
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
     let mut carriers = Scripted::new(service::Script::read(&long).unwrap()).carriers();
+    let began = tokio::time::Instant::now();
     carriers.acts = Arc::new(Queueing {
         acts: carriers.acts.clone(),
+        began,
     });
-    let began = tokio::time::Instant::now();
     let running = running_flow(Box::new(store), dir, carriers, &taking);
     let router = &running.router;
     for title in ["First", "Second"] {

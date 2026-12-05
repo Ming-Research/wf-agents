@@ -11,8 +11,11 @@
 //!   it.
 //!
 //! The engine sees the turns it gives measurements and the runs it waits for, and nothing else of a machine; what it
-//! does not see is not said to be idle. Nothing is judged where the history has fewer values than
-//! [`crate::history::HISTORY_SAMPLES`].
+//! does not see is not said to be idle. A run's wait is counted as the history's values are: from when GitHub created
+//! the oldest job of the run that has not started, so that both are one job's wait for a runner. Nothing is judged where
+//! the history has fewer values than [`crate::history::HISTORY_SAMPLES`], or has them from fewer separate hours
+//! ([`Judgment::TooYoung`]): the jobs of one hour met one state of the machine, so the count of values says little of
+//! how many separate occasions drew the line.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -185,12 +188,12 @@ impl Loads {
             .map(|stretch| stretch.began)
     }
 
-    /// The lengths, in milliseconds, of the stretches the engine saw on the machine, which a stretch under way is
-    /// judged by.
-    pub fn hold_history(&self, machine: &str) -> Vec<f64> {
+    /// The lengths, in milliseconds, of the stretches the engine saw on the machine, each with when it began, which a
+    /// stretch under way is judged by.
+    pub fn hold_history(&self, machine: &str) -> Vec<(Time, f64)> {
         (self.holds.iter())
             .filter(|hold| hold.machine == machine)
-            .map(|hold| hold.ended.0.saturating_sub(hold.began.0) as f64)
+            .map(|hold| (hold.began, hold.ended.0.saturating_sub(hold.began.0) as f64))
             .collect()
     }
 
@@ -212,24 +215,53 @@ impl Loads {
     }
 }
 
-/// How long each job of the readings that ran on the machine waited for a runner, in milliseconds: the history a run
-/// waiting for a runner of the machine is judged by.
-pub fn queue_waits<'a>(readings: impl Iterator<Item = &'a Reading>, machine: &str) -> Vec<f64> {
+/// How long each job of the readings that ran on the machine waited for a runner, in milliseconds, each with the time
+/// GitHub created the job: the history a run waiting for a runner of the machine is judged by. A job with no creation
+/// time cannot be placed in the history's time and is not in it.
+pub fn queue_waits<'a>(readings: impl Iterator<Item = &'a Reading>, machine: &str) -> Vec<(Time, f64)> {
     readings
         .flat_map(|reading| reading.jobs.iter())
         .filter(|job| job.machine.as_deref() == Some(machine))
-        .filter_map(|job| job.queued_millis)
-        .map(|millis| millis as f64)
+        .filter_map(|job| Some((Time(job.created_at?), job.queued_millis? as f64)))
         .collect()
 }
 
-/// The line of the history, in milliseconds, where the value is past it; none where it is not, and where the history is
-/// too short to give a line.
-pub fn over_line(value: u64, history: &[f64]) -> Option<f64> {
-    if history.len() < HISTORY_SAMPLES {
-        return None;
+/// How many separate hours the history must have its values from, as the values it must have: the jobs that began in
+/// one hour met one state of the machine, so they are one occasion and not many.
+const HISTORY_HOURS: usize = HISTORY_SAMPLES;
+
+/// An hour, in milliseconds, the length of one occasion of a history.
+const HOUR: u64 = 3_600_000;
+
+/// What a history says of a value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Judgment {
+    /// The history is too short to give a line that can be trusted: it has fewer than [`HISTORY_SAMPLES`] values, or
+    /// they were met in fewer than [`HISTORY_HOURS`] separate hours, so that the count of values says little of how many
+    /// occasions drew the line.
+    /// The value is neither past a line nor within one: it cannot be judged yet.
+    TooYoung,
+    /// The value is not past the line of the history.
+    Within,
+    /// The value is past the line of the history, in milliseconds.
+    Past(f64),
+}
+
+/// What the history, each of whose values comes with the time it was met, says of the value, in milliseconds.
+pub fn over_line(value: u64, history: &[(Time, f64)]) -> Judgment {
+    let hours: BTreeSet<u64> = history.iter().map(|(at, _)| at.0 / HOUR).collect();
+    if history.len() < HISTORY_SAMPLES || hours.len() < HISTORY_HOURS {
+        return Judgment::TooYoung;
     }
-    line(history).filter(|line| value as f64 > *line)
+    let values: Vec<f64> = history.iter().map(|(_, value)| *value).collect();
+    // default: a history of values has a line; none only for no value, which is too young already.
+    let Some(line) = line(&values) else {
+        return Judgment::TooYoung;
+    };
+    match value as f64 > line {
+        true => Judgment::Past(line),
+        false => Judgment::Within,
+    }
 }
 
 /// A time of milliseconds as the words of an observation say it: seconds under two minutes, and minutes after.
@@ -356,7 +388,8 @@ mod tests {
     use super::*;
     use work::timed::{Job, Source};
 
-    fn job(machine: Option<&str>, queued: Option<u64>) -> Job {
+    /// A job of the machine that waited `queued` milliseconds and that GitHub created at `created`.
+    fn job(machine: Option<&str>, queued: Option<u64>, created: Option<u64>) -> Job {
         Job {
             name: "test".to_string(),
             millis: Some(1_000),
@@ -365,7 +398,7 @@ mod tests {
             named_check: false,
             machine: machine.map(str::to_string),
             runner: None,
-            created_at: None,
+            created_at: created,
         }
     }
 
@@ -400,32 +433,65 @@ mod tests {
         names.iter().map(|name| name.to_string()).collect()
     }
 
-    // The waits of one machine's jobs are the history of that machine alone: a job of another machine, of none known, and
-    // one no runner took has no place in it.
+    // The waits of one machine's jobs are the history of that machine alone, each with the time GitHub created the job:
+    // a job of another machine, of none known, one no runner took and one with no creation time has no place in it.
     #[test]
-    fn the_history_of_a_machine_holds_only_the_waits_of_the_jobs_that_ran_on_it() {
+    fn the_history_of_a_machine_holds_only_the_waits_of_the_jobs_that_ran_on_it_with_their_creation_times() {
         let readings = [reading(vec![
-            job(Some("14900k"), Some(4_000)),
-            job(Some("github"), Some(9_000)),
-            job(None, Some(7_000)),
-            job(Some("14900k"), None),
-            job(Some("14900k"), Some(2_000)),
+            job(Some("14900k"), Some(4_000), Some(10_000)),
+            job(Some("github"), Some(9_000), Some(11_000)),
+            job(None, Some(7_000), Some(12_000)),
+            job(Some("14900k"), None, Some(13_000)),
+            job(Some("14900k"), Some(2_000), Some(14_000)),
+            job(Some("14900k"), Some(3_000), None),
         ])];
-        assert_eq!(queue_waits(readings.iter(), "14900k"), [4_000.0, 2_000.0]);
-        assert_eq!(queue_waits(readings.iter(), "github"), [9_000.0]);
+        assert_eq!(
+            queue_waits(readings.iter(), "14900k"),
+            [(Time(10_000), 4_000.0), (Time(14_000), 2_000.0)]
+        );
+        assert_eq!(queue_waits(readings.iter(), "github"), [(Time(11_000), 9_000.0)]);
         assert!(queue_waits(readings.iter(), "other").is_empty());
     }
 
-    // A value is past the line only where the history is long enough to draw one, and it is past it only where it is above:
-    // a history of nineteen values of one second gives a line of one second.
+    /// `n` values of `wait` milliseconds, the `k`th met `step` milliseconds after the one before it.
+    fn history(n: usize, wait: f64, step: u64) -> Vec<(Time, f64)> {
+        (0..n).map(|k| (Time(k as u64 * step), wait)).collect()
+    }
+
+    // A value is judged only where the history has at least 19 values met in at least 19 separate hours, and is past the
+    // line only where it is above it: a history of nineteen values of one second gives a line of one second. Fails where
+    // the values met within a few hours draw a line, where 18 hours do, or where a value at the line is past it.
     #[test]
-    fn a_wait_is_past_the_line_of_a_history_that_is_long_enough_and_not_otherwise() {
-        let short = vec![1_000.0; HISTORY_SAMPLES - 1];
-        assert_eq!(over_line(60_000, &short), None, "too few values draw no line");
-        let enough = vec![1_000.0; HISTORY_SAMPLES];
-        assert_eq!(over_line(60_000, &enough), Some(1_000.0));
-        assert_eq!(over_line(1_000, &enough), None, "at the line is not past it");
-        assert_eq!(over_line(500, &enough), None);
+    fn a_wait_is_past_the_line_of_a_history_that_is_long_enough_and_met_over_enough_hours_and_not_otherwise() {
+        let hour = 3_600_000;
+        assert_eq!(
+            over_line(60_000, &history(HISTORY_SAMPLES - 1, 1_000.0, hour)),
+            Judgment::TooYoung,
+            "too few values draw no line"
+        );
+        assert_eq!(
+            over_line(60_000, &history(220, 1_000.0, 60_000)),
+            Judgment::TooYoung,
+            "220 values met in under 4 hours draw no line"
+        );
+        assert_eq!(
+            over_line(60_000, &history(18 * 12, 1_000.0, 300_000)),
+            Judgment::TooYoung,
+            "values met in 18 hours draw no line"
+        );
+        let enough = history(HISTORY_SAMPLES, 1_000.0, hour);
+        assert_eq!(over_line(60_000, &enough), Judgment::Past(1_000.0));
+        assert_eq!(
+            over_line(1_000, &enough),
+            Judgment::Within,
+            "at the line is not past it"
+        );
+        assert_eq!(over_line(500, &enough), Judgment::Within);
+        assert_eq!(
+            over_line(60_000, &history(19 * 12, 1_000.0, 300_000)),
+            Judgment::Past(1_000.0),
+            "values met in 19 hours, many in each, draw a line"
+        );
     }
 
     // A stretch begins where a measurement holds the turn or waits for it, and ends where none does; a stretch the engine
@@ -462,7 +528,7 @@ mod tests {
                 ended: Time(9_000)
             }]
         );
-        assert_eq!(loads.hold_history("m"), [8_000.0]);
+        assert_eq!(loads.hold_history("m"), [(Time(1_000), 8_000.0)]);
         assert_eq!(loads.stretch_of("m"), None);
         // A stretch whose holder waits for a measurement run the turns did not know began at a time not known.
         loads.seen(
@@ -485,7 +551,7 @@ mod tests {
         );
         loads.stretches(Time(40_000), &none);
         assert_eq!(loads.stretch_of("m"), Some(Time(40_000)));
-        assert_eq!(loads.hold_history("m"), [8_000.0], "it is no history");
+        assert_eq!(loads.hold_history("m"), [(Time(1_000), 8_000.0)], "it is no history");
     }
 
     // A machine is judged once in half a minute, however often what waits for it says so.

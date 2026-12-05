@@ -155,7 +155,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub mod outage;
 
 pub use accounts::{Accounts, Instead, Live, Moved};
-pub use along::{Along, Figure, Going, Under};
+pub use along::{Along, Figure, Going, Queued, Under};
 use decide::run::Failure;
 use decide::{BlockId, CellId, Decision, End, Holder, Outsider, Pauser, Room, Seq, View, begun, decide, taking_slot};
 use engine::{Effect, Event, Gate, Hold, Refused, handle_held, handle_then, held, sends_back};
@@ -551,9 +551,10 @@ pub struct Driver {
     /// Where each round or call under way stands, of a work, as what carries it out last said ([`along`]). What the
     /// outside says at a moment, kept only in memory: lost in a stop, it is said again as what is given again goes on.
     along: BTreeMap<(WorkNumber, Under), Along>,
-    /// Since when each round or call under way has waited for a runner, as what carries it out first said so after it
-    /// last did not: the time by the loop's clock, with the runner. Kept only in memory with [`Driver::along`]: lost in
-    /// a stop, it is taken again from the first time it is said after.
+    /// Since when each round or call under way has waited for a runner, with the runner: the time at which GitHub
+    /// created the oldest job of its run that has not started, as what carries it out said it, so that it is the same
+    /// kind of wait as the jobs' waits that a machine's history is made of. A round or call whose start is not said is
+    /// not here. Kept only in memory with [`Driver::along`]: lost in a stop, it is said again.
     queued: BTreeMap<(WorkNumber, Under), (String, Time)>,
     /// What the waits say of the machines the projects' CI runs on, and the stretches measurements held them
     /// ([`load`]): the stretches as the store keeps them, and the rest what the outside says at a moment, kept only in
@@ -3087,10 +3088,11 @@ impl Driver {
     }
 
     /// What carries out a round or a call of the work says where it stands now, or, with none, that it no longer says
-    /// so, at this time; taken while it is under way, and dropped otherwise. Gives whether what is kept changed. What
-    /// it kept of the work's rounds and calls no longer under way is let go. Where it says it waits for a runner, it
-    /// has waited since the first time it said so for that runner after it last did not.
-    pub fn along(&mut self, at: Time, work: WorkNumber, under: Under, along: Option<Along>) -> bool {
+    /// so; taken while it is under way, and dropped otherwise. Gives whether what is kept changed. What it kept of the
+    /// work's rounds and calls no longer under way is let go. Where it says it waits for a runner and since when its
+    /// jobs have, as GitHub stamps them, that is the wait ([`Driver::queued_of`]); where it says no time, none is kept:
+    /// the time it was first said is no start of a wait.
+    pub fn along(&mut self, work: WorkNumber, under: Under, along: Option<Along>) -> bool {
         let Some(held) = self.works.get(&work) else {
             return false;
         };
@@ -3105,16 +3107,14 @@ impl Driver {
             Some(along) if under.under_way(records) => {
                 match &along {
                     Along::Runs {
-                        queued_for: Some(runner),
+                        queued_for:
+                            Some(Queued {
+                                runner,
+                                since: Some(since),
+                            }),
                         ..
                     } => {
-                        let since = (self.queued.get(&key))
-                            .filter(|(was, _)| was == runner)
-                            // default: what carries a round out says nothing about a work the driver does not hold, a
-                            // queue's since is its first said time, and a not-under-way report is dropped as
-                            // documented.
-                            .map_or(at, |(_, since)| *since);
-                        self.queued.insert(key, (runner.clone(), since));
+                        self.queued.insert(key, (runner.clone(), Time(*since)));
                     }
                     _ => {
                         self.queued.remove(&key);
@@ -3130,8 +3130,9 @@ impl Driver {
         self.along.get(&key) != was.as_ref()
     }
 
-    /// Each round or call of the work under way that waits for a runner, with the runner and since when it has waited
-    /// for it, as what carries it out has said since the engine started.
+    /// Each round or call of the work under way that waits for a runner, with the runner and since when its oldest job
+    /// that has not started was created, as what carries it out has said since the engine started; one whose start it
+    /// did not say is not here.
     pub fn queued_of(&self, work: WorkNumber) -> Vec<(Under, &str, Time)> {
         let Some(held) = self.works.get(&work) else {
             return Vec::new();
@@ -3925,7 +3926,8 @@ impl Driver {
                 .values()
                 .flat_map(|held| held.work.timed.iter().map(|timed| &timed.reading));
             let history = load::queue_waits(readings, &machine);
-            let Some(line) = load::over_line(longest, &history) else {
+            // Too young a history says nothing of the wait, and a wait within the line says none: neither is said.
+            let load::Judgment::Past(line) = load::over_line(longest, &history) else {
                 continue;
             };
             let queue = load::Queue {
@@ -3951,7 +3953,8 @@ impl Driver {
             if !self.loads.due(now, &format!("hold/{machine}")) {
                 continue;
             }
-            let Some(line) = load::over_line(now.0.saturating_sub(began.0), &self.loads.hold_history(&machine)) else {
+            let history = self.loads.hold_history(&machine);
+            let load::Judgment::Past(line) = load::over_line(now.0.saturating_sub(began.0), &history) else {
                 continue;
             };
             let holding: Vec<(WorkNumber, Time, String)> = (self.loads.holders_of(&machine).into_iter())
