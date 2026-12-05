@@ -109,8 +109,10 @@ of each part.
    text prefilter passes, which holds every source that declares a test module or is a test whole. It reads each from
    its tokens and parses only the top-level items that declare a module beside the word `test` (in a test whole, any
    item that declares a module). A source it cannot read that way is parsed whole. A `cfg` of more than twelve atoms
-   anywhere in a source fails the sibling too. A syntax error in an item the sibling does not parse is not reported by
-   it; the build reports it in any source a crate compiles.
+   anywhere in a source, in the tokens of a macro too, fails both guards. The sibling also reads the tokens of an item
+   the parser keeps as tokens, which the default check does not visit, so a file the default check passes can stop the
+   sibling; the stop names the file. A syntax error in an item the sibling does not parse is not reported by it; the
+   build reports it in any source a crate compiles.
    Each guard has
    tests on small sources: each way to default or to drop a failure found with no reason and passed with one, a reason
    too far, empty or in a doc comment not counting, what refuses passed, and each failure to read stopping the guard.
