@@ -226,9 +226,9 @@ fn atoms_of(predicate: &Meta) -> Vec<String> {
     atoms
 }
 
-/// The first `cfg` predicate of more atoms than `TEST_CFG_ATOMS`, as the refusal that names it.
+/// The first `cfg` attribute whose predicate has more atoms than `TEST_CFG_ATOMS`, with its atom count.
 #[derive(Default)]
-struct OverLimit(Option<String>);
+struct OverLimit(Option<usize>);
 
 impl<'ast> Visit<'ast> for OverLimit {
     fn visit_attribute(&mut self, attr: &'ast Attribute) {
@@ -241,27 +241,14 @@ impl<'ast> Visit<'ast> for OverLimit {
         if let Ok(meta) = list.parse_args::<Meta>() {
             let atoms = atoms_of(&meta).len();
             if atoms > TEST_CFG_ATOMS {
-                self.0 = Some(format!(
-                    "a `cfg` predicate has {atoms} atoms, more than the guard reads ({TEST_CFG_ATOMS})"
-                ));
+                self.0 = Some(atoms);
             }
         }
     }
-
-    /// The parser does not read the tokens of a macro, so the `cfg` attributes in them are read from the tokens, as
-    /// `refuse_wide_tokens` reads them for the module check.
-    fn visit_macro(&mut self, i: &'ast Macro) {
-        if self.0.is_none() {
-            let tokens: Vec<TokenTree> = i.tokens.clone().into_iter().collect();
-            self.0 = refuse_wide_tokens(&tokens).err();
-        }
-        visit::visit_macro(self, i);
-    }
 }
 
-/// Parses a whole source, or says why it does not parse, and stops on a `cfg` predicate of more atoms than the guard
-/// reads. `scan` and `read_whole` read a source through here. `read_by_items` does not: it checks the tokens with
-/// `refuse_wide_tokens` and parses each piece it keeps with `syn::parse_file` itself.
+/// Parses a source, or says why it does not parse, and stops on a `cfg` predicate of more atoms than the guard reads.
+/// Every read of a source goes through here, so that stop is written once.
 fn parse_source(text: &str) -> Result<File, String> {
     let file = syn::parse_file(text).map_err(|e| format!("it does not parse: {e} (line {})", e.span().start().line))?;
     refuse_wide_cfg(&file)?;
@@ -269,11 +256,16 @@ fn parse_source(text: &str) -> Result<File, String> {
 }
 
 /// Stops the reading of a file that has a `cfg` predicate of more atoms than `TEST_CFG_ATOMS`, as a source that does
-/// not parse stops it. `OverLimit` finds the predicate and words the refusal; this turns that into the error.
+/// not parse stops it.
 fn refuse_wide_cfg(file: &File) -> Result<(), String> {
     let mut over = OverLimit::default();
     over.visit_file(file);
-    over.0.map_or(Ok(()), Err)
+    match over.0 {
+        Some(atoms) => Err(format!(
+            "a `cfg` predicate has {atoms} atoms, more than the guard reads ({TEST_CFG_ATOMS})"
+        )),
+        None => Ok(()),
+    }
 }
 
 /// The operator of a `cfg` predicate and its operands: `not` of one predicate, or `all` or `any` of any number. Any
@@ -1183,7 +1175,7 @@ fn read_by_items(text: &str) -> Option<Result<Scan, String>> {
     }
     let stream: TokenStream = text.parse().ok()?;
     let mut tokens: Vec<TokenTree> = stream.into_iter().collect();
-    if let Err(why) = refuse_wide_tokens(&tokens) {
+    if let Err(why) = refuse_wide_tokens(&tokens)? {
         return Some(Err(why));
     }
     let mut at = 0;
@@ -1239,25 +1231,23 @@ fn attribute_file(inner: bool, group: &Group) -> Option<File> {
 }
 
 /// Stops on a `cfg` attribute at any depth of the tokens with more atoms than `TEST_CFG_ATOMS`, as `parse_source` stops
-/// on a parsed file. An attribute the parser does not read holds no predicate the guard reads, so the walk goes on past
-/// it. The walk recurses into every token group, so a macro's tokens are checked too. `parse_source` reaches them
-/// through `OverLimit::visit_macro`, which calls this walk, so both readings refuse the same macro tokens. The walk
-/// also reads the tokens of an item that the parser keeps as tokens, which a parsed file does not visit, so a file the
-/// default check passes can stop the module check here. That stop names the file, and it is taken on purpose: the
-/// guard fails closed.
-fn refuse_wide_tokens(tokens: &[TokenTree]) -> Result<(), String> {
+/// on a parsed file. It gives None where an attribute does not parse, and the whole file is read instead.
+fn refuse_wide_tokens(tokens: &[TokenTree]) -> Option<Result<(), String>> {
     for (at, token) in tokens.iter().enumerate() {
         if let Some((inner, group)) = attribute_at(tokens, at) {
             let names_cfg = matches!(group.stream().into_iter().next(), Some(TokenTree::Ident(word)) if word == "cfg");
-            if names_cfg && let Some(file) = attribute_file(inner, group) {
-                refuse_wide_cfg(&file)?;
+            if names_cfg && let Err(why) = refuse_wide_cfg(&attribute_file(inner, group)?) {
+                return Some(Err(why));
             }
         }
         if let TokenTree::Group(group) = token {
-            refuse_wide_tokens(&inside(group))?;
+            match refuse_wide_tokens(&inside(group))? {
+                Ok(()) => {}
+                Err(why) => return Some(Err(why)),
+            }
         }
     }
-    Ok(())
+    Some(Ok(()))
 }
 
 /// The tokens inside a group.
