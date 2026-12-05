@@ -941,6 +941,7 @@ fn the_declarations_the_pieces_read_are_the_ones_the_whole_file_reads() {
         "impl X { #[cfg(test)] fn t() { mod u; } }",
         "#[cfg(test)] macro_rules! mac { () => { mod v; } }",
         "fn w() -> Foo<{ 2 }> { loop {} }",
+        "#[cfg(test)] fn v() -> Foo<{ 2 }> { mod p; }",
         "#[cfg(all(test, feature = \"x\"))] mod y;",
         "#[cfg(any(test, unix))] mod z;",
     ];
