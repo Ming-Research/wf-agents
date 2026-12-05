@@ -118,10 +118,9 @@ the single-break runs.
 
 ## Final commit
 
-The check as the final commit has it: the token reader, with the prefilter `may_declare_test_module` in front of it. The
-code is the Rust tree of 63cec3c8a (measured: `git diff --quiet 63cec3c8a HEAD -- '*.rs'` is empty for the commits after it,
-which change this file only). Five readings of `silent::every_test_module_is_a_declared_test_path` on 63cec3c8a, each one
-run on its own after the one before (not together with another run), in milliseconds:
+The check as 63cec3c8a had it: the token reader, with the prefilter `may_declare_test_module` in front of it. Five readings of
+`silent::every_test_module_is_a_declared_test_path` on 63cec3c8a, each one run on its own after the one before (not together
+with another run), in milliseconds:
 
 | run | reading |
 |---|---|
@@ -132,6 +131,22 @@ run on its own after the one before (not together with another run), in millisec
 | 47516478918 | 117 |
 
 Median 119 ms, range 117 to 136 ms (measured). None is above the 200 ms limit.
+
+The check as the final commit d5e497fa4 has it. Since 63cec3c8a the guard's code (`crates/wf-agents/src/tests/silent.rs`)
+changed in the branch's commits: 4260e4990 reads a macro's tokens for a `cfg` wider than the bound in the default check
+too, and the token walk skips an attribute it does not read; the commits after it change comments and tests only. The
+merge of main at 18e1783f4 changed no guard file except `wf-agents.toml`, which holds the two declared lines. Five readings
+on d5e497fa4, each its own request run after the previous one had finished, in milliseconds:
+
+| run | reading |
+|---|---|
+| 47574148320 | 122 |
+| 47574192562 | 121 |
+| 47574235559 | 123 |
+| 47574288385 | 120 |
+| 47574338345 | 125 |
+
+Median 122 ms, range 120 to 125 ms (measured). None is above the 200 ms limit.
 
 Not the same code: the merge check's readings of this test on 5453be959 (0.283 s, 0.207 s and 0.203 s) came from a commit
 before the token reader (1e7f9944b), so they measure the whole-file reader, not the code above. That commit is an ancestor
