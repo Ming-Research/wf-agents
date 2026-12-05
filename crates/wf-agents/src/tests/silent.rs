@@ -202,7 +202,7 @@ fn is_test(attrs: &[Attribute]) -> bool {
 /// assignment of the atoms is a build. `test`, `any(test)`, `not(not(test))` and `all(test, ..)` hold only in a test
 /// build; `not(test)`, `any(test, ..)`, and a predicate that holds in no build, do not.
 fn test_only(predicate: &Meta) -> bool {
-    // The atom `test` is the first atom, so a build has it set exactly when it is a test build.
+    // `known[0]` is the atom `test`: `Some(true)` asks about builds with `test`, `Some(false)` about builds without it.
     let mut atoms = vec!["test".to_string()];
     atom_names(predicate, &mut atoms);
     let mut known = vec![None; atoms.len()];
@@ -313,8 +313,9 @@ fn can_be(predicate: &Meta, want: bool, atoms: &[String], known: &[Option<bool>]
     match value(predicate, atoms, known) {
         Some(v) => v == want,
         None => {
+            // With every atom known, `value` answers, so an unknown value always has an unknown atom to branch on.
             let Some(i) = known.iter().position(Option::is_none) else {
-                return false;
+                panic!("can_be: the predicate has no value with every atom known");
             };
             [false, true].into_iter().any(|v| {
                 let mut branch = known.to_vec();
