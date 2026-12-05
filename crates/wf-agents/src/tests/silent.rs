@@ -1509,24 +1509,15 @@ fn inner_cfg_attribute(text: &str) -> bool {
     })
 }
 
-/// Whether `mod name;` follows at `from`, past white space, comments and a visibility (`pub` or `pub(..)`).
+/// Whether `mod name;` follows the keyword `mod` at `from`, past white space and comments. The search finds the keyword
+/// itself, so a visibility before it (`pub`, `pub(..)`) is no part of what is read here.
 fn declares_module_from(bytes: &[u8], from: usize) -> bool {
-    let mut i = gap(bytes, from);
-    if bytes[i..].starts_with(b"pub") {
-        i = gap(bytes, i + 3);
-        if bytes.get(i) == Some(&b'(') {
-            let Some(close) = bytes[i..].iter().position(|byte| *byte == b')') else {
-                return false;
-            };
-            i = gap(bytes, i + close + 1);
-        }
-    }
     // `mod` is a word of its own unless a name follows it at once: white space after it is not a name.
-    let joined = bytes.get(i + 3).is_some_and(|byte| is_name_byte(*byte)) && white_space_len(bytes, i + 3) == 0;
-    if !bytes[i..].starts_with(b"mod") || joined {
+    let joined = bytes.get(from + 3).is_some_and(|byte| is_name_byte(*byte)) && white_space_len(bytes, from + 3) == 0;
+    if joined {
         return false;
     }
-    i = gap(bytes, i + 3);
+    let mut i = gap(bytes, from + 3);
     if bytes[i..].starts_with(b"r#") {
         i += 2;
     }
