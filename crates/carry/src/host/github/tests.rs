@@ -14,6 +14,8 @@
 //! - `failures`: what a failed test says and the kind of its failure, as the results of a run write them.
 //! - `found`: a call's run found however many runs were made after it, by its number or in the runs made since the
 //!   call began, and said not to be found where GitHub's list cannot show it.
+//! - `interleaved`: the engine's account of an engine-only machine under runs placed on several threads while
+//!   measurements ask for it, and the pick over every combination of what it is given.
 //! - `looking`: what the check of the settings reads of GitHub for a project, which changes nothing there.
 //! - `looks`: what the waits for runs of a workflow cost GitHub's limit on requests.
 //! - `measured`: the file this repository's measure workflow writes, read as the engine reads a measurement's file.
@@ -36,6 +38,7 @@ mod ended;
 mod ends;
 mod failures;
 mod found;
+mod interleaved;
 mod loads;
 mod looking;
 mod looks;
@@ -44,6 +47,7 @@ mod merging;
 mod nightly;
 mod nightly_edges;
 mod nightly_steps;
+mod picks;
 mod pushed;
 mod queued;
 mod red;
@@ -120,7 +124,8 @@ fn ci() -> flow::agents::Ci {
     Ci {
         fast: CiFast {
             workflow: "fast.yml".to_string(),
-            runner: "github".to_string(),
+            runners: vec!["github".to_string()],
+            runner_input: "runner".to_string(),
             commit_input: "commit".to_string(),
             call_input: "call".to_string(),
             tests_input: "tests".to_string(),
@@ -135,7 +140,8 @@ fn ci() -> flow::agents::Ci {
         },
         full: CiFull {
             workflows: vec!["ci.yml".to_string()],
-            runner: "github".to_string(),
+            runners: vec!["github".to_string()],
+            runner_input: "runner".to_string(),
             too_long: "1m".to_string(),
             commit_input: "commit".to_string(),
             call_input: "call".to_string(),
@@ -518,7 +524,11 @@ async fn the_full_workflows_are_run_once_on_the_commit_checked_by_mains_file() {
     assert_eq!((workflow.as_str(), branch.as_str()), ("ci.yml", "main"));
     assert_eq!(inputs[0], ("commit".to_string(), head));
     let given: Vec<&str> = inputs.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(given, ["commit", "call"], "only the inputs the declaration names");
+    assert_eq!(
+        given,
+        ["commit", "call", "runner"],
+        "only the inputs the declaration names"
+    );
 }
 
 #[tokio::test]

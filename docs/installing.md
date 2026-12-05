@@ -2,8 +2,8 @@
 
 How to get the program `wf-agents` that an installation runs: for whoever installs a new build, which today is the
 assistant. It covers the one command that installs a build; what the engine keeps of each run it makes; the GitHub App
-the engine acts as on GitHub; and, at its end, the gate a machine of self-hosted runners needs where measurements run on
-it. What belongs to one machine, such as how the engine is started again after it stops, is that installation's own and
+the engine acts as on GitHub; and, at its end, what a machine of self-hosted runners needs where measurements run on
+it: the gate, or the promise that only the engine dispatches there. What belongs to one machine, such as how the engine is started again after it stops, is that installation's own and
 is not said here beyond what the command needs.
 
 The program is made by the workflow `build.yml` on each push to `main`, for macOS on arm64, with the owner's page and
@@ -197,10 +197,47 @@ for a commit no agent made:
    gives the identity alone.
 5. Write `[commits]` into the settings, and start the new engine.
 
+## A machine only the engine dispatches to
+
+A self-hosted machine whose every job the engine dispatches, and which no push, schedule, pull request or hand ever puts
+a job on, can be named in the settings, once, for every project, at the top of the file:
+
+```toml
+[machines]
+engine_only = ["nuc"]
+```
+
+Each name is the label of the machine's runners that some project's `github.runners` lists. The settings are refused,
+saying which, where a name is no such label, is `github` or is written twice. The promise is the owner's to keep: the
+engine cannot tell a job it did not dispatch from one it did until the job runs.
+
+On such a machine the engine does what the gate does elsewhere, and no job waits at a gate:
+
+- Each run of a workflow a project declares on the machine (`ci.fast`, `ci.full`, `ci.measure.<name>`, each with its
+  `runners`, in the order of preference) is placed by the engine and given the machine as its input `runner`; the
+  workflow's `runs-on` and its `run-name` use that input. A project's declaration puts a machine on the list only if its
+  workflows take the input.
+- The engine places a run on the machine where the work's build is, if that machine has an idle runner, else on the
+  first machine declared that has one, else, where none has, on the machine of the build, where it waits for a runner.
+  Each placement and why is kept with the run's reading (`timed.picked_machine`, `timed.picked_why`).
+- Each slice of a measurement closes the machine from the moment it asks for its turn, so that no new run is placed
+  there; it waits until the runs the engine placed there have ended and no runner of the machine is busy, and only then
+  dispatches. The machine opens again when the slice's run has been read, or has failed or been stopped, so that between
+  two slices of one measurement a run may be placed there. A run that would go to the machine meanwhile goes to the next
+  declared machine, or waits and says behind whom.
+- A runner of the machine busy with a job that is none of the slice's own run, while the slice times, is a job that
+  began beside it. The engine lists the runners no oftener than once in the slow poll for that, keeps the slice's turn as
+  disturbed (`machine_holds.disturbed`), tells the agent that asked which slices were timed so and that what they
+  measured may be disturbed, and adds one observation of the engine's own, which says the machine and the runners.
+
+Nothing of the gate is installed on such a machine, and no workflow of the repository other than `fast.yml`, `ci.yml`
+and `measure.yml` may name its label; the tests of `.github/workflows` hold both. A machine that is not named, such as
+the build machine that pull requests and the night's workflows also run on, keeps the gate below.
+
 ## The gate on a machine that measurements run on
 
-A measurement that a project declares on a self-hosted runner (`[ci.measure.<name>]` of its `wf-agents.toml`) times on a
-machine that other jobs run on too. The gate, `runner/measure-gate.sh`, keeps them apart: every runner of the machine
+A measurement that a project declares on a self-hosted runner (`[ci.measure.<name>]` of its `wf-agents.toml`) on a
+machine the settings do not name engine-only times on a machine that other jobs run on too. The gate, `runner/measure-gate.sh`, keeps them apart: every runner of the machine
 runs it as its job-started hook, so that a job that starts while a measurement times waits in the hook; and the step
 of a measurement's workflow that times sources it and calls `wait_for_a_quiet_machine`, which takes the gate and waits
 for the jobs already running to end. The engine runs a measurement in slices, each a run of its workflow, until each

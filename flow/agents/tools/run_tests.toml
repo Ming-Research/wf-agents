@@ -121,12 +121,15 @@ head = "The measurement {name} ran {workflow} on the commit {commit}, whose chan
 came_passed = "every job of every slice passed"
 came_failed = "not every job passed, as the jobs below say"
 # What it held of its machine, said after the head: `{machine}`, `{turns}`, `{waited}` and `{held}` the turns' waits and
-# holds together, `{cores}` as `cores` or `cores_unknown` says; then the slices that took no turn, and why it stopped.
+# holds together, `{cores}` as `cores` or `cores_unknown` says; then the slices that took no turn, `disturbed` where a
+# runner of the machine was busy with a job that is none of a slice's run while it timed, `{machine}` and `{slices}` the
+# slices, and why it stopped.
 held = "It held the machine {machine} in {turns} turn(s), {held} in all, after waiting {waited} in all for them, and timed on {cores}."
 cores = "{cores} core(s)"
 cores_unknown = "a number of cores the project does not say"
 held_hosted = "It ran on machines of GitHub's own, which no other measurement shares, so it held none."
 held_already_running = "The runs of slice(s) {slices} were on the machine {machine} already when they were asked for, so they took no turn, and how long they held it is not known."
+disturbed = "While slice(s) {slices} timed, a runner of the machine {machine} was busy with a job that is none of their runs, though the engine dispatches every job there and holds the machine for the measurement alone, so what they measured may be disturbed."
 stopped = "It stopped because {end}."
 end_every = "every piece ended"
 end_time = "a further slice would not end within the {left} left of the {limit} its slices may take together"

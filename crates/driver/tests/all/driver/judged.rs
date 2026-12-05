@@ -7,7 +7,9 @@ use driver::judged::Judged;
 use engine::RanOn;
 use flow::Compiled;
 use work::Measures;
+use work::timed::{Picked, Reading};
 
+use super::test_times::reading;
 use super::*;
 
 /// The policy where every agent's round runs on one model, and a line is worked out from two values at least.
@@ -186,6 +188,39 @@ fn the_line_a_round_of_the_merge_is_stopped_at_is_drawn_from_the_merge_rounds_th
         h.d().lines(fresh, write).act_time,
         None,
         "an agent's round is judged by the run guard, and has no line of an act's"
+    );
+}
+
+// The machine of the work's build is in the lines of a round of the engine's act, where the check before a merge is
+// placed by it, and in no agent's round, whose tools are given it by their own call. Reference: the machine the work's
+// run of the fast workflow was placed on, which the test gives. Fails where the lines of the merge hold none, where an
+// agent's cell holds it, or where a work with no placed run is given another work's machine.
+#[test]
+fn the_lines_of_an_engines_round_hold_the_machine_of_the_works_build_and_an_agents_hold_none() {
+    let mut h = harness();
+    let flow = plain();
+    let find = |id: &str| flow.cells.iter().find(|c| c.id.as_str() == id).expect("the cell");
+    let (merge, write) = (find("merge"), find("write"));
+    let (_, placed) = h.add_let_on(new_item("a", &[], "plain"));
+    let (_, bare) = h.add_let_on(new_item("b", &[], "plain"));
+    h.on(
+        placed,
+        Event::Timed {
+            reading: Reading {
+                picked: Some(Picked {
+                    machine: "nuc".to_string(),
+                    why: "build_here".to_string(),
+                }),
+                ..reading("call/1")
+            },
+        },
+    );
+    assert_eq!(h.d().lines(placed, merge).built_on, Some("nuc".to_string()));
+    assert_eq!(h.d().lines(placed, write).built_on, None, "an agent's round has none");
+    assert_eq!(
+        h.d().lines(bare, merge).built_on,
+        None,
+        "another work's machine is not this work's"
     );
 }
 

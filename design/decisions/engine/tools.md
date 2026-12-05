@@ -69,6 +69,8 @@ A project's tests meet one contract: JUnit results, one name each, fast and full
 - rejected: an agent proposed reading only the seconds of the Rust and page commands, the lint uploading nothing; the owner rejected it, because a slower lint, which the real example was, would be told to no one.
 - rejected: an agent proposed a job that merges the artifacts of the jobs into one, as the full workflow does; the owner rejected it, because every request that lints would wait for one more job to start: a median of 2 s, one in ten 236 s (data: `research/fast-step-bases-measured.md`).
 - replaced: A declaration that may leave out the fast or the full workflow was on main; the owner changed it, because `run_tests` runs only the fast workflow and the check before the merge only the full ones, so a project without one cannot have its tests run or its work checked.
+- replaced: A declaration that names one runner for each workflow (`runner`) was on main; the owner changed it, because the engine picks among machines, so each workflow names those it may run on in order (`runners`) and takes the one picked as an input.
+- rejected: an agent proposed also reading the old `runner` key as a list of one while projects change; the owner rejected it, because it would be a second way to write the same thing, which someone must remember to remove.
 
 ### decision agents-read-the-records-by-one-query
 An agent reads the engine's records through `query`, one read-only SQL query asked for in its return and answered with rows keyed by column; its cell's data it reads by `version`.

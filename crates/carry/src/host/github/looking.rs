@@ -12,7 +12,7 @@ use work::Time;
 
 use super::GitHub;
 use super::api::{Api, RateLimit, Run, WINDOW};
-use super::fast::{HOSTED, Online};
+use super::fast::Online;
 use super::gh::PAGE;
 use super::nightly::Seen;
 
@@ -55,16 +55,12 @@ impl<A: Api> GitHub<A> {
         let main = self.project.main.as_str();
         let ci = self.config.ci.as_ref();
         let mut looked = Vec::new();
-        // The workflows the engine runs by hand on main, and their runners.
+        // The workflows the engine runs by hand on main.
         let mut by_hand: Vec<&str> = Vec::new();
-        let mut runners: Vec<&str> = Vec::new();
         if let Some(ci) = ci {
             by_hand.push(&ci.fast.workflow);
             by_hand.extend(ci.full.workflows.iter().map(String::as_str));
             by_hand.extend(ci.measure.values().map(|measurement| measurement.workflow.as_str()));
-            runners.push(&ci.fast.runner);
-            runners.push(&ci.full.runner);
-            runners.extend(ci.measure.values().map(|measurement| measurement.runner.as_str()));
         }
         by_hand.sort_unstable();
         by_hand.dedup();
@@ -143,12 +139,9 @@ impl<A: Api> GitHub<A> {
             Ok(pulls) => Looked::found(what, plural(pulls.len(), "pull request", "pull requests")),
             Err(failed) => Looked::unreadable(what, failed.why),
         });
-        runners.retain(|runner| *runner != HOSTED);
-        runners.sort_unstable();
-        runners.dedup();
-        for runner in runners {
+        for runner in self.declared_machines() {
             let what = format!("whether a runner labelled {runner} is online");
-            let (online, seen) = self.online_seen(runner).await;
+            let (online, seen) = self.online_seen(&runner).await;
             looked.push(match online {
                 // The count is what the engine says of the machine's runners where it judges the machine's load.
                 Online::Yes => match seen {

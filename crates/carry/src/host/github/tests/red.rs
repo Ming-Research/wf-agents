@@ -711,7 +711,7 @@ async fn nothing_is_run_again_where_more_than_tests_failed_or_nothing_can_run_th
     }
     let hub = Hub::new().with(|config| {
         if let Some(ci) = &mut config.ci {
-            ci.fast.runner = "14900K".to_string();
+            ci.fast.runners = vec!["14900K".to_string()];
         }
     });
     let (head, _) = hub.red_by_b().await;

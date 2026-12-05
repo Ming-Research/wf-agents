@@ -1771,6 +1771,7 @@ impl Service {
                     } else {
                         Vec::new()
                     },
+                    built_on: self.driver.built_on_for_call(work, name),
                 };
                 self.carriers
                     .tools
@@ -1827,6 +1828,7 @@ impl Service {
                         fast_medians: Arc::default(),
                         red_on_main: Vec::new(),
                         red_checks_on_main: Vec::new(),
+                        built_on: None,
                     };
                     self.carriers
                         .tools
@@ -3374,6 +3376,7 @@ mod tests {
                 }],
                 jobs: Vec::new(),
                 tests: Vec::new(),
+                picked: None,
             },
         }
     }

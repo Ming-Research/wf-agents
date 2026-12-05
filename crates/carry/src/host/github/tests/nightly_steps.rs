@@ -220,6 +220,7 @@ async fn the_steps_a_run_measured_are_read_once_for_each_commit_with_its_time_it
                 work,
             }),
             steps: vec![step("compile", "carry", 4_500), step("link", "", 1_000)],
+            picked: None,
         }
         .normalised()
     };

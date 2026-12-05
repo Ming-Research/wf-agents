@@ -876,7 +876,13 @@ CREATE TABLE machines (
 -- it, and `work` and `at` are null): the steps a nightly run measured at a commit of main, one reading for each commit,
 -- whose `asking` is `nightly/<the run's number on GitHub>`, whose `commit_id` is the commit measured and the commit of
 -- its `base_commit`, with that commit's time and work. A reading of main is kept once for each project, workflow,
--- asking and commit. `reading` is the store's number for the row, which the steps of the run name it by.
+-- asking and commit. `reading` is the store's number for the row, which the steps of the run name it by. A run of the fast
+-- or the full workflows or of a measurement says the machine the engine placed it on among those its workflow may run on
+-- (`picked_machine`, as the project's declaration names it) and why (`picked_why`: `build_here`, the work's build is on it
+-- and it had an idle runner; `first`, the first machine declared that was open and had an idle runner; `queued`, none had
+-- an idle runner, so the run queued on the machine of the work's build or the first open; `only`, the one machine
+-- declared; `from_title`, a run asked for before the engine started again was on it already, which its title says); both are null for a host's
+-- command, for a reading of main, and for a run kept before they were. `timed_jobs.machine` is where a job really ran.
 CREATE TABLE timed (
     reading INTEGER PRIMARY KEY,
     work INTEGER REFERENCES works (number),
@@ -892,6 +898,8 @@ CREATE TABLE timed (
     base_work INTEGER,
     measure TEXT NOT NULL DEFAULT '',
     slice INTEGER NOT NULL DEFAULT 0,
+    picked_machine TEXT,
+    picked_why TEXT CHECK (picked_why IN ('build_here', 'first', 'queued', 'only', 'from_title')),
     UNIQUE (work, at),
     UNIQUE (project, workflow, asking, commit_id),
     CHECK (
@@ -989,7 +997,10 @@ CREATE TABLE reported_slow_steps (
 -- no moment in it in which none was, is the union of the rows' times from `asked` to `ended`, and is not counted
 -- where one of its rows is unseen; the line a stretch under way is judged by is drawn from these. A hold under way as
 -- the engine stopped is not here, since its end is not known. A run on a machine of the host's own, where each run has
--- one of its own, takes no turn and has no row.
+-- one of its own, takes no turn and has no row. `disturbed` is 1 where the engine saw, while the measurement was under
+-- way on a machine the installation names engine-only, a runner of the machine busy with a job that is none of the
+-- measurement's run: its readings may be disturbed. It is 0 for every other turn, for a machine not named engine-only
+-- included, where a job waiting at the gate is no disturbance and the engine looks for none.
 CREATE TABLE machine_holds (
     work INTEGER NOT NULL REFERENCES works (number),
     asking TEXT NOT NULL,
@@ -1004,16 +1015,18 @@ CREATE TABLE machine_holds (
         how IN ('finished', 'job_failed', 'cancelled', 'over_limit', 'unended', 'stopped', 'failed')
     ),
     unseen INTEGER NOT NULL CHECK (unseen IN (0, 1)),
+    disturbed INTEGER NOT NULL DEFAULT 0 CHECK (disturbed IN (0, 1)),
     PRIMARY KEY (work, asking, measure, again, asked)
 );
 
 -- What the engine said in an observation of a machine's load that went past the line of its own history: the machine,
 -- what kind it was (`queue`: a run waited for a runner longer than the machine's jobs usually do; `hold`: the machine
--- was held by measurements longer than it usually is) and the observation that said it. The engine adds no second
--- observation of a machine and kind while the latest of them is not handled.
+-- was held by measurements longer than it usually is; `beside`: a job that is none of a measurement's began on an
+-- engine-only machine the measurement held) and the observation that said it. The engine adds no second observation of
+-- a machine and kind while the latest of them is not handled.
 CREATE TABLE reported_loads (
     machine TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('queue', 'hold')),
+    kind TEXT NOT NULL CHECK (kind IN ('queue', 'hold', 'beside')),
     observation INTEGER NOT NULL REFERENCES observations (number),
     PRIMARY KEY (observation)
 );

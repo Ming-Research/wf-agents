@@ -42,6 +42,7 @@
 //! from its log on GitHub with the engine's token (`log`); a log that cannot be read is said so, and nothing else.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
@@ -54,8 +55,8 @@ use flow::agents::{
 use store::{HoldEnd, MachineHold, WorkNumber};
 use uuid::Uuid;
 
-use super::api::{Api, Check, File, Outcome, Run, WINDOW};
-use super::machines::HoldOf;
+use super::api::{Api, Check, File, Outcome, Run, Runners, WINDOW};
+use super::machines::{HoldOf, Placed, Why};
 use super::metrics::{self, Table};
 use super::results::{self, Became, Case};
 use super::{GitHub, log, output};
@@ -66,7 +67,7 @@ use crate::host::{Asking, Failed, Measure, Named, Verdict};
 use crate::programs::Git;
 use decide::Obstacle;
 use service::{Along, Queued};
-use work::timed::{Base, Job, Reading, Source, Step, Test};
+use work::timed::{Base, Job, Picked, Reading, Source, Step, Test};
 
 /// A request for runs of the workflows: the commit they run on, and which of the work's asks it is, by which its runs
 /// are found again.
@@ -87,14 +88,32 @@ struct Plan<'a> {
     inputs: Vec<(String, String)>,
     call: String,
     limit: Duration,
-    /// The runner the workflow runs on, as the project's declaration names it.
+    /// The machine the workflow runs on, which the engine placed the run on out of those the project's declaration names.
     runner: &'a str,
+    /// Why the engine chose that machine.
+    why: Why,
+    /// The run's place in the engine's account of the machine, which the wait says has started once a job of the run has
+    /// taken a runner; none for a measurement, which holds the machine's turn instead.
+    placed: Option<&'a Placed>,
     /// Whether the run is a measurement's, which holds the turn on its machine itself; a run that is not waits, and is
     /// not timed, while a measurement holds the turn on its machine, as its jobs wait in the machine's gate then.
     measures: bool,
+    /// The runs of the call that GitHub listed just before, where the pick read them; the wait takes them as the runs
+    /// asked for before it began, and reads them itself where there are none.
+    earlier: Option<Vec<Run>>,
+    /// Where a measurement's wait says that a runner of its machine was busy with a job that is none of the run's; none
+    /// for a run that is not a measurement's.
+    beside: Option<&'a AtomicBool>,
     /// Which of the workflows run together this is, in the order they are declared; none where it is run alone. The run
     /// of the first that is not over is the one said to be where the call or the round stands.
     part: Option<usize>,
+}
+
+/// Where the runs of a request were placed, and the runs of each of its calls GitHub listed as they were placed, in the
+/// order of the calls: none for a call whose runs were not listed then.
+struct Pick {
+    placed: Placed,
+    earlier: Vec<Option<Vec<Run>>>,
 }
 
 /// How many heads of main the readings of this process are kept for: the checks of the works wait on the head main has,
@@ -285,6 +304,9 @@ impl Waiting {
 /// What a run of a workflow came to: its jobs, its results as the reader of what it uploaded read them, and what the
 /// log of each job that failed with nothing in the results to say why says of it ([`Reader::unexplained`]).
 struct Ran<T = results::Run> {
+    /// The machine the run was placed on, and why.
+    machine: String,
+    why: Why,
     run: Run,
     jobs: Vec<Check>,
     results: Result<T, String>,
@@ -743,8 +765,9 @@ fn measure_reading(ran: &Ran<Table>, measuring: &Measuring<'_>, request: Request
         slice,
         base: None,
         steps: Vec::new(),
-        jobs: jobs_read(&ran.jobs, &declared.runner, &[]),
+        jobs: jobs_read(&ran.jobs, &ran.machine, &[]),
         tests: Vec::new(),
+        picked: Some(picked_of(ran)),
     }
     .normalised()
 }
@@ -758,11 +781,11 @@ fn reading(
     ran: &Ran,
     source: Source,
     workflow: &str,
-    declared: &str,
     request: Request<'_>,
     named: &[String],
     judging: Option<&Judging<'_>>,
 ) -> Reading {
+    let declared = ran.machine.as_str();
     let jobs = jobs_read(&ran.jobs, declared, named);
     let tests = match &ran.results {
         Ok(run) => (run.cases.iter())
@@ -808,8 +831,17 @@ fn reading(
         steps,
         jobs,
         tests,
+        picked: Some(picked_of(ran)),
     }
     .normalised()
+}
+
+/// Where the engine placed a run and why, as the work's records keep it.
+fn picked_of<T>(ran: &Ran<T>) -> Picked {
+    Picked {
+        machine: ran.machine.clone(),
+        why: ran.why.name().to_string(),
+    }
 }
 
 /// The number of the work the message of a merge names, in its last line `Work: W<n>`; none where it has none.
@@ -1089,16 +1121,18 @@ impl<A: Api> GitHub<A> {
         Ok(Some(refused_words(github, result, &refused, budget)))
     }
 
-    /// Why a runner is not one this installation has, in the words of the tool's file; none where it is.
-    fn runner_missing(&self, runner: &str) -> Result<Option<String>, String> {
+    /// Why a workflow's runners are not all ones this installation has, in the words of the tool's file, for the first
+    /// that is not; none where each is.
+    fn runner_missing(&self, runners: &[String]) -> Result<Option<String>, String> {
         let words = self
             .tool()?
             .github
             .as_ref()
             .ok_or("the words of run_tests have no [github]")?;
         let have = self.config.runners.join(", ");
-        Ok((!self.config.runners.iter().any(|r| r == runner))
-            .then(|| fill(&words.runner_missing, &[("runner", runner), ("have", &have)])))
+        Ok((runners.iter())
+            .find(|runner| !self.config.runners.contains(runner))
+            .map(|runner| fill(&words.runner_missing, &[("runner", runner), ("have", &have)])))
     }
 
     /// Why a request that names tests or checks cannot be run by the project's fast workflow, in the words of the tool's
@@ -1126,7 +1160,7 @@ impl<A: Api> GitHub<A> {
         }
         // default: map_or turns "no runner missing" into the fast role and a missing runner into the refusal, so both
         // cases are handled.
-        Ok(self.runner_missing(&fast.runner)?.map_or(Ok(Role::Fast(fast)), Err))
+        Ok(self.runner_missing(&fast.runners)?.map_or(Ok(Role::Fast(fast)), Err))
     }
 
     /// The measurements a request names as the project declares them, or why the request cannot be run, in the words of
@@ -1203,7 +1237,7 @@ impl<A: Api> GitHub<A> {
                 ));
                 continue;
             }
-            if let Some(missing) = self.runner_missing(&measurement.runner)? {
+            if let Some(missing) = self.runner_missing(&measurement.runners)? {
                 refuse(missing);
                 continue;
             }
@@ -1222,37 +1256,200 @@ impl<A: Api> GitHub<A> {
         })
     }
 
-    /// The machines this project's measurements run on that one slice of a measurement at a time runs on, each once:
-    /// every runner they name but GitHub's own machines.
-    pub(super) fn measured_on(&self) -> Vec<String> {
-        let ci = self.config.ci.as_ref();
-        let mut machines: Vec<String> = (ci.into_iter().flat_map(|ci| ci.measure.values()))
-            .map(|measurement| measurement.runner.clone())
-            .filter(|runner| runner != HOSTED)
+    /// The machines this project's workflows may run on that are not GitHub's own, each once: every runner the fast and the
+    /// full workflows and the measurements name, which the turns of the measurements on a machine are shared by.
+    pub(super) fn declared_machines(&self) -> Vec<String> {
+        let Some(ci) = self.config.ci.as_ref() else {
+            return Vec::new();
+        };
+        let mut machines: Vec<String> = (ci.fast.runners.iter())
+            .chain(ci.full.runners.iter())
+            .chain(ci.measure.values().flat_map(|measurement| measurement.runners.iter()))
+            .filter(|runner| *runner != HOSTED)
+            .cloned()
             .collect();
         machines.sort();
         machines.dedup();
         machines
     }
 
-    /// The runs of this project's measurements on the machine that have not completed, by their links: each run by hand
-    /// on main of a workflow a measurement on it names, as the look every wait on that workflow shares found them.
-    pub(super) async fn measuring_on(&self, machine: &str) -> Result<Vec<String>, Failed> {
-        let ci = self.config.ci.as_ref();
-        let mut workflows: Vec<&str> = (ci.into_iter().flat_map(|ci| ci.measure.values()))
-            .filter(|measurement| measurement.runner == machine)
+    /// The runs of this project's workflows on the machine that have not completed, by their links: each run by hand on
+    /// main, as the look every wait on that workflow shares found them, of a workflow that may run on the machine and is
+    /// titled as run on it where the machine is engine-only (every job there is the engine's, so any workflow's run is
+    /// what a measurement waits for); otherwise of a workflow of a measurement that may run there.
+    pub(super) async fn running_on(&self, machine: &str, engine_only: bool) -> Result<Vec<String>, Failed> {
+        let Some(ci) = self.config.ci.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let mut workflows: Vec<&str> = (ci.measure.values())
+            .filter(|measurement| measurement.runners.iter().any(|runner| runner == machine))
             .map(|measurement| measurement.workflow.as_str())
             .collect();
+        if engine_only {
+            if ci.fast.runners.iter().any(|runner| runner == machine) {
+                workflows.push(&ci.fast.workflow);
+            }
+            if ci.full.runners.iter().any(|runner| runner == machine) {
+                workflows.extend(ci.full.workflows.iter().map(String::as_str));
+            }
+        }
         workflows.sort_unstable();
         workflows.dedup();
+        let on = format!(" on {machine}");
         let mut going = Vec::new();
         for workflow in workflows {
             let found = (self.looks)
                 .runs(&self.api, workflow, &self.project.main, self.config.fast_poll)
                 .await?;
-            going.extend((found.runs.into_iter()).filter(|run| !run.completed).map(|run| run.url));
+            going.extend(
+                (found.runs.into_iter())
+                    .filter(|run| !run.completed)
+                    // A run of a machine that is not engine-only is any run of a measurement's workflow there.
+                    .filter(|run| !engine_only || run.title.ends_with(&on))
+                    .map(|run| run.url),
+            );
         }
         Ok(going)
+    }
+
+    /// The names of the runners of this machine's label that are busy, as the repository's runners and its
+    /// organisation's list them. Why GitHub could not say, where a layer of the runners could not be read or a runner
+    /// does not say whether it is busy: what is not known is no sign that the machine is free.
+    pub(super) async fn busy_on(&self, machine: &str) -> Result<Vec<String>, Failed> {
+        let runners = self.runners_of(machine).await?;
+        if let Some((name, _)) = runners.iter().find(|(_, busy)| busy.is_none()) {
+            return Err(Failed::passing(format!(
+                "GitHub did not say whether the runner {name} of the machine {machine} is busy"
+            )));
+        }
+        Ok(runners
+            .into_iter()
+            .filter(|(_, busy)| *busy == Some(true))
+            .map(|(name, _)| name)
+            .collect())
+    }
+
+    /// The runners of this machine's label busy with a job that is none of the run whose jobs these are: those that took
+    /// a job of the run, whether it is under way or ended, are the run's own. None where a job of the run that is under
+    /// way names no runner, since which runner is the run's own cannot be told then.
+    async fn beside_of(&self, machine: &str, jobs: &[Check]) -> Result<Vec<String>, Failed> {
+        if jobs
+            .iter()
+            .any(|job| job.outcome == Outcome::Pending && job.runner.is_none())
+        {
+            return Ok(Vec::new());
+        }
+        let own: BTreeSet<&str> = jobs.iter().filter_map(|job| job.runner.as_deref()).collect();
+        let mut beside: Vec<String> = (self.busy_on(machine).await?.into_iter())
+            .filter(|runner| !own.contains(runner.as_str()))
+            .collect();
+        beside.sort();
+        Ok(beside)
+    }
+
+    /// The online runners of the machine's label as GitHub lists them, each once by its name with whether it is busy;
+    /// why GitHub could not say where a layer of the runners could not be read, since what part of the lists say is no
+    /// count of the machine.
+    async fn runners_of(&self, machine: &str) -> Result<Vec<(String, Option<bool>)>, Failed> {
+        let (runners, unread) = online_with_label(&self.api.runners().await, machine);
+        match unread.is_empty() {
+            true => Ok(runners),
+            false => Err(Failed::passing(format!(
+                "GitHub did not list the runners of the machine {machine}: {}",
+                unread.join("; ")
+            ))),
+        }
+    }
+
+    /// How many runners of each machine declared are idle, as GitHub lists them: read once for all of them, and only
+    /// where there is more than one machine to choose from; none for GitHub's own machines, which have no limit, and for
+    /// a machine whose runners could not be told.
+    async fn idle_of(&self, declared: &[String]) -> BTreeMap<String, Option<u32>> {
+        let mut idle = BTreeMap::new();
+        if declared.len() < 2 {
+            return idle;
+        }
+        let listed = self.api.runners().await;
+        for machine in declared.iter().filter(|machine| *machine != HOSTED) {
+            let (runners, unread) = online_with_label(&listed, machine);
+            let count = (unread.is_empty() && runners.iter().all(|(_, busy)| busy.is_some()))
+                .then(|| runners.iter().filter(|(_, busy)| *busy == Some(false)).count() as u32);
+            idle.insert(machine.clone(), count);
+        }
+        idle
+    }
+
+    /// The machine a run of the call is on already, among those declared, as the title of the run says: a run asked for
+    /// before the engine started again; none where no run of it that was not cancelled stands, or its title names none
+    /// of them. With it, the runs of the call GitHub listed, which a wait that follows takes as the runs asked for
+    /// before, so that they are not read twice. The outer none is that it was told to stop.
+    async fn found_on(
+        &self,
+        workflow: &str,
+        call: &str,
+        declared: &[String],
+        stop: &Stop,
+    ) -> Result<Option<(Option<String>, Vec<Run>)>, Failed> {
+        let Some((asked, _, _)) = self
+            .runs_for(workflow, call, Duration::ZERO, Seeking::Earlier, stop)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let machine = (asked.iter())
+            .filter(|run| !run.cancelled)
+            .find_map(|run| {
+                declared
+                    .iter()
+                    .find(|machine| run.title.ends_with(&format!(" on {machine}")))
+            })
+            .cloned();
+        Ok(Some((machine, asked)))
+    }
+
+    /// Places the runs of a request on one of the machines declared, as `runs`, the workflows with their calls, which go
+    /// on the same machine; and keeps the place until what is returned is dropped. Where a run of the request is on one
+    /// already, that is the machine. Otherwise the engine's account picks ([`super::machines::choose`]) from what GitHub
+    /// lists of the idle runners and where the work's build is; where every machine declared is closed by a measurement
+    /// the wait is said and goes on until one opens. None where it was told to stop. With the place, the runs of each call
+    /// GitHub listed, where the place was taken as they were listed, none where it was waited for: the runs of a call
+    /// are then read again by the wait for them, which is not to read stale lists.
+    async fn place_run(&self, declared: &[String], runs: &[(&str, &str)], stop: &Stop) -> Result<Option<Pick>, Failed> {
+        let mut earlier = Vec::new();
+        for (workflow, call) in runs {
+            let Some((found, listed)) = self.found_on(workflow, call, declared, stop).await? else {
+                return Ok(None);
+            };
+            earlier.push(Some(listed));
+            if let Some(machine) = found {
+                let placed = self.config.machines.place_found(&machine);
+                earlier.resize(runs.len(), None);
+                return Ok(Some(Pick { placed, earlier }));
+            }
+        }
+        let machines = &self.config.machines;
+        let since = machines.now()?;
+        let mut changes = machines.changes();
+        loop {
+            let idle = self.idle_of(declared).await;
+            match machines.place(declared, stop.built_on(), &|machine| {
+                idle.get(machine).copied().flatten()
+            }) {
+                Ok(placed) => return Ok(Some(Pick { placed, earlier })),
+                Err(wait) => {
+                    earlier = vec![None; runs.len()];
+                    stop.say(Some(Along::WaitsForMachine {
+                        machine: wait.machine,
+                        since: since.0,
+                        behind: wait.behind,
+                    }));
+                    tokio::select! {
+                        Ok(()) = changes.changed() => {}
+                        () = stop.told() => return Ok(None),
+                    }
+                }
+            }
+        }
     }
 
     /// Runs the measurement on the commit, pushed already, in slices, and says what became of it; none where it was told
@@ -1383,28 +1580,50 @@ impl<A: Api> GitHub<A> {
             asking.push_str(&format!("/slice/{number}"));
         }
         let call = self.call(request, &asking);
+        // The machine: where a run of the request is on one already, that one; otherwise the first of those declared that no
+        // other measurement holds.
+        let Some((found, asked)) = self
+            .found_on(&declared.workflow, &call, &declared.runners, stop)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let (machine, measurement_why) = match found {
+            Some(machine) => (machine, Why::Found),
+            None => (
+                self.config.machines.measurement_machine(&declared.runners).to_string(),
+                match declared.runners.len() {
+                    1 => Why::Only,
+                    _ => Why::First,
+                },
+            ),
+        };
+        // Whether a runner of the machine was seen busy with a job that is none of the run's, which the wait for the run
+        // sets and the turn's record keeps.
+        let beside = Arc::new(AtomicBool::new(false));
         let plan = Plan {
             workflow: &declared.workflow,
             results: &declared.artifact,
-            inputs: declared.inputs_of(request.commit, of.base, &call, slice, measuring.set),
+            inputs: declared.inputs_of(request.commit, of.base, &call, &machine, slice, measuring.set),
             call,
             limit,
-            runner: &declared.runner,
+            runner: &machine,
+            why: measurement_why,
+            placed: None,
             measures: true,
+            beside: Some(beside.as_ref()),
+            earlier: None,
             part: None,
         };
         // What each way out of this leaves of the turn asked for: the engine keeps it, as it ended ([`HoldRecord`]).
         let mut record = None;
-        let turn = match declared.runner == HOSTED {
+        let turn = match machine == HOSTED {
             true => None,
             false => {
-                let Some((asked, _, _)) = self.runs_of(&plan, Duration::ZERO, Seeking::Earlier, stop).await? else {
-                    return Ok(None);
-                };
                 let mut hold = (self.config.machines).hold(
                     stop,
                     HoldOf {
-                        machine: &declared.runner,
+                        machine: &machine,
                         work: request.work,
                         asking: request.asking.name(),
                         measure: measuring.name,
@@ -1412,6 +1631,7 @@ impl<A: Api> GitHub<A> {
                         cores: declared.cores,
                     },
                 )?;
+                hold.watch(beside.clone());
                 let turn = match asked.iter().any(|run| !run.cancelled) {
                     // Its run is on the machine already, so the engine's turns do not know of it and it takes none: what
                     // was on the machine before it asked is not known.
@@ -1437,10 +1657,10 @@ impl<A: Api> GitHub<A> {
         };
         // The engine says while the turn is held, and that it no longer is where this ends, however it ends.
         let held = turn.map(|turn| {
-            stop.machine(&declared.runner, OfMachine::Holds(Some(measuring.name.to_string())));
+            stop.machine(&machine, OfMachine::Holds(Some(measuring.name.to_string())));
             Holding {
                 stop,
-                machine: declared.runner.clone(),
+                machine: machine.clone(),
                 _turn: turn,
             }
         });
@@ -1478,7 +1698,7 @@ impl<A: Api> GitHub<A> {
             return Ok(Err(check.no_full.clone()));
         };
         Ok(self
-            .runner_missing(&ci.full.runner)?
+            .runner_missing(&ci.full.runners)?
             // default: map_or turns a missing runner into the refusal and no missing runner into the full role.
             .map_or(Ok(Role::Full(&ci.full)), Err))
     }
@@ -1630,10 +1850,17 @@ impl<A: Api> GitHub<A> {
         match role {
             Role::Fast(fast) => {
                 let call = self.call(request, &fast.workflow);
+                let Some(Pick { placed, earlier }) = self
+                    .place_run(&fast.runners, &[(fast.workflow.as_str(), call.as_str())], stop)
+                    .await?
+                else {
+                    return Ok(None);
+                };
                 let tests: String = (named.tests.iter()).map(|t| format!("{}\n", t.trim())).collect();
                 let mut inputs = vec![
                     (fast.commit_input.clone(), commit.to_string()),
                     (fast.call_input.clone(), call.clone()),
+                    (fast.runner_input.clone(), placed.machine().to_string()),
                     (fast.tests_input.clone(), tests),
                 ];
                 if !named.checks.is_empty() {
@@ -1659,21 +1886,18 @@ impl<A: Api> GitHub<A> {
                     inputs,
                     call,
                     limit,
-                    runner: &fast.runner,
+                    runner: placed.machine(),
+                    why: placed.why(),
+                    placed: Some(&placed),
                     measures: false,
+                    beside: None,
+                    earlier: earlier.into_iter().next().flatten(),
                     part: None,
                 };
                 match self.execute(&plan, commit, stop, &Junit).await? {
                     Some(one) => {
-                        let mut read = reading(
-                            &one,
-                            Source::Fast,
-                            &fast.workflow,
-                            &fast.runner,
-                            request,
-                            self.fast_checks(),
-                            judging,
-                        );
+                        let mut read =
+                            reading(&one, Source::Fast, &fast.workflow, request, self.fast_checks(), judging);
                         read.base = base;
                         stop.timed(read);
                         // default: a run whose results could not be read has no tests to count as short of time; the
@@ -1688,6 +1912,16 @@ impl<A: Api> GitHub<A> {
             }
             Role::Full(full) => {
                 let limit = flow::agents::span(&full.too_long).map_err(|why| format!("ci.full.too_long: {why}"))?;
+                // The workflows go on the same machine, placed once; the place is kept until every run is read.
+                let calls: Vec<String> = (full.workflows.iter()).map(|w| self.call(request, w)).collect();
+                let runs: Vec<(&str, &str)> = (full.workflows.iter())
+                    .map(String::as_str)
+                    .zip(calls.iter().map(String::as_str))
+                    .collect();
+                let Some(Pick { placed, earlier }) = self.place_run(&full.runners, &runs, stop).await? else {
+                    return Ok(None);
+                };
+                let (placed, earlier) = (&placed, &earlier);
                 // Each workflow is asked for and waited for as one run alone is, all together: the runs go on at GitHub
                 // at once, and each is looked at from its asking, so that its time and its start are its own.
                 let waits = (full.workflows.iter()).enumerate().map(|(part, workflow)| async move {
@@ -1695,6 +1929,7 @@ impl<A: Api> GitHub<A> {
                     let mut inputs = vec![
                         (full.commit_input.clone(), commit.to_string()),
                         (full.call_input.clone(), call.clone()),
+                        (full.runner_input.clone(), placed.machine().to_string()),
                     ];
                     inputs.extend(test_stop(&full.test_stop_input, stop));
                     inputs.extend(work_number(&full.work_input, request));
@@ -1704,8 +1939,12 @@ impl<A: Api> GitHub<A> {
                         inputs,
                         call,
                         limit,
-                        runner: &full.runner,
+                        runner: placed.machine(),
+                        why: placed.why(),
+                        placed: Some(placed),
                         measures: false,
+                        beside: None,
+                        earlier: earlier.get(part).cloned().flatten(),
                         part: Some(part),
                     };
                     self.execute(&plan, commit, stop, &Junit).await
@@ -1719,15 +1958,7 @@ impl<A: Api> GitHub<A> {
                 for (workflow, one) in full.workflows.iter().zip(waited) {
                     match one {
                         Ok(Some(one)) => {
-                            stop.timed(reading(
-                                &one,
-                                Source::Full,
-                                workflow,
-                                &full.runner,
-                                request,
-                                self.fast_checks(),
-                                None,
-                            ));
+                            stop.timed(reading(&one, Source::Full, workflow, request, self.fast_checks(), None));
                             ran.push(one);
                         }
                         Ok(None) => {}
@@ -1811,17 +2042,7 @@ impl<A: Api> GitHub<A> {
         if !red {
             let readings: Vec<Reading> = match &role {
                 Role::Full(full) => (full.workflows.iter().zip(&ran))
-                    .map(|(workflow, one)| {
-                        reading(
-                            one,
-                            Source::Full,
-                            workflow,
-                            &full.runner,
-                            request,
-                            self.fast_checks(),
-                            None,
-                        )
-                    })
+                    .map(|(workflow, one)| reading(one, Source::Full, workflow, request, self.fast_checks(), None))
                     .collect(),
                 Role::Fast(_) => Vec::new(),
             };
@@ -2304,8 +2525,14 @@ impl<A: Api> GitHub<A> {
         let said = self.run_words()?;
         let (fast, slow) = (self.config.fast_poll, self.config.slow_poll);
         let start = self.config.start;
-        let Some((asked, _, _)) = self.runs_of(plan, Duration::ZERO, Seeking::Earlier, stop).await? else {
-            return Ok(None);
+        let asked = match &plan.earlier {
+            Some(listed) => listed.clone(),
+            None => {
+                let Some((asked, _, _)) = self.runs_of(plan, Duration::ZERO, Seeking::Earlier, stop).await? else {
+                    return Ok(None);
+                };
+                asked
+            }
         };
         // A run cancelled judged nothing, and is passed over: the request asks for another.
         let cancelled: Vec<u64> = (asked.iter()).filter(|r| r.cancelled).map(|r| r.id).collect();
@@ -2340,6 +2567,9 @@ impl<A: Api> GitHub<A> {
         };
         // Whether a job of the run has started, as GitHub's word for the run or, where that is queued, its jobs said.
         let mut under_way = false;
+        // When the runners of the machine were last listed for a job beside the run, and the runners said busy with one.
+        let mut looked: Option<tokio::time::Instant> = None;
+        let mut said_beside: BTreeSet<String> = BTreeSet::new();
         // When the engine cancelled the run for taking longer than it may, and whether GitHub had not ended it a time the
         // run may take after.
         let mut cancelled_at: Option<tokio::time::Instant> = None;
@@ -2366,24 +2596,46 @@ impl<A: Api> GitHub<A> {
                 *found = Some(run.id);
             }
             under_way |= mine.as_ref().is_some_and(|run| run.started);
+            // A job of the run that has taken a runner is no longer counted among the machine's runners left idle.
+            if under_way && let Some(placed) = plan.placed {
+                placed.started();
+            }
             // GitHub says a run queued only while none of its jobs runs, so that alone says it waits for a runner. Its
             // jobs are read at every look, a run not yet started as well: the jobs, which GitHub answers unchanged at no
             // cost where nothing changed, give from when the oldest of them that has not started has waited, as the
             // waits the history of the machine is made of are counted.
-            let (queued, queued_since) = match &mine {
-                None => (false, None),
-                Some(run) if run.completed => (false, None),
+            let (queued, queued_since, jobs) = match &mine {
+                None => (false, None, Vec::new()),
+                Some(run) if run.completed => (false, None, Vec::new()),
                 Some(run) => {
                     let Some(jobs) = self.jobs_of(run.id, poll, stop).await? else {
                         return Ok(None);
                     };
-                    (!run.started || waits_for_a_runner(&jobs), queued_since(&jobs))
+                    (!run.started || waits_for_a_runner(&jobs), queued_since(&jobs), jobs)
                 }
             };
             let now = tokio::time::Instant::now();
+            // A measurement on a machine only the engine dispatches to is the only job there while it runs: a runner of
+            // the machine busy with a job that is none of the run's is a job that began beside it. The runners are
+            // listed no oftener than the slow poll, and what is seen is said once for each runner.
+            if let Some(beside) = plan.beside
+                && under_way
+                && self.config.machines.is_engine_only(plan.runner)
+                && looked.is_none_or(|at| now.saturating_duration_since(at) >= slow)
+            {
+                looked = Some(now);
+                let seen = self.beside_of(plan.runner, &jobs).await?;
+                if seen.iter().any(|runner| !said_beside.contains(runner)) {
+                    beside.store(true, Ordering::Relaxed);
+                    said_beside.extend(seen);
+                    stop.machine(plan.runner, OfMachine::Beside(said_beside.iter().cloned().collect()));
+                }
+            }
             // A run on a machine a measurement holds may wait in the machine's gate, and that wait is the
             // measurement's, not the run's: it is not timed, as a wait for a runner is not.
-            let measured_beside = !plan.measures && self.config.machines.held(plan.runner);
+            let measured_beside = !plan.measures
+                && !self.config.machines.is_engine_only(plan.runner)
+                && self.config.machines.held(plan.runner);
             waiting.tick(now, queued || measured_beside);
             behind.is(measured_beside && plan.runner != HOSTED);
             // What the machine's load is judged by is said at every look: how long a run has waited for a runner of it,
@@ -2532,6 +2784,8 @@ impl<A: Api> GitHub<A> {
             (true, false) => Cut::OverLimit,
         };
         Ok(Some(Ran {
+            machine: plan.runner.to_string(),
+            why: plan.why,
             run,
             jobs,
             results,
@@ -2552,29 +2806,8 @@ impl<A: Api> GitHub<A> {
         if runner == HOSTED {
             return (Online::Yes, None);
         }
-        let listed = self.api.runners().await;
-        let mut unread = Vec::new();
-        let mut online = false;
-        // The runners of the machine's label that are online, each once by its name: a runner the repository lists may
-        // be listed by the organisation too.
-        let mut of_machine: Vec<(String, Option<bool>)> = Vec::new();
-        for layer in [Some(listed.repository), listed.organisation].into_iter().flatten() {
-            match layer {
-                Ok(runners) => {
-                    online |= (runners.iter())
-                        .any(|r| r.online && r.labels.iter().any(|label| label.eq_ignore_ascii_case(runner)));
-                    for r in runners
-                        .iter()
-                        .filter(|r| r.online && r.labels.iter().any(|label| label.eq_ignore_ascii_case(runner)))
-                    {
-                        if r.name.is_empty() || !of_machine.iter().any(|(name, _)| *name == r.name) {
-                            of_machine.push((r.name.clone(), r.busy));
-                        }
-                    }
-                }
-                Err(why) => unread.push(why),
-            }
-        }
+        let (of_machine, unread) = online_with_label(&self.api.runners().await, runner);
+        let online = !of_machine.is_empty();
         let known = of_machine.iter().all(|(_, busy)| busy.is_some());
         let busy = of_machine.iter().filter(|(_, busy)| *busy == Some(true)).count();
         let seen = (unread.is_empty() && known).then_some(RunnersSeen {
@@ -2676,13 +2909,25 @@ impl<A: Api> GitHub<A> {
         seeking: Seeking,
         stop: &Stop,
     ) -> Result<Option<(Vec<Run>, tokio::time::Instant, Option<Duration>)>, Failed> {
+        self.runs_for(plan.workflow, &plan.call, within, seeking, stop).await
+    }
+
+    /// [`GitHub::runs_of`] for a workflow and the value of a call, which need no plan.
+    async fn runs_for(
+        &self,
+        workflow: &str,
+        call: &str,
+        within: Duration,
+        seeking: Seeking,
+        stop: &Stop,
+    ) -> Result<Option<(Vec<Run>, tokio::time::Instant, Option<Duration>)>, Failed> {
         let found = tokio::select! {
-            found = self.looks.runs(&self.api, plan.workflow, &self.project.main, within) => found?,
+            found = self.looks.runs(&self.api, workflow, &self.project.main, within) => found?,
             () = stop.told() => return Ok(None),
         };
         let usual = usual(&found.runs);
         let mut mine: Vec<Run> = (found.runs.iter())
-            .filter(|r| r.title.contains(&plan.call))
+            .filter(|r| r.title.contains(call))
             .cloned()
             .collect();
         // A run found before that the latest runs no longer hold.
@@ -2700,23 +2945,21 @@ impl<A: Api> GitHub<A> {
             let Some(began) = stop.began_at() else {
                 return Err(Failed::refused(fill(
                     &said.runs_unknown_began,
-                    &[("workflow", plan.workflow)],
+                    &[("workflow", workflow)],
                 )));
             };
             let from = began.0.saturating_sub(RUN_CLOCK_MARGIN.as_millis() as u64);
             if !found.runs.iter().any(|r| r.created <= from) {
                 let window = tokio::select! {
-                    window = self.api.runs_since(plan.workflow, &self.project.main, from) => window?,
+                    window = self.api.runs_since(workflow, &self.project.main, from) => window?,
                     () = stop.told() => return Ok(None),
                 };
-                mine = (window.runs.into_iter())
-                    .filter(|r| r.title.contains(&plan.call))
-                    .collect();
+                mine = (window.runs.into_iter()).filter(|r| r.title.contains(call)).collect();
                 if mine.is_empty() && !window.complete {
                     let (most, since) = (WINDOW.to_string(), super::gh::stamp(began.0 / 1000));
                     return Err(Failed::refused(fill(
                         &said.runs_window_passed,
-                        &[("workflow", plan.workflow), ("most", &most), ("since", &since)],
+                        &[("workflow", workflow), ("most", &most), ("since", &since)],
                     )));
                 }
             }
@@ -2960,8 +3203,9 @@ fn how_ended(ran: &Ran<Table>) -> RunEnd {
 
 /// What a measurement held of its machine and why it stopped, in words for the agent, from what the engine kept of each
 /// slice's turn: on a machine of the host's own, which it shares with none, nothing; else the turns its slices took,
-/// their waits and holds together, and the slices whose runs were on the machine already, which took none.
-fn held_said(said: &MeasurementWords, declared: &Measurement, ran: &[SliceRan], ended: &Ended<'_>) -> String {
+/// their waits and holds together, the slices whose runs were on the machine already, which took none, and the slices
+/// beside which a job was seen, whose readings may be disturbed.
+fn held_said(said: &MeasurementWords, ran: &[SliceRan], ended: &Ended<'_>) -> String {
     let end = match ended.stopped {
         Stopped::Ended => said.end_every.clone(),
         Stopped::Time => fill(
@@ -2980,7 +3224,7 @@ fn held_said(said: &MeasurementWords, declared: &Measurement, ran: &[SliceRan], 
         }
     };
     let stopped = fill(&said.stopped, &[("end", &end)]);
-    if declared.runner == HOSTED {
+    if ran.iter().all(|slice| slice.hold.is_none()) {
         return format!("{} {stopped}", said.held_hosted);
     }
     let mut parts = Vec::new();
@@ -3000,7 +3244,7 @@ fn held_said(said: &MeasurementWords, declared: &Measurement, ran: &[SliceRan], 
         parts.push(fill(
             &said.held,
             &[
-                ("machine", &first.machine),
+                ("machine", &machines_of(turns.iter().map(|(hold, _)| *hold))),
                 ("turns", &turns.len().to_string()),
                 ("waited", &super::span(Duration::from_millis(waited))),
                 ("held", &super::span(Duration::from_millis(held))),
@@ -3008,18 +3252,47 @@ fn held_said(said: &MeasurementWords, declared: &Measurement, ran: &[SliceRan], 
             ],
         ));
     }
-    let already: Vec<String> = (ran.iter().enumerate())
-        .filter(|(_, slice)| slice.hold.as_ref().is_some_and(|hold| hold.began.is_none()))
-        .map(|(number, _)| (number + 1).to_string())
+    let already: Vec<(usize, &MachineHold)> = (ran.iter().enumerate())
+        .filter_map(|(number, slice)| slice.hold.as_ref().map(|hold| (number, hold)))
+        .filter(|(_, hold)| hold.began.is_none())
         .collect();
     if !already.is_empty() {
+        let numbers: Vec<String> = already.iter().map(|(number, _)| (number + 1).to_string()).collect();
         parts.push(fill(
             &said.held_already_running,
-            &[("machine", &declared.runner), ("slices", &already.join(", "))],
+            &[
+                ("machine", &machines_of(already.iter().map(|(_, hold)| *hold))),
+                ("slices", &numbers.join(", ")),
+            ],
+        ));
+    }
+    let disturbed: Vec<(usize, &MachineHold)> = (ran.iter().enumerate())
+        .filter_map(|(number, slice)| slice.hold.as_ref().map(|hold| (number, hold)))
+        .filter(|(_, hold)| hold.disturbed)
+        .collect();
+    if !disturbed.is_empty() {
+        let numbers: Vec<String> = disturbed.iter().map(|(number, _)| (number + 1).to_string()).collect();
+        parts.push(fill(
+            &said.disturbed,
+            &[
+                ("machine", &machines_of(disturbed.iter().map(|(_, hold)| *hold))),
+                ("slices", &numbers.join(", ")),
+            ],
         ));
     }
     parts.push(stopped);
     parts.join(" ")
+}
+
+/// The machines the turns were taken on, each once, in the order of the turns, apart by commas.
+fn machines_of<'a>(holds: impl Iterator<Item = &'a MachineHold>) -> String {
+    let mut machines: Vec<&str> = Vec::new();
+    for hold in holds {
+        if !machines.contains(&hold.machine.as_str()) {
+            machines.push(&hold.machine);
+        }
+    }
+    machines.join(", ")
 }
 
 /// A number as the result says it: at most six decimals, with no zeros at its end.
@@ -3155,7 +3428,7 @@ fn measured(
             ("came", came),
         ],
     );
-    let mut lines = vec![head, held_said(said, declared, ran, ended)];
+    let mut lines = vec![head, held_said(said, ran, ended)];
     let resolutions: Vec<String> = (ended.rule.metrics.iter())
         .filter_map(|metric| {
             let part = hundred(metric.resolution?);
@@ -3449,6 +3722,33 @@ fn test_lines(
     lines
 }
 
+/// The online runners with the machine's label in one listing of the runners, each once by its name with whether it is
+/// busy (a runner the repository lists may be listed by its organisation too), and why each layer that could not be
+/// read could not. The label is compared ignoring the case.
+fn online_with_label(listed: &Runners, machine: &str) -> (Vec<(String, Option<bool>)>, Vec<String>) {
+    let mut runners: Vec<(String, Option<bool>)> = Vec::new();
+    let mut unread = Vec::new();
+    for layer in [Some(&listed.repository), listed.organisation.as_ref()]
+        .into_iter()
+        .flatten()
+    {
+        match layer {
+            Ok(layer) => {
+                for runner in layer
+                    .iter()
+                    .filter(|r| r.online && r.labels.iter().any(|label| label.eq_ignore_ascii_case(machine)))
+                {
+                    if runner.name.is_empty() || !runners.iter().any(|(name, _)| *name == runner.name) {
+                        runners.push((runner.name.clone(), runner.busy));
+                    }
+                }
+            }
+            Err(why) => unread.push(why.clone()),
+        }
+    }
+    (runners, unread)
+}
+
 #[cfg(test)]
 mod machines {
     use decide::RunId;
@@ -3517,6 +3817,8 @@ mod machines {
             created: 0,
         };
         let ran = Ran {
+            machine: "14900k".to_string(),
+            why: Why::Only,
             run,
             jobs: vec![
                 job("test 1 of 3", &["self-hosted", "14900k"]),
@@ -3543,7 +3845,7 @@ mod machines {
             asking: Asking::Round(RunId(1), 1),
             again: 0,
         };
-        let read = reading(&ran, Source::Full, "ci.yml", "14900k", request, &[], None);
+        let read = reading(&ran, Source::Full, "ci.yml", request, &[], None);
         let machines: Vec<(&str, Option<&str>)> = (read.tests.iter())
             .map(|t| (t.name.as_str(), t.machine.as_deref()))
             .collect();

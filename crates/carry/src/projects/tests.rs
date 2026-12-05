@@ -154,6 +154,7 @@ fn call(item: Item) -> ToolCall {
         fast_medians: Arc::default(),
         red_on_main: Vec::new(),
         red_checks_on_main: Vec::new(),
+        built_on: None,
     }
 }
 

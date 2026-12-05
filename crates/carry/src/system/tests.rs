@@ -647,7 +647,7 @@ fn run_tests_is_told_of_measurements_only_where_the_project_declares_them_and_na
     let measurement = |open: &[&str]| flow::agents::Measurement {
         about: "the commit against where its change began".to_string(),
         workflow: "bench.yml".to_string(),
-        runner: "14900k".to_string(),
+        runners: vec!["14900k".to_string()],
         too_long: "1h".to_string(),
         sides: vec!["base".to_string(), "twin".to_string(), "head".to_string()],
         reference: "base".to_string(),

@@ -1970,10 +1970,10 @@ mod tests {
         // The same declaration whose full workflow's time limit is no time, and with a measurement whose limit is none.
         let slow = good.replace("too_long = \"2h\"", "too_long = \"two hours\"").replace(
             "\n[pull_request]\n",
-            "\n[ci.measure.bench]\nabout = \"the commit\"\nworkflow = \"bench.yml\"\nrunner = \"14900k\"\n\
+            "\n[ci.measure.bench]\nabout = \"the commit\"\nworkflow = \"bench.yml\"\nrunners = [\"14900k\"]\n\
              too_long = \"30\"\nsides = [\"base\", \"twin\", \"head\"]\nreference = \"base\"\ntwin = \"twin\"\n\
              resolution = { seconds = 0.02 }\n\
-             inputs = { commit = \"{commit}\", call = \"{call}\", slice = \"{first} {rounds} {pieces}\" }\n\
+             inputs = { commit = \"{commit}\", call = \"{call}\", runner = \"{runner}\", slice = \"{first} {rounds} {pieces}\" }\n\
              artifact = \"measurement\"\nfile = \"bench.csv\"\nmetrics = { seconds = \"s\" }\n\n[pull_request]\n",
         );
         assert_ne!(slow, good, "the declaration names the limits that are replaced");

@@ -502,8 +502,42 @@ async fn the_checks_host_is_told_what_the_records_know_of_the_head_of_main_it_ju
             known: Some(known(&main, false)),
             red_tests: Vec::new(),
             red_checks: Vec::new(),
+            built_on: None,
         }]
     );
+}
+
+// The machine of the work's build, which the round was given (`Round.lines.built_on`), reaches the host's stop, which
+// the host places the check's runs by: the route from the round to the stop, as the one of what the records know of main
+// above. Fails where the stop is built without it, or where a round with none is told one. Well under a second alone: a
+// repository on disk and the fake host; no other test holds this field of the round to the stop.
+#[tokio::test]
+async fn the_checks_host_is_told_the_machine_of_the_works_build_where_the_round_has_one_and_none_where_it_has_none() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
+    let mut told_of = Vec::new();
+    for built_on in [Some("nuc".to_string()), None] {
+        let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(Verdict::default()))));
+        let code = format!("Greets the user, in commit {head}.");
+        let mut round = checking(item("Greet the user"), written(&[("code", code.as_str())]));
+        round.lines.built_on = built_on;
+        let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+        acts.give(round, RoundReply::new(WORK, RunId(4), to));
+        loop {
+            if let service::Message::Happened {
+                event: engine::Event::Returned { .. },
+                ..
+            } = told.recv().await.expect("the round ends")
+            {
+                break;
+            }
+        }
+        let host = &acts.inner.host;
+        told_of.push(host.told().iter().map(|told| told.built_on.clone()).collect::<Vec<_>>());
+    }
+    assert_eq!(told_of, [vec![Some("nuc".to_string())], vec![None]]);
 }
 
 // A merge of a flow that has no check keeps no commit and says nothing of trees: no check judged a commit, so main's new

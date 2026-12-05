@@ -9,7 +9,7 @@
 use driver::load::{JUDGED_EVERY, RunnersSeen, Seen};
 use driver::{Along, Queued, Under};
 use store::{HoldEnd, MachineHold, ObservationChange, Observations, Storage};
-use work::timed::{Job, Reading};
+use work::timed::{Job, Picked, Reading, Source};
 
 use super::test_times::{ENGINE, observed_works, reading, timed};
 use super::*;
@@ -342,6 +342,7 @@ fn turn_of(work: WorkNumber, asked: u64, ended: u64, unseen: bool) -> MachineHol
         cores: Some(1),
         how: HoldEnd::Finished,
         unseen,
+        disturbed: false,
     }
 }
 
@@ -490,4 +491,142 @@ fn a_stretch_that_did_not_begin_with_the_engines_own_turns_is_not_said_and_its_t
         kept[19], unseen,
         "the turn is kept, as one the engine did not see all of"
     );
+}
+
+// A runner busy with a job that is none of a measurement's run, which the measurement holding an engine-only machine
+// saw, is said at once, without a history to judge it by, in one observation with the machine, who holds the turn and
+// the runners by their names; it is said once while it stands unhandled and again once it is handled and a runner is
+// seen busy again, and a machine's other kinds are said apart from it. Fails where it is not said, where it is said
+// twice for one standing observation, where it is not said again after it is handled, where the runners or who holds
+// the turn are left out, or where it takes the place of the observation of a hold or a queue.
+#[test]
+fn a_job_seen_beside_a_measurement_is_said_at_once_and_once_until_it_is_handled() {
+    let (mut h, a, _) = two_works();
+    let began = h.now();
+    assert_eq!(takes_the_turn(&mut h, a, began, "rebuild"), 0);
+    let seen = Time(began.0 + 90_000);
+    let runners = vec!["nuc-2".to_string()];
+    assert_eq!(
+        h.dm()
+            .machine_seen(seen, ENGINE, a, MACHINE, Seen::Beside(runners.clone())),
+        Ok(1)
+    );
+    let said_first = said(&h);
+    assert_eq!(said_first.len(), 1);
+    for part in [MACHINE, "nuc-2", "the measurement rebuild of", &a.to_string(), "90 s"] {
+        assert!(
+            said_first[0].0.contains(part) || said_first[0].1.contains(part),
+            "{part:?} in {said_first:?}"
+        );
+    }
+    // Seen again while the first stands unhandled: nothing is added.
+    let again = Time(seen.0 + 60_000);
+    assert_eq!(
+        h.dm().machine_seen(
+            again,
+            ENGINE,
+            a,
+            MACHINE,
+            Seen::Beside(vec!["nuc-1".to_string(), "nuc-2".to_string()])
+        ),
+        Ok(0)
+    );
+    assert_eq!(said(&h).len(), 1);
+    // Handled, and a runner is seen busy beside the measurement once more: it is said again.
+    handle(&mut h, 1);
+    let later = Time(again.0 + 60_000);
+    assert_eq!(
+        h.dm().machine_seen(later, ENGINE, a, MACHINE, Seen::Beside(runners)),
+        Ok(1)
+    );
+    // The handled one is no more listed: the one said now is the second observation.
+    let numbers: Vec<u64> = (h.reader.engine_observations())
+        .expect("the observations are read")
+        .iter()
+        .map(|observation| observation.number)
+        .collect();
+    assert_eq!(numbers, [2]);
+}
+
+// A call is given the machine of the work's build only where it is a call of `run_tests`, which places its runs by it:
+// the machine of the work's latest fast run for that tool, and none for another tool or for a work with no placed run.
+// Fails where another tool is given the machine, or `run_tests` is given none.
+#[test]
+fn a_call_of_run_tests_is_given_the_machine_of_the_works_build_and_a_call_of_another_tool_none() {
+    let (mut h, a, b) = two_works();
+    h.on(
+        a,
+        Event::Timed {
+            reading: Reading {
+                picked: Some(Picked {
+                    machine: "nuc".to_string(),
+                    why: "first".to_string(),
+                }),
+                ..reading("call/1")
+            },
+        },
+    );
+    assert_eq!(h.d().built_on_for_call(a, "run_tests"), Some("nuc".to_string()));
+    for tool in ["query", "fork", "version"] {
+        assert_eq!(h.d().built_on_for_call(a, tool), None, "{tool}");
+    }
+    assert_eq!(
+        h.d().built_on_for_call(b, "run_tests"),
+        None,
+        "a work with no placed run"
+    );
+}
+
+// The machine of a work's build is the one its latest run of the fast or the full workflow was placed on, where that
+// run says where: the checkout and the build of a work are kept where its runs went. A measurement's run, which holds a
+// machine of its own, and a run kept before runs were placed say nothing of it, and another work's runs are no work's
+// of this. Fails where a measurement's machine is taken for the build's, where a run that says none hides the machine
+// the work's earlier run says, or where the latest run does not count.
+#[test]
+fn the_machine_of_a_works_build_is_where_its_latest_fast_or_full_run_was_placed() {
+    let (mut h, a, b) = two_works();
+    assert_eq!(h.d().built_on(a), None, "no run has been placed");
+    let placed = |asking: &str, source: Source, machine: Option<&str>| Reading {
+        source,
+        picked: machine.map(|machine| Picked {
+            machine: machine.to_string(),
+            why: "first".to_string(),
+        }),
+        ..reading(asking)
+    };
+    h.on(
+        a,
+        Event::Timed {
+            reading: placed("call/1", Source::Fast, Some("nuc")),
+        },
+    );
+    assert_eq!(h.d().built_on(a), Some("nuc".to_string()));
+    for (asking, source, machine) in [
+        ("call/2", Source::Measure, Some("14900k")),
+        ("call/3", Source::Fast, None),
+    ] {
+        h.on(
+            a,
+            Event::Timed {
+                reading: placed(asking, source, machine),
+            },
+        );
+    }
+    assert_eq!(
+        h.d().built_on(a),
+        Some("nuc".to_string()),
+        "a measurement's machine, and a run that says none, leave the build where it was"
+    );
+    h.on(
+        a,
+        Event::Timed {
+            reading: placed("run/1/round/1", Source::Full, Some("14900k")),
+        },
+    );
+    assert_eq!(
+        h.d().built_on(a),
+        Some("14900k".to_string()),
+        "the latest run says where"
+    );
+    assert_eq!(h.d().built_on(b), None, "another work's runs are not this work's");
 }

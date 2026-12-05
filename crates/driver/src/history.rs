@@ -380,6 +380,10 @@ pub struct Lines {
     /// For the engine's own rounds: what the readings on the heads of main say of each test and each named check of the
     /// project, which the check before a merge reads before it runs anything on main ([`crate::red_main::Known`]).
     pub on_main: Vec<crate::red_main::Known>,
+    /// For the engine's own rounds: the machine the work's latest run of the fast or the full workflows was placed on,
+    /// where the work's checkout and build are kept ([`crate::Driver::built_on`]), which the check before a merge is
+    /// placed by; none where the work has had no such run.
+    pub built_on: Option<String>,
 }
 
 impl Lines {
@@ -425,6 +429,7 @@ impl Lines {
             act_time: None,
             suites: Suites::default(),
             on_main: Vec::new(),
+            built_on: None,
         }
     }
 }

@@ -63,6 +63,8 @@ pub(crate) struct Told {
     pub(crate) red_tests: Vec<RedTest>,
     /// The named checks that were red on main.
     pub(crate) red_checks: Vec<RedCheck>,
+    /// The machine of the work's build, which the check is placed by.
+    pub(crate) built_on: Option<String>,
 }
 
 impl Told {
@@ -71,6 +73,7 @@ impl Told {
             known: known.cloned(),
             red_tests: stop.red_tests().to_vec(),
             red_checks: stop.red_checks().to_vec(),
+            built_on: stop.built_on().map(str::to_string),
         }
     }
 }

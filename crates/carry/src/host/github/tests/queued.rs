@@ -33,8 +33,8 @@ pub(super) fn on_14900k(hub: Hub) -> Hub {
         config.start = WINDOW;
         config.runners = vec!["github".to_string(), "14900k".to_string()];
         let ci = config.ci.as_mut().expect("a declaration");
-        ci.fast.runner = "14900k".to_string();
-        ci.full.runner = "14900k".to_string();
+        ci.fast.runners = vec!["14900k".to_string()];
+        ci.full.runners = vec!["14900k".to_string()];
     })
 }
 

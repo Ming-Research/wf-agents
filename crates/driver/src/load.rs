@@ -55,6 +55,10 @@ pub enum Seen {
     /// turns do not know, as one asked for before the engine started again or started by a person: the stretch it is in
     /// did not begin with the engine's own turns.
     Foreign,
+    /// A measurement of the work, which holds the turn on a machine only the engine dispatches to, saw runners of the
+    /// machine busy with a job that is none of the measurement's run, those of these names: a job began on the machine
+    /// beside it, which the engine's own dispatches cannot account for.
+    Beside(Vec<String>),
     /// A measurement of the work asked for the turn on the machine, and what came of it, which the engine keeps
     /// ([`MachineHold`]): said once, when its wait or its hold ended however it ended.
     Held(MachineHold),
@@ -81,6 +85,8 @@ pub struct Loads {
     stretches: BTreeMap<String, Stretch>,
     /// The machines where a measurement found a run the engine's turns do not know, until their stretch ends.
     foreign: BTreeSet<String>,
+    /// What a measurement saw beside it that has not been judged yet, each with the machine and the work.
+    beside: Vec<(String, WorkNumber, Vec<String>)>,
     judged: BTreeMap<String, Time>,
     holds: Vec<MachineHold>,
 }
@@ -116,8 +122,15 @@ impl Loads {
             Seen::Foreign => {
                 self.foreign.insert(machine.to_string());
             }
+            Seen::Beside(runners) => self.beside.push((machine.to_string(), work, runners)),
             Seen::Held(hold) => self.holds.push(hold),
         }
+    }
+
+    /// What measurements saw beside them since this was last asked, each as the machine, the work and the busy runners
+    /// that are none of the measurement's.
+    pub fn take_beside(&mut self) -> Vec<(String, WorkNumber, Vec<String>)> {
+        std::mem::take(&mut self.beside)
     }
 
     /// The machines where a measurement holds the turn.
@@ -346,6 +359,47 @@ pub fn say_queue(
     Some((fill(&words.queue_title, &slots), fill(&words.queue_text, &slots)))
 }
 
+/// A job that began on a machine only the engine dispatches to, beside a measurement that held it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Beside {
+    pub machine: String,
+    /// Whose measurement saw it, with the measurement and since when it has held the turn.
+    pub holding: Vec<(WorkNumber, Time, String)>,
+    /// The runners of the machine that were busy with a job that is none of the measurement's run, by their names.
+    pub runners: Vec<String>,
+}
+
+/// What the engine says to the architect of a job that began beside a measurement, as the title and the text of an
+/// observation, in the words of the flow.
+pub fn say_beside(
+    words: &ObservedWords,
+    now: Time,
+    listed: Option<(Time, RunnersSeen)>,
+    beside: &Beside,
+) -> (String, String) {
+    let holding = match beside.holding.is_empty() {
+        true => "none".to_string(),
+        false => (beside.holding.iter())
+            .map(|(work, since, name)| {
+                format!(
+                    "the measurement {name} of {work}, for {}",
+                    span(now.0.saturating_sub(since.0))
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; "),
+    };
+    let runners = beside.runners.join(", ");
+    let listed = runners_said(words, now, listed);
+    let slots = [
+        ("machine", beside.machine.as_str()),
+        ("holding", holding.as_str()),
+        ("busy", runners.as_str()),
+        ("runners", listed.as_str()),
+    ];
+    (fill(&words.beside_title, &slots), fill(&words.beside_text, &slots))
+}
+
 /// A machine that measurements have held for longer than its earlier stretches.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hold {
@@ -427,6 +481,7 @@ mod tests {
             measure: String::new(),
             base: None,
             steps: Vec::new(),
+            picked: None,
             jobs,
             tests: Vec::new(),
         }
@@ -593,6 +648,7 @@ mod tests {
             cores: Some(1),
             how: store::HoldEnd::Finished,
             unseen,
+            disturbed: false,
         }
     }
 

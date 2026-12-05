@@ -35,7 +35,7 @@ fn bench(rounds: RangeInclusive<u32>, pieces: &[(&str, [f64; 6])]) -> String {
 }
 
 /// `compare` with an hour for all its slices together.
-fn for_an_hour(config: &mut Config) {
+pub(super) fn for_an_hour(config: &mut Config) {
     measuring(config);
     let ci = config.ci.as_mut().expect("a declaration");
     ci.measure.get_mut("compare").expect("declared").too_long = "1h".to_string();
@@ -44,7 +44,7 @@ fn for_an_hour(config: &mut Config) {
 /// Has the runs of `compare` on the commit measure in two slices: the first, whose job passed in 4 seconds, six rounds
 /// of `set`, whose head is told apart at once, and of `get`, which goes on; the second, whose jobs are `second`, rounds
 /// 7 to 12 of `get`, within the resolution after them.
-fn in_two_slices(hub: &Hub, head: &str, second: Vec<Check>) {
+pub(super) fn in_two_slices(hub: &Hub, head: &str, second: Vec<Check>) {
     let first = bench(1..=6, &[("set", FASTER), ("get", WIDE)]);
     hub.github().of_workflow_in_turn(
         "measure.yml",

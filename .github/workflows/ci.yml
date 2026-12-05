@@ -35,7 +35,7 @@ name: ci
 # repository is public and its code would run on the owner's machine: the run is red, with those jobs skipped, until one
 # who may write to the repository pushes the branch itself. A pull request from a work's branch, or one that is a draft,
 # runs none of the jobs, and its run is skipped as a whole.
-run-name: ${{ inputs.call && format('ci {0}', inputs.call) || '' }}
+run-name: ${{ inputs.call && format('ci {0} on {1}', inputs.call, inputs.runner) || '' }}
 
 on:
   workflow_call:
@@ -52,6 +52,9 @@ on:
         required: true
       call:
         description: A value only the request that asks for this run knows, which the run's name holds
+        required: true
+      runner:
+        description: The machine the engine picked for the run, the label of the runners its jobs run on, which the run's name holds
         required: true
       test_stop:
         description: >-
@@ -237,7 +240,7 @@ jobs:
   # that what is wrong with it shows at once.
   page:
     needs: scope
-    runs-on: [self-hosted, 14900k]
+    runs-on: [self-hosted, "${{ inputs.runner || '14900k' }}"]
     # Not where only the design tree changed, and not for a fork's pull request: its code must not run on the owner's
     # machine, which `scope` and `tree` do not stop, as they run on GitHub's; nor for a work's branch, whose run the
     # engine asks for by hand.
@@ -314,7 +317,7 @@ jobs:
   page-tests:
     name: page tests
     needs: scope
-    runs-on: [self-hosted, 14900k]
+    runs-on: [self-hosted, "${{ inputs.runner || '14900k' }}"]
     # As for `page`.
     if: ${{ needs.scope.outputs.tree_only != 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'work-'))) }}
     # The nightly run does not limit the time of the tests of its groups, but for the job's own bound.
@@ -412,7 +415,7 @@ jobs:
   # The Rust format and clippy with warnings as errors, beside the tests.
   lint:
     needs: scope
-    runs-on: [self-hosted, 14900k]
+    runs-on: [self-hosted, "${{ inputs.runner || '14900k' }}"]
     # As for `page`.
     if: ${{ needs.scope.outputs.tree_only != 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'work-'))) }}
     timeout-minutes: 15
@@ -486,7 +489,7 @@ jobs:
   # every test binary again.
   test:
     needs: scope
-    runs-on: [self-hosted, 14900k]
+    runs-on: [self-hosted, "${{ inputs.runner || '14900k' }}"]
     # As for `page`.
     if: ${{ needs.scope.outputs.tree_only != 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'work-'))) }}
     # The nightly run does not limit the time of the tests of its groups, but for the job's own bound.

@@ -395,6 +395,8 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("observed.queue_text", &waits.observed.queue_text),
         ("observed.hold_title", &waits.observed.hold_title),
         ("observed.hold_text", &waits.observed.hold_text),
+        ("observed.beside_title", &waits.observed.beside_title),
+        ("observed.beside_text", &waits.observed.beside_text),
         ("observed.load_runners", &waits.observed.load_runners),
         ("observed.load_runners_unlisted", &waits.observed.load_runners_unlisted),
         ("paused.cache_miss_fault", &waits.paused.cache_miss_fault),
@@ -2955,6 +2957,7 @@ impl Driver {
             lines.test_time = self.test_time(work);
             lines.suites = self.suites(work);
             lines.on_main = self.known_on_main(work);
+            lines.built_on = self.built_on(work);
         }
         lines
     }
@@ -3021,6 +3024,26 @@ impl Driver {
             .filter(|other| other.item.project.as_deref() == project)
             .map(|other| &other.work);
         timed::fast_medians(works)
+    }
+
+    /// The machine the work's latest run of the fast or the full workflows was placed on, where the work's checkout and
+    /// build are kept; none where the work has had no such run placed.
+    pub fn built_on(&self, work: WorkNumber) -> Option<String> {
+        let held = self.works.get(&work)?;
+        (held.work.timed.iter().rev())
+            .filter(|timed| {
+                matches!(
+                    timed.reading.source,
+                    work::timed::Source::Fast | work::timed::Source::Full
+                )
+            })
+            .find_map(|timed| timed.reading.picked.as_ref().map(|picked| picked.machine.clone()))
+    }
+
+    /// The machine of the work's build as a call of this tool is given it: for `run_tests`, which places its runs by it,
+    /// [`Driver::built_on`]; none for any other tool.
+    pub fn built_on_for_call(&self, work: WorkNumber, tool: &str) -> Option<String> {
+        (tool == timed::RUN_TESTS).then(|| self.built_on(work)).flatten()
     }
 
     /// The wait every work shares for the agents' service, if one stands: worked out from the records of every work
@@ -3876,8 +3899,9 @@ impl Driver {
     /// Takes the stretches in which measurements hold a machine or wait for its turn as they stand, and says, in one
     /// observation of the engine's own project for each machine and kind, a machine whose load is past the line of its
     /// own history ([`load`]): runs that wait for a runner longer than the machine's jobs usually do, and measurements
-    /// that hold it longer than its earlier stretches. A machine is judged once in half a minute, and no observation is
-    /// added of a machine and kind whose latest is not handled. Gives how many it added.
+    /// that hold it longer than its earlier stretches; and a job a measurement saw beside it on a machine only the
+    /// engine dispatches to. A machine is judged once in half a minute, a job beside a measurement is said when it is
+    /// seen, and no observation is added of a machine and kind whose latest is not handled. Gives how many it added.
     pub fn note_machines(&mut self, now: Time, engine_project: &str) -> Result<usize, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
@@ -3980,6 +4004,28 @@ impl Driver {
             };
             let said = load::say_hold(&words, now, self.loads.runners_of(&machine), &hold);
             added += self.say_load(now, engine_project, &machine, "hold", said)?;
+        }
+        // What measurements saw beside them is said when it is seen, not judged by a history: the engine dispatches
+        // every job on such a machine and holds it for the measurement alone, so a busy runner that is none of the
+        // measurement's has no cause the engine knows.
+        let mut said_beside: BTreeSet<String> = BTreeSet::new();
+        for (machine, _, runners) in self.loads.take_beside() {
+            if !said_beside.insert(machine.clone()) {
+                continue;
+            }
+            let holding: Vec<(WorkNumber, Time, String)> = (self.loads.holders_of(&machine).into_iter())
+                .map(|(work, since, name)| (work, since, name.to_string()))
+                .collect();
+            let Some(words) = self.works.values().next().map(|held| held.flow.waits.observed.clone()) else {
+                continue;
+            };
+            let beside = load::Beside {
+                machine: machine.clone(),
+                holding,
+                runners,
+            };
+            let said = load::say_beside(&words, now, self.loads.runners_of(&machine), &beside);
+            added += self.say_load(now, engine_project, &machine, "beside", said)?;
         }
         Ok(added)
     }
@@ -5399,6 +5445,7 @@ mod tests {
             measure: String::new(),
             base: None,
             steps: Vec::new(),
+            picked: None,
             jobs: Vec::new(),
             tests: vec![work::timed::Test {
                 unit: "unit".to_string(),

@@ -48,6 +48,21 @@ pub struct Settings {
     /// handle.
     #[serde(default)]
     pub wait: Wait,
+    /// What is true of the installation's machines, which belongs to no project: a machine is one fact for every project
+    /// that lists it.
+    #[serde(default)]
+    pub machines: Machines,
+}
+
+/// `[machines]` of the settings: what the owner says of the machines that the projects' `github.runners` list.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Machines {
+    /// The self-hosted runners' labels of the machines on which every job is dispatched by the engine, none by a push,
+    /// a schedule, a pull request or a hand. On such a machine a measurement closes the machine from its request, waits
+    /// for the engine's runs there to end and takes no gate; on any other machine it takes the machine's gate as before.
+    /// Each is a label some project's `github.runners` lists, and none is `github`.
+    #[serde(default)]
+    pub engine_only: Vec<String>,
 }
 
 /// The owner of the installation.
@@ -655,7 +670,7 @@ const BEFORE_BRANCHES: &str = "github.runs_on_before_branches: this setting was 
 
 /// What the settings are told where they name `github.fast`, which the project declares now.
 const FAST_MOVED: &str = "github.fast: the fast workflow is the project's, not the installation's: it is declared in the \
-     project's wf-agents.toml as [ci.fast] (workflow, runner, the inputs, results, and `checks` for named_checks), \
+     project's wf-agents.toml as [ci.fast] (workflow, runners, the inputs, results, and `checks` for named_checks), \
      and its separators are gone, for a test's name is the one its results give it; delete the table, and name in \
      github.runners the runners this installation has";
 
@@ -1065,6 +1080,23 @@ impl Settings {
         }
         if self.owner.language.trim().is_empty() {
             wrong.push("owner.language: the owner's language has a name".to_string());
+        }
+        for (n, label) in self.machines.engine_only.iter().enumerate() {
+            let listed = (self.projects.values())
+                .filter_map(|project| project.github.as_ref())
+                .any(|github| github.runners.iter().any(|runner| runner == label));
+            if label == "github" {
+                wrong.push(
+                    "machines.engine_only: `github` is GitHub's own machines, where each run has a machine of its own"
+                        .to_string(),
+                );
+            } else if !listed {
+                wrong.push(format!(
+                    "machines.engine_only: {label:?} is no runner that a project lists in projects.<name>.github.runners"
+                ));
+            } else if self.machines.engine_only[..n].contains(label) {
+                wrong.push(format!("machines.engine_only: {label:?} is named twice"));
+            }
         }
         wrong.extend(self.commits.wrong());
         if self.engine.project.is_empty() {
@@ -1669,6 +1701,36 @@ mod tests {
             refused.contains("[ci.fast]") && refused.contains("github.runners"),
             "{refused}"
         );
+    }
+
+    // The machines that only the engine dispatches to are written once, in a table of the installation that belongs to no
+    // project; each is a self-hosted runner some project lists, never `github`, and none is named twice. Fails where the
+    // table is unknown, takes a name no project lists, or takes `github` or a repeated name.
+    #[test]
+    fn the_machines_only_the_engine_dispatches_to_are_written_once_and_each_is_a_runner_a_project_lists() {
+        let sample = format!("{SAMPLE}{}", app());
+        let github =
+            "\n[projects.example.github]\nrepository = \"owner/name\"\nrunners = [\"github\", \"14900k\", \"nuc\"]\n";
+        let settings = Settings::read(&format!("{sample}{github}"), &programs()).expect("it reads");
+        assert!(settings.machines.engine_only.is_empty(), "none by default");
+        let only = format!("{sample}{github}\n[machines]\nengine_only = [\"nuc\"]\n");
+        let settings = Settings::read(&only, &programs()).expect("it reads");
+        assert_eq!(settings.machines.engine_only, ["nuc"]);
+        for (named, said) in [
+            (
+                "[\"other\"]",
+                "machines.engine_only: \"other\" is no runner that a project lists",
+            ),
+            (
+                "[\"github\"]",
+                "machines.engine_only: `github` is GitHub's own machines",
+            ),
+            ("[\"nuc\", \"nuc\"]", "machines.engine_only: \"nuc\" is named twice"),
+        ] {
+            let text = format!("{sample}{github}\n[machines]\nengine_only = {named}\n");
+            let refused = Settings::read(&text, &programs()).expect_err("refused");
+            assert!(refused.contains(said), "{named}: {refused}");
+        }
     }
 
     #[test]

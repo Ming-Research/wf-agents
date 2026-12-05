@@ -190,6 +190,7 @@ fn inputs(commit: &str, tests: &str, checks: Option<&str>) -> Vec<(String, Strin
     let mut inputs = vec![
         ("commit".to_string(), commit.to_string()),
         ("call".to_string(), "<call>".to_string()),
+        ("runner".to_string(), "github".to_string()),
         ("tests".to_string(), tests.to_string()),
     ];
     inputs.extend(checks.map(|c| ("checks".to_string(), c.to_string())));
@@ -831,7 +832,7 @@ async fn a_request_that_names_nothing_says_a_measurement_may_be_named_only_where
 async fn a_workflow_that_runs_where_the_installation_has_no_runner_is_not_run() {
     let hub = Hub::new().with(|config| {
         let ci = config.ci.as_mut().expect("a declaration");
-        ci.fast.runner = "14900K".to_string();
+        ci.fast.runners = vec!["14900K".to_string()];
     });
     hub.committed().await;
     let said = hub.named_check(&named(&["a"], &[])).await.unwrap().expect("said");
@@ -1389,7 +1390,7 @@ pub(super) fn measuring(config: &mut Config) {
     let compare = flow::agents::Measurement {
         about: "the commit against where its change began".to_string(),
         workflow: "measure.yml".to_string(),
-        runner: "14900k".to_string(),
+        runners: vec!["14900k".to_string()],
         too_long: "1m".to_string(),
         sides: vec!["base".to_string(), "twin".to_string(), "head".to_string()],
         reference: "base".to_string(),
@@ -1399,6 +1400,7 @@ pub(super) fn measuring(config: &mut Config) {
             ("commit", "{commit}"),
             ("base", "{base}"),
             ("call", "{call}"),
+            ("runner", "{runner}"),
             ("revisions", "base={base} head={commit}"),
             ("slice", "{first} {rounds} {pieces}"),
         ]),
@@ -1554,6 +1556,7 @@ async fn a_measurement_named_runs_its_workflow_with_the_inputs_declared_and_set_
                 ("call".to_string(), "<call>".to_string()),
                 ("commit".to_string(), head.clone()),
                 ("revisions".to_string(), format!("base={began} head={head}")),
+                ("runner".to_string(), "14900k".to_string()),
                 ("slice".to_string(), "1 6 ".to_string()),
                 ("passes".to_string(), "6".to_string()),
             ],
@@ -1872,7 +1875,7 @@ async fn a_measurement_on_githubs_own_machines_waits_for_no_other() {
     let on_github = |config: &mut Config| {
         measuring(config);
         let ci = config.ci.as_mut().expect("a declaration");
-        ci.measure.get_mut("compare").expect("declared").runner = "github".to_string();
+        ci.measure.get_mut("compare").expect("declared").runners = vec!["github".to_string()];
     };
     let one = Hub::new().with(on_github).with(shared).sharing();
     let other = Hub::new().with(on_github).with(shared).sharing();
@@ -1913,7 +1916,7 @@ async fn a_measurement_on_githubs_own_machines_waits_for_no_other() {
 async fn a_run_is_not_timed_while_a_measurement_holds_its_machine() {
     let hub = Hub::new().with(measuring).with(|config| {
         let fast = &mut config.ci.as_mut().expect("a declaration").fast;
-        fast.runner = "14900k".to_string();
+        fast.runners = vec!["14900k".to_string()];
         fast.too_long = "1s".to_string();
     });
     let head = hub.committed().await;
@@ -2008,6 +2011,7 @@ async fn the_check_gives_the_full_workflows_the_works_number_where_the_declarati
     let want = [
         ("commit".to_string(), head),
         ("call".to_string(), "<call>".to_string()),
+        ("runner".to_string(), "github".to_string()),
         ("work".to_string(), WORK.0.to_string()),
     ];
     let asked = hub.dispatched_as_said();

@@ -626,6 +626,7 @@ fn history(d: &mut Driver) {
         measure: String::new(),
         base: None,
         steps: Vec::new(),
+        picked: None,
         jobs: vec![
             work::timed::Job {
                 name: "test 1 of 3".to_string(),

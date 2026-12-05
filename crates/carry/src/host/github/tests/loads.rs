@@ -8,15 +8,16 @@
 use driver::load::{RunnersSeen, Seen};
 use store::{HoldEnd, MachineHold};
 
-use super::super::api::{Layer, Runner};
+use super::super::api::{Check, Layer, Runner};
 use super::fast::{clippy_log, hosted, job, junit_green, measured, measuring, named, timings};
 use super::queued::{on_14900k, online, refused};
+use super::sliced::{for_an_hour, in_two_slices};
 use super::*;
 
 const MACHINE: &str = "14900k";
 
 /// A runner GitHub lists, with the label of the machine or another.
-fn runner(name: &str, online: bool, busy: Option<bool>, label: &str) -> Runner {
+pub(super) fn runner(name: &str, online: bool, busy: Option<bool>, label: &str) -> Runner {
     Runner {
         name: name.to_string(),
         online,
@@ -487,7 +488,7 @@ async fn a_measurement_on_githubs_own_machine_takes_no_turn_and_says_it_held_non
     let hub = Hub::new().with(|config| {
         measuring(config);
         let ci = config.ci.as_mut().expect("a declaration");
-        ci.measure.get_mut("compare").expect("declared").runner = "github".to_string();
+        ci.measure.get_mut("compare").expect("declared").runners = vec!["github".to_string()];
     });
     let head = hub.committed().await;
     hub.github().of_workflow(
@@ -714,4 +715,273 @@ async fn a_measurement_told_to_stop_while_it_waits_for_its_turn_says_its_turn_en
     assert!(turn.asked <= turn.ended, "{turn:?}");
     assert!(machines.held(MACHINE), "the turn of the other was never taken from it");
     drop(holder);
+}
+
+/// What a measurement on the machine said and was given while a job of its own ran there and the machine's two runners
+/// were listed as it says.
+struct Beside {
+    said: Vec<Seen>,
+    turns: Vec<MachineHold>,
+    result: String,
+    runners_asked: usize,
+}
+
+/// The two layers of runners GitHub lists, as the machine's two runners, `nuc-1` and `nuc-2`, are busy as `busy` says.
+fn listing(busy: [bool; 2]) -> (Layer, Option<Layer>) {
+    let runners = [("nuc-1", busy[0]), ("nuc-2", busy[1])]
+        .map(|(name, busy)| runner(name, true, Some(busy), MACHINE))
+        .to_vec();
+    (Ok(runners), None)
+}
+
+/// A request for the measurement `compare`, whose run is under way with a job taken by the runner `nuc-1` for a second
+/// of the clock that the test stops; the machine's two runners are idle until the run is asked for, and then listed as
+/// `later` says. The installation names the machine engine-only where `engine_only` is true. The test lets a second pass
+/// and then waits for the host to look at the runs once more, and ends the run; where `ends_at_a_look` the request ends
+/// at the first look after the listing changes, so that no look follows and the second is only let pass. What the
+/// request ended with, what the host said of the machine to the work's loop, and how many times the runners were listed.
+async fn measures_while_listed(
+    engine_only: bool,
+    later: (Layer, Option<Layer>),
+    ends_at_a_look: bool,
+) -> (Result<Option<String>, Failed>, Vec<Seen>, usize) {
+    let hub = on_14900k(Hub::new().with(measuring)).with(move |config| {
+        config.slow_poll = Duration::from_millis(100);
+        if engine_only {
+            let machines = Machines::new(Arc::new(service::SystemClock)).engine_only(["14900k".to_string()]);
+            config.machines = Arc::new(machines);
+        }
+    });
+    let head = hub.committed().await;
+    let own = Check {
+        runner: Some("nuc-1".to_string()),
+        ..passed("bench")
+    };
+    hub.github()
+        .of_workflow("measure.yml", &head, vec![own], Some(("measurement", timings())));
+    hub.github().runs_go_on();
+    let (repository, organisation) = listing([false, false]);
+    hub.github().lists_runners(repository, organisation);
+    let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let reply = service::CallReply::new(WORK, HaltId(7), to);
+    let mut stop = Stop::never().hosting(reply.hosting());
+    let place = hub.place();
+    let branch = branch(&place);
+    let asked = measured(&["compare"]);
+    let repository = Mutex::new(());
+    let run = hub.host.run_tests(&branch, &asked, hub.call(), &repository, &mut stop);
+    let (ended, ()) = tokio::join!(run, async {
+        stopped_once_asked(&hub, 1).await;
+        let (repository, organisation) = later;
+        hub.github().lists_runners(repository, organisation);
+        match ends_at_a_look {
+            true => tokio::time::sleep(Duration::from_secs(1)).await,
+            false => passed_and_looked_again(&hub, Duration::from_secs(1)).await,
+        }
+        hub.github().finish_runs();
+    });
+    tokio::time::resume();
+    (ended, reports(&mut heard), hub.github().runners_asked())
+}
+
+/// [`measures_while_listed`] with the machine's two runners busy as `busy` says, once the run is asked for.
+async fn measures_while_runners_are(engine_only: bool, busy: [bool; 2]) -> Beside {
+    let (ended, mut said, runners_asked) = measures_while_listed(engine_only, listing(busy), false).await;
+    let turns = turns_of(&mut said);
+    Beside {
+        said,
+        turns,
+        result: ended.expect("measured").expect("a result"),
+        runners_asked,
+    }
+}
+
+// On a machine the installation names engine-only, where the engine dispatches every job and holds the machine for the
+// measurement alone, a runner busy with a job that is none of the measurement's run is a job that began beside it: the
+// host says it once with the runner's name, keeps the turn as disturbed, tells the agent its readings may be disturbed,
+// and lists the runners no oftener than the slow poll (100 ms here, in a second of the stopped clock). The runner that
+// took the measurement's own job is not beside it. Fails where nothing is said, where it is said again for the same
+// runner, where the turn is kept clear or the result says nothing, where the runner of the run's own job is named, or
+// where the runners are listed at every look (a thousand times in the second).
+#[tokio::test]
+async fn a_runner_busy_with_a_job_that_is_none_of_a_measurements_is_said_and_the_turn_kept_disturbed() {
+    let ran = measures_while_runners_are(true, [true, true]).await;
+    let beside: Vec<&Seen> = ran.said.iter().filter(|seen| matches!(seen, Seen::Beside(_))).collect();
+    assert_eq!(beside, [&Seen::Beside(vec!["nuc-2".to_string()])], "{:?}", ran.said);
+    let [turn] = &ran.turns[..] else {
+        panic!("one turn is said: {:?}", ran.turns)
+    };
+    assert!(turn.disturbed, "{turn:?}");
+    assert!(
+        ran.result.contains(
+            "While slice(s) 1 timed, a runner of the machine 14900k was busy with a job that is none of their runs"
+        ),
+        "{}",
+        ran.result
+    );
+    assert!(
+        (2..=12).contains(&ran.runners_asked),
+        "the runners are listed once in a slow poll: {} times in a second of 100 ms polls",
+        ran.runners_asked
+    );
+}
+
+// A measurement of two slices on a machine the installation names engine-only, with a runner busy with a job of no run of
+// the measurement's only while the second slice's run is under way: the result names the second slice alone and the
+// machine, the second slice's turn is kept disturbed and the first's clear. Fails where the slice said is not the one
+// that was timed beside a job (the first, or every one), or where one slice's mark is kept for another's turn. The second
+// slice goes on until the test lets it end, with the clock stopped.
+#[tokio::test]
+async fn a_runner_busy_beside_the_second_of_two_slices_is_said_of_that_slice_alone_and_disturbs_its_turn_only() {
+    let hub = on_14900k(Hub::new().with(for_an_hour)).with(|config| {
+        config.slow_poll = Duration::from_millis(100);
+        let machines = Machines::new(Arc::new(service::SystemClock)).engine_only([MACHINE.to_string()]);
+        config.machines = Arc::new(machines);
+    });
+    let head = hub.committed().await;
+    let own = Check {
+        runner: Some("nuc-1".to_string()),
+        ..passed("bench")
+    };
+    in_two_slices(&hub, &head, vec![own]);
+    hub.github().runs_go_on_after(1);
+    let (repository, organisation) = listing([false, false]);
+    hub.github().lists_runners(repository, organisation);
+    let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let reply = service::CallReply::new(WORK, HaltId(7), to);
+    let mut stop = Stop::never().hosting(reply.hosting());
+    let place = hub.place();
+    let branch = branch(&place);
+    let asked = measured(&["compare"]);
+    let repository = Mutex::new(());
+    let run = hub.host.run_tests(&branch, &asked, hub.call(), &repository, &mut stop);
+    let (ended, ()) = tokio::join!(run, async {
+        stopped_once_asked(&hub, 2).await;
+        let (repository, organisation) = listing([true, true]);
+        hub.github().lists_runners(repository, organisation);
+        passed_and_looked_again(&hub, Duration::from_secs(1)).await;
+        hub.github().finish_runs();
+    });
+    tokio::time::resume();
+    let result = ended.expect("measured").expect("a result");
+    let mut said = reports(&mut heard);
+    let turns = turns_of(&mut said);
+    let disturbed: Vec<bool> = turns.iter().map(|turn| turn.disturbed).collect();
+    assert_eq!(
+        disturbed,
+        [false, true],
+        "the first slice's turn is clear and the second's disturbed: {turns:?}"
+    );
+    assert!(
+        result.contains("in 2 slice(s)")
+            && result.contains(
+                "While slice(s) 2 timed, a runner of the machine 14900k was busy with a job that is none of their runs"
+            ),
+        "{result}"
+    );
+    assert!(!result.contains("slice(s) 1 timed"), "{result}");
+}
+
+// Where only the runner that took the measurement's own job is busy, nothing is beside the measurement: nothing is said,
+// the turn is kept clear and the result says nothing of a disturbance. Fails where the measurement's own runner is
+// taken for a job beside it.
+#[tokio::test]
+async fn the_runner_of_a_measurements_own_job_is_no_job_beside_it() {
+    let ran = measures_while_runners_are(true, [true, false]).await;
+    assert!(
+        !ran.said.iter().any(|seen| matches!(seen, Seen::Beside(_))),
+        "{:?}",
+        ran.said
+    );
+    let [turn] = &ran.turns[..] else {
+        panic!("one turn is said: {:?}", ran.turns)
+    };
+    assert!(!turn.disturbed, "{turn:?}");
+    assert!(!ran.result.contains("none of their runs"), "{}", ran.result);
+}
+
+// On a machine the installation does not name engine-only, a busy runner may be one held at the gate or a job of a pull
+// request, which the engine did not dispatch and does not look for: nothing is said, the turn is kept clear, and the
+// runners are not listed. Fails where a busy runner is reported there, or where the runners are listed.
+#[tokio::test]
+async fn a_busy_runner_on_a_machine_not_named_engine_only_is_not_reported_as_a_job_beside_a_measurement() {
+    let ran = measures_while_runners_are(false, [true, true]).await;
+    assert!(
+        !ran.said.iter().any(|seen| matches!(seen, Seen::Beside(_))),
+        "{:?}",
+        ran.said
+    );
+    let [turn] = &ran.turns[..] else {
+        panic!("one turn is said: {:?}", ran.turns)
+    };
+    assert!(!turn.disturbed, "{turn:?}");
+    assert!(!ran.result.contains("none of their runs"), "{}", ran.result);
+    assert_eq!(ran.runners_asked, 0, "the runners were not listed");
+}
+
+// Where GitHub cannot say which runners of an engine-only machine are busy, the look for a job beside a measurement is
+// not made as if none were: the request fails saying that the runners were not listed, and nothing is said to be beside
+// or not beside the measurement. Fails where an unread list is taken for no runner busy, and the request ends as if
+// nothing had happened.
+#[tokio::test]
+async fn a_look_beside_a_measurement_that_cannot_read_the_runners_fails_the_request_and_says_no_job_is_beside() {
+    let refused_list = (Err("the token may not read the runners".to_string()), None);
+    let (ended, said, _) = measures_while_listed(true, refused_list, true).await;
+    let failed = ended.expect_err("the request does not end as if nothing were beside the measurement");
+    assert!(
+        failed.why.contains("did not list the runners of the machine 14900k")
+            && failed.why.contains("the token may not read the runners"),
+        "{}",
+        failed.why
+    );
+    assert!(!said.iter().any(|seen| matches!(seen, Seen::Beside(_))), "{said:?}");
+}
+
+// The names of the busy runners of a machine are told only where GitHub says which are busy: where a layer of the
+// runners cannot be read, or a runner of the machine does not say whether it is busy, why GitHub could not say is given
+// and no list of busy runners, since an empty one would say the machine is free. A runner with another label, or one that
+// is offline, is not the machine's. Fails where an unread layer or a runner that does not say is taken for one not busy.
+#[tokio::test]
+async fn the_busy_runners_of_a_machine_are_told_only_where_github_says_which_are_busy() {
+    let hub = on_14900k(Hub::new());
+    let told = |repository: Layer, organisation: Option<Layer>| {
+        hub.github().lists_runners(repository, organisation);
+        hub.host.busy_on(MACHINE)
+    };
+    let said = |busy: [Option<bool>; 2]| {
+        Ok(vec![
+            runner("a", true, busy[0], MACHINE),
+            runner("b", true, busy[1], MACHINE),
+            runner("c", true, Some(true), "other"),
+            runner("d", false, Some(true), MACHINE),
+        ])
+    };
+    assert_eq!(
+        told(said([Some(true), Some(false)]), None).await.unwrap(),
+        ["a".to_string()],
+        "the busy ones of the machine"
+    );
+    assert_eq!(
+        told(said([Some(false), Some(false)]), None).await.unwrap(),
+        Vec::<String>::new()
+    );
+    let unsaid = told(said([Some(false), None]), None)
+        .await
+        .expect_err("a runner does not say");
+    assert!(
+        unsaid.why.contains("did not say whether the runner b"),
+        "{}",
+        unsaid.why
+    );
+    let unread = told(
+        said([Some(false), Some(false)]),
+        Some(Err("no organisation".to_string())),
+    )
+    .await
+    .expect_err("a layer is unread");
+    assert!(unread.why.contains("no organisation"), "{}", unread.why);
+    let refused = told(Err("refused".to_string()), None)
+        .await
+        .expect_err("the repository's layer is unread");
+    assert!(refused.why.contains("refused"), "{}", refused.why);
 }

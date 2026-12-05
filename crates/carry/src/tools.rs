@@ -175,6 +175,7 @@ impl<H: Host> ToolsTrait for Tools<H> {
             .fast_medians(call.fast_medians.clone())
             .red_on_main(call.red_on_main.clone())
             .red_checks_on_main(call.red_checks_on_main.clone())
+            .built_on_machine(call.built_on.clone())
             .began(began(&call));
         let inner = self.inner.clone();
         tokio::spawn(async move {
@@ -1274,6 +1275,7 @@ pub(crate) mod tests {
             fast_medians: Arc::default(),
             red_on_main: Vec::new(),
             red_checks_on_main: Vec::new(),
+            built_on: None,
         }
     }
 
@@ -1304,12 +1306,14 @@ pub(crate) mod tests {
         assert_eq!(tools.inner.host.askings(), [Asking::Call(HaltId(2))]);
     }
 
-    // The tests and the named checks the call says are red on main reach the host's request to run tests, as the host
-    // reads them to say a failure of the agent's request also fails on main: the route from the call the service built to
-    // the host's stop. Fails where the stop is built without either, or with one in the other's place. Well under a
-    // second alone: a repository on disk and the fake host; no other test holds the call to the stop.
+    // The tests and the named checks the call says are red on main, and the machine of the work's build it says, reach
+    // the host's request to run tests, as the host reads them to say a failure of the agent's request also fails on main
+    // and to place the run by the build: the route from the call the service built to the host's stop. Fails where the
+    // stop is built without any of them, or with one in another's place. Well under a second alone: a repository on
+    // disk and the fake host; no other test holds the call to the stop.
     #[tokio::test]
-    async fn the_tests_and_checks_red_on_main_that_a_call_says_reach_the_host_that_runs_the_tests() {
+    async fn the_tests_and_checks_red_on_main_and_the_works_build_machine_that_a_call_says_reach_the_host_that_runs_the_tests()
+     {
         use crate::host::fake::Told;
         use driver::red_main::{RedCheck, RedTest};
         let repo = Repo::new("true");
@@ -1337,6 +1341,7 @@ pub(crate) mod tests {
         };
         call.red_on_main = vec![test.clone()];
         call.red_checks_on_main = vec![check.clone()];
+        call.built_on = Some("nuc".to_string());
         let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
         tools.call(call, CallReply::new(WORK, HaltId(2), to));
         said.recv().await.expect("the call is answered");
@@ -1346,6 +1351,7 @@ pub(crate) mod tests {
                 known: None,
                 red_tests: vec![test],
                 red_checks: vec![check],
+                built_on: Some("nuc".to_string()),
             }]
         );
     }
@@ -1532,6 +1538,7 @@ pub(crate) mod tests {
                 measure: String::new(),
                 base: None,
                 steps: Vec::new(),
+                picked: None,
                 jobs: Vec::new(),
                 tests: Vec::new(),
             }]

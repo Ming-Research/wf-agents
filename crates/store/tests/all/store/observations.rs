@@ -352,6 +352,9 @@ fn an_observation_that_says_a_machine_is_loaded_is_kept_once_for_its_machine_and
     // Deleted, it is handled for good.
     change(5, ObservationChange::Deleted, 13);
     assert_eq!(say(&mut store, "14900k", "queue", 14), Ok(Some(6)));
+    // A job seen beside a measurement is a kind of its own: the latest observation of the other kinds does not hold it.
+    assert_eq!(say(&mut store, "14900k", "beside", 15), Ok(Some(7)));
+    assert_eq!(say(&mut store, "14900k", "beside", 16), Ok(None));
 }
 
 // The turns a measurement asked for on a machine, kept as they ended, are read back in the order they were asked for, and
@@ -373,6 +376,7 @@ fn the_turns_asked_for_on_a_machine_are_kept_once_each_and_read_back_in_the_orde
         cores: Some(1),
         how: store::HoldEnd::Finished,
         unseen: false,
+        disturbed: false,
     };
     store.keep_machine_hold(&hold("14900k", 5_000, 9_000)).expect("kept");
     let waited = store::MachineHold {
@@ -398,6 +402,8 @@ fn the_turns_asked_for_on_a_machine_are_kept_once_each_and_read_back_in_the_orde
         let turn = store::MachineHold {
             how,
             again: n as u32 + 1,
+            // A turn kept as one a job ran beside is read back as one, whatever way it ended.
+            disturbed: n % 2 == 1,
             ..hold("14900k", 20_000 + n as u64, 21_000)
         };
         store.keep_machine_hold(&turn).expect("kept");

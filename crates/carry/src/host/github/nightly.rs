@@ -36,7 +36,7 @@ use work::Time;
 use work::timed::{Base, Reading, Source, Step};
 
 use super::api::{Api, Check, Latest, Outcome, Past};
-use super::fast::{HOSTED, StepEnd, machine_of, unexplained, work_line};
+use super::fast::{StepEnd, machine_of, unexplained, work_line};
 use super::{GitHub, results};
 use crate::acts::failing::{told, told_by_its_words};
 use crate::git;
@@ -580,7 +580,7 @@ impl<A: Api> GitHub<A> {
                 };
             }
         };
-        let machines = match machines_of(&rows, &jobs, &files, &self.runners()) {
+        let machines = match machines_of(&rows, &jobs, &files, &self.declared_machines()) {
             Ok(machines) => machines,
             Err(why) => return Measured::Fault(why),
         };
@@ -634,6 +634,7 @@ impl<A: Api> GitHub<A> {
                         work,
                     }),
                     steps,
+                    picked: None,
                 }
                 .normalised()
             })
@@ -684,20 +685,6 @@ impl<A: Api> GitHub<A> {
                 "git did not say the commit {commit} the run measured"
             ))),
         }
-    }
-
-    /// The runners of the project's declaration that are machines of its own, which a job of a nightly workflow may
-    /// run on: those of its fast and full workflows and of its measurements, but not GitHub's.
-    fn runners(&self) -> Vec<String> {
-        let Some(ci) = &self.config.ci else {
-            return Vec::new();
-        };
-        let mut runners = vec![ci.fast.runner.clone(), ci.full.runner.clone()];
-        runners.extend(ci.measure.values().map(|measure| measure.runner.clone()));
-        runners.retain(|runner| runner != HOSTED);
-        runners.sort();
-        runners.dedup();
-        runners
     }
 
     /// Why a run of a nightly workflow failed, as far as it can be read: the jobs that failed, the end of what the step

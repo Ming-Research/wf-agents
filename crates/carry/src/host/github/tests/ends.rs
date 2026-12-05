@@ -160,6 +160,11 @@ async fn the_check_says_how_long_the_jobs_and_tests_of_its_run_took_as_the_full_
             measure: String::new(),
             base: None,
             steps: Vec::new(),
+            // The tests' project runs its workflows on GitHub's own machines, the one machine its declaration names.
+            picked: Some(work::timed::Picked {
+                machine: "github".to_string(),
+                why: "only".to_string(),
+            }),
             jobs: vec![job("lint"), job("test")],
             tests: vec![work::timed::Test {
                 unit: "carry".to_string(),

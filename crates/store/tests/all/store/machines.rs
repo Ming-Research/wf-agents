@@ -29,6 +29,7 @@ fn run() -> Reading {
         measure: String::new(),
         base: None,
         steps: Vec::new(),
+        picked: None,
         jobs: Vec::new(),
         tests: vec![
             test("a", Some("14900k")),
@@ -127,6 +128,7 @@ fn turn(ended: u64) -> store::MachineHold {
         cores: Some(1),
         how: store::HoldEnd::OverLimit,
         unseen: false,
+        disturbed: false,
     }
 }
 
@@ -177,6 +179,91 @@ fn a_file_before_the_measurements_were_kept_is_migrated_and_then_keeps_a_measure
     );
     assert_eq!(kept.timed[1].reading.measure, "rust-build");
     assert_eq!(reopened.machine_holds(), Ok(vec![turn(9_000)]));
+}
+
+// Reference: the migration's own words (db/migrations/202612061100-keep-whether-a-job-ran-beside-a-measurement.sql): a
+// file made before it holds turns that say nothing of a job beside the measurement, and load observations of the kinds
+// `queue` and `hold`; opened, each turn reads as it was and not disturbed, each observation keeps its machine, kind and
+// number, the kind `beside` is allowed beside them and no other kind is, and the file has the tables and columns a new
+// file has, so that a turn that was disturbed is kept and read back as it was. Fails where the migration loses a turn
+// or an observation, makes an old turn disturbed, refuses the kind `beside` or allows a kind that is none.
+#[test]
+fn a_file_before_the_jobs_beside_a_measurement_were_kept_is_migrated_and_then_keeps_a_disturbed_turn_and_a_beside_load()
+{
+    let mut d = Driver::new();
+    d.on(Event::Timed { reading: run() });
+    let (old, new) = kept_in("202612061100", &d.work);
+    assert_eq!(done(&old.path), done_before("202612061100"));
+    let insert = |sql: &str| {
+        let file = rusqlite::Connection::open(&old.path).expect("the database opens");
+        file.execute(sql, []).expect("a row of the kind kept before");
+    };
+    insert(
+        "INSERT INTO machine_holds (work, asking, measure, again, machine, asked, began, ended, cores, how, unseen) \
+         VALUES (1, 'call/1', 'rust-build', 0, '14900k', 1000, 1200, 9000, 1, 'finished', 0)",
+    );
+    for (number, kind) in [(1, "queue"), (2, "hold")] {
+        insert(&format!(
+            "INSERT INTO observations (number, text, project, reported_by, added_at, title) \
+             VALUES ({number}, 'text', 'one', 'one', 1, 'title')"
+        ));
+        insert(&format!(
+            "INSERT INTO reported_loads (machine, kind, observation) VALUES ('14900k', '{kind}', {number})"
+        ));
+    }
+    let mut store = old.open();
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(shape(&old.path), shape(&new.path));
+    let before = store::MachineHold {
+        how: store::HoldEnd::Finished,
+        ..turn(9_000)
+    };
+    assert_eq!(
+        store.machine_holds(),
+        Ok(vec![before.clone()]),
+        "an old turn is not disturbed"
+    );
+    let loads = "SELECT group_concat(machine || ' ' || kind || ' ' || observation, ', ') \
+                 FROM (SELECT * FROM reported_loads ORDER BY observation)";
+    let said: String = rusqlite::Connection::open(&old.path)
+        .expect("the database opens")
+        .query_row(loads, [], |row| row.get(0))
+        .expect("the loads are read");
+    assert_eq!(said, "14900k queue 1, 14900k hold 2");
+    // A turn that was disturbed is kept and read back as it was, and a load of the kind `beside` is allowed.
+    let disturbed = store::MachineHold {
+        again: 1,
+        disturbed: true,
+        ..before.clone()
+    };
+    store.keep_machine_hold(&disturbed).expect("the turn is kept");
+    assert_eq!(old.open().machine_holds(), Ok(vec![before, disturbed]));
+    let file = rusqlite::Connection::open(&old.path).expect("the database opens");
+    file.execute(
+        "INSERT INTO observations (number, text, project, reported_by, added_at, title) \
+         VALUES (3, 'text', 'one', 'one', 1, 'title')",
+        [],
+    )
+    .expect("an observation");
+    file.execute(
+        "INSERT INTO reported_loads (machine, kind, observation) VALUES ('14900k', 'beside', 3)",
+        [],
+    )
+    .expect("the kind `beside` is a kind of load");
+    file.execute(
+        "INSERT INTO observations (number, text, project, reported_by, added_at, title) \
+         VALUES (4, 'text', 'one', 'one', 1, 'title')",
+        [],
+    )
+    .expect("an observation");
+    assert!(
+        file.execute(
+            "INSERT INTO reported_loads (machine, kind, observation) VALUES ('14900k', 'other', 4)",
+            []
+        )
+        .is_err(),
+        "a kind that is none is refused"
+    );
 }
 
 // Reference: the migration's own words (db/migrations/202612060900-keep-which-slice-of-a-measurement-each-run-is.sql):
