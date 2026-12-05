@@ -269,7 +269,7 @@ fn parse_source(text: &str) -> Result<File, String> {
 }
 
 /// Stops the reading of a file that has a `cfg` predicate of more atoms than `TEST_CFG_ATOMS`, as a source that does
-/// not parse stops it. This is the one place that says what is refused.
+/// not parse stops it. `OverLimit` finds the predicate and words the refusal; this turns that into the error.
 fn refuse_wide_cfg(file: &File) -> Result<(), String> {
     let mut over = OverLimit::default();
     over.visit_file(file);
