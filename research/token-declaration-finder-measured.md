@@ -115,3 +115,24 @@ Reading: the token reader costs about 80 ms and the whole-file reader about 170 
 candidates is 39 to 40 ms of the 80 (phase 5 above). The rest is a guess, not measured: the token walks, which run in this
 crate's unoptimised code (`profile.ci` keeps workspace crates at opt-level 0). The check's whole time is 110 to 115 ms on
 the single-break runs.
+
+## Final commit
+
+The check as the final commit has it: the token reader, with the prefilter `may_declare_test_module` in front of it. The
+code is the Rust tree of 63cec3c8a (measured: `git diff --quiet 63cec3c8a HEAD -- '*.rs'` is empty for the commits after it,
+which change this file only). Five readings of `silent::every_test_module_is_a_declared_test_path` on 63cec3c8a, each one
+run on its own after the one before (not together with another run), in milliseconds:
+
+| run | reading |
+|---|---|
+| 47516467643 | 120 |
+| 47516476554 | 118 |
+| 47516471207 | 119 |
+| 47516473764 | 136 |
+| 47516478918 | 117 |
+
+Median 119 ms, range 117 to 136 ms (measured). None is above the 200 ms limit.
+
+Not the same code: the merge check's readings of this test on 5453be959 (0.283 s, 0.207 s and 0.203 s) came from a commit
+before the token reader (1e7f9944b), so they measure the whole-file reader, not the code above. That commit is an ancestor
+of 1e7f9944b (checked by `git merge-base --is-ancestor`).
