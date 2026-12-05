@@ -1,5 +1,5 @@
 # What the engine says to the owner of why a work waits on them, a sentence for each thing it waits for, which the
-# page shows on the card the owner acts on and in the browser's notifications, and `wf-agents wait` says; why the
+# page shows on the card the owner acts on and `wf-agents wait` says; why the
 # engine paused a work, which the pause keeps and its card says; and why a stalled work rests. Read with each flow. A
 # name or a value in backticks is shown as one.
 
@@ -189,7 +189,8 @@ load_runners_unlisted = "The engine has not listed its runners yet, so it cannot
 # the cell's `requires` key `{key}` from holding; `new_version`, where the work waits at its last cell, which nothing
 # new runs, a block the owner may write, `{block}`, of which a new version would run it; `paused`, the engine's pause,
 # `{reason}` its reason, a whole sentence, and `no_reason` where it gave none; `held`, the works the engine paused
-# together as it started again, `{works}` how many still are; `agents`, the agents' command line that cannot run,
+# together as it started again, `{works}` how many still are, which is also the body of the browser's notification of
+# that wait; `agents`, the agents' command line that cannot run,
 # `{why}` what its check or its round found, after a colon, and `mend`, what the owner does about it, which is done
 # elsewhere than where the wait is shown.
 [owner]

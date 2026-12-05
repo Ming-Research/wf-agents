@@ -7,18 +7,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   AGAIN_MS,
-  firstOpening,
   heldByWork,
   mergedByWork,
   newlyDone,
   newlyHeld,
   openingOf,
   useNotifications,
+  waitList,
 } from './notify';
 import { keyed } from './testing';
 import type { InstallationWait, Item, Items, Now, Wait } from './works-api';
 import { fixtureItems } from './works/fixtures';
-import { STATE, waitCount } from './works/words';
+import { NOTIFY, waitCount } from './works/words';
 
 /// The browser's notifications, as a test sees them: each one made, and the leave the page was given.
 class Told {
@@ -95,6 +95,7 @@ function withWaits(item: number, waits: Wait[]): Items {
 const KINDS: Wait[] = [
   wait('answer-scope', 'What of scope?', { kind: 'answer', question: 'scope', version: 4 }),
   wait('limit', "The cell's run had 2 returns sent back, which is its limit.", { kind: 'goOn', halt: 4 }),
+  wait('limit', 'The cell ran 3 times in a row asking for calls, which is its limit.', { kind: 'letGo', cell: 'implement' }),
   wait('pause', 'The engine paused the work. A round failed.'),
   wait('write-content', '`content` keeps `test = may_merge` from holding.', {
     kind: 'write',
@@ -126,12 +127,12 @@ describe('what waits for the owner in a work', () => {
 });
 
 describe("the browser's notifications", () => {
-  it('tell of each work that comes to wait for something new once, by its item and why, and open that card', () => {
+  it('tell of each work that comes to wait for something new once, by its item and what to do, and open that card', () => {
     const draw = drawn(fixtureItems());
     expect(Told.made).toEqual([]);
     draw(withWaits(142, [question(9, 'Keep the width per view?')]));
     expect(Told.made.map((n) => [n.title, n.options.body, n.options.tag, n.options.renotify])).toEqual([
-      ["Waiting for you: #142 Keep the panel's width", 'implement · Keep the width per view?', 'wf-agents-item-142', true],
+      ['#142: pick an answer', "Keep the panel's width", 'wf-agents-item-142', true],
     ]);
     draw(withWaits(142, [question(9, 'Keep the width per view?')]));
     expect(Told.made).toHaveLength(1);
@@ -140,7 +141,7 @@ describe("the browser's notifications", () => {
     expect(Told.made[0].closed).toBe(true);
   });
 
-  it('tell of each kind by its reason, the first line of what a question asks, the state said once in the title, and open its card', () => {
+  it('tell of each kind by what the owner does to end it, the item as the body, never the cell or the reason, and open its card', () => {
     const draw = drawn(fixtureItems());
     for (const w of KINDS) {
       draw(withWaits(142, [w]));
@@ -148,34 +149,33 @@ describe("the browser's notifications", () => {
     }
     const ask = wait('answer-long', 'Which way?\n\nThe details.', { kind: 'answer', question: 'long', version: 2 });
     draw(withWaits(142, [ask]));
-    // After the cell the work stands at, as a line names it: a name or a value in backticks is said bare, as a
-    // notification has no monospace.
-    const bare = KINDS.map((w) => `implement · ${w.why.replace(/`/g, '')}`);
-    expect(bare[KINDS.findIndex((w) => w.key === 'write-content')]).toBe(
-      'implement · content keeps test = may_merge from holding.',
-    );
-    expect(Told.made.map((n) => n.options.body)).toEqual([...bare, 'implement · Which way?']);
-    for (const n of Told.made) {
-      expect(n.title).toBe("Waiting for you: #142 Keep the panel's width");
-      expect(n.options.body).not.toContain('waits for you');
-    }
+    expect(Told.made.map((n) => n.title)).toEqual([
+      '#142: pick an answer',
+      '#142: let it go on past its limit',
+      '#142: let it go on past its limit',
+      "#142: lift the engine's pause",
+      '#142: write content',
+      "#142: mend the agents' command line",
+      '#142: pick an answer',
+    ]);
+    for (const n of Told.made) expect(n.options.body).toBe("Keep the panel's width");
     const opens = (w: Wait) => openingOf(withWaits(142, [w]).items.find((i) => i.number === 142) as Item)?.opens;
     for (const w of KINDS) expect(opens(w)).toBe(`#/console/items/142/waits/${w.key}`);
   });
 
-  it('tell of a question the merge waits for by what it asks, at the cell the work waits at', () => {
+  it('tell of a question the merge waits for by the item, whatever the cell the work waits at or the words of the question', () => {
     const draw = drawn(fixtureItems());
     const merge: Now = {
       kind: 'waits',
       at: 'M1',
       on: [{ kind: 'precondition', test: 'asked = answered', words: 'asked = answered', by: [{ kind: 'owner' }] }],
     };
-    const asks = wait('answer-scope', '选哪一种？', { kind: 'answer', question: 'scope', version: 4 });
+    const asks = wait('answer-scope', '选哪一种？这件工作改了什么，背景是……', { kind: 'answer', question: 'scope', version: 4 });
     const items = fixtureItems().items.map((i): Item =>
       i.number === 142 ? { ...i, work: keyed({ ...i.work, now: merge, waits: [asks] }) } : i,
     );
     draw({ items, outage: null });
-    expect(Told.made.map((n) => n.options.body)).toEqual(['M1 · 选哪一种？']);
+    expect(Told.made.map((n) => [n.title, n.options.body])).toEqual([['#142: pick an answer', "Keep the panel's width"]]);
   });
 
   it('tell nothing where the list holds nothing, whatever the work does', () => {
@@ -213,9 +213,10 @@ describe("the browser's notifications", () => {
     const draw = drawn({ items: [], outage: null });
     // What is there at the first reading is old, and the same pause read again is no new one.
     draw({ items: [], outage: null, waits: [engineStopped(5000)] });
-    expect(Told.made.map((n) => [n.title, n.options.tag, n.options.renotify])).toEqual([
+    expect(Told.made.map((n) => [n.title, n.options.body, n.options.tag, n.options.renotify])).toEqual([
       [
-        'Waiting for you: The engine paused 2 works when it started, and waits for you to let them go on.',
+        'Let the paused works go on',
+        'The engine paused 2 works when it started, and waits for you to let them go on.',
         'wf-agents-batch',
         true,
       ],
@@ -239,12 +240,14 @@ describe("the browser's notifications", () => {
     act(() => {
       vi.advanceTimersByTime(AGAIN_MS);
     });
-    expect(Told.made.map((n) => [n.title, n.options.tag])).toEqual([[waitCount(1), 'wf-agents-waits']]);
+    expect(Told.made.map((n) => [n.title, n.options.body, n.options.tag])).toEqual([
+      [waitCount(1), 'Let the paused works go on', 'wf-agents-waits'],
+    ]);
     act(() => Told.made[0].onclick?.());
     expect(window.location.hash).toBe('#/console');
   });
 
-  it('tell again each hour how many things are left, while any is', () => {
+  it('tell again each hour how many things are left, while any is, listing the first three by item and what to do', () => {
     vi.useFakeTimers();
     const left = [...heldByWork(fixtureItems().items).values()].reduce((a, b) => a + b, 0);
     expect(left).toBeGreaterThan(0);
@@ -252,15 +255,42 @@ describe("the browser's notifications", () => {
     act(() => {
       vi.advanceTimersByTime(AGAIN_MS);
     });
-    // In the words of the bar's count.
+    // In the words of the bar's count, and the body lists what waits in the order the bar counts it.
+    const listed = waitList(fixtureItems().items, []);
+    expect(listed).toHaveLength(left);
     expect(Told.made.map((n) => [n.title, n.options.tag, n.options.renotify])).toEqual([
       [waitCount(left), 'wf-agents-waits', true],
     ]);
+    const lines = (Told.made[0].options.body ?? '').split('\n');
+    expect(lines).toEqual(listed.slice(0, 3).map((l) => l.line));
+    for (const l of lines) expect(l).toMatch(/^#\d+ · [a-z]/);
     // A click opens the first of them, at its card.
-    const first = firstOpening(fixtureItems().items);
-    expect(first).toMatch(/^#\/console\/items\/\d+\/waits\//);
+    expect(listed[0].opens).toMatch(/^#\/console\/items\/\d+\/waits\//);
     act(() => Told.made[0].onclick?.());
-    expect(window.location.hash).toBe(first);
+    expect(window.location.hash).toBe(listed[0].opens);
+  });
+
+  it('list no more than three in the hourly notification, which still counts them all', () => {
+    vi.useFakeTimers();
+    const items = fixtureItems().items.map((i): Item =>
+      i.number === 142 ? { ...i, work: keyed({ ...i.work, waits: [question(1), question(2), question(3), question(4), question(5)] }) } : { ...i, work: keyed({ ...i.work, waits: [] }) },
+    );
+    drawn({ items, outage: null });
+    act(() => {
+      vi.advanceTimersByTime(AGAIN_MS);
+    });
+    expect(Told.made.map((n) => n.title)).toEqual([waitCount(5)]);
+    expect(Told.made[0].options.body).toBe(['#142 · pick an answer', '#142 · pick an answer', '#142 · pick an answer'].join('\n'));
+  });
+
+  it('name each wait of the installation in the hourly list by what to do, without a number, after the works', () => {
+    const waits: InstallationWait[] = [{ key: 'batch', why: 'The engine paused 2 works.', ends: { kind: 'resume' }, since: 5000 }];
+    const items = withWaits(142, [question(9), wait('pause', 'The engine paused the work.')]).items.map(
+      (i): Item => (i.number === 142 ? i : { ...i, work: keyed({ ...i.work, waits: [] }) }),
+    );
+    const listed = waitList(items, waits);
+    expect(listed.map((l) => l.line)).toEqual(['#142 · pick an answer', "#142 · lift the engine's pause", NOTIFY.installation]);
+    expect(listed[listed.length - 1].opens).toBe('#/console');
   });
 
   it('tell once of an item the owner follows as its work merges, by its item, opening it in the console, and of none not followed, of no cancel and of nothing at the first reading', () => {
@@ -277,7 +307,7 @@ describe("the browser's notifications", () => {
     draw(now(142, going, true));
     draw(now(142, { kind: 'merged', time: 5000 }, true));
     expect(Told.made.map((n) => [n.title, n.options.body, n.options.tag, n.options.renotify])).toEqual([
-      [`${STATE.merged}: #142 Keep the panel's width`, undefined, 'wf-agents-done-142', true],
+      ['#142 merged', "Keep the panel's width", 'wf-agents-done-142', true],
     ]);
     // Read again merged, it is told of no more.
     draw(now(142, { kind: 'merged', time: 5000 }, true));
