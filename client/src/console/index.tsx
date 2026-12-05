@@ -174,6 +174,8 @@ export function ConsolePage({
   const failed = items.failed;
   const [undrawn, setUndrawn] = useState<string | null>(null);
   const [selected, setSelected] = useState<Shown | null>(null);
+  // The item whose window has drawn its body and talk, which the window keeps its place for (`Drawer`'s `shows`).
+  const [drawn, setDrawn] = useState<number | null>(null);
   // The panel: whether it is out, and whether its handle brought it out, which keeps it out once the item is let go.
   const [win, setWin] = useState({ open: false, byHand: false });
   const open = win.open;
@@ -1044,6 +1046,7 @@ export function ConsolePage({
         hide="Put the item away"
         show="Show the item selected"
         widthKey={WIDTH_KEYS.itemWindow}
+        shows={active && item !== undefined && drawn === item.number ? String(item.number) : undefined}
       >
         {item === undefined ? (
           <p className="cw-empty">Click an item on the left to see it here.</p>
@@ -1057,6 +1060,7 @@ export function ConsolePage({
             sayInTalk={source.sayInTalk}
             wait={wait}
             open={open && active}
+            onDrawn={setDrawn}
             onUnread={(unread) => askUnread(item.number, unread)}
             onTitle={() => {
               scene.current?.reveal(item.number, room(open));

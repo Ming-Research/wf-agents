@@ -15,6 +15,7 @@ import {
   useState,
 } from 'react';
 
+import { useKeptPlace } from './place';
 import { hashOf } from './route';
 import { NEW_WORD, NO_PROJECT, workName } from './works/words';
 
@@ -437,7 +438,8 @@ function keptWindow(key: string): number {
 /// window in along the edge, the tab with it, and another slides it back. Its left edge dragged changes its width,
 /// which the browser keeps under `widthKey`. It floats over the view, which keeps its whole width under it. When it
 /// comes and goes besides the tab is its view's to say (`open`); `label` names it, and `hide` and `show` say what the
-/// tab does.
+/// tab does. A window given `shows`, what it shows once that is drawn, keeps where it is scrolled in the history record
+/// (`useKeptPlace`); with none it keeps nothing.
 export function Drawer({
   open,
   onToggle,
@@ -446,6 +448,7 @@ export function Drawer({
   hide,
   show,
   widthKey,
+  shows,
   children,
 }: {
   open: boolean;
@@ -455,9 +458,12 @@ export function Drawer({
   hide: string;
   show: string;
   widthKey: string;
+  shows?: string;
   children: ReactNode;
 }) {
   const [width, setWidth] = useState(() => keptWindow(widthKey));
+  const inner = useRef<HTMLDivElement>(null);
+  useKeptPlace(inner, shows, open);
   // Dragging the left edge: the window keeps its right side and takes the rest, within its least width and most of
   // the screen; the width is kept once the drag ends.
   const drag = (e: Press<HTMLDivElement>) => {
@@ -494,7 +500,7 @@ export function Drawer({
         {open ? '›' : '‹'}
       </button>
       <div className="cw-edge" title="Drag to change the width" onPointerDown={drag} />
-      <div className="cw-inner" aria-hidden={!open} inert={!open}>
+      <div ref={inner} className="cw-inner" aria-hidden={!open} inert={!open}>
         {children}
       </div>
     </aside>
