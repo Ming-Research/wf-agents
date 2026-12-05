@@ -1181,7 +1181,7 @@ fn read_by_items(text: &str) -> Option<Result<Scan, String>> {
     let mut at = 0;
     let mut test = false;
     while let Some((true, group)) = attribute_at(&tokens, at) {
-        test |= is_test(&attribute_file(true, group)?.attrs);
+        let _ = group;
         at += 3;
     }
     let mut scan = Scan {
@@ -1265,7 +1265,7 @@ fn items(tokens: Vec<TokenTree>) -> Vec<Vec<TokenTree>> {
     while let Some(token) = tokens.next() {
         let ends = match &token {
             TokenTree::Punct(mark) => mark.as_char() == ';',
-            TokenTree::Group(group) => group.delimiter() == Delimiter::Brace,
+            TokenTree::Group(group) => group.delimiter() == Delimiter::Brace && begins_item(tokens.peek()),
             TokenTree::Ident(_) | TokenTree::Literal(_) => false,
         };
         piece.push(token);
