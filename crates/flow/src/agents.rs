@@ -3049,6 +3049,7 @@ pub struct Acts {
     pub deliver: Deliver,
     pub conclude: Conclude,
     pub adopt: Adopt,
+    pub place: Place,
     pub tree: Tree,
 }
 
@@ -3106,6 +3107,13 @@ pub struct Conclude {
 /// `agents/acts/adopt.toml`: what the act writes, the version it adopts and the owner's answer it follows.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Adopt {
+    pub text: String,
+}
+
+/// `agents/acts/place.toml`: what the act writes, where the directory of a work that follows main is and the commit of
+/// main it was made at.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Place {
     pub text: String,
 }
 
@@ -3738,6 +3746,7 @@ fn acts_files(from: &Reading, unknown: &mut Vec<String>) -> Result<Acts, String>
         deliver: from.file(&at.join("deliver.toml"), unknown)?,
         conclude: from.file(&at.join("conclude.toml"), unknown)?,
         adopt: from.file(&at.join("adopt.toml"), unknown)?,
+        place: from.file(&at.join("place.toml"), unknown)?,
         tree,
     })
 }

@@ -142,8 +142,8 @@ pub enum Git {
     /// A read of the repository or of a worktree: references, objects, the commits' graph, diffs, what a worktree
     /// holds, the configuration, and a merge worked out by `git merge-tree`, whose objects nothing refers to.
     Read,
-    /// A change of the repository or of a worktree: a worktree made or taken away, a reference moved, a merge, a
-    /// commit, the index.
+    /// A change of the repository or of a worktree: a worktree made or taken away, a worktree on no branch moved to
+    /// another commit, a reference moved, a merge, a commit, the index.
     Change,
     /// A fetch from or a push to the project's remote, or a look at what it holds, with the token the host gives.
     Remote,

@@ -187,6 +187,70 @@ async fn the_start_of_a_work_given_again() {
     made(&starts, &[("git read", 7)]);
 }
 
+/// The directory of a new work that follows main, made by `place`: the repository's configuration, read before the
+/// host's read of main's head and again just before the directory is made, since making it runs the filters the
+/// configuration names; the repository's worktrees pruned, as for a work's start, since one whose directory was taken
+/// away is still named and would refuse a new one there; and the worktree made, on no branch. A worktree's files, its
+/// index and its entry in the repository are git's to write, so git makes it. A work's start makes the same starts but
+/// the read of whether its branch is made already, as a work that follows main has no branch.
+#[tokio::test]
+async fn the_place_of_a_new_work_that_follows_main() {
+    let repo = Repo::new("true");
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let place = repo.place(WORK);
+    let (placed, starts) = counted(
+        &repo,
+        crate::acts::make_place(&repo.project, &Fake::new(&main), &place, &Held::new(())),
+    )
+    .await;
+    placed.expect("the directory is made");
+    made(&starts, &[("git read", 2), ("git change", 2)]);
+}
+
+/// The `place` of a work that follows main given again after a stop, its directory made: the configuration, read in
+/// the repository and in the directory, before the host's read and again; then one read of the commit the directory
+/// holds and of whether it is on a branch, which only git can say of a worktree, and nothing made.
+#[tokio::test]
+async fn the_place_of_a_work_that_follows_main_given_again() {
+    let repo = Repo::new("true");
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let place = repo.place(WORK);
+    let host = Fake::new(&main);
+    crate::acts::make_place(&repo.project, &host, &place, &Held::new(()))
+        .await
+        .expect("the directory is made");
+    let (placed, starts) = counted(
+        &repo,
+        crate::acts::make_place(&repo.project, &host, &place, &Held::new(())),
+    )
+    .await;
+    placed.expect("the directory is taken");
+    made(&starts, &[("git read", 5)]);
+}
+
+/// The directory of a work that follows main moved to main's new head before a run of a cell on a line that follows
+/// main: the configuration, read in the repository and in the directory, since a checkout runs the filters it names,
+/// and the checkout, on no branch, which only git can make of a worktree's files and index. Main's head is read from
+/// the work's records and where the directory stands from what the engine kept beside it, so neither starts git; and
+/// where the directory stands at main's head already, nothing is started. The round's first read of the design tree at
+/// the new head follows, one start, as after main is taken into a branch.
+#[tokio::test]
+async fn the_move_of_a_directory_that_follows_main() {
+    let repo = Repo::new("true");
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let place = repo.place(WORK);
+    crate::acts::make_place(&repo.project, &Fake::new(&main), &place, &Held::new(()))
+        .await
+        .expect("the directory is made");
+    let (stays, starts) = counted(&repo, crate::follows::moved(&repo.project, &place, &main)).await;
+    assert_eq!(stays, Ok(false), "main has not moved");
+    made(&starts, &[]);
+    let moved_to = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
+    let (moved, starts) = counted(&repo, crate::follows::moved(&repo.project, &place, &moved_to)).await;
+    assert_eq!(moved, Ok(true), "main has moved");
+    made(&starts, &[("git read", 2), ("git change", 1)]);
+}
+
 /// The check of a work whose branch merges, main taken in by the check's own merge, the work's change holding a
 /// protected file, which the owner has not let merge.
 #[tokio::test]

@@ -146,7 +146,8 @@ use crate::process::{self, Ran};
 use crate::programs::{Git, Purpose};
 use crate::settings::{Programs, Project, Settings};
 use crate::{
-    account, acts, branch, expected, failure, git, head, kept, protected, returns, session, system, tests_only, tools,
+    account, acts, branch, expected, failure, follows, git, head, kept, protected, returns, session, system,
+    tests_only, tools,
 };
 use program::{Begin, Program, Registry, RoundStart};
 
@@ -770,23 +771,45 @@ impl Inner {
             Ok(dir) => dir,
             Err(why) => return failed_before(begun.left(), why),
         };
-        let (main, refused_now) = match round.cell.takes_main && matches!(begun, Begun::Anew(..)) {
+        // A round begun anew of a cell that takes main in takes it into the work's branch, at the run's first round;
+        // one of a cell on a line that follows main has the work's directory moved to the head of main the run is to
+        // see instead, with no merge, the work having no branch ([`follows`]). A try an engine that ended left goes on
+        // as it stood.
+        let with_main = WithMain::of(&round.cell);
+        let anew = matches!(begun, Begun::Anew(..));
+        let (main, refused_now) = match with_main == WithMain::TakesIn && anew {
             true => match self.caught_up(round, &place, of).await? {
                 Some((caught, refused_now)) => (Some(caught), refused_now),
                 None => (None, false),
             },
             false => (None, false),
         };
+        let moved = match with_main == WithMain::Follows && anew {
+            true => match follows::follow(&of.project, &place, (flow, work, round.run)).await {
+                Ok(moved) => moved,
+                Err(why) => {
+                    // No program has run: the round took nothing.
+                    return Ok(Carried::Failed(
+                        format!("the work's directory could not be moved to the head of main: {why}"),
+                        Failure::Other,
+                        program::Fields::default(),
+                        Spent::NOTHING,
+                    ));
+                }
+            },
+            false => false,
+        };
         // The branch may have new data where the round took main in, which only the run's first round does: a later
-        // round of the run would find what an earlier one committed, which is that run's.
+        // round of the run would find what an earlier one committed, which is that run's. The directory of a work that
+        // follows main has them where it was moved, the configuration refused just before the move.
         let read_with = branch::Reading {
             tree: of.project.tree.clone(),
             main: of.main.clone(),
         };
         let mut looking = branch::Looking::of(flow, work, read_with.clone(), Some(round.run));
-        if main.is_some()
-            && round.number == 1
-            && let Err(why) = read_at_the_start(&of.project, &place, &mut looking, refused_now, teller).await
+        let read_now = (main.is_some() && round.number == 1) || moved;
+        if read_now
+            && let Err(why) = read_at_the_start(&of.project, &place, &mut looking, refused_now || moved, teller).await
         {
             // No program has run: the round took nothing.
             return Ok(Carried::Failed(
@@ -2891,7 +2914,10 @@ pub(crate) async fn looks_at_the_end(
         .filter(|h| (flow.blocks.get(&h.block)).is_some_and(|b| b.names_tree_entries))
         .map(|h| (h.block.clone(), h.content.clone()))
         .collect();
-    let (tree, head) = (of.project.tree.as_str(), place.reference());
+    let (tree, head) = (
+        of.project.tree.as_str(),
+        branch::read_at(place, branch::follows_main(flow)),
+    );
     for (block, names) in &naming {
         let lines = crate::tree::unknown(&place.dir, tree, &of.beside.acts.tree.format, &head, names).await?;
         (came.found).extend(lines.into_iter().map(|line| Unmet::NotAnEntry {
@@ -3460,6 +3486,30 @@ impl Begun {
         match self {
             Begun::Left(left) => Some(*left),
             Begun::Anew(..) => None,
+        }
+    }
+}
+
+/// What is done with main as a round of the cell begins anew, before its program starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WithMain {
+    /// The work follows main: its directory is moved to the head of main the run is to see, with no merge
+    /// ([`follows`]).
+    Follows,
+    /// The run's first round takes main into the work's branch by a merge ([`catch_up`]).
+    TakesIn,
+    /// Nothing: the round works on the work as it stands.
+    Nothing,
+}
+
+impl WithMain {
+    /// As the cell says: a cell on a line that follows main follows it and never takes it in by a merge, whatever its
+    /// own key says; any other cell that takes main in takes it in.
+    fn of(cell: &flow::CellSpec) -> WithMain {
+        match (cell.follows_main, cell.takes_main) {
+            (true, _) => WithMain::Follows,
+            (false, true) => WithMain::TakesIn,
+            (false, false) => WithMain::Nothing,
         }
     }
 }
@@ -4268,6 +4318,27 @@ mod tests {
         let refused = read.expect_err("the read is refused");
         assert!(refused.contains("merge.x.driver"), "{refused}");
         assert!(!marked.exists(), "the merge driver was run");
+    }
+
+    // A round begun anew of a cell on a line that follows main has the work's directory moved to main's head, and never
+    // takes main in by a merge, whatever the cell's own key says, since the work has no branch; a cell that does not
+    // follow main takes main in where it says so, as before, and does nothing with main where it does not.
+    #[test]
+    fn a_cell_that_follows_main_never_takes_main_in_and_one_that_does_not_takes_it_in_as_before() {
+        let (flow, _) = engineer();
+        let taking = (flow.cells.iter())
+            .find(|cell| cell.takes_main)
+            .expect("a cell of the engineer's flow takes main in");
+        assert_eq!(WithMain::of(taking), WithMain::TakesIn);
+        let following = flow::CellSpec {
+            follows_main: true,
+            ..taking.clone()
+        };
+        assert_eq!(WithMain::of(&following), WithMain::Follows);
+        let neither = (flow.cells.iter())
+            .find(|cell| !cell.takes_main && !cell.follows_main)
+            .expect("a cell of the engineer's flow does neither");
+        assert_eq!(WithMain::of(neither), WithMain::Nothing);
     }
 
     // A run's first round reads the work's head as it begins, main taken in, which works out the agent's merge of main

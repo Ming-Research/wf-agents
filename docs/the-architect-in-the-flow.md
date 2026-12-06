@@ -74,11 +74,8 @@ from the first cell and enters the first that has something new (decision the-wa
 session always runs L1 first, and while the policy is being changed, P1 and P2 stand before K1 and K1 does not run.
 
 **S1 Start** (engine). Run by `start`, which the engine writes once, as the owner first lets the root on. It waits for
-nothing: the root depends on every deliver item of the project, which never all end. It makes a read-only working
-directory at the head of main, with no branch, and writes `place`, which says where the directory is and at which
-commit of main. Before each new run of L1, P1 and K1, the engine fetches main and moves the directory to its head, with
-no merge and no commit, so that nothing piles up: a branch that took main in would gain a merge commit each time main
-moved, for as long as the architect runs.
+nothing: the root depends on every deliver item of the project, which never all end. Its act, `place`, makes the
+architect's read-only directory and writes `place` (decision a-work-that-follows-main-has-no-branch).
 
 **L1 Learn the project** (agent). Run by `session`, which the engine writes each time it begins a new session of the
 architect's line, saying why: the first time, the context reached its limit, the guide changed, a round was stopped,
@@ -321,11 +318,10 @@ when the engine does.
 2. The data `happened`, `talks` (with the item whole) and `architects`, written for each project.
 3. The tools `look` and `act`, carried out in the loop as `fork` is; the summary and plan code they share with the page
    moved below `service`, or given to the loop through an interface (principle dependencies-one-way).
-4. The working directory that follows main, with no branch, and `follows_main` in `your_line.toml`.
-5. Talks and remarks readable by the architect's line of the item's project.
-6. The architect's rules as a line's rules in `flow/agents/rules/`, where what they say of the roots changes: the few
+4. Talks and remarks readable by the architect's line of the item's project.
+5. The architect's rules as a line's rules in `flow/agents/rules/`, where what they say of the roots changes: the few
    things the project delivers are deliver items under the project's root.
-7. The engineer's question that asks how to split a work named `split` in D1, a change of `flow/` that the owner
+6. The engineer's question that asks how to split a work named `split` in D1, a change of `flow/` that the owner
    approves when it is made.
 
 ## Part 2. The page
