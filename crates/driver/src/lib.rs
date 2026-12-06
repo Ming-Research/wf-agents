@@ -156,6 +156,8 @@ pub mod versions;
 
 pub mod warm;
 
+pub mod watched;
+
 use std::cell::{RefCell, RefMut};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -221,15 +223,15 @@ pub const MAIN: &str = "main";
 /// `writes` (what [`flow::Has::texts`] holds): the `between` and the two values of [`DEPENDENCIES`], the `text` of
 /// [`START`], of [`MAIN`] and of [`engine::handed_in::HANDED_IN`], the words of [`SESSION`], the two values and
 /// `between` of [`engine::asked::ASKED`], the words of the datum of the tests' times and of the calls of `run_tests`
-/// and of `fork`, and those of the datum of the changed files of the project's expected values; and the `text` of an
-/// entry of the owner's words in the talks of a project's items and of what other projects' architects said
-/// ([`entries::TALKS`], [`entries::ARCHITECTS`]). An entry of [`entries::HAPPENED`] is written whole by whoever adds
-/// it, and has no text here.
+/// and of `fork`, and those of the datum of the changed files of the project's expected values; the `text` of an entry
+/// of the owner's words in the talks of a project's items and of what other projects' architects said
+/// ([`entries::TALKS`], [`entries::ARCHITECTS`]); and the words of an entry of what happened in a project
+/// ([`entries::HAPPENED`], [`watched::HAPPENED_WORDS`]).
 pub fn texts() -> BTreeMap<String, Vec<String>> {
     use engine::asked::{ANSWERED, ASKED, WAITING as UNANSWERED};
     use engine::handed_in::HANDED_IN;
     let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
-    let sources: [(&str, Vec<String>); 12] = [
+    let sources: [(&str, Vec<String>); 13] = [
         (DEPENDENCIES, keys(&[MERGED, WAITING, BETWEEN])),
         (START, keys(&[TEXT])),
         (MAIN, keys(&[TEXT])),
@@ -242,6 +244,7 @@ pub fn texts() -> BTreeMap<String, Vec<String>> {
         (EXPECTED_FILES, keys(&EXPECTED_WORDS)),
         (entries::TALKS, keys(&entries::TALKS_WORDS)),
         (entries::ARCHITECTS, keys(&entries::ARCHITECTS_WORDS)),
+        (entries::HAPPENED, keys(&watched::HAPPENED_WORDS)),
     ];
     sources
         .into_iter()
@@ -611,6 +614,16 @@ pub struct Driver {
     /// The works whose records the engine refused as it started, which it holds at fault, with what it refused: the
     /// observations that say it are added once the engine's own project is known ([`Driver::note_unreadable`]).
     unreadable: Vec<(WorkNumber, Refused)>,
+    /// What the architect of each project watches, by the project's name, as it stood when the last call that kept
+    /// something ended ([`watched`]): each such call works it out again and tells the architect of each difference.
+    /// Worked out of the records as the driver opens, and kept only in memory.
+    watched: BTreeMap<String, watched::Watched>,
+    /// What [`Driver::watched`] was last worked out of, of each work, by the work's number, with the work's revision
+    /// then: worked out again only of a work whose revision changed since.
+    of_works: BTreeMap<WorkNumber, watched::OfWork>,
+    /// Who makes the call of the driver under way, where a person or an architect makes it ([`Driver::open_watch`]):
+    /// a call the architect of a project makes tells that architect nothing of what it did itself.
+    acting: Option<Actor>,
 }
 
 /// A project whose main's head could not be read: since when, and why ([`Driver::main_unreadable`]).
@@ -833,6 +846,9 @@ struct Held {
     work: Work,
     /// How the work stands. Worked out again each time the work grows.
     standing: Standing,
+    /// Whether no cell of the work will write what it waits for, as the walk decides ([`Decision::Stalled`]): worked
+    /// out with how it stands, and read by what the architect of its project watches ([`watched`]).
+    stalled: bool,
     /// The work's rounds that are history, which later rounds of every work on its flow are judged by. Worked out
     /// again each time the work grows.
     samples: Vec<history::Sample>,
@@ -1295,6 +1311,9 @@ impl Driver {
             stood: RefCell::default(),
             children: None,
             unreadable: Vec::new(),
+            watched: BTreeMap::new(),
+            of_works: BTreeMap::new(),
+            acting: None,
         };
         // What is done from here may fail, and the launch then ends where the store can still say so.
         let mut begin = || -> Result<Vec<Todo>, Fault> {
@@ -1354,7 +1373,7 @@ impl Driver {
                 let on = match work.version().map(|on| on.version.clone()) {
                     // Kept before versions were, the work is read once by the flow installed: ended there, it ran on a
                     // version not kept; else it goes on, on the installed one.
-                    None => match standing_of(&installed.flow, &work) {
+                    None => match standing_of(&installed.flow, &work).0 {
                         Standing::Ended(end) => {
                             work.onto(driver.taken_at(now), None, decide::Reading::default());
                             On::NotKept { end }
@@ -1463,6 +1482,9 @@ impl Driver {
                 }
             }
             todos.extend(driver.give_away(now)?);
+            // What each project's architect watches is worked out as the works stand now; what came before is in the
+            // records of what happened already, kept with what caused it, so nothing is told here.
+            driver.watch_from_the_records();
             Ok(todos)
         };
         match begin() {
@@ -1521,6 +1543,18 @@ impl Driver {
     ///
     /// An item added with `follow` set is followed from its first entry, after its pause.
     pub fn add(
+        &mut self,
+        now: Time,
+        new: NewItem,
+        by: &Actor,
+    ) -> Result<(ItemNumber, WorkNumber, Vec<Todo>, Vec<Crowded>), Failed> {
+        let scoped = self.open_watch_by(Some(by))?;
+        let done = self.add_in_scope(now, new, by);
+        self.close_watch(scoped, done)
+    }
+
+    /// [`Driver::add`], within the scope of the store its call opened ([`Driver::open_watch`]).
+    fn add_in_scope(
         &mut self,
         now: Time,
         new: NewItem,
@@ -1712,10 +1746,15 @@ impl Driver {
             (self.policy.as_ref(), Some(self.launched.id)),
         )
         .map_err(|refused| Failed::refused(&installed.flow, refused))?;
-        let todos: Vec<Todo> = effects.into_iter().map(|effect| held.todo(effect)).collect();
+        let mut todos: Vec<Todo> = effects.into_iter().map(|effect| held.todo(effect)).collect();
         self.works.insert(number, held);
         self.of_item.insert(item, number);
         if under.is_empty() {
+            // What the architect of the item's project watches is worked out with the item in it, which gives away no
+            // slot unless it tells the architect something.
+            if let Err(fault) = self.notice(now, &mut todos) {
+                return Err(self.stop(fault, true));
+            }
             return Ok((item, number, todos, crowded));
         }
         // The items it stands under depend on it, as the store keeps them, and say what they wait for now.
@@ -1869,6 +1908,20 @@ impl Driver {
     /// model, the line begins a new session as the next thing that happens to the work is taken.
     #[allow(clippy::type_complexity)]
     pub fn change(
+        &mut self,
+        now: Time,
+        why: Option<&str>,
+        by: &Actor,
+        asked: Vec<(ItemNumber, Asked)>,
+    ) -> Result<(Vec<bool>, Vec<Todo>, Vec<Crowded>), Failed> {
+        let scoped = self.open_watch_by(Some(by))?;
+        let done = self.change_in_scope(now, why, by, asked);
+        self.close_watch(scoped, done)
+    }
+
+    /// [`Driver::change`], within the scope of the store its call opened ([`Driver::open_watch`]).
+    #[allow(clippy::type_complexity)]
+    fn change_in_scope(
         &mut self,
         now: Time,
         why: Option<&str>,
@@ -2285,6 +2338,19 @@ impl Driver {
         acted: Option<&Acted>,
         event: Event,
     ) -> Result<Vec<Todo>, Failed> {
+        let scoped = self.open_watch_by(acted.map(|acted| &acted.by))?;
+        let done = self.happened_by_in_scope(now, work, acted, event);
+        self.close_watch(scoped, done)
+    }
+
+    /// [`Driver::happened_by`], within the scope of the store its call opened ([`Driver::open_watch`]).
+    fn happened_by_in_scope(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        acted: Option<&Acted>,
+        event: Event,
+    ) -> Result<Vec<Todo>, Failed> {
         self.going()?;
         if !self.works.contains_key(&work) {
             return Err(Failed::NoSuchWork(work));
@@ -2493,6 +2559,13 @@ impl Driver {
     /// has ended. Where none is, nothing is written and nothing is given. The works are let on first, then the account a check found well in the wait is taken where the owner
     /// lets the engine move, then each is looked at and the free slots given in the engine's order.
     pub fn start_all(&mut self, now: Time, by: &Actor) -> Result<Vec<Todo>, Failed> {
+        let scoped = self.open_watch_by(Some(by))?;
+        let done = self.start_all_in_scope(now, by);
+        self.close_watch(scoped, done)
+    }
+
+    /// [`Driver::start_all`], within the scope of the store its call opened ([`Driver::open_watch`]).
+    fn start_all_in_scope(&mut self, now: Time, by: &Actor) -> Result<Vec<Todo>, Failed> {
         self.going()?;
         let numbers: Vec<WorkNumber> = (self.works.iter())
             .filter(|(_, held)| held.standing == Standing::Going)
@@ -2692,6 +2765,13 @@ impl Driver {
     /// gives ([`Driver::wake`]); but where an account was found well in the wait before the switch was off, it is taken
     /// now.
     pub fn set_moving_on(&mut self, now: Time, moving: bool) -> Result<Vec<Todo>, Failed> {
+        let scoped = self.open_watch_by(None)?;
+        let done = self.set_moving_on_in_scope(now, moving);
+        self.close_watch(scoped, done)
+    }
+
+    /// [`Driver::set_moving_on`], within the scope of the store its call opened ([`Driver::open_watch`]).
+    fn set_moving_on_in_scope(&mut self, now: Time, moving: bool) -> Result<Vec<Todo>, Failed> {
         self.going()?;
         if moving == self.moving_on {
             return Ok(Vec::new());
@@ -2717,6 +2797,13 @@ impl Driver {
     /// keeps each number a project's slots are set to, with when, which no step reads: whoever sets them keeps them, so
     /// that the driver is opened with them again. Setting them as they stand changes nothing.
     pub fn set_slots(&mut self, now: Time, project: &str, slots: usize) -> Result<Vec<Todo>, Failed> {
+        let scoped = self.open_watch_by(None)?;
+        let done = self.set_slots_in_scope(now, project, slots);
+        self.close_watch(scoped, done)
+    }
+
+    /// [`Driver::set_slots`], within the scope of the store its call opened ([`Driver::open_watch`]).
+    fn set_slots_in_scope(&mut self, now: Time, project: &str, slots: usize) -> Result<Vec<Todo>, Failed> {
         self.going()?;
         if self.slots.get(project) == Some(&slots) {
             return Ok(Vec::new());
@@ -2850,6 +2937,13 @@ impl Driver {
     /// one, which is checked at once; every work is looked at again, a wait that held them for another account's usage
     /// limit ending. Taking the account in use changes nothing; there being no such account, it is refused.
     pub fn take_account(&mut self, now: Time, name: &str) -> Result<Vec<Todo>, Failed> {
+        let scoped = self.open_watch_by(None)?;
+        let done = self.take_account_in_scope(now, name);
+        self.close_watch(scoped, done)
+    }
+
+    /// [`Driver::take_account`], within the scope of the store its call opened ([`Driver::open_watch`]).
+    fn take_account_in_scope(&mut self, now: Time, name: &str) -> Result<Vec<Todo>, Failed> {
         self.going()?;
         if !self.accounts.is_live(name) {
             return Err(Failed::NoSuchAccount(name.to_string()));
@@ -3296,6 +3390,13 @@ impl Driver {
     /// for a cause outside every work, that service's wait is over, and every work is looked at again; what is to be
     /// done is given. A round no longer under way is passed over.
     pub fn answered(&mut self, now: Time, work: WorkNumber, run: decide::RunId) -> Result<Vec<Todo>, Fault> {
+        let scoped = self.open_watch(None)?;
+        let done = self.answered_in_scope(now, work, run);
+        self.close_watch_of_fault(scoped, done)
+    }
+
+    /// [`Driver::answered`], within the scope of the store its call opened ([`Driver::open_watch`]).
+    fn answered_in_scope(&mut self, now: Time, work: WorkNumber, run: decide::RunId) -> Result<Vec<Todo>, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
@@ -3388,6 +3489,18 @@ impl Driver {
     /// began before the latest round of the wait failed: it is of the outside before. The time of the check passed over
     /// is not taken as the time the driver was told, since the wait still waits for a check, which is asked for again.
     pub fn tick(&mut self, now: Time, check: Option<Check>, host_reached: Option<bool>) -> Result<Vec<Todo>, Fault> {
+        let scoped = self.open_watch(None)?;
+        let done = self.tick_in_scope(now, check, host_reached);
+        self.close_watch_of_fault(scoped, done)
+    }
+
+    /// [`Driver::tick`], within the scope of the store its call opened ([`Driver::open_watch`]).
+    fn tick_in_scope(
+        &mut self,
+        now: Time,
+        check: Option<Check>,
+        host_reached: Option<bool>,
+    ) -> Result<Vec<Todo>, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
@@ -3432,6 +3545,13 @@ impl Driver {
     /// the account, and says nothing of the wait the account's own rounds met since. It is no time the driver was told
     /// ([`Driver::tick`]): what is asked for is worked out from what was checked.
     pub fn tick_candidate(&mut self, now: Time, account: &str, found: Found) -> Result<Vec<Todo>, Fault> {
+        let scoped = self.open_watch(None)?;
+        let done = self.tick_candidate_in_scope(now, account, found);
+        self.close_watch_of_fault(scoped, done)
+    }
+
+    /// [`Driver::tick_candidate`], within the scope of the store its call opened ([`Driver::open_watch`]).
+    fn tick_candidate_in_scope(&mut self, now: Time, account: &str, found: Found) -> Result<Vec<Todo>, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
@@ -3713,6 +3833,13 @@ impl Driver {
     /// is a work whose flow has no block of the source; [`DEPENDENCIES`], [`START`] and [`SESSION`], the driver's own
     /// sources, are written by the driver alone. Fails only where the driver is stopped, or stops on it.
     pub fn outside(&mut self, now: Time, project: &str, source: &str, content: &str) -> Result<Vec<Todo>, Fault> {
+        let scoped = self.open_watch(None)?;
+        let done = self.outside_in_scope(now, project, source, content);
+        self.close_watch_of_fault(scoped, done)
+    }
+
+    /// [`Driver::outside`], within the scope of the store its call opened ([`Driver::open_watch`]).
+    fn outside_in_scope(&mut self, now: Time, project: &str, source: &str, content: &str) -> Result<Vec<Todo>, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
@@ -3878,7 +4005,22 @@ impl Driver {
         self.pausing(now, work, engine_project, Cause::Unsaved(fault))
     }
 
+    /// Pauses the work, or adds the observation that says it, for this cause ([`Driver::pause_refused`]), within a
+    /// scope of the store of its own ([`Driver::open_watch`]).
     fn pausing(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        engine_project: &str,
+        cause: Cause<'_>,
+    ) -> Result<Paused, Fault> {
+        let scoped = self.open_watch(None)?;
+        let done = self.pausing_in_scope(now, work, engine_project, cause);
+        self.close_watch_of_fault(scoped, done)
+    }
+
+    /// [`Driver::pausing`], within the scope of the store its call opened.
+    fn pausing_in_scope(
         &mut self,
         now: Time,
         work: WorkNumber,
@@ -4638,14 +4780,17 @@ impl Driver {
         }
     }
 
-    /// Gives the turn and the free slots away ([`Driver::give_away`]) after something that was kept, adding what is to be
-    /// done to these todos; where that fails, the driver stops, what was asked having been kept, and the fault is given.
+    /// Gives the turn and the free slots away ([`Driver::give_away`]) after something that was kept, and tells the
+    /// architect of each project what happened in it since the last call that kept something ([`Driver::notice`]),
+    /// adding what is to be done to these todos; where that fails, the driver stops, what was asked having been kept,
+    /// and the fault is given.
     fn filled(&mut self, now: Time, mut todos: Vec<Todo>) -> Result<Vec<Todo>, Fault> {
-        match self.give_away(now) {
-            Ok(given) => {
-                todos.extend(given);
-                Ok(todos)
-            }
+        let given = self.give_away(now).and_then(|given| {
+            todos.extend(given);
+            self.notice(now, &mut todos)
+        });
+        match given {
+            Ok(()) => Ok(todos),
             Err(fault) => {
                 self.stop(fault.clone(), true);
                 Err(fault)
@@ -4899,6 +5044,7 @@ impl Held {
             passed,
             work,
             standing: Standing::Going,
+            stalled: false,
             samples: Vec::new(),
             streaks: Vec::new(),
             act_rounds: Vec::new(),
@@ -4918,6 +5064,7 @@ impl Held {
     fn hold_at_fault(&mut self, kept: Work, policy: Option<&Policy>) {
         self.work = kept;
         self.standing = Standing::AtFault;
+        self.stalled = false;
         self.turned.clear();
         // default: what holds the work at fault is that its records cannot be decided; where they give no rounds either,
         // it has none to wait on, and holding the work must not fail.
@@ -4944,8 +5091,8 @@ impl Held {
     /// read them, the sessions it keeps warm and what it adds to the judgments of its flow, as it grew, and gives it a
     /// new revision: how it stands by its end alone where no flow decides it now.
     fn update(&mut self, policy: Option<&Policy>) -> Result<(), Refused> {
-        self.standing = match self.on.end() {
-            Some(end) => Standing::Ended(end),
+        (self.standing, self.stalled) = match self.on.end() {
+            Some(end) => (Standing::Ended(end), false),
             None => standing_of(&self.flow, &self.work),
         };
         self.samples = samples_of(&self.flow, &self.on, &self.work, model_of(policy));
@@ -5435,12 +5582,13 @@ fn samples_of(flow: &Compiled, on: &On, work: &Work, model_of: prices::ModelOf<'
     }
 }
 
-/// How the work stands.
-fn standing_of(flow: &Compiled, work: &Work) -> Standing {
+/// How the work stands, and whether no cell of it will write what it waits for ([`Decision::Stalled`]).
+fn standing_of(flow: &Compiled, work: &Work) -> (Standing, bool) {
     match decide(&flow.flow, &work.records) {
-        Decision::Ended(end) => Standing::Ended(end),
-        Decision::Fault(_) => Standing::AtFault,
-        _ => Standing::Going,
+        Decision::Ended(end) => (Standing::Ended(end), false),
+        Decision::Fault(_) => (Standing::AtFault, false),
+        Decision::Stalled { .. } => (Standing::Going, true),
+        _ => (Standing::Going, false),
     }
 }
 

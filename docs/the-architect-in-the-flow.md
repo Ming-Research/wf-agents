@@ -326,8 +326,9 @@ when the engine does.
 
 ### What the engine changes
 
-1. An entry of `happened` written for each thing in the project that needs the architect, and the item given whole
-   with an entry of `talks` as the round is given.
+1. The entries of `happened` for a red main, a nightly workflow that failed or did not run, an observation the engine
+   added, and a round that went past the lines the engine draws from its cell's past rounds, told as the round ends;
+   and the item given whole with an entry of `talks` as the round is given.
 2. The tools `look` and `act`, carried out in the loop as `fork` is; the summary and plan code they share with the page
    moved below `service`, or given to the loop through an interface (principle dependencies-one-way).
 3. Talks and remarks readable by the architect's line of the item's project.

@@ -292,6 +292,7 @@ const EXPECTED_FLOW: &[&str] = &[
     "../data/dependencies.toml: writes (0 lines name it)",
     "../data/expected_files.toml: writes (0 lines name it)",
     "../data/fork_runs.toml: writes (0 lines name it)",
+    "../data/happened.toml: writes (0 lines name it)",
     "../data/main.toml: writes (0 lines name it)",
     "../data/of_a_cell/handed_in.toml: writes (0 lines name it)",
     "../data/of_a_cell/questions.toml: shape (0 lines name it)",

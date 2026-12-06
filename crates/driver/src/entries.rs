@@ -112,6 +112,18 @@ impl Driver {
         (project, source): (&str, &str),
         said: &dyn Fn(&flow::Block) -> String,
     ) -> Result<Vec<Todo>, Fault> {
+        let scoped = self.open_watch(None)?;
+        let done = self.add_entry_in_scope(now, (project, source), said);
+        self.close_watch_of_fault(scoped, done)
+    }
+
+    /// [`Driver::add_entry`], within the scope of the store its call opened ([`Driver::open_watch`]).
+    fn add_entry_in_scope(
+        &mut self,
+        now: Time,
+        (project, source): (&str, &str),
+        said: &dyn Fn(&flow::Block) -> String,
+    ) -> Result<Vec<Todo>, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
