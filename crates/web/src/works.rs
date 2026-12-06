@@ -5424,8 +5424,14 @@ pub(crate) mod tests {
             ("blocks/request.toml", "from = \"owner\"\n"),
             ("blocks/main.toml", "from = \"main\"\n"),
             ("blocks/text.toml", ""),
-            ("blocks/write_questions.toml", "from = \"answer\"\n"),
-            ("blocks/write_words.toml", "from = \"words\"\n"),
+            (
+                "blocks/write_questions.toml",
+                "from = \"answer\"\nrecords_entries = true\ninterrupts = true\n",
+            ),
+            (
+                "blocks/write_words.toml",
+                "from = \"words\"\nrecords_entries = true\ninterrupts = true\n",
+            ),
             ("blocks/merged.toml", "shown = true\n"),
         ];
         let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
@@ -5480,10 +5486,22 @@ pub(crate) mod tests {
             ("blocks/main.toml", "from = \"main\"\n"),
             ("blocks/design.toml", ""),
             ("blocks/text.toml", ""),
-            ("blocks/design_questions.toml", "from = \"answer\"\n"),
-            ("blocks/design_words.toml", "from = \"words\"\n"),
-            ("blocks/write_questions.toml", "from = \"answer\"\n"),
-            ("blocks/write_words.toml", "from = \"words\"\n"),
+            (
+                "blocks/design_questions.toml",
+                "from = \"answer\"\nrecords_entries = true\ninterrupts = true\n",
+            ),
+            (
+                "blocks/design_words.toml",
+                "from = \"words\"\nrecords_entries = true\ninterrupts = true\n",
+            ),
+            (
+                "blocks/write_questions.toml",
+                "from = \"answer\"\nrecords_entries = true\ninterrupts = true\n",
+            ),
+            (
+                "blocks/write_words.toml",
+                "from = \"words\"\nrecords_entries = true\ninterrupts = true\n",
+            ),
             ("blocks/merged.toml", "shown = true\n"),
         ];
         let asks = |title: &str, block: &str, own: &str| {

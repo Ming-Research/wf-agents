@@ -405,6 +405,11 @@ pub struct BlockDef {
     pub writes: Texts,
     /// Of a block a source outside the work writes, who changes what it writes by their acts, where only one does.
     pub changed_by: Option<ChangedBy>,
+    /// Of a block a source outside the work writes, each version of it is an entry beside those before it, which
+    /// replaces none: it is a record of entries.
+    pub records_entries: bool,
+    /// Of a block a source outside the work writes, a new version of it is the owner turning to the cells it runs.
+    pub interrupts: bool,
     /// Of a choice, by a value of it, the other blocks a return that writes it with that value may hold, and no more
     /// of what its cell may write; none where it says none.
     pub with_nothing_but: BTreeMap<String, Vec<String>>,
@@ -462,6 +467,17 @@ pub struct BlockFile {
     /// Of a block a source outside the work writes, who changes what it writes by their acts, where only one does: the
     /// owner, so that a precondition that reads it waits on the owner.
     pub changed_by: Option<ChangedBy>,
+    /// Of a block a source outside the work writes, each version of it is an entry beside those before it, which
+    /// replaces none, as a cell's words and its questions are: it is a record of entries, which a cell may be given as
+    /// its latest entries (`latest_entries`). A block that leaves it out is no record.
+    #[serde(default)]
+    pub records_entries: bool,
+    /// Of a block a source outside the work writes, a new version of it is the owner turning to the cells it runs, as
+    /// the owner's words to a cell and an answer are: it stops a round under way of a cell after the one it runs,
+    /// enters a cell that waits for the results of its calls or for the answer to its question, and is answered while
+    /// the work is paused. A block that leaves it out reaches the cells it runs at their next round.
+    #[serde(default)]
+    pub interrupts: bool,
     /// Of a choice, by a value of it, the other blocks a return that writes it with that value may hold, and no more
     /// of what its cell may write, its questions and its words among them; none where it says none.
     #[serde(default)]
@@ -504,6 +520,8 @@ impl From<BlockFile> for BlockDef {
             shape: block.shape,
             writes: block.writes,
             changed_by: block.changed_by,
+            records_entries: block.records_entries,
+            interrupts: block.interrupts,
             with_nothing_but: block.with_nothing_but,
             names_tree_entries: block.names_tree_entries,
             holds_test_results: block.holds_test_results,

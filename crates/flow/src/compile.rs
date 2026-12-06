@@ -225,21 +225,6 @@ pub const HANDED_IN: &str = "handed_in";
 /// version, so a flow that has one has this datum.
 pub const TREE: &str = "tree";
 
-/// The sources outside a work a new version of whose block is the owner turning to the cells it runs: the owner's words
-/// to a cell, and an answer ([`WORDS`], [`ANSWER`]). Such a block stops a round under way of a later cell
-/// ([`decide::Outsiders`]).
-pub const TURNING: [&str; 2] = [WORDS, ANSWER];
-
-/// The sources whose blocks are each a dialogue, every version of which is an entry beside those before it: a cell's
-/// words and its questions ([`WORDS`], [`ANSWER`]).
-const ENTRIES: [&str; 2] = [WORDS, ANSWER];
-
-/// Whether a block that this source outside the work writes, where one does, is a record of entries, every version of
-/// which is an entry beside those before it ([`ENTRIES`]).
-fn records_entries(outside: Option<&str>) -> bool {
-    outside.is_some_and(|source| ENTRIES.contains(&source))
-}
-
 /// What the engine that runs a flow has, by name. A definition that names another source, act or tool is refused.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Has {
@@ -565,6 +550,9 @@ pub enum FaultKind {
     NoteIsAChoice { block: String },
     /// The block says who changes what a source outside the work writes of it, and no such source writes it.
     ChangedByWithoutSource { block: String },
+    /// The block says by this key how what a source outside the work writes of it is read, as a record of entries
+    /// (`records_entries`) or as the owner turning to the cells it runs (`interrupts`), and no such source writes it.
+    KeyWithoutSource { block: String, key: String },
     /// The flow has no file for the block: none in `blocks/`, and none beside the flows that the flow names.
     NoSuchBlock { block: String },
     /// The cell must write the block each time, and it is not among its outputs.
@@ -819,10 +807,11 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
                 note: b.note,
                 outside: b.outside.clone(),
                 by_owner: b.changed_by == Some(ChangedBy::Owner),
-                interrupts: b.outside.as_deref().is_some_and(|source| TURNING.contains(&source)),
-                // A cell's questions and its words are each a dialogue, every version of which is an entry beside those
-                // before it (design document `data-and-context`, 30, 35).
-                entries: records_entries(b.outside.as_deref()),
+                // How what a source writes of the block is read is said by the block's file, and by no list of sources
+                // here (principle engine-knows-no-cell): a cell's questions and its words each say both (design
+                // document `data-and-context`, 30, 35).
+                interrupts: b.interrupts,
+                entries: b.records_entries,
             };
             (BlockId(name.clone()), outsiders)
         })
@@ -1789,6 +1778,18 @@ impl<'a> Definition<'a> {
                     FaultKind::ChangedByWithoutSource { block: name.clone() },
                 ));
             }
+            for (key, said) in [
+                ("records_entries", block.records_entries),
+                ("interrupts", block.interrupts),
+            ] {
+                if said && block.outside.is_none() {
+                    let what = FaultKind::KeyWithoutSource {
+                        block: name.clone(),
+                        key: key.to_string(),
+                    };
+                    faults.push(at(key, what));
+                }
+            }
             if block.names_tree_entries && !has_tree {
                 let what = FaultKind::EntriesWithoutTree { block: name.clone() };
                 faults.push(at("names_tree_entries", what));
@@ -2466,10 +2467,12 @@ impl<'a> Definition<'a> {
     /// is no record of entries, and the open and newly answered questions of a block that is no cell's questions. None
     /// where the kind fits it, as every other kind fits every block.
     fn unfit(&self, block: &str, kind: InputKind) -> Option<FaultKind> {
-        let outside = self.flow.blocks.get(block).and_then(|b| b.outside.as_deref());
+        let declared = self.flow.blocks.get(block);
+        let outside = declared.and_then(|b| b.outside.as_deref());
+        let record = declared.is_some_and(|b| b.records_entries);
         let block = block.to_string();
         match kind {
-            InputKind::LatestEntries(_) if !records_entries(outside) => Some(FaultKind::NotARecord { block }),
+            InputKind::LatestEntries(_) if !record => Some(FaultKind::NotARecord { block }),
             InputKind::OpenAndNewlyAnswered if outside != Some(ANSWER) => Some(FaultKind::NotQuestions { block }),
             _ => None,
         }

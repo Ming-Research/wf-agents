@@ -1510,6 +1510,9 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::ChangedByWithoutSource { block } => {
             format!("{block} says who changes what its source writes, but no source outside the work writes it")
         }
+        F::KeyWithoutSource { block, key } => {
+            format!("{block} says {key}, how what its source writes is read, but no source outside the work writes it")
+        }
         F::NoSuchBlock { block } => format!(
             "the block {block} is defined by no file of the flow: it has no blocks/{block}.toml and is not among the engine's data the flow names"
         ),

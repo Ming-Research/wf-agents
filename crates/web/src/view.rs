@@ -673,6 +673,12 @@ pub enum What {
     ChangedByWithoutSource {
         block: String,
     },
+    /// The block says by this key how what a source outside the work writes of it is read, and no such source writes
+    /// it.
+    KeyWithoutSource {
+        block: String,
+        key: String,
+    },
     /// The block is a note, and a choice.
     NoteIsAChoice {
         block: String,
@@ -1173,6 +1179,7 @@ impl What {
             F::ValuesEmpty => What::ValuesEmpty,
             F::NoteNotByPeople { block } => What::NoteNotByPeople { block },
             F::ChangedByWithoutSource { block } => What::ChangedByWithoutSource { block },
+            F::KeyWithoutSource { block, key } => What::KeyWithoutSource { block, key },
             F::NoteIsAChoice { block } => What::NoteIsAChoice { block },
             F::NoSuchBlock { block } => What::NoSuchBlock { block },
             F::NotAnOutput { block } => What::NotAnOutput { block },

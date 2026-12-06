@@ -67,18 +67,20 @@ pub(super) fn compiled_all(source: &Source) -> Compiled {
         .unwrap_or_else(|faults| panic!("the definition should compile: {}", test_support::short(&faults)))
 }
 
-/// The small flow with the data each cell has its own of, the questions it asks the owner and the owner's words to it, and
-/// its answering cell watching its own of both, which it writes.
+/// The small flow with the data each cell has its own of, the questions it asks the owner and the owner's words to it,
+/// each a record of entries that turns to the cells it runs as the repository's are, and its answering cell watching
+/// its own of both, which it writes.
 pub(super) fn answer_asks() -> Source {
     let source = set(
         valid(),
         "../data/of_a_cell/questions.toml",
-        "name = \"{cell}_questions\"\nfrom = \"answer\"\nshown = true\nwhat = \"What {cell} asks the owner.\"\n",
+        "name = \"{cell}_questions\"\nfrom = \"answer\"\nrecords_entries = true\ninterrupts = true\nshown = true\n\
+         what = \"What {cell} asks the owner.\"\n",
     );
     let source = set(
         source,
         "../data/of_a_cell/words.toml",
-        "name = \"{cell}_words\"\nfrom = \"words\"\nshown = true\n",
+        "name = \"{cell}_words\"\nfrom = \"words\"\nrecords_entries = true\ninterrupts = true\nshown = true\n",
     );
     let takes = "watches = [\"comments\", \"plan\", \"answer_questions\", \"answer_words\"]";
     let source = edit(source, "cells/answer.toml", ANSWER_TAKES, takes);

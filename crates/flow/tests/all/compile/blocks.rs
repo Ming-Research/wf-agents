@@ -337,7 +337,8 @@ fn a_choice_has_values_each_given_once() {
 
 #[test]
 fn a_cell_that_writes_its_questions_watches_them_and_its_own_words() {
-    let source = set(valid(), "blocks/asks.toml", "from = \"answer\"\nshown = true\n");
+    let asks = "from = \"answer\"\nrecords_entries = true\ninterrupts = true\nshown = true\n";
+    let source = set(valid(), "blocks/asks.toml", asks);
     let outputs = r#"outputs = ["plan", "asks"]"#;
     let source = edit(source, "cells/plan.toml", r#"outputs = ["plan"]"#, outputs);
     let mut has = has();
@@ -366,7 +367,11 @@ fn a_cell_that_writes_its_questions_watches_them_and_its_own_words() {
         [at("cells/plan.toml", "outputs[1]", not_spoken_to)]
     );
 
-    let source = set(source, "blocks/words.toml", "from = \"words\"\n");
+    let source = set(
+        source,
+        "blocks/words.toml",
+        "from = \"words\"\nrecords_entries = true\ninterrupts = true\n",
+    );
     let source = edit(
         source,
         "cells/plan.toml",
@@ -380,10 +385,11 @@ fn a_cell_that_writes_its_questions_watches_them_and_its_own_words() {
     assert!(compiled.is_ok(), "{:?}", compiled.err());
 }
 
-// The blocks each version of which is an entry beside those before it are those of the sources of the owner's words and
-// of the answers: each cell's own words and questions, and no other.
+// The blocks of the engineer's flow each version of which is an entry beside those before it, and those a new version
+// of which is the owner turning to the cells they run, are each cell's own words and questions and no other, as the
+// files beside the flows that make them say (`records_entries`, `interrupts`).
 #[test]
-fn the_blocks_entries_are_added_to_are_each_cell_s_own_questions_and_words() {
+fn the_blocks_entries_are_added_to_and_that_turn_to_the_cells_are_each_cell_s_own_questions_and_words() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/engineer");
     let source = flow::read(&dir).expect("the engineer's flow is read");
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
@@ -412,21 +418,24 @@ fn the_blocks_entries_are_added_to_are_each_cell_s_own_questions_and_words() {
         .filter(|b| compiled.flow.adds_entries(b))
         .map(|b| b.as_str())
         .collect();
-    assert_eq!(
-        records,
-        [
-            "d1_questions",
-            "d1_words",
-            "i1_questions",
-            "i1_words",
-            "q1_questions",
-            "q1_words",
-            "q2_questions",
-            "q2_words",
-            "r1_questions",
-            "r1_words",
-        ]
-    );
+    let own = [
+        "d1_questions",
+        "d1_words",
+        "i1_questions",
+        "i1_words",
+        "q1_questions",
+        "q1_words",
+        "q2_questions",
+        "q2_words",
+        "r1_questions",
+        "r1_words",
+    ];
+    assert_eq!(records, own);
+    let turning: Vec<&str> = (compiled.blocks.keys())
+        .filter(|b| compiled.flow.interrupts(b))
+        .map(|b| b.as_str())
+        .collect();
+    assert_eq!(turning, own);
 }
 
 // A datum of a cell's own that a cell names only in its condition is made for that cell: the better-way cells'

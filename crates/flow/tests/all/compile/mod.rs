@@ -17,6 +17,7 @@ mod named_by;
 mod named_tests;
 mod notes;
 mod nothing_but;
+mod records;
 mod reminders;
 mod root;
 mod split_question;

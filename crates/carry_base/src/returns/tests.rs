@@ -68,12 +68,14 @@ fn compiled(flow: &str, write: &str, more: &[(&str, &str)]) -> Compiled {
         ("../data/request.toml", "from = \"owner\"\n"),
         (
             "../data/of_a_cell/words.toml",
-            "name = \"{cell}_words\"\nfrom = \"words\"\nshown = true\n\n[writes]\nowner = \"The owner:\\n\\n{words}\"\nreply = \"An agent:\\n\\n{reply}\"\n",
+            "name = \"{cell}_words\"\nfrom = \"words\"\nrecords_entries = true\ninterrupts = true\nshown = true\n\n\
+             [writes]\nowner = \"The owner:\\n\\n{words}\"\nreply = \"An agent:\\n\\n{reply}\"\n",
         ),
         (
             "../data/of_a_cell/questions.toml",
             concat!(
-                "name = \"{cell}_questions\"\nfrom = \"answer\"\nshown = true\n\n[shape]\ntype = \"array\"\n\n[writes]\n",
+                "name = \"{cell}_questions\"\nfrom = \"answer\"\nrecords_entries = true\ninterrupts = true\n",
+                "shown = true\n\n[shape]\ntype = \"array\"\n\n[writes]\n",
                 "text = \"`{question}`, version {version}, answered:\\n- option {option}, {does}: {follows}\"\n",
                 "why = \"\\nWhy: {why}\"\n",
                 "asked = \"`{question}`, version {version}, asked: {ask}{options}{recommends}{waits}\"\n",

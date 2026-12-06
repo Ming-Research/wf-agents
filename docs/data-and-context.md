@@ -127,7 +127,7 @@ new session lacks it.
     - **The latest entries.** Of a record of entries, each version an entry beside those before it, as a cell's words
       and its questions are, the latest so many versions, as many as the cell's file writes with the kind
       (`{ latest_entries = 20 }`), or every one where there are fewer: so that a work that never ends is not given
-      more each round.
+      more each round. Which data are records of entries their files say (`records_entries`).
     - **The open and newly answered questions.** Of a cell's questions, the latest version of each question that
       stands with no answer, and of each answered since the version the cell last worked from, its latest version and
       the answer. A question answered before that version, and one withdrawn, are not given.
@@ -297,6 +297,7 @@ new session lacks it.
       round that cannot hand in, one of an act of the engine's, which has nothing to hand in, or of a cell that ends the
       work, whose finish would end it, is stopped, has dealt with nothing (8), and its cell runs again. The last cell of
       a work no cell of which ends it, as the keeping of a project's items, is an agent's like any other, and is told.
+    - Which data turn to the cells so their files say (`interrupts`): a cell's words and its questions, and no other.
 
 ## Dialogues between a maker and those who judge it
 

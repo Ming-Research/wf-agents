@@ -7,6 +7,11 @@ name = "{cell}_words"
 what = "The owner's words to the cell and the cell's answers, each a version of its own, in order."
 from = "words"
 shown = true
+# Each version is an entry beside those before it, and replaces none: what the owner says and what the cell answers.
+records_entries = true
+# The owner's words turn to the cell at once: they stop a round under way of a later cell, enter the cell where it
+# waits for its calls or for an answer, and are answered while the work is paused.
+interrupts = true
 words = '''
 `{cell}_words`: your answer to what the owner said in it, only if that is new to this round. Hand it in before you
 do anything else: make your next return an `outcome` that holds it.'''

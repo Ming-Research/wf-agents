@@ -917,10 +917,14 @@ mod tests {
         ]);
         if words {
             files.extend(test_support::texts(&[
-                ("blocks/write_questions.toml", "from = \"answer\"\n"),
+                (
+                    "blocks/write_questions.toml",
+                    "from = \"answer\"\nrecords_entries = true\ninterrupts = true\n",
+                ),
                 (
                     "blocks/write_words.toml",
-                    "from = \"words\"\n[writes]\nowner = \"The owner:\\n\\n{words}\"\nreply = \"An agent:\\n\\n{reply}\"\n",
+                    "from = \"words\"\nrecords_entries = true\ninterrupts = true\n[writes]\n\
+                     owner = \"The owner:\\n\\n{words}\"\nreply = \"An agent:\\n\\n{reply}\"\n",
                 ),
             ]));
         }

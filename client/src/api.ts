@@ -248,6 +248,8 @@ export type What =
   | { kind: 'emptyCondition' }
   | { kind: 'noteNotByPeople'; block: string }
   | { kind: 'changedByWithoutSource'; block: string }
+  /// The block says by this key how what a source outside the work writes of it is read, and no such source writes it.
+  | { kind: 'keyWithoutSource'; block: string; key: string }
   | { kind: 'noteIsAChoice'; block: string }
   | { kind: 'noSuchBlock'; block: string }
   /// The cell must write the block each time, and it is not among its outputs.

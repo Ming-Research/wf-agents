@@ -14,6 +14,8 @@ use super::*;
 /// The questions block a cell has its own of, written by the engine's source of answers, in these words for each entry.
 const QUESTIONS: &str = r#"
 from = "answer"
+records_entries = true
+interrupts = true
 shown = true
 
 [writes]
@@ -31,6 +33,8 @@ why = " Why: {why}"
 /// The words block a cell has its own of, written by the engine's source of the owner's words.
 const WORDS: &str = r#"
 from = "words"
+records_entries = true
+interrupts = true
 
 [writes]
 owner = "The owner: {words}"
@@ -953,7 +957,7 @@ fn ask_from_files() -> Compiled {
         ("../data/request.toml", "from = \"owner\"\n"),
         (
             "../data/of_a_cell/questions.toml",
-            "name = \"{cell}_questions\"\nfrom = \"answer\"\nshown = true\n\
+            "name = \"{cell}_questions\"\nfrom = \"answer\"\nrecords_entries = true\ninterrupts = true\nshown = true\n\
              [writes]\ntext = \"{question}, {version}: {option}, {does}.\"\n\
              why = \" Why: {why}\"\nasked = \"{question}, {version}: {ask}{options}{recommends}{waits}\"\n\
              asked_anew = \"{question}, {version} for {was}: {ask}{options}{recommends}{waits}\"\n\
@@ -962,7 +966,8 @@ fn ask_from_files() -> Compiled {
         ),
         (
             "../data/of_a_cell/words.toml",
-            "name = \"{cell}_words\"\nfrom = \"words\"\n[writes]\nowner = \"The owner: {words}\"\nreply = \"{reply}\"\n",
+            "name = \"{cell}_words\"\nfrom = \"words\"\nrecords_entries = true\ninterrupts = true\n[writes]\n\
+             owner = \"The owner: {words}\"\nreply = \"{reply}\"\n",
         ),
         (
             "../agents/waits.toml",
