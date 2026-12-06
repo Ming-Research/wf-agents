@@ -1989,7 +1989,8 @@ describe('the talk with the architect in the window', () => {
 
   it('stands as a section named Architect before Agents, which was the discussion, and holds the talk in order, each message drawn as a message of Agents', async () => {
     const { el } = await talkPanel();
-    expect(text(el, '.drawer-body > .cw-fold > .cw-fold-head')).toEqual(['Architect 3', 'Agents 0']);
+    // The window ends with the item's record of changes, which holds the item's adding alone.
+    expect(text(el, '.drawer-body > .cw-fold > .cw-fold-head')).toEqual(['Architect 3', 'Agents 0', 'Changes 1']);
     expect(
       talkMessages(el).map((m) => [
         m.className,
@@ -2210,11 +2211,13 @@ describe('what the window folds as it opens an item', () => {
       [{ kind: 'reply', block: 'implement_words', at: 9, version: 1 }],
     );
     await act(async () => undefined);
+    // The item's record of changes, its adding alone, starts folded whatever is new: it is read now and then.
     expect(heads(el)).toEqual([
       ['request', 'false'],
       ['solution New', 'true'],
       ['Architect 0', 'false'],
       ['Agents 0', 'true'],
+      ['Changes 1', 'false'],
     ]);
     act(() => (el.querySelector('.cw-fold-head') as HTMLButtonElement).click());
     act(() => button(el, 'Work').click());
@@ -2224,17 +2227,21 @@ describe('what the window folds as it opens an item', () => {
       ['solution New', 'true'],
       ['Architect 0', 'false'],
     ]);
-    // What starts folded is not kept as the owner's own fold: the next item opens as its own news say.
+    // What starts folded is not kept as the owner's own fold: the next item opens as its own news say, its record of
+    // changes folded as every item's is.
     const next = opened(3, []);
-    expect(heads(next).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'true']);
+    expect(heads(next).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'true', 'false']);
   });
 
   it('folds nothing where something waits on the owner, whose questions are not folded away, nor where nothing is new', () => {
-    // Item 12 waits on the owner, for the cell at its limit.
+    // Item 12 waits on the owner, for the cell at its limit. In either case the item's record of changes, last, starts
+    // folded, as it does for every item.
     const waiting = opened(12, [], [{ kind: 'talk', n: 1 }]);
-    expect(heads(waiting).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'true']);
+    expect(heads(waiting).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'true', 'false']);
+    expect(heads(waiting).at(-1)?.[0]).toBe('Changes 1');
     const quiet = opened(2, []);
-    expect(heads(quiet).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'true']);
+    expect(heads(quiet).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'true', 'false']);
+    expect(heads(quiet).at(-1)?.[0]).toBe('Changes 1');
   });
 
   it('opens Agents where it is folded when a question is taken to it, and brings its box into view with the question quoted', async () => {

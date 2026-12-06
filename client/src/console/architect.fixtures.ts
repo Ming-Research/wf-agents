@@ -73,7 +73,8 @@ const NOTHING: Spent = {
 
 const watching = (...blocks: string[]): Watch[] => blocks.map((b) => ({ name: b, blocks: [b], do: null }));
 
-/// The outline of the architect's flow: its cells in the order of the walk, its one line and its card.
+/// The outline of the architect's flow: its cells in the order of the walk, its one line, `project_architect`, and its
+/// card.
 export const ARCHITECT_OUTLINE: Outline = {
   kept: true,
   cells: [
@@ -90,7 +91,7 @@ export const ARCHITECT_OUTLINE: Outline = {
     {
       id: 'L1',
       title: 'Learn the project',
-      line: 'architect',
+      line: 'project_architect',
       agent: true,
       given: [],
       watches: watching('start', 'session'),
@@ -100,7 +101,7 @@ export const ARCHITECT_OUTLINE: Outline = {
     {
       id: 'P1',
       title: 'Draft the policy',
-      line: 'architect',
+      line: 'project_architect',
       agent: true,
       given: [],
       watches: watching('policy_change', 'p1_questions', 'p1_words'),
@@ -120,7 +121,7 @@ export const ARCHITECT_OUTLINE: Outline = {
     {
       id: 'K1',
       title: 'Keep the items',
-      line: 'architect',
+      line: 'project_architect',
       agent: true,
       given: [],
       watches: watching('happened', 'talks', 'architects', 'policy'),
@@ -128,7 +129,7 @@ export const ARCHITECT_OUTLINE: Outline = {
       words: null,
     },
   ],
-  lines: [{ name: 'architect', cells: ['L1', 'P1', 'K1'] }],
+  lines: [{ name: 'project_architect', cells: ['L1', 'P1', 'K1'] }],
   groups: [],
   card: ARCHITECT_CARD,
 };
@@ -161,7 +162,7 @@ const round = (number: number, began: number, ended: number | null, back: Round[
   spent: null,
   context: null,
   compactions: 0,
-  session: { line: 'architect', number: 1 },
+  session: { line: 'project_architect', number: 1 },
   tries: [],
   missed: null,
   estimated: false,
@@ -346,7 +347,7 @@ export function architectPage(start: number, asking = false): { item: Item; page
     cells: [],
     blocks,
     steps,
-    speaking: [{ to: { kind: 'line', line: 'architect' }, cell: 'P1', refused: null }],
+    speaking: [{ to: { kind: 'line', line: 'project_architect' }, cell: 'P1', refused: null }],
     questions: asking ? [question] : [],
   };
   return { item, page };
