@@ -23,7 +23,7 @@ use decide::run::Limit;
 use decide::{BlockId, CellId, Condition, Decision, End, HaltId, Holder, Maker, Records, Seq, TestKind, Waited};
 use flow::Kind;
 use flow::agents::{OwnerWords, fill, sentence};
-use work::Halt;
+use work::{Actor, Halt};
 
 use crate::Kept;
 
@@ -137,10 +137,12 @@ pub fn waits(
         Decision::Ended(end) => Some(ended_at(records, *end)),
         _ => None,
     };
-    // The engine's pause holds the work for the owner whatever pause stands over it: a pause of the architect's made
-    // after it does not hide it, as only the owner lets on a work the engine paused.
+    // The engine's pause holds the work for the owner under a pause an architect made after it, which does not hide it,
+    // as only the owner lets on a work the engine paused ([`by_architects_alone`]). A pause the owner made after it is
+    // the owner's own word on the work, which then waits on that pause.
     if pause_holds
         && let Some(pause) = decide::engine_hold(records).filter(|pause| pause.batch.is_none())
+        && by_architects_alone(kept.work, records, pause.at)
         && ended.is_none_or(|at| at.is_some_and(|at| pause.at > at))
     {
         let why = match &pause.why {
@@ -179,6 +181,15 @@ pub fn waits(
         );
     }
     waits
+}
+
+/// Whether every pause made after this place, as these records hold them, was made by the architect of a project, as
+/// the work keeps who made it ([`work::Work::acted_for`]); so where none was made. A pause whose maker is not kept is
+/// the owner's, as one kept before makers were kept.
+fn by_architects_alone(work: &work::Work, records: &Records, after: Seq) -> bool {
+    (records.pauses.iter())
+        .filter(|pause| pause.paused && pause.at > after)
+        .all(|pause| matches!(work.acted_for(pause.at), Some(acted) if matches!(acted.by, Actor::Architect { .. })))
 }
 
 /// The place at which the work ended, as the walk says it ([`decide::ended_at`]); none where the records do not say.
@@ -824,37 +835,50 @@ mod tests {
         assert_eq!(of(&work, &held), Vec::<Waiting>::new());
     }
 
-    // A person's pause made over the engine's, as the architect's of a work the engine held, does not hide the engine's
-    // hold: the work still waits on the owner for it, with its reason, until it is let on. Fails where only the latest
-    // pause is read, which made the engine's hold vanish from what waits on the owner under the architect's pause.
+    // A pause an architect made over the engine's does not hide the engine's hold: the work still waits on the owner
+    // for it, with its reason. A pause the owner made over it is the owner's own word on the work, which then waits on
+    // that pause, as the time bar draws it. Fails where only the latest pause is read, which made the engine's hold
+    // vanish from what waits on the owner under the architect's pause, or where the owner's own pause is taken for no
+    // word.
     #[test]
-    fn the_engines_pause_beneath_a_later_pause_of_a_person_is_still_the_owners() {
-        let mut work = Work::default();
-        paused(&mut work, Pauser::Engine, Some("It spent more than it may."));
-        work.records.pauses.push(Pause {
-            paused: true,
-            at: Seq(31),
-            by: Pauser::Person,
-            why: Some("Wait for the greeting.".to_string()),
-            waits_for: Vec::new(),
-            batch: None,
-        });
+    fn the_engines_pause_beneath_an_architects_later_pause_is_still_the_owners_and_beneath_the_owners_is_not() {
         let held = Decision::Paused { cell: "write".into() };
-        let waits = of(&work, &held);
-        assert_eq!(keys(&waits), [PAUSE]);
-        assert_eq!(waits[0].why, "The engine paused the work. It spent more than it may.");
-        // Let on, the work is held by no pause, and a person's pause after that is not the owner's to lift.
-        for (paused, at) in [(false, 32), (true, 33)] {
+        let over = |by: Option<Actor>| {
+            let mut work = Work::default();
+            paused(&mut work, Pauser::Engine, Some("It spent more than it may."));
             work.records.pauses.push(Pause {
-                paused,
-                at: Seq(at),
+                paused: true,
+                at: Seq(31),
                 by: Pauser::Person,
-                why: None,
+                why: Some("Wait for the greeting.".to_string()),
                 waits_for: Vec::new(),
                 batch: None,
             });
-        }
-        assert_eq!(of(&work, &held), Vec::<Waiting>::new());
+            if let Some(by) = by {
+                work.moments.push(work::Moment {
+                    from: Seq(31),
+                    at: work::Time(31),
+                    launch: None,
+                });
+                work.acted.insert(Seq(31), work::Acted::by(by));
+            }
+            work
+        };
+        let architect = Actor::Architect {
+            project: "trial".to_string(),
+            work: 1,
+            run: RunId(1),
+            call: HaltId(1),
+        };
+        let waits = of(&over(Some(architect)), &held);
+        assert_eq!(keys(&waits), [PAUSE]);
+        assert_eq!(waits[0].why, "The engine paused the work. It spent more than it may.");
+        assert_eq!(of(&over(Some(Actor::Owner)), &held), Vec::<Waiting>::new());
+        assert_eq!(
+            of(&over(None), &held),
+            Vec::<Waiting>::new(),
+            "a pause whose maker is not kept is the owner's"
+        );
     }
 
     // The reason is a whole sentence of the engine's words, the cause after a colon, so that the card reads whole
