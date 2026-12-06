@@ -202,7 +202,7 @@ the item's background, talk or pause), nothing of what goes first or waits (that
 rule, no state of items or works, and none of the owner's words or answers (those go where they belong). Each line says
 what it is, why it is kept and when it may be deleted. The notes hold at most twenty lines and are handed in whole. A
 line is deleted when its condition has passed or an item has taken it over; each rewrite checks every line; L1 checks
-every line against the items at the start of every session. These rules go into the architect's rules.
+every line against the items at the start of every session. The architect's rules say so, in their section 10.
 
 ### The session
 
@@ -216,12 +216,23 @@ a-session-is-compacted-at-the-installations-number).
 
 The system prompt of the architect's line is made as every line's is (`flow/agents/session.toml`): the project's guide,
 its constitution, the tree's rules, the line's rules and how a cell returns, and besides them the project's principles,
-whole. The line's rules are `general` and a new set, `architect`, which is the architect's rules (`architect/rules.md`
-today) moved into `flow/agents/rules/`, with what only a session beside the engine needed taken out, and the notes'
-rules added. Four rules that hold for every agent moved from `engineering` to `general` (on this branch): say whether a
-claim is a goal, a proposal, an implemented capability or a measurement on a given day; old material is evidence only;
-read the design tree first to learn why, and read a named address with `query` or git; a reference leads to its target
-and a cited passage supports the claim.
+whole. A line's file names the kinds of the design tree's entries whose files its system prompt holds whole
+(`entry_kinds`, each a kind of `flow/agents/tree.toml`), and the architect's line is to name `principle`. Its system
+prompt then holds, after the constitution, every Markdown file under the principles' directory of the project's tree
+(`tree` of its declaration), each under its path, in the byte order of the paths. They are read from the work's
+directory as the session begins, as the guide is, never through a symbolic link, and a change of them on main reaches
+the line as a change of the guide does: the round that moves the work's directory to that main still runs in its
+session, and after it the line begins a new session, since the system prompt a new one would begin with is not the one
+its session began with.
+
+The line's rules are `general` and `architect` (`flow/agents/rules/architect.md`): the architect's rules of
+`architect/rules.md`, with what only a session beside the engine needed taken out, the policy in place of the notebook,
+the roots as deliver items under the project's root item, and the notes' rules added. The settings of the installation
+they name (`owner.language`, `items.children_warn`, `items.title_max`, `agents.levels` and `engine.project`) are given
+with their values beside them, as `flow/agents/installation.toml` names them. Four rules that hold for every agent
+moved from `engineering` to `general` (on this branch): say whether a claim is a goal, a proposal, an implemented
+capability or a measurement on a given day; old material is evidence only; read the design tree first to learn why, and
+read a named address with `query` or git; a reference leads to its target and a cited passage supports the claim.
 
 `flow/agents/how_you_work_here.md`, which every agent is given, now tells only what an agent needs to read what it is
 given (on this branch), and nothing of the flow around it (principle an-agent-knows-only-its-task): what a block is,
@@ -320,8 +331,6 @@ when the engine does.
 2. The tools `look` and `act`, carried out in the loop as `fork` is; the summary and plan code they share with the page
    moved below `service`, or given to the loop through an interface (principle dependencies-one-way).
 3. Talks and remarks readable by the architect's line of the item's project.
-4. The architect's rules as a line's rules in `flow/agents/rules/`, where what they say of the roots changes: the few
-   things the project delivers are deliver items under the project's root.
 
 ## Part 2. The page
 
@@ -383,9 +392,8 @@ The architect is built in the owner's session, beside a test installation, and t
 3. The test installation, and the cases above.
 4. The page.
 5. The real installation: each project's root added over its deliver items, its architect let on with a policy the
-   owner settled, and the architect session, `assemble.py`, the notebook and the script around `wait` taken away. The
-   changes of the architect's rules on pull request 695 go into the `architect` rule set, and that pull request is then
-   closed.
+   owner settled, and the architect session, `assemble.py`, the notebook and the script around `wait` taken away.
+   Pull request 695, whose changes of the architect's rules are in the `architect` rule set, is then closed.
 
 ## Decisions this changes
 
