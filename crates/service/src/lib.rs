@@ -76,9 +76,9 @@ use work::{Ask, Halt, RanOn, Time};
 
 pub use carriers::{
     Account, Back, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings, FileChanged, Fork, ForkBegins,
-    ForkFailed, ForkLeft, Forked, Heard, Hosting, KeptTokens, Login, Mark, Network, OfWork, OpenPull, Outside, Ping,
-    PingReply, Pull, PullsSaid, Release, ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller,
-    Telling, Token, Tokens, Told, ToolCall, Tools, Try, YEAR_MS,
+    ForkFailed, ForkLeft, Forked, Heard, Hosting, KeptTokens, LOOK, Login, Mark, Network, OfWork, OpenPull, Outside,
+    Ping, PingReply, Pull, PullsSaid, Release, ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller,
+    Telling, Token, Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::{Along, Children, Crowded, Going, Instead, Queued, Said, Under, Window};
@@ -1501,7 +1501,7 @@ impl Service {
                 }
                 _ => {}
             }
-            let given = match self.give(&todo) {
+            let given = match self.give(now, &todo) {
                 Ok(given) => given,
                 // The driver gave something for a work it does not hold: it is at fault, and the loop stops.
                 Err(Missing::Work) => {
@@ -1657,8 +1657,8 @@ impl Service {
     }
 
     /// Gives one todo to what carries it out, with what it needs read from the driver now; or gives what the loop
-    /// answers to it itself.
-    fn give(&self, todo: &Todo) -> Result<Option<Event>, Missing> {
+    /// answers to it itself, as it stands at `now`.
+    fn give(&self, now: Time, todo: &Todo) -> Result<Option<Event>, Missing> {
         let work = todo.work;
         let kept = self.driver.work(work).ok_or(Missing::Work)?;
         let flow = (self.flows.get(&kept.head.flow).cloned()).ok_or_else(|| Missing::Flow(kept.head.flow.clone()))?;
@@ -1728,6 +1728,15 @@ impl Service {
                 ..
             } if name == driver::timed::FORK && self.carriers.fork_tool.is_some() => {
                 return Ok(self.ask_fork(work, *call, input));
+            }
+            // The views of the items are worked out from the driver, which only the loop holds, as they stand now: the
+            // call has its result at once.
+            Effect::Halt {
+                halt: call,
+                what: Halt::Asked(Ask::Tool { name, input }),
+                ..
+            } if name == LOOK && self.carriers.views.is_some() => {
+                return Ok(self.views(now, (work, kept.item.project.as_deref()), *call, input));
             }
             Effect::Halt {
                 halt: call,
@@ -1801,6 +1810,16 @@ impl Service {
                             result: self.carriers.halts.withdrawn.clone(),
                         }),
                     });
+                }
+                // A call of the views is answered as it is handed out, so one not answered was never handed out in
+                // this process: it is answered as withdrawn here. One answered keeps its answer, whether or not the
+                // work holds its text.
+                Some(Halt::Asked(Ask::Tool { name, .. })) if name == LOOK && self.carriers.views.is_some() => {
+                    let answered = records.done.iter().any(|done| done.halt == *call);
+                    return Ok((!answered).then(|| Event::Done {
+                        halt: *call,
+                        result: self.carriers.halts.withdrawn.clone(),
+                    }));
                 }
                 Some(Halt::Asked(Ask::Tool { name, input })) => {
                     let called = (records.halted.iter().find(|c| c.halt == *call)).ok_or(Missing::Halt(*call))?;
@@ -1901,6 +1920,15 @@ impl Service {
             reply.done(result);
         });
         None
+    }
+
+    /// The result of a call of the tool [`LOOK`] the work `asking` made, whose item is of the project it names: the
+    /// views it asks for, worked out from the driver as it stands at `now` ([`Views::look`]).
+    fn views(&self, now: Time, asking: (WorkNumber, Option<&str>), call: HaltId, input: &str) -> Option<Event> {
+        // default: the caller names the tool only where the carriers have what works out its views.
+        let views = self.carriers.views.as_ref()?;
+        let result = views.look(&self.driver, now, asking, input);
+        Some(Event::Done { halt: call, result })
     }
 
     /// What carries out the rounds of cells of this kind.

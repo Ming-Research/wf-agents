@@ -1173,7 +1173,7 @@ fn ready_since(
 }
 
 /// Where the work came to be paused, as it is now, without a break: its first pause after it was last let on.
-fn paused_since(records: &decide::Records) -> Option<decide::Seq> {
+pub(crate) fn paused_since(records: &decide::Records) -> Option<decide::Seq> {
     let let_on = (records.pauses.iter()).filter(|p| !p.paused).map(|p| p.at).max();
     (records.pauses.iter())
         .filter(|p| p.paused && let_on.is_none_or(|on| p.at > on))

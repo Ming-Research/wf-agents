@@ -383,6 +383,7 @@ fn carry_keeping(
         halts: beside.halts.clone(),
         tests_tool: beside.tools.get(tools::RUN_TESTS).cloned(),
         fork_tool: beside.tools.get(driver::timed::FORK).cloned(),
+        views: None,
     };
     Ok((carriers, watches, declarations))
 }

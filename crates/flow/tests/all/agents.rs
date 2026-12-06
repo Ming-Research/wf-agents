@@ -325,14 +325,15 @@ fn a_project_declares_its_files_settings_protection_and_heavy_commands_in_its_ow
 }
 
 // A tool says in its own file whether the engine keeps its results, so that the engine names no tool: the reads of the
-// engine's own records, `query` and `version`, say they are not kept; `run_tests` and `fork`, which bring in what the
-// store does not hold, say nothing and keep theirs; and a file with `kept = false` taken out keeps them too. Fails
-// where the engine keeps or drops a tool's results by its name, or where a file that says nothing drops them.
+// engine's own records, `look`, `query` and `version`, say they are not kept; `run_tests` and `fork`, which bring in
+// what the store does not hold, say nothing and keep theirs; and a file with `kept = false` taken out keeps them too.
+// Fails where the engine keeps or drops a tool's results by its name, where a file that says nothing drops them, or
+// where the views of `look`, worked out from the records at the moment they are asked for, are kept as a copy of them.
 #[test]
 fn a_tool_s_file_says_whether_its_results_are_kept_and_one_that_says_nothing_keeps_them() {
     let read = agents::read(&beside()).unwrap();
     let not_kept: Vec<String> = read.results_not_kept().into_iter().collect();
-    assert_eq!(not_kept, ["query", "version"]);
+    assert_eq!(not_kept, ["look", "query", "version"]);
     assert!(read.tools["run_tests"].kept && read.tools["fork"].kept);
     let dir = copy("results-kept");
     change(&dir, "agents/tools/query.toml", "kept = false\n", "");
@@ -340,7 +341,7 @@ fn a_tool_s_file_says_whether_its_results_are_kept_and_one_that_says_nothing_kee
     fs::remove_dir_all(&dir).unwrap();
     assert!(read.tools["query"].kept);
     let not_kept: Vec<String> = read.results_not_kept().into_iter().collect();
-    assert_eq!(not_kept, ["version"]);
+    assert_eq!(not_kept, ["look", "version"]);
 }
 
 // What the installation held of a project is the project's now: the command that checks it where its repository is the

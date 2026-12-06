@@ -76,6 +76,7 @@ impl Scripted {
             halts: Scripted::halts(),
             tests_tool: None,
             fork_tool: None,
+            views: None,
         }
     }
 

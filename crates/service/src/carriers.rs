@@ -653,6 +653,25 @@ pub trait Tools: Send + Sync {
     fn withdraw(&self, call: ToolCall, reply: CallReply);
 }
 
+/// The name of the tool by which a cell reads views of the items as the engine works them out at that moment
+/// (`agents/tools/look.toml`). The loop answers a call of it itself, through [`Views`], since only the loop holds the
+/// driver the views are worked out from.
+pub const LOOK: &str = "look";
+
+/// What works out the views a call of the tool [`LOOK`] asks for: the items, their works, questions and talks as the
+/// owner's page works them out, from the driver as the loop holds it. It is given to the loop by the program that wires
+/// the carriers, which has the page's code, so that `service` depends on none of it (principle
+/// `dependencies-one-way`).
+///
+/// It is called inside the loop, between two things it takes, and returns at once: it reads the driver and nothing
+/// outside it, and changes nothing.
+pub trait Views: Send + Sync {
+    /// The call's result: the views `input` asks for, worked out from `driver` at `now`, in the words of the tool's
+    /// file, for the work that asks, `asking`, whose item is of the project `project`, none where it is of none. What
+    /// the request asks that cannot be read is said in the result, which is all the call is given.
+    fn look(&self, driver: &driver::Driver, now: Time, asking: (WorkNumber, Option<&str>), input: &str) -> String;
+}
+
 /// What looks at the network while the rounds of a service wait for it to be reached: whether the service, the agents'
 /// or the acts' host, can be reached from here, as far as a look that costs no round and writes nothing can tell.
 ///
@@ -981,6 +1000,9 @@ pub struct Carriers {
     /// The tool `fork` as the words beside the flows say it: the texts of its results. With none, a call of it is given
     /// to the tools like any other.
     pub fork_tool: Option<flow::agents::Tool>,
+    /// What works out the views of the tool [`LOOK`], which the loop answers a call of with. With none, a call of it is
+    /// given to the tools like any other, which have no such tool.
+    pub views: Option<Arc<dyn Views>>,
 }
 
 impl Carriers {
@@ -1646,6 +1668,7 @@ mod tests {
             halts: crate::Scripted::halts(),
             tests_tool: None,
             fork_tool: None,
+            views: None,
         }
     }
 

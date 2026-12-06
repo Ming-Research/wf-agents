@@ -1,0 +1,448 @@
+//! The views of the tool `look`, as the engine's loop asks for them ([`web::look::Looking`]): each worked out from a
+//! driver over a store of items added here, in the words of the repository's file of the tool, read as the engine reads
+//! the files beside the flows. The trial flow is given a card of its request, as the repository's flows have cards.
+
+use std::path::Path;
+
+use serde_json::Value;
+use service::Views;
+use store::{ItemNumber, Store, WorkNumber};
+use web::look::Looking;
+
+use crate::routes::{START, deliver_flow, levels, project_slots, trial_dir, trial_has};
+
+const S: u64 = 1000;
+
+/// The file of the tool as the engine reads it beside the repository's flows.
+fn tool() -> flow::agents::Tool {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    let mut beside = flow::agents::read(&root).expect("the files beside the flows read");
+    beside.tools.remove("look").expect("the tool `look` has a file")
+}
+
+/// The views in the words of the tool's file, its bounds changed by `bound`.
+fn looking(bound: impl FnOnce(&mut flow::agents::ViewBounds)) -> Looking {
+    let mut tool = tool();
+    bound(tool.bounds.as_mut().expect("the file gives bounds"));
+    Looking::new(tool, levels()).expect("the views are made")
+}
+
+/// The model the rounds of the tests ran on.
+fn opus() -> work::RanOn {
+    work::RanOn {
+        program: "claude".to_string(),
+        level: "2".to_string(),
+        model: "opus".to_string(),
+        effort: None,
+        directory: None,
+        account: None,
+    }
+}
+
+/// A driver over a new store, with the trial flow, its card showing the request, and the flow of what only delivers.
+fn opened() -> (tempfile::TempDir, driver::Driver) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let mut source = flow::read(&trial_dir().join("flow")).unwrap();
+    source.flow = source.flow.replacen("order = [", "card = [\"request\"]\norder = [", 1);
+    let flow = flow::compile(&source, &trial_has(&flow::Source::default())).unwrap();
+    let policy = driver::Policy {
+        samples: 2,
+        program: "claude".to_string(),
+        model_of: Box::new(|_, model| model.to_string()),
+        model: Box::new(|_, _| Some(opus().model)),
+        changed: None,
+        warm: None,
+    };
+    let (driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, deliver_flow()],
+        project_slots(10),
+        Some(policy),
+        driver::ToolWords::default(),
+        work::Time(START),
+        driver::Launch::new("test"),
+    )
+    .unwrap();
+    (dir, driver)
+}
+
+/// A root of the project's tree, as the owner adds one, that only delivers.
+fn home(driver: &mut driver::Driver, project: &str) -> ItemNumber {
+    let new = driver::NewItem {
+        title: format!("Deliver {project}"),
+        level: "2".to_string(),
+        project: project.to_string(),
+        flow: "deliver".to_string(),
+        why: Some("The root of the project's items.".to_string()),
+        root: true,
+        ..driver::NewItem::default()
+    };
+    driver.add(work::Time(START), new, &work::Actor::Owner).unwrap().0
+}
+
+/// An item of the trial flow with this request, added by the owner under these items and depending on those.
+fn add(
+    driver: &mut driver::Driver,
+    (title, project, request): (&str, &str, &str),
+    under: &[ItemNumber],
+    depends_on: &[ItemNumber],
+) -> (ItemNumber, WorkNumber) {
+    let new = driver::NewItem {
+        title: title.to_string(),
+        level: "2".to_string(),
+        project: project.to_string(),
+        depends_on: depends_on.to_vec(),
+        flow: "trial".to_string(),
+        writes: vec![driver::FirstWrite {
+            block: decide::BlockId("request".to_string()),
+            content: request.to_string(),
+            value: None,
+        }],
+        under: under.to_vec(),
+        ..driver::NewItem::default()
+    };
+    let (item, work, _, _) = driver.add(work::Time(START), new, &work::Actor::Owner).unwrap();
+    (item, work)
+}
+
+/// The driver takes what happened to the work at this time.
+fn happened(driver: &mut driver::Driver, at: u64, work: WorkNumber, event: engine::Event) {
+    driver.happened(work::Time(at), work, event).unwrap();
+}
+
+/// The work is let on, and its plan's round hands in the plan.
+fn planned(driver: &mut driver::Driver, at: u64, work: WorkNumber) {
+    happened(driver, at, work, engine::Event::Resumed);
+    let run = (driver.pending().into_iter())
+        .find_map(|todo| match todo.effect {
+            engine::Effect::Round { run, .. } if todo.work == work => Some(run),
+            _ => None,
+        })
+        .expect("a round of the plan is given");
+    happened(
+        driver,
+        at,
+        work,
+        engine::Event::Ran {
+            run,
+            attempt: 1,
+            on: opus(),
+        },
+    );
+    let plan = engine::Handed {
+        block: decide::BlockId("plan".to_string()),
+        content: "The plan.".to_string(),
+        matters: true,
+        value: None,
+    };
+    let returned = engine::Event::Returned {
+        run,
+        came: engine::Came::hands_in(vec![plan]),
+        spent: engine::Spent::NOTHING,
+    };
+    happened(driver, at + 10 * S, work, returned);
+}
+
+/// What the views give at this time, asked by a work of an item of this project.
+fn look(driver: &driver::Driver, looking: &Looking, at: u64, project: &str, input: &str) -> String {
+    looking.look(driver, work::Time(at), (WorkNumber(1), Some(project)), input)
+}
+
+/// What a result gives under the heading of its first view.
+fn first_view(result: &str) -> &str {
+    let (_, after) = result.split_once("\n## ").expect("a view is given");
+    let (_, view) = after.split_once('\n').expect("the view has a heading");
+    view
+}
+
+/// The view a note that says what is cut asks for the rest by, as a request of one view.
+fn asked_in(text: &str) -> Option<String> {
+    let (_, after) = text.rsplit_once("ask `")?;
+    let (ask, _) = after.split_once('`')?;
+    Some(format!("[{ask}]"))
+}
+
+/// The view of the request, as the result names it.
+fn named(view: &str) -> String {
+    serde_json::from_str::<Value>(view).unwrap().to_string()
+}
+
+// The view of an item gives its parts in the design's order, each worked out as the page works it out: the head, what
+// it does now, the card's request whole, its other blocks with who wrote them, what depends on it, marking another
+// project's item, its open questions, none here, its talk numbered, its course, its pull request, none, and its runs;
+// and its talk asked on its own from a byte goes on from there. Fails where a part is missing or out of order, or where
+// a part asked from a byte gives what stands before it.
+#[test]
+fn an_items_view_gives_its_parts_in_order_and_a_part_asked_from_a_byte_goes_on_from_there() {
+    let (_dir, mut driver) = opened();
+    let trial = home(&mut driver, "trial");
+    let other = home(&mut driver, "other");
+    let (a, work) = add(
+        &mut driver,
+        ("Write the greeting", "trial", "Greet the user, please."),
+        &[trial],
+        &[],
+    );
+    let (b, _) = add(&mut driver, ("Use the greeting", "other", "Use it."), &[other], &[a]);
+    let talked = |who, after, text: &str| engine::Event::Talked {
+        who,
+        after,
+        text: text.to_string(),
+    };
+    let first = talked(work::talk::Who::Owner, 0, "Is this the right order?");
+    happened(&mut driver, START + S, work, first);
+    let second = talked(work::talk::Who::Architect, 1, "Yes, it is.");
+    happened(&mut driver, START + 2 * S, work, second);
+    planned(&mut driver, START + 3 * S, work);
+    let looking = looking(|_| {});
+    let now = START + 100 * S;
+    let result = look(&driver, &looking, now, "trial", &format!(r#"[{{"item": {}}}]"#, a.0));
+    assert!(result.starts_with("Worked out at 2026-11-10T00:01:40Z."), "{result}");
+    let view = first_view(&result);
+    let head = format!(
+        "#{} \"Write the greeting\": project trial, level 2, flow trial, tags none. Added by ",
+        a.0
+    );
+    assert!(view.starts_with(&head), "{view}");
+    let parts = [
+        "\nNow: ",
+        "\nCard:\n### request, version 1, by ",
+        "\nGreet the user, please.\n",
+        "\nOther blocks:\n",
+        "- plan: 1 versions, the latest 9 characters, by plan in run ",
+        "\nDepends on:\n- none\nDepended on by:\n",
+        &format!("- #{} \"Use the greeting\", of other\n", b.0),
+        "\nOpen questions:\n- none\n",
+        "\nTalk, 2 messages:\n- 1. the owner at 2026-11-10T00:00:01Z (1m 39s ago), having read to 0: Is this",
+        "\n- 2. the architect at ",
+        "having read to 1: Yes, it is.\n",
+        "\nCourse, ",
+        "added, by ",
+        "let on, by ",
+        "\nPull request: none.\nFiles changed: not known",
+        "\nRuns, ",
+        ", plan: finished at ",
+    ];
+    let mut from = 0;
+    for part in parts {
+        let at = view[from..]
+            .find(part)
+            .unwrap_or_else(|| panic!("{part:?} is not after byte {from}: {view}"));
+        from += at + part.len();
+    }
+    // The talk asked on its own, whole, and then from the byte of its second message on.
+    let talk = |from: usize| {
+        let input = format!(r#"[{{"item": {}, "part": "talk", "from": {from}}}]"#, a.0);
+        look(&driver, &looking, now, "trial", &input)
+    };
+    let whole = talk(0);
+    let whole = first_view(&whole);
+    let body = whole.strip_prefix("Talk, 2 messages:\n").expect("the talk's head");
+    let second = body.find("- 2. ").expect("the second message");
+    let on = talk(second);
+    let on = first_view(&on);
+    assert!(on.starts_with("Talk, 2 messages:\n- 2. the architect at "), "{on}");
+    assert!(!on.contains("Is this the right order?"), "{on}");
+}
+
+// An item of another project than the asking work's gives no talk and no remark: its head says so, and its talk, asked
+// on its own, says it again and gives no message; its title is marked with its project wherever another view names it.
+// Fails where a message of another project's talk is given to the architect of this one.
+#[test]
+fn an_item_of_another_project_gives_no_talk_and_says_so() {
+    let (_dir, mut driver) = opened();
+    let trial = home(&mut driver, "trial");
+    let (a, work) = add(
+        &mut driver,
+        ("Write the greeting", "trial", "Greet the user, please."),
+        &[trial],
+        &[],
+    );
+    let said = engine::Event::Talked {
+        who: work::talk::Who::Owner,
+        after: 0,
+        text: "Keep this between us.".to_string(),
+    };
+    happened(&mut driver, START + S, work, said);
+    let looking = looking(|_| {});
+    let not_own = "Its talk and the remarks on its questions are not given: it is of another project.";
+    for input in [
+        format!(r#"[{{"item": {}}}]"#, a.0),
+        format!(r#"[{{"item": {}, "part": "talk"}}]"#, a.0),
+    ] {
+        let result = look(&driver, &looking, START + 10 * S, "other", &input);
+        assert!(result.contains(not_own), "{result}");
+        assert!(!result.contains("Keep this between us."), "{result}");
+    }
+    let own = look(
+        &driver,
+        &looking,
+        START + 10 * S,
+        "trial",
+        &format!(r#"[{{"item": {}}}]"#, a.0),
+    );
+    assert!(own.contains("Keep this between us.") && !own.contains(not_own), "{own}");
+    let tree = look(
+        &driver,
+        &looking,
+        START + 10 * S,
+        "other",
+        &format!(r#"[{{"items": {}}}]"#, a.0),
+    );
+    assert!(
+        tree.contains(&format!("- #{} \"Write the greeting\", of trial: ", a.0)),
+        "{tree}"
+    );
+}
+
+// A text past the bound of its view is cut, saying how many bytes are left and the view that gives the rest; asked by
+// that view, the next piece goes on where the first ended, and the pieces together are the version whole. Fails where a
+// piece passes the bound, where a byte is lost or given twice between pieces, or where a cut says a wrong count.
+#[test]
+fn a_view_past_its_bound_is_cut_and_says_how_to_go_on_and_the_next_request_goes_on_from_there() {
+    let (_dir, mut driver) = opened();
+    let trial = home(&mut driver, "trial");
+    let request: String = (1..=200)
+        .map(|n| format!("Line {n:03} of the request, which is long enough to be cut into pieces.\n"))
+        .collect();
+    let (a, _) = add(&mut driver, ("Write the greeting", "trial", &request), &[trial], &[]);
+    let looking = looking(|bounds| bounds.text = 3000);
+    let mut input = format!(r#"[{{"text": {}, "block": "request"}}]"#, a.0);
+    let mut pieces = String::new();
+    for asked in 1.. {
+        assert!(asked < 20, "the pieces end");
+        let result = look(&driver, &looking, START + 10 * S, "trial", &input);
+        let view = first_view(&result);
+        assert!(view.len() <= 3000, "{} bytes", view.len());
+        let (head, body) = view.split_once('\n').expect("a head");
+        let size = request.len();
+        assert!(
+            head.starts_with(&format!(
+                "`request` of #{} \"Write the greeting\", version 1 of 1, by ",
+                a.0
+            )) && head.ends_with(&format!(", {size} bytes:")),
+            "{head}"
+        );
+        let Some((piece, note)) = body.rsplit_once("\n(Cut here, ") else {
+            pieces.push_str(body);
+            break;
+        };
+        pieces.push_str(piece);
+        let next = asked_in(note).expect("the cut asks for the rest");
+        let from = serde_json::from_str::<Value>(&next).unwrap()[0]["from"]
+            .as_u64()
+            .expect("a byte") as usize;
+        assert_eq!(from, pieces.len(), "the rest is asked from where the piece ended");
+        assert!(
+            note.starts_with(&format!("{} more bytes: ask `", size - from)),
+            "{note}"
+        );
+        input = next;
+    }
+    assert_eq!(pieces, request.trim_end());
+}
+
+// A request of more views than one request holds runs the first ten and names the rest; and views past the bytes one
+// request gives are not run and are named, the result within that bound. Fails where a view past either bound is run,
+// or dropped unnamed.
+#[test]
+fn a_request_past_ten_views_or_past_its_bytes_names_what_it_did_not_run() {
+    let (_dir, mut driver) = opened();
+    let trial = home(&mut driver, "trial");
+    let request: String = (1..=200).map(|n| format!("Line {n:03} of a long request.\n")).collect();
+    let (a, _) = add(&mut driver, ("Write the greeting", "trial", &request), &[trial], &[]);
+    let looking_all = looking(|_| {});
+    let twelve = format!("[{}]", vec![r#"{"items": 0}"#; 12].join(", "));
+    let result = look(&driver, &looking_all, START, "trial", &twelve);
+    assert_eq!(result.matches("\n## ").count(), 10, "{result}");
+    let view = named(r#"{"items": 0}"#);
+    assert!(
+        result.ends_with(&format!(
+            "Not run, as one request gives at most 10 views: {view}, {view}."
+        )),
+        "{result}"
+    );
+    let looking = looking(|bounds| {
+        bounds.total = 7000;
+        bounds.text = 4000;
+    });
+    let texts = [
+        format!(r#"{{"text": {}, "block": "request"}}"#, a.0),
+        format!(r#"{{"text": {}, "block": "request", "from": 100}}"#, a.0),
+        format!(r#"{{"item": {}}}"#, a.0),
+    ];
+    let result = look(&driver, &looking, START, "trial", &format!("[{}]", texts.join(", ")));
+    assert!(result.len() <= 7000, "{} bytes: {result}", result.len());
+    assert_eq!(result.matches("\n## ").count(), 2, "{result}");
+    let not_run = format!(
+        "Not run, as the views before them came to the 7000 bytes one request gives: {}. Ask for them in another \
+         request.",
+        named(&texts[2])
+    );
+    assert!(result.ends_with(&not_run), "{result}");
+}
+
+// The tree draws an item two items wait for once, whole, under its main dependent, and points to it under the other;
+// another project's item one of them depends on is pointed to, marked, where it is drawn whole; and past its bound the
+// tree folds its deepest levels, each folded item saying the view of the tree under it, which gives what was folded.
+// Fails where an item is drawn whole twice or nowhere, where a view of the tree passes its bound, or where a folded
+// item cannot be reached.
+#[test]
+fn the_tree_draws_an_item_several_wait_for_once_points_to_it_elsewhere_and_folds_past_its_bound() {
+    let (_dir, mut driver) = opened();
+    let trial = home(&mut driver, "trial");
+    let other = home(&mut driver, "other");
+    let (x, _) = add(&mut driver, ("Make the font", "other", "A font."), &[other], &[]);
+    let (a, _) = add(&mut driver, ("Write the greeting", "trial", "Greet."), &[trial], &[x]);
+    let (b, _) = add(&mut driver, ("Write the farewell", "trial", "Part."), &[trial], &[]);
+    let (c, _) = add(&mut driver, ("Choose the words", "trial", "Words."), &[a, b], &[]);
+    let (d, _) = add(&mut driver, ("List the words", "trial", "A list."), &[c], &[]);
+    let main = driver.main_dependent(c).expect("the item has a main dependent");
+    assert!(main == a || main == b, "{main}");
+    let now = START + 60 * S;
+    let looking_all = looking(|_| {});
+    let result = look(&driver, &looking_all, now, "trial", r#"[{"items": 0}]"#);
+    let view = first_view(&result);
+    let lines: Vec<&str> = view.lines().collect();
+    let item_line = |item: ItemNumber, title: &str| format!("- #{} \"{title}\": ", item.0);
+    let whole_c: Vec<usize> = (0..lines.len())
+        .filter(|at| lines[*at].contains(&item_line(c, "Choose the words")) && !lines[*at].contains(": drawn under "))
+        .collect();
+    assert_eq!(whole_c.len(), 1, "{view}");
+    let main_title = if main == a {
+        "Write the greeting"
+    } else {
+        "Write the farewell"
+    };
+    let pointer = format!(
+        "{}drawn under #{} \"{main_title}\"",
+        item_line(c, "Choose the words"),
+        main.0
+    );
+    assert_eq!(lines.iter().filter(|line| line.contains(&pointer)).count(), 1, "{view}");
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let main_line = (lines.iter())
+        .position(|line| line.contains(&item_line(main, main_title)))
+        .expect("the main dependent's line");
+    assert_eq!(whole_c[0], main_line + 1, "{view}");
+    assert_eq!(indent(lines[whole_c[0]]), indent(lines[main_line]) + 2, "{view}");
+    let font = format!(
+        "- #{} \"Make the font\", of other: drawn under #{} \"Deliver other\", of other",
+        x.0, other.0
+    );
+    assert!(view.contains(&font), "{view}");
+    assert_eq!(view.matches(&item_line(d, "List the words")).count(), 1, "{view}");
+    // Bound one byte short of the whole tree, it folds, and each fold says the view that gives what it holds.
+    let bound = view.len() - 1;
+    let folding = looking(|bounds| bounds.items = bound);
+    let result = look(&driver, &folding, now, "trial", r#"[{"items": 0}]"#);
+    let folded = first_view(&result);
+    assert!(folded.len() <= bound, "{} bytes", folded.len());
+    assert!(!folded.contains(&item_line(d, "List the words")), "{folded}");
+    let note = (folded.lines())
+        .find(|line| line.contains("items under it folded: ask `"))
+        .expect("a fold says how to ask for what it holds");
+    let under = look(&driver, &looking_all, now, "trial", &asked_in(note).expect("a view"));
+    assert!(under.contains(&item_line(d, "List the words")), "{under}");
+}

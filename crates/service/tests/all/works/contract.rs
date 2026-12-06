@@ -132,6 +132,7 @@ async fn a_carrier_that_answers_a_round_twice_for_a_work_that_ended_adds_an_obse
         halts: service::Scripted::halts(),
         tests_tool: None,
         fork_tool: None,
+        views: None,
     };
     let clock = Arc::new(TokioClock::new(START));
     let (mut service, mut inbox) = Service::open(

@@ -187,6 +187,22 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 }
             },
         };
+        // What works out the views of the tool `look` the loop answers a call of, by the page's code, where the files
+        // beside the flows have the tool: a file of it that gives no bounds keeps the engine from starting. A script
+        // reads no tool's file, and its engine has no such tool.
+        let views: Option<Arc<dyn service::Views>> = match &with {
+            Read::Script(_) => None,
+            Read::Settings(_, beside, _) => match beside.tools.get(service::LOOK) {
+                None => None,
+                Some(tool) => match web::look::Looking::new(tool.clone(), levels.clone()) {
+                    Ok(looking) => Some(Arc::new(looking)),
+                    Err(why) => {
+                        engine_log::say!("{why}");
+                        return ExitCode::FAILURE;
+                    }
+                },
+            },
+        };
         // What `wf-agents wait` goes by: the settings' table, or, for a script, which has no settings, what the
         // settings take where the table is left out.
         let (again, turn, queued, machine) = match &with {
@@ -224,7 +240,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         let launch = with.launch();
         // The settings as the page shows them, beside those the engine runs with; a script has none.
         let mut install: Option<web::settings::Install> = None;
-        let (carriers, watches): (Carriers, Vec<carry::ProjectWatch>) = match with {
+        let (mut carriers, watches): (Carriers, Vec<carry::ProjectWatch>) = match with {
             Read::Script(script) => (Scripted::new(script).carriers(&scripted), Vec::new()),
             Read::Settings(settings, beside, _) => {
                 if let Some(file) = settings_file {
@@ -258,6 +274,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 }
             }
         };
+        carriers.views = views;
         // Each flow the engine starts with: the page says what an agent is sent from its files, and its version beside
         // the files it reads.
         let installed: Vec<(String, Arc<Compiled>)> = (flows.iter())

@@ -19,6 +19,7 @@ mod figures;
 mod forking;
 mod going;
 mod launches;
+mod looking;
 mod main_line;
 mod main_unreadable;
 mod moving_on;
@@ -246,6 +247,8 @@ struct Forks {
     answers: Arc<Mutex<std::collections::VecDeque<Result<service::Forked, service::ForkFailed>>>>,
     asked: Arc<Mutex<Vec<service::Fork>>>,
     script: Arc<Mutex<ForkScript>>,
+    /// What works out the views of the tool `look`, which the loop answers a call of itself, where a cell may ask it.
+    views: Option<Arc<dyn service::Views>>,
 }
 
 /// What the agents' carrier does with the forks it is asked beside answering them, and with those the engine ended on.
@@ -732,11 +735,12 @@ fn carried(driver: &driver::Driver, todo: &Todo) -> Option<Unit> {
                 kept.work.records.rounds.iter().filter(|r| r.run == *run).count(),
             ))
         }
-        // The loop carries out a call of the tool `fork` itself, so that no carrier is handed it, or its withdrawing.
+        // The loop carries out a call of the tool `fork` itself, and answers one of `look`, so that no carrier is handed
+        // either, or its withdrawing.
         Effect::Halt {
             what: Halt::Asked(Ask::Tool { name, .. }),
             ..
-        } if name == driver::timed::FORK => None,
+        } if name == driver::timed::FORK || name == service::LOOK => None,
         Effect::Halt {
             halt: call,
             what: Halt::Asked(Ask::Tool { .. }),
@@ -744,7 +748,7 @@ fn carried(driver: &driver::Driver, todo: &Todo) -> Option<Unit> {
         } => Some(Unit::Call(work, *call)),
         Effect::Halt { .. } => None,
         Effect::Withdraw { halt: call } => match driver.work(work)?.work.halts.get(call) {
-            Some(Halt::Asked(Ask::Tool { name, .. })) if name == driver::timed::FORK => None,
+            Some(Halt::Asked(Ask::Tool { name, .. })) if name == driver::timed::FORK || name == service::LOOK => None,
             _ => Some(Unit::Call(work, *call)),
         },
         Effect::Release { .. } => Some(Unit::Release(work)),
@@ -793,6 +797,7 @@ fn open(
         halts: halts.clone(),
         tests_tool: None,
         fork_tool: forks.tool.clone(),
+        views: forks.views.clone(),
     };
     let clock: Arc<dyn service::Clock> = clock.clone();
     Service::open(
