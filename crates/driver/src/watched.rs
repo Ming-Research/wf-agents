@@ -693,7 +693,7 @@ impl Driver {
         let of_item = |item: &ItemNumber| self.of_item.get(item).and_then(|work| self.of_works.get(work));
         let ended = |item: &ItemNumber| of_item(item).is_some_and(|other| other.end.is_some());
         let mut could: Vec<ItemNumber> = (self.of_works.iter())
-            .filter(|(number, of)| of.project.as_deref() == Some(project) && !architect.contains(number))
+            .filter(|(number, of)| of.project.as_deref() == Some(project) && !architect.contains(*number))
             .filter(|(_, of)| of.end.is_none() && !of.root)
             .filter(|(_, of)| match &of.pause {
                 Some((Pauser::Person, _, waits)) => waits.iter().all(ended) && of.depends_on.iter().all(ended),
