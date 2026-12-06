@@ -807,7 +807,7 @@ fn a_new_session_of_a_line_for_another_model_is_told_once_and_its_loading_cell_r
     };
     assert_eq!(s.sessions(), [("engineer".to_string(), was)]);
     let words = new_session("the rounds now run on another model than opus, which the session before it ran on");
-    assert_eq!(session_said(&s), [words.clone()]);
+    assert_eq!(session_said(&s), std::slice::from_ref(&words));
     let (load, cell) = s.round();
     assert_eq!(cell, "load");
     assert_eq!(s.engineer(load, 1), (1, true));
