@@ -1,9 +1,9 @@
 //! The install, step by step, over a fake of what lies outside it; the data directory's lock and the files of the swap
 //! are the real ones, and so are the system's `tar` and a shell script that stands for the program that is run.
 
+use std::io::{BufRead, BufReader};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::os::unix::process::CommandExt;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -757,25 +757,40 @@ fn a_great_many_faults_are_said_in_a_bounded_list_that_says_how_many_it_left_out
 
 // The program the command runs as is the one it replaces, so it is replaced while it runs: a program that is running
 // cannot be opened for writing (ETXTBSY on Linux), which a copy over it would do, while a rename over it does not.
-// Reference: execve(2) and open(2) of the system: ETXTBSY for a file being executed and opened for writing; the
-// system's `sleep` stands for the running program. A build's `sleep` may be one program that does what its own name
-// says (uutils coreutils refuses to run as `wf-agents`), so the copy is run with `sleep` as its name while the file
-// that is replaced stays `wf-agents`.
+// Reference: execve(2) and open(2) of the system: ETXTBSY for a file being executed and opened for writing.
+// The running program is a copy of the system's bash named `wf-agents`: it says `running` once it has started, waits on
+// its input, and ends with 0 only if it is still running when the test closes that input after the swap. The test
+// swaps only after it has read `running`, so it waits for an event it can see and not for a time. A copy of the
+// system's `sleep` does not do: a coreutils built as one program (uutils on Ubuntu) picks its utility by the path it
+// was run from and checks that path as it starts, so the copy ended by itself within about a millisecond whatever
+// argv[0] said, and also when the swap came within that time (research/copied-program-swapped-while-running.md). It is
+// `/bin/bash` and not `/bin/sh` because macOS's `/bin/sh` starts another shell, and the program running would not be
+// the copy.
 #[test]
 fn a_program_that_is_running_is_replaced_and_goes_on_running() {
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("wf-agents");
-    std::fs::copy("/bin/sleep", &program).expect("the system's sleep is copied");
+    std::fs::copy("/bin/bash", &program).expect("the system's bash is copied");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let mut command = Command::new(&program);
-    command.arg0("sleep").arg("30");
-    let mut running = command.spawn().expect("the program runs");
+    let mut running = Command::new(&program)
+        .args(["-c", "echo running; read -r line; exit 0"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("the program runs");
+    let mut said = String::new();
+    BufReader::new(running.stdout.take().unwrap())
+        .read_line(&mut said)
+        .expect("what the program says is read");
+    assert_eq!(said, "running\n", "the program did not say it had started");
     let done = swap(&program, &new_program(dir.path()), "aaaa");
-    let alive = running.try_wait().expect("the program's state").is_none();
-    running.kill().expect("the program is stopped");
-    running.wait().expect("the program is waited for");
+    drop(running.stdin.take());
+    let status = running.wait().expect("the program is waited for");
     done.expect("a running program is replaced");
-    assert!(alive, "the running program was ended by the swap");
+    assert!(
+        status.success(),
+        "the running program was ended by the swap: {status:?}"
+    );
     assert_eq!(std::fs::read_to_string(&program).unwrap(), "new");
 }
 
