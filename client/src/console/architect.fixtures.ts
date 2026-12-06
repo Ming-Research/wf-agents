@@ -302,7 +302,7 @@ export function architectPage(start: number, asking = false): { item: Item; page
         },
       ]
     : [];
-  const cells: CellNow[] = ['S1', 'L1', 'P1', 'P2', 'K1'].map((cell) => ({
+  const cells: CellNow[] = ['S1', 'L1', 'P1', 'P2', 'K1'].map((cell): CellNow => ({
     cell,
     state: cell === 'K1' ? 'running' : 'done',
     finished: 1,
