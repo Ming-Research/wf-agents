@@ -21,6 +21,7 @@ fn research_to_merge_by(research: Cell, by_cells: bool) -> World {
         kind: TestKind::All,
         reads: vec!["checked".into()],
         is: Some("yes".to_string()),
+        answer: None,
     };
     let cells = vec![
         research,
@@ -363,6 +364,7 @@ fn research_whose_implementation_needs_both_the_plan_and_the_extra() -> World {
         kind: TestKind::AllContent,
         reads: vec!["plan".into(), "extra".into()],
         is: None,
+        answer: None,
     };
     let cells = vec![
         cell("research", &["background"], &["deep", "plan", "extra"]),
@@ -378,6 +380,7 @@ fn research_whose_implementation_needs_both_the_plan_and_the_extra() -> World {
         kind: TestKind::All,
         reads: vec!["checked".into()],
         is: Some("yes".to_string()),
+        answer: None,
     };
     let tests = BTreeMap::from([("both".into(), both), ("checked".into(), checked)]);
     let mut w = World::with_tests(cells, tests);

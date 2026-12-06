@@ -56,6 +56,45 @@ fn a_cell_on_a_line_that_changes_only_the_tests_changes_only_them_and_the_others
     );
 }
 
+// Whether a line's work follows main, with no branch of its own, is the line's to say, and each cell of it carries it to
+// what its agents are told; the work of a line that says nothing has a branch, and an engine cell, on no line, does not
+// follow main.
+#[test]
+fn a_cell_on_a_line_that_follows_main_follows_it_and_the_others_have_a_branch() {
+    let source = set(valid(), "lines/review.toml", "reads_only = true\nfollows_main = true");
+    let flow = compiled(&source);
+    let follows_main = |id: &str| {
+        let spec = flow.cells.iter().find(|c| c.id.as_str() == id);
+        spec.expect("the cell is compiled").follows_main
+    };
+    assert!(follows_main("judge"), "the judge is on the line that follows main");
+    assert!(!follows_main("plan"), "the plan's line says nothing of it");
+    assert!(!follows_main("check"), "an engine cell is on no line");
+    assert!(flow.lines["review"].follows_main && !flow.lines["engineer"].follows_main);
+    assert!(
+        !compiled(&valid()).cells.iter().any(|c| c.follows_main),
+        "a line's work has a branch unless it says so"
+    );
+}
+
+// Whether a line's session is not compacted, the engine beginning a new one at the installation's number, is the line's
+// to say, and the compiled line and the outline kept with the version carry it, so that a ping or a fork of a work on
+// that version gives the program what its rounds gave; a line that says nothing of it is compacted. Fails where the key
+// is refused, or is not carried to the line or the outline.
+#[test]
+fn a_line_that_says_it_is_not_compacted_is_compiled_and_outlined_so_and_the_others_are_compacted() {
+    let source = set(valid(), "lines/review.toml", "anew_at_limit = true");
+    let flow = compiled(&source);
+    assert!(flow.lines["review"].anew_at_limit && !flow.lines["engineer"].anew_at_limit);
+    let outline = flow::Outline::of(&flow);
+    let outlined = |name: &str| (outline.lines.iter()).any(|l| l.name == name && l.anew_at_limit);
+    assert!(outlined("review") && !outlined("engineer"));
+    assert!(
+        !compiled(&valid()).lines.values().any(|l| l.anew_at_limit),
+        "a line is compacted unless it says so"
+    );
+}
+
 // A line whose agents only read changes no file, so it cannot say they change only the tests: the line's file is at
 // fault where it says so.
 #[test]

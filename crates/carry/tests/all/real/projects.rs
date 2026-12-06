@@ -19,7 +19,7 @@ async fn two_projects_in_one_installation_each_work_in_its_own_repository() {
     let theirs = real.add().await;
     // One after the other, so that the fake command line is called by one round at a time.
     for work in [ours, theirs] {
-        real.act(work, Act::Resume);
+        real.act(work, Act::Resume { why: None });
         real.until(|real| ended(&real.decision(work))).await;
     }
     for work in [ours, theirs] {
@@ -51,7 +51,7 @@ async fn an_item_of_one_project_waits_for_the_item_of_another_it_depends_on() {
     let first = real.add_made_of(&[]).await;
     real.project = "other".to_string();
     let second = real.add_made_of(&[real.item_of(first)]).await;
-    real.act(second, Act::Resume);
+    real.act(second, Act::Resume { why: None });
     // Let on, it waits for the item of the other project and runs nothing.
     assert!(
         matches!(real.decision(second), Decision::Wait { .. }),
@@ -59,7 +59,7 @@ async fn an_item_of_one_project_waits_for_the_item_of_another_it_depends_on() {
         real.decision(second)
     );
     assert!(real.finished(second).is_empty());
-    real.act(first, Act::Resume);
+    real.act(first, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(second))).await;
     assert_eq!(real.decision(first), Decision::Ended(End::Merged));
     assert_eq!(real.decision(second), Decision::Ended(End::Merged));

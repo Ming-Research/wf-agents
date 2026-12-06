@@ -72,7 +72,7 @@ impl fmt::Display for Refusal {
 }
 
 /// Why the driver did not do what it was asked, as a clause.
-fn failed_words(failed: &Failed) -> String {
+pub(crate) fn failed_words(failed: &Failed) -> String {
     match failed {
         Failed::NoSuchItem(item) => format!("there is no item {item}"),
         // One change asked is refused in its own words; of several, each refused is named by its place, and none was
@@ -209,8 +209,8 @@ fn no_place(placing: &Placing) -> String {
             .to_string(),
         Placing::UnderAndRoot => "an item added under an item (--under) is no root (--root): say only one".to_string(),
         Placing::NotARoot(flow) => format!(
-            "a root is an item that only delivers what the items it depends on make, and flow {flow} has a cell of an \
-             agent's: add the item under the item of its own project that waits for it (--under)"
+            "a root is an item on a flow whose items stand at a root (root = true in its flow.toml), and flow {flow} \
+             says no such thing: add the item under the item of its own project that waits for it (--under)"
         ),
     }
 }
@@ -433,6 +433,15 @@ fn driver_fault(fault: &driver::Fault) -> String {
                 works = works.join(", ")
             )
         }
+        F::Numbered { asked, kept } => format!(
+            "the store numbered an item a batch of acts added {kept_item} with its work {kept_work}, where the engine \
+             had them as {asked_item} and {asked_work}: the store holds items or works the engine does not, and nothing \
+             of the batch was kept",
+            kept_item = kept.0,
+            kept_work = kept.1,
+            asked_item = asked.0,
+            asked_work = asked.1
+        ),
     }
 }
 
@@ -756,6 +765,9 @@ mod tests {
         let both = failed_words(&Failed::NoPlace(Placing::UnderAndRoot));
         assert!(both.contains("say only one"), "{both}");
         let works = failed_words(&Failed::NoPlace(Placing::NotARoot("engineer".to_string())));
-        assert!(works.contains("flow engineer has a cell of an agent's"), "{works}");
+        assert!(
+            works.contains("root = true") && works.contains("flow engineer says no such thing"),
+            "{works}"
+        );
     }
 }

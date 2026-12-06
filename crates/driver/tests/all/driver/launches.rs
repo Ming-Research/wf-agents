@@ -59,12 +59,12 @@ fn each_opening_keeps_a_launch_with_its_program_and_the_version_of_each_flow() {
 #[test]
 fn the_settings_text_a_launch_read_is_kept_with_it_and_none_with_a_launch_that_read_none() {
     let h = H::new();
-    let text = "[agents]\nslots = 3\n";
+    let text = "[projects.one]\nslots = 3\n";
     let (store, _) = Failing::new(h.db.open());
     let (driver, _) = Driver::open(
         Box::new(store),
         [flows(), vec![deliver()]].concat(),
-        SLOTS,
+        slots_of(SLOTS),
         None,
         driver::ToolWords::default(),
         Time(h.clock + 1000),
@@ -158,7 +158,7 @@ fn an_opening_that_fails_after_its_launch_was_kept_ends_it_as_a_fault() {
     let opened = Driver::open(
         Box::new(store),
         [flows(), vec![deliver()]].concat(),
-        SLOTS,
+        slots_of(SLOTS),
         None,
         driver::ToolWords::default(),
         Time(h.clock + 1000),
@@ -186,7 +186,7 @@ fn an_opening_that_fails_before_the_driver_is_made_keeps_no_launch() {
     let opened = Driver::open(
         Box::new(store),
         [flows(), vec![deliver()]].concat(),
-        SLOTS + 1,
+        slots_of(SLOTS + 1),
         None,
         driver::ToolWords::default(),
         Time(h.clock + 1000),

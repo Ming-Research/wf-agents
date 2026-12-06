@@ -169,8 +169,8 @@ enum Command {
         /// projects depend on stands at a root of its own project, and is refused.
         #[arg(long = "under", value_name = "ITEM", conflicts_with = "root")]
         under: Vec<u64>,
-        /// Adds it as a new root of the tree, which is named with the owner: only an item whose flow has no cell of an
-        /// agent's may be one, and none else may stand with no item of its own project that depends on it.
+        /// Adds it as a new root of the tree: only an item whose flow says its items stand at a root (`root = true` in
+        /// its `flow.toml`) may be one, and none else may stand with no item of its own project that depends on it.
         #[arg(long)]
         root: bool,
         /// A tag it carries, which classifies it; given once for each.
@@ -309,9 +309,9 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Says how many works are paused together and how many slots are taken, how many items of each project are in each
-    /// state, and lists the items that have not ended, each with what its work does now, at most a hundred from the first
-    /// given, and how many that ended it leaves out. A line gives the first line of each text it holds, cut to 240
+    /// Says how many works are paused together and how many slots of each project are taken, how many items of each
+    /// project are in each state, and lists the items that have not ended, each with what its work does now, at most a
+    /// hundred from the first given, and how many that ended it leaves out. A line gives the first line of each text it holds, cut to 240
     /// characters, and says where more is: `wf-agents show` of the work.
     List {
         /// Only the items that carry this tag.
@@ -545,14 +545,17 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Lets a work on: its rounds begin again. With --all, lets on every work whose latest pause is one of a batch's,
-    /// the one `pause --all` wrote or the engine's as it started with works going on, instead; a work paused or let on
-    /// by hand since stays as it is.
+    /// Lets a work on: its rounds begin again. The letting on may say why: `wf-agents show` says it with who let the
+    /// work on. With --all, lets on every work whose latest pause is one of a batch's, the one `pause --all` wrote or
+    /// the engine's as it started with works going on, instead; a work paused or let on by hand since stays as it is.
     Resume {
         #[arg(required_unless_present = "all")]
         work: Option<u64>,
         #[arg(long, conflicts_with = "work")]
         all: bool,
+        /// Why the work is let on, in a sentence, such as the item its pause waited for that has merged.
+        #[arg(long, conflicts_with = "all")]
+        why: Option<String>,
         #[command(flatten)]
         at: At,
     },
@@ -722,8 +725,8 @@ enum Command {
     /// worked out; a project's red main, the works paused together and the wait every work shares; and what holds work
     /// back with no one asked: a project's turn to check and merge held by a work whose round or call has been under
     /// way longer than `wait.turn_minutes` while others wait for it, a round or call that has waited for a runner
-    /// longer than `wait.queued_minutes`, slots free while items could be let on, an item that stands at a root of its
-    /// project and is no deliverable, a work the owner paused with no reason, and one whose pause waited for items
+    /// longer than `wait.queued_minutes`, slots of a project free while items of it could be let on, an item that
+    /// stands at a root of its project and is no deliverable, a work the owner paused with no reason, and one whose pause waited for items
     /// (`wf-agents pause --waits-for`) each of which has merged or been cancelled; and an item whose talk holds words of the owner's that
     /// the architect has not answered (`wf-agents talks`), and a work with questions the owner may answer whose latest
     /// version has no remark of the architect's (`wf-agents remark`). A work that ended, and one that came to wait for
@@ -1154,8 +1157,8 @@ fn main() -> ExitCode {
                 whole,
             },
         ),
-        Command::Resume { work, all, at } => match (work, all) {
-            (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Resume {})),
+        Command::Resume { work, all, why, at } => match (work, all) {
+            (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Resume { why })),
             _ => talk::ask(at.port, Asked::StartAll),
         },
         Command::Pause {
@@ -1308,7 +1311,8 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 }
 
 /// The names of the sources outside a work that write its blocks, which every definition is compiled against:
-/// `dependencies` and `start`, written by the engine's driver, the last as the owner starts the work;
+/// `dependencies`, `start` and `session`, written by the engine's driver, `start` as the owner starts the work and
+/// `session` as it begins a new session of a line one of whose cells is given it;
 /// `answer`, written by the engine's loop, a cell's own questions, as a question of it is asked, asked anew or
 /// withdrawn and as the owner answers one; `asked`, as the questions and their answers come to stand otherwise;
 /// `handed_in`, written by the engine's loop as the first run of a cell that dealt with something finishes; `main`,
@@ -1319,17 +1323,23 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 /// written by the engine's driver as a call of `run_tests` of the work ends, from what the work's runs of the project's
 /// CI said of how long its tests took, `test_runs`, written by it as each of those calls ends, what the call asked
 /// for and gave, and `fork_runs`, written by it as each call of `fork` ends, the same; and `words`, written by the engine's loop as the owner speaks to a cell, the
-/// cell's own words.
-const SOURCES: [&str; 13] = [
+/// cell's own words. The records of entries the engine's driver keeps for a project's architect: `happened`, what in
+/// the project needs the architect; `talks`, written as the owner says a message in the talk of one of the project's
+/// items; and `architects`, what the architects of other projects said to it.
+const SOURCES: [&str; 17] = [
     "answer",
+    "architects",
     "asked",
     "dependencies",
     "expected_files",
     "handed_in",
+    "happened",
     "head",
     "main",
+    "session",
     "start",
     "fork_runs",
+    "talks",
     "test_runs",
     "test_times",
     "tree",
@@ -1339,16 +1349,27 @@ const SOURCES: [&str; 13] = [
 /// The names of the acts of the engine's own that carry out an engine cell: `start` makes the place a work is done
 /// in, `check` checks the work before its merge, `mergeable` looks as the work's branch or main moves at whether the
 /// work merges, `merge` merges it, `deliver` says that a deliverable item, made of the items it depends on, is
-/// delivered, and `conclude` says that a study is concluded.
-const ACTS: [&str; 6] = ["start", "check", "mergeable", "merge", "deliver", "conclude"];
+/// delivered, `conclude` says that a study is concluded, `adopt` writes a version the owner answered that the work is
+/// to follow as the cell's output, and `place` makes the directory of a work that follows main, at main's head on no
+/// branch.
+const ACTS: [&str; 8] = [
+    "start",
+    "check",
+    "mergeable",
+    "merge",
+    "deliver",
+    "conclude",
+    "adopt",
+    "place",
+];
 
 /// The names of the tools an agent may ask the engine for in its return: `query`, one read-only query on the engine's
 /// records, `run_tests`, which runs named tests and checks, or all of them, where the host checks the work, `version`,
-/// which gives a version of a datum the cell is given, and `fork`, which asks a fork of a round of a work that has
-/// ended a question. A cell
-/// may name them; the system prompt of its line tells of those its flow names, with their words beside the flows
-/// (`agents/tools/`), and the form of the return holds them.
-const TOOLS: [&str; 4] = ["fork", "query", "run_tests", "version"];
+/// which gives a version of a datum the cell is given, `fork`, which asks a fork of a round of a work that has ended a
+/// question, `look`, which gives views of the items as the engine works them out, and `act`, which changes a project's
+/// items by a batch of acts. A cell may name them; the system prompt of its line tells of those its flow names, with
+/// their words beside the flows (`agents/tools/`), and the form of the return holds them.
+const TOOLS: [&str; 6] = ["act", "fork", "look", "query", "run_tests", "version"];
 
 /// The agents' programs the engine may run its rounds with, by their names: Claude's command line, which is also the
 /// program of every record kept before the records named a program, and Codex's command line.
@@ -1484,6 +1505,9 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::EnginePart { name } => {
             format!("the engine places {name} in every system prompt itself: a line names only its own sets of rules")
         }
+        F::NoSuchEntryKind { name } => {
+            format!("the line names the kind of entries {name}, but tree.toml beside the flows has no kind {name}")
+        }
         F::ReadsOnlyAndTestsOnly => {
             "the line says its agents change only the project's tests, and that they only read, which changes no file"
                 .to_string()
@@ -1493,6 +1517,9 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::NoteIsAChoice { block } => format!("{block} is a note, but it is a choice, and a note is words to a cell"),
         F::ChangedByWithoutSource { block } => {
             format!("{block} says who changes what its source writes, but no source outside the work writes it")
+        }
+        F::KeyWithoutSource { block, key } => {
+            format!("{block} says {key}, how what its source writes is read, but no source outside the work writes it")
         }
         F::NoSuchBlock { block } => format!(
             "the block {block} is defined by no file of the flow: it has no blocks/{block}.toml and is not among the engine's data the flow names"
@@ -1534,9 +1561,26 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::EntriesNotLatest { block } => {
             format!("{block} names entries of the design tree, and is given only as its latest version")
         }
+        F::NotARecord { block } => {
+            format!("{block} is given as its latest entries, but is no record of entries, as a cell's words are")
+        }
+        F::NotQuestions { block } => {
+            format!("{block} is given as its open and newly answered questions, but is no cell's questions")
+        }
         F::CannotBeAskedIn { cell } => format!(
             "the engine cannot ask in {cell}: it must be an agent's cell, on a line that may change the work, with words of its own"
         ),
+        F::CannotAskHowToSplit { question } => format!(
+            "the cell names {question} as the question in which it asks how its work is to be split, but only an \
+             agent's cell that writes questions of its own can ask it"
+        ),
+        F::NoSuchCardPart { name } => {
+            let parts: Vec<&str> = flow::CardPart::ALL.iter().map(|part| part.name()).collect();
+            format!(
+                "the card names {name}, which is no part the page shows of every work: those are {}",
+                parts.join(", ")
+            )
+        }
         F::NeverNew {
             watched,
             block,
@@ -1602,8 +1646,8 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::ConditionNotWrittenBefore { block } => {
             format!("the condition reads {block}, which neither a cell before this one, people nor the outside write")
         }
-        F::LastHasCondition => {
-            "the last cell has a condition, but a work ends when its last cell has a record, so it always runs"
+        F::EndHasCondition => {
+            "the cell ends the work and has a condition: a work ends only as such a cell finishes, so it always runs"
                 .to_string()
         }
         F::UndeclaredTest { test } => format!("the test {test} has no file tests/{test}.toml"),
@@ -1611,6 +1655,24 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::TestNamesNoValue { test } => format!("the test {test} names no value to look for: it has no is"),
         F::ContentTestNamesValue { test } => {
             format!("the test {test} looks for content, and names a value to look for, which it does not read")
+        }
+        F::AnswerNamesValue { test } => format!(
+            "the test {test} looks for an answer, and names a value to look for in what it reads: what it looks for is \
+             the option of its question"
+        ),
+        F::AnswerNamesNoQuestion { test } => {
+            format!(
+                "the test {test} looks for an answer and names no question: it has no question, or one with no name"
+            )
+        }
+        F::QuestionOfAnotherKind { test } => {
+            format!("the test {test} names a question, which only a test of the kind answered reads")
+        }
+        F::NoAskingCell { test, cell } => {
+            format!("the test {test} names a question of {cell}, which is no cell of the order that asks the owner")
+        }
+        F::NoSuchOption { test, option } => {
+            format!("the test {test} looks for option {option}, and options are counted from one")
         }
         F::UnusedTest { test } => format!("no cell uses the test {test}"),
         F::TestOnOwnOutput { test, block } => format!(

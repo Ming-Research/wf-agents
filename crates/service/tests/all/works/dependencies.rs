@@ -14,8 +14,8 @@ async fn a_second_item_waits_for_the_first_to_merge() {
     let mut trial = Trial::open();
     let (first_item, first) = trial.add("Greet the user", &[]);
     let (_, second) = trial.add("Say goodbye", &[first_item.0]);
-    trial.act(first, Act::Resume).unwrap();
-    trial.act(second, Act::Resume).unwrap();
+    trial.act(first, Act::Resume { why: None }).unwrap();
+    trial.act(second, Act::Resume { why: None }).unwrap();
     assert_eq!(
         trial.decision(second),
         Decision::Wait {
@@ -63,8 +63,8 @@ async fn a_work_that_has_run_waits_where_it_stands_for_an_item_it_comes_to_depen
     let mut trial = Trial::open();
     let (first_item, first) = trial.add("Greet the user", &[]);
     let (second_item, second) = trial.add("Say goodbye", &[]);
-    trial.act(first, Act::Resume).unwrap();
-    trial.act(second, Act::Resume).unwrap();
+    trial.act(first, Act::Resume { why: None }).unwrap();
+    trial.act(second, Act::Resume { why: None }).unwrap();
     // The second work has made its plan and is building when it is made to depend on the first.
     let building = until_held(
         &mut trial,

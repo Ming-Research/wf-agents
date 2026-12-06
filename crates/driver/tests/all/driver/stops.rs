@@ -205,7 +205,7 @@ fn move_the_works(h: &mut H, at: Time) -> Standing {
     if h.checking {
         h.check();
     }
-    let of_the_two = |k: &driver::Kept<'_>| k.head.flow != "deliver";
+    let of_the_two = |k: &driver::Kept<'_>| k.head.flow != support::HOME;
     Standing {
         stayed: h.d().works().filter(|k| of_the_two(k) && !k.on.installed()).count(),
         put_on: (h.d().works())
@@ -279,7 +279,7 @@ fn straight() -> (Ending, Vec<usize>) {
         ending.standing
     );
     let ends: Vec<Decision> = (ending.works.iter())
-        .filter(|(head, _, _)| head.flow != "deliver")
+        .filter(|(head, _, _)| head.flow != support::HOME)
         .map(|(_, _, d)| d.clone())
         .collect();
     let merged = Decision::Ended(End::Merged);

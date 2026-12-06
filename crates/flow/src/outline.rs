@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use decide::{BlockId, CellId, Reading};
 use serde::{Deserialize, Serialize};
 
-use crate::compile::Compiled;
+use crate::compile::{CardEntry, Compiled};
 use crate::source::{InputKind, Kind, Listed, OWNER};
 
 /// A renumbering of the table of earlier ids: the cells whose id changed then, by the id each had, with the id it took,
@@ -40,9 +40,10 @@ pub struct Outline {
     /// The groups of the flow's blocks, by name, each with its blocks as the flow names them.
     #[serde(default)]
     pub groups: Vec<OutlinedGroup>,
-    /// What the item's card shows the owner of the work, in the order the flow names them.
+    /// What the item's card shows the owner of the work, in the order the flow names them, each kept as the name the
+    /// flow writes: an outline kept before the card could name a part reads each of its names as a datum.
     #[serde(default)]
-    pub card: Vec<BlockId>,
+    pub card: Vec<CardEntry>,
     /// The table of earlier ids, oldest first.
     #[serde(default)]
     pub earlier_ids: Vec<Renumbering>,
@@ -54,6 +55,10 @@ pub struct Outline {
     /// ([`OWNER`]), or the source outside the work that writes it.
     #[serde(default)]
     pub from: BTreeMap<BlockId, String>,
+    /// An item of the flow stands at a root of its project's tree, as `flow.toml` says. A version kept before flows
+    /// said so has none: no flow then said it.
+    #[serde(default)]
+    pub root: bool,
 }
 
 /// A cell of a version, as reading a work on it needs it.
@@ -81,6 +86,10 @@ pub struct OutlinedCell {
     /// The cell's own questions, of which the owner's answers to what it asks are versions, where it has them.
     #[serde(default)]
     pub questions: Option<BlockId>,
+    /// Whether a finished run of the cell ends a work on the version, its act ending it. A version kept before cells
+    /// said so has it for no cell: such a version's last cell ended its work ([`Outline::ending`]).
+    #[serde(default)]
+    pub ends: Option<bool>,
 }
 
 /// A block a cell is given, with what its session must hold of it and the list of the definition that gives it.
@@ -121,6 +130,10 @@ pub struct OutlinedLine {
     /// Whether its agents only read, as its file says.
     #[serde(default)]
     pub reads_only: Option<bool>,
+    /// Whether its session is not compacted, the engine beginning a new one at the installation's number, as its file
+    /// says. A version kept before lines said so has it for no line: no line then said it.
+    #[serde(default)]
+    pub anew_at_limit: bool,
 }
 
 /// A group of a version's blocks.
@@ -176,6 +189,7 @@ impl Outline {
                     .collect(),
                 words: words(&spec.id),
                 questions: own(&spec.id, crate::compile::ANSWER).cloned(),
+                ends: Some(flow.flow.ending().contains(&spec.id)),
             })
             .collect();
         Outline {
@@ -185,6 +199,7 @@ impl Outline {
                 .map(|(name, line)| OutlinedLine {
                     name: name.clone(),
                     reads_only: Some(line.reads_only),
+                    anew_at_limit: line.anew_at_limit,
                 })
                 .collect(),
             groups: (flow.groups.iter())
@@ -203,6 +218,7 @@ impl Outline {
                     from.map(|from| (block.clone(), from.to_string()))
                 })
                 .collect(),
+            root: flow.root,
         }
     }
 
@@ -216,9 +232,15 @@ impl Outline {
         serde_json::from_str(text).map_err(|e| e.to_string())
     }
 
-    /// The last cell, whose record ends a work (decision `a-work-that-ended-stays-on-its-version`).
-    pub fn last(&self) -> Option<&CellId> {
-        self.cells.last().map(|cell| &cell.id)
+    /// The cells a finished run of which ends a work on the version, in the order of the walk (decision
+    /// `a-work-that-ended-stays-on-its-version`): those it says end one. A version kept before its cells said so says
+    /// it of none, and is read as it ran: its last cell ended its work (principle the-past-as-it-ran).
+    pub fn ending(&self) -> Vec<CellId> {
+        if self.cells.iter().any(|cell| cell.ends.is_some()) {
+            let ends = |cell: &&OutlinedCell| cell.ends == Some(true);
+            return self.cells.iter().filter(ends).map(|cell| cell.id.clone()).collect();
+        }
+        self.cells.last().map(|cell| cell.id.clone()).into_iter().collect()
     }
 
     /// The cell of this id.

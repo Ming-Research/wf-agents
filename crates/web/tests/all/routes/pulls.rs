@@ -20,6 +20,7 @@ fn open(number: u64, title: &str, draft: bool) -> OpenPull {
         number,
         title: title.to_string(),
         url: format!("https://github.com/o/r/pull/{number}"),
+        branch: format!("pull-{number}"),
         draft,
         updated: crate::routes::START - 3_600_000,
     }
@@ -77,7 +78,7 @@ impl Rounds for Pulling {
 async fn hosted(trial: Said, other: Said) -> Running {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let mut carriers = Scripted::new(trial_script()).carriers();
+    let mut carriers = Scripted::new(trial_script()).carriers(&crate::routes::projects());
     carriers.acts = Arc::new(Hosts {
         acts: carriers.acts.clone(),
         trial,

@@ -44,6 +44,11 @@ email = "owner@example.com"
 repo = "/path/to/the/repository"
 # The repository's main branch.
 main = "main"
+# How many agents' rounds of this project's works run at once; the others wait their turn. The slots are the
+# project's own: a work takes a slot of its project, a slot that comes free goes to the project's works that wait for
+# one, and no project's works wait for another's. A deliver item's work takes none. At least 1; there is no default,
+# and a project that writes none is refused as the engine starts.
+slots = 2
 # The acts refuse a repository whose own configuration could make git run a program (a filter, a merge driver, a
 # hooks directory, an included file and the like). A key the repository needs is allowed here, whole or as a beginning
 # followed by `*`.
@@ -106,8 +111,6 @@ main = "main"
 # The agents' program the rounds are run with, by its name: one the engine knows, `claude` (Claude Code). Its own
 # settings are in its table, [agents.programs.<name>] below, and switching to another program changes only this line.
 program = "claude"
-# How many agents' rounds run at once; the others wait their turn.
-slots = 2
 # The highest level one round may run at: a round of a line that runs above its item's level goes no higher. It is no
 # lower than items.highest_level, so that a round of an item at its highest level can run at it. Left out, the top
 # level.

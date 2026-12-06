@@ -384,6 +384,9 @@ pub enum On {
     /// The flow here with the look at whether the work merges between the build and the check, which writes what it
     /// finds in `mergeable_found`.
     Looking,
+    /// The trial flow with the engineer's line not compacted: it begins a new session at the installation's number
+    /// (`anew_at_limit`).
+    AnewAtLimit,
 }
 
 /// What the fake was given in one call.
@@ -492,7 +495,7 @@ pub fn beside() -> flow::agents::Agents {
 /// The flow, compiled with what the real carriers have, its build, where it has one, asking for `query`.
 fn compiled(on: On) -> Compiled {
     let dir = match on {
-        On::Trial | On::Testing | On::Entries | On::Head | On::Expected => {
+        On::Trial | On::Testing | On::Entries | On::Head | On::Expected | On::AnewAtLimit => {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow")
         }
         On::Acts | On::Looking => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow"),
@@ -527,6 +530,16 @@ fn compiled(on: On) -> Compiled {
             "title = \"Look\"\nkind = \"engine\"\nact = \"mergeable\"\nwatches = [\"code\", \"main\"]\noutputs = [\"mergeable_found\"]\n"
                 .to_string(),
         );
+    }
+    if let On::AnewAtLimit = on {
+        let line = "lines/engineer.toml";
+        assert!(
+            source.files.contains_key(line),
+            "the trial flow has the engineer's line"
+        );
+        source
+            .files
+            .insert(line.to_string(), "anew_at_limit = true\n".to_string());
     }
     if let On::Testing = on {
         let line = "lines/engineer.toml";
@@ -1172,10 +1185,7 @@ fn open(
     clock: &Arc<Moved>,
 ) -> (Service, Inbox) {
     // The items stand under homes, roots of the tree that only deliver: the flow they run on is held beside the tests'.
-    let mut flows = vec![flow.clone()];
-    if flow.name != "deliver" {
-        flows.push(compiled(On::Deliver));
-    }
+    let flows = vec![flow.clone(), home_flow()];
     let mut carriers = carry::carriers_keeping(settings.clone(), programs.clone(), data, beside(), &flows, kept)
         .expect("the carriers are made");
     if deaf {
@@ -1185,6 +1195,22 @@ fn open(
     let store = Store::open(data.join("store.sqlite")).expect("the store opens");
     let clock: Arc<dyn Clock> = clock.clone();
     Service::open(Box::new(store), flows, carriers, clock, driver::Launch::new("test")).expect("the loop opens")
+}
+
+/// The flow of the homes the tests' items stand under: the repository's deliver flow, named `home`, as one whose items
+/// stand at a root (`root = true`), which no flow of the repository says yet, so that a home is added with `--root`.
+fn home_flow() -> Compiled {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
+    let mut source = flow::read(&dir).expect("the deliver flow is read");
+    source.flow = source
+        .flow
+        .replacen("name = \"deliver\"", "name = \"home\"\nroot = true", 1);
+    let has = Has {
+        sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
+        acts: BTreeSet::from(["deliver".to_string()]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the flow of the homes compiles")
 }
 
 /// The project the tests' items belong to where a test names none.
@@ -1228,6 +1254,7 @@ fn project(repo: &Path) -> Project {
     Project {
         repo: repo.to_path_buf(),
         main: "main".to_string(),
+        slots: 2,
         allowed_config: Vec::new(),
         github: None,
         commits: Default::default(),
@@ -1330,7 +1357,6 @@ impl Real {
                     })
                     .into(),
                 highest_level: None,
-                slots: 2,
                 env: Vec::new(),
                 subagents: Default::default(),
                 work_budget_usd: budget,
@@ -1503,7 +1529,7 @@ impl Real {
             title: "Home".to_string(),
             level: self.level.clone(),
             project: self.project.clone(),
-            flow: "deliver".to_string(),
+            flow: "home".to_string(),
             why: Some("The home of an item a test adds.".to_string()),
             root: true,
             ..NewItem::default()

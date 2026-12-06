@@ -16,7 +16,7 @@ async fn a_work_goes_through_its_cells_round_the_objection_to_the_merge() {
         "a work is added paused"
     );
 
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     assert!(matches!(trial.decision(work), Decision::Busy { cell, .. } if cell.as_str() == "plan"));
 
     // The plan's first three rounds are sent back, and its run waits for the owner at its limit of returns.
@@ -93,7 +93,7 @@ async fn a_work_goes_through_its_cells_round_the_objection_to_the_merge() {
 async fn each_round_takes_the_time_the_script_gives_it() {
     let mut trial = Trial::open();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     trial.drive(work).await;
     let kept = trial.work(work);
     let plan = kept.records.started[0].run;
@@ -114,7 +114,7 @@ async fn each_round_takes_the_time_the_script_gives_it() {
 async fn a_work_whose_script_says_nothing_comes_to_its_merge() {
     let mut trial = Trial::with(Script::default());
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     assert_eq!(trial.drive(work).await, Decision::Ended(End::Merged));
     assert_eq!(trial.finished(work), ["plan", "build", "review", "merge"]);
 }
@@ -123,7 +123,7 @@ async fn a_work_whose_script_says_nothing_comes_to_its_merge() {
 async fn a_work_whose_script_says_nothing_comes_to_its_merge_with_the_owners_opinion_midway() {
     let mut trial = Trial::with(Script::default());
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     trial
         .until(
             work,

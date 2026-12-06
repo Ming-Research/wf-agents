@@ -32,6 +32,7 @@ fn waiting_for(test: &str, block: &str, c: Cell) -> (Cell, (TestName, Test)) {
         kind: TestKind::All,
         reads: vec![block.into()],
         is: Some("yes".to_string()),
+        answer: None,
     };
     (requiring(test, c), (test.into(), named))
 }
@@ -352,6 +353,7 @@ fn a_work_held_by_a_test_of_all_content_is_stalled_until_every_block_it_reads_ho
         kind: TestKind::AllContent,
         reads: vec!["a".into(), "b".into()],
         is: None,
+        answer: None,
     };
     let merge = requiring("handed_in", cell("merge", &["a", "b"], &[]));
     let mut w = World::with_tests(
@@ -642,4 +644,68 @@ fn a_cancelled_work_whose_run_has_a_later_round_under_way_is_moving_though_an_ea
     assert!(matches!(w.decide(), Decision::Busy { .. }));
     w.stopped(run);
     assert_eq!(rest(&w), Rest::Ended);
+}
+
+/// A drafting cell, which writes a proposal and asks the owner `follow` about it; an act that runs where the owner
+/// answered that question about the latest proposal with the first option, its condition; a cell that keeps by the
+/// rules and by what happens, which a source outside the work writes; and a last cell, which only the closing of the
+/// work runs, which no test writes, so that the work does not end once the cell before it has run. The drafting cell
+/// ran once and asked, not waiting for the answer. Returns the question's version.
+fn drafted() -> (World, decide::Seq) {
+    let followed = Test {
+        kind: TestKind::Answered,
+        reads: vec!["proposal".into()],
+        is: None,
+        answer: Some(decide::Answer {
+            question: "follow".to_string(),
+            cell: id("draft"),
+            questions: "draft_questions".into(),
+            option: 1,
+        }),
+    };
+    let mut adopt = cell("adopt", &["proposal"], &["rules"]);
+    adopt.applies = vec![Condition::Test("followed".into())];
+    let cells = vec![
+        cell(
+            "draft",
+            &["change", "draft_questions"],
+            &["proposal", "draft_questions"],
+        ),
+        adopt,
+        cell("keep", &["rules", "events"], &[]),
+        cell("end", &["closing"], &[]),
+    ];
+    let mut w = World::with_tests(cells, BTreeMap::from([(TestName::from("followed"), followed)]));
+    w.written_by_cells("proposal");
+    w.answering("draft_questions");
+    w.written_outside("events", "happened");
+    w.written_outside("closing", "closing");
+    w.person_writes("change");
+    w.run("draft", &[("proposal", Matters)]);
+    let version = w.questions("draft", "follow", false);
+    (w, version)
+}
+
+// The reading works the test out from the records' questions and answers on its own, and the walk is asked only to
+// agree.
+#[test]
+fn a_test_of_an_answer_as_a_condition_passes_its_cell_until_the_answer_with_its_option_and_holds_back_no_later_cell() {
+    let (mut w, version) = drafted();
+    // No answer: the act is passed, nothing is new to the cell after it, and the work rests at its last cell.
+    assert_eq!(rest(&w), Rest::Waiting { at: id("end") });
+    w.outside_writes("events");
+    assert_eq!(rest(&w), Rest::Moving { at: id("keep") });
+    assert!(matches!(w.decide(), Decision::Run { cell, .. } if cell.as_str() == "keep"));
+    w.run("keep", &[]);
+    // Another option: the same.
+    w.answers("follow", version, 2);
+    assert_eq!(rest(&w), Rest::Waiting { at: id("end") });
+    // The option: the act runs.
+    w.answers("follow", version, 1);
+    assert_eq!(rest(&w), Rest::Moving { at: id("adopt") });
+    assert!(matches!(w.decide(), Decision::Run { cell, .. } if cell.as_str() == "adopt"));
+    // A new proposal the question was not asked about: the act is passed again.
+    w.person_writes("change");
+    w.run("draft", &[("proposal", Matters)]);
+    assert_eq!(rest(&w), Rest::Waiting { at: id("end") });
 }

@@ -83,6 +83,7 @@ fn waiting_for_all(test: &str, blocks: &[&str], c: Cell) -> (Cell, (TestName, Te
         kind: TestKind::All,
         reads: blocks.iter().map(|b| (*b).into()).collect(),
         is: Some("yes".to_string()),
+        answer: None,
     };
     (requiring(test, c), (test.into(), named))
 }

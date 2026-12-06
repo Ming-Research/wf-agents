@@ -18,7 +18,7 @@ async fn a_round_left_running_by_an_engine_that_stopped_is_stopped_before_it_run
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.wait(|real| real.calls().len() == 1).await;
     let plan = real.run_of(work, "plan");
     let pgid = real.data.join(format!("rounds/{}/{}-1.pgid", work.0, plan.0));
@@ -78,7 +78,7 @@ async fn a_round_whose_program_took_its_message_in_before_its_engine_ended_fails
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| !real.work(work).filled.is_empty()).await;
     real.wait(|real| real.calls().len() == 1).await;
     let plan = real.run_of(work, "plan");
@@ -118,7 +118,7 @@ async fn a_round_whose_program_took_its_message_in_before_its_engine_ended_fails
     let spent = kept.spent[&(plan, 1)];
     assert_eq!((spent.took.usd_micros, spent.took.unpriced), (0, true));
     assert!(decide::paused(&kept.records), "the work waits for the owner");
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     let (first, next) = told_next(&mut real, work, plan).await;
     assert!(!first.contains(TASK_HELD), "{first}");
     assert!(
@@ -146,7 +146,7 @@ async fn a_left_try_whose_round_now_fails_for_its_item_s_level_is_counted() {
     let mut real = Real::trial(fake);
     real.level = "2".to_string();
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| !real.work(work).filled.is_empty()).await;
     real.wait(|real| real.calls().len() == 1).await;
     let plan = real.run_of(work, "plan");
@@ -182,7 +182,7 @@ async fn a_return_printed_before_its_engine_ended_is_taken_though_its_item_s_lev
     let mut real = Real::trial(fake);
     real.level = "2".to_string();
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.wait(|real| real.calls().len() == 1).await;
     let plan = real.run_of(work, "plan");
     let stream = real.data.join(format!("rounds/{}/{}-1.stream.jsonl", work.0, plan.0));
@@ -216,7 +216,7 @@ async fn a_left_try_whose_fill_its_engine_did_not_record_has_it_told_from_what_t
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     // The first engine takes nothing more: what the try's start tells it is never recorded.
     real.wait(|real| real.calls().len() == 1).await;
     let plan = real.run_of(work, "plan");
@@ -234,7 +234,7 @@ async fn a_left_try_whose_fill_its_engine_did_not_record_has_it_told_from_what_t
     // What the left try's call cost is not known, no earlier report of the work pricing its model: the work waits for
     // the owner, who lets it on.
     assert!(decide::paused(&kept.records), "the work waits for the owner");
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     let (first, next) = told_next(&mut real, work, plan).await;
     assert!(!first.contains(TASK_HELD), "{first}");
     assert!(
@@ -254,7 +254,7 @@ async fn words_the_hook_gave_a_try_its_engine_did_not_see_end_are_put_into_its_r
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| matches!(real.decision(work), Decision::Busy { cell, .. } if cell.as_str() == "build"))
         .await;
     real.wait(|real| real.calls().iter().any(|call| call.of("Build"))).await;
@@ -295,7 +295,7 @@ async fn words_the_hook_gave_a_try_whose_round_is_stopped_after_its_engine_ended
     // The first process of the engine ends before it stops anything: its stops are dropped.
     let mut real = Real::open_as(On::Trial, fake, None, "true", |before| before.deaf = true);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| matches!(real.decision(work), Decision::Busy { cell, .. } if cell.as_str() == "build"))
         .await;
     real.wait(|real| real.calls().iter().any(|call| call.of("Build"))).await;
@@ -336,7 +336,7 @@ async fn a_return_written_before_its_engine_ended_with_no_result_is_not_taken_an
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| !real.work(work).filled.is_empty()).await;
     real.wait(|real| real.calls().len() == 1).await;
     let plan = real.run_of(work, "plan");
@@ -361,7 +361,7 @@ async fn a_return_written_before_its_engine_ended_with_no_result_is_not_taken_an
         "what the cut-off round cost is not known"
     );
     assert!(decide::paused(&kept.records), "the work waits for the owner");
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     let (first, next) = told_next(&mut real, work, plan).await;
     assert!(!first.contains(TASK_HELD), "{first}");
     assert!(
@@ -386,7 +386,7 @@ async fn a_return_printed_before_its_engine_ended_is_taken_and_its_round_not_run
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.wait(|real| real.calls().len() == 1).await;
     let plan = real.run_of(work, "plan");
     let base = real.data.join(format!("rounds/{}/{}-1", work.0, plan.0));
@@ -422,7 +422,7 @@ async fn what_a_try_its_engine_did_not_see_end_committed_is_not_read_as_the_outs
     };
     let mut real = Real::open(On::Acts, fake, None, "true");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| matches!(real.decision(work), Decision::Busy { cell, .. } if cell.as_str() == "build"))
         .await;
     real.wait(|real| real.calls().iter().any(|call| call.of("Build"))).await;
@@ -461,7 +461,7 @@ async fn a_program_left_running_is_stopped_when_its_round_now_fails_for_its_item
     let mut real = Real::trial(fake);
     real.level = "2".to_string();
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.wait(|real| real.calls().len() == 1).await;
     let plan = real.run_of(work, "plan");
     let pgid = real.data.join(format!("rounds/{}/{}-1.pgid", work.0, plan.0));
@@ -487,7 +487,7 @@ async fn a_round_stopped_after_its_engine_ended_has_its_left_program_stopped() {
     // The first process of the engine ends before it stops anything: its stops are dropped.
     let mut real = Real::open_as(On::Trial, fake, None, "true", |before| before.deaf = true);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.wait(|real| real.calls().len() == 1).await;
     let plan = real.run_of(work, "plan");
     let pgid = real.data.join(format!("rounds/{}/{}-1.pgid", work.0, plan.0));

@@ -12,9 +12,10 @@
 //! [`Times::turn`] while other works wait for it; a round or call that has waited for a runner longer than
 //! [`Times::queued`]; a measurement that has waited for its turn on its machine longer than [`Times::machine`], read
 //! from the same summary the page draws the wait from, so that it is never one the page counts as waiting on the owner;
-//! slots free while items could be let on, as `wf-agents candidates` counts them; the items that are no deliverable and
-//! stand at a root, with no parent of their own project ([`driver::parentless`]), those that ended among them, in one
-//! line that holds at most [`ROOTS`] of them and says how many more there are; and a work the owner paused without
+//! slots of a project free while items of the project could be let on, as `wf-agents candidates` counts them, a line for
+//! each such project; the items that stand at a root, with no parent of their own project and on no flow whose items
+//! stand at one ([`driver::parentless`]), those that ended among them, in one line that holds at most [`ROOTS`] of them
+//! and says how many more there are; and a work the owner paused without
 //! saying why; and what the owner waits on the architect for: from the talks between the two ([`Talks`]), an item whose
 //! owner's words the architect has not answered, and, of a work that has not ended, the questions the owner may answer
 //! whose latest version has no remark of the architect's. Neither is the owner's to end, and the page counts neither. Two things are said once, as they come, and never again: a work that ended, and a work
@@ -211,14 +212,16 @@ pub enum Line {
     },
     /// The owner paused the work, at this time, and said no reason.
     Unexplained { of: Of, since: u64, now: Now },
-    /// Of so many slots, so many are free, while so many items could be let on, the first of them since this time.
+    /// Of so many slots of the project, so many are free, while so many items of the project could be let on, the first
+    /// of them since this time.
     Slots {
         since: u64,
+        project: String,
         slots: u64,
         free: u64,
         items: usize,
     },
-    /// These items are no deliverable and stand at a root, with no parent of their own project
+    /// These items stand at a root, with no parent of their own project, and are on no flow whose items stand at one
     /// ([`driver::parentless`]): of an item that has not ended, no item of its project that depends on it has not
     /// ended. The line is as new as the newest of them, and holds at
     /// most [`ROOTS`] of them whole, those that have not ended first, and then the newest to stand there; `more` are
@@ -457,7 +460,7 @@ impl Line {
             Line::Ahead { of, .. } => (9, of.work, ""),
             Line::PauseOver { of, .. } => (10, of.work, ""),
             Line::Unexplained { of, .. } => (11, of.work, ""),
-            Line::Slots { .. } => (12, 0, ""),
+            Line::Slots { project, .. } => (12, 0, project.as_str()),
             Line::Roots { .. } => (13, 0, ""),
             Line::Idle { of, .. } => (14, of.work, ""),
             Line::Ended { of, .. } => (15, of.work, ""),
@@ -902,17 +905,23 @@ pub(crate) fn gather(
             things.push(thing(line, 3, came, work));
         }
     }
-    // The items that stand at a root, in one line: no parent of their own project, and no deliverable, which stands at
-    // one as a project's root does.
-    let nodes: Vec<(u64, Option<&str>, &[u64], bool)> = (items.iter())
+    // The items that stand at a root with no parent of their own project, in one line: an item on a flow whose items
+    // stand at a root, as a project's root is, stands there rightly and is none of them.
+    let nodes: Vec<driver::Node<'_, u64, Option<&str>>> = (items.iter())
         .map(|item| {
             let ended = matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. });
-            (item.number, item.project.as_deref(), item.depends_on.as_slice(), ended)
+            (
+                item.number,
+                item.project.as_deref(),
+                item.depends_on.as_slice(),
+                ended,
+                item.work.root,
+            )
         })
         .collect();
     let parentless = driver::parentless(&nodes);
     let roots: Vec<Rooted> = (items.iter())
-        .filter(|item| parentless.contains(&item.number) && !item.work.delivers)
+        .filter(|item| parentless.contains(&item.number))
         .map(|item| Rooted {
             of: of_item(item),
             ended: matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. }),
@@ -962,19 +971,28 @@ pub(crate) fn gather(
         };
         things.push(thing(line, 3, came, holder));
     }
-    let slots = driver.slots();
-    let free = slots.slots.saturating_sub(slots.taken);
+    // Each project's free slots against the items of that project that could be let on: a slot of one project is no
+    // room for another's items.
     let candidates = crate::plan::could_be_let_on(driver);
-    if free > 0 && !candidates.is_empty() {
-        let ready = (candidates.iter())
+    for slots in crate::works::ProjectSlots::of(driver) {
+        let free = slots.free();
+        let ours: Vec<u64> = (candidates.iter())
+            .filter(|(_, project)| project.as_deref() == Some(slots.project.as_str()))
+            .map(|(item, _)| *item)
+            .collect();
+        if free == 0 || ours.is_empty() {
+            continue;
+        }
+        let ready = (ours.iter())
             .map(|item| ready_since(driver, *item, &by_item, &ended))
             .collect::<Result<Vec<Time>, Failed>>()?;
         if let (Some(first), Some(last)) = (ready.iter().min(), ready.iter().max()) {
             let line = Line::Slots {
                 since: first.0,
-                slots: slots.slots as u64,
-                free: free as u64,
-                items: candidates.len(),
+                project: slots.project.clone(),
+                slots: slots.slots,
+                free,
+                items: ours.len(),
             };
             things.push(thing(line, 6, *last, 0));
         }
@@ -1155,7 +1173,7 @@ fn ready_since(
 }
 
 /// Where the work came to be paused, as it is now, without a break: its first pause after it was last let on.
-fn paused_since(records: &decide::Records) -> Option<decide::Seq> {
+pub(crate) fn paused_since(records: &decide::Records) -> Option<decide::Seq> {
     let let_on = (records.pauses.iter()).filter(|p| !p.paused).map(|p| p.at).max();
     (records.pauses.iter())
         .filter(|p| p.paused && let_on.is_none_or(|on| p.at > on))

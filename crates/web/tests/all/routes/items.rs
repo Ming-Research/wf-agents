@@ -344,7 +344,13 @@ async fn raised_at_on(level: &str, levels: service::Levels) -> crate::routes::Ru
     rounds.iter_mut().find(|r| r.cell == "merge").unwrap().took.ms = Some(4000);
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let running = running_flow_on_levels(Box::new(store), dir, Scripted::new(script).carriers(), &source, levels);
+    let running = running_flow_on_levels(
+        Box::new(store),
+        dir,
+        Scripted::new(script).carriers(&crate::routes::projects()),
+        &source,
+        levels,
+    );
     let router = &running.router;
     let item = json!({
         "title": "Greet the user",

@@ -194,11 +194,12 @@ export function tokensWords(spent: Spent): string {
   ].join(', ');
 }
 
-/// Why a line began a new session, as a clause: `a new one, its context having been 612k tokens, past the limit of 500k`.
+/// Why a line began a new session, as a clause: `a new one, its context of 612k tokens having reached the limit of
+/// 500k`.
 export function sessionWords(why: SessionWhy): string {
   switch (why.kind) {
     case 'limit':
-      return `a new one, its context having been ${tokens(why.context)} tokens, past the limit of ${tokens(why.limit)}`;
+      return `a new one, its context of ${tokens(why.context)} tokens having reached the limit of ${tokens(why.limit)}`;
     case 'program':
       return `a new one, its rounds running with another agents' program than ${why.was}`;
     case 'model':
@@ -1027,6 +1028,15 @@ export function ranLast(run: Pick<Run, 'rounds'>): RanOn | null {
   }
   return null;
 }
+
+/// What a call's row says where the engine does not hold its result, as one of a tool whose results are not kept: that
+/// the result is in the message of the round given it, which `message` opens; or, where no round was given it yet,
+/// that.
+export const RESULT_NOT_KEPT = {
+  sent: 'its result is not kept: it is in the message of the round given it',
+  message: 'the message that gave its result',
+  none: 'its result is not kept, and no round was given it yet',
+} as const;
 
 /// A call's state in words: when it was made and, once it has one, when its result came; a call with no result of a
 /// run that was abandoned was withdrawn with it.

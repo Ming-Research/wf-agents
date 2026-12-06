@@ -1,17 +1,17 @@
 // The Settings view: the installation's settings as their file writes them, key by key. First what the page changes
 // (the language the owner reads, the agents' program the rounds run with, each program's model for each level and the
 // context at which it compacts a session of the level, the prices of each model of a program that reports no cost of
-// its rounds, the highest level an item may be at and the highest one round may run at, and how many rounds run at
-// once), each as a box, and the
+// its rounds, and the highest level an item may be at and the highest one round may run at), each as a box, and the
 // accounts the agents run under, which are the engine's own state and change at once; then what only the file changes,
 // table by table, each key with its value as written. Beside a value the engine runs at another, which it does until it
-// starts again, since it reads the file as it starts, is the value it runs with; but the slots, which a save gives the
-// engine at once.
+// starts again, since it reads the file as it starts, is the value it runs with; but a project's slots, which a save
+// gives the engine at once.
 // Save, the one action the view is for, writes what changed into the file, its comments and layout kept, and commits
 // it where the file's directory keeps it in git; what the engine would refuse is refused before anything is written,
 // in the engine's words. What the owner typed and did not save is kept in the browser, key by key, through a reload, a
-// read of the file anew and a save refused. After the installation's, a section for each project: its tables of the
-// file, then its own declaration, which the page does not change, as the engine holds it. Last, once the file is read
+// read of the file anew and a save refused. After the installation's, a section for each project: what the page
+// changes of it, its slots, how many rounds of its works run at once, as a box beside the project; its tables of the
+// file; then its own declaration, which the page does not change, as the engine holds it. Last, once the file is read
 // or could not be, the accent the page is drawn in, which is no setting of the file: kept in this browser as light or
 // dark is, and taken as it is picked.
 
@@ -59,6 +59,9 @@ interface Changeable {
   /// Whether the page opened it beside a key typed, which is written with it: a price of a model a level is changed to
   /// that the file gives no price of ([`opened`]).
   opened?: boolean;
+  /// The project whose table holds it, by the project's name: it is shown in the project's section, beside the project;
+  /// none for a key of the installation's own tables.
+  project?: string;
 }
 
 /// A value as TOML writes it, as the box shows it: a string without its quotes.
@@ -76,25 +79,29 @@ export function unquoted(text: string): string {
 
 const joined = (table: string, key: string) => (table === '' ? key : `${table}.${key}`);
 
-/// The keys the page changes, in the order the file has them.
+/// The keys the page changes, in the order the file has them: the installation's own, then each project's, with the
+/// project.
 export function changeables(page: SettingsPage): Changeable[] {
-  return page.tables.flatMap((t) =>
-    t.keys.flatMap((k) =>
-      k.change === null
-        ? []
-        : [
-            {
-              key: joined(t.name, k.key),
-              change: k.change,
-              // default: a key the file leaves out has in its box what runs, or nothing; `leftOut` and `running` go
-              // with it, so nothing is said as written that is not.
-              value: unquoted(k.written ?? k.running ?? ''),
-              running: k.running,
-              leftOut: k.written === null,
-            },
-          ],
-    ),
-  );
+  const of = (tables: SettingsTable[], project?: string): Changeable[] =>
+    tables.flatMap((t) =>
+      t.keys.flatMap((k) =>
+        k.change === null
+          ? []
+          : [
+              {
+                key: joined(t.name, k.key),
+                change: k.change,
+                // default: a key the file leaves out has in its box what runs, or nothing; `leftOut` and `running` go
+                // with it, so nothing is said as written that is not.
+                value: unquoted(k.written ?? k.running ?? ''),
+                running: k.running,
+                leftOut: k.written === null,
+                ...(project === undefined ? {} : { project }),
+              },
+            ],
+      ),
+    );
+  return [...of(page.tables), ...page.projects.flatMap((p) => of(p.tables, p.name))];
 }
 
 /// A key as TOML writes it in a dotted key: bare where it may be, else quoted, as the engine writes it.
@@ -201,13 +208,17 @@ function stillChanged(draft: Draft, keys: Changeable[]): Draft {
 /// What a request said: done, with what, or refused, with why.
 type Said = { ok: true; saved: Saved; keys: string[] } | { ok: false; why: string } | null;
 
-/// The key whose saved value the engine takes at once; every other waits for the engine to start again.
-const AT_ONCE = 'agents.slots';
+/// Whether the engine takes a key's saved value at once: a project's slots, `projects.<name>.slots`; every other key
+/// waits for the engine to start again.
+export function atOnce(key: string): boolean {
+  return /^projects\.("[^"]*"|[A-Za-z0-9_-]+)\.slots$/.test(key);
+}
 
 /// What a save says of when the engine takes what it saved, by the keys it set.
 function takes(keys: string[]): string {
-  if (!keys.includes(AT_ONCE)) return 'The engine takes it as it starts again.';
-  return keys.length === 1
+  const now = keys.filter(atOnce);
+  if (now.length === 0) return 'The engine takes it as it starts again.';
+  return now.length === keys.length
     ? 'The engine runs with it now.'
     : 'The engine runs with the slots now, and takes the rest as it starts again.';
 }
@@ -336,26 +347,11 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
         )}
         <PanelPart label="Changed here">
           <ViewTable heads={['Key', 'Value', 'The engine runs with']} label="The settings the page changes">
-            {keys.map((c) => (
-              <tr key={c.key}>
-                <td className="mono">{c.key}</td>
-                <td>
-                  <ValueBox c={c} value={valueOf(c)} choices={choicesOf(c, page)} onChange={(v) => set(c.key, v)} />
-                </td>
-                <td
-                  className="mono muted"
-                  title={
-                    c.key === AT_ONCE
-                      ? 'The engine runs with this now: a save here gives it at once'
-                      : 'The engine reads the file as it starts, and runs with what it read until it starts again'
-                  }
-                >
-                  {/* default: a key the engine runs as the file says is blank in the column of what runs. */}
-                  {c.running ?? ''}
-                  {c.opened === true ? 'written with the model' : c.leftOut && ' · left out of the file'}
-                </td>
-              </tr>
-            ))}
+            {keys
+              .filter((c) => c.project === undefined)
+              .map((c) => (
+                <KeyRow key={c.key} c={c} value={valueOf(c)} choices={choicesOf(c, page)} onChange={(v) => set(c.key, v)} />
+              ))}
           </ViewTable>
           {problems.length > 0 && (
             <ul className="failed" role="alert">
@@ -384,11 +380,51 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
           ))}
         </PanelPart>
         {page.projects.map((p) => (
-          <ProjectPart key={p.name} project={p} file={fileName} declarationFile={page.declarationFile} />
+          <ProjectPart
+            key={p.name}
+            project={p}
+            file={fileName}
+            declarationFile={page.declarationFile}
+            changed={keys
+              .filter((c) => c.project === p.name)
+              .map((c) => (
+                <KeyRow key={c.key} c={c} value={valueOf(c)} choices={choicesOf(c, page)} onChange={(v) => set(c.key, v)} />
+              ))}
+          />
         ))}
         <AccentPart />
       </main>
     </>
+  );
+}
+
+/// A row of a key the page changes: the key, the box its value is typed or picked in, and what the engine runs with,
+/// beside which the page says whether a save gives it to the engine at once.
+function KeyRow({ c, value, choices, onChange }: {
+  c: Changeable;
+  value: string;
+  choices: string[] | null;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <tr>
+      <td className="mono">{c.key}</td>
+      <td>
+        <ValueBox c={c} value={value} choices={choices} onChange={onChange} />
+      </td>
+      <td
+        className="mono muted"
+        title={
+          atOnce(c.key)
+            ? 'The engine runs with this now: a save here gives it at once'
+            : 'The engine reads the file as it starts, and runs with what it read until it starts again'
+        }
+      >
+        {/* default: a key the engine runs as the file says is blank in the column of what runs. */}
+        {c.running ?? ''}
+        {c.opened === true ? 'written with the model' : c.leftOut && ' · left out of the file'}
+      </td>
+    </tr>
   );
 }
 
@@ -455,17 +491,23 @@ function FileTable({ table }: { table: SettingsTable }) {
   );
 }
 
-/// A project's section, named by the project: what the installation's file holds of it, table by table as the file's
-/// other tables are shown; then, under the name of the file it declares itself in, its declaration as the engine read it
-/// from the project's main as it started, table by table, each key with its value as written; or why the engine holds
-/// the project, in the engine's words; or that the engine read none, the file not naming the project as it started.
-function ProjectPart({ project: p, file, declarationFile }: {
+/// A project's section, named by the project: the rows of what the page changes of it, its slots, beside the project;
+/// what the installation's file holds of it, the rest of its tables, table by table as the file's other tables are shown;
+/// then, under the name of the file it declares itself in, its declaration as the engine read it from the project's main
+/// as it started, table by table, each key with its value as written; or why the engine holds the project, in the
+/// engine's words; or that the engine read none, the file not naming the project as it started.
+function ProjectPart({ project: p, file, declarationFile, changed }: {
   project: ProjectSettings;
   /// The name of the installation's file.
   file: string;
   declarationFile: string;
+  /// The rows of the keys of the project's tables the page changes.
+  changed: ReactNode[];
 }) {
   const d = p.declaration;
+  const fileOnly = p.tables
+    .map((t) => ({ ...t, keys: t.keys.filter((k) => k.change === null) }))
+    .filter((t) => t.keys.length > 0);
   return (
     <PanelPart
       label={
@@ -474,10 +516,18 @@ function ProjectPart({ project: p, file, declarationFile }: {
         </span>
       }
     >
-      {p.tables.length > 0 && (
+      {changed.length > 0 && (
+        <>
+          <h4 className="view-sub label">Changed here</h4>
+          <ViewTable heads={['Key', 'Value', 'The engine runs with']} label={`The settings of ${p.name} the page changes`}>
+            {changed}
+          </ViewTable>
+        </>
+      )}
+      {fileOnly.length > 0 && (
         <>
           <h4 className="view-sub label">Changed in {file} only</h4>
-          {p.tables.map((t) => (
+          {fileOnly.map((t) => (
             <FileTable key={t.name} table={t} />
           ))}
         </>

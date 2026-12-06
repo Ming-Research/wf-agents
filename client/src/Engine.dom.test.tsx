@@ -19,7 +19,13 @@ afterEach(() => {
 
 /// An engine with works going on and none paused together, with these parts of it changed.
 function engineWith(part: Partial<EngineState> = {}): EngineState {
-  return { slots: 3, taken: 1, going: 5, pausedTogether: { byOwner: 0, byEngine: 0, since: null }, keepWarm: true, ...part };
+  return {
+    slots: [{ project: 'wf', slots: 3, taken: 1 }],
+    going: 5,
+    pausedTogether: { byOwner: 0, byEngine: 0, since: null },
+    keepWarm: true,
+    ...part,
+  };
 }
 
 /// The bar's engine part, on an engine that stands so, and the fixtures' items; the acts the owner does on it are given
@@ -51,6 +57,23 @@ async function drawn(engine: EngineState, acts: EngineAct[] = []): Promise<HTMLE
 }
 
 describe("the bar's engine part", () => {
+  // Reference: the design `the-architect-in-the-flow`, "Slots": each project has its own number of slots. The bar says
+  // the slots of every project together, and each project's own on pointing at them, so that a project whose slots are
+  // all taken is not hidden by another's that are free.
+  it("says the slots of every project together, and each project's own on pointing at them", async () => {
+    const drawnEngine = await drawn(
+      engineWith({
+        slots: [
+          { project: 'firn', slots: 1, taken: 1 },
+          { project: 'wf', slots: 3, taken: 0 },
+        ],
+      }),
+    );
+    const slots = [...drawnEngine.querySelectorAll('.engine span.muted')].find((s) => s.textContent?.startsWith('Slots'));
+    expect(slots?.textContent).toBe('Slots 1/4');
+    expect(slots?.getAttribute('title')).toContain('firn 1/1, wf 0/3');
+  });
+
   // The stop is asked for on the command line alone: the bar only says that it stands, where the engine's state is
   // said, drawn as a pause the rounds finish under, and offers nothing to stop with.
   it('says the engine is stopping while a stop stands, with the rounds it waits for, and offers no stop', async () => {

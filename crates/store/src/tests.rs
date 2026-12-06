@@ -1,10 +1,11 @@
-//! The tests of what only the inside of the crate shows: how the statements the store keeps in its connection are run.
+//! The tests of what only the inside of the crate shows: how the statements the store keeps in its connection are run,
+//! and what a scope of writes does when the database ends its transaction by itself.
 
 use std::cell::Cell;
 
 use work::{Time, Work};
 
-use crate::{Dependents, First, Storage, Store};
+use crate::{Dependents, Fault, First, Scoping, Storage, Store};
 
 thread_local! {
     /// How often SQLite compiled again, at a run, a statement the store keeps ([`crate::cached`]), on this thread.
@@ -40,4 +41,42 @@ fn a_load_of_another_work_compiles_none_of_the_statements_the_store_keeps_again(
         store.load(work).expect("the work loads");
     }
     assert_eq!(RECOMPILED.with(Cell::get), 0, "statements compiled again at their runs");
+}
+
+/// Adds an item of this title, depending on nothing, with its work.
+fn add(store: &mut Store, title: &str) -> Result<(), Fault> {
+    let added = store.add(&item(title), "a flow", Time(1), &Work::default(), Dependents::default());
+    added.map(|_| ())
+}
+
+/// The titles of the items the store holds, in the order of their numbers.
+fn titles(store: &Store) -> Vec<String> {
+    let items = store.items().expect("the items are read");
+    items.into_iter().map(|item| item.title).collect()
+}
+
+// Where the database ends a scope's transaction by itself, as it does on some faults, nothing more is written in the
+// scope, since it would be kept alone, outside it; the scope's commit is refused, as none of its writes was kept, and a
+// rollback of a scope within it is refused too, as the writes of the scope around it are lost with it. Once the scopes
+// are closed, each write is kept alone again. The test ends the transaction itself, as the database would. Fails where a
+// write after the loss is kept as though the scope held it, or a commit of the lost scope is taken as done.
+#[test]
+fn a_scope_whose_transaction_the_database_ended_writes_nothing_more_and_does_not_commit() {
+    let mut store = Store::in_memory().expect("the store opens");
+    store.open_scope().expect("the scope opens");
+    add(&mut store, "in the scope").expect("the item is added in the scope");
+    store.db.execute_batch("ROLLBACK").expect("the transaction ends");
+    assert_eq!(add(&mut store, "after"), Err(Fault::Scope(Scoping::Lost)));
+    assert_eq!(store.commit_scope(), Err(Fault::Scope(Scoping::Lost)));
+    assert_eq!(titles(&store), Vec::<String>::new());
+    store.open_scope().expect("the outer scope opens");
+    store.open_scope().expect("the inner scope opens");
+    add(&mut store, "in the inner scope").expect("the item is added in the inner scope");
+    store.db.execute_batch("ROLLBACK").expect("the transaction ends");
+    assert_eq!(store.roll_back_scope(), Err(Fault::Scope(Scoping::Lost)));
+    store
+        .roll_back_scope()
+        .expect("the outer scope is rolled back, as the database left it");
+    add(&mut store, "alone").expect("the item is added alone");
+    assert_eq!(titles(&store), ["alone"]);
 }

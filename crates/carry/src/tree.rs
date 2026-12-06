@@ -64,11 +64,12 @@ fn makes_a_version(last: Option<&Version>, now: &Version) -> bool {
     }
 }
 
-/// The name, as git takes it, of the design tree in this directory of the checkout at the head of the work's branch,
-/// whatever the worktree has checked out: what the read of the branch asks git for beside the branch's head, so that
-/// one start of git answers both.
-pub(crate) fn at_head(place: &Place, tree: &str) -> String {
-    format!("{}:{}", place.reference(), tree.trim_end_matches('/'))
+/// The name, as git takes it, of the design tree in this directory of the checkout at `at`, the head of the work's
+/// branch whatever the worktree has checked out, or, of a work that follows main, the commit its directory holds
+/// (`crate::branch::read_at`): what the read of the branch asks git for beside that commit, so that one start of git
+/// answers both.
+pub(crate) fn at_head(at: &str, tree: &str) -> String {
+    format!("{at}:{}", tree.trim_end_matches('/'))
 }
 
 /// The content of the new version the work's branch makes of the design tree after `last`, the latest there is, where it

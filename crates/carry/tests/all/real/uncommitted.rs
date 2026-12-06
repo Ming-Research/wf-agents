@@ -26,7 +26,7 @@ async fn a_build_that_leaves_a_tracked_file_changed_and_not_committed_is_sent_ba
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let kept = real.work(work);
     let build = real.run_of(work, "build");
@@ -52,7 +52,7 @@ async fn a_build_that_leaves_a_file_git_does_not_track_is_not_sent_back() {
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let kept = real.work(work);
     let build = real.run_of(work, "build");
@@ -72,7 +72,7 @@ async fn a_build_that_leaves_a_merge_not_committed_is_sent_back_until_it_finishe
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let kept = real.work(work);
     let build = real.run_of(work, "build");
@@ -99,7 +99,7 @@ async fn a_build_that_asks_for_a_call_with_a_tracked_file_changed_is_held_to_it_
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let kept = real.work(work);
     let runs: Vec<RunId> = (kept.records.started.iter())
@@ -135,7 +135,7 @@ async fn a_review_that_leaves_a_tracked_file_changed_is_not_sent_back() {
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let kept = real.work(work);
     let review = real.run_of(work, "review");
@@ -158,7 +158,7 @@ async fn a_cache_left_in_the_worktree_stops_neither_the_check_nor_the_merge_and_
     };
     let mut real = Real::open(On::Acts, fake, None, "test ! -e cache.txt && test -e greeting.txt");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work)) || real.failures > 0 || real.holds > 0)
         .await;
     assert_eq!(real.decision(work), Decision::Ended(End::Merged));
@@ -188,7 +188,7 @@ async fn a_directory_the_check_command_leaves_read_only_does_not_hold_the_work_b
         "mkdir sealed && touch sealed/entry && chmod a-w sealed",
     );
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work)) || real.failures > 0 || real.holds > 0)
         .await;
     assert_eq!(real.decision(work), Decision::Ended(End::Merged));

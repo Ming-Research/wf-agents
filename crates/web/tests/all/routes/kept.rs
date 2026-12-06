@@ -126,7 +126,7 @@ fn kept_on(
     script.slots = script.slots.or(Some(8));
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let mut carriers = Scripted::new(script).carriers();
+    let mut carriers = Scripted::new(script).carriers(&crate::routes::projects());
     let looking = Arc::new(Looking {
         acts: carriers.acts.clone(),
         asked: AtomicUsize::new(0),

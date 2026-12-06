@@ -19,8 +19,8 @@
 //! - [`DoingPage`], [`Done`]: what the agent of a round did, as its carrier keeps it as it comes.
 //! - [`ChangesPage`], [`DiffPage`]: what a work changed, as git in its project's repository says.
 //! - [`Act`], [`NewItem`]: what the owner does on the pages.
-//! - [`Engine`], [`EngineAct`]: the engine as a whole, its slots, the works paused together and whether the sessions of
-//!   works that wait are kept warm, and what the owner does to it.
+//! - [`Engine`], [`EngineAct`]: the engine as a whole, the slots of each project ([`ProjectSlots`]), the works paused
+//!   together and whether the sessions of works that wait are kept warm, and what the owner does to it.
 //!
 //! A work whose records name what it does not hold, which the engine never writes, is not shown as something it is
 //! not: making its view gives [`Broken`], saying what is missing.
@@ -55,6 +55,31 @@ pub struct Items {
     /// the works' own.
     #[serde(default)]
     pub waits: Vec<InstallationWait>,
+}
+
+/// What waits on the owner in one project, from the one list the page counts (principle one-count-of-what-waits): each
+/// wait of the works of the project's items, by item in the order of their numbers and, within a work, in the order it
+/// waits for them; and what the whole installation waits on the owner for, which is of no project and stands beside
+/// every project's. The Console counts a project's by the same rule, the waits of the project's works
+/// (`client/src/console/index.tsx`, `waitingCount`), and the bar adds the installation's to every work's.
+pub struct OwnerWaits<'a> {
+    pub works: Vec<(&'a Item, &'a Wait)>,
+    pub installation: &'a [InstallationWait],
+}
+
+/// What waits on the owner in the project, from these items and what the whole installation waits on the owner for
+/// ([`OwnerWaits`]); of the items of no project where `project` is none.
+pub fn waiting_on_owner<'a>(
+    items: &'a [Item],
+    installation: &'a [InstallationWait],
+    project: Option<&str>,
+) -> OwnerWaits<'a> {
+    let mut works: Vec<(&Item, &Wait)> = (items.iter())
+        .filter(|item| item.project.as_deref() == project)
+        .flat_map(|item| item.work.waits.iter().map(move |wait| (item, wait)))
+        .collect();
+    works.sort_by_key(|(item, _)| item.number);
+    OwnerWaits { works, installation }
 }
 
 /// One thing the whole installation waits on the owner for: a [`Wait`] that belongs to no work, and since when it has.
@@ -339,7 +364,8 @@ pub struct ItemChange {
     pub time: u64,
     #[serde(default)]
     pub why: Option<String>,
-    /// Who made it: the owner, or a session; none for a change kept before who made it was kept.
+    /// Who made it: the owner, a session or the architect of a project; none for a change kept before who made it was
+    /// kept.
     #[serde(default)]
     pub by: Option<work::Actor>,
     pub what: ItemChanged,
@@ -380,12 +406,16 @@ pub struct Summary {
     /// shows as a deliverable rather than as a work.
     #[serde(default)]
     pub delivers: bool,
+    /// Its flow says that its items stand at a root of their project's tree (`root = true` in its `flow.toml`), as the
+    /// version it is on has it: its item needs no item of its project over it.
+    #[serde(default)]
+    pub root: bool,
     pub added: u64,
-    /// Whether a person or the engine paused the work (a person is the owner or a session, `paused_by` says which),
-    /// where it is paused: no round of it begins but those of a run that answers a note, a
+    /// Whether a person or the engine paused the work (a person is the owner, a session or the architect of a project,
+    /// `paused_by` says which), where it is paused: no round of it begins but those of a run that answers a note, a
     /// person's words to its cell. A round under way goes on, and what it hands in is taken.
     pub paused: Option<Pauser>,
-    /// Which person paused it, where a person did and it was kept: the owner, or a session.
+    /// Which person paused it, where a person did and it was kept: the owner, a session or the architect of a project.
     #[serde(default)]
     pub paused_by: Option<work::Actor>,
     /// The batch its pause was written in, where it was one of the pauses of a press of Pause all or of the engine's
@@ -667,10 +697,10 @@ pub enum Now {
     /// The engine could not work out what the work does now, and says why in the words of what it could not read; the
     /// engine goes on with the work, and the rest of the summary is as worked out.
     Broken { words: String },
-    /// It has ended: its last cell, the merge, has a record; or its item was ended as merged by a pull request outside
-    /// the engine, which is said by a step of the history ([`Step::MergedOutside`]). At this time, the merge's finish or
-    /// the end outside ([`decide::ended_at`]); none where its records hold no such entry, as of a work that ended before
-    /// the engine kept its versions and kept no run.
+    /// It has ended: a cell that ends it, the merge, has a record; or its item was ended as merged by a pull request
+    /// outside the engine, which is said by a step of the history ([`Step::MergedOutside`]). At this time, the merge's
+    /// finish or the end outside ([`decide::ended_at`]); none where its records hold no such entry, as of a work that
+    /// ended before the engine kept its versions and kept no run.
     Merged { time: Option<u64> },
     /// It has ended: its item was cancelled, at this time, the cancel's that stands; none where its records hold no
     /// cancel.
@@ -840,8 +870,8 @@ pub enum Waited {
     /// The cell's last runs, this many in a row, each asked for calls and dealt with nothing, and it would be entered
     /// again for their results: the owner lets it go on or cancels the work.
     Calls { runs: u32 },
-    /// A free slot: as many rounds of agents are under way as the engine has slots, and the engine gives it the first
-    /// that comes free, in its order.
+    /// A free slot of its project: as many rounds of agents of the project's works are under way as the project has
+    /// slots, and the engine gives it the first that comes free, in its order.
     Slot {},
     /// The wait every work shares: the cell's agent's round does not begin until it is over.
     Agents { outage: Outage },
@@ -884,8 +914,8 @@ pub enum Maker {
 }
 
 /// Who paused a work: a person, or the engine itself. `Owner` is the wire name the page reads and means any person, the
-/// owner or a session; which one is `Summary::paused_by` and the step's `actor`. The name stays until the page shows who
-/// made each act (#414), which changes the page's reading of it with it.
+/// owner, a session or the architect of a project; which one is `Summary::paused_by` and the step's `actor`. The name
+/// stays until the page shows who made each act (#414), which changes the page's reading of it with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Pauser {
@@ -1417,12 +1447,15 @@ pub enum Step {
         #[serde(default)]
         actor: Option<work::Actor>,
     },
-    /// The work was let on again.
+    /// The work was let on again, for this reason where whoever let it on gave one. Which person did is `actor`, where
+    /// it was kept.
     Resumed {
         at: u64,
         time: u64,
         #[serde(default)]
         actor: Option<work::Actor>,
+        #[serde(default)]
+        why: Option<String>,
     },
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
     Cancelled {
@@ -1462,8 +1495,9 @@ pub enum Step {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum SessionWhy {
-    /// The context of the line's session, as its last round ended, was past the limit the engine held it to, in
-    /// tokens: of the records kept before no session is begun for its size.
+    /// The context of the line's session, as its last round ended, reached the installation's number, in tokens, its
+    /// line's file saying that its session is not compacted; the records kept before hold sessions begun for a size
+    /// past a limit the engine held every line to.
     Limit { context: u64, limit: u64 },
     /// The line's rounds run with another agents' program than this one, which the session was begun with.
     Program { was: String },
@@ -1801,8 +1835,14 @@ pub struct HaltRow {
     pub made: u64,
     /// When it had its result; none while it has none.
     pub done: Option<u64>,
-    /// How long its result is, in characters.
+    /// How long its result is, in characters; none while it has none, and none where the work does not hold its
+    /// result, as one of a tool whose results are not kept once the engine read the work from the store again.
     pub chars: Option<usize>,
+    /// Where the call has its result and the work does not hold it, the try of a round whose message gave the result,
+    /// as the records of what was filled into the sessions say: the page shows the result as that message gave it.
+    /// None, and left out, where the work holds the result, or no try was given it yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_in: Option<TryOf>,
     /// How long a call of a tool took, or has taken so far while it has no result, in milliseconds, against the line
     /// of the calls of its tool as it stood when it was made. Worked out for a work's page only.
     #[serde(default)]
@@ -1812,6 +1852,15 @@ pub struct HaltRow {
     /// result. Worked out for a work's page only.
     #[serde(default)]
     pub size: Option<Against>,
+}
+
+/// A try of a round of a run, the round's first being one and the try's first in its round being one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TryOf {
+    pub run: u64,
+    pub round: usize,
+    pub attempt: usize,
 }
 
 /// How a run ended.
@@ -2153,7 +2202,9 @@ pub struct HaltPage {
     pub halt: u64,
     pub what: Halt,
     /// Its result, as the work reads it (`work::Work::result_text`): of a call of `version`, the version's content;
-    /// none while it has none.
+    /// none while it has none, and none where the work does not hold it, as of a tool whose results are not kept once
+    /// the engine read the work from the store again: the call's row says which try was given it
+    /// ([`HaltRow::sent_in`]).
     pub result: Option<String>,
 }
 
@@ -2190,8 +2241,11 @@ pub enum Act {
         #[serde(default)]
         waits_for: Vec<u64>,
     },
-    /// Lets the work on again.
-    Resume {},
+    /// Lets the work on again, saying why where a reason is given: the owner's page gives none.
+    Resume {
+        #[serde(default)]
+        why: Option<String>,
+    },
     /// Cancels the work's item, saying why where a reason is given, such as the item it was joined into.
     Cancel {
         #[serde(default)]
@@ -2378,23 +2432,22 @@ pub struct NewItem {
     /// as a root.
     #[serde(default)]
     pub under: Vec<u64>,
-    /// Whether it is added as a root of the tree, named with the owner, which only an item whose flow has no cell of an
-    /// agent's may be.
+    /// Whether it is added as a root of the tree, which only an item whose flow says its items stand at a root
+    /// (`root = true` in its `flow.toml`) may be.
     #[serde(default)]
     pub root: bool,
 }
 
-/// The engine as a whole: the program it runs, its slots, the works paused together, and the stop it was asked for.
+/// The engine as a whole: the program it runs, the slots of each project, the works paused together, and the stop it
+/// was asked for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Engine {
     /// The launch of the engine that answers: none where an engine too old to say answers.
     #[serde(default)]
     pub running: Option<Running>,
-    /// How many rounds of agents may go on at once.
-    pub slots: u64,
-    /// How many are under way; more than there are slots where the slots were fewer when the engine started again.
-    pub taken: u64,
+    /// The slots of each project, in the order of the projects' names.
+    pub slots: Vec<ProjectSlots>,
     /// How many works are going on: not ended, and not paused, so that Pause all has something to pause.
     pub going: u64,
     /// The works that stand paused in a batch, which Start all lets on.
@@ -2406,6 +2459,34 @@ pub struct Engine {
     /// is under way has, or at once.
     #[serde(default)]
     pub stopping: Option<Stopping>,
+}
+
+/// The slots of a project: how many rounds of agents of its works may go on at once, and how many are under way, more
+/// than there are slots where the slots were fewer when the engine started again or were made fewer since.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectSlots {
+    pub project: String,
+    pub slots: u64,
+    pub taken: u64,
+}
+
+impl ProjectSlots {
+    /// The slots of each project as the driver holds them, in the order of the projects' names.
+    pub fn of(driver: &Driver) -> Vec<ProjectSlots> {
+        (driver.slots().into_iter())
+            .map(|(project, slots)| ProjectSlots {
+                project,
+                slots: slots.slots as u64,
+                taken: slots.taken as u64,
+            })
+            .collect()
+    }
+
+    /// How many of the project's slots are free: none where as many are taken as there are, or more.
+    pub fn free(&self) -> u64 {
+        self.slots.saturating_sub(self.taken)
+    }
 }
 
 /// The launch of the engine that answers: the program it runs, as the program says its version and the commit it was
@@ -2809,6 +2890,7 @@ impl Summary {
             item: kept.head.item.0,
             flow: kept.head.flow.clone(),
             delivers: delivers(kept),
+            root: root(kept),
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
             paused_by: decide::pause(&work.records)
@@ -2862,6 +2944,7 @@ impl Summary {
             item: kept.head.item.0,
             flow: kept.head.flow.clone(),
             delivers: delivers(kept),
+            root: root(kept),
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
             paused_by: decide::pause(&work.records)
@@ -2920,7 +3003,7 @@ impl Summary {
 /// The pull request the work made itself, the latest: none for a work whose item was ended as merged outside the
 /// engine, whose own pull request the engine closed, and whose pull request is the one that merged it, read from the
 /// host ([`Summary::saw`]).
-fn own_pull(work: &Work) -> Option<Pull> {
+pub(crate) fn own_pull(work: &Work) -> Option<Pull> {
     if work.records.merged_outside().is_some() {
         return None;
     }
@@ -3788,10 +3871,13 @@ impl WorkPage {
                     actor: actor_of(work, pause.at).filter(|_| pause.by == decide::Pauser::Person),
                 }
             } else {
+                // A letting on has no reason among the records: one given is kept with who let the work on.
+                let acted = work.acted_for(pause.at).filter(|_| pause.by == decide::Pauser::Person);
                 Step::Resumed {
                     at,
                     time,
-                    actor: actor_of(work, pause.at).filter(|_| pause.by == decide::Pauser::Person),
+                    actor: acted.map(|acted| acted.by.clone()),
+                    why: acted.and_then(|acted| acted.why.clone()),
                 }
             });
         }
@@ -4015,7 +4101,7 @@ impl Act {
                 why,
                 waits_for: waits_for.into_iter().map(ItemNumber).collect(),
             },
-            Act::Resume {} => service::Act::Resume,
+            Act::Resume { why } => service::Act::Resume { why },
             Act::Cancel { why } => service::Act::Cancel { why },
             Act::Answer {
                 question,
@@ -4095,15 +4181,13 @@ impl PausedTogether {
 impl Engine {
     /// The engine as the driver holds it.
     pub fn of(driver: &Driver) -> Engine {
-        let slots = driver.slots();
         let launched = driver.launched();
         Engine {
             running: Some(Running {
                 program: launched.program.clone(),
                 since: launched.at.0,
             }),
-            slots: slots.slots as u64,
-            taken: slots.taken as u64,
+            slots: ProjectSlots::of(driver),
             going: driver.works_going_on() as u64,
             paused_together: PausedTogether::of(driver.paused_together()),
             keep_warm: driver.keeping_warm(),
@@ -4219,6 +4303,12 @@ fn writer_of(kept: Kept<'_>, block: &BlockId, version: &VersionView) -> Result<W
     })
 }
 
+/// Whether the work's flow says its items stand at a root, as the version the work is on has it; a work on none kept is
+/// on a flow kept before any flow said so, and its item stands at none.
+fn root(kept: Kept<'_>) -> bool {
+    (kept.on.outline()).is_some_and(|outline| outline.root)
+}
+
 /// Whether the work's flow only delivers, no cell of it an agent's, as the version the work is on has it. Of a work on
 /// none kept, whether its flow only delivers is not known, and it is taken as a work of its own, whose row is drawn:
 /// taken for a deliverable, its row would be hidden.
@@ -4308,6 +4398,22 @@ fn wait_obstacle(work: &Work, wait: HaltId) -> Option<Obstacle> {
         }) => Some(Obstacle::of(hindrance.obstacle)),
         _ => None,
     }
+}
+
+/// The first try of a round whose message gave the result of the call, where the work does not hold the result: what
+/// was filled into its session, as its records keep it, holds the call's result. None where the work holds the result,
+/// or no try was given it yet.
+fn sent_in(work: &Work, halt: HaltId) -> Option<TryOf> {
+    if work.results.contains_key(&halt) {
+        return None;
+    }
+    let filled = (work.filled.iter())
+        .find(|f| (f.fills.iter()).any(|fill| matches!(fill, FillOf::Results(halts) if halts.contains(&halt))))?;
+    Some(TryOf {
+        run: filled.run.0,
+        round: filled.round,
+        attempt: filled.attempt,
+    })
 }
 
 /// What the halt is.
@@ -4535,6 +4641,7 @@ pub(crate) fn runs(kept: Kept<'_>) -> Result<Vec<Run>, Broken> {
                 made: time(work, halted.at)?,
                 done: done.map(|done| time(work, done.at)).transpose()?,
                 chars: work.result_text(halted.halt).map(|result| result.chars().count()),
+                sent_in: done.and_then(|_| sent_in(work, halted.halt)),
                 time: None,
                 size: None,
             });
@@ -5141,6 +5248,10 @@ pub(crate) mod tests {
                 .collect(),
             files: test_support::texts(&[
                 (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                (
+                    &flow::act_file("merge"),
+                    include_str!("../../../flow/agents/acts/merge.toml"),
+                ),
                 ("lines/main.toml", ""),
                 ("blocks/request.toml", "from = \"owner\"\n"),
                 ("blocks/text.toml", ""),
@@ -5313,8 +5424,14 @@ pub(crate) mod tests {
             ("blocks/request.toml", "from = \"owner\"\n"),
             ("blocks/main.toml", "from = \"main\"\n"),
             ("blocks/text.toml", ""),
-            ("blocks/write_questions.toml", "from = \"answer\"\n"),
-            ("blocks/write_words.toml", "from = \"words\"\n"),
+            (
+                "blocks/write_questions.toml",
+                "from = \"answer\"\nrecords_entries = true\ninterrupts = true\n",
+            ),
+            (
+                "blocks/write_words.toml",
+                "from = \"words\"\nrecords_entries = true\ninterrupts = true\n",
+            ),
             ("blocks/merged.toml", "shown = true\n"),
         ];
         let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
@@ -5333,6 +5450,10 @@ pub(crate) mod tests {
         files.insert(
             flow::waits_file(),
             include_str!("../../../flow/agents/waits.toml").to_string(),
+        );
+        files.insert(
+            flow::act_file("merge"),
+            include_str!("../../../flow/agents/acts/merge.toml").to_string(),
         );
         let source = Source {
             flow: text.to_string(),
@@ -5365,10 +5486,22 @@ pub(crate) mod tests {
             ("blocks/main.toml", "from = \"main\"\n"),
             ("blocks/design.toml", ""),
             ("blocks/text.toml", ""),
-            ("blocks/design_questions.toml", "from = \"answer\"\n"),
-            ("blocks/design_words.toml", "from = \"words\"\n"),
-            ("blocks/write_questions.toml", "from = \"answer\"\n"),
-            ("blocks/write_words.toml", "from = \"words\"\n"),
+            (
+                "blocks/design_questions.toml",
+                "from = \"answer\"\nrecords_entries = true\ninterrupts = true\n",
+            ),
+            (
+                "blocks/design_words.toml",
+                "from = \"words\"\nrecords_entries = true\ninterrupts = true\n",
+            ),
+            (
+                "blocks/write_questions.toml",
+                "from = \"answer\"\nrecords_entries = true\ninterrupts = true\n",
+            ),
+            (
+                "blocks/write_words.toml",
+                "from = \"words\"\nrecords_entries = true\ninterrupts = true\n",
+            ),
             ("blocks/merged.toml", "shown = true\n"),
         ];
         let asks = |title: &str, block: &str, own: &str| {
@@ -5898,14 +6031,43 @@ pub(crate) mod tests {
 
     /// The flow of a deliverable item as the repository defines it (`flow/deliver`), whose one cell is the engine's.
     fn only_delivers() -> flow::Compiled {
+        delivering("deliver", false)
+    }
+
+    /// The flow of a deliverable item as the repository defines it, named `home`, as one whose items stand at a root
+    /// (`root = true`), which no flow of the repository says yet: the flow of a home the works of a test stand under.
+    fn home_flow() -> flow::Compiled {
+        delivering("home", true)
+    }
+
+    /// The flow of a deliverable item as the repository defines it, under this name, its items standing at a root where
+    /// `root` says so.
+    fn delivering(name: &str, root: bool) -> flow::Compiled {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
-        let source = flow::read(&dir).expect("the deliver flow is read");
+        let mut source = flow::read(&dir).expect("the deliver flow is read");
+        let named = format!("name = \"{name}\"\nroot = {root}");
+        source.flow = source.flow.replacen("name = \"deliver\"", &named, 1);
         let has = Has {
             sources: [driver::DEPENDENCIES.to_string()].into(),
             acts: ["deliver".to_string()].into(),
             ..Has::default()
         };
         compile(&source, &has).expect("the deliver flow compiles")
+    }
+
+    // Whether a work's flow says its items stand at a root is as the version it is on has it, and a work on none kept
+    // stands at none, no flow having said so then: the flow installed here says so, so that a reading of it fails both
+    // a work on an earlier version that does not say so and one on none kept. Fails where the page reads the root from
+    // the flow installed, or from a flow having no agent's cell. Milliseconds.
+    #[test]
+    fn a_work_stands_at_a_root_as_the_version_it_is_on_says_and_one_on_none_kept_at_none() {
+        let installed = home_flow();
+        let work = Work::default();
+        let stored = Stored::new(&installed.name);
+        let of = |on: &driver::On| root(stored.kept(&installed, on, &work));
+        assert!(of(&driver::On::installed_flow(&installed)));
+        assert!(!of(&earlier(flow::Outline::of(&only_delivers()))));
+        assert!(!of(&driver::On::NotKept { end: End::Merged }));
     }
 
     // What a round, a ping or a fork took is told in the kinds its record tells. Tokens a record does not tell apart
@@ -6593,8 +6755,8 @@ pub(crate) mod tests {
         let store = store::Store::in_memory().expect("the store is made");
         let (mut driver, _) = Driver::open(
             Box::new(store),
-            vec![flow, only_delivers()],
-            2,
+            vec![flow, home_flow()],
+            [("small".to_string(), 2)].into(),
             None,
             driver::ToolWords::default(),
             Time(1000),
@@ -6605,7 +6767,7 @@ pub(crate) mod tests {
             title: "Home".to_string(),
             level: "1".to_string(),
             project: "small".to_string(),
-            flow: "deliver".to_string(),
+            flow: "home".to_string(),
             why: Some("The work stands under it.".to_string()),
             root: true,
             ..driver::NewItem::default()
@@ -6829,9 +6991,9 @@ pub(crate) mod tests {
         }
     }
 
-    // A session begun for a reason the engine no longer gives (the owner's asking, a size past the limit, another
-    // account) is still in the records of a work kept before, and is given to the page as that reason, with what it
-    // says: the page words it as it did.
+    // A session begun for a reason the engine no longer gives (the owner's asking, another account), or for its size,
+    // which the engine gives now only for a line that is not compacted, is still in the records of a work kept before,
+    // and is given to the page as that reason, with what it says: the page words it as it did.
     #[test]
     fn a_session_begun_for_a_reason_the_engine_no_longer_gives_is_still_given_as_that_reason() {
         use serde_json::json;
@@ -7015,5 +7177,33 @@ pub(crate) mod tests {
         )));
         let said = serde_json::json!({ "kind": "paused", "at": "plan", "by": "owner", "ran": false, "why": null });
         assert!(!ran(read(said)));
+    }
+
+    // A call whose result the work does not hold, as one of a tool whose results are not kept once the engine read the
+    // work from the store again, names the first try whose message gave the result, as what was filled into the
+    // sessions says, so that the page shows the result as that message gave it; a call whose result the work holds, or
+    // that no try was given yet, names none. Fails where the page is left with neither the result nor where it was
+    // sent, or is sent to a message for a result it holds.
+    #[test]
+    fn a_call_whose_result_the_work_does_not_hold_names_the_try_whose_message_gave_it() {
+        let mut work = Work::default();
+        for (at, attempt) in [(5, 1), (6, 2)] {
+            work.filled.push(work::Filled {
+                at: Seq(at),
+                run: RunId(2),
+                round: 1,
+                attempt,
+                fills: vec![FillOf::Results(vec![HaltId(1)])],
+            });
+        }
+        let first = TryOf {
+            run: 2,
+            round: 1,
+            attempt: 1,
+        };
+        assert_eq!(sent_in(&work, HaltId(1)), Some(first));
+        assert_eq!(sent_in(&work, HaltId(3)), None, "no try was given it");
+        work.results.insert(HaltId(1), "rows".to_string());
+        assert_eq!(sent_in(&work, HaltId(1)), None, "the work holds it");
     }
 }

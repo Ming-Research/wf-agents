@@ -5,3 +5,6 @@ none = "Delivered, made of no other item."
 one = "Delivered, made of the item {item}."
 many = "Delivered, made of the items {items} and {last}."
 between = ", "
+
+# A cell this act carries out ends its work as its run finishes: the item is delivered once it has.
+ends_work = true

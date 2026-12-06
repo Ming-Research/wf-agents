@@ -1,0 +1,6 @@
+# What the engine's act `adopt` writes into the block its cell writes: the version of the block its cell watches that
+# its run began from, as it is, and after it the owner's answer that the test of an answer of its cell's condition
+# reads, which the act follows. Filled in a run: `{text}` that version whole; `{question}` the name of the question;
+# `{version}` the version of the question the owner answered, by its number among the versions of its cell's
+# questions; `{option}` the option the owner took, by its number, and `{does}` what that option does.
+text = "{text}\n\nThis follows the owner's answer to the question `{question}`, version {version}: option {option}, {does}."

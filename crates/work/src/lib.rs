@@ -8,7 +8,7 @@
 #[macro_use]
 extern crate test_support;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use decide::run::{Failure, Limit, Unmet};
 use decide::{BlockId, CellId, HaltId, Hindrance, Records, RunId, Seq, Who};
@@ -19,6 +19,7 @@ pub mod conversation;
 pub mod filled;
 pub mod flows;
 pub mod gave;
+pub mod made_again;
 pub mod measured;
 pub mod observations;
 pub mod remark;
@@ -31,6 +32,7 @@ pub use began_on::BeganOn;
 pub use filled::{Fill, FillFault, Filled};
 pub use flows::{OnFlow, Read, Version, version_of};
 pub use gave::{Gave, VERSION};
+pub use made_again::MadeAgain;
 pub use measured::{BesideKind, ForkBegan, Forked, Measured, Measures, Pinged, SpentBeside, unended_forks};
 pub use observations::Observed;
 pub use remark::Remark;
@@ -57,8 +59,17 @@ pub struct Work {
     pub back: BTreeMap<(RunId, usize), Back>,
     /// What each halt is.
     pub halts: BTreeMap<HaltId, Halt>,
-    /// The result of each halt that has one.
+    /// The result of each halt that has one, but of a call of a tool whose results are not kept once the work was read
+    /// from the store again: the records keep no text of those, which is held here only from the call's answer on, for
+    /// the rounds given it (module [`made_again`]).
     pub results: BTreeMap<HaltId, String>,
+    /// Each call that had its result and was made again, because the work did not hold its result, in order (module
+    /// [`made_again`]).
+    pub made_again: Vec<MadeAgain>,
+    /// The calls whose results brought in what the records hold nowhere else, as a read of the project's host does: the
+    /// records keep their text, whatever the files of their tools say of keeping results. Held in memory from the
+    /// answer on, until the text is kept; a work read from the store again holds the text itself, and none of these.
+    pub brought: BTreeSet<HaltId>,
     /// What each round that ended took, by its run and its number in the run, the first being one.
     pub spent: BTreeMap<(RunId, usize), Spent>,
     /// When each thing that happened was taken, in order: the first place given to its entries, and the time.
@@ -117,12 +128,24 @@ pub struct Work {
     pub acted: BTreeMap<Seq, Acted>,
 }
 
-/// Who does a thing to a work that a person does: the owner, on the owner's page, or a session, such as the architect's
-/// or the assistant's, by the name it gave itself to the command line.
+/// Who does a thing to a work that a person does: the owner, on the owner's page; a session, such as the assistant's, by
+/// the name it gave itself to the command line; or the architect of a project, an agent the engine runs. It is kept as
+/// JSON: the owner as `"Owner"`, a session as `{"Session":"NAME"}`, the architect as `{"Architect":{..}}`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Actor {
     Owner,
     Session(String),
+    /// The architect of a project, which is the work of the project's root item, with the run of that work and the call
+    /// of its round that asked for the thing. The engine names it from the call it carries out; no request can
+    /// ([`Actor::named`]).
+    Architect {
+        /// The project, by the name the installation's settings give it.
+        project: String,
+        /// The number of the work of the project's root item.
+        work: u64,
+        run: RunId,
+        call: HaltId,
+    },
 }
 
 /// The names a session may not give itself: `owner`, which says the owner's page, and the engine's own.
@@ -130,7 +153,7 @@ const NOT_A_SESSION: [&str; 2] = ["owner", "engine"];
 
 impl Actor {
     /// The actor a request names: `owner`, or `session:<name>`. A name that is `owner` or the engine's, that is empty,
-    /// or that holds a space or a control character, is refused, with why.
+    /// or that holds a space or a control character, is refused, with why. No request names the architect of a project.
     pub fn named(text: &str) -> Result<Actor, String> {
         if text == "owner" {
             return Ok(Actor::Owner);
@@ -150,18 +173,11 @@ impl Actor {
         }
         Ok(Actor::Session(name.to_string()))
     }
-
-    /// The way a request names the actor ([`Actor::named`]).
-    pub fn header(&self) -> String {
-        match self {
-            Actor::Owner => "owner".to_string(),
-            Actor::Session(name) => format!("session:{name}"),
-        }
-    }
 }
 
 /// Who did a thing to a work that a person did, and why where the thing has no reason of its own among the work's
-/// records: a text written to a block carries the reason given for it here, and every other thing keeps its own.
+/// records: a text written to a block and a letting on carry the reason given for them here, and every other thing
+/// keeps its own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Acted {
     pub by: Actor,
@@ -188,6 +204,8 @@ impl Work {
             back,
             halts,
             results,
+            made_again,
+            brought,
             spent,
             moments,
             sessions,
@@ -221,6 +239,8 @@ impl Work {
             back: back.clone(),
             halts: halts.clone(),
             results: results.clone(),
+            made_again: made_again.clone(),
+            brought: brought.clone(),
             spent: spent.clone(),
             moments: moments.clone(),
             sessions: sessions.clone(),
@@ -318,6 +338,7 @@ impl Work {
             .chain(self.kept_time.iter().map(|k| k.at))
             .chain(self.talked.iter().map(|t| t.at))
             .chain(self.remarks.iter().map(|r| r.at))
+            .chain(self.made_again.iter().map(|m| m.at))
     }
 
     /// When the entry at this place was added: the time of the thing that happened it belongs to. A place after the
@@ -1044,6 +1065,43 @@ mod tests {
         assert_eq!(work.tick(), Seq(7), "a message's place");
         assert_eq!(talk::latest(&work), 1);
         assert_eq!(talk::Who::Architect.other(), talk::Who::Owner);
+    }
+
+    // Who did a thing is kept as JSON. The owner and a session are written as rows were written before the architect of
+    // a project was kept, and such rows read as they did; the architect is written with its project, its work, and the
+    // run and call that asked, and reads back the same. Fails where an old row no longer reads or reads as another
+    // maker, where the owner or a session is written in a new form, or where the architect loses a part of itself.
+    #[test]
+    fn an_old_row_of_who_did_a_thing_reads_unchanged_and_the_architect_reads_back_whole() {
+        let old = [
+            (r#""Owner""#, Actor::Owner),
+            (r#"{"Session":"assistant"}"#, Actor::Session("assistant".to_string())),
+        ];
+        for (row, actor) in old {
+            assert_eq!(serde_json::from_str::<Actor>(row).expect("an old row reads"), actor);
+            assert_eq!(serde_json::to_string(&actor).expect("the actor is written"), row);
+        }
+        let architect = Actor::Architect {
+            project: "wf-agents".to_string(),
+            work: 7,
+            run: RunId(12),
+            call: HaltId(30),
+        };
+        let row = serde_json::to_string(&architect).expect("the architect is written");
+        assert_eq!(
+            row,
+            r#"{"Architect":{"project":"wf-agents","work":7,"run":12,"call":30}}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<Actor>(&row).expect("the architect reads"),
+            architect
+        );
+        // A request cannot name the architect: it names the owner or a session alone.
+        assert!(Actor::named("architect").is_err());
+        assert_eq!(
+            Actor::named("session:architect"),
+            Ok(Actor::Session("architect".to_string()))
+        );
     }
 
     // A remark is a place in the order of what happened as any other entry is; the last on a version stands for it, and

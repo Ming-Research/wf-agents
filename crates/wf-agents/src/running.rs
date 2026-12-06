@@ -30,10 +30,11 @@ use crate::carried;
 const HELD: &str = "engine.lock";
 
 /// What a flow run here may name: what every definition is compiled against. Of the sources, this process writes the
-/// driver's, whether the items an item depends on have merged or were cancelled, and `session`, as a line begins a new
-/// session or its session is compacted; a carrier writes `tree`, as it reads the design tree on the work's branch after
-/// a round that committed to it, and, with the real carriers, `main`, through the acts' watch of main. A block of a
-/// source that nothing has written yet stays unwritten, and a cell that reads one starts from no version of it.
+/// driver's, whether the items an item depends on have merged or were cancelled, that the owner started the work, the
+/// records of entries of a project's architect, and `session`, as a line one of whose cells is given it begins a new
+/// session; a carrier writes `tree`, as it reads the design tree on the work's branch after a round that committed to
+/// it, and, with the real carriers, `main`, through the acts' watch of main. A block of a source that nothing has
+/// written yet stays unwritten, and a cell that reads one starts from no version of it.
 fn has(dir: &Path) -> Has {
     crate::has(dir)
 }
@@ -171,6 +172,12 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 return ExitCode::FAILURE;
             }
         };
+        // The store keeps no text of a result of a tool whose file says its results are not kept: the records keep that
+        // each call was answered, and when. A script reads no tool's file, and its store keeps every result.
+        let store = match &with {
+            Read::Settings(_, beside, _) => store.not_keeping_results_of(beside.results_not_kept()),
+            Read::Script(_) => store,
+        };
         let levels = match &with {
             Read::Script(_) => script_levels(),
             Read::Settings(settings, ..) => match settings.levels() {
@@ -180,6 +187,34 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                     return ExitCode::FAILURE;
                 }
             },
+        };
+        // What works out the views of the tool `look` the loop answers a call of, by the page's code, where the files
+        // beside the flows have the tool: a file of it that gives no bounds keeps the engine from starting. A script
+        // reads no tool's file, and its engine has no such tool.
+        let views: Option<Arc<dyn service::Views>> = match &with {
+            Read::Script(_) => None,
+            Read::Settings(_, beside, _) => match beside.tools.get(service::LOOK) {
+                None => None,
+                Some(tool) => match web::look::Looking::new(tool.clone(), levels.clone()) {
+                    Ok(looking) => Some(Arc::new(looking)),
+                    Err(why) => {
+                        engine_log::say!("{why}");
+                        return ExitCode::FAILURE;
+                    }
+                },
+            },
+        };
+        // The tool `act`, whose batches the loop makes with the driver it holds, where the files beside the flows have
+        // it: the items it adds and changes are checked against the installation's levels. A script reads no tool's
+        // file, and its engine has no such tool.
+        let acting: Option<Arc<service::Acting>> = match &with {
+            Read::Script(_) => None,
+            Read::Settings(_, beside, _) => (beside.tools.get(driver::batch::ACT)).map(|tool| {
+                Arc::new(service::Acting {
+                    tool: tool.clone(),
+                    levels: levels.clone(),
+                })
+            }),
         };
         // What `wf-agents wait` goes by: the settings' table, or, for a script, which has no settings, what the
         // settings take where the table is left out.
@@ -195,7 +230,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         };
         // The projects an item may be added to: the settings'; a script's one, named as its file is.
         let projects = match &with {
-            Read::Script(_) => scripted,
+            Read::Script(_) => scripted.clone(),
             Read::Settings(settings, ..) => Projects::new(settings.projects.keys().cloned()),
         };
         // The checkout of the project whose repository holds the flows, for what the page shows an agent is sent,
@@ -218,8 +253,8 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         let launch = with.launch();
         // The settings as the page shows them, beside those the engine runs with; a script has none.
         let mut install: Option<web::settings::Install> = None;
-        let (carriers, watches): (Carriers, Vec<carry::ProjectWatch>) = match with {
-            Read::Script(script) => (Scripted::new(script).carriers(), Vec::new()),
+        let (mut carriers, watches): (Carriers, Vec<carry::ProjectWatch>) = match with {
+            Read::Script(script) => (Scripted::new(script).carriers(&scripted), Vec::new()),
             Read::Settings(settings, beside, _) => {
                 if let Some(file) = settings_file {
                     match installed(file, &settings) {
@@ -252,6 +287,8 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 }
             }
         };
+        carriers.views = views;
+        carriers.acting = acting;
         // Each flow the engine starts with: the page says what an agent is sent from its files, and its version beside
         // the files it reads.
         let installed: Vec<(String, Arc<Compiled>)> = (flows.iter())
@@ -1415,9 +1452,9 @@ mod tests {
     fn with_project(settings: &mut carry::Settings, dir: &Path, name: &str, declaration: Option<&str>, github: bool) {
         let mut project = if github {
             let table = format!(
-                "\n[projects.{name}]\nrepo = \"/the/repository\"\nmain = \"main\"\n\n[projects.{name}.github]\n\
-                 repository = \"owner/{name}\"\n\n[github_app]\napp_id = 1\ninstallation_id = 2\n\
-                 private_key = \"/the/app.private-key.pem\"\n"
+                "\n[projects.{name}]\nrepo = \"/the/repository\"\nmain = \"main\"\nslots = 1\n\n\
+                 [projects.{name}.github]\nrepository = \"owner/{name}\"\n\n\
+                 [github_app]\napp_id = 1\ninstallation_id = 2\nprivate_key = \"/the/app.private-key.pem\"\n"
             );
             carry::Settings::read(&format!("{SAMPLE}{table}"), &crate::programs())
                 .expect("it reads")
@@ -1445,7 +1482,7 @@ mod tests {
         repository(&lacking, None);
         let text = SAMPLE.replace("/path/to/the/repository", &example.display().to_string());
         let text = format!(
-            "{}\n[projects.lacking]\nrepo = \"{}\"\nmain = \"main\"\n",
+            "{}\n[projects.lacking]\nrepo = \"{}\"\nmain = \"main\"\nslots = 1\n",
             edit(text),
             lacking.display()
         );
@@ -1580,7 +1617,7 @@ mod tests {
         assert!(
             read.faults
                 .iter()
-                .any(|fault| fault.contains("agents.slots: at least one round")),
+                .any(|fault| fault.contains("projects.example.slots: missing or 0")),
             "{:?}",
             read.faults
         );
@@ -1590,7 +1627,7 @@ mod tests {
         assert!(read.ready().is_none(), "the engine does not start with a fault");
         let checked = checking(&data, &Flows::Directories(dirs), &file, None);
         let said = checked.wrong.join("\n");
-        assert!(said.contains("agents.slots: at least one round"), "{said}");
+        assert!(said.contains("projects.example.slots: missing or 0"), "{said}");
         assert!(said.contains("projects.lacking: held"), "{said}");
         assert!(
             said.contains("agents: the data directory holds no installation id"),
@@ -2240,7 +2277,7 @@ mod tests {
         let settings = carry::Settings::read(sample, &crate::programs()).expect("the sample reads");
         let install = installed(PathBuf::from("install.toml"), &settings).expect("it is made");
         assert_eq!((install.read)(sample), Ok(install.running.clone()));
-        assert_eq!(install.running["agents"]["slots"], 2);
+        assert_eq!(install.running["projects"]["example"]["slots"], 2);
         assert_eq!(
             install.running["agents"]["subagents"]["most"], 3,
             "a key left out at its default"
@@ -2281,11 +2318,11 @@ mod tests {
                 })
                 .collect()
         };
-        let page = web::settings::page_of(&install, settings.agents.slots).expect("it is shown");
+        let page = web::settings::page_of(&install, &settings.slots()).expect("it is shown");
         assert_eq!(page.unreadable, None);
         assert_eq!(differ(&page), Vec::<String>::new());
         std::fs::write(&file, sample.replace("slots = 2", "slots = 3")).unwrap();
-        let page = web::settings::page_of(&install, settings.agents.slots).expect("it is shown");
-        assert_eq!(differ(&page), ["agents.slots runs with 2"]);
+        let page = web::settings::page_of(&install, &settings.slots()).expect("it is shown");
+        assert_eq!(differ(&page), ["projects.example.slots runs with 2"]);
     }
 }

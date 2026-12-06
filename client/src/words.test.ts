@@ -24,6 +24,8 @@ describe('the words of the page', () => {
       'kind none_standing, reads [verdict, deep_verdict], is yes',
     );
     expect(readsWords(test('t', '', 'anyContent', ['acceptance'], null))).toBe('kind any_content, reads [acceptance]');
+    const answered = { ...test('t', '', 'answered', ['draft'], null), question: { name: 'go', askedBy: 'P1', option: 1 } };
+    expect(readsWords(answered)).toBe('kind answered, reads [draft], question {name go, asked_by P1, option 1}');
   });
 
   it('say the source outside that writes a block by its key', () => {
@@ -56,6 +58,9 @@ describe('the words of the page', () => {
   it('say what is wrong with a definition from the data of the fault', () => {
     expect(faultWords({ file: 'plan.toml', field: 'watches[2]', what: { kind: 'noSuchBlock', block: 'ghost' } })).toBe(
       "The block ghost is defined by no file of the flow: it has no blocks/ghost.toml and is not among the engine's data the flow names.",
+    );
+    expect(faultWords({ file: 'flow.toml', field: 'card[1]', what: { kind: 'noSuchCardPart', name: '@later' } })).toBe(
+      'The card names @later, which is no part the page shows of every work.',
     );
     expect(
       faultWords({ file: 'flow.toml', field: 'order', what: { kind: 'flowRefused', reason: 'twice', cell: 'a' } }),
@@ -123,6 +128,12 @@ describe('the words of the page', () => {
     expect(
       faultWords({ file: 'tests/t.toml', field: 'is', what: { kind: 'contentTestNamesValue', test: 't' } }),
     ).toBe('The test t looks for content, and names a value to look for, which it does not read.');
+    expect(
+      faultWords({ file: 'tests/t.toml', field: 'question.asked_by', what: { kind: 'noAskingCell', test: 't', cell: 'K1' } }),
+    ).toBe('The test t names a question of K1, which is no cell of the order that asks the owner.');
+    expect(
+      faultWords({ file: 'tests/t.toml', field: 'question.option', what: { kind: 'noSuchOption', test: 't', option: 0 } }),
+    ).toBe('The test t looks for option 0, and options are counted from one.');
     expect(
       faultWords({ file: 'judge.toml', field: 'must_write[1]', what: { kind: 'notAnOutput', block: 'plan' } }),
     ).toBe('The cell must write plan every time, but plan is not among the blocks it may write.');
@@ -293,6 +304,7 @@ describe('the words of the page', () => {
       said('outputs[0]', { kind: 'verdictOfDialogues', verdict: 'verdict', dialogues: ['plan_review', 'code_review'] }),
       said('outputs[0]', { kind: 'verdictWithoutDialogue', verdict: 'verdict' }),
       said('engine_asks_in', { kind: 'cannotBeAskedIn', cell: 'check' }),
+      said('split_question', { kind: 'cannotAskHowToSplit', question: 'split' }),
       said('do.design', { kind: 'notWatched', block: 'design' }),
     ];
     expect(all).toEqual([
@@ -301,6 +313,7 @@ describe('the words of the page', () => {
       'The cell hands in verdict, its verdict, and judges in plan_review, code_review, so its points could go in more than one.',
       'The cell hands in verdict, its verdict, and judges in no dialogue its points could go in.',
       "The engine cannot ask in check: it must be an agent's cell, on a line that may change the work, with words of its own.",
+      "The cell names split as the question in which it asks how its work is to be split, but only an agent's cell that writes questions of its own can ask it.",
       'There is a do for design, but design is not watched.',
     ]);
     expect(new Set(all).size).toBe(all.length);

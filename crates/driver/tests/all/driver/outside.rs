@@ -17,11 +17,13 @@ fn watched() -> Compiled {
         returns = 2
         calls = 3
     "#;
+    let merge_act = flow::act_file("merge");
     let parts = [
         ("lines/main.toml", ""),
         ("blocks/main.toml", "from = \"main\"\n"),
         ("blocks/seen.toml", ""),
         ("blocks/merged.toml", "shown = true\n"),
+        (merge_act.as_str(), "ends_work = true\n"),
     ];
     let look = r#"
         title = "Look"

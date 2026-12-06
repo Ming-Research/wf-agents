@@ -38,7 +38,7 @@ fn serving_kept(kept: Option<(bool, usize)>) -> (axum::Router, Backups, tempfile
     let (service, inbox) = Service::open(
         Box::new(store),
         vec![flow],
-        Scripted::new(trial_script()).carriers(),
+        Scripted::new(trial_script()).carriers(&crate::routes::projects()),
         clock,
         driver::Launch::new("test"),
     )

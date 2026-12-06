@@ -9,9 +9,11 @@
 //! running it for now, GitHub's limit or fault, a run no machine takes or a fault of the network ([`Failed::held`]), is
 //! no result: the call is said to be held, the engine waits, and the same call is given again. Withdrawn, what runs it
 //! is stopped. A `run_tests` of a branch that does not merge into main's head is answered at once with the files in
-//! conflict (the module `conflict`). The result is kept whole in the records, and a result too long for a message in a
-//! file of the temporary directory ([`keep_wholes`], removed by [`sweep`]); what a message gives of it is cut as the
-//! tool's words say ([`given`]), and of `version`, as [`given_versions`] says.
+//! conflict (the module `conflict`). The result is held whole by the work, which keeps it in the records unless the
+//! tool's file says its results are not kept, as those of `query` and `version` (crate `work`, module `made_again`),
+//! and a result too long for a message is kept whole in a file of the temporary directory ([`keep_wholes`], removed by
+//! [`sweep`]); what a message gives of it is cut as the tool's words say ([`given`]), and of `version`, as
+//! [`given_versions`] says.
 
 mod conflict;
 pub(crate) mod lock;
@@ -268,7 +270,7 @@ impl<H> Tools<H> {
     }
 }
 
-/// Each result of the work a message gives otherwise than the records hold it, the records holding each whole: a
+/// Each result of the work a message gives otherwise than the work holds it, the work holding each whole: a
 /// result of the tool `query` longer than its file says a message gives, cut as the tool cuts it; one of a tool whose
 /// file says what a test said ([`flow::agents::ResultWords::given`]), with what each test said cut as those words say;
 /// one of a tool whose file gives a bound, cut at it, with the words that follow a cut one; and any, its end of

@@ -146,7 +146,8 @@ use crate::process::{self, Ran};
 use crate::programs::{Git, Purpose};
 use crate::settings::{Programs, Project, Settings};
 use crate::{
-    account, acts, branch, expected, failure, git, head, kept, protected, returns, session, system, tests_only, tools,
+    account, acts, branch, expected, failure, follows, git, head, kept, protected, returns, session, system,
+    tests_only, tools,
 };
 use program::{Begin, Program, Registry, RoundStart};
 
@@ -327,9 +328,11 @@ impl Of {
         match what {
             system::Begun::System => {
                 let read = |path: &str| system::read_within(dir, path);
+                let under = |path: &str| system::files_within(dir, path);
                 let tests = cell.tests_only.then(|| tests_only::paths(&self.declaration));
                 let your_line = permissions.told(
                     &self.beside.your_line,
+                    cell.follows_main,
                     &self.declaration.protected,
                     tests,
                     self.declaration.expected(),
@@ -342,6 +345,7 @@ impl Of {
                     cell,
                     &your_line,
                     read,
+                    under,
                 )
             }
             system::Begun::Form => flow::form::form(flow, &self.beside, line),
@@ -707,6 +711,7 @@ impl Inner {
         // program running unseen.
         process::stop_left(&group, &place.dir).await?;
         let line = (round.cell.line.as_deref()).ok_or_else(|| format!("the cell {} names no line", round.cell.id))?;
+        let anew_at_limit = flow.lines.get(line).is_some_and(|l| l.anew_at_limit);
         // A round given again after the process of the engine that gave it ended while a try of it ran goes on from
         // that try, where its program said it began, reached the service or printed its result: what the try kept of
         // its stream says what came of it. It is read before anything that can end the round here, so that what the try
@@ -769,23 +774,45 @@ impl Inner {
             Ok(dir) => dir,
             Err(why) => return failed_before(begun.left(), why),
         };
-        let (main, refused_now) = match round.cell.takes_main && matches!(begun, Begun::Anew(..)) {
+        // A round begun anew of a cell that takes main in takes it into the work's branch, at the run's first round;
+        // one of a cell on a line that follows main has the work's directory moved to the head of main the run is to
+        // see instead, with no merge, the work having no branch ([`follows`]). A try an engine that ended left goes on
+        // as it stood.
+        let with_main = WithMain::of(&round.cell);
+        let anew = matches!(begun, Begun::Anew(..));
+        let (main, refused_now) = match with_main == WithMain::TakesIn && anew {
             true => match self.caught_up(round, &place, of).await? {
                 Some((caught, refused_now)) => (Some(caught), refused_now),
                 None => (None, false),
             },
             false => (None, false),
         };
+        let moved = match with_main == WithMain::Follows && anew {
+            true => match follows::follow(&of.project, &place, (flow, work, round.run)).await {
+                Ok(moved) => moved,
+                Err(why) => {
+                    // No program has run: the round took nothing.
+                    return Ok(Carried::Failed(
+                        format!("the work's directory could not be moved to the head of main: {why}"),
+                        Failure::Other,
+                        program::Fields::default(),
+                        Spent::NOTHING,
+                    ));
+                }
+            },
+            false => false,
+        };
         // The branch may have new data where the round took main in, which only the run's first round does: a later
-        // round of the run would find what an earlier one committed, which is that run's.
+        // round of the run would find what an earlier one committed, which is that run's. The directory of a work that
+        // follows main has them where it was moved, the configuration refused just before the move.
         let read_with = branch::Reading {
             tree: of.project.tree.clone(),
             main: of.main.clone(),
         };
         let mut looking = branch::Looking::of(flow, work, read_with.clone(), Some(round.run));
-        if main.is_some()
-            && round.number == 1
-            && let Err(why) = read_at_the_start(&of.project, &place, &mut looking, refused_now, teller).await
+        let read_now = (main.is_some() && round.number == 1) || moved;
+        if read_now
+            && let Err(why) = read_at_the_start(&of.project, &place, &mut looking, refused_now || moved, teller).await
         {
             // No program has run: the round took nothing.
             return Ok(Carried::Failed(
@@ -876,7 +903,7 @@ impl Inner {
                 let at = (&of.project, &place);
                 let changes = branch::changes((flow, work), (round.run, round.number), at, &read_with).await?;
                 // The task as the message sends it, each setting it names with its value beside it; and a result of the
-                // tool `query` longer than its file says a message gives, cut as the tool cuts it, the records holding
+                // tool `query` longer than its file says a message gives, cut as the tool cuts it, the work holding
                 // it whole and a file in the temporary directory, which the program is let read, holding it whole for
                 // the agent; and the version each call of `version` gave, as a message gives a version.
                 let files = tools::files_dir(&std::env::temp_dir(), &git::tag(&self.installation), round.work);
@@ -895,6 +922,9 @@ impl Inner {
                 // and where each cut put what it added.
                 let (cut, added) = results_given(flow, work, &round.cell, &of.beside.tools);
                 given_as.extend(cut);
+                // And after each version new to the cell that names an item, the item whole, as the loop worked it out
+                // as it handed the round out.
+                context::with_items(work, &mut given_as, &round.named_items);
                 let carried = context::Carried {
                     about,
                     main: told.as_ref(),
@@ -946,7 +976,7 @@ impl Inner {
                         permissions: &permissions,
                         hooks: &cli::hooks(&compacted, &words, &calls),
                         dir: &own_files(&base, &n.to_string()),
-                        compact_at: self.settings.compact_at(&on.level)?,
+                        compact_at: self.compact_at(anew_at_limit, &on.level)?,
                         session: id.as_deref(),
                         begin,
                         message: told,
@@ -1298,6 +1328,20 @@ impl Inner {
             .current_dir(dir);
         command.envs(lines.iter().cloned());
         command
+    }
+
+    /// The context at which the program in use is told to compact a session of a line, for a round, a keep-warm ping or
+    /// a fork of it at this level: the installation's number of the level; or, of a line whose file says
+    /// `anew_at_limit`, the most the program takes, so that the program compacts the session no sooner than its model's
+    /// window makes it, and the engine begins a new session of the line at the installation's number instead (decision
+    /// `a-session-is-compacted-at-the-installations-number`). A round, a ping and a fork of one session are given the
+    /// same, so that none of them compacts what another goes on in.
+    fn compact_at(&self, anew_at_limit: bool, level: &str) -> Result<u64, String> {
+        if anew_at_limit {
+            let (_, most) = self.programs.in_use().compact_range();
+            return Ok(most);
+        }
+        self.settings.compact_at(level)
     }
 
     /// The id the program in use knows the session of this number of the line by: where the engine names sessions, the
@@ -1882,8 +1926,18 @@ impl Inner {
         // A work that waits is on the version installed, whose flow places its cells.
         let line_of = |cell: &CellId| (flow.cells.iter().find(|c| c.id == *cell)).and_then(|c| c.line.clone());
         let reads_only = flow.lines.get(line).is_some_and(|l| l.reads_only);
+        let anew_at_limit = flow.lines.get(line).is_some_and(|l| l.anew_at_limit);
         let made = self
-            .session_line(&line_of, reads_only, work, ping.work, line, ping.session, of)
+            .session_line(
+                &line_of,
+                reads_only,
+                anew_at_limit,
+                work,
+                ping.work,
+                line,
+                ping.session,
+                of,
+            )
             .map_err(|no| match no {
                 NoLine::Round => failed(fill(&said.no_round, &[("line", line)])),
                 NoLine::System(why) => failed(fill(&said.no_system, &[("why", &why)])),
@@ -1927,7 +1981,7 @@ impl Inner {
             permissions: &permissions,
             hooks: &cli::hooks(&compacted, &words, &calls_at),
             dir: &own_files(&base, "ping"),
-            compact_at: self.settings.compact_at(&on.level).map_err(failed)?,
+            compact_at: self.compact_at(anew_at_limit, &on.level).map_err(failed)?,
             session: id.as_deref(),
             begin: Begin::Resume,
             message: &said.message,
@@ -2045,6 +2099,9 @@ struct SessionLine {
     system: String,
     form: String,
     permissions: Permissions,
+    /// The line's session is not compacted, as the version of the flow the work is on says (`anew_at_limit`): the
+    /// program is given the most it takes as where it compacts it ([`Inner::compact_at`]).
+    anew_at_limit: bool,
 }
 
 /// Why a session's command line cannot be made: no round of it ran, or what it began with was not kept, with why.
@@ -2055,12 +2112,14 @@ enum NoLine {
 
 impl Inner {
     /// The command line of the session of this number of the line in the work, as [`SessionLine`] says: the line of
-    /// each run's cell as `line_of` tells it, of the version the work is on, and whether the line's agents only read.
+    /// each run's cell as `line_of` tells it, of the version the work is on, whether the line's agents only read, and
+    /// whether its session is not compacted.
     #[allow(clippy::too_many_arguments)]
     fn session_line(
         &self,
         line_of: &dyn Fn(&CellId) -> Option<String>,
         reads_only: bool,
+        anew_at_limit: bool,
         work: &Work,
         number: WorkNumber,
         line: &str,
@@ -2106,6 +2165,7 @@ impl Inner {
                 &std::env::temp_dir(),
                 &refused,
             ),
+            anew_at_limit,
         })
     }
 
@@ -2136,9 +2196,19 @@ impl Inner {
             .find(|l| l.name == line)
             .and_then(|l| l.reads_only)
             .ok_or("The version of the flow the work is on does not say whether the line's agents only read.")?;
+        let anew_at_limit = (outline.lines.iter()).any(|l| l.name == line && l.anew_at_limit);
         let of_session = work::sessions::number_at(work, &line, work::sessions::start(work, fork.run, fork.round));
         let made = self
-            .session_line(&line_of, reads_only, work, fork.work, &line, of_session, of)
+            .session_line(
+                &line_of,
+                reads_only,
+                anew_at_limit,
+                work,
+                fork.work,
+                &line,
+                of_session,
+                of,
+            )
             .map_err(|no| match no {
                 NoLine::Round => "No round of the session ran.".to_string(),
                 NoLine::System(why) => format!("What the session began with was not kept: {why}."),
@@ -2441,7 +2511,7 @@ impl Inner {
             permissions: &made.permissions,
             hooks: &cli::hooks(&compacted, &words, &calls_at),
             dir: &at("files"),
-            compact_at: self.settings.compact_at(&made.on.level)?,
+            compact_at: self.compact_at(made.anew_at_limit, &made.on.level)?,
             session: made.id.as_deref(),
             begin: Begin::Resume,
             message: "",
@@ -2890,7 +2960,10 @@ pub(crate) async fn looks_at_the_end(
         .filter(|h| (flow.blocks.get(&h.block)).is_some_and(|b| b.names_tree_entries))
         .map(|h| (h.block.clone(), h.content.clone()))
         .collect();
-    let (tree, head) = (of.project.tree.as_str(), place.reference());
+    let (tree, head) = (
+        of.project.tree.as_str(),
+        branch::read_at(place, branch::follows_main(flow)),
+    );
     for (block, names) in &naming {
         let lines = crate::tree::unknown(&place.dir, tree, &of.beside.acts.tree.format, &head, names).await?;
         (came.found).extend(lines.into_iter().map(|line| Unmet::NotAnEntry {
@@ -3459,6 +3532,30 @@ impl Begun {
         match self {
             Begun::Left(left) => Some(*left),
             Begun::Anew(..) => None,
+        }
+    }
+}
+
+/// What is done with main as a round of the cell begins anew, before its program starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WithMain {
+    /// The work follows main: its directory is moved to the head of main the run is to see, with no merge
+    /// ([`follows`]).
+    Follows,
+    /// The run's first round takes main into the work's branch by a merge ([`catch_up`]).
+    TakesIn,
+    /// Nothing: the round works on the work as it stands.
+    Nothing,
+}
+
+impl WithMain {
+    /// As the cell says: a cell on a line that follows main follows it and never takes it in by a merge, whatever its
+    /// own key says; any other cell that takes main in takes it in.
+    fn of(cell: &flow::CellSpec) -> WithMain {
+        match (cell.follows_main, cell.takes_main) {
+            (true, _) => WithMain::Follows,
+            (false, true) => WithMain::TakesIn,
+            (false, false) => WithMain::Nothing,
         }
     }
 }
@@ -4267,6 +4364,27 @@ mod tests {
         let refused = read.expect_err("the read is refused");
         assert!(refused.contains("merge.x.driver"), "{refused}");
         assert!(!marked.exists(), "the merge driver was run");
+    }
+
+    // A round begun anew of a cell on a line that follows main has the work's directory moved to main's head, and never
+    // takes main in by a merge, whatever the cell's own key says, since the work has no branch; a cell that does not
+    // follow main takes main in where it says so, as before, and does nothing with main where it does not.
+    #[test]
+    fn a_cell_that_follows_main_never_takes_main_in_and_one_that_does_not_takes_it_in_as_before() {
+        let (flow, _) = engineer();
+        let taking = (flow.cells.iter())
+            .find(|cell| cell.takes_main)
+            .expect("a cell of the engineer's flow takes main in");
+        assert_eq!(WithMain::of(taking), WithMain::TakesIn);
+        let following = flow::CellSpec {
+            follows_main: true,
+            ..taking.clone()
+        };
+        assert_eq!(WithMain::of(&following), WithMain::Follows);
+        let neither = (flow.cells.iter())
+            .find(|cell| !cell.takes_main && !cell.follows_main)
+            .expect("a cell of the engineer's flow does neither");
+        assert_eq!(WithMain::of(neither), WithMain::Nothing);
     }
 
     // A run's first round reads the work's head as it begins, main taken in, which works out the agent's merge of main
@@ -5770,6 +5888,7 @@ mod tests {
             lines,
             known_tests: Default::default(),
             account: None,
+            named_items: Default::default(),
         };
         let key = (round.work, round.run, round.number);
         (agents.inner.said.lock().unwrap()).insert(key, Arc::default());

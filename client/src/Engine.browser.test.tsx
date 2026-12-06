@@ -62,8 +62,7 @@ async function drawn(engine: EngineState, width: number): Promise<HTMLElement> {
 
 describe("the bar's engine part with works stopped together and one let on", () => {
   const after: EngineState = {
-    slots: 3,
-    taken: 1,
+    slots: [{ project: 'wf', slots: 3, taken: 1 }],
     going: 1,
     pausedTogether: { byOwner: 0, byEngine: 93, since: 1_700_000_000_000 },
     keepWarm: true,

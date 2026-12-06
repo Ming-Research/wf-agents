@@ -6,7 +6,7 @@ use hyper::Method;
 use web::plan::{Candidates, Field, Graph, Hits, Node, PlanChange, PlanChanges, Row, Standing};
 
 use super::said::{item_changed, item_ref, level, utc, who};
-use super::{encoded, item_number, send};
+use super::{encoded, item_number, send, slots_said};
 
 /// What changed in the plan since the mark.
 pub(super) async fn ask_changes(address: SocketAddr, since: Option<String>) -> Result<String, String> {
@@ -163,9 +163,8 @@ pub(super) fn row(row: &Row) -> String {
 /// The items that could be let on now, the first of them a line each, and how many more there are.
 pub(super) fn candidates_said(candidates: &Candidates) -> String {
     let mut lines = vec![format!(
-        "{} of {} slots taken; {} {} could be let on now{}",
-        candidates.taken,
-        candidates.slots,
+        "{}; {} {} could be let on now{}",
+        slots_said(&candidates.slots),
         candidates.total,
         if candidates.total == 1 { "item" } else { "items" },
         if candidates.total == 0 {

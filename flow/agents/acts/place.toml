@@ -1,0 +1,4 @@
+# What the engine's act `place` writes into the block its cell writes, once it has made the directory of a work that
+# follows main: a worktree at the head of main, on no branch, since such a work has no branch of its own. Filled in a
+# run: `{worktree}` the directory, `{commit}` the commit of main it was made at, and `{main}` the main branch's name.
+text = "The work's directory is {worktree}. It was made at the commit {commit} of {main}, and is on no branch."

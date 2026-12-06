@@ -80,7 +80,7 @@ async fn a_cell_asks_a_fork_of_a_work_that_has_ended_and_is_given_what_it_wrote_
     let mut trial = Trial::asking_forks(REQUEST);
     let (_, first) = trial.add("Greet the user", &[]);
     assert_eq!(first, WorkNumber(2), "the request names the first work");
-    trial.act(first, Act::Resume).unwrap();
+    trial.act(first, Act::Resume { why: None }).unwrap();
     let run = trial.first_run(first).await;
     assert_eq!(run.0, 1, "the request names the first run");
     trial.drive(first).await;
@@ -96,7 +96,7 @@ async fn a_cell_asks_a_fork_of_a_work_that_has_ended_and_is_given_what_it_wrote_
     trial.will_answer(Ok(wrote("Two readings of `later`.")));
     let (_, second) = trial.add("Greet the user again", &[]);
     assert_eq!(second, WorkNumber(4));
-    trial.act(second, Act::Resume).unwrap();
+    trial.act(second, Act::Resume { why: None }).unwrap();
     trial.drive(second).await;
 
     let (_, result) = fork_call(&trial.work(second));
@@ -141,7 +141,7 @@ async fn a_cell_that_asks_a_fork_of_a_work_that_has_not_ended_is_refused_with_no
     let mut trial = Trial::asking_forks(REQUEST);
     let (_, work) = trial.add("Greet the user", &[]);
     assert_eq!(work, WorkNumber(2), "the request names the work that asks");
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     trial.drive(work).await;
     let kept = trial.work(work);
     let (_, result) = fork_call(&kept);
@@ -188,7 +188,7 @@ async fn a_request_the_tool_cannot_ask_is_answered_in_the_files_words_and_asks_n
     for (request, said) in cases {
         let mut trial = Trial::asking_forks(request);
         let (_, work) = trial.add("Greet the user", &[]);
-        trial.act(work, Act::Resume).unwrap();
+        trial.act(work, Act::Resume { why: None }).unwrap();
         trial.drive(work).await;
         let (_, result) = fork_call(&trial.work(work));
         let result = result.expect("the call has its result");
@@ -208,12 +208,12 @@ async fn a_request_the_tool_cannot_ask_is_answered_in_the_files_words_and_asks_n
 async fn a_fork_asked_by_a_tool_is_cut_where_the_work_that_asked_is_cancelled() {
     let mut trial = Trial::asking_forks(REQUEST);
     let (_, first) = trial.add("Greet the user", &[]);
-    trial.act(first, Act::Resume).unwrap();
+    trial.act(first, Act::Resume { why: None }).unwrap();
     trial.drive(first).await;
     trial.until_released().await;
     trial.forks.script.lock().expect("the forks").waits = true;
     let (_, second) = trial.add("Greet the user again", &[]);
-    trial.act(second, Act::Resume).unwrap();
+    trial.act(second, Act::Resume { why: None }).unwrap();
     // The plan reaches its limit of returns and waits for the owner, who lets it go on.
     while trial.work(first).fork_began.is_empty() {
         if trial.owners_call(second).is_some() {
@@ -241,14 +241,14 @@ async fn asked_once(
     answers: Vec<Result<Forked, service::ForkFailed>>,
 ) -> (WorkNumber, String, Vec<service::Fork>) {
     let (_, first) = trial.add("Greet the user", &[]);
-    trial.act(first, Act::Resume).unwrap();
+    trial.act(first, Act::Resume { why: None }).unwrap();
     trial.drive(first).await;
     trial.until_released().await;
     for answer in answers {
         trial.will_answer(answer);
     }
     let (_, second) = trial.add("Greet the user again", &[]);
-    trial.act(second, Act::Resume).unwrap();
+    trial.act(second, Act::Resume { why: None }).unwrap();
     trial.drive(second).await;
     let (_, result) = fork_call(&trial.work(second));
     let asked = trial.forks.asked.lock().expect("the forks asked").clone();
@@ -323,7 +323,7 @@ async fn the_result_says_the_cache_and_the_cost_in_the_files_words_and_fills_no_
     let own = "{cost} {cache} {into} {text}";
     let mut trial = Trial::asking_forks(REQUEST);
     let (_, first) = trial.add("Greet the user", &[]);
-    trial.act(first, Act::Resume).unwrap();
+    trial.act(first, Act::Resume { why: None }).unwrap();
     trial.drive(first).await;
     trial.until_released().await;
     for (read, held, unpriced, cache) in cases {
@@ -332,7 +332,7 @@ async fn the_result_says_the_cache_and_the_cost_in_the_files_words_and_fills_no_
         forked.took.unpriced = unpriced;
         trial.will_answer(Ok(forked));
         let (_, work) = trial.add("Greet the user again", &[]);
-        trial.act(work, Act::Resume).unwrap();
+        trial.act(work, Act::Resume { why: None }).unwrap();
         trial.drive(work).await;
         let (_, result) = fork_call(&trial.work(work));
         let result = result.expect("the call has its result");
@@ -372,12 +372,12 @@ async fn a_request_whose_question_says_nothing_asks_no_fork() {
 async fn a_call_whose_fork_the_engine_ended_on_is_asked_again_as_it_starts_and_answered_once() {
     let mut trial = Trial::asking_forks(REQUEST);
     let (_, first) = trial.add("Greet the user", &[]);
-    trial.act(first, Act::Resume).unwrap();
+    trial.act(first, Act::Resume { why: None }).unwrap();
     trial.drive(first).await;
     trial.until_released().await;
     trial.forks.script.lock().expect("the forks").waits = true;
     let (_, second) = trial.add("Greet the user again", &[]);
-    trial.act(second, Act::Resume).unwrap();
+    trial.act(second, Act::Resume { why: None }).unwrap();
     while trial.work(first).fork_began.is_empty() {
         if trial.owners_call(second).is_some() {
             trial.let_go_on(second);

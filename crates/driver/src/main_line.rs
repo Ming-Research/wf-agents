@@ -52,6 +52,17 @@ pub struct Read {
     pub not_by: Vec<NotByIdentity>,
 }
 
+impl Read {
+    /// The first-parent commits main took after the commit `after` and up to the commit `upto`, the earliest first:
+    /// what came into main between the two, which is empty where the two are one. None where the line does not hold
+    /// either, or holds `upto` before `after`.
+    pub fn between(&self, after: &str, upto: &str) -> Option<&[MainCommit]> {
+        let from = self.commits.iter().position(|commit| commit.sha == after)?;
+        let to = self.commits.iter().position(|commit| commit.sha == upto)?;
+        (from <= to).then(|| &self.commits[from + 1..=to])
+    }
+}
+
 /// What the watch of a project's main said of its commits at its latest look.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Line {
@@ -131,5 +142,26 @@ mod tests {
             }
         );
         assert_eq!(Line::after(Some(&again), Time(50), Ok(None)), Line::Without);
+    }
+
+    // The commits between two of main's line are those after the first up to the second, a range and not one commit;
+    // none between a commit and itself; and none known where the line does not hold either or holds them the other way
+    // round. Well under a second.
+    #[test]
+    fn the_commits_between_two_are_those_after_the_first_up_to_the_second() {
+        let read = Read {
+            commits: ["a", "b", "c", "d"].map(commit).to_vec(),
+            not_by: Vec::new(),
+        };
+        let shas =
+            |found: Option<&[MainCommit]>| found.map(|found| found.iter().map(|c| c.sha.clone()).collect::<Vec<_>>());
+        assert_eq!(
+            shas(read.between("a", "c")),
+            Some(vec!["b".to_string(), "c".to_string()])
+        );
+        assert_eq!(shas(read.between("b", "b")), Some(Vec::new()));
+        assert_eq!(shas(read.between("c", "a")), None, "the other way round");
+        assert_eq!(shas(read.between("x", "c")), None, "the line does not hold x");
+        assert_eq!(shas(read.between("a", "x")), None, "the line does not hold x");
     }
 }

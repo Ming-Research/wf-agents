@@ -50,10 +50,13 @@ export function flowsCounted(n: number): string {
   return `${n} ${n === 1 ? 'flow' : 'flows'}`;
 }
 
-/// A named test by its attributes, as its file writes them: a test of content has no `is`.
+/// A named test by its attributes, as its file writes them: a test of content or of an answer has no `is`, and only a
+/// test of an answer has a `question`, its keys in a table.
 export function readsWords(test: Test): string {
   const is = test.is === null ? '' : `, is ${test.is}`;
-  return `kind ${snake(test.kind)}, reads ${listed(test.reads)}${is}`;
+  const q = test.question;
+  const question = q === undefined ? '' : `, question {name ${q.name}, asked_by ${q.askedBy}, option ${q.option}}`;
+  return `kind ${snake(test.kind)}, reads ${listed(test.reads)}${is}${question}`;
 }
 
 /// A line's keys as its file writes them, each with its value, in the order the files write them. A key it leaves out
@@ -159,6 +162,8 @@ export function faultWords(fault: Fault): string {
       return `The line names the rules ${w.name}, but rules.toml beside the flows has no set ${w.name}.`;
     case 'enginePart':
       return `The engine places ${w.name} in every system prompt itself: a line names only its own sets of rules.`;
+    case 'noSuchEntryKind':
+      return `The line names the kind of entries ${w.name}, but tree.toml beside the flows has no kind ${w.name}.`;
     case 'readsOnlyAndTestsOnly':
       return "The line says its agents change only the project's tests, and that they only read, which changes no file.";
     case 'valuesEmpty':
@@ -181,6 +186,8 @@ export function faultWords(fault: Fault): string {
       return "A cell's when or requires has no keys: it says nothing that must hold.";
     case 'changedByWithoutSource':
       return `${w.block} says who changes what its source writes, but no source outside the work writes it.`;
+    case 'keyWithoutSource':
+      return `${w.block} says ${w.key}, how what its source writes is read, but no source outside the work writes it.`;
     case 'noteNotByPeople':
       return `${w.block} is a note, but people do not write it.`;
     case 'noteIsAChoice':
@@ -211,8 +218,16 @@ export function faultWords(fault: Fault): string {
       return `${w.block} names entries of the design tree, but no datum of the flow is the design tree.`;
     case 'entriesNotLatest':
       return `${w.block} names entries of the design tree, and is given only as its latest version.`;
+    case 'notARecord':
+      return `${w.block} is given as its latest entries, but is no record of entries, as a cell's words are.`;
+    case 'notQuestions':
+      return `${w.block} is given as its open and newly answered questions, but is no cell's questions.`;
     case 'cannotBeAskedIn':
       return `The engine cannot ask in ${w.cell}: it must be an agent's cell, on a line that may change the work, with words of its own.`;
+    case 'cannotAskHowToSplit':
+      return `The cell names ${w.question} as the question in which it asks how its work is to be split, but only an agent's cell that writes questions of its own can ask it.`;
+    case 'noSuchCardPart':
+      return `The card names ${w.name}, which is no part the page shows of every work.`;
     case 'notWatched':
       return `There is a do for ${w.block}, but ${w.block} is not watched.`;
     case 'neverNew':
@@ -245,8 +260,8 @@ export function faultWords(fault: Fault): string {
       return `The condition reads ${w.block}, which the cell itself writes and another writes too: the cell would decide by what it writes itself, beside another, whether it runs.`;
     case 'conditionNotWrittenBefore':
       return `The condition reads ${w.block}, which neither a cell before this one, people nor the outside write.`;
-    case 'lastHasCondition':
-      return 'The last cell has a condition, but a work ends when its last cell has a record, so it always runs.';
+    case 'endHasCondition':
+      return 'The cell ends the work and has a condition: a work ends only as such a cell finishes, so it always runs.';
     case 'undeclaredTest':
       return `The test ${w.test} has no file tests/${w.test}.toml.`;
     case 'readsEmpty':
@@ -255,6 +270,16 @@ export function faultWords(fault: Fault): string {
       return `The test ${w.test} names no value to look for: it has no is.`;
     case 'contentTestNamesValue':
       return `The test ${w.test} looks for content, and names a value to look for, which it does not read.`;
+    case 'answerNamesValue':
+      return `The test ${w.test} looks for an answer, and names a value to look for in what it reads: what it looks for is the option of its question.`;
+    case 'answerNamesNoQuestion':
+      return `The test ${w.test} looks for an answer and names no question: it has no question, or one with no name.`;
+    case 'questionOfAnotherKind':
+      return `The test ${w.test} names a question, which only a test of the kind answered reads.`;
+    case 'noAskingCell':
+      return `The test ${w.test} names a question of ${w.cell}, which is no cell of the order that asks the owner.`;
+    case 'noSuchOption':
+      return `The test ${w.test} looks for option ${w.option}, and options are counted from one.`;
     case 'unusedTest':
       return `No cell uses the test ${w.test}.`;
     case 'testOnOwnOutput':
@@ -281,7 +306,7 @@ export function faultWords(fault: Fault): string {
         empty: 'The flow has no cell.',
         twice: 'Two cells have the same name.',
         conditionOnOwnOutput: "A cell's condition reads a block the cell itself writes, and another writes it too.",
-        lastHasCondition: 'The last cell has a condition.',
+        endHasCondition: 'A cell that ends the work has a condition.',
         noLimit: "A cell's limit is zero.",
         noSuchTest: 'A cell names a test the flow does not have.',
         unwritten: 'A test a cell uses reads a block that nothing writes.',
@@ -291,9 +316,12 @@ export function faultWords(fault: Fault): string {
   }
 }
 
-/// A kind a cell gives a block in, as its file writes it; nothing where it says none.
+/// A kind a cell gives a block in, as its file writes it, one that counts with its count (`latest_entries = 20`);
+/// nothing where it says none.
 export function inputKindWords(kind: InputKind | null): string {
-  return kind === null ? '' : kind.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+  if (kind === null) return '';
+  if (typeof kind === 'object') return `latest_entries = ${kind.latestEntries}`;
+  return kind.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 }
 
 /// A kind as the files write it, after what it is the kind of: ` latest`; nothing where there is none.
@@ -304,8 +332,8 @@ function kindAfter(kind: InputKind | null): string {
 /// Names a cell takes, each with the kind it is given it in, as a crossing or a row says them: the names, then after a
 /// comma their kind where they share one (`a_questions, all`), else each name with its own (`x latest, y all`).
 function namesWithKinds(cell: Cell, names: string[]): string {
-  const kinds = [...new Set(names.map((n) => kindOf(cell, n)))];
-  if (kinds.length === 1) return `${names.join(', ')}${kinds[0] === null ? '' : `,${kindAfter(kinds[0])}`}`;
+  const kinds = [...new Set(names.map((n) => kindAfter(kindOf(cell, n))))];
+  if (kinds.length === 1) return `${names.join(', ')}${kinds[0] === '' ? '' : `,${kinds[0]}`}`;
   return names.map((n) => `${n}${kindAfter(kindOf(cell, n))}`).join(', ');
 }
 

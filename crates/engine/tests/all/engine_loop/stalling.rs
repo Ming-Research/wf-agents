@@ -15,7 +15,9 @@ fn checked() -> Compiled {
         returns = 2
         calls = 3
     "#;
+    let merge_act = flow::act_file("merge");
     let parts = [
+        (merge_act.as_str(), "ends_work = true\n"),
         ("lines/main.toml", ""),
         ("blocks/request.toml", "from = \"owner\"\n"),
         ("blocks/main.toml", "from = \"main\"\n"),

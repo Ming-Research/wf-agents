@@ -128,7 +128,7 @@ fn a_cancelled_work_abandons_even_a_run_with_a_round_under_way() {
     // Its round is being stopped: the work has ended only once that round has.
     w.abandon();
     assert_eq!(w.decide(), busy("a", a));
-    assert_eq!(decide::ended(&"a".into(), &w.records), None);
+    assert_eq!(decide::ended(&[decide::CellId::from("a")], &w.records), None);
     w.stopped(a);
     assert_eq!(w.decide(), Decision::Ended(End::Cancelled));
 }
@@ -188,10 +188,13 @@ fn a_work_merged_outside_the_engine_with_a_round_under_way_has_ended_only_once_t
     assert_eq!(w.decide(), abandon("a", a, Abandoning::MergedOutside));
     w.abandon();
     assert_eq!(w.decide(), busy("a", a));
-    assert_eq!(decide::ended(&"a".into(), &w.records), None);
+    assert_eq!(decide::ended(&[decide::CellId::from("a")], &w.records), None);
     w.stopped(a);
     assert_eq!(w.decide(), Decision::Ended(End::MergedOutside));
-    assert_eq!(decide::ended(&"a".into(), &w.records), Some(End::MergedOutside));
+    assert_eq!(
+        decide::ended(&[decide::CellId::from("a")], &w.records),
+        Some(End::MergedOutside)
+    );
 }
 
 #[test]
@@ -286,10 +289,14 @@ fn a_work_whose_merge_landed_abandons_its_run_at_rest_and_has_ended_as_merged_wh
     // The round is under way: it is the merge round, left to return and to finish its run.
     assert_ne!(w.decide(), Decision::Ended(End::Merged));
     assert!(!matches!(w.decide(), Decision::Abandon { .. }), "{:?}", w.decide());
-    assert_eq!(decide::ended(&"a".into(), &w.records), None);
+    assert_eq!(decide::ended(&[decide::CellId::from("a")], &w.records), None);
     w.fails("a", "HTTP 422");
     assert_eq!(w.decide(), abandon("a", a, Abandoning::MergeLanded));
-    assert_eq!(decide::ended(&"a".into(), &w.records), None, "its run is still open");
+    assert_eq!(
+        decide::ended(&[decide::CellId::from("a")], &w.records),
+        None,
+        "its run is still open"
+    );
     w.abandon();
     assert_eq!(w.decide(), Decision::Ended(End::Merged));
     let abandoned = w.records.abandoned.last().expect("the run is abandoned").at;
@@ -307,14 +314,14 @@ fn a_work_whose_merge_request_has_no_answer_or_did_not_land_has_not_ended() {
     w.start("a");
     let sent = w.merge_is_sent(616);
     w.fails("a", "GitHub did not answer");
-    assert_eq!(decide::ended(&"a".into(), &w.records), None);
+    assert_eq!(decide::ended(&[decide::CellId::from("a")], &w.records), None);
     assert!(
         !matches!(w.decide(), Decision::Abandon { .. } | Decision::Ended(_)),
         "{:?}",
         w.decide()
     );
     w.merge_is_settled(sent, false);
-    assert_eq!(decide::ended(&"a".into(), &w.records), None);
+    assert_eq!(decide::ended(&[decide::CellId::from("a")], &w.records), None);
     assert!(
         !matches!(w.decide(), Decision::Abandon { .. } | Decision::Ended(_)),
         "{:?}",

@@ -29,8 +29,9 @@ fn turning_with(written: bool, task: &str, noted: bool) -> Compiled {
     turning_built(written, task, noted, false)
 }
 
-/// The same, where `prepared` says so with the writer an act of the engine, which takes no slot, in the place of an
-/// agent's round.
+/// The same, where `prepared` says so with the writer an act of the engine, which takes no slot and ends nothing, in
+/// the place of an agent's round. The merge is the engine's act `merge`, which ends the work, as its file beside the
+/// repository's flows says.
 fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Compiled {
     let flow = format!(
         r#"
@@ -63,7 +64,7 @@ fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Comp
         r#"
         title = "Write"
         kind = "engine"
-        act = "merge"
+        act = "check"
         watches = ["main"]
         outputs = ["text"]
     "#
@@ -106,16 +107,11 @@ fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Comp
     );
     let land = r#"
         title = "Land"
-        kind = "agent"
-        effort = "high"
-        line = "main"
-        task = "Land the work."
+        kind = "engine"
+        act = "merge"
         takes_turn = true
         watches = ["verdict"]
         outputs = ["merged"]
-
-        [kinds]
-        verdict = "last_and_latest"
     "#;
     let mut cells = vec![("check", check.as_str()), ("land", land)];
     if written {
@@ -126,11 +122,11 @@ fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Comp
         cells: (cells.iter())
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .collect(),
-        files: test_support::texts(&parts),
+        files: support::beside_with(&parts),
     };
     let has = Has {
         sources: ["dependencies".to_string(), "main".to_string()].into(),
-        acts: ["merge".to_string()].into(),
+        acts: ["check".to_string(), "merge".to_string()].into(),
         ..Default::default()
     };
     compile(&source, &has).expect("the flow compiles")
@@ -245,22 +241,17 @@ fn the_walk_says_whose_turn_a_waiting_work_waits_for_and_since_when_it_has_wante
 }
 
 // Of the works of a project due at a cell that takes the turn, the one that came to want it first has the turn though it
-// has begun no round, as it waits for a slot another project's work takes: the others wait for its turn and not for a
-// slot, which the walk says and the one reading of whose turn it is gives each. Fails where the others are told the turn
-// is free, or that they wait for a slot.
+// has begun no round, as it waits for the project's one slot, which a work of the project at a cell that takes no turn
+// holds: the others wait for its turn and not for a slot, which the walk says and the one reading of whose turn it is
+// gives each. Fails where the others are told the turn is free, or that they wait for a slot.
 #[test]
 fn a_work_waits_for_the_turn_of_the_work_first_to_want_it_that_has_begun_no_round_as_it_waits_for_a_slot() {
-    let mut h = H::with_slots(vec![turning()], 1);
-    let (_, c) = h.add_let_on(driver::NewItem {
-        project: "two".to_string(),
-        ..new_item("c", &[], "turning")
-    });
+    let mut h = H::with_slots(vec![turning(), plain()], 1);
+    let (_, c) = h.add_let_on(new_item("c", &[], "plain"));
     let (_, a) = h.add_let_on(new_item("a", &[], "turning"));
     let (_, b) = h.add_let_on(new_item("b", &[], "turning"));
-    assert_eq!(
-        begun(&h.outside_of("two", "main", "Main is at 1.")),
-        [(c, "check".to_string(), 1)]
-    );
+    // The writer of a plain work, which takes no turn, holds the one slot.
+    assert_eq!(h.round(c).1, "write");
     assert_eq!(begun(&h.outside("main", "Main is at 1.")), []);
     let wanted = Time(h.clock);
     assert_eq!(
@@ -272,30 +263,26 @@ fn a_work_waits_for_the_turn_of_the_work_first_to_want_it_that_has_begun_no_roun
     );
     assert_eq!(h.decision(b), waits_for_the_turn("check", a, wanted));
     // The slot comes free, and the first begins its check.
-    finishes(&mut h, c, "verdict");
-    assert_eq!(finishes(&mut h, c, "merged"), [(a, "check".to_string(), 1)]);
+    assert_eq!(
+        finishes(&mut h, c, "text"),
+        [(c, "merge".to_string(), 1), (a, "check".to_string(), 1)]
+    );
     assert_eq!(h.decision(b), waits_for_the_turn("check", a, wanted));
 }
 
 // A work that comes to the check after another that has wanted the turn longer, and has begun no round as it waits for
 // a slot, waits for that work's turn and not for a slot, and its bar draws it so, the walk and the bar reading whose
-// turn it is alike. Here the writer is an act of the engine, which takes no slot, and the one slot is taken by a work of
-// another project. Fails where the bar draws the wait for a slot, as it did when it read only the turns that were held.
+// turn it is alike. Here the writer is an act of the engine, which takes no slot, and the project's one slot is taken by
+// the writer of a plain work of the project, which takes no turn. Fails where the bar draws the wait for a slot, as it
+// did when it read only the turns that were held.
 #[test]
 fn a_work_that_comes_to_the_check_after_one_that_waits_for_a_slot_draws_its_wait_as_one_for_the_turn_of_that_work() {
-    let mut h = H::with_slots(vec![turning_built(true, "Check main.", false, true)], 1);
-    let (_, c) = h.add_let_on(driver::NewItem {
-        project: "two".to_string(),
-        ..new_item("c", &[], "turning")
-    });
+    let mut h = H::with_slots(vec![turning_built(true, "Check main.", false, true), plain()], 1);
+    let (_, c) = h.add_let_on(new_item("c", &[], "plain"));
     let (_, a) = h.add_let_on(new_item("a", &[], "turning"));
     let (_, b) = h.add_let_on(new_item("b", &[], "turning"));
-    assert_eq!(
-        begun(&h.outside_of("two", "main", "Main is at 1.")),
-        [(c, "write".to_string(), 1)]
-    );
-    // The other project's work takes the slot for its check.
-    assert_eq!(finishes(&mut h, c, "text"), [(c, "check".to_string(), 1)]);
+    // The plain work's writer takes the slot.
+    assert_eq!(h.round(c).1, "write");
     assert_eq!(
         begun(&h.outside("main", "Main is at 1.")),
         [(a, "write".to_string(), 1), (b, "write".to_string(), 1)]
@@ -852,17 +839,14 @@ fn a_work_cancelled_while_it_wants_or_holds_the_turn_leaves_no_stretch_of_it_ope
 // way and take its place again.
 #[test]
 fn the_work_that_has_the_turn_and_waits_for_a_slot_draws_the_slot_and_passes_the_turn_on_while_it_is_paused() {
-    // The writer is an act of the engine, which takes no slot: both come to the check with a round of it run, and the one
-    // slot is taken by a work of another project, so that a bar can be drawn for each.
-    let mut h = H::with_slots(vec![turning_built(true, "Check main.", false, true)], 1);
-    let (_, c) = h.add_let_on(driver::NewItem {
-        project: "two".to_string(),
-        ..new_item("c", &[], "turning")
-    });
+    // The writer is an act of the engine, which takes no slot: both come to the check with a round of it run, and the
+    // project's one slot is taken by the writer of a plain work of the project, which takes no turn, so that a bar can
+    // be drawn for each.
+    let mut h = H::with_slots(vec![turning_built(true, "Check main.", false, true), plain()], 1);
+    let (_, c) = h.add_let_on(new_item("c", &[], "plain"));
     let (_, a) = h.add_let_on(new_item("a", &[], "turning"));
     let (_, b) = h.add_let_on(new_item("b", &[], "turning"));
-    begun(&h.outside_of("two", "main", "Main is at 1."));
-    assert_eq!(finishes(&mut h, c, "text"), [(c, "check".to_string(), 1)]);
+    assert_eq!(h.round(c).1, "write");
     begun(&h.outside("main", "Main is at 1."));
     assert_eq!(finishes(&mut h, a, "text"), []);
     let a_came = Time(h.clock);

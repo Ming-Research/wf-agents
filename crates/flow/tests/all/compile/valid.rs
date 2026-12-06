@@ -75,6 +75,7 @@ fn a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_
         line: line.map(str::to_string),
         reads_only: false,
         tests_only: false,
+        follows_main: false,
         task: None,
         task_file: None,
         act: None,
@@ -91,6 +92,7 @@ fn a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_
         levels_above: 0,
         takes_main: false,
         takes_turn: false,
+        split_question: None,
         watches: Vec::new(),
     };
     // Each datum a cell watches runs it on itself.
@@ -179,6 +181,7 @@ fn a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_
             with_nothing_but: BTreeMap::new(),
             names_tree_entries: false,
             holds_test_results: false,
+            names_item: false,
             writers: Writers {
                 cells: ids(writers),
                 people: who.0,
@@ -301,6 +304,7 @@ fn a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_
         kind,
         reads: vec![reads.into()],
         is: Some(is.to_string()),
+        answer: None,
     };
     let expected: BTreeMap<TestName, Test> = [
         ("has_comment", test(TestKind::Any, "commented", "yes")),

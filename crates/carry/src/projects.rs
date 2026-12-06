@@ -345,6 +345,22 @@ impl Rounds for ByProject<dyn Rounds> {
             }
         }
     }
+
+    // A project the settings do not name, or one held for its declaration, has no host to ask, which is not a host that
+    // keeps no branches.
+    fn branches(&self, project: &str) -> Pin<Box<dyn Future<Output = service::BranchesSaid> + Send + '_>> {
+        match self.of.get(project) {
+            Some(Ok(rounds)) => rounds.branches(project),
+            Some(Err(why)) => {
+                let why = format!("the project {project} is held: {why}");
+                Box::pin(async move { Err(why) })
+            }
+            None => {
+                let why = format!("the installation's settings do not name the project {project}");
+                Box::pin(async move { Err(why) })
+            }
+        }
+    }
 }
 
 impl Tools for ByProject<dyn Tools> {

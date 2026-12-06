@@ -1,0 +1,3 @@
+# The homes' delivery, the engine's act `deliver`, ends its work as its run finishes, as the act's own file beside the
+# repository's flows says (`flow/agents/acts/deliver.toml`).
+ends_work = true

@@ -36,7 +36,7 @@
 // - `POST /api/v1/works/{work}/acts`: what the owner does to a work (`Act`); answers with no content, words said with
 //   the cell the engine gave them to (`Said`), a cancel that left an item with more open children than the warning
 //   with what it says of each as `warnings`, or with why it was refused (`Refusal`) and a status of 4xx.
-// - `GET  /api/v1/engine`: the engine as a whole, its slots and the works paused together (`Engine`).
+// - `GET  /api/v1/engine`: the engine as a whole, the slots of each project and the works paused together (`Engine`).
 // - `POST /api/v1/engine/acts`: what the owner does to the engine as a whole (`EngineAct`); answers as an act on a work.
 // - `GET  /api/v1/changes`: a stream of server-sent events, one each time something happened (`Changed`), on which a
 //   page reads again what it shows.
@@ -181,8 +181,8 @@ export type Waited =
   | { kind: 'limit'; runs: number; by: string }
   /// The cell's last runs, this many in a row, each asked for calls and dealt with nothing.
   | { kind: 'calls'; runs: number }
-  /// A free slot: as many rounds of agents are under way as the engine has slots, and it gives the next that comes free
-  /// in its order.
+  /// A free slot of its project: as many rounds of agents of the project's works are under way as the project has slots,
+  /// and the engine gives it the next that comes free in its order.
   | { kind: 'slot' }
   /// The wait every work shares: the cell's agent's round does not begin until it is over.
   | { kind: 'agents'; outage: Outage }
@@ -209,8 +209,8 @@ export type Now =
   /// The engine could not work out what the work does now, and says why in the words of what it could not read; it goes
   /// on with the work, and the rest of the summary is as worked out.
   | { kind: 'broken'; words: string }
-  /// It has ended: its last cell, the merge, finished, at this time; none where its records hold no finish, as of a work
-  /// that ended before the engine kept its versions and kept no run.
+  /// It has ended: a cell that ends it, the merge, finished, at this time; none where its records hold no finish, as of
+  /// a work that ended before the engine kept its versions and kept no run.
   | { kind: 'merged'; time: number | null }
   /// It has ended: its item was cancelled, at this time; none where its records hold no cancel.
   | { kind: 'cancelled'; time: number | null }
@@ -745,14 +745,25 @@ export interface HaltRow {
   what: Halt;
   made: number;
   done: number | null;
-  /// How long its result is, in characters.
+  /// How long its result is, in characters; none while it has none, and none where the engine does not hold its
+  /// result, as one of a tool whose results are not kept once the engine read the work from the store again.
   chars: number | null;
+  /// Where the call has its result and the engine does not hold it, the try of a round whose message gave the result;
+  /// left out where the engine holds it, or no try was given it yet.
+  sentIn?: TryOf | null;
   /// How long a call of a tool took, or has taken so far while it has no result, against the line of the calls of its
   /// tool as it stood when it was made.
   time: Against | null;
   /// How long the result of a call of a tool is, in bytes, against the line of the results of the calls of its tool as
   /// it stood when it was made; none while it has no result.
   size: Against | null;
+}
+
+/// A try of a round of a run, the round's first being one and the try's first in its round being one.
+export interface TryOf {
+  run: number;
+  round: number;
+  attempt: number;
 }
 
 export type RunEnd =
@@ -804,11 +815,12 @@ export type Step =
   /// A new session of the line began, or begins with the line's next round.
   | { kind: 'session'; at: number; time: number; line: string; why: SessionWhy };
 
-/// Why a line began a new session: its context was past the limit the engine held it to; its rounds run with another
-/// agents' program, on another model or under another account than its session's ran on; the system prompt or the form of return a new session
-/// would begin with is not what its session began with, the tokens of context of the session left with it where one was
-/// told; the owner asked; the service's safety check flagged the line's last round; the run guard stopped it; the
-/// agents' program had lost the one before; the agents' program compacted it during a round.
+/// Why a line began a new session: its context reached the installation's number, its line not being compacted; its
+/// rounds run with another agents' program, on another model or under another account than its session's ran on; the
+/// system prompt or the form of return a new session would begin with is not what its session began with, the tokens
+/// of context of the session left with it where one was told; the owner asked; the service's safety check flagged the
+/// line's last round; the run guard stopped it; the agents' program had lost the one before; the agents' program
+/// compacted it during a round.
 export type SessionWhy =
   | { kind: 'limit'; context: number; limit: number }
   | { kind: 'program'; was: string }
@@ -1167,11 +1179,11 @@ export interface NewItem {
   root?: boolean;
 }
 
-/// The engine as a whole: its slots, how many works go on, the works that stand paused together, and whether it keeps
-/// waiting sessions warm.
+/// The engine as a whole: the slots of each project, how many works go on, the works that stand paused together, and
+/// whether it keeps waiting sessions warm.
 export interface Engine {
-  slots: number;
-  taken: number;
+  /// The slots of each project, in the order of the projects' names.
+  slots: ProjectSlots[];
   /// How many works are going on: not ended, and not paused, so that Pause all has something to pause.
   going: number;
   /// The works that stand paused in a batch, which Start all lets on.
@@ -1181,6 +1193,14 @@ export interface Engine {
   /// The stop the engine was asked for on the command line, while it stands: no round of any work begins, and the engine
   /// ends once what is under way has, or at once.
   stopping?: Stopping | null;
+}
+
+/// The slots of a project: how many rounds of agents of its works may go on at once, and how many are under way, more
+/// than there are where its slots were made fewer while they were under way.
+export interface ProjectSlots {
+  project: string;
+  slots: number;
+  taken: number;
 }
 
 /// A stop of the engine that stands: since when it was asked for, and whether at once.

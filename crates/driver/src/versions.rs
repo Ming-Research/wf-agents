@@ -214,10 +214,11 @@ pub(crate) fn misread(installed: &Outline, kept: &Outline) -> Option<Misread> {
         })
 }
 
-/// How a work on an earlier version has ended on it, as the walk reads an end: the outline's last cell has its
-/// record, or its cancel stands with no run open.
+/// How a work on an earlier version has ended on it, as the walk reads an end: a cell the outline says ends a work
+/// has a run that finished, an outline kept before it said so ending a work at its last cell; or its cancel stands
+/// with no run open.
 pub(crate) fn ended(outline: &Outline, records: &Records) -> Option<End> {
-    decide::ended(outline.last()?, records)
+    decide::ended(&outline.ending(), records)
 }
 
 /// How a work on no version kept ended: merged outside the engine where that is recorded, cancelled where its cancel

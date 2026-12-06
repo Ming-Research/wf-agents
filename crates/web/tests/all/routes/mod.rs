@@ -24,6 +24,8 @@ mod items;
 mod kept;
 mod listing;
 mod load;
+mod look;
+mod look_lists;
 mod nightly;
 mod observations;
 mod other_sites;
@@ -267,11 +269,16 @@ pub(crate) fn trial_has_with_words(source: &Source) -> flow::Has {
     has
 }
 
-/// The flow of a deliverable item as the repository defines it (`flow/deliver`), which the home an item stands under runs
-/// on: an item added with no place stands under a root of its own, as the engine refuses an item left at a root.
-pub fn deliver_flow() -> flow::Compiled {
-    let source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
+/// The flow the home an item stands under runs on: an item added with no place stands under a root of its own, as the
+/// engine refuses an item left at a root. It is the flow of a deliverable item as the repository defines it
+/// (`flow/deliver`), named `home`, as one whose items stand at a root (`root = true`), which no flow of the repository
+/// says yet.
+pub fn home_flow() -> flow::Compiled {
+    let mut source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
         .expect("the deliver flow is read");
+    source.flow = source
+        .flow
+        .replacen("name = \"deliver\"", "name = \"home\"\nroot = true", 1);
     let has = flow::Has {
         sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
         texts: driver::texts(),
@@ -291,7 +298,9 @@ pub fn placing_flow() -> Source {
         returns = 2
         calls = 3
     "#;
+    let merge_act = flow::act_file("merge");
     let parts = [
+        (merge_act.as_str(), "ends_work = true\n"),
         ("lines/main.toml", ""),
         ("blocks/place.toml", "shown = true\n"),
         ("blocks/merged.toml", "shown = true\n"),
@@ -332,7 +341,7 @@ pub fn running_placing() -> Running {
     running_flow(
         Box::new(store),
         dir,
-        Scripted::new(trial_script()).carriers(),
+        Scripted::new(trial_script()).carriers(&projects()),
         &placing_flow(),
     )
 }
@@ -368,7 +377,7 @@ pub fn running_scripted(
     dir: tempfile::TempDir,
     script: service::Script,
 ) -> Running {
-    running_carried(store, dir, Scripted::new(script).carriers())
+    running_carried(store, dir, Scripted::new(script).carriers(&projects()))
 }
 
 /// Starts the engine's loop on the trial flow with these carriers over this store, kept in this directory, and serves
@@ -435,7 +444,7 @@ pub fn running_compiled(
     let clock = Arc::new(TokioClock::new(work::Time(START)));
     let (service, inbox) = Service::open(
         store,
-        vec![flow, deliver_flow()],
+        vec![flow, home_flow()],
         carriers,
         clock,
         driver::Launch::new("test"),
@@ -503,6 +512,13 @@ pub fn projects() -> service::Projects {
     service::Projects::new(["trial".to_string(), "other".to_string()])
 }
 
+/// This many slots of each of the projects an item is added to ([`projects`]), as a driver of the tests is opened with.
+pub fn project_slots(slots: usize) -> std::collections::BTreeMap<String, usize> {
+    (projects().names().iter())
+        .map(|project| (project.clone(), slots))
+        .collect()
+}
+
 /// The answer to a POST of this JSON, made as the owner's page makes it: its status, and its body as JSON, or null where it
 /// has none.
 pub async fn post(router: &Router, path: &str, body: &Value) -> (StatusCode, Value) {
@@ -520,7 +536,7 @@ pub async fn home(router: &Router, project: &str) -> u64 {
         "title": "Home",
         "dependsOn": [],
         "project": project,
-        "flow": "deliver",
+        "flow": "home",
         "writes": [],
         "root": true,
         "why": "The home of an item a test adds.",
@@ -544,9 +560,9 @@ pub async fn add_item(router: &Router, item: &Value) -> (StatusCode, Value) {
     post(router, "/api/v1/items", &placed).await
 }
 
-/// Adds this item through a driver as the owner's page does, under a home of its own added first, a root of the tree that
-/// runs the flow of what only delivers ([`deliver_flow`], which the driver must hold): the item has the number of its
-/// home and one, and so has its work. The home is as the one [`add_item`] adds.
+/// Adds this item through a driver as the owner's page does, under a home of its own added first, a root of the tree
+/// that runs the flow whose items stand at a root ([`home_flow`], which the driver must hold): the item has the number
+/// of its home and one, and so has its work. The home is as the one [`add_item`] adds.
 pub fn add_under_home(
     driver: &mut driver::Driver,
     at: work::Time,
@@ -564,7 +580,7 @@ pub fn add_under_home(
         title: "Home".to_string(),
         level: new.level.clone(),
         project: new.project.clone(),
-        flow: "deliver".to_string(),
+        flow: "home".to_string(),
         why: Some("The home of an item a test adds.".to_string()),
         root: true,
         ..driver::NewItem::default()

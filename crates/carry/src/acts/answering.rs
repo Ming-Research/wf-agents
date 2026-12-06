@@ -119,4 +119,10 @@ impl<H: Host> Host for Answering<H> {
         self.tell(open.is_ok());
         open
     }
+
+    async fn branches(&self) -> Result<Option<Vec<(String, String)>>, String> {
+        let branches = self.host.branches().await;
+        self.tell(branches.is_ok());
+        branches
+    }
 }

@@ -65,17 +65,17 @@ pub enum Holder {
     Turn(TurnWait),
 }
 
-/// Whether the work has begun a round of a cell that takes a slot: a round of the engine's own act alone does not make
-/// it begun, for that act takes no slot and runs as soon as it may.
+/// Whether the work has begun a round of a cell that takes a slot: a round of a cell that takes none, the engine's own
+/// act or an agent's cell that says it takes none, does not make it begun, for such a cell runs as soon as it may.
 pub fn begun(flow: &Flow, records: &Records) -> bool {
     (read_runs(records).values())
         .filter(|run| run.began > 0)
         .any(|run| (flow.place(&run.started.cell)).is_none_or(|i| flow.cells()[i].slot))
 }
 
-/// Whether the work takes a slot now: a round of a cell that takes one is under way. A round under way of a cell the
-/// flow no longer has takes one, for nothing says that it does not; so does the round of a run that was abandoned,
-/// until it has ended.
+/// Whether the work takes a slot now: a round of a cell that takes one is under way; a round of a cell that takes none,
+/// an agent's among them, takes none. A round under way of a cell the flow no longer has takes one, for nothing says
+/// that it does not; so does the round of a run that was abandoned, until it has ended.
 pub fn taking_slot(flow: &Flow, records: &Records) -> bool {
     (read_runs(records).values())
         .filter(|run| run.began > run.ended)
@@ -117,8 +117,7 @@ pub fn keeps_turn(flow: &Flow, records: &Records) -> bool {
     if !takes_turn(flow, &started.cell) || records.stopped().is_some() {
         return false;
     }
-    let last = &flow.cells()[flow.cells().len() - 1].id;
-    if ended(last, records).is_some() {
+    if ended(flow.ending(), records).is_some() {
         return false;
     }
     // The latest round of the run is the run's latest round of all, whichever it is.

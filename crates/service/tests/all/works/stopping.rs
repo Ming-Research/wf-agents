@@ -38,7 +38,7 @@ async fn history(stopping: bool) -> (String, usize, usize) {
     };
     let (_, work) = trial.add("Greet the user", &[]);
     stop(&mut trial, work);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     stop(&mut trial, work);
     loop {
         if matches!(trial.decision(work), Decision::Ended(_)) {
@@ -69,7 +69,7 @@ async fn a_stop_at_any_step_changes_nothing() {
 async fn started_again_with_a_work_going_on_it_gives_the_round_under_way_and_begins_nothing_more_until_lifted() {
     let mut trial = Trial::open();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     assert!(matches!(trial.decision(work), Decision::Busy { .. }));
     let rounds = trial.work(work).records.rounds.len();
     trial.restart();

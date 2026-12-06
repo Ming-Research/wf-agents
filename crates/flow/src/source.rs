@@ -10,6 +10,7 @@
 //! file does not know is refused, so that every new kind of field is added on purpose.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 use std::path::Path;
 use std::{fs, io};
 
@@ -45,10 +46,23 @@ pub fn rules_file() -> String {
     format!("../{}", agents::RULES_FILE)
 }
 
+/// The path, from a flow's directory, of the file beside the flows of the design tree's rules as the engine carries
+/// them, which names the kinds of the tree's entries a line may take whole: [`agents::TREE_FILE`] in `agents/`.
+pub fn tree_file() -> String {
+    format!("../{}/{}", agents::AGENTS_DIR, agents::TREE_FILE)
+}
+
 /// The path, from a flow's directory, of the file beside the flows that says why a work waits on the owner and why the
 /// engine paused a work: [`agents::WAITS_FILE`] in `agents/`.
 pub fn waits_file() -> String {
     format!("../{}/{}", agents::AGENTS_DIR, agents::WAITS_FILE)
+}
+
+/// The path, from a flow's directory, of the file beside the flows of what the engine's act of this name writes:
+/// `agents/acts/<act>.toml`. Where it says `ends_work = true`, a cell the act carries out ends its work as its run
+/// finishes; where it says nothing of it, or the flow's files hold no such file, the act ends no work.
+pub fn act_file(act: &str) -> String {
+    format!("../{}/{}/{act}.toml", agents::AGENTS_DIR, agents::ACTS_DIR)
 }
 
 /// The text of a flow's files.
@@ -234,8 +248,9 @@ pub struct FlowFile {
     /// that watches it.
     #[serde(default)]
     pub groups: BTreeMap<String, Vec<String>>,
-    /// What the item's card shows the owner of the work, in this order: data of the flow, each by its name. The page
-    /// shows what this names, and names no datum of its own.
+    /// What the item's card shows the owner of the work, in this order: data of the flow, each by its name, and parts
+    /// the page shows of every work, each by its name in [`CardPart`]. The page shows what this names, and names no
+    /// datum of its own.
     #[serde(default)]
     pub card: Vec<String>,
     /// The cell in whose questions the engine asks what it asks of a work, such as whether a change of a file the
@@ -249,6 +264,45 @@ pub struct FlowFile {
     /// added to.
     #[serde(default)]
     pub earlier_ids: Vec<RenumberingFile>,
+    /// Whether an item of the flow stands at a root of its project's tree: it is added with `--root`, and needs no item
+    /// of its project over it. A flow that does not say so has no item at a root.
+    #[serde(default)]
+    pub root: bool,
+}
+
+/// A part the page shows of every work, whatever its flow, that an item's card may name beside the flow's data: the
+/// card names it by [`CardPart::MARK`] and a word, and names no other part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CardPart {
+    /// What the work does now: the round under way and what it deals with, or what the work waits for.
+    Now,
+    /// The rounds the work ran, each with what it did.
+    Rounds,
+    /// The item's talk between the owner and the architect.
+    Talk,
+}
+
+impl CardPart {
+    /// Every part, in the order of their names.
+    pub const ALL: [CardPart; 3] = [CardPart::Now, CardPart::Rounds, CardPart::Talk];
+
+    /// What a name on the card begins with where it names a part: one that begins with it is read as a part, never as
+    /// a datum.
+    pub const MARK: char = '@';
+
+    /// The part's name, as the card writes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            CardPart::Now => "@now",
+            CardPart::Rounds => "@rounds",
+            CardPart::Talk => "@talk",
+        }
+    }
+
+    /// The part of this name, as the card writes it; none where it names none.
+    pub fn named(name: &str) -> Option<CardPart> {
+        CardPart::ALL.into_iter().find(|part| part.name() == name)
+    }
 }
 
 /// A renumbering of the table of earlier ids, as `flow.toml` writes it: each cell whose id changed, by the id it had,
@@ -299,15 +353,32 @@ pub struct LineFile {
     /// leaves it out.
     #[serde(default)]
     pub tests_only: bool,
+    /// The line's work follows the head of main and has no branch of its own: its agents are told that the directory
+    /// they work in holds main's latest commit. A line whose work has a branch leaves it out.
+    #[serde(default)]
+    pub follows_main: bool,
+    /// The line's session is not compacted: once the context it holds reaches the installation's number for the
+    /// level its rounds run at (`compact_at`), the engine begins a new session of the line, and the agents' program is
+    /// given the most context it takes, so that it does not compact the session first. A line whose session the program
+    /// compacts at that number leaves it out.
+    #[serde(default)]
+    pub anew_at_limit: bool,
     /// How many levels above its item's the line's rounds run at, none above the highest level the installation lets
     /// one round run at; none where it is left out.
     #[serde(default)]
     pub levels_above: u32,
     /// The sets of rules for the agents that the system prompt of the line's session holds, each by its name in
-    /// [`agents::RULES_FILE`], in the order they stand in it; none where it is left out. The rest of the system prompt is the
-    /// same for every line, and is said beside the flows.
+    /// [`agents::RULES_FILE`], in the order they stand in it; none where it is left out. The rest of the system
+    /// prompt, but the files of the design tree the line takes whole (`entry_kinds`), is the same for every line, and
+    /// is said beside the flows.
     #[serde(default)]
     pub rules: Vec<String>,
+    /// The kinds of the design tree's entries, each by its name in [`agents::TREE_FILE`], whose files the system prompt
+    /// of the line's session holds whole, read from the work's directory, in the order named: every Markdown file under
+    /// the kind's directory of the project's tree; none where it is left out. A line whose agents are to know every
+    /// rule of the project at once, such as its principles, names their kind here.
+    #[serde(default)]
+    pub entry_kinds: Vec<String>,
 }
 
 /// The value of `from` that says the owner writes a block, by the owner's acts on the page; any other value names a
@@ -347,6 +418,14 @@ pub struct BlockDef {
     pub writes: Texts,
     /// Of a block a source outside the work writes, who changes what it writes by their acts, where only one does.
     pub changed_by: Option<ChangedBy>,
+    /// Of a block a source outside the work writes, each version of it is an entry beside those before it, which
+    /// replaces none: it is a record of entries.
+    pub records_entries: bool,
+    /// Of a block a source outside the work writes, a new version of it is the owner turning to the cells it runs.
+    pub interrupts: bool,
+    /// Of a block a source outside the work writes, each version of it names an item, in the place `{item}` of the text
+    /// the source writes it in: a round given a version new to its cell is given the item whole after it.
+    pub names_item: bool,
     /// Of a choice, by a value of it, the other blocks a return that writes it with that value may hold, and no more
     /// of what its cell may write; none where it says none.
     pub with_nothing_but: BTreeMap<String, Vec<String>>,
@@ -404,6 +483,23 @@ pub struct BlockFile {
     /// Of a block a source outside the work writes, who changes what it writes by their acts, where only one does: the
     /// owner, so that a precondition that reads it waits on the owner.
     pub changed_by: Option<ChangedBy>,
+    /// Of a block a source outside the work writes, each version of it is an entry beside those before it, which
+    /// replaces none, as a cell's words and its questions are: it is a record of entries, which a cell may be given as
+    /// its latest entries (`latest_entries`). A block that leaves it out is no record.
+    #[serde(default)]
+    pub records_entries: bool,
+    /// Of a block a source outside the work writes, a new version of it is the owner turning to the cells it runs, as
+    /// the owner's words to a cell and an answer are: it stops a round under way of a cell after the one it runs,
+    /// enters a cell that waits for the results of its calls or for the answer to its question, and is answered while
+    /// the work is paused. A block that leaves it out reaches the cells it runs at their next round.
+    #[serde(default)]
+    pub interrupts: bool,
+    /// Of a block a source outside the work writes, each version of it names an item, in the place `{item}` of a text
+    /// of its `writes`, as each entry of the owner's words in the talks of a project's items names the item: a round
+    /// given a version new to its cell is given after it the item whole, as the view `item` of the tool `look` gives it
+    /// as the round is handed out. A block that leaves it out is given as it is.
+    #[serde(default)]
+    pub names_item: bool,
     /// Of a choice, by a value of it, the other blocks a return that writes it with that value may hold, and no more
     /// of what its cell may write, its questions and its words among them; none where it says none.
     #[serde(default)]
@@ -446,6 +542,9 @@ impl From<BlockFile> for BlockDef {
             shape: block.shape,
             writes: block.writes,
             changed_by: block.changed_by,
+            records_entries: block.records_entries,
+            interrupts: block.interrupts,
+            names_item: block.names_item,
             with_nothing_but: block.with_nothing_but,
             names_tree_entries: block.names_tree_entries,
             holds_test_results: block.holds_test_results,
@@ -458,13 +557,26 @@ impl From<BlockFile> for BlockDef {
 pub struct TestFile {
     /// The words shown for the test.
     pub says: String,
-    /// How the blocks it reads make it hold: `all`, `any`, `none`, `none_standing`, `any_content` or
-    /// `all_content`; another is refused.
+    /// How the blocks it reads make it hold: `all`, `any`, `none`, `none_standing`, `any_content`, `all_content` or
+    /// `answered`; another is refused.
     pub kind: TestKind,
-    /// The blocks it reads: each a choice, or, of a test of content, any block.
+    /// The blocks it reads: each a choice, or, of a test of content or of an answer, any block.
     pub reads: Vec<String>,
-    /// The value it looks for in each block it reads; none of a test of content, which looks for no value.
+    /// The value it looks for in each block it reads; none of a test of content or of an answer, which look for no
+    /// value.
     pub is: Option<String>,
+    /// Of a test of an answer, `answered`, the question whose answer it looks for; none of every other kind.
+    pub question: Option<QuestionFile>,
+}
+
+/// The question a test of an answer reads, as its file writes it: the question's name, the cell that asks it, and the
+/// option, counted from one, that the owner's answer takes. The option is read as any whole number, so that one that is
+/// not positive is a fault of the definition, not of its shape.
+#[derive(Clone, Debug, Deserialize)]
+pub struct QuestionFile {
+    pub name: String,
+    pub asked_by: String,
+    pub option: i64,
 }
 
 /// The file of one cell.
@@ -524,12 +636,26 @@ pub struct CellFile {
     /// say so, one work at a time, from its first round of such a cell while its walk stays at them.
     #[serde(default)]
     pub takes_turn: bool,
+    /// Whether each round of an agent cell takes one of the slots of its work's project: it does unless the cell says
+    /// `takes_slot = false`. An engine cell's act takes none, whatever it says.
+    #[serde(default = "takes_a_slot")]
+    pub takes_slot: bool,
     /// The tools of the engine's that an agent cell may ask for in its return, by name, each a tool the engine has.
     #[serde(default)]
     pub tools: Vec<String>,
+    /// The name of the question in which an agent cell asks how its work is to be split, one of the questions of its
+    /// own: the flow names it, so that the engine's code names no question (principle engine-knows-no-cell). None
+    /// where the cell asks no such question.
+    pub split_question: Option<String>,
 }
 
-/// What the context of a cell's session must hold of a block it is given when the cell runs.
+/// What a cell's file that says nothing of `takes_slot` says: each round of an agent cell takes a slot.
+fn takes_a_slot() -> bool {
+    true
+}
+
+/// What the context of a cell's session must hold of a block it is given when the cell runs. A kind is written by its
+/// name, and one that counts by its name and the count, as `{ latest_entries = 20 }`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InputKind {
@@ -539,6 +665,12 @@ pub enum InputKind {
     LastAndLatest,
     /// Every version.
     All,
+    /// The latest so many versions of a record of entries, each an entry beside those before it, as a cell's words
+    /// are: so that what a work that never ends gives a round stays bounded.
+    LatestEntries(NonZeroU32),
+    /// Of a cell's questions, each question that stands with no answer, and each answered since the version the cell
+    /// last worked from: its latest version and the answer. A question answered before that version is not given again.
+    OpenAndNewlyAnswered,
 }
 
 impl InputKind {
@@ -548,6 +680,26 @@ impl InputKind {
             InputKind::Latest => "latest",
             InputKind::LastAndLatest => "last_and_latest",
             InputKind::All => "all",
+            InputKind::LatestEntries(_) => "latest_entries",
+            InputKind::OpenAndNewlyAnswered => "open_and_newly_answered",
+        }
+    }
+
+    /// Whether a datum given in this kind is given as some of its versions, each whole, one after another: every one,
+    /// the latest entries or the open and newly answered questions; and not as its latest, or what changed in it.
+    pub fn one_by_one(self) -> bool {
+        match self {
+            InputKind::Latest | InputKind::LastAndLatest => false,
+            InputKind::All | InputKind::LatestEntries(_) | InputKind::OpenAndNewlyAnswered => true,
+        }
+    }
+
+    /// The kind as a cell's file writes it: its name, and of one that counts, the count after it, as in
+    /// `latest_entries = 20`.
+    pub fn written(self) -> String {
+        match self {
+            InputKind::LatestEntries(count) => format!("{} = {count}", self.name()),
+            _ => self.name().to_string(),
         }
     }
 }

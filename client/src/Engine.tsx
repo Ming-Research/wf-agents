@@ -1,7 +1,8 @@
 // The engine's part of the bar, at its right: how the engine stands, in a dot and a few words, stopping among them while
 // a stop it was asked for on the command line stands, and how many works stand paused together; "Pause all" while works
 // go on and "Start all" while works stand paused together, each as its own condition says, so that both show where
-// some work was let on from a batch; the switch that keeps waiting sessions warm; and the slots in use. All of them are
+// some work was let on from a batch; the switch that keeps waiting sessions warm; and the slots in use, of every project
+// together, each project's said on pointing at them. All of them are
 // the engine's own, and with the mocks shown (`mock-data.ts`) the made-up ones of engine-mock.ts stand in for them.
 
 import { useCallback, useState } from 'react';
@@ -9,10 +10,22 @@ import { useCallback, useState } from 'react';
 import { useMockEngine } from './engine-mock';
 import { mocksShown } from './mock-data';
 import { Button, Switch } from './parts';
-import type { EngineAct, Items } from './works-api';
+import type { Engine as EngineState, EngineAct, Items } from './works-api';
 import { useStreamLost } from './changes';
 import { clock } from './works/words';
 import { useChanges, useItems, useReading, useSource } from './works/source';
+
+/// The sum of these numbers.
+const sum = (numbers: number[]) => numbers.reduce((all, n) => all + n, 0);
+
+/// What the slots of the bar say on pointing at them: of every project together, and each project's own, which bound
+/// its works alone.
+function slotsTitle(engine: EngineState | null): string {
+  const together = 'Rounds of agents under way / how many may go on at once, of every project together.';
+  if (engine === null || engine.slots.length === 0) return together;
+  const each = engine.slots.map((s) => `${s.project} ${s.taken}/${s.slots}`).join(', ');
+  return `${together} Each project has its own, and its works wait for none of another's: ${each}.`;
+}
 
 /// The items read for the bar, and read again whenever something happened.
 export type BarItems = { items: Items | null; failed: string | null };
@@ -161,8 +174,11 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
               />
             </span>
           )}
-          <span className="muted" title="Rounds of agents under way / how many may go on at once.">
-            Slots {mocks || real === null ? `${running}/${mock.slots}` : `${real.taken}/${real.slots}`}
+          <span className="muted" title={slotsTitle(mocks ? null : real)}>
+            Slots{' '}
+            {mocks || real === null
+              ? `${running}/${mock.slots}`
+              : `${sum(real.slots.map((s) => s.taken))}/${sum(real.slots.map((s) => s.slots))}`}
           </span>
           {refused !== null && <span className="failed small">{refused}</span>}
         </>

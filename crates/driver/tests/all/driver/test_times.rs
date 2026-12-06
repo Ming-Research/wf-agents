@@ -25,8 +25,13 @@ pub(super) fn timed() -> Compiled {
         calls = 3
     "#;
     let waits = flow::waits_file();
+    let merge_act = flow::act_file("merge");
     let parts = [
         (waits.as_str(), include_str!("../../../../../flow/agents/waits.toml")),
+        (
+            merge_act.as_str(),
+            include_str!("../../../../../flow/agents/acts/merge.toml"),
+        ),
         ("lines/main.toml", ""),
         ("blocks/text.toml", ""),
         ("blocks/merged.toml", "shown = true\n"),

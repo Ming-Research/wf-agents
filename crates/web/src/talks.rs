@@ -95,11 +95,12 @@ impl Side {
         }
     }
 
-    /// The side of the talk a person who makes a request is on: the owner's own, or, for a session, the architect's.
+    /// The side of the talk a person who says something is on: the owner's own, or, for a session and for the architect
+    /// of a project, the architect's.
     fn of_actor(actor: &Actor) -> Side {
         match actor {
             Actor::Owner => Side::Owner,
-            Actor::Session(_) => Side::Architect,
+            Actor::Session(_) | Actor::Architect { .. } => Side::Architect,
         }
     }
 

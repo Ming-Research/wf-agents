@@ -6,3 +6,7 @@ file = "general.md"
 
 [engineering]
 file = "engineering.md"
+
+# How the architect of a project keeps its items.
+[architect]
+file = "architect.md"

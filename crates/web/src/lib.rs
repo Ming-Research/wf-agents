@@ -23,6 +23,8 @@
 //! - `GET /api/v1/backup`: how the copies of the database stand ([`copies`]).
 //! - The observations of the installation ([`observations`]).
 //! - `GET /api/v1/system`: how the whole system went over a span of time ([`system`]).
+//! - The views a cell reads by the tool `look`, which the engine's loop answers through [`look::Looking`], worked out by
+//!   the same code as these pages; the tree of a project's items among them ([`tree`]).
 //! - `GET` and `POST /api/v1/settings`, and its accounts: the installation's settings as their file writes them, and
 //!   what the owner changes of them ([`settings`]), where the engine runs on settings.
 //! - Any other path that is not under `/api/` is a file of the page, `index.html` when there is no such file.
@@ -46,6 +48,7 @@ mod guard;
 pub mod interface;
 pub mod items_cache;
 pub mod load;
+pub mod look;
 pub mod observations;
 pub mod outside;
 pub mod page;
@@ -54,6 +57,7 @@ pub mod pulls;
 pub mod settings;
 pub mod system;
 pub mod talks;
+pub mod tree;
 pub mod view;
 pub mod works;
 

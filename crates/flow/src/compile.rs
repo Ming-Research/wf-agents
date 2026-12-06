@@ -8,16 +8,17 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::run::ReturnRules;
-use decide::{BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsiders, Test, TestKind, TestName, Verdict};
+use decide::{Answer, BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsiders, Test, TestKind, TestName, Verdict};
 
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
-use crate::agents::{RuleSetFile, Waits};
+use crate::agents::{RuleSetFile, Tree, Waits};
 use crate::outline::Renumbering;
 use crate::source::{
-    BLOCKS_DIR, BlockDef, BlockFile, CELLS_DIR, CellFile, ChangedBy, DATA_DIR, Effort, EveryAgentFile, FLOW_FILE,
-    FlowDef, FlowFile, InputKind, Keys, Kind, LINES_DIR, LineFile, Listed, OF_A_CELL, RenumberingFile, Source,
-    TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, rules_file, waits_file,
+    BLOCKS_DIR, BlockDef, BlockFile, CELLS_DIR, CardPart, CellFile, ChangedBy, DATA_DIR, Effort, EveryAgentFile,
+    FLOW_FILE, FlowDef, FlowFile, InputKind, Keys, Kind, LINES_DIR, LineFile, Listed, OF_A_CELL, QuestionFile,
+    RenumberingFile, Source, TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, act_file, rules_file, tree_file, waits_file,
 };
 
 /// A flow's definition compiled.
@@ -49,7 +50,10 @@ pub struct Compiled {
     /// refuses to run (crate `driver`, `faults`).
     pub waits: Waits,
     /// What the item's card shows the owner of the work, in the order the flow names them; none where it names none.
-    pub card: Vec<BlockId>,
+    pub card: Vec<CardEntry>,
+    /// An item of the flow stands at a root of its project's tree, as `flow.toml` says (`root = true`): it is added
+    /// with `--root`, and needs no item of its project over it.
+    pub root: bool,
     /// The cell in whose questions the engine asks what it asks of a work (design document `data-and-context`, 34);
     /// none where the flow names none.
     pub engine_asks_in: Option<CellId>,
@@ -105,6 +109,52 @@ impl Compiled {
     }
 }
 
+/// A name on the item's card, compiled: a datum of the flow, or a part the page shows of every work. It is kept, as an
+/// outline keeps the card, as the name the flow writes, so that an outline kept before a card could name a part reads
+/// each of its names as a datum.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CardEntry {
+    /// A datum of the flow.
+    Datum(BlockId),
+    /// A part the page shows of every work.
+    Part(CardPart),
+}
+
+impl CardEntry {
+    /// What this name on the card stands for: a part, where it begins with [`CardPart::MARK`], and a datum otherwise.
+    /// None where it begins with the mark and is none of [`CardPart`].
+    pub fn named(name: &str) -> Option<CardEntry> {
+        match name.starts_with(CardPart::MARK) {
+            true => CardPart::named(name).map(CardEntry::Part),
+            false => Some(CardEntry::Datum(BlockId(name.to_string()))),
+        }
+    }
+
+    /// The name, as the flow writes it on the card.
+    pub fn name(&self) -> &str {
+        match self {
+            CardEntry::Datum(block) => block.as_str(),
+            CardEntry::Part(part) => part.name(),
+        }
+    }
+}
+
+impl Serialize for CardEntry {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
+}
+
+impl<'de> Deserialize<'de> for CardEntry {
+    /// A name marked as a part that is none of [`CardPart`] is refused, not read as a datum: it was kept as a part.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        CardEntry::named(&name).ok_or_else(|| {
+            serde::de::Error::custom(format!("`{name}` on the card is marked as a part, and names no part"))
+        })
+    }
+}
+
 /// What every agent cell of a flow reads, as its `flow.toml` writes it (`[every_agent]`): each name as written, with
 /// the data it stands for (of a name holding `{each}`, the datum of each cell that has its own of it, in the order of
 /// the walk), and the kind each is given in, by the name.
@@ -131,10 +181,17 @@ pub struct Line {
     pub reads_only: bool,
     /// Its agents change only the project's tests.
     pub tests_only: bool,
+    /// Its work follows main's head and has no branch of its own.
+    pub follows_main: bool,
+    /// Its session is not compacted: the engine begins a new one once its context reaches the installation's number.
+    pub anew_at_limit: bool,
     /// How many levels above its item's its rounds run at.
     pub levels_above: u32,
     /// Its `rules`, as written.
     pub rules: Vec<String>,
+    /// Its `entry_kinds`, as written: the kinds of the design tree's entries whose files its system prompt holds
+    /// whole.
+    pub entry_kinds: Vec<String>,
 }
 
 /// The limits of everything that repeats, for a cell that sets none of its own.
@@ -171,14 +228,9 @@ pub const HANDED_IN: &str = "handed_in";
 /// version, so a flow that has one has this datum.
 pub const TREE: &str = "tree";
 
-/// The sources outside a work a new version of whose block is the owner turning to the cells it runs: the owner's words
-/// to a cell, and an answer ([`WORDS`], [`ANSWER`]). Such a block stops a round under way of a later cell
-/// ([`decide::Outsiders`]).
-pub const TURNING: [&str; 2] = [WORDS, ANSWER];
-
-/// The sources whose blocks are each a dialogue, every version of which is an entry beside those before it: a cell's
-/// words and its questions ([`WORDS`], [`ANSWER`]).
-const ENTRIES: [&str; 2] = [WORDS, ANSWER];
+/// The place, in a text a source outside the work writes a block's versions in, that holds the item a version names
+/// (`names_item`), as an item's number is written in words (`#721`).
+pub const ITEM_PLACE: &str = "item";
 
 /// What the engine that runs a flow has, by name. A definition that names another source, act or tool is refused.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -219,6 +271,9 @@ pub struct CellSpec {
     pub reads_only: bool,
     /// The agents of the cell's line change only the project's tests, as the line says; an engine cell's do not.
     pub tests_only: bool,
+    /// The work of the cell's line follows main's head and has no branch of its own, as the line says; an engine cell
+    /// is on no line, and does not.
+    pub follows_main: bool,
     /// What an agent cell's agent is told to do; an engine cell has none.
     pub task: Option<String>,
     /// The file the task is written in, from the flow's directory, where it is not written in place.
@@ -259,6 +314,9 @@ pub struct CellSpec {
     pub takes_main: bool,
     /// The cell takes the turn of its work's project, as its file says ([`decide::Cell::turn`]).
     pub takes_turn: bool,
+    /// The name of the question in which the agent cell asks how its work is to be split, one of the questions of its
+    /// own, as its file says; none where it says none.
+    pub split_question: Option<String>,
     /// What runs the cell, by its data: what it watches, each in the order named.
     pub watches: Vec<Watched>,
 }
@@ -374,12 +432,30 @@ pub struct Block {
     /// file says (`holds_test_results`): a round is given each test's output in it cut as those words say, the records
     /// keeping it whole.
     pub holds_test_results: bool,
+    /// Each version of it names an item, in the place [`ITEM_PLACE`] of a text of its `writes`, as its file says
+    /// (`names_item`): a round given a version new to its cell is given after it the item whole, as the item stands
+    /// when the round is handed out ([`Block::item_named`]).
+    pub names_item: bool,
     /// Who writes it.
     pub writers: Writers,
     /// Who reads it.
     pub readers: Readers,
     /// Of a datum each cell has its own of (`../data/of_a_cell/`), the cell whose own it is; none of any other.
     pub of_cell: Option<CellId>,
+}
+
+impl Block {
+    /// The item a version of the block names, as the version writes it (`#721`), where each version names one
+    /// (`names_item`): what fills the place [`ITEM_PLACE`] of the first text of its `writes` that holds the place and
+    /// that the version's content is made of. None of a block whose versions name no item, and of a version no such
+    /// text makes, as one written in words its file no longer has.
+    pub fn item_named<'c>(&self, content: &'c str) -> Option<&'c str> {
+        if !self.names_item {
+            return None;
+        }
+        let content = content.trim_end_matches('\n');
+        (self.writes.0.iter()).find_map(|(_, text)| crate::agents::filled_place(text, content, ITEM_PLACE))
+    }
 }
 
 /// The shape a return holds a block to, as its file gives it. Two are the same where they are written the same.
@@ -488,6 +564,9 @@ pub enum FaultKind {
     NoSuchRules { name: String },
     /// A line names among its sets of rules a part that the engine places in every system prompt itself.
     EnginePart { name: String },
+    /// A line names among the kinds of the design tree's entries its system prompt holds whole one that `tree.toml`
+    /// beside the flows does not have.
+    NoSuchEntryKind { name: String },
     /// A line says its agents change only the project's tests, and that they only read: one that only reads changes
     /// no file, tests or other.
     ReadsOnlyAndTestsOnly,
@@ -499,6 +578,10 @@ pub enum FaultKind {
     NoteIsAChoice { block: String },
     /// The block says who changes what a source outside the work writes of it, and no such source writes it.
     ChangedByWithoutSource { block: String },
+    /// The block says by this key how what a source outside the work writes of it is read, as a record of entries
+    /// (`records_entries`), as the owner turning to the cells it runs (`interrupts`) or as naming an item in each
+    /// version (`names_item`), and no such source writes it.
+    KeyWithoutSource { block: String, key: String },
     /// The flow has no file for the block: none in `blocks/`, and none beside the flows that the flow names.
     NoSuchBlock { block: String },
     /// The cell must write the block each time, and it is not among its outputs.
@@ -508,8 +591,9 @@ pub enum FaultKind {
     /// The thing is defined in this file and in another, `also`: two files of one name, or a datum the flow names that
     /// it defines as well.
     DefinedTwice { name: String, also: String },
-    /// The name of a file beside the flows of a datum each cell has its own of does not hold what stands for whose own
-    /// it is, `{cell}`.
+    /// A text does not hold a place it must hold: the name of a file beside the flows of a datum each cell has its own
+    /// of, what stands for whose own it is, `{cell}`; or the texts of the `writes` of a block whose versions each name
+    /// an item (`names_item`), the place that holds the item, `{item}`.
     MissingPlaceholder { placeholder: String },
     /// The cell writes the block, its questions to the owner (one the source [`ANSWER`] writes), and does not watch it:
     /// the owner's answer to a question it asks would run no cell.
@@ -537,10 +621,22 @@ pub enum FaultKind {
     /// The cell is given the block, whose lines name entries of the design tree (`names_tree_entries`), in another
     /// kind than its latest: what changed in its names is not what changed in the entries' text.
     EntriesNotLatest { block: String },
+    /// A cell, or every agent cell, is given the block as its latest entries (`latest_entries`), and the block is no
+    /// record of entries, each version an entry beside those before it, as a cell's words and its questions are: its
+    /// latest versions are no latest entries.
+    NotARecord { block: String },
+    /// A cell, or every agent cell, is given the block as its open questions and those answered since it last worked
+    /// from them (`open_and_newly_answered`), and the block is no cell's questions (of the source [`ANSWER`]).
+    NotQuestions { block: String },
     /// The flow names this cell for the engine to ask in, and it cannot change the work as the answer asks, being of an
     /// engine or of a line that only reads, or writes no questions of its own to ask in, or cannot be spoken to, having
     /// no words of its own (design document `data-and-context`, 34).
     CannotBeAskedIn { cell: String },
+    /// The cell names the question in which it asks how its work is to be split (`split_question`), and cannot ask
+    /// it: it is an engine's cell, or writes no questions of its own.
+    CannotAskHowToSplit { question: String },
+    /// The item's card names, by [`CardPart::MARK`] and a word, a part of every work that is none of [`CardPart`].
+    NoSuchCardPart { name: String },
     /// The cell watches a datum or a group, `watched`, each block of which, `block` the first, each of its writers,
     /// cells only (no person or outside writes it), writes only where a block has a value that the cell's own condition
     /// rules out, and that block no cell can change from the writer's value to the cell's: it could never be new to the
@@ -616,8 +712,9 @@ pub enum FaultKind {
     /// A condition reads a block that neither a cell before it, people nor the outside write, so that it is decided
     /// by nothing that comes before the cell.
     ConditionNotWrittenBefore { block: String },
-    /// The last cell has a condition: a work ends when its last cell has a record, so the last cell always runs.
-    LastHasCondition,
+    /// A cell whose act ends the work has a condition: a work ends only as such a cell's run finishes, so the cell
+    /// always runs where the walk comes to it.
+    EndHasCondition,
     /// A cell uses a test the flow has no file `tests/<test>.toml` for.
     UndeclaredTest { test: String },
     /// A declared test reads no block.
@@ -626,6 +723,18 @@ pub enum FaultKind {
     TestNamesNoValue { test: String },
     /// A declared test of content names a value to look for, which it does not read.
     ContentTestNamesValue { test: String },
+    /// A declared test of an answer names a value to look for in what it reads: what it looks for is the option of its
+    /// question.
+    AnswerNamesValue { test: String },
+    /// A declared test of an answer names no question, or a question with no name.
+    AnswerNamesNoQuestion { test: String },
+    /// A declared test that is not of an answer names a question, which only a test of an answer reads.
+    QuestionOfAnotherKind { test: String },
+    /// A declared test of an answer names a question of this cell, which is no cell of the order that asks the owner:
+    /// it has no file, or no block of the source of answers among its outputs.
+    NoAskingCell { test: String, cell: String },
+    /// A declared test of an answer looks for this option, and options are counted from one.
+    NoSuchOption { test: String, option: i64 },
     /// A declared test is used by no cell.
     UnusedTest { test: String },
     /// A cell's precondition is a test that reads a block the cell itself writes, or its condition one that reads a
@@ -693,7 +802,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
     def.check_groups(&mut faults);
     def.check_tests(&mut faults);
     def.check_every_agent(&mut faults);
-    def.check_card(&mut faults);
+    let card = def.compiled_card(&mut faults);
     def.check_engine_asks_in(&mut faults);
     check_earlier_ids(&parsed.earlier_ids, &mut faults);
 
@@ -715,6 +824,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
                 kind: test.kind,
                 reads: test.reads.iter().map(|b| BlockId(b.clone())).collect(),
                 is: test.is.clone(),
+                answer: test.question.as_ref().and_then(|question| def.answer(question)),
             };
             (TestName(name.clone()), test)
         })
@@ -727,10 +837,11 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
                 note: b.note,
                 outside: b.outside.clone(),
                 by_owner: b.changed_by == Some(ChangedBy::Owner),
-                interrupts: b.outside.as_deref().is_some_and(|source| TURNING.contains(&source)),
-                // A cell's questions and its words are each a dialogue, every version of which is an entry beside those
-                // before it (design document `data-and-context`, 30, 35).
-                entries: b.outside.as_deref().is_some_and(|source| ENTRIES.contains(&source)),
+                // How what a source writes of the block is read is said by the block's file, and by no list of sources
+                // here (principle engine-knows-no-cell): a cell's questions and its words each say both (design
+                // document `data-and-context`, 30, 35).
+                interrupts: b.interrupts,
+                entries: b.records_entries,
             };
             (BlockId(name.clone()), outsiders)
         })
@@ -759,8 +870,11 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
                     file: parsed.places.file("lines", name),
                     reads_only: line.reads_only,
                     tests_only: line.tests_only,
+                    follows_main: line.follows_main,
+                    anew_at_limit: line.anew_at_limit,
                     levels_above: line.levels_above,
                     rules: line.rules.clone(),
+                    entry_kinds: line.entry_kinds.clone(),
                 };
                 (name.clone(), line)
             })
@@ -769,7 +883,8 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
         groups: flow_file.groups.clone(),
         limits,
         waits: parsed.waits.clone(),
-        card: parsed.card.iter().map(|b| BlockId(b.clone())).collect(),
+        card,
+        root: parsed.root,
         engine_asks_in: parsed.engine_asks_in.as_ref().map(|c| CellId(c.clone())),
         every_agent: def.every_agent(),
         earlier_ids: (parsed.earlier_ids.iter())
@@ -863,6 +978,8 @@ struct Parsed {
     places: Places,
     /// The names of the sets of rules a line may take, as [`crate::agents::RULES_FILE`] names them.
     rule_sets: BTreeSet<String>,
+    /// The kinds of the design tree's entries a line may take whole, as [`crate::agents::TREE_FILE`] names them.
+    known_kinds: BTreeSet<String>,
     /// What the engine says to the owner of why a work waits on them, as the file beside the flows says it; every
     /// text empty where there is none.
     waits: Waits,
@@ -880,11 +997,15 @@ struct Parsed {
     own: Own,
     /// The table of earlier ids, as `flow.toml` writes it.
     earlier_ids: Vec<RenumberingFile>,
+    /// Whether an item of the flow stands at a root, as `flow.toml` says.
+    root: bool,
+    /// The acts whose files beside the flows say that a cell they carry out ends its work (`ends_work = true`).
+    ending: BTreeSet<String>,
 }
 
 /// What `flow.toml` says of the flow as a whole beside its order, limits and groups: the engine's data it uses, the
-/// tools of every agent cell, what the item's card shows, what every agent cell reads, the cell the engine asks in and
-/// the table of earlier ids.
+/// tools of every agent cell, what the item's card shows, what every agent cell reads, the cell the engine asks in, the
+/// table of earlier ids and whether its items stand at a root.
 struct Whole {
     data: Vec<String>,
     tools: Vec<String>,
@@ -892,6 +1013,7 @@ struct Whole {
     engine_asks_in: Option<String>,
     every_agent: EveryAgentFile,
     earlier_ids: Vec<RenumberingFile>,
+    root: bool,
 }
 
 /// The data each cell has its own of that the flow's cells name, each made from its file beside the flows
@@ -975,6 +1097,7 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
             engine_asks_in: flow.engine_asks_in.clone(),
             every_agent: flow.every_agent.clone(),
             earlier_ids: flow.earlier_ids.clone(),
+            root: flow.root,
         };
         (whole, FlowDef::from(flow), files)
     });
@@ -982,6 +1105,9 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
         Some((whole, mut flow, files)) if faults.is_empty() => {
             let rule_sets = files.gather(&mut flow, &whole.data, &mut places, &mut faults);
             let own = files.own(&cells, &mut flow, &mut places);
+            let known_kinds = (files.tree.iter())
+                .flat_map(|tree| tree.format.kinds.iter().map(|kind| kind.kind.clone()))
+                .collect();
             Ok(Parsed {
                 flow,
                 tools: whole.tools,
@@ -989,6 +1115,7 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
                 tasks,
                 places,
                 rule_sets,
+                known_kinds,
                 // default: a flow with no waits file has no waits, and an absent optional file is a legal empty value.
                 waits: files.waits.unwrap_or_default(),
                 faults,
@@ -997,6 +1124,8 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
                 every_agent: whole.every_agent,
                 own,
                 earlier_ids: whole.earlier_ids,
+                root: whole.root,
+                ending: files.ending,
             })
         }
         parsed => {
@@ -1126,6 +1255,33 @@ impl From<FlowFile> for FlowDef {
     }
 }
 
+/// The act whose file beside the flows this is ([`act_file`]); none where it is no act's file.
+fn acted_by(path: &str) -> Option<&str> {
+    let dir = format!("../{}/{}/", crate::agents::AGENTS_DIR, crate::agents::ACTS_DIR);
+    let act = path.strip_prefix(dir.as_str())?.strip_suffix(".toml")?;
+    (act_file(act) == path).then_some(act)
+}
+
+/// Whether the act's file says that a cell the act carries out ends its work: its key `ends_work`, true or false. A
+/// file that does not say it ends none; one that says it with another value is at fault there.
+fn ends_work(path: &str, text: &str, faults: &mut Vec<Fault>) -> bool {
+    let Some(table) = shape::<toml::Table>(path, text, faults) else {
+        return false;
+    };
+    match table.get(ENDS_WORK) {
+        None => false,
+        Some(toml::Value::Boolean(ends)) => *ends,
+        Some(other) => {
+            let message = format!("`{ENDS_WORK}` is true or false, and is {other}");
+            faults.push(fault(path, ENDS_WORK, FaultKind::Unreadable { message }));
+            false
+        }
+    }
+}
+
+/// The key of an act's file that says whether a cell the act carries out ends its work.
+const ENDS_WORK: &str = "ends_work";
+
 /// The name of the thing a file defines: its file's name without `.toml`.
 fn stem(path: &str) -> &str {
     // default: a path with no slash is its own file name.
@@ -1145,7 +1301,11 @@ struct Files {
     /// The data each cell has its own of, by their files, each with the name it writes, which holds `{cell}`.
     cell_data: Vec<(String, String, BlockFile)>,
     rule_sets: Option<BTreeMap<String, RuleSetFile>>,
+    /// The design tree's rules as the engine carries them, which name the kinds of the tree's entries.
+    tree: Option<Tree>,
     waits: Option<Waits>,
+    /// The acts whose files say that a cell they carry out ends its work, each by its name.
+    ending: BTreeSet<String>,
 }
 
 impl Files {
@@ -1168,8 +1328,14 @@ impl Files {
                 read.data.extend(shape(&path, text, faults).map(|f| (path, f)));
             } else if path == rules {
                 read.rule_sets = shape(&path, text, faults);
+            } else if path == tree_file() {
+                read.tree = shape(&path, text, faults);
             } else if path == waits_file() {
                 read.waits = shape(&path, text, faults);
+            } else if let Some(act) = acted_by(&path)
+                && ends_work(&path, text, faults)
+            {
+                read.ending.insert(act.to_string());
             }
         }
         read
@@ -1426,6 +1592,7 @@ struct Definition<'a> {
     cells: &'a BTreeMap<String, CellFile>,
     places: &'a Places,
     rule_sets: &'a BTreeSet<String>,
+    known_kinds: &'a BTreeSet<String>,
     /// Where each cell of the order that has a file first stands.
     place: BTreeMap<&'a str, usize>,
     /// Who of the order writes and reads each block that is declared.
@@ -1442,6 +1609,8 @@ struct Definition<'a> {
     card: &'a [String],
     /// The cell the engine asks in, as `flow.toml` names it.
     engine_asks_in: Option<&'a str>,
+    /// The acts whose files say that a cell they carry out ends its work.
+    ending: &'a BTreeSet<String>,
 }
 
 /// What stands in the name every agent cell reads for each cell that has its own of a datum, the rest of the
@@ -1481,6 +1650,7 @@ impl<'a> Definition<'a> {
             cells,
             places: &parsed.places,
             rule_sets: &parsed.rule_sets,
+            known_kinds: &parsed.known_kinds,
             place: first_places(&flow.order, cells),
             uses: BTreeMap::new(),
             used: BTreeSet::new(),
@@ -1489,6 +1659,7 @@ impl<'a> Definition<'a> {
             own: &parsed.own,
             card: &parsed.card,
             engine_asks_in: parsed.engine_asks_in.as_deref(),
+            ending: &parsed.ending,
         };
         let mut uses: BTreeMap<&'a str, Uses<'a>> = flow.blocks.keys().map(|b| (b.as_str(), Uses::default())).collect();
         for (place, id, file) in def.ordered() {
@@ -1650,6 +1821,28 @@ impl<'a> Definition<'a> {
                     FaultKind::ChangedByWithoutSource { block: name.clone() },
                 ));
             }
+            for (key, said) in [
+                ("records_entries", block.records_entries),
+                ("interrupts", block.interrupts),
+                ("names_item", block.names_item),
+            ] {
+                if said && block.outside.is_none() {
+                    let what = FaultKind::KeyWithoutSource {
+                        block: name.clone(),
+                        key: key.to_string(),
+                    };
+                    faults.push(at(key, what));
+                }
+            }
+            // A version names its item in the place of the text its source writes it in, so a text must hold it.
+            let holds_item =
+                |text: &String| crate::agents::pieces(text).contains(&crate::agents::Piece::Place(ITEM_PLACE));
+            if block.names_item && !block.writes.0.iter().any(|(_, text)| holds_item(text)) {
+                let what = FaultKind::MissingPlaceholder {
+                    placeholder: format!("{{{ITEM_PLACE}}}"),
+                };
+                faults.push(at("writes", what));
+            }
             if block.names_tree_entries && !has_tree {
                 let what = FaultKind::EntriesWithoutTree { block: name.clone() };
                 faults.push(at("names_tree_entries", what));
@@ -1751,15 +1944,21 @@ impl<'a> Definition<'a> {
                 faults.push(at("reads", FaultKind::ReadsEmpty { test: test.clone() }));
             }
             let content = matches!(declared.kind, TestKind::AnyContent | TestKind::AllContent);
-            match (content, &declared.is) {
-                (false, None) => faults.push(at("is", FaultKind::TestNamesNoValue { test: test.clone() })),
-                (true, Some(_)) => faults.push(at("is", FaultKind::ContentTestNamesValue { test: test.clone() })),
+            let answered = declared.kind == TestKind::Answered;
+            match (content, answered, &declared.is) {
+                (false, false, None) => faults.push(at("is", FaultKind::TestNamesNoValue { test: test.clone() })),
+                (true, _, Some(_)) => faults.push(at("is", FaultKind::ContentTestNamesValue { test: test.clone() })),
+                (_, true, Some(_)) => faults.push(at("is", FaultKind::AnswerNamesValue { test: test.clone() })),
                 _ => {}
             }
-            // A test of content reads its blocks for content, a value it names besides being its fault alone.
-            let is = declared.is.as_deref().filter(|_| !content);
+            // A test of content reads its blocks for content, and one of an answer for when they were last written, a
+            // value either names besides being its fault alone.
+            let is = declared.is.as_deref().filter(|_| !content && !answered);
             for (field, what) in check_list(&declared.reads, "reads", |block| self.check_read(block, is)) {
                 faults.push(at(&field, what));
+            }
+            for (field, what) in self.check_question(test, declared) {
+                faults.push(at(field, what));
             }
             if declared.kind == TestKind::NoneStanding {
                 for (i, block) in declared.reads.iter().enumerate() {
@@ -1780,6 +1979,66 @@ impl<'a> Definition<'a> {
         }
     }
 
+    /// The faults of the question a declared test reads, each with its field: a test of an answer names a question by
+    /// a name, of a cell of the order that asks the owner, with an option counted from one; a test of any other kind
+    /// names none.
+    fn check_question(&self, test: &str, declared: &TestFile) -> Vec<(&'static str, FaultKind)> {
+        let named = || test.to_string();
+        let Some(question) = &declared.question else {
+            return match declared.kind {
+                TestKind::Answered => vec![("question", FaultKind::AnswerNamesNoQuestion { test: named() })],
+                _ => Vec::new(),
+            };
+        };
+        if declared.kind != TestKind::Answered {
+            return vec![("question", FaultKind::QuestionOfAnotherKind { test: named() })];
+        }
+        let mut found = Vec::new();
+        if question.name.trim().is_empty() {
+            found.push(("question.name", FaultKind::AnswerNamesNoQuestion { test: named() }));
+        }
+        if self.questions_of(&question.asked_by).is_none() {
+            let what = FaultKind::NoAskingCell {
+                test: named(),
+                cell: question.asked_by.clone(),
+            };
+            found.push(("question.asked_by", what));
+        }
+        if question.option < 1 {
+            let what = FaultKind::NoSuchOption {
+                test: named(),
+                option: question.option,
+            };
+            found.push(("question.option", what));
+        }
+        found
+    }
+
+    /// The block among the outputs of the cell of the order of this id that the engine's source of answers writes: the
+    /// cell's own questions. None where the order has no such cell with a file, or the cell asks the owner nothing.
+    fn questions_of(&self, cell: &str) -> Option<&'a str> {
+        let file = self.cells.get(cell).filter(|_| self.place.contains_key(cell))?;
+        let asks =
+            |block: &&String| self.flow.blocks.get(block.as_str()).and_then(|b| b.outside.as_deref()) == Some(ANSWER);
+        file.outputs.iter().find(asks).map(String::as_str)
+    }
+
+    /// What a test of an answer looks for, as the deciding code reads it ([`decide::Answer`]): the question, the cell
+    /// that asks it with the block of its questions, and the option. None where the cell asks nothing or the option is
+    /// not positive, which [`Self::check_question`] refuses before a definition compiles.
+    fn answer(&self, question: &QuestionFile) -> Option<Answer> {
+        let questions = self.questions_of(&question.asked_by)?;
+        // default: an option that is no positive whole number gives no answer to look for, and a definition that names
+        // one does not compile ([`Self::check_question`]).
+        let option = u64::try_from(question.option).ok().filter(|option| *option > 0)?;
+        Some(Answer {
+            question: question.name.clone(),
+            cell: CellId(question.asked_by.clone()),
+            questions: BlockId(questions.to_string()),
+            option,
+        })
+    }
+
     /// The fault of a block a named test reads, looking for this value, or, with none, for content: not declared, or,
     /// looking for a value, not a choice or not offering the value.
     fn check_read(&self, block: &str, is: Option<&str>) -> Option<FaultKind> {
@@ -1797,7 +2056,8 @@ impl<'a> Definition<'a> {
     }
 
     /// The faults of the lines: of their sets of rules, a line naming one twice, one there is not, or a part the engine
-    /// places itself; and a line that says it only reads and changes only the project's tests.
+    /// places itself; of the kinds of the design tree's entries they take whole, a line naming one twice or one there
+    /// is not; and a line that says it only reads and changes only the project's tests.
     fn check_lines(&self, parts: &BTreeSet<String>, faults: &mut Vec<Fault>) {
         for (name, line) in &self.flow.lines {
             let known = |rules_name: &str| {
@@ -1809,6 +2069,13 @@ impl<'a> Definition<'a> {
                 }
             };
             for (field, what) in check_list(&line.rules, "rules", known) {
+                faults.push(self.places.fault("lines", name, &field, what));
+            }
+            let known_kind = |kind: &str| {
+                let name = kind.to_string();
+                (!self.known_kinds.contains(kind)).then_some(FaultKind::NoSuchEntryKind { name })
+            };
+            for (field, what) in check_list(&line.entry_kinds, "entry_kinds", known_kind) {
                 faults.push(self.places.fault("lines", name, &field, what));
             }
             if line.reads_only && line.tests_only {
@@ -1912,8 +2179,10 @@ impl<'a> Definition<'a> {
             }
         };
 
-        if file.when.is_some() && place + 1 == self.flow.order.len() {
-            found.push(("when".to_string(), FaultKind::LastHasCondition));
+        // The cell ends the work where the file of its act says the act ends one.
+        let ends = file.kind == Kind::Engine && (file.act.as_ref()).is_some_and(|act| self.ending.contains(act));
+        if file.when.is_some() && ends {
+            found.push(("when".to_string(), FaultKind::EndHasCondition));
         }
         let applies = self.keys(place, file, "when", file.when.as_ref(), &mut found);
         let requires = self.keys(place, file, "requires", file.requires.as_ref(), &mut found);
@@ -1956,7 +2225,9 @@ impl<'a> Definition<'a> {
             outputs: file.outputs.iter().map(|b| BlockId(b.clone())).collect(),
             limit: runs,
             calls: limits.calls,
-            slot: file.kind == Kind::Agent,
+            slot: file.kind == Kind::Agent && file.takes_slot,
+            agent: file.kind == Kind::Agent,
+            ends,
             turn: file.takes_turn,
             dialogues: self.dialogues(id, file),
             verdicts: self.verdicts(id, file),
@@ -1971,6 +2242,8 @@ impl<'a> Definition<'a> {
                 .is_some_and(|line| self.flow.lines.get(line).is_some_and(|l| l.reads_only)),
             tests_only: (file.line.as_ref())
                 .is_some_and(|line| self.flow.lines.get(line).is_some_and(|l| l.tests_only)),
+            follows_main: (file.line.as_ref())
+                .is_some_and(|line| self.flow.lines.get(line).is_some_and(|l| l.follows_main)),
             task: match &file.task {
                 Some(Task::Text(text)) => Some(text.clone()),
                 Some(Task::File(_)) => self.tasks.get(id).cloned(),
@@ -2003,6 +2276,7 @@ impl<'a> Definition<'a> {
                 .map_or(0, |line| line.levels_above),
             takes_main: file.kind == Kind::Agent && file.takes_main,
             takes_turn: file.takes_turn,
+            split_question: file.split_question.clone(),
             watches: takes.watches,
         };
         (cell, spec)
@@ -2250,6 +2524,21 @@ impl<'a> Definition<'a> {
             .map(|(_, kind)| *kind)
     }
 
+    /// The fault of giving the block in this kind, where the kind does not fit it: the latest entries of a block that
+    /// is no record of entries, and the open and newly answered questions of a block that is no cell's questions. None
+    /// where the kind fits it, as every other kind fits every block.
+    fn unfit(&self, block: &str, kind: InputKind) -> Option<FaultKind> {
+        let declared = self.flow.blocks.get(block);
+        let outside = declared.and_then(|b| b.outside.as_deref());
+        let record = declared.is_some_and(|b| b.records_entries);
+        let block = block.to_string();
+        match kind {
+            InputKind::LatestEntries(_) if !record => Some(FaultKind::NotARecord { block }),
+            InputKind::OpenAndNewlyAnswered if outside != Some(ANSWER) => Some(FaultKind::NotQuestions { block }),
+            _ => None,
+        }
+    }
+
     /// The blocks a name a cell watches or reads stands for: a group's, where it names a group of the flow, else the
     /// datum itself.
     fn members(&self, name: &str) -> Vec<BlockId> {
@@ -2395,6 +2684,8 @@ impl<'a> Definition<'a> {
                 FaultKind::NotGiven { block: block.clone() }
             } else if names_entries(block) && *kind != InputKind::Latest {
                 FaultKind::EntriesNotLatest { block: block.clone() }
+            } else if let Some(what) = self.unfit(block, *kind) {
+                what
             } else {
                 continue;
             };
@@ -2416,7 +2707,9 @@ impl<'a> Definition<'a> {
     /// The faults of the questions and the owner's words of a cell (design document
     /// `data-and-context`, 30, 35): a block of either it writes that is not its own; its questions, where it asks, that
     /// it does not watch, so that the owner's answer would run no cell; its questions with no words of its own that it
-    /// watches, so that the owner's words about them would reach no cell; and words of its own where it asks nothing.
+    /// watches, so that the owner's words about them would reach no cell; words of its own where it asks nothing; and
+    /// the question in which it asks how its work is to be split, where it is an engine's cell or has no questions of
+    /// its own to ask it in.
     fn check_own(&self, id: &str, file: &CellFile, takes: &Takes) -> Vec<(String, FaultKind)> {
         let mut found = Vec::new();
         let source = |block: &str| self.flow.blocks.get(block).and_then(|b| b.outside.as_deref());
@@ -2445,6 +2738,14 @@ impl<'a> Definition<'a> {
             } else {
                 words.get_or_insert((field, block));
             }
+        }
+        if let Some(question) = &file.split_question
+            && (file.kind != Kind::Agent || questions.is_none())
+        {
+            let what = FaultKind::CannotAskHowToSplit {
+                question: question.clone(),
+            };
+            found.push(("split_question".to_string(), what));
         }
         match (questions, words) {
             (Some((field, asks)), words) => {
@@ -2483,8 +2784,8 @@ impl<'a> Definition<'a> {
     }
 
     /// The faults of what every agent cell reads: a name given twice; one that is neither the engine's datum the flow
-    /// names nor, with `{each}`, a datum each cell has its own of; one with no kind; a kind of what is not named. All
-    /// in `flow.toml`.
+    /// names nor, with `{each}`, a datum each cell has its own of; one with no kind; a kind of what is not named; a
+    /// kind that does not fit a datum the name stands for. All in `flow.toml`.
     fn check_every_agent(&self, faults: &mut Vec<Fault>) {
         let every = self.every;
         let known = |written: &str| match written.contains(EACH) {
@@ -2503,24 +2804,41 @@ impl<'a> Definition<'a> {
             };
             faults.push(fault(FLOW_FILE, format!("every_agent.reads[{i}]"), what));
         }
-        for name in every.kinds.keys() {
-            if !every.reads.contains(name) {
-                let what = FaultKind::NotGiven { block: name.clone() };
-                faults.push(fault(FLOW_FILE, format!("every_agent.kinds.{name}"), what));
-            }
+        for (name, kind) in &every.kinds {
+            let stands_for = (self.every_reads.iter()).find(|n| &n.written == name);
+            let unfit = (stands_for.into_iter())
+                .flat_map(|n| &n.blocks)
+                .find_map(|block| self.unfit(block, *kind));
+            let what = match unfit {
+                _ if !every.reads.contains(name) => FaultKind::NotGiven { block: name.clone() },
+                Some(what) => what,
+                None => continue,
+            };
+            faults.push(fault(FLOW_FILE, format!("every_agent.kinds.{name}"), what));
         }
     }
 
-    /// The faults of what the item's card shows: a name given twice, and one that is no datum of the flow.
-    fn check_card(&self, faults: &mut Vec<Fault>) {
-        for (field, what) in check_list(self.card, "card", |block| {
-            let what = FaultKind::NoSuchBlock {
-                block: block.to_string(),
+    /// What the item's card shows, compiled, each name once in the order named, with the faults of what it names: a
+    /// name given twice; one marked as a part of every work that is none of [`CardPart`]; and any other that is no
+    /// datum of the flow.
+    fn compiled_card(&self, faults: &mut Vec<Fault>) -> Vec<CardEntry> {
+        let mut card = Vec::new();
+        for (field, what) in check_list(self.card, "card", |name| {
+            let what = match CardEntry::named(name) {
+                None => FaultKind::NoSuchCardPart { name: name.to_string() },
+                Some(CardEntry::Datum(block)) if !self.flow.blocks.contains_key(block.as_str()) => {
+                    FaultKind::NoSuchBlock { block: block.0 }
+                }
+                Some(entry) => {
+                    card.push(entry);
+                    return None;
+                }
             };
-            (!self.flow.blocks.contains_key(block)).then_some(what)
+            Some(what)
         }) {
             faults.push(fault(FLOW_FILE, field, what));
         }
+        card
     }
 
     /// The fault of the cell the engine asks in: one the order does not name, and one that cannot change the work, of
@@ -2664,8 +2982,9 @@ impl<'a> Definition<'a> {
     }
 
     /// The faults of a declared test used by the cell of this file at this place, as its condition or a precondition,
-    /// each at the field that names the test, by [`Self::not_before`]. A block the test reads that is not
-    /// declared is the test's fault, not the cell's.
+    /// each at the field that names the test, by [`Self::not_before`]; of a test of an answer, also the cell's own
+    /// questions, where the cell asks the question. A block the test reads that is not declared is the test's fault,
+    /// not the cell's.
     fn check_use(
         &self,
         place: usize,
@@ -2695,6 +3014,18 @@ impl<'a> Definition<'a> {
             };
             found.push((field.to_string(), what));
         }
+        // A test of an answer reads the asking cell's questions as well: a cell would wait before itself for the
+        // owner's answer to its own question, and could not run to take it.
+        let asks = (declared_test.question.as_ref()).filter(|_| declared_test.kind == TestKind::Answered);
+        if let Some(questions) = asks.and_then(|question| self.questions_of(&question.asked_by))
+            && file.outputs.iter().any(|output| output == questions)
+        {
+            let what = FaultKind::TestOnOwnOutput {
+                test: test.to_string(),
+                block: questions.to_string(),
+            };
+            found.push((field.to_string(), what));
+        }
         found
     }
 
@@ -2721,6 +3052,7 @@ impl<'a> Definition<'a> {
                         .collect(),
                     names_tree_entries: declared.names_tree_entries,
                     holds_test_results: declared.holds_test_results,
+                    names_item: declared.names_item,
                     writers: Writers {
                         cells: ids(&writers),
                         people: declared.people,

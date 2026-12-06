@@ -44,7 +44,9 @@ the owner's pauses, when a work is at its end.
    Entering a cell means this: each round is one entering.
 
 7. Nothing else runs a cell (principle a-cell-knows-only-its-data). The engine knows nothing of sessions either: a
-   session that is reopened runs no cell, and changes only what the next round in it is filled with (15).
+   session that is reopened runs no cell, and changes only what the next round in it is filled with (15). Where a cell
+   of the line is given the datum `session`, the engine writes that datum as it begins the new session, saying why,
+   and the datum runs the cell, as any datum does (decision a-session-is-compacted-at-the-installations-number).
 
 8. When the round ends, the versions of what it says it has dealt with are consumed, and are old to this cell from then
    on; what it did not deal with stays new, and the cell is entered again for it. A round that fails or is given up
@@ -113,22 +115,34 @@ The doubt is already in the session's context, since the session wrote it, so no
 reopened after the doubt was written, the writer would run next all the same, and the doubt would be filled, since the
 new session lacks it.
 
-## The three kinds of what a cell is given
+## The kinds of what a cell is given
 
-17. Each datum a cell watches or reads is given in one of three kinds, which says what the context must hold of it when
+17. Each datum a cell watches or reads is given in one of five kinds, which says what the context must hold of it when
     the cell runs.
 
     - **The latest.** Only the latest version.
     - **The last and the latest.** The version the cell last worked from, and the latest, so that the agent sees what
       changed between them.
     - **All of it.** Every version, as with a dialogue.
+    - **The latest entries.** Of a record of entries, each version an entry beside those before it, as a cell's words
+      and its questions are, the latest so many versions, as many as the cell's file writes with the kind
+      (`{ latest_entries = 20 }`), or every one where there are fewer: so that a work that never ends is not given
+      more each round. Which data are records of entries their files say (`records_entries`).
+    - **The open and newly answered questions.** Of a cell's questions, the latest version of each question that
+      stands with no answer, and of each answered since the version the cell last worked from, its latest version and
+      the answer. A question answered before that version, and one withdrawn, are not given.
+
+    The last three are filled alike: each version the kind gives that the session lacks, whole. The compiler refuses
+    the latest entries of a datum that is no record of entries, and the open and newly answered questions of a datum
+    that is no cell's questions.
 
     At a cell's first round there is no version it last worked from, and a datum of the second kind is filled as its
     latest. Where the session lacks the version the cell last worked from, as one reopened since does, what changed
     since that version is filled all the same, once in the session: after the latest whole where the session lacks that
     too, and alone where it holds it. Where the change would be longer than the latest, the latest whole is filled in
     its place, saying which version the cell last worked from. So a cell that looks again at what it looked at before
-    sees what changed in its first round, however its session began (decision a-datum-is-given-in-one-of-three-kinds).
+    sees what changed in its first round, however its session began (decision
+    a-datum-is-given-in-a-kind-its-cell-chooses).
 
     A version the session holds already is not sent again; the heading says only that it is held. The system prompt says
     where its text is: in the message that gave it, or in the session's own return that handed it in, where it carries
@@ -146,6 +160,12 @@ new session lacks it.
     take the room of the others, and is told, as any version cut, that `version` gives the whole; a result of that tool
     is given the same way, with the file that holds the whole result. The records hold every version whole, and each
     test's output whole.
+
+    An entry may name an item, as each entry of the owner's words in the talks of a project's items does. Where the
+    datum's file says so (`names_item`), a round given an entry new to its cell is given the item whole after the
+    entry, in the entry's fence, as the view `item` of the tool `look` gives it at the moment the engine's loop hands
+    the round out; an item that several such entries of the round name is given once, after the latest of them. The
+    records keep the entry alone, and the round's message keeps what the round was given.
 
 18. The kind belongs to a cell's datum, not to the data: two cells may take the same data in different kinds.
 
@@ -280,8 +300,10 @@ new session lacks it.
       the same way, to stop where it is and hand in what it has now, and goes on to hand it in: it is held to no block
       its cell must write and may deal with nothing, its return being otherwise judged as any is. The cell the owner's
       words or answer is new to runs next, and the later cell runs again for what its round left undealt with (8). A
-      round that cannot hand in, one of an act of the engine's, which has nothing to hand in, or of the flow's last cell,
-      whose finish ends the work, is stopped, has dealt with nothing (8), and its cell runs again.
+      round that cannot hand in, one of an act of the engine's, which has nothing to hand in, or of a cell that ends the
+      work, whose finish would end it, is stopped, has dealt with nothing (8), and its cell runs again. The last cell of
+      a work no cell of which ends it, as the keeping of a project's items, is an agent's like any other, and is told.
+    - Which data turn to the cells so their files say (`interrupts`): a cell's words and its questions, and no other.
 
 ## Dialogues between a maker and those who judge it
 

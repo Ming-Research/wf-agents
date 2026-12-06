@@ -59,14 +59,16 @@ fn every_stop_and_the_start_after_it_is_given_back_in_order_across_an_opening() 
     assert_eq!(db.open().stops(), Ok(kept.to_vec()));
 }
 
-// Each number the slots were set to is given back in the order it was kept, with when, across an opening, and a store
-// that never kept one gives none: the engine tells from that that nothing is recorded of the slots before.
+// Each number the slots of a project were set to is given back in the order it was kept, with its project and when,
+// across an opening, and a store that never kept one gives none: the engine tells from that that nothing is recorded of
+// the slots before.
 #[test]
 fn every_number_the_slots_were_set_to_is_given_back_in_order_with_when_across_an_opening() {
     let db = Db::new();
     let mut store = db.open();
     assert_eq!(store.slots_set(), Ok(Vec::new()), "none in a new store");
-    let kept = [(16, 0), (8, 1000), (16, 5000)].map(|(slots, at)| SlotsRecord {
+    let kept = [("wf", 16, 0), ("firn", 8, 1000), ("wf", 4, 5000)].map(|(project, slots, at)| SlotsRecord {
+        project: Some(project.to_string()),
         slots,
         at: Time(START + at),
     });
@@ -76,6 +78,43 @@ fn every_number_the_slots_were_set_to_is_given_back_in_order_with_when_across_an
     assert_eq!(store.slots_set(), Ok(kept.to_vec()));
     drop(store);
     assert_eq!(db.open().slots_set(), Ok(kept.to_vec()));
+}
+
+// Reference: the migration's own words (db/migrations/202612061200-keep-the-slots-of-each-project.sql): a row of the
+// slots kept while every project shared one number is brought here naming no project, with the number it said, and a row
+// kept after it names its project. Fails where the old row is lost, is given a project, or reads as another number.
+#[test]
+fn a_row_of_the_slots_every_project_shared_is_read_with_no_project_and_one_kept_after_it_with_its_own() {
+    let db = Db::new();
+    {
+        let file = Connection::open(&db.path).expect("the database opens");
+        file.execute_batch(SCHEMA_1).expect("the first schema is made");
+        file.execute("INSERT INTO schema_version (version) VALUES (1)", [])
+            .expect("its version is written");
+        // The file as it was before the migration that keeps the project of each row of the slots.
+        migrate_before(&file, "202612061200");
+        assert_eq!(done(&db.path), done_before("202612061200"));
+        file.execute(
+            "INSERT INTO slots_set (slots, time) VALUES (?1, ?2)",
+            rusqlite::params![4, START],
+        )
+        .expect("the slots are kept as the version kept them");
+    }
+    let mut store = db.open();
+    assert_eq!(done(&db.path), all_migrations());
+    let shared = SlotsRecord {
+        project: None,
+        slots: 4,
+        at: Time(START),
+    };
+    assert_eq!(store.slots_set(), Ok(vec![shared.clone()]));
+    let own = SlotsRecord {
+        project: Some("wf".to_string()),
+        slots: 2,
+        at: Time(START + 1000),
+    };
+    store.keep_slots(&own).expect("it is kept");
+    assert_eq!(store.slots_set(), Ok(vec![shared, own]));
 }
 
 // A pause written in a batch is read back naming it, and one of a work alone, and a letting on, name none.

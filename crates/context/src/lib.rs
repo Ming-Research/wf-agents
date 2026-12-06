@@ -31,7 +31,8 @@ pub mod text;
 pub mod witness;
 
 pub use manager::{
-    Added, Author, Carried, Changes, Entered, For, author, author_from, enter, given_version, situation_of,
+    Added, Author, Carried, Changes, Entered, For, author, author_from, enter, given_version, named_items,
+    situation_of, with_items,
 };
 pub use message::{Defined, Form, Main, Sent, Situation, Stands, Values, defined, message};
 pub use text::Piece;

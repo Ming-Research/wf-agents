@@ -15,6 +15,10 @@ words = '''
 defines = ["rows", "cut", "count", "rest", "bytes", "file", "trimmed", "substr", "table_descriptions", "name", "description"]
 # How many bytes of a result a message gives, past which it is given cut.
 given_bytes = 12000
+# The engine works each result out from its own records, so it keeps none: a kept result would be a second copy of what
+# the store holds. The records keep that the call was answered and when, and the round given the result holds it in its
+# message; a call whose result a stop of the engine lost is made again before a round is given it.
+kept = false
 
 # What the engine says of its own answers: `{why}` the reason, `{ms}` the milliseconds a query may take, `{bytes}` the
 # bytes a row may take. `store` is what fills `{store}`: `{opening}`, what the schema says of every table, and `{tables}`,

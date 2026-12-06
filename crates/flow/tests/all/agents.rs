@@ -120,6 +120,8 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
 
     let line = raw("your_line.toml");
     for (said, key) in [
+        (&read.your_line.branch, "branch"),
+        (&read.your_line.follows_main, "follows_main"),
         (&read.your_line.reads_only, "reads_only"),
         (&read.your_line.tests_only, "tests_only"),
         (&read.your_line.expected, "expected"),
@@ -216,6 +218,8 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
         );
         let bytes = file.get("given_bytes").map(|v| v.as_integer().unwrap());
         assert_eq!(tool.given_bytes.map(|b| b as i64), bytes, "{name}");
+        let kept = file.get("kept").map(|v| v.as_bool().unwrap());
+        assert_eq!(tool.kept, kept != Some(false), "{name}");
         assert_eq!(tool.request, file["request"], "{name}");
         assert_eq!(
             tool.unreadable.as_deref(),
@@ -318,6 +322,26 @@ fn a_project_declares_its_files_settings_protection_and_heavy_commands_in_its_ow
     );
     assert_eq!(declaration.heavy.commands, ["cargo", "npm"]);
     assert!(declaration.local.is_none() && declaration.pull_request.is_none() && declaration.ci.is_none());
+}
+
+// A tool says in its own file whether the engine keeps its results, so that the engine names no tool: the reads of the
+// engine's own records, `look`, `query` and `version`, say they are not kept; `run_tests` and `fork`, which bring in
+// what the store does not hold, say nothing and keep theirs; and a file with `kept = false` taken out keeps them too.
+// Fails where the engine keeps or drops a tool's results by its name, where a file that says nothing drops them, or
+// where the views of `look`, worked out from the records at the moment they are asked for, are kept as a copy of them.
+#[test]
+fn a_tool_s_file_says_whether_its_results_are_kept_and_one_that_says_nothing_keeps_them() {
+    let read = agents::read(&beside()).unwrap();
+    let not_kept: Vec<String> = read.results_not_kept().into_iter().collect();
+    assert_eq!(not_kept, ["look", "query", "version"]);
+    assert!(read.tools["run_tests"].kept && read.tools["fork"].kept);
+    let dir = copy("results-kept");
+    change(&dir, "agents/tools/query.toml", "kept = false\n", "");
+    let read = agents::read(&dir).unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    assert!(read.tools["query"].kept);
+    let not_kept: Vec<String> = read.results_not_kept().into_iter().collect();
+    assert_eq!(not_kept, ["look", "version"]);
 }
 
 // What the installation held of a project is the project's now: the command that checks it where its repository is the
@@ -507,6 +531,22 @@ fn what_fills_a_place_is_not_filled_again_and_what_opens_no_place_is_kept() {
         agents::fill("ask {{q}} of {x} {\"a\": 1} {Y} {", &[("q", "no"), ("x", "it")]),
         "ask {{q}} of it {\"a\": 1} {Y} {"
     );
+}
+
+// What fills a place of a text is read back from the text filled: before a piece sent as written, and at the end. A
+// text not made of the words, a place the words do not have, and a place right after another give none. Fails where a
+// value is read past the words that follow it, or read from a text the words did not make.
+#[test]
+fn what_fills_a_place_is_read_back_from_the_text_filled_and_none_where_the_text_is_not_so_made() {
+    let text = "The owner wrote message {message} in the talk of {item}.";
+    let filled = agents::fill(text, &[("message", "4"), ("item", "#721")]);
+    assert_eq!(agents::filled_place(text, &filled, "item"), Some("#721"));
+    assert_eq!(agents::filled_place(text, &filled, "message"), Some("4"));
+    assert_eq!(agents::filled_place("{item}", "#9", "item"), Some("#9"));
+    assert_eq!(agents::filled_place(text, &filled, "work"), None);
+    assert_eq!(agents::filled_place(text, "The owner wrote a message.", "item"), None);
+    assert_eq!(agents::filled_place(text, &format!("{filled} More."), "item"), None);
+    assert_eq!(agents::filled_place("{message}{item}", "4#721", "item"), None);
 }
 
 // What every agent may do is a closed list of words that name no program: a word it does not know, a word twice, a

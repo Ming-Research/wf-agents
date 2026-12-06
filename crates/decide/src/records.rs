@@ -671,8 +671,9 @@ pub struct Pause {
 }
 
 /// Who pauses a work: a person, or the engine itself, as when a round failed or the work spent more than it may. Which
-/// person, the owner or a session, is kept beside the pause (`work::Work::acted_for`). Only a person lets a work on
-/// again. A pause kept before who paused was kept says `Owner`, which is read as the same: a person.
+/// person, the owner, a session or the architect of a project, is kept beside the pause (`work::Work::acted_for`). Only
+/// a person lets a work on again. A pause kept before who paused was kept says `Owner`, which is read as the same: a
+/// person.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Pauser {
     #[default]

@@ -1,8 +1,9 @@
 //! The system prompt of a line's session, made from the files beside the flows: the parts `agents/session.toml` names,
 //! in the order it names them. A file of the project that its declaration names, headed as `session.toml` says; the
-//! sets of rules for the agents that the line takes; a text of the engine's own words; and how a cell returns, made from
-//! `agents/return/` with the words of each field and of each tool the flow names. It is the same for every cell of a
-//! line, whose sets of rules are the line's, and holds only what the line shares (principle
+//! files of the project's design tree that hold the entries of each kind the line takes whole, each headed so as well;
+//! the sets of rules for the agents that the line takes; a text of the engine's own words; and how a cell returns, made
+//! from `agents/return/` with the words of each field and of each tool the flow names. It is the same for every cell of
+//! a line, whose sets of rules and kinds of entries are the line's, and holds only what the line shares (principle
 //! the-system-prompt-holds-what-a-line-shares).
 //!
 //! The engine gives it to a session as the session begins, and the owner's page shows it, both from [`parts`], so
@@ -18,12 +19,13 @@
 //! name settings as well.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use crate::agents::{
     AGENTS_DIR, Agents, DECLARATION, Declaration, Installation, LinePart, OUTPUTS, OfTheLine, ProjectPart, RULES_FILE,
-    ReturnsPart, SessionPart, ToldAs, WordsPart, YOUR_LINE_FILE,
+    ReturnsPart, SessionPart, TREE_FILE, ToldAs, WordsPart, YOUR_LINE_FILE,
 };
 use crate::{CellSpec, Compiled, Kind};
 
@@ -39,6 +41,8 @@ const SESSION_FILE: &str = "agents/session.toml";
 pub enum Of {
     /// A file of the project.
     Project,
+    /// The files of the project's design tree that hold the entries of a kind the line takes whole.
+    EntryKind,
     /// A set of rules for the agents that the line takes.
     Rules,
     /// A text of the engine's own words.
@@ -47,15 +51,25 @@ pub enum Of {
     Returns,
 }
 
+impl Of {
+    /// Whether the part is the project's own text, given as the project wrote it: no setting it names is given a value,
+    /// since what the project writes is no text of the flow's.
+    fn the_projects_own(self) -> bool {
+        matches!(self, Of::Project | Of::EntryKind)
+    }
+}
+
 /// One part of a line's system prompt, as the files say it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Part {
     pub of: Of,
-    /// Its key in the files: a file of the project by its name in its declaration, a set of rules by its name in
-    /// `rules.toml`, a text of the engine's by its file in `agents/`, how a cell returns as `session.toml` names it.
+    /// Its key in the files: a file of the project by its name in its declaration, the files of a kind of the design
+    /// tree's entries by the kind's name in `tree.toml`, a set of rules by its name in `rules.toml`, a text of the
+    /// engine's by its file in `agents/`, how a cell returns as `session.toml` names it.
     pub name: String,
-    /// The file its words come from: a file of the project by its path in the project's checkout; any other by its
-    /// path from the directory that holds the flows, with that directory's name before it.
+    /// The file its words come from: a file of the project by its path in the project's checkout, the files of a kind
+    /// of entries by the path of their directory there; any other by its path from the directory that holds the
+    /// flows, with that directory's name before it.
     pub source: String,
     /// Its text; nothing of a file of the project that was not there to read.
     pub pieces: Vec<Piece>,
@@ -99,30 +113,87 @@ pub fn project_file(checkout: Option<&std::path::Path>, path: &str) -> Result<Op
     }
 }
 
+/// The files under the directory `dir` of the project's checkout, each by its path in the checkout, in the byte order
+/// of their paths, as [`parts`] asks for them: none where there is no checkout or it holds no such directory; or why
+/// they cannot be listed, a symbolic link at the directory or under it among them, which no file of the project is
+/// read through.
+pub fn project_files_under(checkout: Option<&Path>, dir: &str) -> Result<Vec<String>, String> {
+    let Some(checkout) = checkout else {
+        return Ok(Vec::new());
+    };
+    let within = dir.trim_end_matches('/');
+    let at = checkout.join(within);
+    match std::fs::symlink_metadata(&at) {
+        Ok(meta) if meta.file_type().is_symlink() => return Err(linked(within)),
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(format!("{within} is no directory of the project's checkout")),
+        // default: a checkout that holds no such directory holds no file under it.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{within} cannot be listed in the project's checkout: {e}")),
+    }
+    let mut files = Vec::new();
+    files_in(&at, within, &mut files)?;
+    files.sort();
+    Ok(files)
+}
+
+/// Why a path of the project is not read: it is a symbolic link, which could carry into a system prompt a file the
+/// project's protection of its files does not cover.
+fn linked(path: &str) -> String {
+    format!("{path} is a symbolic link, which no file of the project is read through")
+}
+
+/// Adds to `files` each file in the directory at `at`, whose path in the checkout is `path`, and in the directories in
+/// it, each by its path in the checkout; or says why they cannot be listed.
+fn files_in(at: &Path, path: &str, files: &mut Vec<String>) -> Result<(), String> {
+    let cannot = |e: std::io::Error| format!("{path} cannot be listed in the project's checkout: {e}");
+    for entry in std::fs::read_dir(at).map_err(cannot)? {
+        let entry = entry.map_err(cannot)?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            return Err(format!("a file's name in {path} is not UTF-8"));
+        };
+        let inner = format!("{path}/{name}");
+        let kind = entry.file_type().map_err(cannot)?;
+        if kind.is_symlink() {
+            return Err(linked(&inner));
+        } else if kind.is_dir() {
+            files_in(&entry.path(), &inner, files)?;
+        } else if kind.is_file() {
+            files.push(inner);
+        }
+    }
+    Ok(())
+}
+
 /// The parts of the system prompt of the session of the cell's line, in their order. A file of the project is read by
 /// `read`, by its path in the project's checkout: its text, nothing where there is nothing to read it in, or why it
-/// cannot be read. Or everything that keeps it from being made, as [`made`] says it. `declaration` is the project's;
-/// where there is none, a file of the project is a part with nothing in it, since nothing says where it is.
+/// cannot be read; the files under a directory of it are listed by `under`, as [`project_files_under`] lists them. Or
+/// everything that keeps it from being made, as [`made`] says it. `declaration` is the project's; where there is none,
+/// a file of the project is a part with nothing in it, since nothing says where it is.
 pub fn parts(
     agents: &Agents,
     declaration: Option<&Declaration>,
     flow: &Compiled,
     cell: &CellSpec,
     read: impl Fn(&str) -> Result<Option<String>, String>,
+    under: impl Fn(&str) -> Result<Vec<String>, String>,
 ) -> Result<Vec<Part>, Vec<String>> {
-    let (parts, wrong) = made(agents, declaration, flow, cell, read);
+    let (parts, wrong) = made(agents, declaration, flow, cell, read, under);
     if wrong.is_empty() { Ok(parts) } else { Err(wrong) }
 }
 
 /// The parts of the system prompt of the session of the cell's line that can be made, in their order, and what keeps
-/// the others from being made, each once: a file of the project that cannot be read, a set of rules the line takes or
-/// a tool the flow names that nothing beside the flows defines.
+/// the others from being made, each once: a file of the project that cannot be read or a directory of it that cannot be
+/// listed, a set of rules the line takes or a tool the flow names that nothing beside the flows defines, and a kind of
+/// the design tree's entries the line takes that `tree.toml` does not have.
 pub fn made(
     agents: &Agents,
     declaration: Option<&Declaration>,
     flow: &Compiled,
     cell: &CellSpec,
     read: impl Fn(&str) -> Result<Option<String>, String>,
+    under: impl Fn(&str) -> Result<Vec<String>, String>,
 ) -> (Vec<Part>, Vec<String>) {
     let session = &agents.session;
     let mut out = Vec::new();
@@ -176,6 +247,16 @@ pub fn made(
                     }
                 }
             }
+            SessionPart::Line(LinePart {
+                line: OfTheLine::EntryKinds,
+            }) => {
+                for kind in entry_kinds(flow, cell) {
+                    match entries(agents, declaration, kind, &read, &under) {
+                        Ok(part) => out.push(part),
+                        Err(why) => wrong.push(why),
+                    }
+                }
+            }
             SessionPart::Words(WordsPart { words }) => {
                 // The files beside the flows are read with each text the session names, so that one that is not there
                 // is a fault of what was given, said as the others are.
@@ -200,6 +281,8 @@ pub fn made(
                     let line = &agents.your_line;
                     let source = agents.source(&format!("{AGENTS_DIR}/{YOUR_LINE_FILE}"));
                     for text in [
+                        &line.branch,
+                        &line.follows_main,
                         &line.reads_only,
                         &line.writes,
                         &line.or,
@@ -243,6 +326,86 @@ pub fn made(
         }
     }
     (out, once)
+}
+
+/// The kinds of the design tree's entries the cell's line takes whole, in the order its file names them: none for a
+/// cell on no line.
+fn entry_kinds<'f>(flow: &'f Compiled, cell: &CellSpec) -> &'f [String] {
+    match (cell.line.as_ref()).and_then(|line| flow.lines.get(line)) {
+        Some(line) => &line.entry_kinds,
+        // default: an engine cell is on no line and takes none, and the line an agent cell names is always compiled.
+        None => &[],
+    }
+}
+
+/// The directory of the project's checkout that holds the files of a kind of entries, the source of its part: `dir`, the
+/// kind's directory under the design tree, under `tree`, the tree's directory, each as written with or without a `/` at
+/// its end.
+pub fn entries_dir(tree: &str, dir: &str) -> String {
+    let (tree, dir) = (tree.trim_end_matches('/'), dir.trim_end_matches('/'));
+    match tree.is_empty() {
+        true => format!("{dir}/"),
+        false => format!("{tree}/{dir}/"),
+    }
+}
+
+/// The part of a kind of the design tree's entries the line takes whole, by the kind's name in `tree.toml`: each
+/// Markdown file under the kind's directory of the project's tree (`tree` of its declaration), listed by `under` and
+/// read by `read`, in the byte order of their paths, which puts a concept's file before its subdirectory's, each whole
+/// under its path as `session.toml` heads a file of the project, so that the agent knows where it came from. A part
+/// with nothing in it where there is no declaration, since nothing says where the tree is. Or why it cannot be made: a
+/// kind `tree.toml` does not have, a directory that cannot be listed or a file that cannot be read.
+fn entries(
+    agents: &Agents,
+    declaration: Option<&Declaration>,
+    kind: &str,
+    read: &impl Fn(&str) -> Result<Option<String>, String>,
+    under: &impl Fn(&str) -> Result<Vec<String>, String>,
+) -> Result<Part, String> {
+    let session = &agents.session;
+    let kinds = &agents.acts.tree.format.kinds;
+    let Some(of) = kinds.iter().find(|of| of.kind == kind) else {
+        return Err(format!(
+            "{AGENTS_DIR}/{TREE_FILE} has no kind of entries `{kind}`, which a line takes"
+        ));
+    };
+    let Some(declaration) = declaration else {
+        return Ok(Part {
+            of: Of::EntryKind,
+            name: kind.to_string(),
+            source: of.dir.clone(),
+            pieces: Vec::new(),
+            texts: Vec::new(),
+        });
+    };
+    let dir = entries_dir(&declaration.tree, &of.dir);
+    let heading = Said {
+        source: agents.source(SESSION_FILE),
+        text: as_written(&fill(&session.heading, &[("path", &dir), ("text", "")])),
+        places: true,
+    };
+    let mut paths = under(dir.as_str())?;
+    paths.retain(|path| path.ends_with(".md"));
+    paths.sort();
+    paths.dedup();
+    let mut pieces = Vec::new();
+    for path in &paths {
+        // default: a file listed that is gone as it is read is no file of the tree to give.
+        let Some(text) = read(path.as_str())? else { continue };
+        if !pieces.is_empty() {
+            pieces.push(Piece::Text {
+                text: "\n\n".to_string(),
+            });
+        }
+        pieces.extend(fill(&session.heading, &[("path", path), ("text", text.trim_end())]));
+    }
+    Ok(Part {
+        of: Of::EntryKind,
+        name: kind.to_string(),
+        source: dir,
+        pieces: join(pieces),
+        texts: vec![heading],
+    })
 }
 
 /// A set of rules the line takes, by its name: one beside the flows, in `rules.toml`.
@@ -396,7 +559,7 @@ pub fn lacks_project_setting(fault: &str) -> bool {
 }
 
 /// What is wrong with the texts the parts are made of, each with the file that holds it, each once: a place that
-/// `fills` says the engine does not fill, and, but in what heads a file of the project, a setting a text names that
+/// `fills` says the engine does not fill, and, but in what heads the project's own files, a setting a text names that
 /// has no value.
 pub fn check(parts: &[Part], settings: &Settings, fills: impl Fn(&str) -> bool) -> Vec<String> {
     let mut wrong: Vec<String> = Vec::new();
@@ -414,7 +577,7 @@ pub fn check(parts: &[Part], settings: &Settings, fills: impl Fn(&str) -> bool) 
                     said(format!("{}: the engine fills no place `{{{name}}}`", text.source));
                 }
             }
-            if part.of == Of::Project {
+            if part.of.the_projects_own() {
                 continue;
             }
             // default: `named_in(..).err().unwrap_or_default()` takes the names with no value from the `Err`, and none
@@ -554,8 +717,8 @@ impl Settings {
     }
 }
 
-/// The system prompt the parts make, as it is sent: each part's text with its places filled by `fill`, and, but in a
-/// file of the project, each setting it names given its value beside its name; the parts apart by a blank line, a part
+/// The system prompt the parts make, as it is sent: each part's text with its places filled by `fill`, and, but in the
+/// project's own files, each setting it names given its value beside its name; the parts apart by a blank line, a part
 /// with no text left out. Or what is wrong with it, each once, with the file it is in: a place `fill` does not fill, a
 /// setting named that has no value.
 pub fn prompt(
@@ -581,7 +744,7 @@ pub fn prompt(
                 },
             }
         }
-        if part.of != Of::Project {
+        if !part.of.the_projects_own() {
             match settings.named_in(&text) {
                 Ok(named) => text = named,
                 Err(lacking) => {

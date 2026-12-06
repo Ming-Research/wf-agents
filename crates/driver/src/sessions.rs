@@ -1,35 +1,50 @@
 //! When a line of a work begins a new session, as the driver works it out of the work's records after each thing that
-//! happened and before the walk: so that a new session is recorded before the line's next round is given.
+//! happened and before the walk: so that a new session is recorded, and the datum that tells the line's cells of it is
+//! written, before the line's next round is given.
 //!
 //! With the installation's [`Policy`], a line begins a new session at its next round when the agents' program its
 //! session's rounds ran on, as the work's records say, is not the one the rounds run with now, which keeps nothing of a
 //! session another program made; when the model its session's rounds ran on is not the one its rounds run on now; or
-//! when what a new session of it
-//! would begin with now, its system prompt or its form of return, as the carriers make it from the flow and the work's
-//! worktree, is not what its session began with, or cannot be made ([`Policy::changed`]): a session keeps what it
-//! began with, so a flow installed since, main taken in or the work's own change of the project's files reaches the
-//! line only in a new session. No line begins one for the account its rounds run under: the session lives in the one
-//! directory of the program's, and the service takes a session made under another account, so the line goes on in it,
-//! its next round writing its context to that account's cache. Nor for the context its session holds: the
-//! agents' program compacts the session at the installation's own number, given it on every round's command line, and
-//! the line goes on in it (decision `a-session-is-compacted-at-the-installations-number`). A new session is recorded at
-//! once, as the next thing that happens to the work is taken; a round of the line under way then goes on in the session
-//! it began in, which its carrier decided from the work as kept as the round began, and the line's next round begins
-//! the new one, told what its run was doing where the run ran in the session before.
+//! when what a new session of it would begin with now, its system prompt or its form of return, as the carriers make it
+//! from the flow and the work's worktree, is not what its session began with, or cannot be made ([`Policy::changed`]):
+//! a session keeps what it began with, so a flow installed since, main taken in or the work's own change of the
+//! project's files reaches the line only in a new session. No line begins one for the account its rounds run under: the
+//! session lives in the one directory of the program's, and the service takes a session made under another account, so
+//! the line goes on in it, its next round writing its context to that account's cache. Nor for the context its session
+//! holds, where the line's file says nothing of it: the agents' program compacts the session at the installation's own
+//! number, given it on every round's command line, and the line goes on in it (decision
+//! `a-session-is-compacted-at-the-installations-number`). A line whose file says `anew_at_limit` is not compacted: it
+//! begins a new session once the context its session last told reaches that number for the level its rounds run at
+//! ([`Policy::compact_at`]). That limit waits while a run of the line has not ended, as one rewriting a return that was
+//! sent back, or a cell of the line waits for the results of the calls its run asked for: the run goes on in the
+//! session that holds what it did. Nor does the limit end a session whose last round was of a cell given the datum
+//! [`SESSION`]: that cell reads what a new session begins with, and a new session for the size its own reading reached
+//! would run it again without end. A new session that is due is recorded at once, as the next thing that happens to the
+//! work is taken; a round of the line under way then goes on in the session it began in, which its carrier decided from
+//! the work as kept as the round began, and the line's next round begins the new one, told what its run was doing where
+//! the run ran in the session before.
 //!
 //! Whatever the policy, a line a round of whose session the service's safety check flagged, the run guard stopped, or
 //! whose prompt was too long for the model, begins a new session, in which that round is tried again, so that none is
 //! given the same context again.
 //!
+//! As the driver begins a new session of a line one of whose cells is given a block of [`SESSION`], for any of the
+//! reasons above, it writes the block with why, in the same step: the cell that watches it runs in the new session
+//! before the line goes on, as the walk goes from the first cell. A line's first session, which begins with its first
+//! round, writes none: the cell runs then for what begins the work. Nor does a session the agents' program began again
+//! under its id, or compacted, within a round: the round that found its session lost is given everything from the top,
+//! and a compacted session holds a summary of what it read.
+//!
 //! Nothing follows for a work that has ended, and without a policy only the new sessions after failed rounds do. A new
-//! session runs no cell: the next round in it is filled with all its cell's data, the entries of the design tree that
-//! the work was worked from among them (design document `data-and-context`, 15, 25).
+//! session runs no cell of itself, only through the block of [`SESSION`] where the flow has one: the next round in it
+//! is filled with all its cell's data, the entries of the design tree that the work was worked from among them (design
+//! document `data-and-context`, 15, 25).
 
 use decide::run::Failure;
-use decide::{CellId, Decision, RunId, decide};
+use decide::{CellId, Decision, Outsider, RunId, decide};
 use engine::Event;
-use flow::CellSpec;
-use flow::Compiled;
+use flow::agents::fill;
+use flow::{CellSpec, Compiled, Texts};
 use store::{Item, WorkNumber};
 use work::sessions::{began_on, number_at, of_line, start};
 use work::{Back, Why, Work};
@@ -50,6 +65,11 @@ pub struct Policy {
     /// The model a round of the cell, for the item, runs on now; none where it cannot run.
     #[allow(clippy::type_complexity)]
     pub model: Box<dyn Fn(&Item, &CellSpec) -> Option<String> + Send>,
+    /// The installation's number for the level a round of the cell, for the item, runs at: the context, in tokens, at
+    /// which the agents' program compacts a session, and at which a line whose file says `anew_at_limit` begins a new
+    /// one instead; none where the cell cannot run.
+    #[allow(clippy::type_complexity)]
+    pub compact_at: Box<dyn Fn(&Item, &CellSpec) -> Option<u64> + Send>,
     /// Whether a new session of the cell's line, in the work, for the item, would begin with another system prompt or
     /// form of return now than the line's session of this number began with, as the carriers kept them, or with one
     /// that cannot be made: no where the session began with none kept. None where the carriers keep no sessions.
@@ -77,14 +97,26 @@ pub struct Warm {
     pub budget: Option<Budget>,
 }
 
+/// The source of the datum the driver writes as a line one of whose cells is given it begins a new session, saying
+/// why: the cell that watches it runs in the new session before the line goes on.
+pub const SESSION: &str = "session";
+
+/// The words the datum [`SESSION`]'s definition gives in its `writes`, each a text the driver fills: `text`, with
+/// `{why}` the words of why the session began, which are the rest, one for each reason the driver begins a new session
+/// for ([`said`]).
+pub const SESSION_WORDS: [&str; 8] = [
+    "text", "limit", "program", "model", "changed", "flagged", "guarded", "too_long",
+];
+
 /// What follows, from outside the work of this number, from the work as it now is: each new session a line begins,
-/// after a round that failed so that it is tried again in another session, or as the policy says.
+/// after a round that failed so that it is tried again in another session, or as the policy says; and the write of
+/// each block of [`SESSION`] those sessions call for ([`told`]).
 pub fn follow(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, policy: Option<&Policy>) -> Vec<Event> {
     // Nothing more is written to a work that has ended, whose sessions will run no round.
     if matches!(decide(&flow.flow, &work.records), Decision::Ended(_)) {
         return Vec::new();
     }
-    lines(flow)
+    let mut events: Vec<Event> = lines(flow)
         .filter_map(|line| match tried_anew(flow, work, line) {
             Some(why) => Some(Event::Anew {
                 line: line.to_string(),
@@ -92,7 +124,62 @@ pub fn follow(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, pol
             }),
             None => policy.and_then(|policy| due(flow, number, work, item, line, policy)),
         })
-        .collect()
+        .collect();
+    let writes = told(flow, &events);
+    events.extend(writes);
+    events
+}
+
+/// The write of each block of [`SESSION`] that one of these new sessions, about to be recorded, calls for: a session of
+/// a line one of whose cells is given the block, for a reason the block has words for ([`said`]); where sessions of
+/// several such lines begin at once, the block says the last. It is taken in the same step as the sessions and kept
+/// with them, and the sessions, once recorded, are due no more, so that the block is written once for each, however the
+/// engine stops (principle `effects-known-as-done`).
+fn told(flow: &Compiled, coming: &[Event]) -> Vec<Event> {
+    let mut writes = Vec::new();
+    for (block, declared) in (flow.blocks.iter()).filter(|(_, b)| b.writers.outside.as_deref() == Some(SESSION)) {
+        let given_on =
+            |line: &str| (declared.readers.cells.iter()).any(|cell| line_of_cell(flow, cell.as_str()) == Some(line));
+        let content = (coming.iter().rev()).find_map(|event| match event {
+            Event::Anew { line, why } if given_on(line.as_str()) => said(why, &declared.writes),
+            _ => None,
+        });
+        if let Some(content) = content {
+            writes.push(Event::Wrote {
+                block: block.clone(),
+                by: Outsider::Outside,
+                content,
+                matters: true,
+                value: None,
+            });
+        }
+    }
+    writes
+}
+
+/// What a block of [`SESSION`] says of a new session begun for this reason, in the words its definition gives
+/// (`writes`): `text`, with `{why}` the words of the reason, which fill the places they name. The compiler refuses a
+/// block of the source that lacks one of [`SESSION_WORDS`]. None for a reason the driver begins no session for: the
+/// agents' program's own, within a round, under the session's id, and those no session is begun for any longer.
+fn said(why: &Why, writes: &Texts) -> Option<String> {
+    let (words, places): (&str, Vec<(&str, String)>) = match why {
+        Why::Limit { context, limit } => (
+            "limit",
+            vec![("context", context.to_string()), ("limit", limit.to_string())],
+        ),
+        Why::Program { was } => ("program", vec![("was", was.clone())]),
+        Why::Model { was } => ("model", vec![("was", was.clone())]),
+        // The context the session left is the owner's to read, in the record: the agents of the new session are not
+        // told it.
+        Why::Changed { .. } => ("changed", Vec::new()),
+        Why::Flagged => ("flagged", Vec::new()),
+        Why::Guarded => ("guarded", Vec::new()),
+        Why::TooLong => ("too_long", Vec::new()),
+        Why::Lost | Why::Compacted | Why::Account { .. } | Why::Owner => return None,
+    };
+    let places: Vec<(&str, &str)> = (places.iter()).map(|(name, value)| (*name, value.as_str())).collect();
+    let why = fill(writes.must(words), &places);
+    Some(fill(writes.must("text"), &[("why", &why)]))
 }
 
 /// The lines of the flow's cells, each once, in the order of the walk.
@@ -121,9 +208,10 @@ fn line_of_run<'a>(flow: &'a Compiled, work: &Work, run: RunId) -> Option<&'a st
 /// session another program made; where they ran on another model than the line's rounds run on now; or where a new
 /// session of it would begin
 /// with another system prompt or form of return than its session began with, or with one that cannot be made, the
-/// record holding the context of the session it leaves where one was told. One whose rounds ran under another account
-/// goes on, and a session past the installation's context is compacted by the agents' program and goes on (decision
-/// `a-session-is-compacted-at-the-installations-number`).
+/// record holding the context of the session it leaves where one was told; or, of a line whose file says
+/// `anew_at_limit`, where its session reached the installation's number ([`at_limit`]). One whose rounds ran under
+/// another account goes on, and the session of any other line past the installation's context is compacted by the
+/// agents' program and goes on (decision `a-session-is-compacted-at-the-installations-number`).
 pub fn due(
     flow: &Compiled,
     number: WorkNumber,
@@ -174,7 +262,52 @@ pub fn due(
             why: Why::Changed { context },
         });
     }
-    None
+    let why = cell.and_then(|cell| at_limit(flow, work, item, line, session, cell, policy))?;
+    Some(Event::Anew {
+        line: line.to_string(),
+        why,
+    })
+}
+
+/// Why the line begins a new session at the limit, where its file says `anew_at_limit`: the context its session of
+/// this number last told, as its latest round or keep-warm ping that told one ended, reached the installation's number
+/// for the level a round of the cell, one of the line's, runs at. It waits while a run of the line has not ended, as
+/// one rewriting a return that was sent back, and while a cell of the line is owed the results of the calls its run
+/// asked for: the run goes on in the session that holds what it did. A session whose last round was of a cell given a
+/// block of [`SESSION`] is not left: that cell reads what a new session begins with, and a new session for the size
+/// its own reading reached would run it again without end. None otherwise.
+fn at_limit(
+    flow: &Compiled,
+    work: &Work,
+    item: &Item,
+    line: &str,
+    session: u32,
+    cell: &CellSpec,
+    policy: &Policy,
+) -> Option<Why> {
+    if !flow.lines.get(line).is_some_and(|l| l.anew_at_limit) {
+        return None;
+    }
+    let limit = (policy.compact_at)(item, cell)?;
+    let line_of = |cell: &CellId| line_of_cell(flow, cell.as_str()).map(str::to_string);
+    let context = crate::history::context_before(&line_of, work, line, session, work.tick())?;
+    if context < limit {
+        return None;
+    }
+    let r = &work.records;
+    let on_line = |run: RunId| line_of_run(flow, work, run) == Some(line);
+    let ended = |run: RunId| r.finished.iter().any(|f| f.run == run) || r.abandoned.iter().any(|a| a.run == run);
+    let open = (r.started.iter()).any(|s| on_line(s.run) && !ended(s.run));
+    let waiting = (decide::owed(&flow.flow, r).keys()).any(|cell| line_of_cell(flow, cell.as_str()) == Some(line));
+    if open || waiting {
+        return None;
+    }
+    let last = (r.returned.iter().rev()).find(|returned| on_line(returned.run))?;
+    let last = r.started.iter().find(|s| s.run == last.run)?;
+    let loads = (flow.blocks.values())
+        .filter(|b| b.writers.outside.as_deref() == Some(SESSION))
+        .any(|b| b.readers.cells.contains(&last.cell));
+    (!loads).then_some(Why::Limit { context, limit })
 }
 
 /// Whether a session of the line with an id of its own was recorded after the round of this number of the run took its
@@ -210,4 +343,51 @@ fn tried_anew(flow: &Compiled, work: &Work, line: &str) -> Option<Why> {
         };
         (line_of_run(flow, work, run) == Some(line) && !begun_since(work, line, run, number)).then_some(why)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Each reason the driver begins a new session for is told in its own words of the datum, which fill the places they
+    // name, inside the datum's `text`; a session the agents' program began again or compacted under its id, and one of
+    // a reason no session is begun for any longer, is told nothing. Fails where a reason is told in another's words,
+    // where one the driver begins is told nothing, or where the program's own sessions are told. Microseconds.
+    #[test]
+    fn each_reason_the_driver_begins_a_session_for_is_told_in_its_own_words() {
+        let writes = Texts(
+            (SESSION_WORDS.iter())
+                .map(|word| match *word {
+                    "text" => (word.to_string(), "new: {why}".to_string()),
+                    _ => (word.to_string(), format!("{word} {{context}} {{limit}} {{was}}")),
+                })
+                .collect(),
+        );
+        let told = |why: Why| said(&why, &writes);
+        let was = |was: &str| was.to_string();
+        assert_eq!(
+            told(Why::Limit { context: 9, limit: 5 }).as_deref(),
+            Some("new: limit 9 5 {was}")
+        );
+        assert_eq!(
+            told(Why::Program { was: was("codex") }).as_deref(),
+            Some("new: program {context} {limit} codex")
+        );
+        assert_eq!(
+            told(Why::Model { was: was("opus") }).as_deref(),
+            Some("new: model {context} {limit} opus")
+        );
+        for (why, words) in [
+            (Why::Changed { context: Some(3) }, "changed"),
+            (Why::Flagged, "flagged"),
+            (Why::Guarded, "guarded"),
+            (Why::TooLong, "too_long"),
+        ] {
+            let expected = format!("new: {words} {{context}} {{limit}} {{was}}");
+            assert_eq!(told(why).as_deref(), Some(expected.as_str()));
+        }
+        for why in [Why::Lost, Why::Compacted, Why::Account { was: None }, Why::Owner] {
+            assert_eq!(told(why.clone()), None, "{why:?}");
+        }
+    }
 }

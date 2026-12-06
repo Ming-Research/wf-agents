@@ -302,7 +302,6 @@ export function fixtureSettings(): SettingsPage {
         leftOut: false,
         keys: [
           key('program', '"claude"', null, { kind: 'program' }),
-          key('slots', '3', '2', { kind: 'count' }),
           { key: 'highest_level', written: null, running: null, change: { kind: 'level' } },
           key('env', '["HTTPS_PROXY"]'),
           key('work_budget_usd', '5.0'),
@@ -361,7 +360,12 @@ export function fixtureProjects(): ProjectSettings[] {
         {
           name: 'projects.wf-agents',
           leftOut: false,
-          keys: [key('repo', '"/path/to/wf-agents"'), key('main', '"main"'), leftOut('allowed_config', '[]')],
+          keys: [
+            key('repo', '"/path/to/wf-agents"'),
+            key('main', '"main"'),
+            key('slots', '3', '2', { kind: 'count' }),
+            leftOut('allowed_config', '[]'),
+          ],
         },
         {
           name: 'projects.wf-agents.github',
@@ -409,7 +413,12 @@ export function fixtureProjects(): ProjectSettings[] {
         {
           name: 'projects.site',
           leftOut: false,
-          keys: [key('repo', '"/path/to/site"'), key('main', '"trunk"'), leftOut('allowed_config', '[]')],
+          keys: [
+            key('repo', '"/path/to/site"'),
+            key('main', '"trunk"'),
+            key('slots', '1', null, { kind: 'count' }),
+            leftOut('allowed_config', '[]'),
+          ],
         },
       ],
       declaration: {
@@ -431,7 +440,12 @@ export function fixtureProjects(): ProjectSettings[] {
         {
           name: 'projects.notes',
           leftOut: false,
-          keys: [key('repo', '"/path/to/notes"'), key('main', '"main"'), leftOut('allowed_config', '[]')],
+          keys: [
+            key('repo', '"/path/to/notes"'),
+            key('main', '"main"'),
+            key('slots', '1', null, { kind: 'count' }),
+            leftOut('allowed_config', '[]'),
+          ],
         },
       ],
       declaration: {
@@ -447,7 +461,11 @@ export function fixtureProjects(): ProjectSettings[] {
         {
           name: 'projects.drafts',
           leftOut: false,
-          keys: [key('repo', '"/path/to/drafts"', 'none'), key('main', '"main"', 'none')],
+          keys: [
+            key('repo', '"/path/to/drafts"', 'none'),
+            key('main', '"main"', 'none'),
+            key('slots', '1', 'none', { kind: 'count' }),
+          ],
         },
       ],
       declaration: { kind: 'notRead' },

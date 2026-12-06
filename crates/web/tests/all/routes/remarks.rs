@@ -79,7 +79,7 @@ async fn asking(rounds: Vec<Vec<Question>>) -> Running {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
     let (flow, script) = trial_with_words();
-    let mut carriers = Scripted::new(script).carriers();
+    let mut carriers = Scripted::new(script).carriers(&crate::routes::projects());
     carriers.agents = Arc::new(Asking(Mutex::new(rounds.into())));
     let bound = web::items_cache::BOUND_MS;
     let (running, _, _) = running_compiled(Box::new(store), dir, carriers, flow, levels(), bound);

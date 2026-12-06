@@ -329,6 +329,7 @@ fn a_work_held_back_for_items_comes_to_no_turn_begins_no_check_and_lets_go_of_th
         kind: TestKind::All,
         reads: vec!["dependencies".into()],
         is: Some("yes".to_string()),
+        answer: None,
     };
     let mut plan = cell("plan", &["request"], &["plan"]);
     plan.requires = vec!["items merged".into()];

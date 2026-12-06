@@ -60,6 +60,9 @@ pub struct Flow {
     outsiders: BTreeMap<BlockId, Outsiders>,
     /// The value each choice that has one counts as before anyone has written it, by block.
     defaults: BTreeMap<BlockId, String>,
+    /// The cells a finished run of which ends the work ([`Cell::ends`]), in the order of the walk; none where no cell
+    /// ends it, and the work then never ends by a run.
+    ending: Vec<CellId>,
 }
 
 /// Who writes a block without running a cell: the cells that write it are those with it among their outputs.
@@ -85,20 +88,38 @@ pub struct Outsiders {
 }
 
 /// A named test: a test of the blocks of the work itself, which the walk works out from the versions it reads. What
-/// people and the outside do reaches it only as blocks they write.
+/// people and the outside do reaches it only as blocks they write, and the owner's answers as the records keep them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Test {
     /// How the blocks it reads make it hold.
     pub kind: TestKind,
-    /// The blocks it reads: each a choice, or, of a test of content, any block.
+    /// The blocks it reads: each a choice, or, of a test of content or of an answer, any block.
     pub reads: Vec<BlockId>,
-    /// The value it tests for in each block it reads; none of a test of content, which looks for no value.
+    /// The value it tests for in each block it reads; none of a test of content or of an answer, which look for no
+    /// value.
     pub is: Option<String>,
+    /// Of a test of an answer ([`TestKind::Answered`]), the answer it looks for; none of every other kind.
+    pub answer: Option<Answer>,
+}
+
+/// The answer a test of an answer looks for ([`TestKind::Answered`]): to which question of which cell, taking which
+/// option.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    /// The question's name.
+    pub question: String,
+    /// The cell that asks it.
+    pub cell: CellId,
+    /// The cell's own questions: the block the owner's answers to its questions are versions of.
+    pub questions: BlockId,
+    /// The option the answer takes, counted from one.
+    pub option: u64,
 }
 
 /// How the blocks a named test reads make it hold, by which of them have the value it tests for now, or, of a test of
-/// content, hold anything. A block never written has no value, or its default where the flow gives it one, and holds
-/// nothing. A new kind is a new function of the walk.
+/// content, hold anything, or, of a test of an answer, whether the owner answered a question about them. A block never
+/// written has no value, or its default where the flow gives it one, and holds nothing. A new kind is a new function of
+/// the walk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TestKind {
@@ -119,6 +140,12 @@ pub enum TestKind {
     AnyContent,
     /// Every block read holds anything, as [`TestKind::AnyContent`] says. It looks for no value.
     AllContent,
+    /// The owner answered the question the test names ([`Test::answer`]) with the option it names: the question's
+    /// latest version stands, was asked by the cell the test names after the latest version of every block the test
+    /// reads, and its last answer takes that option. So the owner took the option on what those blocks are now: a new
+    /// version of one of them, or the question asked anew, keeps it from holding until the owner answers again. A
+    /// block it reads never written keeps it from holding. It looks for no value.
+    Answered,
 }
 
 /// Why cells do not make a flow.
@@ -132,8 +159,9 @@ pub enum FlowFault {
     /// block's only writer may: the block says which of two cells is in charge, which the cell decides for its own
     /// next round (design document `data-and-context`, 27).
     ConditionOnOwnOutput(CellId),
-    /// The last cell has a condition: a work ends when its last cell has a record, so the last cell always runs.
-    LastHasCondition(CellId),
+    /// A cell that ends the work has a condition: a work ends only as such a cell's run finishes, so the cell always
+    /// runs where the walk comes to it.
+    EndHasCondition(CellId),
     /// The cell's limit is zero: it could never run again once a cell after it sent it back, nor be let go on.
     NoLimit(CellId),
     /// A key of the cell's condition or of its preconditions names a named test the flow does not have.
@@ -150,11 +178,11 @@ impl Flow {
         tests: BTreeMap<TestName, Test>,
         outsiders: BTreeMap<BlockId, Outsiders>,
     ) -> Result<Self, FlowFault> {
-        let Some(last) = cells.last() else {
+        if cells.is_empty() {
             return Err(FlowFault::Empty);
-        };
-        if !last.applies.is_empty() {
-            return Err(FlowFault::LastHasCondition(last.id.clone()));
+        }
+        if let Some(end) = cells.iter().find(|c| c.ends && !c.applies.is_empty()) {
+            return Err(FlowFault::EndHasCondition(end.id.clone()));
         }
         for (i, cell) in cells.iter().enumerate() {
             if cells[..i].iter().any(|c| c.id == cell.id) {
@@ -176,11 +204,13 @@ impl Flow {
                 return Err(FlowFault::NoSuchTest(cell.id.clone(), test.clone()));
             }
         }
+        let ending = cells.iter().filter(|c| c.ends).map(|c| c.id.clone()).collect();
         let flow = Self {
             cells,
             tests,
             outsiders,
             defaults: BTreeMap::new(),
+            ending,
         };
         for cell in &flow.cells {
             for name in cell.tests() {
@@ -248,6 +278,12 @@ impl Flow {
     pub fn place(&self, id: &CellId) -> Option<usize> {
         self.cells.iter().position(|c| &c.id == id)
     }
+
+    /// The cells a finished run of which ends the work, in the order of the walk ([`Cell::ends`]): none where no cell
+    /// ends it.
+    pub fn ending(&self) -> &[CellId] {
+        &self.ending
+    }
 }
 
 /// A cell, as far as the walk reads it.
@@ -277,9 +313,16 @@ pub struct Cell {
     /// line ([`crate::records::CallsLine`]); a line stops the cell past the runs it allows, not at them. A definition
     /// gives at least one.
     pub calls: u32,
-    /// Whether each round of the cell takes one of the slots, which bound how many such rounds go on at once: an
-    /// agent's rounds do, and the engine's own acts do not.
+    /// Whether each round of the cell takes one of the slots of its work's project, which bound how many such rounds go
+    /// on at once: an agent's rounds do unless its cell says they take none, and the engine's own acts do not.
     pub slot: bool,
+    /// Whether an agent carries the cell out, whose round under way can be told to hand in what it has; else the
+    /// engine's own act does, which has nothing to hand in.
+    pub agent: bool,
+    /// Whether a finished run of the cell ends the work: the engine's act that carries it out ends it, as the merge,
+    /// the conclusion of a study and the delivery of an item do. A work none of whose cells ends it never ends by a
+    /// run.
+    pub ends: bool,
     /// Whether the cell takes the turn of its work's project: the works of a project take turns at the cells that do,
     /// one work at a time, each from a round of such a cell while its walk stays at them ([`crate::room::keeps_turn`]).
     pub turn: bool,
@@ -314,7 +357,8 @@ impl Cell {
     }
 
     /// A cell of this name that always applies, that nothing runs, that writes nothing, has a limit of three runs and
-    /// of three calls, takes a slot for each of its rounds and takes no turn: what a definition starts from.
+    /// of three calls, that an agent carries out, taking a slot for each of its rounds, that takes no turn and does not
+    /// end the work: what a definition starts from.
     pub fn new(id: &str) -> Self {
         Self {
             id: id.into(),
@@ -326,6 +370,8 @@ impl Cell {
             limit: 3,
             calls: 3,
             slot: true,
+            agent: true,
+            ends: false,
             turn: false,
             dialogues: BTreeMap::new(),
             verdicts: BTreeMap::new(),

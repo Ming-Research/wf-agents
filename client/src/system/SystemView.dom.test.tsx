@@ -28,7 +28,12 @@ afterEach(() => {
 /// The works' fixtures with an engine, and the system's, each read counted; the parts that listen are told of a change
 /// when the test says.
 function sources(
-  engine: Engine = { slots: 2, taken: 1, going: 2, pausedTogether: { byOwner: 0, byEngine: 0, since: null }, keepWarm: true },
+  engine: Engine = {
+    slots: [{ project: 'wf', slots: 2, taken: 1 }],
+    going: 2,
+    pausedTogether: { byOwner: 0, byEngine: 0, since: null },
+    keepWarm: true,
+  },
 ) {
   const listening = new Set<{ onChanged: (c: Changed) => void; onOpened: () => void }>();
   const asked: number[][] = [];
@@ -170,7 +175,12 @@ describe('the System view', () => {
   });
 
   it('says how the engine stands now: the works paused together, its slots, the copies, the works by where they stand, the rounds under way', async () => {
-    const s = sources({ slots: 3, taken: 1, going: 4, pausedTogether: { byOwner: 5, byEngine: 0, since: Date.now() }, keepWarm: true });
+    const s = sources({
+      slots: [{ project: 'wf', slots: 3, taken: 1 }],
+      going: 4,
+      pausedTogether: { byOwner: 5, byEngine: 0, since: Date.now() },
+      keepWarm: true,
+    });
     const { container } = draw(<SystemView period="week" />, s);
     await settle();
     expect(container.querySelector('.view-facts')).toBeNull();
@@ -178,7 +188,8 @@ describe('the System view', () => {
     const pairs = texts(now, 'dd');
     expect(pairs[0]).toContain('4 works go on, 5 paused together');
     expect(pairs[0]).toContain('the earliest batch since');
-    expect(pairs[1]).toBe('1 taken of 3');
+    expect(texts(now, 'dt')[1]).toBe('Slots of wf');
+    expect(pairs[1]).toBe('1 taken of 3, 2 free');
     expect(pairs[2]).toBe('none');
     expect(pairs[3]).toContain('The newest copy of the database was taken');
     // Each work in one place, counted under its standing.
@@ -278,10 +289,30 @@ describe('the System view', () => {
     expect(rows.map((r) => r.querySelector('td a')?.getAttribute('href'))).toEqual(['#/works/52', '#/works/51']);
   });
 
+  // Reference: the design `the-architect-in-the-flow`, "Slots": each project has its own number of slots. Now says each
+  // project's slots, how many are taken and how many free, a pair each; more taken than there are is no slot free.
+  it("says each project's slots, taken and free, a pair for each project", async () => {
+    const s = sources({
+      slots: [
+        { project: 'firn', slots: 1, taken: 2 },
+        { project: 'wf', slots: 3, taken: 1 },
+      ],
+      going: 3,
+      pausedTogether: { byOwner: 0, byEngine: 0, since: null },
+      keepWarm: true,
+    });
+    const { container } = draw(<SystemView period="week" />, s);
+    await settle();
+    const now = part(container, 'Now');
+    const heads = texts(now, 'dt');
+    const pairs = texts(now, 'dd');
+    expect(heads.slice(1, 3)).toEqual(['Slots of firn', 'Slots of wf']);
+    expect(pairs.slice(1, 3)).toEqual(['2 taken of 1, 0 free', '1 taken of 3, 2 free']);
+  });
+
   it('says, while a stop of the engine stands, when the engine is expected to end and how long each round has to go', async () => {
     const s = sources({
-      slots: 3,
-      taken: 1,
+      slots: [{ project: 'wf', slots: 3, taken: 1 }],
       going: 2,
       pausedTogether: { byOwner: 0, byEngine: 0, since: null },
       keepWarm: true,

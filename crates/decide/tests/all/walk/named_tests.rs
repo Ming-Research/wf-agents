@@ -12,6 +12,7 @@ fn test(kind: TestKind, reads: &[&str], is: &str) -> Test {
         kind,
         reads: reads.iter().map(|b| (*b).into()).collect(),
         is: Some(is.to_string()),
+        answer: None,
     }
 }
 
@@ -89,6 +90,7 @@ fn edited() -> World {
         kind: TestKind::AnyContent,
         reads: vec!["edits".into()],
         is: None,
+        answer: None,
     };
     World::with_tests(cells, tests(&[("edits_held", content)]))
 }
@@ -138,6 +140,7 @@ fn a_test_of_all_content_holds_only_while_every_block_it_reads_holds_anything() 
             kind: TestKind::AllContent,
             reads: vec!["edits".into(), "notes".into()],
             is: None,
+            answer: None,
         };
         World::with_tests(cells, tests(&[("both_held", both)]))
     };

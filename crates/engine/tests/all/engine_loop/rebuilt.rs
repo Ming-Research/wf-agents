@@ -12,6 +12,8 @@ fn rebuilt(work: &Work) -> Work {
         back: work.back.clone(),
         halts: work.halts.clone(),
         results: work.results.clone(),
+        made_again: work.made_again.clone(),
+        brought: work.brought.clone(),
         spent: work.spent.clone(),
         moments: work.moments.clone(),
         sessions: work.sessions.clone(),

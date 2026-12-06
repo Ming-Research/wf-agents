@@ -18,6 +18,17 @@ async fn a_look_of_the_watch_of_main_on_github() {
     made(&starts, &[("git read", 2), ("git remote", 1)]);
 }
 
+/// A read of the branches on GitHub, for a look of the architect's at them: the repository's configuration, then every
+/// branch listed in one request. The list of the open pull requests names only the branches that have one, so the
+/// branches are read by a start of their own.
+#[tokio::test]
+async fn a_read_of_the_branches_on_github() {
+    let hub = Hub::new();
+    let (branches, starts) = counted(&hub.repo, hub.host.branches()).await;
+    branches.expect("the branches are read");
+    made(&starts, &[("git read", 1), ("git remote", 1)]);
+}
+
 /// The start of a new work, from main's head on GitHub.
 #[tokio::test]
 async fn the_start_of_a_new_work_on_github() {

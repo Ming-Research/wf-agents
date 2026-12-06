@@ -24,7 +24,7 @@ async fn a_reader_of_a_block_that_holds_test_results_is_given_what_each_test_sai
     };
     let mut real = Real::open(On::Entries, fake, None, "true");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let kept = real.work(work);
     let block = decide::BlockId::from("found");

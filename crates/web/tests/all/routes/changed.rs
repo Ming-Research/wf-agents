@@ -131,7 +131,7 @@ impl Rounds for Pulling {
 fn with_repository(pulling: bool) -> Running {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let mut carriers = Scripted::new(trial_script()).carriers();
+    let mut carriers = Scripted::new(trial_script()).carriers(&crate::routes::projects());
     carriers.acts = Arc::new(Repository {
         acts: carriers.acts.clone(),
     });
@@ -285,7 +285,7 @@ async fn each_file_a_work_changed_and_the_diff_of_one_are_given_and_what_there_i
 async fn where_git_cannot_say_what_a_work_changed_its_routes_answer_500_and_its_summary_is_given_without_it() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let mut carriers = Scripted::new(trial_script()).carriers();
+    let mut carriers = Scripted::new(trial_script()).carriers(&crate::routes::projects());
     carriers.acts = Arc::new(NoGit {
         acts: carriers.acts.clone(),
     });

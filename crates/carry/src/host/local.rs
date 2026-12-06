@@ -257,6 +257,11 @@ impl Host for Local {
         Ok(None)
     }
 
+    /// The local repository is the host: it keeps no branches apart from itself.
+    async fn branches(&self) -> Result<Option<Vec<(String, String)>>, String> {
+        Ok(None)
+    }
+
     /// The local repository has no pull requests: it cannot say by which a commit of main came in.
     async fn main_pulls(&self, _: &[String]) -> Result<Option<std::collections::BTreeMap<String, Vec<u64>>>, String> {
         Ok(None)

@@ -395,6 +395,12 @@ impl Standing {
     }
 }
 
+/// Whether the work is stalled as the planner's lines read it ([`Heed::Stalled`]): no cell will write what it waits
+/// for, it waits on no one, and no pause of its own holds it.
+pub(crate) fn still(kept: &Kept<'_>) -> bool {
+    Standing::of(kept, &kept.work.records) == Standing::Still
+}
+
 /// Whether what the work waits for is the items its item depends on, which only they can give by merging.
 pub fn on_items(waited: &Waited) -> bool {
     match waited {
@@ -694,6 +700,10 @@ mod tests {
                 .collect(),
             files: test_support::texts(&[
                 (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                (
+                    &flow::act_file("merge"),
+                    include_str!("../../../flow/agents/acts/merge.toml"),
+                ),
                 ("lines/main.toml", ""),
                 ("blocks/request.toml", "from = \"owner\"\n"),
                 (
@@ -734,6 +744,10 @@ mod tests {
             cells: [("merge".to_string(), merge.to_string())].into(),
             files: test_support::texts(&[
                 (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                (
+                    &flow::act_file("merge"),
+                    include_str!("../../../flow/agents/acts/merge.toml"),
+                ),
                 ("lines/main.toml", ""),
                 ("blocks/request.toml", "from = \"owner\"\n"),
                 ("blocks/merged.toml", "shown = true\n"),

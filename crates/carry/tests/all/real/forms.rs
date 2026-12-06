@@ -21,7 +21,7 @@ fn system(call: &Call) -> Vec<String> {
 async fn every_call_of_a_line_is_given_the_form_of_that_line_as_the_files_beside_it_make_it() {
     let mut real = Real::trial(Fake::default());
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let calls = real.calls();
     assert_eq!(calls.len(), 3, "the plan, the build and the review");
@@ -61,7 +61,7 @@ async fn a_line_whose_session_began_on_a_flow_since_changed_begins_a_new_one_wit
         ..Fake::default()
     });
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| real.waited_question(work).is_some()).await;
     let before = real.form("engineer");
     let plan = (real.flow.cells.iter_mut())

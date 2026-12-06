@@ -15,7 +15,9 @@ fn small() -> Compiled {
         returns = 2
         calls = 3
     "#;
+    let merge_act = flow::act_file("merge");
     let parts = [
+        (merge_act.as_str(), "ends_work = true\n"),
         ("lines/main.toml", ""),
         ("lines/other.toml", ""),
         (

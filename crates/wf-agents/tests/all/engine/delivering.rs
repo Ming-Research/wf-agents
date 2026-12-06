@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use crate::engine::{Engine, Place, plain, plain_line};
+use crate::engine::{Engine, Place, home_flow, plain, plain_line};
 
 /// A script that says nothing of any cell, so that each round hands in what its cell writes, a choice with its first
 /// value; its rounds take no time.
@@ -16,7 +16,8 @@ fn defined(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../flow").join(name)
 }
 
-/// `wf-agents run` on the engineer's flow and the deliver flow, on any free port, making the data directory's store.
+/// `wf-agents run` on the engineer's flow, the deliver flow and the flow the homes of the items run on ([`home_flow`]),
+/// on any free port, making the data directory's store.
 fn run_both(place: &Place) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_wf-agents"));
     command
@@ -27,6 +28,8 @@ fn run_both(place: &Place) -> Command {
         .arg(defined("engineer"))
         .arg("--flow")
         .arg(defined("deliver"))
+        .arg("--flow")
+        .arg(home_flow())
         .arg("--script")
         .arg(place.script())
         .args(["--port", "0"]);

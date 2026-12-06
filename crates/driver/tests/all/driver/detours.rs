@@ -28,7 +28,7 @@ fn refused(h: &mut H, asked: Vec<(ItemNumber, Asked)>) -> Failed {
 fn leaf(h: &mut H, title: &str) -> ItemNumber {
     h.add(NewItem {
         root: true,
-        ..new_item(title, &[], "deliver")
+        ..new_item(title, &[], support::HOME)
     })
     .0
 }

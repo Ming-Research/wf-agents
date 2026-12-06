@@ -1,0 +1,8 @@
+# The engine's act `deliver`, which ends the work, as the act's file beside the flows says
+# (`../agents/acts/deliver.toml`).
+title = "Deliver"
+kind = "engine"
+act = "deliver"
+requires = { dependencies = "merged" }
+watches = ["dependencies"]
+outputs = ["delivered"]

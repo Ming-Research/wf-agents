@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, params};
 use work::timed::{Base, Reading, Source, Step};
 
 use crate::{Fault, execute};
@@ -44,10 +44,10 @@ fn refuse(message: String) -> Fault {
     }
 }
 
-/// Keeps the readings of a run of the project's nightly workflow, those not kept already, in one transaction, and gives
-/// those it kept. A reading that is no reading of main (not of the source nightly, or standing on no commit of its own)
-/// is refused, and nothing is kept.
-pub(crate) fn keep(db: &mut Connection, run: &MainReadings) -> Result<Vec<Reading>, Fault> {
+/// Keeps the readings of a run of the project's nightly workflow, those not kept already, in a transaction of the
+/// caller's, and gives those it kept. A reading that is no reading of main (not of the source nightly, or standing on no
+/// commit of its own) is refused, and nothing is kept.
+pub(crate) fn keep(db: &Connection, run: &MainReadings) -> Result<Vec<Reading>, Fault> {
     for reading in &run.readings {
         let own = reading.base.as_ref().is_some_and(|base| base.commit == reading.commit);
         if reading.source != Source::Nightly || !own || reading.workflow != run.workflow {
@@ -58,10 +58,9 @@ pub(crate) fn keep(db: &mut Connection, run: &MainReadings) -> Result<Vec<Readin
             )));
         }
     }
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut kept = Vec::new();
     for reading in &run.readings {
-        let known: bool = tx.query_row(
+        let known: bool = db.query_row(
             "SELECT EXISTS (SELECT 1 FROM timed WHERE project = ?1 AND workflow = ?2 AND asking = ?3 AND commit_id = ?4)",
             params![run.project, reading.workflow, reading.asking, reading.commit],
             |row| row.get(0),
@@ -74,7 +73,7 @@ pub(crate) fn keep(db: &mut Connection, run: &MainReadings) -> Result<Vec<Readin
             .as_ref()
             .ok_or_else(|| refuse("a reading of main has no base".to_string()))?;
         execute(
-            &tx,
+            db,
             "INSERT INTO timed (project, asking, source, commit_id, workflow, again, base_commit, base_time, base_work) \
              VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?8)",
             params![
@@ -88,17 +87,17 @@ pub(crate) fn keep(db: &mut Connection, run: &MainReadings) -> Result<Vec<Readin
                 base.work
             ],
         )?;
-        let number = tx.last_insert_rowid();
+        let number = db.last_insert_rowid();
         for step in &reading.steps {
             if let Some(machine) = &step.machine {
                 execute(
-                    &tx,
+                    db,
                     "INSERT OR IGNORE INTO machines (name) VALUES (?1)",
                     params![machine],
                 )?;
             }
             execute(
-                &tx,
+                db,
                 "INSERT INTO timed_steps (reading, command, step, unit, machine, millis) \
                  VALUES (?1, ?2, ?3, ?4, (SELECT machine FROM machines WHERE name = ?5), ?6)",
                 params![number, step.command, step.step, step.unit, step.machine, step.millis],
@@ -106,7 +105,6 @@ pub(crate) fn keep(db: &mut Connection, run: &MainReadings) -> Result<Vec<Readin
         }
         kept.push(reading.clone());
     }
-    tx.commit()?;
     Ok(kept)
 }
 

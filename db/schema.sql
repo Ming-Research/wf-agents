@@ -64,11 +64,11 @@ CREATE TABLE tagged (
 -- made it said: it was given a title, put at a level, came to depend on an item or no longer depends on one, came to
 -- carry a tag or no longer carries one, or came to continue a branch or a pull request or to continue none. Changes
 -- made together have one time, one reason and one maker. `why` is null for a change kept before changes said why. `by`
--- is who made it, as the name of the owner (`"Owner"`) or of a session (`{"Session":"architect"}`), JSON; it is null for a
--- change kept before who made it was kept, which says only that it is not known. What an item is
--- as it stands is what it was added as with each of its changes made in turn: its latest title and level, or those it
--- was added with where it has none, the items it was added depending on with each it came to depend on, but those it no
--- longer depends on, and so its tags and what it continues.
+-- is who made it, JSON, as `acted` names a maker: the owner (`"Owner"`), a session (`{"Session":"architect"}`) or the
+-- architect of a project (`{"Architect":{..}}`); it is null for a change kept before who made it was kept, which says
+-- only that it is not known. What an item is as it stands is what it was added as with each of its changes made in
+-- turn: its latest title and level, or those it was added with where it has none, the items it was added depending on
+-- with each it came to depend on, but those it no longer depends on, and so its tags and what it continues.
 CREATE TABLE item_changes (
     item INTEGER NOT NULL REFERENCES items (number),
     n INTEGER NOT NULL,
@@ -512,14 +512,16 @@ CREATE TABLE accounts (
     CHECK ((what = 'Added') = (kind IS NOT NULL))
 );
 
--- The slots, which bound how many rounds of agents go on at once, were set to this number at `time`, as the engine
--- started with them or the owner changed them, `n` counting from one: the latest row says how many there are, and a
--- time before the first has none recorded. It is the installation's, not a work's, and it is the engine's own state
--- and no setting, so that a change takes effect at once.
+-- The slots of `project`, which bound how many rounds of agents of its works go on at once, were set to this number at
+-- `time`, as the engine started with them or the owner changed them, `n` counting from one: the latest row of a project
+-- says how many it has, and a time before its first has none recorded. A row with no `project` (NULL) was kept while
+-- every project shared one number of slots, and says that number, of every project together, until the rows of the
+-- projects that follow it.
 CREATE TABLE slots_set (
     n INTEGER PRIMARY KEY,
     slots INTEGER NOT NULL,
-    time INTEGER NOT NULL
+    time INTEGER NOT NULL,
+    project TEXT
 );
 
 -- The text of the installation's settings (`install.toml`) as the engine read it as it started, once for each text, by
@@ -651,12 +653,24 @@ CREATE TABLE halts (
     FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
 );
 
--- The result of a halt.
+-- The result of a halt. A call of a tool whose file says its results are not kept (`kept = false`), as a query of these
+-- records, has none here: `done` keeps that it was answered and when, and the round given its result holds it in its
+-- message. A result kept before such calls kept none is here as it was.
 CREATE TABLE results (
     work INTEGER NOT NULL,
     halt INTEGER NOT NULL,
     result TEXT NOT NULL, -- Hidden from agents.
     PRIMARY KEY (work, halt),
+    FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
+);
+
+-- A call of a tool whose results are not kept was made again, and its answer taken at `at`: it had its result, which
+-- the engine lost as it read the work from the store again, as when it starts again, before a round was given it.
+CREATE TABLE made_again (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    halt INTEGER NOT NULL,
+    PRIMARY KEY (work, at),
     FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
 );
 
@@ -1121,13 +1135,16 @@ CREATE TABLE moments (
 );
 
 -- Who did a thing that a person did to the work, the thing being the one the moment that begins at `place` took: the
--- owner on the owner's page (`"Owner"`) or a session, such as the architect's or the assistant's, by the name it gave
--- itself (`{"Session":"architect"}`), JSON. `why` is the reason given with a text written to a block, which has none
--- among the work's records; every other thing keeps its reason in its own table. The entries a person made in the thing
--- are theirs: a pause with `pauser` `Person`, a version written by a `Person`, an answer, a remark, a letting go, a
--- follow, a clear, a cancel, a reopen, an end as merged outside the engine and a message of the talk. A thing the
--- engine did has no row, and neither has one a person did before who did it was kept, which says only that it is not
--- known; a pause with `pauser` `Owner` was kept so, and says only that a person paused it.
+-- owner on the owner's page (`"Owner"`); a session, such as the architect's or the assistant's, by the name it gave
+-- itself (`{"Session":"architect"}`); or the architect of a project, an agent the engine runs, with the work of the
+-- project's root item and the run and the call of its round that asked for the thing
+-- (`{"Architect":{"project":"wf-agents","work":3,"run":5,"call":9}}`); JSON. `why` is the reason given with a text
+-- written to a block or with a letting on, which have none among the work's records; every other thing keeps its
+-- reason in its own table. The entries a person made in the thing are theirs: a pause with `pauser` `Person`, a version
+-- written by a `Person`, an answer, a remark, a letting go, a follow, a clear, a cancel, a reopen, an end as merged
+-- outside the engine and a message of the talk. A thing the engine did has no row, and neither has one a person did
+-- before who did it was kept, which says only that it is not known; a pause with `pauser` `Owner` was kept so, and
+-- says only that a person paused it.
 CREATE TABLE acted (
     work INTEGER NOT NULL REFERENCES works (number),
     place INTEGER NOT NULL,

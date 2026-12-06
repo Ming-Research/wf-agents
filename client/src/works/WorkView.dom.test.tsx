@@ -26,7 +26,7 @@ import {
 import { pauseDiffers } from './marks';
 import { placeSteps } from './placing';
 import { type Source, SourceContext, readerOf } from './source';
-import { CHOSEN_SECTION, NOT_KEPT, clock, dollars, duration, ranLast, runTook } from './words';
+import { CHOSEN_SECTION, NOT_KEPT, RESULT_NOT_KEPT, clock, dollars, duration, ranLast, runTook } from './words';
 import { WorkScreen, WorkView } from './WorkView';
 import { WorksList, WorksTable } from './WorksList';
 
@@ -823,6 +823,45 @@ describe("the Step of the work's item window", () => {
     await click(button(calls, 'Show result'));
     expect(calls.querySelector('pre.content')).toBeNull();
     expect(calls.textContent).toContain('The work shows no result of halt');
+  });
+
+  it('shows a call whose result the engine does not hold by the message that gave it, and says so where no round was given it yet', async () => {
+    // Every call that has ended is read as one of a tool whose results are not kept, given in the first try of the
+    // first round of the run it was made in, or, drawn the second time, given to no round yet.
+    const unkept = (sent: boolean): WorkPage => {
+      const page = fixtureWork(41);
+      const steps = page.steps.map((s) =>
+        s.kind !== 'run'
+          ? s
+          : {
+              ...s,
+              halts: s.halts.map((c) =>
+                c.done === null ? c : { ...c, chars: null, sentIn: sent ? { run: s.run, round: 1, attempt: 1 } : null },
+              ),
+            },
+      );
+      return { ...page, steps };
+    };
+    const message = 'The results of what you asked for: no row.';
+    const told = { tries: [{ message, cut: null, back: { kind: 'nothing' as const }, ran: null }], leftOut: 0 };
+    const sourceOf = (sent: boolean) =>
+      fixtureSource({
+        loadWork: async () => unkept(sent),
+        loadTold: async () => told,
+        loadHalt: () => Promise.reject(new Error('a result the engine does not hold is not read')),
+      });
+    const { page } = await drawWork(unkept(true), sourceOf(true));
+    await chooseRun(page, 2);
+    const calls = part(step(page), 'Details');
+    expect(button(calls, 'Show result')).toBeUndefined();
+    expect(calls.textContent).toContain(RESULT_NOT_KEPT.sent);
+    await click(button(calls, `Show ${RESULT_NOT_KEPT.message}`));
+    expect(calls.querySelector('pre.content')?.textContent).toBe(message);
+    const none = await drawWork(unkept(false), sourceOf(false));
+    await chooseRun(none.page, 2);
+    const unsent = part(step(none.page), 'Details');
+    expect(button(unsent, `Show ${RESULT_NOT_KEPT.message}`)).toBeUndefined();
+    expect(unsent.textContent).toContain(RESULT_NOT_KEPT.none);
   });
 
   it('says the work shows no content of what a sent-back return handed in where the round holds none of it, and shows no empty content', async () => {

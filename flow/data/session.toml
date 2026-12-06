@@ -1,0 +1,19 @@
+# The engine writes a version as it begins a new session of a line one of whose cells is given it, in the same step,
+# so that the cell that watches it runs in the new session before the line goes on: the walk goes from the first cell.
+# A line's first session, which begins with its first round, writes none: that cell runs then for what begins the
+# work. Nor does a session the agents' program began again under its id, or compacted, within a round.
+what = "That a new session of the line begins, and why: the session holds nothing of what the sessions before it read."
+from = "session"
+
+# What the engine writes: `text`, with `{why}` the words below of why the session began. Filled in a run: `{context}`
+# the tokens of context the session before it held, `{limit}` the installation's number for the level the line's rounds
+# run at; `{was}` the agents' program or the model the session before it ran on.
+[writes]
+text = "This session is new, and holds nothing of what earlier sessions read: {why}."
+limit = "the session before it reached {context} tokens of context, the limit of {limit}"
+program = "the rounds now run with another agents' program than {was}, which the session before it ran with"
+model = "the rounds now run on another model than {was}, which the session before it ran on"
+changed = "what a session begins with, its system prompt or its form of return, changed"
+flagged = "the service's safety check flagged the last round, which is tried again in this session"
+guarded = "the last round was stopped as its context grew past what earlier rounds explain, and is tried again in this session"
+too_long = "the last round's prompt was too long for the model, and it is tried again in this session"

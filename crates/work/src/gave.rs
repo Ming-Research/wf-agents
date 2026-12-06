@@ -1,7 +1,9 @@
-//! What a call of the tool `version` is kept as: the version of a datum it gave, by the datum and the place of the entry
-//! that wrote it, never its content, which the work keeps already (principle `stored-content-is-kept-small`); or what
-//! the tool said in place of one. Whoever reads what a call came to reads it through [`Work::result_text`], so that
-//! nothing reads what is kept in place of a version's content as if it were the result.
+//! What a call of the tool `version` is held as: the version of a datum it gave, by the datum and the place of the
+//! entry that wrote it, never its content, which the work keeps already (principle `stored-content-is-kept-small`); or
+//! what the tool said in place of one. Its tool's file says its results are not kept, so the records keep none of it,
+//! and the work holds it in memory for the rounds given it (module [`crate::made_again`]). Whoever reads what a call
+//! came to reads it through [`Work::result_text`], so that nothing reads what is held in place of a version's content
+//! as if it were the result.
 
 use std::borrow::Cow;
 
@@ -39,7 +41,9 @@ impl Gave {
 impl Work {
     /// What a call came to, as a reader is given it: of the tool `version`, the content of the version it gave, as the
     /// work keeps it, or what it said in place of one; of any other, its result as kept. None where the call has no
-    /// result, or the version it gave is one the work keeps no content of.
+    /// result, where the work does not hold its result, as of a tool whose results are not kept once the work was read
+    /// from the store again (module [`crate::made_again`]), or where the version it gave is one the work keeps no
+    /// content of.
     pub fn result_text(&self, call: HaltId) -> Option<Cow<'_, str>> {
         let result = self.results.get(&call)?;
         let of_version = matches!(self.halts.get(&call), Some(Halt::Asked(Ask::Tool { name, .. })) if name == VERSION);

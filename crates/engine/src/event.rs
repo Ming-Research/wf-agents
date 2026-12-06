@@ -111,6 +111,10 @@ pub enum Event {
     },
     /// The halt has its result.
     Done { halt: HaltId, result: String },
+    /// The halt has its result, which brought in what the engine's records do not hold, as a read of the project's
+    /// host does: it is taken as [`Event::Done`] is, and its text is kept with the work's records whatever the file of
+    /// its tool says of keeping its results (`Work::brought`).
+    Brought { halt: HaltId, result: String },
     /// The host could not carry the call out for now, for this reason, and says when it may be asked for again where it
     /// knows: the call has no result yet, and the engine holds it until a wait of its own has (crate `decide`, `Held`).
     Held {
@@ -547,6 +551,10 @@ mod tests {
             .collect(),
             files: test_support::texts(&[
                 (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                (
+                    &flow::act_file("merge"),
+                    include_str!("../../../flow/agents/acts/merge.toml"),
+                ),
                 ("lines/main.toml", ""),
                 ("lines/second.toml", ""),
                 ("blocks/request.toml", "from = \"owner\"\n"),

@@ -49,7 +49,7 @@ async fn a_study_ends_with_its_conclusion_leaving_main_as_it_was_and_its_worktre
             why: Some("What the study is of.".to_string()),
         },
     );
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     assert_eq!(real.decision(work), Decision::Ended(End::Merged));
     assert_eq!(real.finished(work), ["S1", "R0", "R1", "C1"]);

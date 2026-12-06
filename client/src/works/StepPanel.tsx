@@ -13,7 +13,7 @@ import { Fragment, type ReactNode, useCallback, useContext, useEffect, useRef } 
 
 import { StateMark, markName } from '../marks';
 import { Attr, Fold, ListRow, Sign, StatusLine } from '../parts';
-import type { HaltRow, Following, Handed, Now, Round, Run, Step, Unmet, WorkPage } from '../works-api';
+import type { HaltRow, Following, Handed, Now, Round, Run, Step, TryOf, Unmet, WorkPage } from '../works-api';
 import { ChosenRound } from './chosen-round';
 import { CallsTook, Opener, Parts, useNow } from './marks';
 import { type HistoryRow, type SessionStep, runState } from './placing';
@@ -36,6 +36,7 @@ import {
   isOpen,
   isWayRound,
   plain,
+  RESULT_NOT_KEPT,
   runTook,
   sentence,
   sessionWords,
@@ -86,7 +87,28 @@ function HandedRow({ handed, load, meaning }: { handed: Handed; load: () => Prom
   );
 }
 
-/// A call: what it is, its input for a tool, when it was made and done, and its result.
+/// Of a call whose result the engine does not hold, as one of a tool whose results are not kept: the message of the
+/// try of a round that gave the result, whole as it was sent, where a try was given it; else that no round was.
+function ResultSent({ sent, reader }: { sent: TryOf | null | undefined; reader: Reader }) {
+  if (sent === undefined || sent === null) return <span className="muted small">{RESULT_NOT_KEPT.none}</span>;
+  return (
+    <>
+      <span className="muted small">{RESULT_NOT_KEPT.sent}</span>
+      <Opener
+        label={RESULT_NOT_KEPT.message}
+        load={async () => {
+          const told = await reader.told(sent.run, sent.round, false);
+          const tried = told.tries[sent.attempt - 1];
+          if (tried === undefined) throw new Error(`The round kept no try ${sent.attempt} of its message`);
+          return tried.message;
+        }}
+      />
+    </>
+  );
+}
+
+/// A call: what it is, its input for a tool, when it was made and done, and its result; where the engine does not hold
+/// its result, the message that gave it.
 function HaltLine({ row, reader, abandoned }: { row: HaltRow; reader: Reader; abandoned: boolean }) {
   const what = row.what;
   return (
@@ -98,7 +120,8 @@ function HaltLine({ row, reader, abandoned }: { row: HaltRow; reader: Reader; ab
         {callState(row, abandoned)}
         {row.chars !== null ? `, ${chars(row.chars)}` : ''}
       </span>
-      {row.done !== null && (
+      {row.done !== null && row.chars === null && <ResultSent sent={row.sentIn} reader={reader} />}
+      {row.done !== null && row.chars !== null && (
         <Opener
           label="result"
           load={async () => {

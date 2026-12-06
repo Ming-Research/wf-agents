@@ -27,7 +27,7 @@ fn found(real: &Real, work: WorkNumber) -> Vec<(String, bool)> {
 async fn a_look_at_a_branch_that_merges_ends_its_round_and_writes_nothing() {
     let mut real = Real::open(On::Looking, Fake::default(), None, "true");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     // Each run of the look ended with its round, and it ran again where what it watches was new to it after the check.
     let finished = real.finished(work);
@@ -45,7 +45,7 @@ async fn a_look_at_a_branch_main_moved_into_a_conflict_with_writes_what_it_found
     };
     let mut real = Real::open(On::Looking, fake, None, "true");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| !found(real, work).is_empty()).await;
     let found = found(&real, work);
     let (said, by_a_run) = &found[0];

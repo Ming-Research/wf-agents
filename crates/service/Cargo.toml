@@ -8,6 +8,8 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+# Which versions a round is given new to its cell name an item, which the loop works out as it hands the round out.
+context = { path = "../context" }
 decide = { path = "../decide" }
 driver = { path = "../driver" }
 engine = { path = "../engine" }

@@ -26,7 +26,9 @@ pub mod run;
 pub mod view;
 pub mod walk;
 
-pub use flow::{BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsiders, Test, TestKind, TestName, Verdict};
+pub use flow::{
+    Answer, BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsiders, Test, TestKind, TestName, Verdict,
+};
 pub use reading::Reading;
 pub use records::{
     Abandoned, Answered, CallsLine, Cause, Cleared, Done, Finished, Follow, FollowCause, HaltId, Halted, Heard, Held,

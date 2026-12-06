@@ -226,7 +226,7 @@ async fn a_message_sends_the_notice_of_a_change_of_its_items_work() {
     let (running, _, handle) = running_kept(
         Box::new(store),
         dir,
-        Scripted::new(trial_script()).carriers(),
+        Scripted::new(trial_script()).carriers(&crate::routes::projects()),
         &trial_flow(),
         levels(),
         web::items_cache::BOUND_MS,
@@ -328,7 +328,7 @@ async fn what_the_owner_said_before_the_engine_started_again_is_given_by_talks_o
     let (running, cache, handle) = running_kept(
         Box::new(store),
         dir,
-        Scripted::new(trial_script()).carriers(),
+        Scripted::new(trial_script()).carriers(&crate::routes::projects()),
         &trial_flow(),
         levels(),
         web::items_cache::BOUND_MS,

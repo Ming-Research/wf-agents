@@ -57,13 +57,24 @@ fn a_command_that_acts_with_no_session_is_refused_saying_how_to_name_one_and_loo
 }
 
 // What a session did to a work is said by `show` with who did it, each at its own time, and the add of its item with
-// who added it. Fails where `show` leaves out who or gives another, for the pause, the letting on or the add.
+// who added it; a pause and a letting on with the reason given for each, which `resume --why` gives as `pause --why`
+// does. Fails where `show` leaves out who or gives another, for the pause, the letting on or the add, where `resume`
+// refuses a reason or the history leaves it out, or where Start all takes a reason it would not keep.
 #[test]
 fn show_says_who_added_the_item_and_who_paused_and_let_on_the_work_with_the_reason() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
     added(&engine);
-    assert!(engine.command_in(Some("assistant"), &["resume", "2"]).status.success());
+    let resumed = engine.command_in(
+        Some("assistant"),
+        &["resume", "2", "--why", "The review it waited for is done."],
+    );
+    assert!(resumed.status.success(), "{}", String::from_utf8_lossy(&resumed.stderr));
+    assert!(
+        !engine
+            .refuses(&["resume", "--all", "--why", "Every work may go on."])
+            .is_empty()
+    );
     assert!(
         engine
             .command_in(Some("architect"), &["pause", "2", "--why", "Wait for the review."])
@@ -77,7 +88,10 @@ fn show_says_who_added_the_item_and_who_paused_and_let_on_the_work_with_the_reas
         "{shown}"
     );
     let history = engine.says(&["show", "2", "history"]);
-    assert!(history.contains(": let on, by the session assistant\n"), "{history}");
+    assert!(
+        history.contains(": let on, by the session assistant, because \"The review it waited for is done.\"\n"),
+        "{history}"
+    );
     assert!(
         history.contains(": paused, by the session architect, because \"Wait for the review.\"\n"),
         "{history}"
