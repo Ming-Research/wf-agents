@@ -549,6 +549,8 @@ pub enum Op {
     PauseBatch,
     /// The turning off of the retired pause of everything.
     EndRetiredPause,
+    /// The keeping of a batch of the tool `act` that closes pull requests.
+    PullClosing,
 }
 
 /// Where the store of the tests fails.
@@ -875,6 +877,15 @@ impl Storage for Failing {
 
     fn outlines(&self) -> Result<Vec<store::KeptOutline>, store::Fault> {
         self.store.outlines()
+    }
+
+    fn keep_pull_closing(&mut self, closing: &store::PullClosing) -> Result<(), store::Fault> {
+        self.call(Op::PullClosing)?;
+        self.store.keep_pull_closing(closing)
+    }
+
+    fn pull_closings(&self) -> Result<Vec<store::PullClosing>, store::Fault> {
+        self.store.pull_closings()
     }
 }
 

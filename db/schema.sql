@@ -674,6 +674,34 @@ CREATE TABLE made_again (
     FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
 );
 
+-- A batch of the tool `act` that asked to close pull requests of its project's repository, kept with the batch at
+-- `at`: the work whose call (`call`, a halt of the work) asked for it, which is the project's architect, the project
+-- whose repository holds them, and what the call's result says of the batch (`made`). The call waits for the project's
+-- host to say what came of each close, and is answered with `made` and that; a batch whose call has its result
+-- (`done`) waits for nothing. Each close it asked for is in `pull_closes`.
+CREATE TABLE pull_closings (
+    work INTEGER NOT NULL,
+    call INTEGER NOT NULL,
+    project TEXT NOT NULL,
+    made TEXT NOT NULL, -- Hidden from agents.
+    at INTEGER NOT NULL,
+    PRIMARY KEY (work, call),
+    FOREIGN KEY (work, call) REFERENCES halted (work, halt)
+);
+
+-- A pull request a batch of `pull_closings` asked to close, its nth counting from one: its number on the project's
+-- host, and the words said on it as it is closed, which hold the architect's reason.
+CREATE TABLE pull_closes (
+    work INTEGER NOT NULL,
+    call INTEGER NOT NULL,
+    n INTEGER NOT NULL,
+    pull INTEGER NOT NULL,
+    said TEXT NOT NULL,
+    PRIMARY KEY (work, call, n),
+    UNIQUE (work, call, pull),
+    FOREIGN KEY (work, call) REFERENCES pull_closings (work, call)
+);
+
 -- What a round of a run that ended took, the first round being one: its cost in millionths of a dollar, whether some of
 -- its cost is not known (1 where calls of it that the agents' program reported no cost of could not be priced by any
 -- earlier report of their model, `usd_micros` holding nothing of them), its tokens (the tokens sent and not read from

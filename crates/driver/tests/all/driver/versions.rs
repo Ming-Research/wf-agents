@@ -1152,7 +1152,7 @@ fn a_start_that_stopped_after_any_call_of_the_store_while_it_moved_the_works_is_
     let writes = |op: &Op| {
         matches!(
             op,
-            Op::Add | Op::Change | Op::Save | Op::PauseBatch | Op::EndRetiredPause
+            Op::Add | Op::Change | Op::Save | Op::PauseBatch | Op::EndRetiredPause | Op::PullClosing
         )
     };
     let cuts: Vec<usize> = (ops.iter().enumerate())

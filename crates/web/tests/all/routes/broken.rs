@@ -228,6 +228,13 @@ impl Storage for Unreadable {
     fn main_readings(&self, commits: usize) -> Result<Vec<store::OfProject>, Fault> {
         self.store.main_readings(commits)
     }
+    fn keep_pull_closing(&mut self, closing: &store::PullClosing) -> Result<(), Fault> {
+        self.store.keep_pull_closing(closing)
+    }
+
+    fn pull_closings(&self) -> Result<Vec<store::PullClosing>, Fault> {
+        self.store.pull_closings()
+    }
 }
 
 /// Keeps in the store at this path two works on the trial flow before the loop's clock starts, each under a home of its

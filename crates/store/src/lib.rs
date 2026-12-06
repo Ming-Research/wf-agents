@@ -174,6 +174,32 @@ pub struct MachineHold {
     pub disturbed: bool,
 }
 
+/// A batch of the tool `act` that asked to close pull requests of its project's repository, kept with the batch in its
+/// scope; the tables `pull_closings` and `pull_closes` say what each field is. Its call waits for the project's host to
+/// say what came of each close, and is answered with what the batch made and that.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullClosing {
+    /// The work whose call asked for the batch: the project's architect.
+    pub work: WorkNumber,
+    pub call: HaltId,
+    /// The project whose repository holds the pull requests.
+    pub project: String,
+    /// What the call's result says of the batch, before what came of each close.
+    pub made: String,
+    /// Each pull request to close, in the order asked.
+    pub closes: Vec<PullClose>,
+    /// When the batch was made.
+    pub at: Time,
+}
+
+/// A pull request a batch of the tool `act` asked to close: its number on the project's host, and the words said on it
+/// as it is closed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullClose {
+    pub pull: u64,
+    pub said: String,
+}
+
 /// The name of the store's file in the data directory.
 pub const FILE: &str = "store.sqlite";
 
@@ -684,6 +710,15 @@ pub trait Storage {
     /// The readings of main of each project's newest `commits` commits, in the order they were kept, each with its
     /// project; none in a store that never kept one.
     fn main_readings(&self, commits: usize) -> Result<Vec<OfProject>, Fault>;
+
+    /// Keeps a batch of the tool `act` that asked to close pull requests, with its closes, in one transaction, which
+    /// joins a scope that is open: kept with the batch, so that its closes are carried out once the batch is kept and
+    /// never where it is not. One kept already for the same call is refused.
+    fn keep_pull_closing(&mut self, closing: &PullClosing) -> Result<(), Fault>;
+
+    /// The batches of the tool `act` that asked to close pull requests and whose calls have no result yet, the
+    /// earliest first, each with its closes in the order asked; none in a store that never kept one.
+    fn pull_closings(&self) -> Result<Vec<PullClosing>, Fault>;
 }
 
 /// How long a connection of the store's waits for another that holds the file before it gives up.
@@ -1308,6 +1343,66 @@ impl Storage for Store {
             )?;
             Ok(())
         })
+    }
+
+    fn keep_pull_closing(&mut self, closing: &PullClosing) -> Result<(), Fault> {
+        self.write(|db| {
+            execute(
+                db,
+                "INSERT INTO pull_closings (work, call, project, made, at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![
+                    closing.work.0,
+                    closing.call.0,
+                    closing.project,
+                    closing.made,
+                    closing.at.0
+                ],
+            )?;
+            for (n, close) in (1u64..).zip(&closing.closes) {
+                execute(
+                    db,
+                    "INSERT INTO pull_closes (work, call, n, pull, said) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    rusqlite::params![closing.work.0, closing.call.0, n, close.pull, close.said],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    fn pull_closings(&self) -> Result<Vec<PullClosing>, Fault> {
+        let mut closings = {
+            let mut query = cached(
+                &self.db,
+                "SELECT c.work, c.call, c.project, c.made, c.at FROM pull_closings c \
+                 WHERE NOT EXISTS (SELECT 1 FROM done d WHERE d.work = c.work AND d.halt = c.call) \
+                 ORDER BY c.at, c.work, c.call",
+            )?;
+            let rows = query.query_map([], |row| {
+                Ok(PullClosing {
+                    work: WorkNumber(row.get(0)?),
+                    call: HaltId(row.get(1)?),
+                    project: row.get(2)?,
+                    made: row.get(3)?,
+                    closes: Vec::new(),
+                    at: Time(row.get(4)?),
+                })
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for closing in &mut closings {
+            let mut query = cached(
+                &self.db,
+                "SELECT pull, said FROM pull_closes WHERE work = ?1 AND call = ?2 ORDER BY n",
+            )?;
+            let rows = query.query_map(rusqlite::params![closing.work.0, closing.call.0], |row| {
+                Ok(PullClose {
+                    pull: row.get(0)?,
+                    said: row.get(1)?,
+                })
+            })?;
+            closing.closes = rows.collect::<Result<Vec<_>, _>>()?;
+        }
+        Ok(closings)
     }
 
     fn engine_observations(&self) -> Result<Vec<Observation>, Fault> {

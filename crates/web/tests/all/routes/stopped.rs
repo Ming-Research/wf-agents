@@ -216,6 +216,13 @@ impl Storage for Failing {
     fn outlines(&self) -> Result<Vec<store::KeptOutline>, store::Fault> {
         self.store.outlines()
     }
+    fn keep_pull_closing(&mut self, closing: &store::PullClosing) -> Result<(), store::Fault> {
+        self.store.keep_pull_closing(closing)
+    }
+
+    fn pull_closings(&self) -> Result<Vec<store::PullClosing>, store::Fault> {
+        self.store.pull_closings()
+    }
 }
 
 #[tokio::test(start_paused = true)]

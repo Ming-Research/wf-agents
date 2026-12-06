@@ -265,6 +265,14 @@ impl Storage for Failing {
         self.store.outlines()
     }
 
+    fn keep_pull_closing(&mut self, closing: &store::PullClosing) -> Result<(), store::Fault> {
+        self.store.keep_pull_closing(closing)
+    }
+
+    fn pull_closings(&self) -> Result<Vec<store::PullClosing>, store::Fault> {
+        self.store.pull_closings()
+    }
+
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), store::Fault> {
         let refused = self.refuse.lock().expect("the contents refused");
         if given.contents.values().any(|content| refused.contains(content)) {
