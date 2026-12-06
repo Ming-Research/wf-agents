@@ -34,6 +34,7 @@ fn keeper() -> Compiled {
         line = "main"
         task = "Keep the project's items."
         watches = ["start"]
+        reads = ["notes"]
         outputs = ["notes"]
 
         [kinds]
