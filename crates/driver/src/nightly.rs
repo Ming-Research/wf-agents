@@ -107,6 +107,17 @@ impl Nightly {
             .find(|read| read.project == project && read.workflow == workflow)
     }
 
+    /// Each workflow the project declares now, in the order of their names, with the latest reading kept of it: none
+    /// where none was kept. A project that declares none has none.
+    pub fn of_project(&self, project: &str) -> Vec<(&str, Option<&NightlyRead>)> {
+        let Some(workflows) = self.declared.get(project) else {
+            return Vec::new();
+        };
+        (workflows.iter())
+            .map(|workflow| (workflow.as_str(), self.latest(project, workflow)))
+            .collect()
+    }
+
     /// Adds a reading that was kept.
     pub fn add(&mut self, read: NightlyRead) {
         self.reads.push(read);
@@ -260,6 +271,24 @@ mod tests {
         );
         dropped.declare("p", &[]);
         assert!(dropped.failed().is_empty());
+    }
+
+    // Each workflow a project declares is given with its latest reading, whatever it says, and one never read with
+    // none; a workflow the project no longer declares, and another project's, are not given. Fails where a workflow
+    // never read is left out, which would pass for one that has nothing to say.
+    #[test]
+    fn each_workflow_a_project_declares_is_given_with_its_latest_reading_and_none_where_it_has_none() {
+        let mut nightly = Nightly::new(vec![
+            with_run(read("p", "nightly.yml", 500, NightlyState::Failed), 7, 400),
+            with_run(read("p", "nightly.yml", 900, NightlyState::Passed), 8, 800),
+            read("p", "gone.yml", 900, NightlyState::NotRun),
+            read("q", "nightly.yml", 900, NightlyState::NotRun),
+        ]);
+        nightly.declare("p", &["nightly.yml".to_string(), "bench.yml".to_string()]);
+        let of = nightly.of_project("p");
+        let said: Vec<(&str, Option<NightlyState>)> = of.iter().map(|(w, r)| (*w, r.map(|r| r.state))).collect();
+        assert_eq!(said, [("bench.yml", None), ("nightly.yml", Some(NightlyState::Passed))]);
+        assert!(nightly.of_project("q").is_empty(), "q declares nothing");
     }
 
     // A later reading that passed ends the red; one that failed again with another run goes on with the first failure's

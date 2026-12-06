@@ -2793,6 +2793,12 @@ impl Driver {
         self.nightly.unknown()
     }
 
+    /// Each nightly workflow the project declares now, in the order of their names, with the latest reading the engine
+    /// kept of it: none where it kept none ([`nightly::Nightly::of_project`]).
+    pub fn nightly_of(&self, project: &str) -> Vec<(&str, Option<&store::NightlyRead>)> {
+        self.nightly.of_project(project)
+    }
+
     /// The accounts the agents' program may run under, as the owner added, removed and took them.
     pub fn accounts(&self) -> &Accounts {
         &self.accounts
