@@ -750,8 +750,9 @@ fn places() -> BTreeSet<String> {
     places
 }
 
-/// The kinds the page's interface tags what it sends with: each variant of an enum of the web crate tagged by `kind`,
-/// named as its `rename_all` names it.
+/// The words the page's interface sends: each variant of an enum of the web crate that serde writes by its variant's
+/// name, tagged by `kind` or written as the name alone, as its `rename_all` names it. Such a word may also be a flow's
+/// name, as the side `architect` of a talk is the flow `architect`'s, and is then the interface's, not the flow's.
 fn interface_kinds() -> BTreeSet<String> {
     let mut kinds = BTreeSet::new();
     for path in entries(&root().join("crates/web/src")) {
@@ -759,15 +760,18 @@ fn interface_kinds() -> BTreeSet<String> {
             continue;
         }
         let text = text_of(&path);
-        let mut lines = text.lines();
+        let mut lines = text.lines().peekable();
         while let Some(line) = lines.next() {
-            if !(line.starts_with("#[serde(") && line.contains("tag = \"kind\"")) {
+            if !(line.starts_with("#[serde(") && (line.contains("tag = \"kind\"") || line.contains("rename_all"))) {
                 continue;
             }
             let snake = line.contains("rename_all = \"snake_case\"");
-            let Some(_) = lines.by_ref().find(|l| l.starts_with("pub enum ")) else {
-                break;
-            };
+            // Only an enum's variants are words the interface sends: the item the attribute stands on, past its other
+            // attributes and its comment, is an enum, or it is passed over.
+            while lines.next_if(|l| l.starts_with("#[") || l.starts_with("///")).is_some() {}
+            if !lines.next().is_some_and(|l| l.starts_with("pub enum ")) {
+                continue;
+            }
             for line in lines.by_ref().take_while(|l| !l.starts_with('}')) {
                 let Some(rest) = line.strip_prefix("    ") else {
                     continue;
