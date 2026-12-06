@@ -1,8 +1,10 @@
 //! What happened in a project, told to its architect ([`driver::watched`]): each call of the driver that keeps
 //! something adds to the record of what happened of the project's root one entry for each thing its architect watches
-//! that came to be, in the same scope of the store as what caused it, and none for what the architect did itself;
-//! opening the driver again adds none. A batch of the architect's acts (the tool `act`) is such a call, made by the
-//! architect.
+//! that came to be, in the same scope of the store as what caused it, and none for what the architect's own acts made;
+//! opening the driver again adds one for each thing the opening itself caused, and none for what stood before. A batch
+//! of the architect's acts (the tool `act`) is such a call, made by the architect.
+
+use rusqlite::{Connection, params};
 
 use driver::batch::{Adding, BatchAct, Changing, Named};
 use driver::entries::HAPPENED;
@@ -282,9 +284,9 @@ fn a_stop_between_the_cause_and_its_entries_keeps_neither() {
     }
 }
 
-// Opening the driver again tells the architect nothing, whatever happened before: what the architect watches is worked
-// out of the records as the driver opens, and what it was told is kept with what caused it. Fails where an entry is
-// added as the driver opens.
+// Opening the driver again tells the architect nothing that stood before: what the architect watches is worked out of
+// the records as the driver opens, and what it was told is kept with what caused it. Fails where an entry is added as
+// the driver opens where the opening caused nothing.
 #[test]
 fn opening_the_driver_again_tells_the_architect_nothing() {
     let mut h = harness(SLOTS);
@@ -543,4 +545,117 @@ fn a_stop_in_a_batchs_call_keeps_neither_the_batch_nor_its_entries() {
         let elsewhere = cancelled_elsewhere(two.y, "y", two.x.0, "x", why);
         assert_eq!(told(&h, two.theirs), [elsewhere], "{plan:?}");
     }
+}
+
+// The architect cancels in a batch an item that another item's pause waits for, the owner having added both: the
+// architect is told that the pause is over, which followed from its cancel, and nothing of the cancel itself, its own
+// act. Fails where the architect's own call tells it nothing of its project, or tells it of its own act.
+#[test]
+fn the_architects_own_batch_tells_it_what_followed_from_its_acts() {
+    let mut h = H::with(vec![acting_keeper(), plain()]);
+    let (top, ours) = h.add(root(PROJECT));
+    let (b, _) = h.add(under(top, "b", "plain"));
+    let waiting = NewItem {
+        waits_for: vec![b],
+        why: Some("It waits for b.".to_string()),
+        ..under(top, "c", "plain")
+    };
+    let (c, _) = h.add(waiting);
+    h.let_on(ours);
+    let call = asks_a_batch(&mut h, ours);
+    let mut wanted = told(&h, ours);
+    let batched = h.act_batch(ours, call, "Done another way.", vec![cancelling(b)]);
+    assert!(batched.made(), "{batched:?}");
+    wanted.push(format!(
+        "Every item the pause of {c} \"c\" waited for has merged or was cancelled: {b} \"b\"."
+    ));
+    assert_eq!(told(&h, ours), wanted);
+    h.outside("main", "Main is at 2.");
+    assert_eq!(told(&h, ours), wanted, "a later call tells it again");
+}
+
+/// Makes the records of the work faulty behind the driver's back: an entry at the place of its first, the pause.
+fn fault_behind_the_back(h: &mut H, work: WorkNumber, cell: &str) {
+    let conn = Connection::open(&h.db.path).expect("the database opens");
+    let changed = conn
+        .execute(
+            "INSERT INTO let_go (work, at, cell) VALUES (?1, 1, ?2)",
+            params![work.0, cell],
+        )
+        .expect("an entry is added behind the driver's back");
+    assert_eq!(changed, 1);
+    h.faulty.insert(work);
+}
+
+// The records of a work of the project are made faulty behind the driver's back, and the driver opens again: it holds
+// the work at fault as it opens, which the opening itself caused, and the architect is told so once, by the opening.
+// The engine then adds the observation that says what it refused: the architect is told of it at the next call that
+// keeps something, once. Fails where what the opening caused is taken as what stood before and never told, where the
+// observation the engine added is not told, or where either is told twice.
+#[test]
+fn what_the_opening_causes_and_an_observation_of_the_engine_are_told() {
+    let mut h = harness(SLOTS);
+    let (top, ours, _) = architect(&mut h);
+    let (a, wa) = h.add(under(top, "a", "plain"));
+    let before = told(&h, ours);
+    fault_behind_the_back(&mut h, wa, "write");
+    h.restart();
+    let mut wanted = before;
+    wanted.push(format!("{a} \"a\" is stuck: its records cannot be read as a work's."));
+    assert_eq!(told(&h, ours), wanted);
+    let now = h.now();
+    let noted = (h.dm().note_unreadable(now, PROJECT)).expect("the observation is added");
+    assert!(noted, "no observation of the work at fault was added");
+    h.outside("main", "Main is at 2.");
+    let after = told(&h, ours);
+    assert_eq!(after.len(), wanted.len() + 1, "{after:?}");
+    assert!(
+        after[wanted.len()].starts_with("The engine added the observation O1: "),
+        "{after:?}"
+    );
+    h.outside("main", "Main is at 3.");
+    assert_eq!(told(&h, ours), after, "told once");
+}
+
+/// What the engine read of a nightly workflow of the project: its run of this number failed on main, at this time.
+fn nightly_failed(workflow: &str, run: u64, at: u64) -> store::NightlyRead {
+    store::NightlyRead {
+        project: PROJECT.to_string(),
+        workflow: workflow.to_string(),
+        read_at: Time(at),
+        state: store::NightlyState::Failed,
+        run: Some(store::NightlyRun {
+            id: run,
+            url: format!("https://github.example/runs/{run}"),
+            commit: format!("{run:040x}"),
+            at: Time(at),
+        }),
+        why: None,
+        held: false,
+        found: None,
+    }
+}
+
+// A nightly workflow the project declares fails on main: the architect is told once, naming the workflow and the run,
+// at the next call of the driver that keeps something. A workflow that had failed as the engine was told what the
+// project declares is not told, as that stood before. Fails where the failure is not told, is told twice, or what stood
+// as the declaration was taken is told.
+#[test]
+fn a_nightly_workflow_that_fails_on_main_tells_the_architect_once() {
+    let mut h = harness(SLOTS);
+    let (_, ours, _) = architect(&mut h);
+    let before = told(&h, ours);
+    (h.dm().keep_nightly(nightly_failed("weekly.yml", 1, START))).expect("the reading is kept");
+    let declared = ["nightly.yml".to_string(), "weekly.yml".to_string()];
+    h.dm().declare_nightly(PROJECT, &declared);
+    h.outside("main", "Main is at 2.");
+    assert_eq!(told(&h, ours), before, "what stood as the declaration was taken");
+    (h.dm().keep_nightly(nightly_failed("nightly.yml", 2, START + 1))).expect("the reading is kept");
+    h.outside("main", "Main is at 3.");
+    let mut wanted = before;
+    wanted
+        .push("The nightly workflow nightly.yml failed on main, in the run https://github.example/runs/2.".to_string());
+    assert_eq!(told(&h, ours), wanted);
+    h.outside("main", "Main is at 4.");
+    assert_eq!(told(&h, ours), wanted, "told once");
 }

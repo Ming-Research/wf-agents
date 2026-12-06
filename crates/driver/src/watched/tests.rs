@@ -1,5 +1,6 @@
 //! What happened between two sets of what an architect watches ([`happened`]), case by case: each kind of thing, the
-//! way it comes to be and the way it goes, and what the cost of working the sets out comes to.
+//! way it comes to be and the way it goes; the entry written of a thing whose parts the records do not give; and what
+//! the cost of working the sets out comes to.
 
 use std::sync::Arc;
 
@@ -22,9 +23,19 @@ fn question(n: u64, name: &str, at: u64, split: bool) -> Question {
     }
 }
 
-/// A set that holds one thing of each kind, which the cases change one thing of.
+/// A nightly workflow of this name, since this time.
+fn workflow(name: &str, since: u64) -> (String, Time) {
+    (name.to_string(), Time(since))
+}
+
+/// A set that holds one thing of each kind, which the cases change one thing of; main is not red in it.
 fn one_of_each() -> Watched {
     Watched {
+        main_red: false,
+        nightly_failed: [workflow("nightly.yml", 10)].into(),
+        nightly_unknown: [workflow("weekly.yml", 11)].into(),
+        engine_observed: [12].into(),
+        past_lines: [((item(10), RunId(1), 1), (true, false))].into(),
         ended: [(item(1), End::Merged)].into(),
         pauses_over: [(item(2), Seq(4))].into(),
         held: [(item(3), Seq(5))].into(),
@@ -37,10 +48,11 @@ fn one_of_each() -> Watched {
 }
 
 // Each kind of thing, as it comes to be and as it goes: what `now` holds that `before` did not is one entry each, and
-// what `before` held that `now` does not is none. A question asked anew is a new version of it; an observation is told
-// once for each the work kept past those counted before; a work that ended otherwise than before, as an item reopened
-// and cancelled between two calls, is told again. Fails where a thing that came is not told, is told twice, or a thing
-// that went is told.
+// what `before` held that `now` does not is none, but main, which is told as it goes red and as it is red no more. A
+// question asked anew is a new version of it; an observation is told once for each the work kept past those counted
+// before; a work that ended otherwise than before, as an item reopened and cancelled between two calls, is told again;
+// a nightly workflow that fails again after it passed is told again. Fails where a thing that came is not told, is
+// told twice, or a thing that went is told.
 #[test]
 fn each_thing_that_came_to_be_is_one_entry_and_each_that_went_is_none() {
     let base = one_of_each();
@@ -51,6 +63,62 @@ fn each_thing_that_came_to_be_is_one_entry_and_each_that_went_is_none() {
     };
     let cases: Vec<(&str, Watched, Vec<Happened>)> = vec![
         ("nothing changed", base.clone(), vec![]),
+        ("main went red", with(&|w| w.main_red = true), vec![Happened::MainRed]),
+        (
+            "a nightly workflow failed",
+            with(&|w| {
+                w.nightly_failed.insert(workflow("bench.yml", 12));
+            }),
+            vec![Happened::NightlyFailed {
+                workflow: "bench.yml".to_string(),
+            }],
+        ),
+        (
+            "a nightly workflow failed again after it passed",
+            with(&|w| w.nightly_failed = [workflow("nightly.yml", 20)].into()),
+            vec![Happened::NightlyFailed {
+                workflow: "nightly.yml".to_string(),
+            }],
+        ),
+        (
+            "a nightly workflow that failed passed",
+            with(&|w| w.nightly_failed.clear()),
+            vec![],
+        ),
+        (
+            "a nightly workflow did not run as it usually does",
+            with(&|w| {
+                w.nightly_unknown.insert(workflow("bench.yml", 13));
+            }),
+            vec![Happened::NightlyUnknown {
+                workflow: "bench.yml".to_string(),
+            }],
+        ),
+        (
+            "a nightly workflow that did not run ran",
+            with(&|w| w.nightly_unknown.clear()),
+            vec![],
+        ),
+        (
+            "the engine added an observation",
+            with(&|w| {
+                w.engine_observed.insert(13);
+            }),
+            vec![Happened::EngineObserved { number: 13 }],
+        ),
+        (
+            "a round ended past the line of its time",
+            with(&|w| {
+                w.past_lines.insert((item(10), RunId(2), 1), (false, true));
+            }),
+            vec![Happened::PastLines {
+                item: item(10),
+                run: RunId(2),
+                number: 1,
+                cost: false,
+                time: true,
+            }],
+        ),
         (
             "an item merged",
             with(&|w| {
@@ -239,18 +307,31 @@ fn each_thing_that_came_to_be_is_one_entry_and_each_that_went_is_none() {
         vec![Happened::SlotFree],
         "a slot came free while an item could start"
     );
+    let red = with(&|w| w.main_red = true);
+    assert_eq!(happened(&red, &base), vec![Happened::MainGreen], "main is red no more");
 }
 
-// Several things that came to be in one call are each told, in the order the entries are written: what ended, an item
-// of another project cancelled, pauses over, pauses of the engine, works stuck, questions, observations, and a slot
-// come free last. Fails where one is left out or they come in another order.
+// Several things that came to be in one call are each told, in the order the entries are written: main red, nightly
+// workflows failed and not run, what ended, an item of another project cancelled, pauses over, pauses of the engine,
+// works stuck, questions, observations of the works and of the engine, rounds past their lines, and a slot come free
+// last. Fails where one is left out or they come in another order.
 #[test]
 fn several_things_that_came_to_be_together_are_told_in_one_order() {
-    let now = one_of_each();
+    let now = Watched {
+        main_red: true,
+        ..one_of_each()
+    };
     let found = happened(&Watched::default(), &now);
     assert_eq!(
         found,
         vec![
+            Happened::MainRed,
+            Happened::NightlyFailed {
+                workflow: "nightly.yml".to_string(),
+            },
+            Happened::NightlyUnknown {
+                workflow: "weekly.yml".to_string(),
+            },
             Happened::Ended {
                 item: item(1),
                 end: End::Merged,
@@ -267,6 +348,14 @@ fn several_things_that_came_to_be_together_are_told_in_one_order() {
             },
             Happened::Asked(question(5, "scope", 6, false)),
             Happened::Observed { item: item(6), nth: 1 },
+            Happened::EngineObserved { number: 12 },
+            Happened::PastLines {
+                item: item(10),
+                run: RunId(1),
+                number: 1,
+                cost: true,
+                time: false,
+            },
             Happened::SlotFree,
         ]
     );
@@ -413,22 +502,11 @@ fn paused(waits_for: Vec<u64>) -> Work {
     work
 }
 
-// What working out what an architect watches costs in each call of the driver, on a project the size of a real one: a
-// root, a thousand works, of which eight hundred and fifty have ended and a hundred and fifty are paused, a third of
-// those waiting for an item that has not ended. In each call one work changed, as one thing happened to it: only that
-// work is worked out again, and nothing is told, as nothing came to be. The time a call takes is printed (run the test
-// with `--no-capture` to read it); no time fails it, as a shared machine's time says nothing of the code, and a cost
-// that grows with the works shows as more than the one work worked out again. Measured in CI on 2026-12-06: 2.3 ms a
-// call on average. Ten calls, each changing another of the last ten works, hold that as well as more would: the hundred
-// calls the test made at first took about 230 ms at that rate (worked out, not measured), past the limit for one test
-// run before every merge (`test_too_long` of the declaration, 200 ms). Fails where more than the one work that changed
-// is worked out again in a call.
-#[test]
-fn working_out_what_an_architect_watches_reads_again_only_the_work_that_changed() {
-    let dir = tempfile::tempdir().expect("a directory for the store");
+/// A driver opened on a store of its own, in this directory, with the flows of the architect and of the project's
+/// items, the project `one` having three slots.
+fn opened(dir: &tempfile::TempDir, now: Time) -> Driver {
     let store = store::Store::open(dir.path().join("store.db")).expect("the store opens");
-    let now = Time(1_800_000_000_000);
-    let (mut driver, _) = Driver::open(
+    let (driver, _) = Driver::open(
         Box::new(store),
         vec![keeper(), plain()],
         [("one".to_string(), 3)].into(),
@@ -438,12 +516,127 @@ fn working_out_what_an_architect_watches_reads_again_only_the_work_that_changed(
         crate::Launch::new("test"),
     )
     .expect("the driver opens");
-    let installed = |name: &str| {
-        let flow = driver.flows[name].flow.clone();
-        let on = crate::On::installed_flow(&flow);
-        (flow, on)
+    driver
+}
+
+/// The flow installed of this name, and the version a work on it is on.
+fn installed(driver: &Driver, name: &str) -> (Arc<flow::Compiled>, crate::On) {
+    let flow = driver.flows[name].flow.clone();
+    let on = crate::On::installed_flow(&flow);
+    (flow, on)
+}
+
+/// Puts these works into what the driver holds, behind its back.
+fn hold(driver: &mut Driver, works: Vec<Held>) {
+    for one in works {
+        driver.of_item.insert(one.item.number, one.head.number);
+        driver.works.insert(one.head.number, one);
+    }
+}
+
+// A thing that happened whose parts the records do not give is told all the same, the words for what was not found
+// standing in each such part: an observation of a work whose runs kept none, a question whose entry is not in the
+// work's records, an item of another project the driver does not hold, and a slot free where no item is found that
+// could start. Fails where the entry is dropped, as it was where a lookup failed, or a part is left empty.
+#[test]
+fn a_thing_whose_parts_the_records_do_not_give_is_told_all_the_same() {
+    let dir = tempfile::tempdir().expect("a directory for the store");
+    let mut driver = opened(&dir, Time(1_800_000_000_000));
+    let (keeping, items) = (installed(&driver, "keeper"), installed(&driver, "plain"));
+    let works = vec![
+        held(&keeping, 1, Vec::new(), Work::default(), None),
+        held(&items, 2, Vec::new(), Work::default(), None),
+    ];
+    hold(&mut driver, works);
+    let not_found = "(not found in the records)";
+    let two = format!("{} \"Item 2\"", item(2));
+    let cases = [
+        (
+            Happened::Observed { item: item(2), nth: 1 },
+            format!("{not_found} of {two} reported an observation: {not_found}"),
+        ),
+        (
+            Happened::Asked(question(2, "scope", 3, false)),
+            format!("{not_found} of {two} asked the owner the question scope, version {not_found}."),
+        ),
+        (
+            Happened::CancelledElsewhere {
+                item: item(2),
+                other: item(99),
+            },
+            format!(
+                "{} of the project {not_found}, which {two} depends on, was cancelled by {not_found}.",
+                item(99)
+            ),
+        ),
+        (
+            Happened::SlotFree,
+            format!("A slot of the project came free while 0 of its items could start, the first {not_found}."),
+        ),
+        (
+            Happened::EngineObserved { number: 7 },
+            format!("The engine added the observation O7: {not_found}"),
+        ),
+    ];
+    for (happened, wanted) in cases {
+        let entry = driver.entry(WorkNumber(1), &happened);
+        let (_, text) = entry.unwrap_or_else(|| panic!("no entry is written of {happened:?}"));
+        assert_eq!(text, wanted, "{happened:?}");
+    }
+}
+
+/// A reading of a run of the check before a merge, of fifty tests that passed, on this commit, by the full workflows
+/// or the fast one.
+fn checked(asking: &str, full: bool, commit: &str) -> work::timed::Reading {
+    let source = match full {
+        true => work::timed::Source::Full,
+        false => work::timed::Source::Fast,
     };
-    let (keeping, items) = (installed("keeper"), installed("plain"));
+    work::timed::Reading {
+        asking: asking.to_string(),
+        source,
+        commit: commit.to_string(),
+        workflow: "ci.yml".to_string(),
+        again: 0,
+        slice: 0,
+        measure: String::new(),
+        base: None,
+        steps: Vec::new(),
+        picked: None,
+        jobs: Vec::new(),
+        tests: (0..50)
+            .map(|n| work::timed::Test {
+                unit: "unit".to_string(),
+                name: format!("test_{n}"),
+                passed: true,
+                millis: Some(10),
+                over_line: false,
+                machine: None,
+            })
+            .collect(),
+    }
+}
+
+// What working out what an architect watches costs in each call of the driver, on a project the size of a real one: a
+// root, a thousand works, of which eight hundred and fifty have ended and a hundred and fifty are paused, a third of
+// those waiting for an item that has not ended and having run the check before a merge, its readings of fifty tests on
+// its commit and on the head of main. In each call one work changed, as one thing happened to it: only that work is
+// worked out again, whether main is red is not, and nothing is told, as nothing came to be. Then a work merges, which
+// whether main is red is read from: it is worked out again once. The time a call takes, and the time of the call in
+// which whether main is red is worked out again, are printed (run the test with `--no-capture` to read them); no time
+// fails it, as a shared machine's time says nothing of the code, and a cost that grows with the works shows as more
+// than the one work worked out again. Measured in CI on 2026-12-06, before main and the rounds past their lines were
+// watched: 2.3 ms a call on average. Ten calls, each changing another of the last ten works, hold that as well as more
+// would: the hundred calls the test made at first took about 230 ms at that rate (worked out, not measured), past the
+// limit for one test run before every merge (`test_too_long` of the declaration, 200 ms). Fails where more than the one
+// work that changed is worked out again in a call, or whether main is red is worked out again where nothing it is read
+// from changed, or not once where something did.
+#[test]
+fn working_out_what_an_architect_watches_reads_again_only_the_work_that_changed() {
+    let dir = tempfile::tempdir().expect("a directory for the store");
+    let now = Time(1_800_000_000_000);
+    let mut driver = opened(&dir, now);
+    let (keeping, items) = (installed(&driver, "keeper"), installed(&driver, "plain"));
     const WORKS: u64 = 1_000;
     const ENDED: u64 = 850;
     let mut all = vec![held(
@@ -456,15 +649,28 @@ fn working_out_what_an_architect_watches_reads_again_only_the_work_that_changed(
     for n in 2..=WORKS + 1 {
         let work = match n {
             n if n <= ENDED + 1 => held(&items, n, Vec::new(), Work::default(), Some(End::Merged)),
-            n if n % 3 == 0 => held(&items, n, Vec::new(), paused(vec![n - 1]), None),
+            n if n % 3 == 0 => {
+                let mut work = paused(vec![n - 1]);
+                let asking = format!("run/{n}/round/1");
+                let (commit, head) = (format!("{n:040x}"), format!("{:040x}", n + WORKS));
+                for (at, reading) in [
+                    checked(&asking, true, &commit),
+                    checked(&asking, false, &commit),
+                    checked(&asking, false, &head),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let at = Seq(2 + at as u64);
+                    work.timed.push(work::timed::Timed { at, reading });
+                }
+                held(&items, n, Vec::new(), work, None)
+            }
             n => held(&items, n, Vec::new(), paused(Vec::new()), None),
         };
         all.push(work);
     }
-    for one in all {
-        driver.of_item.insert(one.item.number, one.head.number);
-        driver.works.insert(one.head.number, one);
-    }
+    hold(&mut driver, all);
     let mut todos = Vec::new();
     driver
         .notice(now, &mut todos)
@@ -476,6 +682,7 @@ fn working_out_what_an_architect_watches_reads_again_only_the_work_that_changed(
         let changed = WorkNumber(WORKS + 1 - call);
         driver.works.get_mut(&changed).expect("the work is held").revision = crate::next_revision();
         WORKED_OUT.with(|worked_out| worked_out.set(0));
+        RED_WORKED_OUT.with(|worked_out| worked_out.set(0));
         let began = std::time::Instant::now();
         driver.notice(now, &mut todos).expect("the call works the set out");
         let took = began.elapsed();
@@ -485,10 +692,33 @@ fn working_out_what_an_architect_watches_reads_again_only_the_work_that_changed(
             1,
             "only the work that changed"
         );
+        assert_eq!(
+            RED_WORKED_OUT.with(|worked_out| worked_out.get()),
+            0,
+            "whether main is red, where nothing it is read from changed"
+        );
     }
     assert_eq!(todos, Vec::new(), "nothing came to be, and nothing is told");
+    let merged = WorkNumber(WORKS + 1);
+    let held = driver.works.get_mut(&merged).expect("the work is held");
+    held.work.merges.push(work::Merged {
+        at: Seq(9),
+        checked: format!("{:040x}", 1),
+        commit: format!("{:040x}", 2),
+    });
+    held.revision = crate::next_revision();
+    RED_WORKED_OUT.with(|worked_out| worked_out.set(0));
+    let began = std::time::Instant::now();
+    driver.notice(now, &mut todos).expect("the call works the set out");
+    let red_took = began.elapsed();
+    assert_eq!(
+        RED_WORKED_OUT.with(|worked_out| worked_out.get()),
+        1,
+        "whether main is red, once a merge it is read from was kept"
+    );
     println!(
-        "working out what the architect watches of {WORKS} works: {:?} a call on average, {longest:?} at most",
+        "working out what the architect watches of {WORKS} works: {:?} a call on average, {longest:?} at most; \
+         {red_took:?} in the call that works out again whether main is red",
         total / CALLS as u32
     );
 }

@@ -622,11 +622,15 @@ pub struct Driver {
     unreadable: Vec<(WorkNumber, Refused)>,
     /// What the architect of each project watches, by the project's name, as it stood when the last call that kept
     /// something ended ([`watched`]): each such call works it out again and tells the architect of each difference.
-    /// Worked out of the records as the driver opens, and kept only in memory.
+    /// Worked out of the records as the driver opens, before the opening's own steps, and kept only in memory.
     watched: BTreeMap<String, watched::Watched>,
     /// What [`Driver::watched`] was last worked out of, of each work, by the work's number, with the work's revision
     /// then: worked out again only of a work whose revision changed since.
     of_works: BTreeMap<WorkNumber, watched::OfWork>,
+    /// What is kept beside [`Driver::watched`] so as not to work it out again at each call, whether each project's
+    /// main is red and what its nightly workflows say, and the observations the engine added since the driver opened,
+    /// which no work's records hold ([`watched::Beside`]). Kept only in memory.
+    beside_watched: watched::Beside,
     /// Who makes the call of the driver under way, where a person or an architect makes it ([`Driver::open_watch`]):
     /// a call the architect of a project makes tells that architect nothing of what it did itself.
     acting: Option<Actor>,
@@ -1196,6 +1200,10 @@ impl Driver {
     /// to be done is given all the same, a round under way at the stop among it: the records
     /// count that round as begun, and holding it back in its carrier until the lift would be the path the decision
     /// slots-in-the-scheduler turned down.
+    ///
+    /// Where a project's architect watches it ([`watched`]), what the opening does is kept in one scope of the store
+    /// with the entries of what happened that it causes, which tell each architect what the opening caused in its
+    /// project: what it watches is worked out of the works as the store kept them, before the opening's own steps.
     pub fn open(
         mut store: Box<dyn Storage + Send>,
         flows: Vec<Compiled>,
@@ -1329,8 +1337,11 @@ impl Driver {
             unreadable: Vec::new(),
             watched: BTreeMap::new(),
             of_works: BTreeMap::new(),
+            beside_watched: watched::Beside::default(),
             acting: None,
         };
+        // Whether what the opening does is kept in one scope of the store, which a failure then rolls back.
+        let mut scoped = false;
         // What is done from here may fail, and the launch then ends where the store can still say so.
         let mut begin = || -> Result<Vec<Todo>, Fault> {
             let items = driver.store.items().map_err(Fault::Store)?;
@@ -1382,6 +1393,16 @@ impl Driver {
                     why: Box::new(why),
                 });
             }
+            // Where a project's architect watches it, what the opening does from here is kept in one scope of the store
+            // with the entries of what happened that it causes ([`watched`]): a stop keeps none of it, and the next
+            // opening does all of it again, as nothing is given to be done before the opening ends.
+            if driver.watches_any() {
+                driver.store.open_scope().map_err(Fault::Store)?;
+                scoped = true;
+            }
+            // The works the opening moves onto the flow installed or finds the records of to be no work's: how each
+            // stood before is not known to what the architect of its project watches.
+            let mut anew = BTreeSet::new();
             // Each work is held on its version. One that has not ended on an earlier version is put on the installed one,
             // and one kept before versions were is put on one; each such move is kept before anything is looked at.
             for (head, item, installed, mut work) in loaded {
@@ -1426,7 +1447,8 @@ impl Driver {
                         }
                     }
                 };
-                if work.tick() != before {
+                let moved = work.tick() != before;
+                if moved {
                     driver.store.save(head.number, &work).map_err(Fault::Store)?;
                 }
                 let passed = versions::passed(&work, &outlines);
@@ -1441,14 +1463,22 @@ impl Driver {
                     work,
                     (driver.policy.as_ref(), Some(driver.launched.id)),
                 );
+                if (moved && held.on.installed()) || refused.is_some() {
+                    anew.insert(number);
+                }
                 driver.unreadable.extend(refused.map(|refused| (number, refused)));
                 driver.works.insert(held.head.number, held);
             }
             driver.keep_times(now)?;
-            // A work going on would begin its rounds again unseen: each is paused, in one batch, and kept so, before anything
-            // is looked at, so that a stop before the looks leaves them paused all the same. A pause of everything that
-            // stood as the installation kept one before the batches is turned into a batch in the same way, by whoever set
-            // it and at the time it was set, and turned off; once it has been on the installation this goes.
+            // What each project's architect watches is worked out of the works as the store kept them, before the
+            // opening's own steps, so that what those cause is told once they are done.
+            driver.watch_as_opened(now, &anew);
+            // A work going on would begin its rounds again unseen: each is paused, in one batch, and kept so, before
+            // anything is looked at, so that a stop before the looks leaves them paused all the same, or, in the
+            // opening's scope, leaves them to the next opening, which pauses them again before anything is given. A
+            // pause of everything that stood as the installation kept one before the batches is turned into a batch in
+            // the same way, by whoever set it and at the time it was set, and turned off; once it has been on the
+            // installation this goes.
             let mut paused = Vec::new();
             if let Some(standing) = retired.last().filter(|pause| pause.paused) {
                 driver.pause_going(now, standing.at, standing.by, None, &mut paused)?;
@@ -1498,14 +1528,22 @@ impl Driver {
                 }
             }
             todos.extend(driver.give_away(now)?);
-            // What each project's architect watches is worked out as the works stand now; what came before is in the
-            // records of what happened already, kept with what caused it, so nothing is told here.
-            driver.watch_from_the_records();
+            // What the opening caused is told to the architect of each project it caused it in, kept with it; what came
+            // before is in the records of what happened already, kept with what caused it.
+            driver.notice(now, &mut todos)?;
+            if scoped {
+                driver.store.commit_scope().map_err(Fault::Store)?;
+            }
             Ok(todos)
         };
         match begin() {
             Ok(todos) => Ok((driver, todos)),
             Err(fault) => {
+                if scoped {
+                    // default: what the opening wrote in its scope is rolled back where the store can still do it; a
+                    // store that cannot has failed, and the fault given below is what is left to say.
+                    let _ = driver.store.roll_back_scope();
+                }
                 // default: a failure of the store is what stopped the engine and may stop this too, and the fault given
                 // below is what is left to say.
                 let _ = driver.end_launch(
@@ -2883,6 +2921,7 @@ impl Driver {
     /// declares has what the engine read of it said. None names none, as a project that declares none.
     pub fn declare_nightly(&mut self, project: &str, workflows: &[String]) {
         self.nightly.declare(project, workflows);
+        self.nightly_declared();
     }
 
     /// Each nightly workflow whose latest run that judged anything failed on main, by its project's name ([`nightly`]).
@@ -4119,7 +4158,10 @@ impl Driver {
             engine_work: Some(work),
         };
         match self.store.add_observation(&new, now) {
-            Ok(_) => Ok(()),
+            Ok(number) => {
+                self.engine_observed(&new, number);
+                Ok(())
+            }
             Err(fault) => {
                 let fault = Fault::Store(fault);
                 self.stop(fault.clone(), true);
@@ -4322,7 +4364,12 @@ impl Driver {
             engine_work: None,
         };
         match self.store.add_load_observation(&new, now, machine, kind) {
-            Ok(added) => Ok(usize::from(added.is_some())),
+            Ok(added) => {
+                if let Some(number) = added {
+                    self.engine_observed(&new, number);
+                }
+                Ok(usize::from(added.is_some()))
+            }
             Err(fault) => {
                 let fault = Fault::Store(fault);
                 self.stop(fault.clone(), true);
@@ -4442,10 +4489,13 @@ impl Driver {
                 reported_by: slower.project.clone().unwrap_or_else(|| engine_project.to_string()),
                 engine_work,
             };
-            if let Err(fault) = self.store.add_slow_step_observation(&new, now, &key) {
-                let fault = Fault::Store(fault);
-                self.stop(fault.clone(), true);
-                return Err(fault);
+            match self.store.add_slow_step_observation(&new, now, &key) {
+                Ok(number) => self.engine_observed(&new, number),
+                Err(fault) => {
+                    let fault = Fault::Store(fault);
+                    self.stop(fault.clone(), true);
+                    return Err(fault);
+                }
             }
             added += 1;
         }

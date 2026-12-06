@@ -24,9 +24,9 @@
 //! Where a project is watched, the call of the batch opens a scope of the store as it begins and commits it as it ends,
 //! as every call of the driver that keeps something does ([`crate::watched`]), and the batch's own scope stands within
 //! it: the batch, what follows from it and the entries of what happened it causes are kept together or not at all. The
-//! call is the architect's, so its own project is told nothing of the batch, and what its architect watches is worked
-//! out again with the batch in it; another project is told what the batch caused there, such as an item it depends on
-//! cancelled.
+//! call is the architect's, so its own project is told nothing its acts made, and is told what followed from them, such
+//! as a pause it did not make that is over; another project is told what the batch caused there, such as an item it
+//! depends on cancelled.
 //!
 //! The acts of a batch share one reason, which is kept as the reason of each act that keeps one: a change of an item, a
 //! cancel, a reopen, an end outside the engine, a text written, a letting on and a follow. A pause keeps its own words
@@ -432,7 +432,7 @@ impl Driver {
     ///
     /// The call is the architect's, as each act is, and opens a scope of the store as it begins and commits it as it
     /// ends ([`Driver::open_watch`]), so that the batch, the call's result, what follows from them and the entries of
-    /// what happened they cause are kept together or not at all; its own project is told nothing of the batch.
+    /// what happened they cause are kept together or not at all; its own project is told nothing its acts made.
     pub fn act_batch(
         &mut self,
         now: Time,

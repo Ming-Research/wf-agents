@@ -78,6 +78,9 @@ pub struct Nightly {
     declared: BTreeMap<String, BTreeSet<String>>,
     /// Every reading kept, in the order they were kept.
     reads: Vec<NightlyRead>,
+    /// How many times a reading was added or a project declared its workflows: what a reader that keeps what it worked
+    /// out of them knows them by ([`Nightly::changes`]).
+    changes: u64,
 }
 
 impl Nightly {
@@ -87,11 +90,19 @@ impl Nightly {
         Nightly {
             declared: BTreeMap::new(),
             reads,
+            changes: 0,
         }
+    }
+
+    /// How many times a reading was added or a project declared its workflows since these were made: what is read
+    /// from them is the same while this is.
+    pub fn changes(&self) -> u64 {
+        self.changes
     }
 
     /// Takes the workflows the project declares now, in place of what it declared before.
     pub fn declare(&mut self, project: &str, workflows: &[String]) {
+        self.changes += 1;
         if workflows.is_empty() {
             self.declared.remove(project);
         } else {
@@ -120,6 +131,7 @@ impl Nightly {
 
     /// Adds a reading that was kept.
     pub fn add(&mut self, read: NightlyRead) {
+        self.changes += 1;
         self.reads.push(read);
     }
 

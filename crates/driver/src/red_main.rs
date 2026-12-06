@@ -717,6 +717,14 @@ impl Driver {
         heads
     }
 
+    /// Where main of the project is red on a test or a named check of its checks, as the readings on its head say
+    /// ([`of_project`]): what the architect of the project watches ([`crate::watched`]). Neither the works that wait
+    /// for main nor the nightly workflows are read: the nightly workflows are watched apart.
+    pub(crate) fn red_of_checks(&self, project: &str) -> Option<Red> {
+        let members = self.members(Some(project));
+        (members.get(project)).and_then(|members| of_project(project, members, |_| false))
+    }
+
     /// The project the work's item belongs to.
     fn project_of(&self, work: WorkNumber) -> Option<&str> {
         (self.works.get(&work)).and_then(|held| held.item.project.as_deref())
