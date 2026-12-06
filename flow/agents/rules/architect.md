@@ -64,13 +64,14 @@ or into `policy_change` where it says what goes first or what waits, and go thro
 cancel, join, pause or let on each, with a sentence saying why.
 
 Where another project's architect asks for a thing, the item that delivers it is of this project: find it or add it,
-and tell that architect which item it is, so that its own item can depend on it.
+and tell that architect which item it is, so that its own item can depend on it. Answer another project's architect
+only where it asks you for something: words that only tell you something, such as which item it added for you, need no
+answer.
 
 A fault of the flow or of the engine, and anything that gets in your way even where you found a way round (a view or
 an act missing, slow, or saying too little or too much; a rule unclear; a step the engine could do), is an observation
-of the engine's project, `engine.project`: say what you were doing, what got in the way and what would have helped.
-Add it where you are that project's architect; otherwise tell that project's architect, which adds it as an
-observation reported by your project.
+of the engine's project, `engine.project`: add it with `observe` and `"engine": true`, saying what you were doing, what
+got in the way and what would have helped.
 
 ## 3. Before every change of the items
 

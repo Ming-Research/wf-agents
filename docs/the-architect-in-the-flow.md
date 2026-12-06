@@ -145,8 +145,10 @@ rules, and hand them in whole when you change them.
 Its `[do]`: for `happened`, "Deal with each new entry as the architect's rules say for it."; for `talks`, "The owner
 wrote in an item's talk, which comes with the item whole: read the item and the items it names, then answer in the
 talk, and change the items where the answer needs it."; for `architects`, "Another project's architect wrote to you:
-read the items it names, then act, and answer with `tell`."; for `policy`, "The policy changed: look at the items the
-change touches, and pause, let on or move them as the policy now says."
+read the items it names, then act, and answer with `tell` only where it asked you for something."; for `policy`, "The
+policy changed: look at the items the change touches, and pause, let on or move them as the policy now says." Two
+architects that each answered every word of the other would run each other's K1 without end, so an architect answers
+only where it was asked for something.
 
 The owner's words in an item's talk reach K1 with the item whole, given by the engine with the entry, so that K1 reads
 the item before it answers. On 2026-12-06, in the talk of #721, the architect answered the owner without reading the
