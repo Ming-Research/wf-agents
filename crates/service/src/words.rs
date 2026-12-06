@@ -434,9 +434,13 @@ fn driver_fault(fault: &driver::Fault) -> String {
             )
         }
         F::Numbered { asked, kept } => format!(
-            "the store numbered an item a batch of acts added {} with its work {}, where the engine had them as {} and \
-             {}: the store holds items or works the engine does not, and nothing of the batch was kept",
-            kept.0, kept.1, asked.0, asked.1
+            "the store numbered an item a batch of acts added {kept_item} with its work {kept_work}, where the engine \
+             had them as {asked_item} and {asked_work}: the store holds items or works the engine does not, and nothing \
+             of the batch was kept",
+            kept_item = kept.0,
+            kept_work = kept.1,
+            asked_item = asked.0,
+            asked_work = asked.1
         ),
     }
 }
