@@ -493,23 +493,18 @@ fn slots_in(history: &[store::SlotsRecord], window: (u64, u64)) -> (Option<usize
 /// together; from the first record of a project on, the latest of each project are added up. The records kept at one
 /// time, as the engine keeps every project's as it starts, are read together.
 fn together(history: &[store::SlotsRecord]) -> Vec<(u64, usize)> {
-    let mut shared: Option<usize> = None;
     let mut each: BTreeMap<&str, usize> = BTreeMap::new();
     let mut steps: Vec<(u64, usize)> = Vec::new();
     for record in history {
-        match record.project.as_deref() {
+        let slots = match record.project.as_deref() {
             None => {
-                shared = Some(record.slots);
                 each.clear();
+                record.slots
             }
             Some(project) => {
-                shared = None;
                 each.insert(project, record.slots);
+                each.values().sum()
             }
-        }
-        let slots = match shared {
-            Some(slots) => slots,
-            None => each.values().sum(),
         };
         match steps.last_mut() {
             Some(last) if last.0 == record.at.0 => last.1 = slots,
