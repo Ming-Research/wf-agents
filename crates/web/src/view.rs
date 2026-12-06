@@ -281,8 +281,10 @@ pub struct OutlineView {
     /// The lines, each with its cells in the order of the walk.
     pub lines: Vec<OutlineLine>,
     pub groups: Vec<Group>,
-    /// What the item's card shows: the data the version names; of a work on no version kept, each datum the card of
-    /// the flow installed names that the work has a version of, in the order that card names them.
+    /// What the item's card shows, in the order the version names it, each by its name as the flow writes it: a datum,
+    /// or a part the page shows of every work, whose name begins with [`flow::CardPart::MARK`]. Of a work on no version
+    /// kept, each datum the card of the flow installed names that the work has a version of, in the order that card
+    /// names them, and no part: the page shows such a work as it showed it before cards named parts.
     pub card: Vec<String>,
 }
 
@@ -429,8 +431,16 @@ impl OutlineView {
                     blocks: names(&g.blocks),
                 })
                 .collect(),
-            card: data_of(&outline.card).map(ToString::to_string).collect(),
+            card: outline.card.iter().map(|entry| entry.name().to_string()).collect(),
         }
+    }
+
+    /// The data the card names, in its order: what the item's card draws as its sections. A part the page shows of
+    /// every work is no datum, and has no versions to draw as a section.
+    pub fn data(&self) -> impl Iterator<Item = &str> {
+        (self.card.iter())
+            .map(String::as_str)
+            .filter(|name| !name.starts_with(flow::CardPart::MARK))
     }
 }
 
@@ -1429,10 +1439,11 @@ mod tests {
     }
 
     // A work on an earlier version is drawn by that version's outline whole: each cell's title, line, what it is given,
-    // watches and reads, and its words, the version's lines in the order of its cells, its groups and the data of its
-    // card (decision a-works-past-is-drawn-from-its-outline). Fails where a part of the outline is left out or taken
-    // from another, as the groups or the card of the version, or the list a block is given by, or where a part the page
-    // shows of every work is drawn as a section of the card.
+    // watches and reads, and its words, the version's lines in the order of its cells, its groups and its card, the
+    // parts the page shows of every work in their places among the data and marked as parts (decision
+    // a-works-past-is-drawn-from-its-outline). Fails where a part of the outline is left out or taken from another, as
+    // the groups or the card of the version, or the list a block is given by, where a part is left out of the card or
+    // moved, or where a part is read as a datum to draw as a section.
     #[test]
     fn a_work_on_an_earlier_version_is_drawn_by_the_cells_lines_groups_and_card_that_version_has() {
         let mut cell = outlined("T1", "Write", Some("main"), true);
@@ -1477,9 +1488,10 @@ mod tests {
         assert!(view.kept);
         assert_eq!(
             view.card,
-            ["text", "plan"],
+            ["text", "@now", "plan"],
             "the version's card, not the flow installed's"
         );
+        assert_eq!(view.data().collect::<Vec<_>>(), ["text", "plan"]);
         assert_eq!(
             (
                 view.groups.len(),

@@ -327,6 +327,12 @@ async fn a_follow_an_unfollow_and_a_clear_are_taken_and_the_page_marks_what_is_n
 /// The trial flow with a cell of words of its own: the plan has `plan_words`, and its first round hands in the plan and
 /// a reply, and the item's card shows the plan.
 pub(crate) fn trial_with_words() -> (flow::Compiled, service::Script) {
+    trial_with_words_and_card("[\"plan\"]")
+}
+
+/// The trial flow with a cell of words of its own, as [`trial_with_words`] gives it, its item's card as `card`
+/// writes it.
+fn trial_with_words_and_card(card: &str) -> (flow::Compiled, service::Script) {
     // A cell that can be spoken to may ask, so the plan has its questions beside its words.
     let questions = "from = \"answer\"\nrecords_entries = true\ninterrupts = true\nshown = true\n\n[writes]\n\
         text = \"{question}, {version}: {option}, {does}.\"\n\
@@ -339,12 +345,12 @@ pub(crate) fn trial_with_words() -> (flow::Compiled, service::Script) {
                  [writes]\nowner = \"The owner: {words}\"\nreply = \"{reply}\"\n";
     let source = set(trial_flow(), "blocks/plan_questions.toml", questions);
     let source = set(source, "blocks/plan_words.toml", words);
-    // The item's card shows the plan.
+    // The item's card shows what `card` names.
     let source = edit(
         source,
         "flow.toml",
         "order = [\"plan\", \"build\", \"review\", \"merge\"]",
-        "order = [\"plan\", \"build\", \"review\", \"merge\"]\ncard = [\"plan\"]",
+        &format!("order = [\"plan\", \"build\", \"review\", \"merge\"]\ncard = {card}"),
     );
     let source = edit(
         source,
@@ -417,6 +423,41 @@ async fn added_followed(router: &axum::Router) {
     });
     assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
     pass(1000).await;
+}
+
+// The work's page gives the card of the version its work runs on whole, in the order it names it: each part the page
+// shows of every work in its place among the data, by its name as the flow writes it, which marks it as a part, so that
+// the page draws each where the card puts it and no part as a section of a datum. Fails where a part is left out,
+// moved, or given by another name.
+#[tokio::test(start_paused = true)]
+async fn a_works_page_gives_the_parts_of_its_card_in_their_places_marked_as_parts() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let (flow, script) = trial_with_words_and_card("[\"@now\", \"plan\", \"@rounds\", \"@talk\"]");
+    let (running, _, _) = running_compiled(
+        Box::new(store),
+        dir,
+        Scripted::new(script).carriers(&crate::routes::projects()),
+        flow,
+        crate::routes::levels(),
+        web::items_cache::BOUND_MS,
+    );
+    let router = &running.router;
+    added_followed(router).await;
+    let work = first_work(router).await;
+    let number = work["number"].as_u64().expect("the work has a number");
+    let page = get_json(router, &format!("/api/v1/works/{number}")).await;
+    assert_eq!(
+        page["outline"]["card"],
+        json!(["@now", "plan", "@rounds", "@talk"]),
+        "{page}"
+    );
+    // The flow's own definition writes its card the same way.
+    assert_eq!(
+        page["flow"]["card"],
+        json!(["@now", "plan", "@rounds", "@talk"]),
+        "{page}"
+    );
 }
 
 // What is new to the owner lowers what the items say of the work, as the page reads them: of an item added followed, the

@@ -293,15 +293,15 @@ fn writer(said: &Said<'_>, kept: Kept<'_>, by: &Writer, at: u64) -> String {
 /// The card: each datum the item's flow shows on its card, in its order, its latest version whole.
 fn card(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
     let mut entries = Vec::new();
-    for name in &page.outline.card {
+    for name in page.outline.data() {
         let latest = (page.blocks.iter())
-            .find(|block| block.name == *name)
+            .find(|block| block.name == name)
             .and_then(|block| block.versions.last());
         let Some(version) = latest else {
             entries.push(format!("{}\n", said.text("card_empty", &[("block", name)])));
             continue;
         };
-        let content = kept.work.contents.get(&(BlockId::from(name.as_str()), Seq(version.at)));
+        let content = kept.work.contents.get(&(BlockId::from(name), Seq(version.at)));
         let head = said.text(
             "datum",
             &[
