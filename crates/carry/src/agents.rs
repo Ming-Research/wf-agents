@@ -922,6 +922,9 @@ impl Inner {
                 // and where each cut put what it added.
                 let (cut, added) = results_given(flow, work, &round.cell, &of.beside.tools);
                 given_as.extend(cut);
+                // And after each version new to the cell that names an item, the item whole, as the loop worked it out
+                // as it handed the round out.
+                context::with_items(work, &mut given_as, &round.named_items);
                 let carried = context::Carried {
                     about,
                     main: told.as_ref(),
@@ -5885,6 +5888,7 @@ mod tests {
             lines,
             known_tests: Default::default(),
             account: None,
+            named_items: Default::default(),
         };
         let key = (round.work, round.run, round.number);
         (agents.inner.said.lock().unwrap()).insert(key, Arc::default());

@@ -23,6 +23,7 @@ mod looking;
 mod main_line;
 mod main_unreadable;
 mod moving_on;
+mod naming;
 mod pausing;
 mod pinging;
 mod sampling;

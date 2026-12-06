@@ -137,6 +137,7 @@ fn round(item: Item) -> Round {
         lines: Default::default(),
         known_tests: Default::default(),
         account: None,
+        named_items: Default::default(),
     }
 }
 

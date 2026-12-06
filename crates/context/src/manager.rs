@@ -76,8 +76,9 @@ pub struct Carried<'a> {
     pub changes: &'a Changes,
     /// What a version is given as in place of its own content, by the block and the version's place: the entries of
     /// the design tree a block's lines name, whole (`names_tree_entries`), as the carrier reads them; or, of a block
-    /// that holds test results (`holds_test_results`), the version with what each test said cut. The records keep the
-    /// version as it was written.
+    /// that holds test results (`holds_test_results`), the version with what each test said cut; and, of a version new
+    /// to the cell that names an item (`names_item`), the version with the item whole after it ([`with_items`]). The
+    /// records keep the version as it was written.
     pub given_as: &'a Changes,
     /// Of a version given in `given_as` that is the records' own content cut, where each cut put what it added; a
     /// version given there that is not here is given in place of content the records do not hold.
@@ -503,6 +504,71 @@ pub fn given_version(flow: &Compiled, words: &Agents, work: &Work, block: &Block
         by: by(flow, records, block, of),
     };
     Ok(message::whole_version(flow, words, block, &version))
+}
+
+/// The item each version names, as the version writes it (`#721`), of the versions the round of this number of the run
+/// is given that are new to its cell, of each datum whose versions each name an item (`names_item`): the versions the
+/// kind the cell gives the datum in picks, later than the one the cell last worked from, written by no run of the cell,
+/// as a round is told what is new to it. A round is given each such item whole after the version, as the item stands
+/// when the round is handed out ([`with_items`]); an item several of them name is given once, after the latest, which
+/// comes after what each before it said. A version whose words name no item, as one its file no longer has the words
+/// of, names none. Read as the records stood when the round began, as [`enter`] reads them; none where the work has no
+/// such run, or its cell is given no such datum.
+pub fn named_items(flow: &Compiled, work: &Work, run: RunId, number: usize) -> BTreeMap<(BlockId, Seq), String> {
+    let started = work.records.started.iter().find(|s| s.run == run);
+    let Some(cell) = started.and_then(|s| flow.cells.iter().find(|c| c.id == s.cell)) else {
+        return BTreeMap::new();
+    };
+    let naming = |given: &&flow::Given| flow.blocks.get(&given.block).is_some_and(|b| b.names_item);
+    let given: Vec<&flow::Given> = cell.given.iter().filter(naming).collect();
+    if given.is_empty() {
+        return BTreeMap::new();
+    }
+    // default: a round not yet recorded begins at the next place, as the doc of `start` says.
+    let began = began_at(work, run, number).unwrap_or_else(|| work.tick());
+    let records = work.records.before(began);
+    let seen = decide::view(&flow.flow, &records);
+    let written = decide::versions(&records);
+    let own = |v: &VersionView| matches!(v.by, Writer::Run(r) if of_cell(&records, r, cell));
+    // The latest version that names each item, by the item.
+    let mut latest: BTreeMap<&str, (BlockId, Seq)> = BTreeMap::new();
+    for given in given {
+        let block = &given.block;
+        // default: a datum with no versions names nothing.
+        let all = seen.blocks.get(block).map_or(&[][..], Vec::as_slice);
+        let last = last_worked_from(flow, &records, cell, block, all, &seen, &written);
+        // default: a kind that gives the latest alone, or what changed in it, gives the latest version.
+        let picked = picks(&records, given.kind, all, last).unwrap_or_else(|| all.last().into_iter().collect());
+        let new = picked
+            .into_iter()
+            .filter(|&v| Some(v.at) > last && v.meaning == Some(v.at) && !own(v) && !v.ruled);
+        for v in new {
+            let named = (work.contents.get(&(block.clone(), v.at)))
+                .and_then(|content| flow.blocks.get(block)?.item_named(content));
+            if let Some(item) = named
+                && latest.get(item).is_none_or(|(_, at)| *at < v.at)
+            {
+                latest.insert(item, (block.clone(), v.at));
+            }
+        }
+    }
+    (latest.into_iter())
+        .map(|(item, version)| (version, item.to_string()))
+        .collect()
+}
+
+/// Puts after what each version is given as the item it names whole, as [`named_items`] says which, a blank line
+/// between: after what the carrier gives in place of the version's own content where it gives something
+/// ([`Carried::given_as`]), and else after its own content. The records keep the version as it was written. A version
+/// the work keeps no content of is left as it is: a round is not given one.
+pub fn with_items(work: &Work, given_as: &mut Changes, items: &BTreeMap<(BlockId, Seq), String>) {
+    for (version, item) in items {
+        let Some(given) = given_as.get(version).or_else(|| work.contents.get(version)) else {
+            continue;
+        };
+        let with = format!("{}\n\n{}", given.trim_end_matches('\n'), item.trim_end_matches('\n'));
+        given_as.insert(version.clone(), with);
+    }
 }
 
 /// The versions of a datum that a kind giving some of them one after another gives, in order: of `all`, every one; of
