@@ -323,15 +323,19 @@ impl<'a> Build<'a> {
                 .iter()
                 .flat_map(|c| c.watches.iter().map(|w| w.name.clone())),
         );
-        // The project's own files are the project's to word, and are not checked.
-        let project: Vec<&String> = (self.declaration.iter())
-            .flat_map(|declaration| declaration.files.values().map(|f| &f.path))
-            .collect();
+        // The project's own files are the project's to word, and are not checked: those its declaration names, and those
+        // of the design tree a line takes whole, each kind's part by the directory of its files.
+        let mut project: Vec<String> = Vec::new();
+        if let Some(declaration) = self.declaration {
+            project.extend(declaration.files.values().map(|f| f.path.clone()));
+            let kinds = agents.acts.tree.format.kinds.iter();
+            project.extend(kinds.map(|kind| flow::system::entries_dir(&declaration.tree, &kind.dir)));
+        }
         let mut out = std::collections::BTreeSet::new();
         for part in cells
             .values()
             .flatten()
-            .filter(|p| !project.contains(&&p.source) && p.what != What::Form)
+            .filter(|p| !project.contains(&p.source) && p.what != What::Form)
         {
             for piece in &part.pieces {
                 let Piece::Text { text } = piece else { continue };
@@ -441,7 +445,8 @@ impl<'a> Build<'a> {
         }
         // The system prompt, as the engine makes it (`flow::system`), the project's files as they are in its checkout.
         let read = |path: &str| flow::system::project_file(self.alike.project.as_deref(), path);
-        let made = flow::system::parts(agents, self.declaration, self.flow, cell, read);
+        let under = |dir: &str| flow::system::project_files_under(self.alike.project.as_deref(), dir);
+        let made = flow::system::parts(agents, self.declaration, self.flow, cell, read, under);
         for part in made.map_err(|wrong| wrong.join("; "))? {
             out.push(self.part(What::System, Carried::System, &part.name, part.source, part.pieces));
         }

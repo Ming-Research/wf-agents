@@ -1965,6 +1965,9 @@ pub struct LinePart {
 pub enum OfTheLine {
     /// The sets of rules the line takes, in the order it names them.
     Rules,
+    /// The files of the project's design tree that hold the entries of each kind the line takes whole, in the order it
+    /// names the kinds (`entry_kinds` of its file).
+    EntryKinds,
 }
 
 /// A text of the engine's, by its file in `agents/`.

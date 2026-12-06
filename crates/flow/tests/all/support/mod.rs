@@ -11,9 +11,10 @@ pub fn small_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/project/small")
 }
 
-/// The small flow's files, and beside them the sets of rules for the agents that a line may name and the file of the
-/// act `merge`, which says that the small flow's last cell ends its work: the repository's own
-/// (`flow/agents/rules/rules.toml`, `flow/agents/acts/merge.toml`), put where `flow::read` finds each beside a flow's
+/// The small flow's files, and beside them the sets of rules for the agents that a line may name, the design tree's
+/// rules, which name the kinds of the tree's entries a line may take whole, and the file of the act `merge`, which says
+/// that the small flow's last cell ends its work: the repository's own (`flow/agents/rules/rules.toml`,
+/// `flow/agents/tree.toml`, `flow/agents/acts/merge.toml`), put where `flow::read` finds each beside a flow's
 /// directory.
 pub fn valid() -> Source {
     let mut source = flow::read(&small_dir()).expect("the small flow is read");
@@ -21,6 +22,9 @@ pub fn valid() -> Source {
     let rules = beside.join(flow::agents::RULES_FILE);
     let rules = std::fs::read_to_string(&rules).expect("the repository's sets of rules are read");
     source.files.insert(flow::rules_file(), rules);
+    let tree = beside.join(flow::agents::AGENTS_DIR).join(flow::agents::TREE_FILE);
+    let tree = std::fs::read_to_string(&tree).expect("the repository's rules of the design tree are read");
+    source.files.insert(flow::tree_file(), tree);
     let merge = beside.join("agents/acts/merge.toml");
     let merge = std::fs::read_to_string(&merge).expect("the repository's act merge is read");
     source.files.insert(flow::act_file("merge"), merge);

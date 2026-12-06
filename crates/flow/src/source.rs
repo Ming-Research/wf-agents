@@ -46,6 +46,12 @@ pub fn rules_file() -> String {
     format!("../{}", agents::RULES_FILE)
 }
 
+/// The path, from a flow's directory, of the file beside the flows of the design tree's rules as the engine carries
+/// them, which names the kinds of the tree's entries a line may take whole: [`agents::TREE_FILE`] in `agents/`.
+pub fn tree_file() -> String {
+    format!("../{}/{}", agents::AGENTS_DIR, agents::TREE_FILE)
+}
+
 /// The path, from a flow's directory, of the file beside the flows that says why a work waits on the owner and why the
 /// engine paused a work: [`agents::WAITS_FILE`] in `agents/`.
 pub fn waits_file() -> String {
@@ -362,10 +368,17 @@ pub struct LineFile {
     #[serde(default)]
     pub levels_above: u32,
     /// The sets of rules for the agents that the system prompt of the line's session holds, each by its name in
-    /// [`agents::RULES_FILE`], in the order they stand in it; none where it is left out. The rest of the system prompt is the
-    /// same for every line, and is said beside the flows.
+    /// [`agents::RULES_FILE`], in the order they stand in it; none where it is left out. The rest of the system
+    /// prompt, but the files of the design tree the line takes whole (`entry_kinds`), is the same for every line, and
+    /// is said beside the flows.
     #[serde(default)]
     pub rules: Vec<String>,
+    /// The kinds of the design tree's entries, each by its name in [`agents::TREE_FILE`], whose files the system prompt
+    /// of the line's session holds whole, read from the work's directory, in the order named: every Markdown file under
+    /// the kind's directory of the project's tree; none where it is left out. A line whose agents are to know every
+    /// rule of the project at once, such as its principles, names their kind here.
+    #[serde(default)]
+    pub entry_kinds: Vec<String>,
 }
 
 /// The value of `from` that says the owner writes a block, by the owner's acts on the page; any other value names a

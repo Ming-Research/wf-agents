@@ -1505,6 +1505,9 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::EnginePart { name } => {
             format!("the engine places {name} in every system prompt itself: a line names only its own sets of rules")
         }
+        F::NoSuchEntryKind { name } => {
+            format!("the line names the kind of entries {name}, but tree.toml beside the flows has no kind {name}")
+        }
         F::ReadsOnlyAndTestsOnly => {
             "the line says its agents change only the project's tests, and that they only read, which changes no file"
                 .to_string()

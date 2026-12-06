@@ -13,12 +13,12 @@ use decide::{Answer, BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsider
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::agents::{RuleSetFile, Waits};
+use crate::agents::{RuleSetFile, Tree, Waits};
 use crate::outline::Renumbering;
 use crate::source::{
     BLOCKS_DIR, BlockDef, BlockFile, CELLS_DIR, CardPart, CellFile, ChangedBy, DATA_DIR, Effort, EveryAgentFile,
     FLOW_FILE, FlowDef, FlowFile, InputKind, Keys, Kind, LINES_DIR, LineFile, Listed, OF_A_CELL, QuestionFile,
-    RenumberingFile, Source, TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, act_file, rules_file, waits_file,
+    RenumberingFile, Source, TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, act_file, rules_file, tree_file, waits_file,
 };
 
 /// A flow's definition compiled.
@@ -189,6 +189,9 @@ pub struct Line {
     pub levels_above: u32,
     /// Its `rules`, as written.
     pub rules: Vec<String>,
+    /// Its `entry_kinds`, as written: the kinds of the design tree's entries whose files its system prompt holds
+    /// whole.
+    pub entry_kinds: Vec<String>,
 }
 
 /// The limits of everything that repeats, for a cell that sets none of its own.
@@ -539,6 +542,9 @@ pub enum FaultKind {
     NoSuchRules { name: String },
     /// A line names among its sets of rules a part that the engine places in every system prompt itself.
     EnginePart { name: String },
+    /// A line names among the kinds of the design tree's entries its system prompt holds whole one that `tree.toml`
+    /// beside the flows does not have.
+    NoSuchEntryKind { name: String },
     /// A line says its agents change only the project's tests, and that they only read: one that only reads changes
     /// no file, tests or other.
     ReadsOnlyAndTestsOnly,
@@ -844,6 +850,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
                     anew_at_limit: line.anew_at_limit,
                     levels_above: line.levels_above,
                     rules: line.rules.clone(),
+                    entry_kinds: line.entry_kinds.clone(),
                 };
                 (name.clone(), line)
             })
@@ -947,6 +954,8 @@ struct Parsed {
     places: Places,
     /// The names of the sets of rules a line may take, as [`crate::agents::RULES_FILE`] names them.
     rule_sets: BTreeSet<String>,
+    /// The kinds of the design tree's entries a line may take whole, as [`crate::agents::TREE_FILE`] names them.
+    known_kinds: BTreeSet<String>,
     /// What the engine says to the owner of why a work waits on them, as the file beside the flows says it; every
     /// text empty where there is none.
     waits: Waits,
@@ -1072,6 +1081,9 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
         Some((whole, mut flow, files)) if faults.is_empty() => {
             let rule_sets = files.gather(&mut flow, &whole.data, &mut places, &mut faults);
             let own = files.own(&cells, &mut flow, &mut places);
+            let known_kinds = (files.tree.iter())
+                .flat_map(|tree| tree.format.kinds.iter().map(|kind| kind.kind.clone()))
+                .collect();
             Ok(Parsed {
                 flow,
                 tools: whole.tools,
@@ -1079,6 +1091,7 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
                 tasks,
                 places,
                 rule_sets,
+                known_kinds,
                 // default: a flow with no waits file has no waits, and an absent optional file is a legal empty value.
                 waits: files.waits.unwrap_or_default(),
                 faults,
@@ -1264,6 +1277,8 @@ struct Files {
     /// The data each cell has its own of, by their files, each with the name it writes, which holds `{cell}`.
     cell_data: Vec<(String, String, BlockFile)>,
     rule_sets: Option<BTreeMap<String, RuleSetFile>>,
+    /// The design tree's rules as the engine carries them, which name the kinds of the tree's entries.
+    tree: Option<Tree>,
     waits: Option<Waits>,
     /// The acts whose files say that a cell they carry out ends its work, each by its name.
     ending: BTreeSet<String>,
@@ -1289,6 +1304,8 @@ impl Files {
                 read.data.extend(shape(&path, text, faults).map(|f| (path, f)));
             } else if path == rules {
                 read.rule_sets = shape(&path, text, faults);
+            } else if path == tree_file() {
+                read.tree = shape(&path, text, faults);
             } else if path == waits_file() {
                 read.waits = shape(&path, text, faults);
             } else if let Some(act) = acted_by(&path)
@@ -1551,6 +1568,7 @@ struct Definition<'a> {
     cells: &'a BTreeMap<String, CellFile>,
     places: &'a Places,
     rule_sets: &'a BTreeSet<String>,
+    known_kinds: &'a BTreeSet<String>,
     /// Where each cell of the order that has a file first stands.
     place: BTreeMap<&'a str, usize>,
     /// Who of the order writes and reads each block that is declared.
@@ -1608,6 +1626,7 @@ impl<'a> Definition<'a> {
             cells,
             places: &parsed.places,
             rule_sets: &parsed.rule_sets,
+            known_kinds: &parsed.known_kinds,
             place: first_places(&flow.order, cells),
             uses: BTreeMap::new(),
             used: BTreeSet::new(),
@@ -2003,7 +2022,8 @@ impl<'a> Definition<'a> {
     }
 
     /// The faults of the lines: of their sets of rules, a line naming one twice, one there is not, or a part the engine
-    /// places itself; and a line that says it only reads and changes only the project's tests.
+    /// places itself; of the kinds of the design tree's entries they take whole, a line naming one twice or one there
+    /// is not; and a line that says it only reads and changes only the project's tests.
     fn check_lines(&self, parts: &BTreeSet<String>, faults: &mut Vec<Fault>) {
         for (name, line) in &self.flow.lines {
             let known = |rules_name: &str| {
@@ -2015,6 +2035,13 @@ impl<'a> Definition<'a> {
                 }
             };
             for (field, what) in check_list(&line.rules, "rules", known) {
+                faults.push(self.places.fault("lines", name, &field, what));
+            }
+            let known_kind = |kind: &str| {
+                let name = kind.to_string();
+                (!self.known_kinds.contains(kind)).then_some(FaultKind::NoSuchEntryKind { name })
+            };
+            for (field, what) in check_list(&line.entry_kinds, "entry_kinds", known_kind) {
                 faults.push(self.places.fault("lines", name, &field, what));
             }
             if line.reads_only && line.tests_only {

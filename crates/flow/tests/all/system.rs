@@ -15,7 +15,19 @@ fn root() -> PathBuf {
 
 /// The engineer's flow, compiled against what the engine has for it.
 fn engineer() -> Compiled {
-    let source = flow::read(&root().join("engineer")).expect("the engineer's flow is read");
+    compiled(&flow::read(&root().join("engineer")).expect("the engineer's flow is read"))
+}
+
+/// The engineer's flow with its line `engineer` taking the project's principles whole, compiled as [`engineer`] is.
+fn engineer_taking_principles() -> Compiled {
+    let mut source = flow::read(&root().join("engineer")).expect("the engineer's flow is read");
+    let line = (source.files.get_mut("lines/engineer.toml")).expect("the line engineer has its file");
+    line.push_str("\nentry_kinds = [\"principle\"]\n");
+    compiled(&source)
+}
+
+/// A flow compiled against what the engine has for the engineer's flow.
+fn compiled(source: &flow::Source) -> Compiled {
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
     let has = Has {
         sources: names(&[
@@ -37,7 +49,7 @@ fn engineer() -> Compiled {
         tools: names(&["fork", "query", "run_tests", "version"]),
         ..Default::default()
     };
-    flow::compile(&source, &has).expect("the engineer's flow compiles")
+    flow::compile(source, &has).expect("the flow compiles")
 }
 
 fn beside() -> Agents {
@@ -53,6 +65,11 @@ fn declaration(agents: &Agents) -> Declaration {
 /// Each file of the project, by its path, as a text that says which it is.
 fn project(path: &str) -> Result<Option<String>, String> {
     Ok(Some(format!("The text of {path}.\n")))
+}
+
+/// The files under a directory of the project: none, as for a project whose design tree has no such directory.
+fn nothing_under(_: &str) -> Result<Vec<String>, String> {
+    Ok(Vec::new())
 }
 
 /// The agent cells of the line.
@@ -100,7 +117,15 @@ fn the_system_prompt_is_the_same_bytes_for_every_cell_of_a_line_and_every_sessio
     assert!(lines.contains("engineer") && lines.len() > 1, "{lines:?}");
     for line in lines {
         let of_cell = |cell: &CellSpec| {
-            system::parts(&agents, Some(&declaration(&agents)), &flow, cell, project).expect("the parts are made")
+            system::parts(
+                &agents,
+                Some(&declaration(&agents)),
+                &flow,
+                cell,
+                project,
+                nothing_under,
+            )
+            .expect("the parts are made")
         };
         let cells = cells(&flow, line);
         let first = sent(&of_cell(cells[0]), &agents);
@@ -110,8 +135,15 @@ fn the_system_prompt_is_the_same_bytes_for_every_cell_of_a_line_and_every_sessio
         }
         // Another session of the line, from the same files read again, begins with the same bytes.
         let again = beside();
-        let parts =
-            system::parts(&again, Some(&declaration(&again)), &flow, cells[0], project).expect("the parts are made");
+        let parts = system::parts(
+            &again,
+            Some(&declaration(&again)),
+            &flow,
+            cells[0],
+            project,
+            nothing_under,
+        )
+        .expect("the parts are made");
         assert_eq!(sent(&parts, &again), first, "{line}");
     }
     assert!(cells(&flow, "engineer").len() > 1);
@@ -129,6 +161,7 @@ fn a_lines_system_prompt_holds_the_parts_session_toml_names_in_its_order() {
         &flow,
         cells(&flow, "engineer")[0],
         project,
+        nothing_under,
     )
     .unwrap();
     let named: Vec<(Of, &str, &str)> = (parts.iter())
@@ -156,7 +189,15 @@ fn a_lines_system_prompt_holds_the_parts_session_toml_names_in_its_order() {
     );
     // Each line is given the sets of rules its file names, in their order, and no other.
     for cell in flow.cells.iter().filter(|c| c.kind == Kind::Agent) {
-        let parts = system::parts(&agents, Some(&declaration(&agents)), &flow, cell, project).unwrap();
+        let parts = system::parts(
+            &agents,
+            Some(&declaration(&agents)),
+            &flow,
+            cell,
+            project,
+            nothing_under,
+        )
+        .unwrap();
         let rules: Vec<&String> = (parts.iter()).filter(|p| p.of == Of::Rules).map(|p| &p.name).collect();
         assert_eq!(rules, cell.system.iter().collect::<Vec<_>>(), "{}", cell.id.as_str());
     }
@@ -174,6 +215,83 @@ fn a_lines_system_prompt_holds_the_parts_session_toml_names_in_its_order() {
         "{sent}"
     );
     assert!(!sent.contains("{your_line}") && !sent.contains("{store}"), "{sent}");
+}
+
+/// The files under a directory of the project as a checkout would list them, out of order and with a file that is not
+/// Markdown among them: the principles of the project's design tree, a concept's file and its subdirectory's among
+/// them.
+fn principles_under(dir: &str) -> Result<Vec<String>, String> {
+    let files = ["b.md", "notes.txt", "a/x.md", "a.md"];
+    Ok(files.iter().map(|file| format!("{dir}{file}")).collect())
+}
+
+// A line whose file names the principles among the kinds of the design tree's entries it takes whole is given, after
+// the constitution, every Markdown file under the principles' directory of the project's tree, each whole under its
+// path, in the byte order of the paths, which puts a concept's file before its subdirectory's; what such a file names
+// is given as the project wrote it. Every line that names no kind is given what it was given before.
+#[test]
+fn a_line_that_takes_the_principles_holds_each_of_their_files_whole_in_order_and_the_other_lines_are_unchanged() {
+    let (agents, plain, taking) = (beside(), engineer(), engineer_taking_principles());
+    let declared = declaration(&agents);
+    let read = |path: &str| match path {
+        "design/principles/a/x.md" => Ok(Some("# X\n\nIn `owner.language`.\n\n".to_string())),
+        _ => project(path),
+    };
+    let listed = |dir: &str| {
+        assert_eq!(
+            dir, "design/principles/",
+            "the principles' directory under the project's tree"
+        );
+        principles_under(dir)
+    };
+    let cell = cells(&taking, "engineer")[0];
+    let parts = system::parts(&agents, Some(&declared), &taking, cell, read, listed).expect("the parts are made");
+    let named: Vec<(Of, &str, &str)> = (parts.iter())
+        .map(|p| (p.of, p.name.as_str(), p.source.as_str()))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            (Of::Project, "guide", "AGENTS.md"),
+            (Of::Project, "constitution", "design/constitution.md"),
+            (Of::EntryKind, "principle", "design/principles/"),
+            (Of::Words, "tree_rules.md", "flow/agents/tree_rules.md"),
+            (Of::Rules, "general", "flow/agents/rules/general.md"),
+            (Of::Rules, "engineering", "flow/agents/rules/engineering.md"),
+            (Of::Words, "how_you_work_here.md", "flow/agents/how_you_work_here.md"),
+            (Of::Returns, "how_you_return", "flow/agents/return/return.toml"),
+        ]
+    );
+    let principles = "# `design/principles/a.md`\n\nThe text of design/principles/a.md.\n\n\
+                      # `design/principles/a/x.md`\n\n# X\n\nIn `owner.language`.\n\n\
+                      # `design/principles/b.md`\n\nThe text of design/principles/b.md.";
+    assert_eq!(as_written(&parts[2].pieces), principles);
+    let told = sent(&parts, &agents);
+    let constitution = "# `design/constitution.md`\n\nThe text of design/constitution.md.";
+    assert!(
+        told.contains(&format!("{constitution}\n\n{principles}\n\n# The design tree")),
+        "{told}"
+    );
+    // Every line that names no kind is given the same bytes as in the flow where no line names one.
+    let lines: BTreeSet<&str> = plain.cells.iter().filter_map(|c| c.line.as_deref()).collect();
+    assert!(lines.len() > 1, "{lines:?}");
+    for line in lines.into_iter().filter(|line| *line != "engineer") {
+        let of = |flow: &Compiled| {
+            let parts = system::parts(&agents, Some(&declared), flow, cells(flow, line)[0], read, listed);
+            sent(&parts.expect("the parts are made"), &agents)
+        };
+        assert_eq!(of(&taking), of(&plain), "{line}");
+    }
+    let parts = system::parts(
+        &agents,
+        Some(&declared),
+        &plain,
+        cells(&plain, "engineer")[0],
+        read,
+        listed,
+    )
+    .unwrap();
+    assert!(!parts.iter().any(|p| p.of == Of::EntryKind), "{parts:?}");
 }
 
 // The architect's rules name the settings of the installation they need, each one `installation.toml` lists, so that
@@ -195,6 +313,21 @@ fn the_architects_rules_name_installation_settings_each_given_with_its_value() {
     }
 }
 
+// A line that names a kind of entries `tree.toml` does not have makes no prompt, and says which; the compile refuses
+// such a line, so the files beside the flows are made to lack the kind by hand.
+#[test]
+fn a_kind_of_entries_the_tree_rules_lack_makes_no_prompt_and_is_said() {
+    let (mut agents, taking) = (beside(), engineer_taking_principles());
+    let declared = declaration(&agents);
+    let cell = cells(&taking, "engineer")[0];
+    agents.acts.tree.format.kinds.retain(|kind| kind.kind != "principle");
+    let wrong = system::parts(&agents, Some(&declared), &taking, cell, project, principles_under).unwrap_err();
+    assert_eq!(
+        wrong,
+        ["agents/tree.toml has no kind of entries `principle`, which a line takes"]
+    );
+}
+
 // A version a session holds is found where its text is, and a version a return handed in carries no number in its text:
 // the prompt says where the text is, and that the tool `version` gives it again, and does not say a version is found
 // by its number. Fails on the sentence that said every version was found by its block's name and its number.
@@ -207,6 +340,7 @@ fn the_prompt_says_where_the_text_of_a_version_the_session_holds_is() {
         &flow,
         cells(&flow, "engineer")[0],
         project,
+        nothing_under,
     )
     .unwrap();
     let sent = sent(&parts, &agents).split_whitespace().collect::<Vec<_>>().join(" ");
@@ -251,9 +385,9 @@ fn a_text_the_session_names_that_was_not_read_is_a_fault_and_not_an_empty_part()
     let (flow, mut agents) = (engineer(), beside());
     let declared = declaration(&agents);
     let cell = cells(&flow, "engineer")[0];
-    assert!(system::parts(&agents, Some(&declared), &flow, cell, project).is_ok());
+    assert!(system::parts(&agents, Some(&declared), &flow, cell, project, nothing_under).is_ok());
     agents.words.clear();
-    let wrong = system::parts(&agents, Some(&declared), &flow, cell, project).unwrap_err();
+    let wrong = system::parts(&agents, Some(&declared), &flow, cell, project, nothing_under).unwrap_err();
     assert!(
         wrong
             .iter()
@@ -297,6 +431,7 @@ fn a_setting_the_texts_name_with_no_value_makes_no_prompt() {
         &flow,
         cells(&flow, "engineer")[0],
         project,
+        nothing_under,
     )
     .unwrap();
     let fills = |name: &str| ["your_line", "store", "named_checks", "measure"].contains(&name);
@@ -348,6 +483,7 @@ fn a_tools_place_is_filled_from_its_own_file() {
         &flow,
         cells(&flow, "engineer")[0],
         project,
+        nothing_under,
     )
     .unwrap();
     let returns = parts.iter().find(|p| p.of == Of::Returns).expect("how a cell returns");

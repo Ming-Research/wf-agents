@@ -662,6 +662,10 @@ pub enum What {
     EnginePart {
         name: String,
     },
+    /// A line names among the kinds of the design tree's entries its system prompt holds whole one there is none of.
+    NoSuchEntryKind {
+        name: String,
+    },
     /// A line says its agents change only the project's tests, and that they only read.
     ReadsOnlyAndTestsOnly,
     ValuesEmpty,
@@ -1175,6 +1179,7 @@ impl What {
             F::UnknownTool { tool } => What::UnknownTool { tool },
             F::NoSuchRules { name } => What::NoSuchRules { name },
             F::EnginePart { name } => What::EnginePart { name },
+            F::NoSuchEntryKind { name } => What::NoSuchEntryKind { name },
             F::ReadsOnlyAndTestsOnly => What::ReadsOnlyAndTestsOnly,
             F::ValuesEmpty => What::ValuesEmpty,
             F::NoteNotByPeople { block } => What::NoteNotByPeople { block },

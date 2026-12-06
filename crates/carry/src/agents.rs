@@ -328,6 +328,7 @@ impl Of {
         match what {
             system::Begun::System => {
                 let read = |path: &str| system::read_within(dir, path);
+                let under = |path: &str| system::files_within(dir, path);
                 let tests = cell.tests_only.then(|| tests_only::paths(&self.declaration));
                 let your_line = permissions.told(
                     &self.beside.your_line,
@@ -344,6 +345,7 @@ impl Of {
                     cell,
                     &your_line,
                     read,
+                    under,
                 )
             }
             system::Begun::Form => flow::form::form(flow, &self.beside, line),

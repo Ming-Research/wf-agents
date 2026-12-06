@@ -227,6 +227,8 @@ export type What =
   | { kind: 'noSuchRules'; name: string }
   /// A line names among its sets of rules a part the engine places in every system prompt itself.
   | { kind: 'enginePart'; name: string }
+  /// A line names among the kinds of the design tree's entries its system prompt holds whole one there is none of.
+  | { kind: 'noSuchEntryKind'; name: string }
   /// A line says its agents change only the project's tests, and that they only read.
   | { kind: 'readsOnlyAndTestsOnly' }
   | { kind: 'valuesEmpty' }

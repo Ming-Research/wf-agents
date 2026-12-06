@@ -10,7 +10,9 @@
 //! prompt sent another way, and is kept beside it by the same means ([`Begun`]): a flow installed since reaches a
 //! session only as a new one (principle one-form-of-return-for-a-session). So a line begins a new session at its next
 //! round where its session began with another system prompt or form than a new one would begin with now, or where a
-//! new one cannot be made ([`changed`]). A file of the project is never read through a symbolic link ([`read_within`]).
+//! new one cannot be made ([`changed`]): a change of the guide or of the files of the design tree a line takes whole,
+//! by the work's commits or on main, reaches the line so. A file of the project is never read through a symbolic link
+//! ([`read_within`]), nor is a directory of it listed through one ([`files_within`]).
 //! The engine fills four places of the texts ([`Filling`]): `{your_line}`, what the current directory is and what the
 //! line may do in it ([`Permissions::told`](crate::permissions::Permissions::told)); `{store}`, what the engine's
 //! records hold, as [`crate::store`] gives it; `{named_checks}`, the checks an agent may name to
@@ -122,6 +124,34 @@ pub(crate) fn read_within(root: &Path, path: &str) -> std::io::Result<String> {
         }
     }
     std::fs::read_to_string(root.join(within))
+}
+
+/// The files under the directory `dir` within `root`, each by its path from `root`, in the byte order of their paths,
+/// as the system prompt lists the files of the design tree a line takes whole: none where `root` holds no such
+/// directory. Refused as [`read_within`] refuses a file: where `dir` is not within `root`, or where it, a directory
+/// above it within `root` or anything under it is a symbolic link. It is read from the directory itself, with no
+/// program started, as the files are.
+pub(crate) fn files_within(root: &Path, dir: &str) -> Result<Vec<String>, String> {
+    let within = dir.trim_end_matches('/');
+    if within.is_empty()
+        || !Path::new(within)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err(format!("{dir:?} is no directory within the repository"));
+    }
+    let mut at = root.to_path_buf();
+    for component in Path::new(within).components() {
+        at.push(component);
+        if git::a_link(&at) {
+            // default: the path is always under the root, so the prefix strip only shortens a name for the message.
+            let link = at.strip_prefix(root).unwrap_or(&at).display().to_string();
+            return Err(format!(
+                "{link} is a symbolic link, which no file of the project is read through"
+            ));
+        }
+    }
+    flow::system::project_files_under(Some(root), within)
 }
 
 /// What the engine puts into the texts sent to the agents of every line of the installation alike.
@@ -242,8 +272,9 @@ pub fn named(settings: &Settings, beside: &Agents, declaration: &Declaration) ->
 }
 
 /// The system prompt of the session of the cell's line, for a line whose agents are told `your_line` of what they may
-/// do in the worktree, and its project's files read by `read` by their paths within the repository; or why it cannot
-/// be made.
+/// do in the worktree, and its project's files read by `read` by their paths within the repository, those under a
+/// directory listed by `under` ([`files_within`]); or why it cannot be made.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn of_line(
     beside: &Agents,
     declaration: &Declaration,
@@ -252,10 +283,12 @@ pub(crate) fn of_line(
     cell: &flow::CellSpec,
     your_line: &str,
     read: impl Fn(&str) -> std::io::Result<String>,
+    under: impl Fn(&str) -> Result<Vec<String>, String>,
 ) -> Result<String, String> {
     let read =
         |path: &str| (read(path).map(Some)).map_err(|e| format!("{path} cannot be read in the work's worktree: {e}"));
-    let parts = flow::system::parts(beside, Some(declaration), flow, cell, read).map_err(|wrong| wrong.join("; "))?;
+    let parts =
+        flow::system::parts(beside, Some(declaration), flow, cell, read, under).map_err(|wrong| wrong.join("; "))?;
     let fill = |name: &str| filled(name, your_line, filling);
     flow::system::prompt(&parts, &filling.named, fill).map_err(|wrong| wrong.join("; "))
 }
@@ -302,7 +335,9 @@ pub fn faults(settings: &Settings, beside: &Agents, declaration: &Declaration, f
         }
         lines.push(line);
         let given = |_: &str| Ok(Some(String::new()));
-        let (parts, wrong) = flow::system::made(beside, Some(declaration), flow, cell, given);
+        // What a line takes of the design tree is the project's, read as a session begins: none is listed here.
+        let listed = |_: &str| Ok(Vec::new());
+        let (parts, wrong) = flow::system::made(beside, Some(declaration), flow, cell, given, listed);
         let fills = |name: &str| filled(name, "", &filling).is_some();
         for what in wrong.into_iter().chain(flow::system::check(&parts, named, fills)) {
             let project = flow::system::lacks_project_setting(&what);
