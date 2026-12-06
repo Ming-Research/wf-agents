@@ -111,6 +111,7 @@ pub fn read(acting: &Acting, input: &str) -> Result<Read, String> {
         Err(e) => return Err(said(tool, "unreadable", &[("error", &e.to_string())])),
     };
     // A key the request does not take is named, every one of them, rather than passed over.
+    // default: the request was read as an object just above, so it reads as one here too; nothing is passed over.
     if let Ok(keys) = serde_json::from_str::<Map<String, Value>>(input) {
         let unknown: Vec<&str> = (keys.keys().map(String::as_str))
             .filter(|key| !["why", "acts"].contains(key))
