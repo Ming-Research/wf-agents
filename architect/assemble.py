@@ -20,9 +20,12 @@ HERE = Path(__file__).resolve().parent
 OUT = HERE / "AGENTS.md"
 # The architect's own files, in the order they are given.
 OWN = [HERE / "rules.md"]
-# The settings an architect works by, as prefixes of their names; a project's are added as its own.
+# The settings an architect works by, as prefixes of their names: where the rules name one, its value is written beside
+# the name.
 SETTINGS = ["owner.", "agents.slots", "agents.work_budget_usd", "agents.levels.", "items."]
-PROJECT_SETTINGS = ["main", "github.repository"]
+# The settings the rules use without naming one by one, listed after the rules: the description of each level, which
+# the rules have an item's level set by.
+LISTED = ["agents.levels."]
 # The architect's notebook, by its path within the directory of the installation's settings file.
 NOTEBOOK = Path("architect") / "notebook.md"
 # The rules of the design tree, which the engine gives every agent as words of its own (`agents/session.toml`).
@@ -91,15 +94,13 @@ def architects(values: dict) -> list[str]:
     return [name for name in values if any(name.startswith(prefix) for prefix in SETTINGS)]
 
 
-def installation(values: dict, project: str, settings_file: Path) -> str:
-    keys = architects(values)
-    keys += [f"projects.{project}.{key}" for key in PROJECT_SETTINGS if f"projects.{project}.{key}" in values]
-    lines = [f"{name} = {toml_value(values[name])}" for name in keys]
+def installation(values: dict, settings_file: Path) -> str:
+    lines = [f"{name} = {toml_value(values[name])}" for name in values if any(name.startswith(p) for p in LISTED)]
     # The architect's notebook is in the directory of the settings file, as the architect's rules say.
     notebook = settings_file.parent / NOTEBOOK
     made = "" if notebook.is_file() else " It has not been made yet: the session makes it."
     return (
-        f"# The installation's settings\n\nThey are read from `{settings_file}`.\n\n```toml\n"
+        "# The installation's settings\n\n```toml\n"
         + "\n".join(lines)
         + f"\n```\n\nThe architect's notebook is `{notebook}`.{made}"
     )
@@ -135,7 +136,7 @@ def main() -> None:
     own_names = names + architects(values)
     parts = [
         *(part(str(own.relative_to(root)), named(own.read_text(), own_names, values)) for own in OWN),
-        installation(values, project, settings_file),
+        installation(values, settings_file),
         part(constitution, on_main(root, ref, constitution)),
         *(part(path, on_main(root, ref, path)) for path in sorted(listed) if path.endswith(".md")),
         part(TREE_RULES, on_main(root, ref, TREE_RULES)),

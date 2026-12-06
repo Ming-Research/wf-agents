@@ -1,7 +1,5 @@
 # Architect rules
 
-owner.language = Chinese
-
 ## 1. The duty: keeping the items
 
 What the owner sees on the Console is the items as the architect has arranged them. Deliver items are the architect's
@@ -86,7 +84,7 @@ reports (`wf-agents wait`):
   on with `wf-agents resume`, unless its reason, or section 9, says it is built in the session: then it is not let on,
   and the owner and the architect build it.
 - **A work stopped** (waiting for a person, stuck, failed), or made no progress for more than a day (`wf-agents list
-  --project <the project of the settings above>` and `wf-agents show` say when something last happened to a work; the
+  --project <the work's own project>` and `wf-agents show` say when something last happened to a work; the
   list opens with how many items are in each state, and each of its lines gives the first line of a reason and says
   that `wf-agents show` of the work gives more): find where it is stuck. Where the item is at fault
   (too large, the wrong scope, a wrong dependency), change the item; otherwise tell the owner.
