@@ -134,12 +134,13 @@ pub(crate) fn adopted(flow: &Compiled, work: &Work, run: RunId, words: &Adopt) -
 mod tests {
     //! The act on a work taken through the engine's own loop (`engine::handle`), on a flow whose blocks have names of
     //! their own, so that the act is seen to take what it reads and writes from the cell's file: a cell drafts the
-    //! rules and asks the owner, in a question it waits for, whether the work is to follow the draft; the act's cell
-    //! runs where the owner answered so about the latest draft, its condition, and writes it as the rules; a last cell
-    //! keeps by them and by what happens, and is not held back by the act's cell while that answer is not given.
+    //! rules, and the engine asks the owner, in the drafting cell's questions and in the words the test of the act's
+    //! condition gives, whether the work is to follow the draft, not waiting for the answer; the act's cell runs where
+    //! the owner answered so about the latest draft, its condition, and writes it as the rules; a last cell keeps by
+    //! them and by what happens, and is not held back by the act's cell while that answer is not given.
 
-    use decide::{BlockId, Decision, Outsider, Waited};
-    use engine::{Came, Effect, Event, Question, Spent, Time, Way, handle};
+    use decide::{BlockId, Outsider};
+    use engine::{Came, Effect, Event, Spent, Time, handle};
     use flow::{Has, Source, compile};
 
     use super::*;
@@ -177,7 +178,7 @@ why = " Why: {why}"
             kind = "agent"
             effort = "high"
             line = "main"
-            task = "Draft the rules the change asks for, and ask the owner whether to follow the draft."
+            task = "Draft the rules the change asks for."
             watches = ["change", "draft_questions", "draft_words"]
             outputs = ["proposal", "draft_questions", "draft_words"]
 
@@ -219,7 +220,10 @@ why = " Why: {why}"
             closing = "latest"
         "#;
         let followed = "says = \"The owner said to follow the latest proposal\"\nkind = \"answered\"\n\
-                        reads = [\"proposal\"]\nquestion = { name = \"follow\", asked_by = \"draft\", option = 1 }\n";
+                        reads = [\"proposal\"]\nquestion = { name = \"follow\", asked_by = \"draft\", option = 1, \
+                        ask = \"Is the work to follow this draft?\", options = [{ does = \"follow\", follows = \
+                        \"the draft becomes the rules\" }, { does = \"do not follow\", follows = \
+                        \"the draft is written again\" }] }\n";
         let files = [
             ("lines/main.toml", ""),
             ("blocks/change.toml", "from = \"owner\"\n"),
@@ -317,10 +321,6 @@ why = " Why: {why}"
             let at = self.latest_written(&block)?;
             self.work.contents.get(&(block, at)).cloned()
         }
-
-        fn decision(&self) -> Decision {
-            decide::decide(&self.flow.flow, &self.work.records)
-        }
     }
 
     /// The one round the engine gives to be done: its run and its cell.
@@ -331,33 +331,14 @@ why = " Why: {why}"
         }
     }
 
-    /// The drafting cell's return: the proposal, with the question it waits for, recommending to follow it.
+    /// The drafting cell's return: the proposal, and no question. The engine asks whether to follow it.
     fn drafts(proposal: &str) -> Came {
-        let mut came = Came::hands_in(vec![Handed {
+        Came::hands_in(vec![Handed {
             block: "proposal".into(),
             content: proposal.to_string(),
             matters: true,
             value: None,
-        }]);
-        came.said.questions = vec![Question::Asked {
-            name: "follow".to_string(),
-            waits: true,
-            recommends: Some(1),
-            ask: "Is the work to follow this draft?".to_string(),
-            options: vec![
-                Way {
-                    does: "follow".to_string(),
-                    follows: "the draft becomes the rules".to_string(),
-                },
-                Way {
-                    does: "do not follow".to_string(),
-                    follows: "the draft is written again".to_string(),
-                },
-            ],
-            about: None,
-            reasons: Default::default(),
-        }];
-        came
+        }])
     }
 
     /// The drafting cell, entered for the owner's answer, deals with it and hands in nothing.
@@ -381,13 +362,22 @@ why = " Why: {why}"
         decide::applies(&w.flow.flow, &w.work.records, &"adopt".into())
     }
 
-    /// A work whose drafting cell handed in this proposal and asked whether to follow it: the work waits for the
-    /// answer.
+    /// Whether a run of the act's cell ever started.
+    fn adopted_ever(w: &W) -> bool {
+        (w.work.records.started.iter()).any(|s| s.cell.as_str() == "adopt")
+    }
+
+    /// A work whose drafting cell handed in this proposal, which the engine asked whether to follow: the work does not
+    /// wait for the answer, and nothing runs.
     fn drafted(proposal: &str) -> W {
         let mut w = W::new();
         let (run, cell) = round(&w.on(owner_writes("change", "Put the red items first.")));
         assert_eq!(cell, "draft");
-        assert_eq!(w.returns(run, drafts(proposal)), [], "the work waits for the answer");
+        assert_eq!(
+            w.returns(run, drafts(proposal)),
+            [],
+            "the act's cell is passed while the question is not answered"
+        );
         w
     }
 
@@ -395,15 +385,10 @@ why = " Why: {why}"
     #[test]
     fn a_draft_the_owner_says_to_follow_is_written_as_the_rules_naming_the_answer() {
         let mut w = drafted("Red items first.");
-        // The answer takes the option the question recommends, and the question waits: it is kept, and the drafting
-        // cell is entered for it.
+        // The answer takes the option the question recommends: it runs no cell but the act's, whose condition it makes
+        // hold.
         let (run, cell) = round(&w.answers(1));
-        assert_eq!(cell, "draft");
-        let (run, cell) = round(&w.returns(run, takes_the_answer()));
-        assert_eq!(
-            cell, "adopt",
-            "the act runs once the drafting cell has taken the answer"
-        );
+        assert_eq!(cell, "adopt");
         let (_, cell) = round(&w.adopts(run));
         assert_eq!(cell, "keep", "the rules run the cell that keeps by them");
         assert_eq!(
@@ -423,11 +408,9 @@ why = " Why: {why}"
         // Entered for the answer, the drafting cell hands in nothing: the act's cell is passed, and nothing runs.
         assert_eq!(w.returns(run, takes_the_answer()), []);
         assert!(!followed(&w));
-        assert!(
-            !w.work.records.started.iter().any(|s| s.cell.as_str() == "adopt"),
-            "the act never ran"
-        );
-        // The owner answers the same version again, now to follow it: that answer stands, and the draft is adopted.
+        assert!(!adopted_ever(&w), "the act never ran");
+        // The owner answers the same version again, now to follow it: the answer changes the option the work goes by,
+        // and runs the drafting cell, which hands in nothing, and then the act's.
         let (run, cell) = round(&w.answers(1));
         assert_eq!(cell, "draft");
         let (run, cell) = round(&w.returns(run, takes_the_answer()));
@@ -442,11 +425,10 @@ why = " Why: {why}"
         );
     }
 
-    // The act's cell holds back no cell after it: the cell that keeps by the rules runs while there is no draft, and
-    // while the draft is answered not to follow, the drafting cell running first for that answer. Only the question the
-    // drafting cell waits for holds the work, at that cell.
+    // The act's cell holds back no cell after it: the cell that keeps by the rules runs while there is no draft, while
+    // the question about the draft is not answered, and once the drafting cell has run for the answer not to follow.
     #[test]
-    fn a_later_cell_runs_while_no_draft_exists_and_while_the_draft_is_answered_not_to_follow() {
+    fn a_later_cell_runs_while_no_draft_exists_and_while_the_draft_is_not_answered_to_follow() {
         let mut w = W::new();
         let (run, cell) = round(&w.on(owner_writes("events", "A work merged.")));
         assert_eq!(cell, "keep", "with no draft, the act's cell is passed");
@@ -454,41 +436,33 @@ why = " Why: {why}"
         let (run, cell) = round(&w.on(owner_writes("change", "Put the red items first.")));
         assert_eq!(cell, "draft");
         assert_eq!(w.returns(run, drafts("Red items first.")), []);
-        assert_eq!(
-            w.on(owner_writes("events", "Another work merged.")),
-            [],
-            "the question the drafting cell waits for holds the work there"
-        );
+        let (run, cell) = round(&w.on(owner_writes("events", "Another work merged.")));
+        assert_eq!(cell, "keep", "the question the engine asked holds nothing");
+        assert_eq!(w.returns(run, Came::hands_in(Vec::new())), []);
         let (run, cell) = round(&w.answers(2));
-        assert_eq!(cell, "draft", "the drafting cell runs first for the answer");
+        assert_eq!(cell, "draft", "the answer not to follow runs the drafting cell");
+        assert_eq!(
+            w.on(owner_writes("events", "A third work merged.")),
+            [],
+            "a round is under way"
+        );
         let (_, cell) = round(&w.returns(run, takes_the_answer()));
         assert_eq!(
             cell, "keep",
             "the act's cell is passed, and the later cell runs for what happened"
         );
-        assert!(
-            !w.work.records.started.iter().any(|s| s.cell.as_str() == "adopt"),
-            "the act never ran"
-        );
+        assert!(!adopted_ever(&w), "the act never ran");
     }
 
     #[test]
     fn a_draft_made_anew_for_a_no_and_answered_follow_is_adopted_and_the_one_refused_never_is() {
         let mut w = drafted("Red items first.");
         let (run, _) = round(&w.answers(2));
-        // Entered for the no, the drafting cell drafts anew and asks anew: the work waits for the answer at that cell.
+        // Entered for the no, the drafting cell drafts anew, which the engine asks about anew: the act's cell is
+        // passed until the owner answers.
         assert_eq!(w.returns(run, drafts("Blue items first.")), []);
-        assert_eq!(
-            w.decision(),
-            Decision::Wait {
-                at: "draft".into(),
-                on: vec![Waited::Answer {
-                    question: "follow".to_string()
-                }],
-            }
-        );
-        let (run, _) = round(&w.answers(1));
-        let (run, cell) = round(&w.returns(run, takes_the_answer()));
+        assert!(!followed(&w));
+        let (run, cell) = round(&w.answers(1));
         assert_eq!(cell, "adopt");
         w.adopts(run);
         // The questions of the drafting cell: the ask, the no, the ask anew and the answer to follow; the third is the
@@ -506,12 +480,20 @@ why = " Why: {why}"
         assert_eq!(adopted, 1, "the draft refused was never adopted");
     }
 
+    // A draft written after the answer to follow the one before it is a new version, which the engine asks about anew:
+    // the answer about the draft before it adopts nothing. Fails where an answer about an earlier draft lets the act
+    // adopt a later one.
     #[test]
-    fn a_draft_written_after_the_answer_without_the_question_asked_anew_is_not_adopted() {
+    fn a_draft_written_after_the_answer_to_follow_the_one_before_is_asked_about_anew_and_not_adopted() {
         let mut w = drafted("Red items first.");
-        let (run, _) = round(&w.answers(1));
-        // Entered for the answer, the drafting cell writes a new draft and asks nothing: the answer was about the
-        // draft before it, so the act's cell is passed, and only the drafting cell asking anew could make it run.
+        let (run, _) = round(&w.answers(2));
+        assert_eq!(w.answers(1), [], "the drafting cell's round is under way");
+        let (run, cell) = round(&w.returns(run, takes_the_answer()));
+        assert_eq!(
+            cell, "draft",
+            "the answer to follow, after the no, runs the drafting cell again"
+        );
+        // Entered for the answer to follow, the drafting cell writes a new draft all the same.
         let effects = w.returns(
             run,
             Came::works(
@@ -527,6 +509,8 @@ why = " Why: {why}"
         assert_eq!(effects, []);
         assert!(!followed(&w), "the act's cell is passed");
         assert_eq!(w.latest("rules"), None);
+        let asked = (w.work.records.questions.iter()).filter(|q| q.name == "follow").count();
+        assert_eq!(asked, 2, "the new draft is asked about anew");
     }
 
     #[test]

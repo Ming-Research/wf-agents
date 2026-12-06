@@ -280,6 +280,16 @@ new session lacks it.
     pass while it stands unanswered (33). Where it is asked is the flow's, and never follows who made what it asks
     about (principle a-cell-knows-only-its-data).
 
+    The engine also asks the question a test of an answer names. Such a test, the condition of a cell, holds where the
+    owner answered that question, asked after the latest version of each block the test reads, with the option the
+    test looks for. The test gives the question's words, what it asks and its options; the engine asks it in them, in
+    the questions of the cell the test names, which writes every block the test reads, as each run that wrote one of
+    them finishes, after the run's own questions. It does not wait for the answer, and recommends the option the test
+    looks for, so that this answer runs no cell, and any other runs that cell to change what it wrote. It is asked anew
+    on every version written, whether or not the version changes its meaning, and nothing withdraws it: a later version
+    is asked about anew. The words are kept with the work as they were asked. No agent asks or withdraws a question
+    of that name: a return that does is sent back, from the cell's first round on.
+
 ## The owner's words
 
 35. A question and the owner's words are two channels. A question is asked by a cell and answered by an option (30).
@@ -413,9 +423,10 @@ new session lacks it.
     work (design document `the-architect-in-the-flow`). S1 Start, an act of the engine's, watches `start` and writes
     `place`. L1 Learn the project watches `start` and `session`, reads `policy`, `notes`, `place`, `main` and `tree`,
     and writes `notes` and `policy_change`. P1 Draft the policy watches `policy_change` and its questions and words,
-    reads `policy`, `notes` and `policy_draft`, and writes `policy_draft` and the question `follow`, which it does not
-    wait for. P2 The policy takes effect, an act of the engine's, runs on a new `policy_draft` where the owner answered
-    "follow" to that question about it, and writes the draft as `policy`. K1 Keep the items watches `happened`, `talks`,
+    reads `policy`, `notes` and `policy_draft`, and writes `policy_draft`; as its run finishes, the engine asks in its
+    questions `follow`, whether the work is to follow the draft, in the words of P2's test (34), without waiting for the
+    answer. P2 The policy takes effect, an act of the engine's, runs on a new `policy_draft` where the owner answered
+    "Follow" to that question about it, and writes the draft as `policy`. K1 Keep the items watches `happened`, `talks`,
     `architects` and `policy`, reads `notes` and `main`, and writes `notes` and `policy_change`. Every agent's cell is
     given P1's questions and words (33, 35): the questions that stand and those answered since the cell last ran, and
     the latest twenty entries of the words, so that a work that never ends is not given more of them each round.

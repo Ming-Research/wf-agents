@@ -499,18 +499,21 @@ pub struct Written {
 }
 
 /// A version of a question put to the owner, named by the place of this entry: what the walk reads of it. What it asks
-/// and its options are kept with what came back from the round that brought it. A question has a name no other
-/// question of the work has, and belongs to the cell of its latest version: one cell's alone where an agent asks it,
-/// the cell of the round at whose end the engine found what it asks where the engine does. A version that withdraws it
-/// leaves it standing no more.
+/// and its options are kept with what came back from the round that brought it, or, of one the engine asked as a run
+/// finished, with the work beside the records. A question has a name no other question of the work has, and belongs to
+/// the cell of its latest version: one cell's alone where an agent asks it; where the engine does, the cell the flow
+/// names for what the engine asks, else the cell of the round at whose end it found what it asks, and, of the question
+/// a test of an answer names, the cell the test names. A version that withdraws it leaves it standing no more.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Questioned {
     pub name: String,
-    /// The cell it belongs to: the cell of the run whose return asked it, or whose round's end the engine asked it at.
+    /// The cell it belongs to: the cell of the run whose return asked it; of one the engine asked, the cell it was
+    /// asked in, as the type says.
     pub cell: CellId,
-    /// The run whose return brought it.
+    /// The run whose return brought it, or as whose round ended or as which finished the engine asked it.
     pub run: RunId,
-    /// The engine itself asked it, from what it found of the work as the run's round ended, and not the run's agent.
+    /// The engine itself asked it, and not the run's agent: from what it found of the work as the run's round ended,
+    /// or, as the run finished having written a block a test of an answer reads, the question the test names.
     pub engine: bool,
     /// The cell waits for the answer: the work goes past the cell to no later one until this version is answered.
     pub waits: bool,

@@ -5,20 +5,24 @@
 //! ([`flow::ANSWER`]) among its outputs ([`questions_of`]). A run's questions become versions of them as the run
 //! finishes, each under its name; what the engine itself asks with a round, as the round's end is taken, of the cell
 //! the flow names for it (`engine_asks_in`), whichever cell's round it was asked with, or of that round's cell where
-//! the flow names none. Each version is also a version of the cell's questions, in the words of their file, written as
-//! changing nothing, so that an ask is new to no cell. The owner answers a version of a question with an option, and
-//! nothing else: the answer is kept, and is the next version of the same questions, which changes their meaning where
-//! it answers the question as last asked with another option than the one the work goes by, and so runs the cells that
-//! watch them; one that takes the option the work goes by for the first time is kept as a version that changes
-//! nothing. An answer that adds nothing is refused and kept nowhere: one to a version that is not the question's
-//! latest, and one that takes again the option the latest version is answered with. The work goes by the option last
-//! taken on the question's latest version, else by the one it recommends; by none while the cell waits for the answer,
-//! so that any answer to such a question runs the cell.
+//! the flow names none; and the question each test of an answer names, as a run finishes having written a block the
+//! test reads, of the cell the test names, in the words the test gives, which nothing withdraws (`of_tests`). Each
+//! version is also a version of the cell's questions, in the words of their file, written as changing nothing, so that
+//! an ask is new to no cell. The owner answers a version of a question with an option, and nothing else: the answer is
+//! kept, and is the next version of the same questions, which changes their meaning where it answers the question as
+//! last asked with another option than the one the work goes by, and so runs the cells that watch them; one that takes
+//! the option the work goes by for the first time is kept as a version that changes nothing. An answer that adds
+//! nothing is refused and kept nowhere: one to a version that is not the question's latest, and one that takes again
+//! the option the latest version is answered with. The work goes by the option last taken on the question's latest
+//! version, else by the one it recommends; by none while the cell waits for the answer, so that any answer to such a
+//! question runs the cell.
 //!
 //! The block of a flow whose source is [`ASKED`] says whether every question that stands has the owner's answer to its
 //! latest version: [`ANSWERED`] where each has, or none stands, [`WAITING`] while one has not. The engine writes it
 //! as a question is asked, asked anew or withdrawn and as the owner answers, where it does not say so already, so that
 //! a cell that requires it, as the merge's check does, waits while a question stands unanswered.
+
+use std::collections::BTreeMap;
 
 use decide::questions::questions;
 use decide::{Answered, BlockId, CellId, Outsider, Questioned, Records, RunId, Seq, Written};
@@ -111,35 +115,77 @@ pub(crate) fn own<'f>(flow: &'f Compiled, cell: &CellId, source: &str) -> Option
         .find(|b| flow.blocks.get(*b).and_then(|d| d.writers.outside.as_deref()) == Some(source))
 }
 
-/// Records each of these questions, asked, asked anew or withdrawn, as a version of it, brought by the run's return,
-/// of the run's cell, or by the engine at the end of the run's round, of the cell the flow names for what it asks;
-/// each at a place of its own, in the order given, and each also written, as changing nothing, as a version of that
-/// cell's questions in the words of their file.
+/// Records each of these questions, asked, asked anew or withdrawn, as a version of it in the questions of this cell,
+/// brought by the run's return, or asked by the engine (`engine`) with the run's round or as the run finished: each at
+/// a place of its own, in the order given, and each also written, as changing nothing, as a version of that cell's
+/// questions in the words of their file. Which cell it is asked in is the caller's: an agent's questions are its
+/// cell's, and the engine asks where the flow says.
 pub(crate) fn record(flow: &Compiled, work: &mut Work, run: RunId, cell: &CellId, engine: bool, asked: &[Question]) {
-    let cell = match (engine, &flow.engine_asks_in) {
-        (true, Some(named)) => named,
-        _ => cell,
-    };
     for question in asked {
-        // The version it replaces, or withdraws: its latest before this one, by its number.
-        let was = (work.records.questions.iter().rev())
-            .find(|q| q.name == question.name())
-            .and_then(|q| number_of(flow, &work.records, &q.cell, q.at));
-        let at = work.tick();
-        work.records.questions.push(Questioned {
-            name: question.name().to_string(),
-            cell: cell.clone(),
-            run,
-            engine,
-            waits: matches!(question, Question::Asked { waits: true, .. }),
-            withdrawn: matches!(question, Question::Withdrawn { .. }),
-            at,
-        });
-        if let Some(block) = questions_of(flow, cell) {
-            let number = work.records.next_number([block]);
-            let content = entry(&flow.blocks[block].writes, question, number, was);
-            write(work, block, content, false);
+        version(flow, work, run, cell, engine, question);
+    }
+}
+
+/// Records the question as a version of it in the questions of this cell, as [`record`] does: its place.
+fn version(flow: &Compiled, work: &mut Work, run: RunId, cell: &CellId, engine: bool, question: &Question) -> Seq {
+    // The version it replaces, or withdraws: its latest before this one, by its number.
+    let was = (work.records.questions.iter().rev())
+        .find(|q| q.name == question.name())
+        .and_then(|q| number_of(flow, &work.records, &q.cell, q.at));
+    let at = work.tick();
+    work.records.questions.push(Questioned {
+        name: question.name().to_string(),
+        cell: cell.clone(),
+        run,
+        engine,
+        waits: matches!(question, Question::Asked { waits: true, .. }),
+        withdrawn: matches!(question, Question::Withdrawn { .. }),
+        at,
+    });
+    if let Some(block) = questions_of(flow, cell) {
+        let number = work.records.next_number([block]);
+        let content = entry(&flow.blocks[block].writes, question, number, was);
+        write(work, block, content, false);
+    }
+    at
+}
+
+/// Asks the owner, as the run finishes having written these blocks, the question each test of an answer names that
+/// reads one of them, in the words the test gives ([`Compiled::question_words`]): in the questions of the cell the test
+/// names, under the question's name, not waited for, and recommending the option the test looks for, so that the
+/// answer the test looks for runs no cell and any other runs that cell to change what it wrote. It is asked anew on
+/// each version written, whether or not the version changes its meaning, since the test takes only a question asked
+/// after the latest version of each block it reads. Nothing withdraws it: a later version is asked of anew. It is kept
+/// as asked with the work ([`Work::asked_at_finish`]), so that it reads as it was asked whatever the flow says later.
+pub(crate) fn of_tests(flow: &Compiled, work: &mut Work, run: RunId, written: &[BlockId]) {
+    for (test, words) in &flow.question_words {
+        // Every test with words is a test of an answer the flow declares, which names its question.
+        let Some(test) = flow.flow.tests().get(test) else {
+            continue;
+        };
+        let Some(answer) = &test.answer else {
+            continue;
+        };
+        if !test.reads.iter().any(|block| written.contains(block)) {
+            continue;
         }
+        let options = (words.options.iter())
+            .map(|option| Way {
+                does: option.does.clone(),
+                follows: option.follows.clone(),
+            })
+            .collect();
+        let question = Question::Asked {
+            name: answer.question.clone(),
+            waits: false,
+            recommends: Some(answer.option),
+            ask: words.ask.clone(),
+            options,
+            about: None,
+            reasons: BTreeMap::new(),
+        };
+        let at = version(flow, work, run, &answer.cell, true, &question);
+        work.asked_at_finish.insert(at, question);
     }
 }
 

@@ -3,6 +3,7 @@
 //! subject, so that a new test goes into the module of what it tests.
 
 mod actors;
+mod asked_at_finish;
 mod bridge_and_refusals;
 mod cache_written;
 mod changes;

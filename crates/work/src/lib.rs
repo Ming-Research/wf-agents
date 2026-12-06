@@ -57,6 +57,10 @@ pub struct Work {
     /// What came back at the end of each round that ended while its run was open, by its run and its number in the
     /// run, the first being one. A round that ended after its run was abandoned has none: what came back was dropped.
     pub back: BTreeMap<(RunId, usize), Back>,
+    /// What the engine asked the owner as a run finished, by the place of the version of the question it is: the
+    /// question a test of an answer names, in the words the test gave as it was asked, which no return holds. What it
+    /// asks as a round ends is kept with what came back from the round.
+    pub asked_at_finish: BTreeMap<Seq, Question>,
     /// What each halt is.
     pub halts: BTreeMap<HaltId, Halt>,
     /// The result of each halt that has one, but of a call of a tool whose results are not kept once the work was read
@@ -202,6 +206,7 @@ impl Work {
             given,
             filled,
             back,
+            asked_at_finish,
             halts,
             results,
             made_again,
@@ -237,6 +242,7 @@ impl Work {
             given: given.clone(),
             filled: filled.clone(),
             back: back.clone(),
+            asked_at_finish: asked_at_finish.clone(),
             halts: halts.clone(),
             results: results.clone(),
             made_again: made_again.clone(),
@@ -736,10 +742,11 @@ impl Question {
 }
 
 impl Work {
-    /// What the version of a question asks and its options, or why it was withdrawn: of what the engine asked beside
-    /// the return of the last round of its run to end before the version was written; of what the agent said, as the
-    /// latest return of the run up to that round that wrote it ([`Work::asked_by`]), since a return completes the one
-    /// sent back before it. None where no return holds a question of the name.
+    /// What the version of a question asks and its options, or why it was withdrawn: of what the engine asked as a
+    /// run finished, as it was kept then ([`Work::asked_at_finish`]); of what it asked otherwise, beside the return of
+    /// the last round of its run to end before the version was written; of what the agent said, as the latest return
+    /// of the run up to that round that wrote it ([`Work::asked_by`]), since a return completes the one sent back
+    /// before it. None where nothing holds a question of the name.
     pub fn question(&self, version: &decide::Questioned) -> Option<&Question> {
         let r = &self.records;
         let round = (r.returned.iter())
@@ -747,6 +754,9 @@ impl Work {
             .count();
         if !version.engine {
             return self.asked_by(version.run, round, &version.name);
+        }
+        if let Some(asked) = self.asked_at_finish.get(&version.at) {
+            return Some(asked);
         }
         match self.back.get(&(version.run, round))? {
             Back::Returned { engine, .. } => engine.iter().rev().find(|q| q.name() == version.name),

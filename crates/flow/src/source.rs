@@ -58,6 +58,12 @@ pub fn waits_file() -> String {
     format!("../{}/{}", agents::AGENTS_DIR, agents::WAITS_FILE)
 }
 
+/// The path, from a flow's directory, of the file beside the flows of what the engine itself asks the owner, whose
+/// question of a protected change has a name no test of an answer may give: [`agents::ASKS_FILE`] in `agents/`.
+pub fn asks_file() -> String {
+    format!("../{}/{}", agents::AGENTS_DIR, agents::ASKS_FILE)
+}
+
 /// The path, from a flow's directory, of the file beside the flows of what the engine's act of this name writes:
 /// `agents/acts/<act>.toml`. Where it says `ends_work = true`, a cell the act carries out ends its work as its run
 /// finishes; where it says nothing of it, or the flow's files hold no such file, the act ends no work.
@@ -570,14 +576,19 @@ pub struct TestFile {
     pub question: Option<QuestionFile>,
 }
 
-/// The question a test of an answer reads, as its file writes it: the question's name, the cell that asks it, and the
-/// option, counted from one, that the owner's answer takes. The option is read as any whole number, so that one that is
-/// not positive is a fault of the definition, not of its shape.
+/// The question a test of an answer reads, as its file writes it: the question's name, the cell in whose questions it
+/// is asked, the option, counted from one, that the owner's answer takes, and the words the engine asks it in: what it
+/// asks, `ask`, and its options, each what the work does by it and what follows from it. The engine asks it, never the
+/// cell's agent (design document `data-and-context`, 34). The option is read as any whole number, and the words as
+/// written or not, so that an option that is none of the question's and words left out are faults of the definition,
+/// not of its shape.
 #[derive(Clone, Debug, Deserialize)]
 pub struct QuestionFile {
     pub name: String,
     pub asked_by: String,
     pub option: i64,
+    pub ask: Option<String>,
+    pub options: Option<Vec<agents::AskOption>>,
 }
 
 /// The file of one cell.

@@ -307,7 +307,8 @@ CREATE TABLE written (
 
 -- A version of a question put to the owner, named by its place: its name, the cell it belongs to, the run whose return
 -- brought it, whether the engine itself asked it rather than the run's agent, whether its cell waits for the answer, and
--- whether it withdraws the question. What it asks is kept with what came back from the run's round.
+-- whether it withdraws the question. What it asks is kept with what came back from the run's round, or, of a question
+-- the engine asked as the run finished, in `asked_at_finish`.
 CREATE TABLE questions (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -319,6 +320,17 @@ CREATE TABLE questions (
     withdrawn INTEGER NOT NULL CHECK (withdrawn IN (0, 1)),
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, run) REFERENCES started (work, run)
+);
+
+-- What a version of a question asks (`at`, its place in `questions`) where the engine asked it as a run finished: the
+-- question a test of an answer of the work's flow names, as JSON, in the words the test gave then, its options and the
+-- option it recommends.
+CREATE TABLE asked_at_finish (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    question TEXT NOT NULL, -- Hidden from agents.
+    PRIMARY KEY (work, at),
+    FOREIGN KEY (work, at) REFERENCES questions (work, at)
 );
 
 -- The owner answered a version of a question, taking an option counted from one, and said why where `why` is not

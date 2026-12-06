@@ -1,9 +1,4 @@
-# The question about it is the one P2's condition reads (`tests/followed.toml`), by its name and its first option, so
-# the words that tell the writer of a draft how to ask give both. The work does not wait for the answer, so that the
-# items are kept by the policy in force until the owner answers; and the question recommends the first option, so that
-# the answer "do not follow" is the one that runs the writer again.
+# The engine asks the owner whether the work is to follow each version of it, in the words of the test that P2's
+# condition names (`tests/followed.toml`).
 what = "The whole new policy, waiting for the owner's answer to whether the work is to follow it: what goes first and what can wait for now, each with its reason, in at most fifty lines."
 shown = true
-words = '''
-`policy_draft`: ask the owner whether the work is to follow it in a question named `follow`, which you do not wait for,
-with two options in this order: "follow" and "do not follow", recommending the first.'''

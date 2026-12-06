@@ -20,9 +20,9 @@ order = ["S1", "L1", "P1", "P2", "K1"]
 data = ["start", "main", "tree", "session", "happened", "talks", "architects"]
 
 # What the item's card shows the owner of the work, in this order: what the work does now and the rounds it ran; the
-# policy and, while P1's question is not answered, its draft, its question and the owner's words to it; the notes,
-# which the architect keeps for its own use and the owner reads (principle what-an-agent-keeps-is-readable); and the
-# item's talk. The page shows what this names, and names no datum of its own.
+# policy and, while the question about its draft is not answered, the draft, P1's questions and the owner's words to
+# P1; the notes, which the architect keeps for its own use and the owner reads (principle
+# what-an-agent-keeps-is-readable); and the item's talk. The page shows what this names, and names no datum of its own.
 card = ["@now", "@rounds", "policy", "policy_draft", "p1_questions", "p1_words", "notes", "@talk"]
 
 # The engine's tools every agent cell of the flow may ask for, each defined once in `../agents/tools/`. The form of a

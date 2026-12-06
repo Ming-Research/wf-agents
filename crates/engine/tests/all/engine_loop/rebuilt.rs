@@ -10,6 +10,7 @@ fn rebuilt(work: &Work) -> Work {
         given: work.given.clone(),
         filled: work.filled.clone(),
         back: work.back.clone(),
+        asked_at_finish: work.asked_at_finish.clone(),
         halts: work.halts.clone(),
         results: work.results.clone(),
         made_again: work.made_again.clone(),

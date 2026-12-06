@@ -363,6 +363,63 @@ fn a_question_that_recommends_none_of_its_options_or_has_the_name_of_the_engine_
     );
 }
 
+/// The architect's flow as the repository defines it, compiled against what the engine has for it.
+fn architect() -> Compiled {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/architect");
+    let source = flow::read(&dir).expect("the architect's flow is read");
+    let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
+    let has = flow::Has {
+        sources: names(&[
+            "answer",
+            "architects",
+            "happened",
+            "main",
+            "session",
+            "start",
+            "talks",
+            "tree",
+            "words",
+        ]),
+        acts: names(&["place", "adopt"]),
+        tools: names(&["act", "look", "query", "version"]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).unwrap_or_else(|faults| {
+        panic!(
+            "the architect's flow does not compile: {}",
+            test_support::short(&faults)
+        )
+    })
+}
+
+// The question a test of an answer names is the engine's to ask from the first round of the cell it is asked in, before
+// the engine has asked it once: a return of the architect's P1 that asks or withdraws `follow`, the question of the
+// test `followed`, is found to take its name, whatever its form. Fails where only the engine's question of a protected
+// change is refused as the return is read, so that P1's first draft could ask `follow` itself.
+#[test]
+fn a_question_a_test_of_an_answer_names_is_found_taken_before_the_engine_first_asks_it() {
+    let flow = architect();
+    let p1 = (flow.cells.iter())
+        .find(|c| c.id.as_str() == "P1")
+        .expect("the cell P1");
+    let option = json!([{"does": "Follow", "follows": "it is the policy"}, {"does": "Do not", "follows": "it is not"}]);
+    let r = json!({"outcome": {
+        "dealt_with": ["policy_change"],
+        "outputs": {
+            "policy_draft": "Red items first.",
+            "p1_questions": [
+                {"name": "follow", "waits": false, "recommends": 1, "ask": "Follow it?", "options": option},
+                {"name": "follow", "withdrawn": "Drafted anew."},
+            ],
+        },
+    }});
+    let found = came(&r, &flow, p1, &beside()).expect("it is read").came.found;
+    let taken = Unmet::QuestionTaken {
+        name: "follow".to_string(),
+    };
+    assert_eq!(found, [taken.clone(), taken]);
+}
+
 // Why a return says the work changes each file the project protects is taken from the return that does the cell's
 // work, as it wrote it, for the engine's look at the branch; a return that only asks for tools cannot say it.
 #[test]

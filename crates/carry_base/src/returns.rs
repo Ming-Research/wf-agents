@@ -307,7 +307,7 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
             questions,
             observations: outcome.observations,
         });
-        self::questions(&came.said.questions, words, &mut found);
+        self::questions(&came.said.questions, flow, words, &mut found);
     }
     if let Some(tools) = r.tools {
         came.asks = asks(tools, cell, &mut found, words)?;
@@ -324,11 +324,14 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
 }
 
 /// What is wrong with the questions the return asks that its reading sees, in the order it wrote them: one that
-/// recommends none of its options, or has none; and one with the name of the question the engine itself asks.
-fn questions(asked: &[Question], words: &Agents, found: &mut Vec<Unmet>) {
+/// recommends none of its options, or has none; and one with the name of a question the engine itself asks, of a
+/// protected change or of a test of an answer of the flow, which is the engine's from before it is first asked.
+fn questions(asked: &[Question], flow: &Compiled, words: &Agents, found: &mut Vec<Unmet>) {
+    let of_tests =
+        |name: &str| (flow.flow.tests().values()).any(|t| t.answer.as_ref().is_some_and(|a| a.question == name));
     for question in asked {
         let name = || question.name().to_string();
-        if question.name() == words.asks.protected.name {
+        if question.name() == words.asks.protected.name || of_tests(question.name()) {
             found.push(Unmet::QuestionTaken { name: name() });
             continue;
         }

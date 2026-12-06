@@ -650,7 +650,10 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                     .find(|s| s.run == run)
                     .map(|s| s.cell.clone());
                 if let Some(cell) = cell {
-                    asked::record(flow, work, run, &cell, true, &came.engine);
+                    // default: a flow that names no cell for what the engine asks has it asked in the cell of the
+                    // round it was found at.
+                    let asks_in = flow.engine_asks_in.as_ref().unwrap_or(&cell);
+                    asked::record(flow, work, run, asks_in, true, &came.engine);
                 }
                 let back = Back::Returned {
                     dealt_with,
@@ -1392,11 +1395,12 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
 /// Takes the run's return, which met everything the flow requires: the calls it asks for are made, and the run
 /// finishes, recording what it dealt with, the blocks it wrote and their content under the place of the finish, of the
 /// cell's words its answer in them ([`spoken::entry`]), and then the questions it asks, asks anew or withdraws, each a
-/// version of its own and of its cell's questions. A run kept from before a return that asks ended its run made all
-/// its calls at once as it was taken, and rested at them, unless the owner's word at the limit of calls was asked for
-/// first: such a run finishes making none again, or all it asked for where it made none, and its cell is owed those it
-/// made. The run keeps, as it finishes, the observations
-/// its returns said that it keeps (crate `work`, module `observations`). A run that dealt with something writes that
+/// version of its own and of its cell's questions, and after them the question of each test of an answer that reads a
+/// block it wrote, which the engine asks ([`asked::of_tests`]). A run kept from before a return that asks ended its run
+/// made all its calls at once as it was taken, and rested at them, unless the owner's word at the limit of calls was
+/// asked for first: such a run finishes making none again, or all it asked for where it made none, and its cell is owed
+/// those it made. The run keeps, as it finishes, the observations its returns said that it keeps (crate `work`, module
+/// `observations`). A run that dealt with something writes that
 /// its cell has handed its work in, where the cell has a datum of that ([`handed_in`]). What the run returns is what
 /// its returns come to taken together (`run::together`): of each block it writes, its content is the latest return's
 /// that wrote it, and so is each question it asks.
@@ -1468,6 +1472,7 @@ fn finish(
         .find(|s| s.run == run)
         .map(|s| s.cell.clone());
     let handed_in = !dealt_with.is_empty();
+    let written: Vec<BlockId> = writes.iter().map(|w| w.block.clone()).collect();
     work.records.finished.push(Finished {
         run,
         at,
@@ -1480,10 +1485,14 @@ fn finish(
     if handed_in && let Some(cell) = &cell {
         handed_in::tell(flow, work, cell);
     }
-    if !questions.is_empty()
-        && let Some(cell) = cell
-    {
-        asked::record(flow, work, run, &cell, false, &questions);
+    let asked_before = work.records.questions.len();
+    if let Some(cell) = &cell {
+        asked::record(flow, work, run, cell, false, &questions);
+    }
+    // After the run's own questions, the engine asks the question of each test of an answer that reads a block the run
+    // wrote.
+    asked::of_tests(flow, work, run, &written);
+    if work.records.questions.len() > asked_before {
         asked::tell(flow, work);
     }
 }

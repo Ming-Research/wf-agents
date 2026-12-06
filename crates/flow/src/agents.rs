@@ -2148,7 +2148,7 @@ pub struct AskProtected {
 }
 
 /// An option of a question the engine asks: what the work does by it, and what follows from it.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct AskOption {
     pub does: String,
     pub follows: String,

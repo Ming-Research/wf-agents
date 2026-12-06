@@ -1,8 +1,10 @@
 # The questions a cell asks the owner and the owner's answers: a datum of each cell that may ask, which it writes and
 # watches (design document `data-and-context`, 30). Its versions are the engine's: a question as the run that asks it,
-# asks it anew or withdraws it finishes, or as the engine asks it (in the questions of the cell its flow names), each
-# new to no cell; an answer as the owner answers a version of a question, new to the cells that watch the datum only
-# where it changes the option the work goes by. A cell that writes it in `outputs` asks the owner: `words` is told to
+# asks it anew or withdraws it finishes, or as the engine asks it, what it finds of a work in the questions of the cell
+# its flow names, and the question a test of an answer names, in the words the test gives, in the questions of the cell
+# the test names as a run that wrote a block the test reads finishes (34), each new to no cell; an answer as the owner
+# answers a version of a question, new to the cells that watch the datum only where it changes the option the work
+# goes by. A cell that writes it in `outputs` asks the owner: `words` is told to
 # it, after the list of what it returns, with `words_if_marked` after them where it has a block it hands in every time,
 # and `[shape]` is what the form of its line holds it to.
 name = "{cell}_questions"

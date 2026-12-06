@@ -1672,8 +1672,33 @@ fn words(what: &FaultKind, field: &str) -> String {
             format!("the test {test} names a question of {cell}, which is no cell of the order that asks the owner")
         }
         F::NoSuchOption { test, option } => {
-            format!("the test {test} looks for option {option}, and options are counted from one")
+            format!("the test {test} looks for option {option}, which is none of its question's, counted from one")
         }
+        F::QuestionUnworded { test } => format!(
+            "the test {test} looks for an answer and gives no words of its question: it has no ask, or no options"
+        ),
+        F::TooFewOptions { test, options } => {
+            format!("the test {test} gives its question {options} options, and a question is a choice of two or more")
+        }
+        F::NotWrittenByAsker { test, block, cell } => format!(
+            "the test {test} reads {block}, which {cell}, whose question it names, does not write: the answer that \
+             asks for a change would run a cell that could not make it"
+        ),
+        F::AnswerReadsOutside { test, block } => format!(
+            "the test {test} reads {block}, which a person or a source outside the work writes: no run finishes having \
+             written it, so its question would not be asked"
+        ),
+        F::QuestionNamedTwice { test, question, also } => {
+            format!("the test {test} names the question {question}, which the test {also} names as well")
+        }
+        F::ProtectedQuestion { test, question } => format!(
+            "the test {test} names the question {question}, which is the name of the question the engine asks of a \
+             change to the paths a project protects"
+        ),
+        F::AnswerRequired { test } => format!(
+            "the cell requires the test {test}, of an answer: its question does not wait, so a precondition on it \
+             would hold the work while the question says the work goes on"
+        ),
         F::UnusedTest { test } => format!("no cell uses the test {test}"),
         F::TestOnOwnOutput { test, block } => format!(
             "the test {test} reads {block}, which the cell itself writes: the cell would decide by what it writes itself \

@@ -505,6 +505,14 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     })? {
         out.back.insert(round, parse("back", &back)?);
     }
+    for (at, question) in rows(
+        db,
+        "SELECT at, question FROM asked_at_finish WHERE work = ?1",
+        w,
+        |row| Ok((Seq(row.get(0)?), row.get::<_, String>(1)?)),
+    )? {
+        out.asked_at_finish.insert(at, parse("asked_at_finish", &question)?);
+    }
 
     for (call, what) in rows(db, "SELECT halt, what FROM halts WHERE work = ?1", w, |row| {
         Ok((HaltId(row.get(0)?), row.get::<_, String>(1)?))
@@ -1105,6 +1113,9 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work, not_kept: &B
     let given_rounds = gained("given", &held.given, &given.given, round_entry)?;
     let filled = grown("filled", &held.filled, &given.filled, |f| Entry::At(f.at))?;
     let back = gained("back", &held.back, &given.back, round_entry)?;
+    let asked_at_finish = gained("asked_at_finish", &held.asked_at_finish, &given.asked_at_finish, |at| {
+        Entry::At(*at)
+    })?;
     let calls = gained("halts", &held.halts, &given.halts, |c| Entry::Halt(*c))?;
     let results = gained("results", &held.results, &given.results, |c| Entry::Halt(*c))?;
     let results = (results.into_iter()).filter(|(call, _)| !of_tool_not_kept(given, **call, not_kept));
@@ -1294,6 +1305,14 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work, not_kept: &B
             "INSERT INTO questions (work, at, name, cell, run, engine, waits, withdrawn) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![w, q.at.0, q.name, q.cell.0, q.run.0, q.engine, q.waits, q.withdrawn],
+        )?;
+    }
+    // What the engine asked as a run finished after the version of the question it is, which it names.
+    for (at, question) in asked_at_finish {
+        execute(
+            db,
+            "INSERT INTO asked_at_finish (work, at, question) VALUES (?1, ?2, ?3)",
+            params![w, at.0, json("asked_at_finish", question)?],
         )?;
     }
     for a in answers {

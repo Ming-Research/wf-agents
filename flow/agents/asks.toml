@@ -1,5 +1,6 @@
 # What the engine itself asks the owner, from what it finds of a work. None of it is an agent's word, and it recommends
-# the option `merges` names (principle a-question-is-a-choice).
+# the option `merges` names (principle a-question-is-a-choice). The engine also asks the question each test of an
+# answer names, in the words the test's own file gives (`tests/` of a flow); no test may give the name of this one.
 
 # Asked where the work's own change touches a path the project's declaration protects (`[protected]`), of each file of
 # it whose change the owner has not let merge by the option `merges` names: by the check before the merge, which does

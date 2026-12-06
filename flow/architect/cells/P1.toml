@@ -1,8 +1,9 @@
 # Why this cell exists: so that the policy changes only when a change is asked for, and only as the owner says. It
-# drafts the whole new policy and asks the owner whether the work is to follow it; the draft becomes the policy at P2
-# once the owner answers so. The work does not wait for the answer: only the draft taking effect needs it, and P2 waits
-# for it, while K1 goes on keeping the items by the policy in force. The policy is a datum of the system, not a file of
-# the repository, so the question is this cell's own.
+# drafts the whole new policy; as its run finishes, the engine asks the owner in this cell's questions whether the work
+# is to follow the draft, in the words of the test P2's condition names (`tests/followed.toml`), and the draft becomes
+# the policy at P2 once the owner answers so. The work does not wait for the answer: only the draft taking effect needs
+# it, and P2 waits for it, while K1 goes on keeping the items by the policy in force. The question is asked in this
+# cell's questions, so that the answer not to follow runs this cell, which can change the draft.
 title = "Draft the policy"
 kind = "agent"
 line = "project_architect"
@@ -13,20 +14,21 @@ takes_slot = false
 task = '''
 Bring the policy up to date for what `policy_change` asks. Read the policy, and look at the items the change touches.
 Write in `policy_draft` the whole new policy: what goes first and what can wait for now, each with its reason, in at
-most fifty lines. Ask the owner whether the work is to follow this draft. Where the owner answers no, or writes to
-you, change the draft as the owner says and ask again.
+most fifty lines. The owner is asked whether the work is to follow each draft you hand in; where the owner answers
+not to, or writes to you, change the draft as the owner says.
 '''
 watches = ["policy_change", "p1_questions", "p1_words"]
 reads = ["policy", "notes", "policy_draft"]
 outputs = ["policy_draft", "p1_questions", "p1_words"]
 
 # What the cell does when each datum it watches is new; a datum with none is the task's alone. An answer runs this cell
-# only where it takes another option than its question recommends (decision
-# an-answer-that-changes-nothing-runs-no-cell), which is "do not follow", as the question recommends to follow; what it
-# does for its questions says what to do for each answer all the same.
+# only where it changes the option the work goes by (decision an-answer-that-changes-nothing-runs-no-cell): "Do not
+# follow", which the engine's question does not recommend, and "Follow" given after it to the same version. What it does
+# for its questions says what to do for each: a draft handed in again, even unchanged, is a new version the engine asks
+# about anew, which would undo the answer to follow it.
 [do]
 policy_change = """Draft the policy anew for what it asks."""
-p1_questions = """The owner answered: where the answer is no, change the draft as the owner's words say, and ask again; where it is to follow, change nothing."""
+p1_questions = """The owner answered: where the answer to `follow` is not to follow the draft, change it as the owner's words say; where it is to follow, hand in nothing."""
 p1_words = """The owner wrote to you about the draft: answer, and change the draft where the owner asks."""
 
 [kinds]

@@ -51,11 +51,15 @@ export function flowsCounted(n: number): string {
 }
 
 /// A named test by its attributes, as its file writes them: a test of content or of an answer has no `is`, and only a
-/// test of an answer has a `question`, its keys in a table.
+/// test of an answer has a `question`, its keys in a table, what it asks in quotes and each option by what it does.
 export function readsWords(test: Test): string {
   const is = test.is === null ? '' : `, is ${test.is}`;
   const q = test.question;
-  const question = q === undefined ? '' : `, question {name ${q.name}, asked_by ${q.askedBy}, option ${q.option}}`;
+  const options = q === undefined ? '' : listed(q.options.map((o) => o.does));
+  const question =
+    q === undefined
+      ? ''
+      : `, question {name ${q.name}, asked_by ${q.askedBy}, option ${q.option}, ask "${q.ask}", options ${options}}`;
   return `kind ${snake(test.kind)}, reads ${listed(test.reads)}${is}${question}`;
 }
 
@@ -279,7 +283,21 @@ export function faultWords(fault: Fault): string {
     case 'noAskingCell':
       return `The test ${w.test} names a question of ${w.cell}, which is no cell of the order that asks the owner.`;
     case 'noSuchOption':
-      return `The test ${w.test} looks for option ${w.option}, and options are counted from one.`;
+      return `The test ${w.test} looks for option ${w.option}, which is none of its question's, counted from one.`;
+    case 'questionUnworded':
+      return `The test ${w.test} looks for an answer and gives no words of its question: it has no ask, or no options.`;
+    case 'tooFewOptions':
+      return `The test ${w.test} gives its question ${w.options} options, and a question is a choice of two or more.`;
+    case 'notWrittenByAsker':
+      return `The test ${w.test} reads ${w.block}, which ${w.cell}, whose question it names, does not write: the answer that asks for a change would run a cell that could not make it.`;
+    case 'answerReadsOutside':
+      return `The test ${w.test} reads ${w.block}, which a person or a source outside the work writes: no run finishes having written it, so its question would not be asked.`;
+    case 'questionNamedTwice':
+      return `The test ${w.test} names the question ${w.question}, which the test ${w.also} names as well.`;
+    case 'protectedQuestion':
+      return `The test ${w.test} names the question ${w.question}, which is the name of the question the engine asks of a change to the paths a project protects.`;
+    case 'answerRequired':
+      return `The cell requires the test ${w.test}, of an answer: its question does not wait, so a precondition on it would hold the work while the question says the work goes on.`;
     case 'unusedTest':
       return `No cell uses the test ${w.test}.`;
     case 'testOnOwnOutput':

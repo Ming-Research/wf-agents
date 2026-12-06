@@ -23,6 +23,10 @@ The engine writes `asked`: `waiting` while a question of the work has no answer 
 The act `adopt` writes, as its cell's output, the version of the block its cell watches that its run began from, and names the owner's answer that its cell's test of an answer reads.
 - rejected: an agent proposed that the cell that drafts the text write it as the text in force once the owner answers to follow it; the owner rejected it, because copying a text exactly is what a program does without fault, and an engine step is a cell the owner sees on the chart.
 
+### decision the-engine-asks-the-question-a-test-of-an-answer-names
+The engine asks the question a test of an answer names, in the test's words, as each run that wrote a block it reads finishes, not waited for and recommending the option the test looks for.
+- rejected: an agent proposed that the cell that drafts the text ask the question itself; the owner rejected it, because the test then holds only where the agent names the question and orders and recommends its options exactly, and a slip goes unseen.
+
 ### decision a-question-says-whether-its-cell-waits
 A question says whether its cell waits for the answer, which holds the work at that cell; one that does not lets the work go on by the option it recommends; a cell has no other way to stop for him.
 - replaced: A confidence from one to five on each question, with four and five letting the work go on, was on main; the owner changed it, because four and five came down to stop or not anyway, and the agent can say itself whether to stop.

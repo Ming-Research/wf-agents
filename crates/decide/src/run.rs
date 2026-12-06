@@ -509,7 +509,8 @@ pub enum Unmet {
     /// The return names a block as written with its meaning unchanged, and that is none of the blocks its cell writes.
     /// (Named, and a block of the cell's, it changes nothing when it is not written: no return is sent back for it.)
     UnchangedNotWritten { block: BlockId },
-    /// The return writes a question of this name that is not its cell's own: another cell's, or one the engine asked.
+    /// The return writes a question of this name that is not its cell's own: another cell's, or one the engine asks,
+    /// whether or not it has asked it yet.
     QuestionTaken { name: String },
     /// The return withdraws a question of this name that is none of its cell's that stands.
     NoSuchQuestion { name: String },

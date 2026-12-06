@@ -9,6 +9,8 @@ use decide::{Condition as Applies, FlowFault, TestName};
 use flow::{CardEntry, Compiled, FaultKind, Kind as CellKind, TestKind as KindOfTest};
 use serde::{Deserialize, Serialize};
 
+use crate::works::WayPage;
+
 /// What `GET /api/v1/flows/{name}` answers: the definition of a flow, and where an engine runs, which version of the
 /// flow it runs on beside whether the files of the directory shown still make that version.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -190,14 +192,17 @@ pub struct Test {
     pub question: Option<TestQuestion>,
 }
 
-/// The question a test of an answer reads, as its file writes it: its name, the cell that asks it, and the option the
-/// owner's answer takes, counted from one.
+/// The question a test of an answer reads, as its file writes it: its name, the cell in whose questions it is asked,
+/// the option the owner's answer takes, counted from one, and the words the engine asks it in: what it asks, and its
+/// options.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TestQuestion {
     pub name: String,
     pub asked_by: String,
     pub option: u64,
+    pub ask: String,
+    pub options: Vec<WayPage>,
 }
 
 /// How the blocks a named test reads make it hold: when every one, at least one, or none has the value it looks for;
@@ -914,10 +919,45 @@ pub enum What {
         test: String,
         cell: String,
     },
-    /// A test of an answer looks for this option, and options are counted from one.
+    /// A test of an answer looks for this option, which is none of its question's, counted from one.
     NoSuchOption {
         test: String,
         option: i64,
+    },
+    /// A test of an answer gives no words of its question: no `ask`, or no `options`.
+    QuestionUnworded {
+        test: String,
+    },
+    /// A test of an answer gives its question this many options, fewer than two.
+    TooFewOptions {
+        test: String,
+        options: usize,
+    },
+    /// A test of an answer reads a block that the cell whose question it names does not write.
+    NotWrittenByAsker {
+        test: String,
+        block: String,
+        cell: String,
+    },
+    /// A test of an answer reads a block that a person or a source outside the work writes.
+    AnswerReadsOutside {
+        test: String,
+        block: String,
+    },
+    /// A test of an answer names a question that the test `also` names as well.
+    QuestionNamedTwice {
+        test: String,
+        question: String,
+        also: String,
+    },
+    /// A test of an answer names the question the engine asks of a change to the paths a project protects.
+    ProtectedQuestion {
+        test: String,
+        question: String,
+    },
+    /// A cell's precondition is a test of an answer.
+    AnswerRequired {
+        test: String,
     },
     UnusedTest {
         test: String,
@@ -1138,11 +1178,20 @@ impl Test {
             },
             reads: names(&test.reads),
             is: test.is.clone(),
-            question: (test.answer.as_ref()).map(|answer| TestQuestion {
-                name: answer.question.clone(),
-                asked_by: answer.cell.to_string(),
-                option: answer.option,
-            }),
+            question: (test.answer.as_ref())
+                .zip(compiled.question_words.get(name))
+                .map(|(answer, words)| TestQuestion {
+                    name: answer.question.clone(),
+                    asked_by: answer.cell.to_string(),
+                    option: answer.option,
+                    ask: words.ask.clone(),
+                    options: (words.options.iter())
+                        .map(|option| WayPage {
+                            does: option.does.clone(),
+                            follows: option.follows.clone(),
+                        })
+                        .collect(),
+                }),
         }
     }
 }
@@ -1268,6 +1317,13 @@ impl What {
             F::QuestionOfAnotherKind { test } => What::QuestionOfAnotherKind { test },
             F::NoAskingCell { test, cell } => What::NoAskingCell { test, cell },
             F::NoSuchOption { test, option } => What::NoSuchOption { test, option },
+            F::QuestionUnworded { test } => What::QuestionUnworded { test },
+            F::TooFewOptions { test, options } => What::TooFewOptions { test, options },
+            F::NotWrittenByAsker { test, block, cell } => What::NotWrittenByAsker { test, block, cell },
+            F::AnswerReadsOutside { test, block } => What::AnswerReadsOutside { test, block },
+            F::QuestionNamedTwice { test, question, also } => What::QuestionNamedTwice { test, question, also },
+            F::ProtectedQuestion { test, question } => What::ProtectedQuestion { test, question },
+            F::AnswerRequired { test } => What::AnswerRequired { test },
             F::UnusedTest { test } => What::UnusedTest { test },
             F::TestOnOwnOutput { test, block } => What::TestOnOwnOutput { test, block },
             F::TestNotWrittenBefore { test, block } => What::TestNotWrittenBefore { test, block },

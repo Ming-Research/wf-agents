@@ -24,8 +24,15 @@ describe('the words of the page', () => {
       'kind none_standing, reads [verdict, deep_verdict], is yes',
     );
     expect(readsWords(test('t', '', 'anyContent', ['acceptance'], null))).toBe('kind any_content, reads [acceptance]');
-    const answered = { ...test('t', '', 'answered', ['draft'], null), question: { name: 'go', askedBy: 'P1', option: 1 } };
-    expect(readsWords(answered)).toBe('kind answered, reads [draft], question {name go, asked_by P1, option 1}');
+    const options = [
+      { does: 'Go on', follows: 'the work goes on.' },
+      { does: 'Stop', follows: 'the work stops.' },
+    ];
+    const question = { name: 'go', askedBy: 'P1', option: 1, ask: 'Is the work to go on?', options };
+    const answered = { ...test('t', '', 'answered', ['draft'], null), question };
+    expect(readsWords(answered)).toBe(
+      'kind answered, reads [draft], question {name go, asked_by P1, option 1, ask "Is the work to go on?", options [Go on, Stop]}',
+    );
   });
 
   it('say the source outside that writes a block by its key', () => {
@@ -133,7 +140,14 @@ describe('the words of the page', () => {
     ).toBe('The test t names a question of K1, which is no cell of the order that asks the owner.');
     expect(
       faultWords({ file: 'tests/t.toml', field: 'question.option', what: { kind: 'noSuchOption', test: 't', option: 0 } }),
-    ).toBe('The test t looks for option 0, and options are counted from one.');
+    ).toBe("The test t looks for option 0, which is none of its question's, counted from one.");
+    expect(
+      faultWords({ file: 'tests/t.toml', field: 'question.ask', what: { kind: 'questionUnworded', test: 't' } }),
+    ).toBe('The test t looks for an answer and gives no words of its question: it has no ask, or no options.');
+    const twice = { kind: 'questionNamedTwice', test: 't', question: 'go', also: 's' } as const;
+    expect(faultWords({ file: 'tests/t.toml', field: 'question.name', what: twice })).toBe(
+      'The test t names the question go, which the test s names as well.',
+    );
     expect(
       faultWords({ file: 'judge.toml', field: 'must_write[1]', what: { kind: 'notAnOutput', block: 'plan' } }),
     ).toBe('The cell must write plan every time, but plan is not among the blocks it may write.');

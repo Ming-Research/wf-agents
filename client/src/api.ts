@@ -32,12 +32,15 @@ export interface Line {
 /// answered the question it names, asked about the latest version of each, with the option it names.
 export type TestKind = 'all' | 'any' | 'none' | 'noneStanding' | 'anyContent' | 'allContent' | 'answered';
 
-/// The question a test of an answer reads, as its file writes it: its name, the cell that asks it, and the option the
-/// owner's answer takes, counted from one.
+/// The question a test of an answer reads, as its file writes it: its name, the cell in whose questions it is asked,
+/// the option the owner's answer takes, counted from one, and the words the engine asks it in: what it asks, and its
+/// options.
 export interface TestQuestion {
   name: string;
   askedBy: string;
   option: number;
+  ask: string;
+  options: { does: string; follows: string }[];
 }
 
 /// A named test: the words shown for it, and what it holds on.
@@ -327,6 +330,13 @@ export type What =
   | { kind: 'questionOfAnotherKind'; test: string }
   | { kind: 'noAskingCell'; test: string; cell: string }
   | { kind: 'noSuchOption'; test: string; option: number }
+  | { kind: 'questionUnworded'; test: string }
+  | { kind: 'tooFewOptions'; test: string; options: number }
+  | { kind: 'notWrittenByAsker'; test: string; block: string; cell: string }
+  | { kind: 'answerReadsOutside'; test: string; block: string }
+  | { kind: 'questionNamedTwice'; test: string; question: string; also: string }
+  | { kind: 'protectedQuestion'; test: string; question: string }
+  | { kind: 'answerRequired'; test: string }
   | { kind: 'unusedTest'; test: string }
   | { kind: 'testOnOwnOutput'; test: string; block: string }
   | { kind: 'testNotWrittenBefore'; test: string; block: string }

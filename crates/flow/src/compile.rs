@@ -13,12 +13,13 @@ use decide::{Answer, BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsider
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::agents::{RuleSetFile, Tree, Waits};
+use crate::agents::{AskOption, Asks, RuleSetFile, Tree, Waits};
 use crate::outline::Renumbering;
 use crate::source::{
     BLOCKS_DIR, BlockDef, BlockFile, CELLS_DIR, CardPart, CellFile, ChangedBy, DATA_DIR, Effort, EveryAgentFile,
     FLOW_FILE, FlowDef, FlowFile, InputKind, Keys, Kind, LINES_DIR, LineFile, Listed, OF_A_CELL, QuestionFile,
-    RenumberingFile, Source, TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, act_file, rules_file, tree_file, waits_file,
+    RenumberingFile, Source, TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, act_file, asks_file, rules_file, tree_file,
+    waits_file,
 };
 
 /// A flow's definition compiled.
@@ -57,6 +58,10 @@ pub struct Compiled {
     /// The cell in whose questions the engine asks what it asks of a work (design document `data-and-context`, 34);
     /// none where the flow names none.
     pub engine_asks_in: Option<CellId>,
+    /// The words of the question each test of an answer names, by the test's name, as its file gives them: the engine
+    /// asks it in them, in the questions of the cell the test names, as a run finishes having written a block the test
+    /// reads (design document `data-and-context`, 34). Every test of an answer has its words.
+    pub question_words: BTreeMap<TestName, QuestionWords>,
     /// What every agent cell of the flow reads beside what its own file names, as `flow.toml` writes it
     /// (`[every_agent]`), for the page to show as written.
     pub every_agent: EveryAgent,
@@ -70,6 +75,14 @@ pub struct Compiled {
     /// What the flow's writer may want to change, and that does not stop the definition compiling, in the order of the
     /// cells.
     pub reminders: Vec<Reminder>,
+}
+
+/// The words of a question the engine asks for a test of an answer, as the test's file gives them: what it asks, and
+/// its options in their order, counted from one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuestionWords {
+    pub ask: String,
+    pub options: Vec<AskOption>,
 }
 
 /// A block an agent cell writes and is not given: it neither reads nor watches it, and it is no verdict the cell hands
@@ -733,8 +746,33 @@ pub enum FaultKind {
     /// A declared test of an answer names a question of this cell, which is no cell of the order that asks the owner:
     /// it has no file, or no block of the source of answers among its outputs.
     NoAskingCell { test: String, cell: String },
-    /// A declared test of an answer looks for this option, and options are counted from one.
+    /// A declared test of an answer looks for this option, which is none of its question's: options are counted from
+    /// one, up to as many as the question gives.
     NoSuchOption { test: String, option: i64 },
+    /// A declared test of an answer gives no words of its question: no `ask`, or no `options`. The engine asks the
+    /// question in those words, and could not ask it without them.
+    QuestionUnworded { test: String },
+    /// A declared test of an answer gives its question this many options, fewer than two: a question is a choice.
+    TooFewOptions { test: String, options: usize },
+    /// A declared test of an answer reads this block, which the cell whose question it names does not write: an answer
+    /// that asks for a change runs that cell, which could not make it.
+    NotWrittenByAsker { test: String, block: String, cell: String },
+    /// A declared test of an answer reads this block, which a person or a source outside the work writes: no run
+    /// finishes having written such a version, so its question would not be asked of it, and the test would not hold.
+    AnswerReadsOutside { test: String, block: String },
+    /// A declared test of an answer names this question, which the declared test `also` names as well: a question has
+    /// one name in a work, whatever cell it is asked in, and is asked in the words of one test.
+    QuestionNamedTwice {
+        test: String,
+        question: String,
+        also: String,
+    },
+    /// A declared test of an answer names this question, which is the name of the question the engine asks of a change
+    /// to the paths a project protects (`protected.name` of `agents/asks.toml`): a question has one name in a work.
+    ProtectedQuestion { test: String, question: String },
+    /// A cell's precondition is a test of an answer: its question does not wait for the answer, so a precondition on
+    /// it would hold the work while the question says the work goes on.
+    AnswerRequired { test: String },
     /// A declared test is used by no cell.
     UnusedTest { test: String },
     /// A cell's precondition is a test that reads a block the cell itself writes, or its condition one that reads a
@@ -886,6 +924,17 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
         card,
         root: parsed.root,
         engine_asks_in: parsed.engine_asks_in.as_ref().map(|c| CellId(c.clone())),
+        question_words: (flow_file.tests.iter())
+            .filter(|(_, test)| test.kind == TestKind::Answered)
+            .filter_map(|(name, test)| {
+                let question = test.question.as_ref()?;
+                let words = QuestionWords {
+                    ask: question.ask.clone()?,
+                    options: question.options.clone()?,
+                };
+                Some((TestName(name.clone()), words))
+            })
+            .collect(),
         every_agent: def.every_agent(),
         earlier_ids: (parsed.earlier_ids.iter())
             .map(|r| Renumbering {
@@ -1001,6 +1050,9 @@ struct Parsed {
     root: bool,
     /// The acts whose files beside the flows say that a cell they carry out ends its work (`ends_work = true`).
     ending: BTreeSet<String>,
+    /// The name of the question the engine asks of a change to the paths a project protects, as the file beside the
+    /// flows writes it; none where the flow's files hold no such file.
+    protected_question: Option<String>,
 }
 
 /// What `flow.toml` says of the flow as a whole beside its order, limits and groups: the engine's data it uses, the
@@ -1126,6 +1178,7 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
                 earlier_ids: whole.earlier_ids,
                 root: whole.root,
                 ending: files.ending,
+                protected_question: files.asks.map(|asks| asks.protected.name),
             })
         }
         parsed => {
@@ -1304,6 +1357,8 @@ struct Files {
     /// The design tree's rules as the engine carries them, which name the kinds of the tree's entries.
     tree: Option<Tree>,
     waits: Option<Waits>,
+    /// What the engine itself asks the owner, whose question of a protected change has a name of its own.
+    asks: Option<Asks>,
     /// The acts whose files say that a cell they carry out ends its work, each by its name.
     ending: BTreeSet<String>,
 }
@@ -1332,6 +1387,8 @@ impl Files {
                 read.tree = shape(&path, text, faults);
             } else if path == waits_file() {
                 read.waits = shape(&path, text, faults);
+            } else if path == asks_file() {
+                read.asks = shape(&path, text, faults);
             } else if let Some(act) = acted_by(&path)
                 && ends_work(&path, text, faults)
             {
@@ -1611,6 +1668,9 @@ struct Definition<'a> {
     engine_asks_in: Option<&'a str>,
     /// The acts whose files say that a cell they carry out ends its work.
     ending: &'a BTreeSet<String>,
+    /// The name of the question the engine asks of a change to the paths a project protects, where the flow's files
+    /// say it.
+    protected_question: Option<&'a str>,
 }
 
 /// What stands in the name every agent cell reads for each cell that has its own of a datum, the rest of the
@@ -1660,6 +1720,7 @@ impl<'a> Definition<'a> {
             card: &parsed.card,
             engine_asks_in: parsed.engine_asks_in.as_deref(),
             ending: &parsed.ending,
+            protected_question: parsed.protected_question.as_deref(),
         };
         let mut uses: BTreeMap<&'a str, Uses<'a>> = flow.blocks.keys().map(|b| (b.as_str(), Uses::default())).collect();
         for (place, id, file) in def.ordered() {
@@ -1958,7 +2019,7 @@ impl<'a> Definition<'a> {
                 faults.push(at(&field, what));
             }
             for (field, what) in self.check_question(test, declared) {
-                faults.push(at(field, what));
+                faults.push(at(&field, what));
             }
             if declared.kind == TestKind::NoneStanding {
                 for (i, block) in declared.reads.iter().enumerate() {
@@ -1979,39 +2040,117 @@ impl<'a> Definition<'a> {
         }
     }
 
-    /// The faults of the question a declared test reads, each with its field: a test of an answer names a question by
-    /// a name, of a cell of the order that asks the owner, with an option counted from one; a test of any other kind
-    /// names none.
-    fn check_question(&self, test: &str, declared: &TestFile) -> Vec<(&'static str, FaultKind)> {
+    /// The faults of the question a declared test reads, each with its field. A test of an answer names a question by a
+    /// name that no test before it names and that is not the name of the engine's question of a protected change, of
+    /// a cell of the order that asks the owner; it gives the question's words, at least two options, and looks for one
+    /// of them, counted from one; and that cell writes each block it reads, and no person or source outside the work
+    /// does, so that a run of that cell can change what the answer is about. A test of any other kind names none.
+    fn check_question(&self, test: &str, declared: &TestFile) -> Vec<(String, FaultKind)> {
         let named = || test.to_string();
         let Some(question) = &declared.question else {
             return match declared.kind {
-                TestKind::Answered => vec![("question", FaultKind::AnswerNamesNoQuestion { test: named() })],
+                TestKind::Answered => vec![(
+                    "question".to_string(),
+                    FaultKind::AnswerNamesNoQuestion { test: named() },
+                )],
                 _ => Vec::new(),
             };
         };
         if declared.kind != TestKind::Answered {
-            return vec![("question", FaultKind::QuestionOfAnotherKind { test: named() })];
+            return vec![(
+                "question".to_string(),
+                FaultKind::QuestionOfAnotherKind { test: named() },
+            )];
         }
         let mut found = Vec::new();
+        let mut at = |field: &str, what: FaultKind| found.push((field.to_string(), what));
+        // A test before it, in the order of the names, that names the same question.
+        let before = (self.flow.tests.iter())
+            .take_while(|(other, _)| other.as_str() < test)
+            .find(|(_, other)| {
+                let names = |q: &QuestionFile| q.name == question.name;
+                other.kind == TestKind::Answered && other.question.as_ref().is_some_and(names)
+            });
         if question.name.trim().is_empty() {
-            found.push(("question.name", FaultKind::AnswerNamesNoQuestion { test: named() }));
+            at("question.name", FaultKind::AnswerNamesNoQuestion { test: named() });
+        } else if let Some((also, _)) = before {
+            let what = FaultKind::QuestionNamedTwice {
+                test: named(),
+                question: question.name.clone(),
+                also: also.clone(),
+            };
+            at("question.name", what);
+        } else if self.protected_question == Some(question.name.as_str()) {
+            let what = FaultKind::ProtectedQuestion {
+                test: named(),
+                question: question.name.clone(),
+            };
+            at("question.name", what);
         }
-        if self.questions_of(&question.asked_by).is_none() {
+        let asks = self.questions_of(&question.asked_by).is_some();
+        if !asks {
             let what = FaultKind::NoAskingCell {
                 test: named(),
                 cell: question.asked_by.clone(),
             };
-            found.push(("question.asked_by", what));
+            at("question.asked_by", what);
         }
-        if question.option < 1 {
+        if question.ask.is_none() {
+            at("question.ask", FaultKind::QuestionUnworded { test: named() });
+        }
+        match &question.options {
+            None => at("question.options", FaultKind::QuestionUnworded { test: named() }),
+            Some(options) if options.len() < 2 => {
+                let what = FaultKind::TooFewOptions {
+                    test: named(),
+                    options: options.len(),
+                };
+                at("question.options", what);
+            }
+            Some(_) => {}
+        }
+        // A question that gives no options has a fault of its own, and its option is then held only to be counted from
+        // one.
+        let beyond = (question.options.as_ref()).is_some_and(|options| question.option > options.len() as i64);
+        if question.option < 1 || beyond {
             let what = FaultKind::NoSuchOption {
                 test: named(),
                 option: question.option,
             };
-            found.push(("question.option", what));
+            at("question.option", what);
+        }
+        for (i, block) in declared.reads.iter().enumerate() {
+            // A block not declared, or read twice, is a fault of the list itself.
+            let Some(read) = self
+                .flow
+                .blocks
+                .get(block)
+                .filter(|_| !declared.reads[..i].contains(block))
+            else {
+                continue;
+            };
+            let field = format!("reads[{i}]");
+            if read.people || read.outside.is_some() {
+                let what = FaultKind::AnswerReadsOutside {
+                    test: named(),
+                    block: block.clone(),
+                };
+                at(field.as_str(), what);
+            } else if asks && !self.writes(&question.asked_by, block) {
+                let what = FaultKind::NotWrittenByAsker {
+                    test: named(),
+                    block: block.clone(),
+                    cell: question.asked_by.clone(),
+                };
+                at(field.as_str(), what);
+            }
         }
         found
+    }
+
+    /// Whether the cell of the order of this id writes the block of this name.
+    fn writes(&self, cell: &str, block: &str) -> bool {
+        (self.uses.get(block)).is_some_and(|uses| uses.writers.iter().any(|&(_, writer)| writer == cell))
     }
 
     /// The block among the outputs of the cell of the order of this id that the engine's source of answers writes: the
@@ -2982,9 +3121,9 @@ impl<'a> Definition<'a> {
     }
 
     /// The faults of a declared test used by the cell of this file at this place, as its condition or a precondition,
-    /// each at the field that names the test, by [`Self::not_before`]; of a test of an answer, also the cell's own
-    /// questions, where the cell asks the question. A block the test reads that is not declared is the test's fault,
-    /// not the cell's.
+    /// each at the field that names the test, by [`Self::not_before`]; of a test of an answer, also its use as a
+    /// precondition, and the cell's own questions, where the cell asks the question. A block the test reads that is not
+    /// declared is the test's fault, not the cell's.
     fn check_use(
         &self,
         place: usize,
@@ -2995,6 +3134,12 @@ impl<'a> Definition<'a> {
     ) -> Vec<(String, FaultKind)> {
         let mut found = Vec::new();
         let declared_test = &self.flow.tests[test];
+        // The question of a test of an answer does not wait for the answer, so a precondition on it would hold the work
+        // while the question says the work goes on.
+        if !condition && declared_test.kind == TestKind::Answered {
+            let what = FaultKind::AnswerRequired { test: test.to_string() };
+            found.push((field.to_string(), what));
+        }
         let later_writes_allowed = declared_test.kind != TestKind::NoneStanding;
         let reads = &declared_test.reads;
         for (i, block) in reads.iter().enumerate() {
