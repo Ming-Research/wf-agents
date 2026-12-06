@@ -524,7 +524,7 @@ impl Said<'_> {
                 "waited_outside",
                 &[("source", source), ("cell", cell), ("why", &self.free(why, short))],
             ),
-            Waited::Turn { holder, .. } => self.text("waited_turn", &[("work", &format!("W{holder}"))]),
+            Waited::Turn { holder, .. } => self.text("waited_turn", &[("work", &WorkNumber(*holder).to_string())]),
             Waited::Items { items } => self.text("waited_items", &[("items", &self.items(items))]),
             Waited::New { block, by } => self.text("waited_new", &[("by", &self.makers(by)), ("block", block)]),
         }
