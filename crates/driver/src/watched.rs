@@ -18,10 +18,10 @@
 //! the driver opens, the sets are worked out of the records, and nothing is written. A call made by the architect of a
 //! project, an act of its own, works the set of that project out again and adds it no entry.
 //!
-//! Two things are not watched here. A round under way crosses the line the engine draws from its cell's past rounds
-//! by the clock, which no call of the driver marks: what the judgments of rounds say is read as the round ends. And a
-//! work whose state the page cannot work out, which the page calls Broken, is the page's alone: the driver has no such
-//! state to compare.
+//! A round under way crosses the line the engine draws from its cell's past rounds by the clock, which no call of the
+//! driver marks: it is to be told as the round ends. A work whose state the page cannot work out, which the page calls
+//! Broken, is the page's alone: the driver has no such state to compare, and tells only that a work is stuck. A red
+//! main, a nightly workflow, an observation the engine added and a round past its lines are not watched yet.
 
 use std::collections::{BTreeMap, BTreeSet};
 

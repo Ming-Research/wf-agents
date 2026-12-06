@@ -5,10 +5,11 @@
 #
 # The engine works out, as each of its calls that keeps something ends, what the architect watches of the project's
 # other works, and adds an entry for each thing that came to be since the call before, in the same transaction as what
-# caused it, so that a stop keeps both or neither. What the architect itself did adds no entry. Two things are left
-# out. A round under way that goes past the line the engine draws from its cell's past rounds does so by the clock, and
-# no call of the engine marks it: it is told as the round ends. And a work the page calls Broken, whose state the page
-# could not work out, is the page's alone: the engine has no such state to compare, and tells only that a work is stuck.
+# caused it, so that a stop keeps both or neither. What the architect itself did adds no entry. A round under way that
+# goes past the line the engine draws from its cell's past rounds does so by the clock, and no call of the engine marks
+# it: it is to be told as the round ends. A work the page calls Broken, whose state the page could not work out, is the
+# page's alone: the engine has no such state to compare, and tells only that a work is stuck. The engine does not yet
+# tell of a red main, a nightly workflow, an observation of its own, or a round past its lines.
 what = "What in the project needs the architect, one entry for each thing that happened, in the order they happened."
 from = "happened"
 records_entries = true
