@@ -176,6 +176,25 @@ fn a_lines_system_prompt_holds_the_parts_session_toml_names_in_its_order() {
     assert!(!sent.contains("{your_line}") && !sent.contains("{store}"), "{sent}");
 }
 
+// The architect's rules name the settings of the installation they need, each one `installation.toml` lists, so that
+// each is given with its value beside it: a setting it does not list would be given bare, with no value, unseen.
+#[test]
+fn the_architects_rules_name_installation_settings_each_given_with_its_value() {
+    let agents = beside();
+    let rules = &agents.rules["architect"].text;
+    let settings = Settings::of(None, &agents.installation, |name| Some(format!("the value of {name}")));
+    let named = settings.named_in(rules).expect("every setting named has a value");
+    for name in [
+        "owner.language",
+        "items.children_warn",
+        "items.title_max",
+        "agents.levels",
+        "engine.project",
+    ] {
+        assert!(named.contains(&format!("`{name}` (the value of {name})")), "{name}");
+    }
+}
+
 // A version a session holds is found where its text is, and a version a return handed in carries no number in its text:
 // the prompt says where the text is, and that the tool `version` gives it again, and does not say a version is found
 // by its number. Fails on the sentence that said every version was found by its block's name and its number.
