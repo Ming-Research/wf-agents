@@ -330,7 +330,6 @@ when the engine does.
    added, and a round that went past the lines the engine draws from its cell's past rounds, told as the round ends.
 2. The tools `look` and `act`, carried out in the loop as `fork` is; the summary and plan code they share with the page
    moved below `service`, or given to the loop through an interface (principle dependencies-one-way).
-3. Talks and remarks readable by the architect's line of the item's project.
 
 ## Part 2. The page
 
