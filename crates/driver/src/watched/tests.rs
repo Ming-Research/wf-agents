@@ -1,0 +1,496 @@
+//! What happened between two sets of what an architect watches ([`happened`]), case by case: each kind of thing, the
+//! way it comes to be and the way it goes, and what the cost of working the sets out comes to.
+
+use std::sync::Arc;
+
+use work::Work;
+
+use super::*;
+
+/// An item by its number.
+fn item(n: u64) -> ItemNumber {
+    ItemNumber(n)
+}
+
+/// A question of the item's work, under this name, asked at this place.
+fn question(n: u64, name: &str, at: u64, split: bool) -> Question {
+    Question {
+        item: item(n),
+        name: name.to_string(),
+        at: Seq(at),
+        split,
+    }
+}
+
+/// A set that holds one thing of each kind, which the cases change one thing of.
+fn one_of_each() -> Watched {
+    Watched {
+        ended: [(item(1), End::Merged)].into(),
+        pauses_over: [(item(2), Seq(4))].into(),
+        held: [(item(3), Seq(5))].into(),
+        stuck: [(item(4), false)].into(),
+        questions: [question(5, "scope", 6, false)].into(),
+        observed: [(item(6), 1)].into(),
+        cancelled_elsewhere: [(item(7), item(70))].into(),
+        slot_free: true,
+    }
+}
+
+// Each kind of thing, as it comes to be and as it goes: what `now` holds that `before` did not is one entry each, and
+// what `before` held that `now` does not is none. A question asked anew is a new version of it; an observation is told
+// once for each the work kept past those counted before; a work that ended otherwise than before, as an item reopened
+// and cancelled between two calls, is told again. Fails where a thing that came is not told, is told twice, or a thing
+// that went is told.
+#[test]
+fn each_thing_that_came_to_be_is_one_entry_and_each_that_went_is_none() {
+    let base = one_of_each();
+    let with = |change: &dyn Fn(&mut Watched)| {
+        let mut set = base.clone();
+        change(&mut set);
+        set
+    };
+    let cases: Vec<(&str, Watched, Vec<Happened>)> = vec![
+        ("nothing changed", base.clone(), vec![]),
+        (
+            "an item merged",
+            with(&|w| {
+                w.ended.insert(item(8), End::Merged);
+            }),
+            vec![Happened::Ended {
+                item: item(8),
+                end: End::Merged,
+            }],
+        ),
+        (
+            "an item was cancelled",
+            with(&|w| {
+                w.ended.insert(item(8), End::Cancelled);
+            }),
+            vec![Happened::Ended {
+                item: item(8),
+                end: End::Cancelled,
+            }],
+        ),
+        (
+            "an item was ended as merged outside the engine",
+            with(&|w| {
+                w.ended.insert(item(8), End::MergedOutside);
+            }),
+            vec![Happened::Ended {
+                item: item(8),
+                end: End::MergedOutside,
+            }],
+        ),
+        (
+            "an item that merged ends otherwise",
+            with(&|w| {
+                w.ended.insert(item(1), End::Cancelled);
+            }),
+            vec![Happened::Ended {
+                item: item(1),
+                end: End::Cancelled,
+            }],
+        ),
+        (
+            "an item was reopened",
+            with(&|w| {
+                w.ended.clear();
+            }),
+            vec![],
+        ),
+        (
+            "a pause came to be over",
+            with(&|w| {
+                w.pauses_over.insert((item(9), Seq(3)));
+            }),
+            vec![Happened::PauseOver { item: item(9) }],
+        ),
+        (
+            "a later pause of the same item came to be over",
+            with(&|w| {
+                w.pauses_over = [(item(2), Seq(9))].into();
+            }),
+            vec![Happened::PauseOver { item: item(2) }],
+        ),
+        (
+            "a pause that was over was let on",
+            with(&|w| {
+                w.pauses_over.clear();
+            }),
+            vec![],
+        ),
+        (
+            "the engine paused a work",
+            with(&|w| {
+                w.held.insert((item(9), Seq(3)));
+            }),
+            vec![Happened::Held { item: item(9) }],
+        ),
+        (
+            "a work the engine paused was let on",
+            with(&|w| {
+                w.held.clear();
+            }),
+            vec![],
+        ),
+        (
+            "a work came to be stuck",
+            with(&|w| {
+                w.stuck.insert(item(9), false);
+            }),
+            vec![Happened::Stuck {
+                item: item(9),
+                fault: false,
+            }],
+        ),
+        (
+            "a work's records came to be refused",
+            with(&|w| {
+                w.stuck.insert(item(4), true);
+            }),
+            vec![Happened::Stuck {
+                item: item(4),
+                fault: true,
+            }],
+        ),
+        (
+            "a stuck work goes on",
+            with(&|w| {
+                w.stuck.clear();
+            }),
+            vec![],
+        ),
+        (
+            "a question was asked",
+            with(&|w| {
+                w.questions.insert(question(9, "scope", 3, false));
+            }),
+            vec![Happened::Asked(question(9, "scope", 3, false))],
+        ),
+        (
+            "a question was asked anew",
+            with(&|w| {
+                w.questions = [question(5, "scope", 11, false)].into();
+            }),
+            vec![Happened::Asked(question(5, "scope", 11, false))],
+        ),
+        (
+            "the question of how to split a work was asked",
+            with(&|w| {
+                w.questions.insert(question(9, "split", 3, true));
+            }),
+            vec![Happened::Asked(question(9, "split", 3, true))],
+        ),
+        (
+            "a question was answered",
+            with(&|w| {
+                w.questions.clear();
+            }),
+            vec![],
+        ),
+        (
+            "a work kept two more observations",
+            with(&|w| {
+                w.observed.insert(item(6), 3);
+            }),
+            vec![
+                Happened::Observed { item: item(6), nth: 2 },
+                Happened::Observed { item: item(6), nth: 3 },
+            ],
+        ),
+        (
+            "a work kept its first observation",
+            with(&|w| {
+                w.observed.insert(item(9), 1);
+            }),
+            vec![Happened::Observed { item: item(9), nth: 1 }],
+        ),
+        (
+            "an item of another project that an item depends on was cancelled",
+            with(&|w| {
+                w.cancelled_elsewhere.insert((item(9), item(90)));
+            }),
+            vec![Happened::CancelledElsewhere {
+                item: item(9),
+                other: item(90),
+            }],
+        ),
+        (
+            "an item of another project that was cancelled was reopened",
+            with(&|w| {
+                w.cancelled_elsewhere.clear();
+            }),
+            vec![],
+        ),
+        (
+            "the slot that was free was taken",
+            with(&|w| {
+                w.slot_free = false;
+            }),
+            vec![],
+        ),
+    ];
+    for (case, now, wanted) in cases {
+        assert_eq!(happened(&base, &now), wanted, "{case}");
+    }
+    let taken = with(&|w| w.slot_free = false);
+    assert_eq!(
+        happened(&taken, &base),
+        vec![Happened::SlotFree],
+        "a slot came free while an item could start"
+    );
+}
+
+// Several things that came to be in one call are each told, in the order the entries are written: what ended, an item
+// of another project cancelled, pauses over, pauses of the engine, works stuck, questions, observations, and a slot
+// come free last. Fails where one is left out or they come in another order.
+#[test]
+fn several_things_that_came_to_be_together_are_told_in_one_order() {
+    let now = one_of_each();
+    let found = happened(&Watched::default(), &now);
+    assert_eq!(
+        found,
+        vec![
+            Happened::Ended {
+                item: item(1),
+                end: End::Merged,
+            },
+            Happened::CancelledElsewhere {
+                item: item(7),
+                other: item(70),
+            },
+            Happened::PauseOver { item: item(2) },
+            Happened::Held { item: item(3) },
+            Happened::Stuck {
+                item: item(4),
+                fault: false,
+            },
+            Happened::Asked(question(5, "scope", 6, false)),
+            Happened::Observed { item: item(6), nth: 1 },
+            Happened::SlotFree,
+        ]
+    );
+}
+
+// The first words of a reason are its first line, cut at the characters an entry gives, on a character's edge. Fails
+// where a second line is given, a long line is given whole, or a cut splits a character.
+#[test]
+fn a_reason_is_given_by_its_first_line_cut_short() {
+    assert_eq!(first_words("  It waits.\nAnd more.  "), "It waits.");
+    assert_eq!(first_words(""), "");
+    let long = "é".repeat(REASON_CHARS + 5);
+    let cut = first_words(&long);
+    assert_eq!(cut.chars().count(), REASON_CHARS + 1, "the cut and its mark");
+    assert!(cut.ends_with('…'));
+}
+
+/// The flow of a project's architect, as far as the measurement needs it: its items stand at a root, and its one
+/// cell, an agent's, watches the record of what happened, defined by the repository's file of it.
+fn keeper() -> flow::Compiled {
+    let text = r#"
+        name = "keeper"
+        root = true
+        order = ["keep"]
+        data = ["happened"]
+        [limits]
+        runs = 3
+        returns = 2
+        calls = 3
+    "#;
+    let keep = r#"
+        title = "Keep the items"
+        kind = "agent"
+        effort = "high"
+        line = "main"
+        task = "Keep the items."
+        watches = ["happened"]
+        outputs = ["kept"]
+
+        [kinds]
+        happened = { latest_entries = 20 }
+    "#;
+    let source = flow::Source {
+        flow: text.to_string(),
+        cells: [("keep".to_string(), keep.to_string())].into(),
+        files: test_support::texts(&[
+            ("lines/main.toml", ""),
+            ("blocks/kept.toml", "shown = true\n"),
+            (
+                "../data/happened.toml",
+                include_str!("../../../../flow/data/happened.toml"),
+            ),
+        ]),
+    };
+    let has = flow::Has {
+        sources: [HAPPENED.to_string()].into(),
+        texts: crate::texts(),
+        ..flow::Has::default()
+    };
+    flow::compile(&source, &has).expect("the flow of the architect compiles")
+}
+
+/// A writer and the merge, the flow of the project's items.
+fn plain() -> flow::Compiled {
+    let text = r#"
+        name = "plain"
+        order = ["write", "merge"]
+        [limits]
+        runs = 2
+        returns = 2
+        calls = 3
+    "#;
+    let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
+                 watches = [\"request\"]\noutputs = [\"text\"]\n[kinds]\nrequest = \"last_and_latest\"\n";
+    let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\noutputs = [\"merged\"]\n";
+    let source = flow::Source {
+        flow: text.to_string(),
+        cells: [("write", write), ("merge", merge)]
+            .iter()
+            .map(|(id, text)| (id.to_string(), text.to_string()))
+            .collect(),
+        files: test_support::texts(&[
+            (&flow::waits_file(), include_str!("../../../../flow/agents/waits.toml")),
+            (
+                &flow::act_file("merge"),
+                include_str!("../../../../flow/agents/acts/merge.toml"),
+            ),
+            ("lines/main.toml", ""),
+            ("blocks/request.toml", "from = \"owner\"\n"),
+            ("blocks/text.toml", ""),
+            ("blocks/merged.toml", "shown = true\n"),
+        ]),
+    };
+    let has = flow::Has {
+        acts: ["merge".to_string()].into(),
+        ..flow::Has::default()
+    };
+    flow::compile(&source, &has).expect("the definition compiles")
+}
+
+/// A work as the driver holds it, of the item of this number on the flow, of the project, depending on these items,
+/// with these records, held at this standing; nothing else of it is worked out.
+fn held(
+    flow: &(Arc<flow::Compiled>, crate::On),
+    n: u64,
+    depends_on: Vec<ItemNumber>,
+    work: Work,
+    end: Option<End>,
+) -> Held {
+    let head = store::WorkHead {
+        number: WorkNumber(n),
+        item: ItemNumber(n),
+        flow: flow.0.name.clone(),
+        added: Time(n),
+    };
+    let first = store::First {
+        title: format!("Item {n}"),
+        level: Some("1".to_string()),
+        project: Some("one".to_string()),
+        depends_on,
+        tags: Vec::new(),
+        continues: None,
+    };
+    let item = store::Item::new(ItemNumber(n), Time(n), first, Vec::new());
+    let mut held = Held::bare(head, item, flow.0.clone(), flow.1.clone(), Vec::new(), work, None);
+    if let Some(end) = end {
+        held.standing = Standing::Ended(end);
+    }
+    held.revision = crate::next_revision();
+    held
+}
+
+/// A work's records with the pause of a person that holds it, waiting for these items.
+fn paused(waits_for: Vec<u64>) -> Work {
+    let mut work = Work::default();
+    work.records.pauses.push(decide::Pause {
+        paused: true,
+        at: Seq(1),
+        by: Pauser::Person,
+        why: Some("It waits.".to_string()),
+        waits_for,
+        batch: None,
+    });
+    work
+}
+
+// What working out what an architect watches costs in each call of the driver, on a project the size of a real one: a
+// root, a thousand works, of which eight hundred and fifty have ended and a hundred and fifty are paused, a third of
+// those waiting for an item that has not ended. In each call one work changed, as one thing happened to it: only that
+// work is worked out again, and nothing is told, as nothing came to be. The time a call takes is printed (run the test
+// with `--no-capture` to read it). A call over 20 ms fails it: a bound far above what the set is meant to cost, so that
+// a cost that grows with the works fails it and a slow machine does not (a guess, not measured). Fails where more than
+// the one work that changed is worked out again in a call, or a call takes longer than the bound.
+#[test]
+fn working_out_what_an_architect_watches_reads_again_only_the_work_that_changed() {
+    let dir = tempfile::tempdir().expect("a directory for the store");
+    let store = store::Store::open(dir.path().join("store.db")).expect("the store opens");
+    let now = Time(1_800_000_000_000);
+    let (mut driver, _) = Driver::open(
+        Box::new(store),
+        vec![keeper(), plain()],
+        [("one".to_string(), 3)].into(),
+        None,
+        crate::ToolWords::default(),
+        now,
+        crate::Launch::new("test"),
+    )
+    .expect("the driver opens");
+    let installed = |name: &str| {
+        let flow = driver.flows[name].flow.clone();
+        let on = crate::On::installed_flow(&flow);
+        (flow, on)
+    };
+    let (keeping, items) = (installed("keeper"), installed("plain"));
+    const WORKS: u64 = 1_000;
+    const ENDED: u64 = 850;
+    let mut all = vec![held(
+        &keeping,
+        1,
+        (2..=WORKS + 1).map(ItemNumber).collect(),
+        Work::default(),
+        None,
+    )];
+    for n in 2..=WORKS + 1 {
+        let work = match n {
+            n if n <= ENDED + 1 => held(&items, n, Vec::new(), Work::default(), Some(End::Merged)),
+            n if n % 3 == 0 => held(&items, n, Vec::new(), paused(vec![n - 1]), None),
+            n => held(&items, n, Vec::new(), paused(Vec::new()), None),
+        };
+        all.push(work);
+    }
+    for one in all {
+        driver.of_item.insert(one.item.number, one.head.number);
+        driver.works.insert(one.head.number, one);
+    }
+    let mut todos = Vec::new();
+    driver
+        .notice(now, &mut todos)
+        .expect("the first call works the set out");
+    assert_eq!(driver.watched["one"].ended.len(), ENDED as usize);
+    const CALLS: u64 = 100;
+    let (mut longest, mut total) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
+    for call in 0..CALLS {
+        let changed = WorkNumber(WORKS + 1 - call % 10);
+        driver.works.get_mut(&changed).expect("the work is held").revision = crate::next_revision();
+        WORKED_OUT.with(|worked_out| worked_out.set(0));
+        let began = std::time::Instant::now();
+        driver.notice(now, &mut todos).expect("the call works the set out");
+        let took = began.elapsed();
+        (longest, total) = (longest.max(took), total + took);
+        assert_eq!(
+            WORKED_OUT.with(|worked_out| worked_out.get()),
+            1,
+            "only the work that changed"
+        );
+    }
+    assert_eq!(todos, Vec::new(), "nothing came to be, and nothing is told");
+    println!(
+        "working out what the architect watches of {WORKS} works: {:?} a call on average, {longest:?} at most",
+        total / CALLS as u32
+    );
+    assert!(
+        longest < std::time::Duration::from_millis(20),
+        "a call took {longest:?}, {:?} on average",
+        total / CALLS as u32
+    );
+}

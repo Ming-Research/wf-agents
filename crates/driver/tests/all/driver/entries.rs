@@ -15,7 +15,7 @@ use super::*;
 /// The flow of a project's architect, as far as these tests need it: its items stand at a root, and its one cell, an
 /// agent's, watches the three records the engine keeps for the architect, each defined by the repository's file beside
 /// the flows, and the head of main, which is no record of entries.
-fn keeper() -> Compiled {
+pub(super) fn keeper() -> Compiled {
     let flow = r#"
         name = "keeper"
         root = true
@@ -72,7 +72,7 @@ fn keeper() -> Compiled {
 }
 
 /// The root of the project of this name, on the flow of its architect.
-fn root(project: &str) -> NewItem {
+pub(super) fn root(project: &str) -> NewItem {
     NewItem {
         root: true,
         project: project.to_string(),
@@ -81,7 +81,7 @@ fn root(project: &str) -> NewItem {
 }
 
 /// The text of each version of the work's block, in order.
-fn entries(h: &H, work: WorkNumber, block: &str) -> Vec<String> {
+pub(super) fn entries(h: &H, work: WorkNumber, block: &str) -> Vec<String> {
     let kept = h.d().work(work).expect("the work is there");
     let versions = decide::versions(&kept.work.records);
     (versions.get(&block.into()).into_iter().flatten())
@@ -111,11 +111,12 @@ fn told(message: u64, item: ItemNumber) -> String {
 // An entry is added each time one is told, though it reads as the one before it does: two things that happened may be
 // told in the same words. Only the works of the project whose flow keeps the record get it: a work whose flow has no
 // block of the source is written nothing, nor is the root of another project; and a block of the source that is no
-// record of entries, as main's, is written nothing by an entry. Fails where an entry equal to the last is dropped, or
-// written where no record of it is kept.
+// record of entries, as main's, is written nothing by an entry. The project has no slot, so that the item added, which
+// could start, adds no entry of a slot come free beside those the test adds. Fails where an entry equal to the last is
+// dropped, or written where no record of it is kept.
 #[test]
 fn each_entry_is_added_though_it_reads_as_the_last_and_only_to_the_projects_record_of_it() {
-    let mut h = H::with(vec![keeper(), short()]);
+    let mut h = H::with_slots(vec![keeper(), short()], 0);
     let (_, ours) = h.add(root(PROJECT));
     let (_, theirs) = h.add(root("two"));
     let (_, other) = h.add(new_item("a", &[], "short"));

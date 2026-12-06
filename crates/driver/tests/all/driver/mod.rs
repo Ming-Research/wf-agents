@@ -21,6 +21,7 @@ mod faults;
 mod following;
 mod fork_runs;
 mod going;
+mod happened;
 mod judged;
 mod kept;
 mod launches;

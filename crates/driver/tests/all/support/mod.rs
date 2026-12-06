@@ -2569,6 +2569,45 @@ impl H {
         Ok((changed, todos, crowded))
     }
 
+    /// This actor adds an item with its work, standing where the item says, which the driver must take; gives their
+    /// numbers.
+    pub fn add_by(&mut self, new: NewItem, by: &work::Actor) -> (ItemNumber, WorkNumber) {
+        let now = self.now();
+        let (item, work, todos, _) = self.dm().add(now, new, by).expect("the item is added");
+        self.given(&todos);
+        if self.checking {
+            self.check();
+        }
+        (item, work)
+    }
+
+    /// This actor makes changes together, for this reason, which the driver must take; gives what is to be done.
+    pub fn changes_by(&mut self, asked: Vec<(ItemNumber, Asked)>, why: &str, by: &work::Actor) -> Vec<Todo> {
+        let now = self.now();
+        let (_, todos, _) = (self.dm().change(now, Some(why), by, asked)).expect("the changes are made");
+        self.given(&todos);
+        if self.checking {
+            self.check();
+        }
+        todos
+    }
+
+    /// This actor does what happened to the work, which the driver must take; gives what is to be done.
+    pub fn on_by(&mut self, work: WorkNumber, event: Event, by: &work::Actor) -> Vec<Todo> {
+        let now = self.now();
+        let acted = work::Acted::by(by.clone());
+        let todos = (self.dm().happened_by(now, work, Some(&acted), event.clone())).expect("what happened is taken");
+        if matches!(event, Event::Resumed) {
+            self.let_on.insert(work);
+        }
+        self.answered(work, &event);
+        self.given(&todos);
+        if self.checking {
+            self.check();
+        }
+        todos
+    }
+
     /// Adds an item with its work, which the driver must take, and gives its numbers with each item it left past the
     /// warning of open children.
     pub fn add_crowding(&mut self, new: NewItem) -> (ItemNumber, WorkNumber, Vec<Crowded>) {
