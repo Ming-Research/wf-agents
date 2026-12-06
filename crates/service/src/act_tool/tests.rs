@@ -54,21 +54,21 @@ fn change(n: u64, change: Changing) -> BatchAct {
     BatchAct::Change { item: item(n), change }
 }
 
-/// What is said on a pull request closed for this reason, in the tool's words.
-fn comment(why: &str) -> String {
-    said(&acting().tool, "comment", &[("why", why)])
+/// What is said on a pull request closed with these words, in the tool's words.
+fn comment(words: &str) -> String {
+    said(&acting().tool, "comment", &[("comment", words)])
 }
 
 // An add reads every key it takes into the item it adds, followed for the owner: its title, level, flow, the items it
-// stands under, what is written for it, its tags, what it continues, the words of its pause and the items the pause
-// waits for. An add that gives no level is at the levels' default. An act after an add names its item by the add's
-// `as`, as the place of the add among the batch's adds. Fails where a key is dropped or read into another field.
+// stands under, what is written for it, its tags, what it continues, the words of its pause (`until`) and the items
+// the pause waits for. An add that gives no level is at the levels' default. An act after an add names its item by the
+// add's `as`, as the place of the add among the batch's adds. Fails where a key is dropped or read into another field.
 #[test]
 fn an_add_reads_each_key_into_the_item_it_adds_and_a_later_act_names_that_item_by_its_as() {
     let input = request(concat!(
         r##"{"add": "Greet the user", "as": "a", "level": "2", "flow": "engineer", "under": ["#3"], "##,
         r##""write": {"background": "Why it is wanted."}, "tags": ["greeting"], "continues": {"pull": 12}, "##,
-        r##""why": "It waits for the design.", "waits_for": ["#4"]}, "##,
+        r##""until": "It waits for the design.", "waits_for": ["#4"]}, "##,
         r##"{"add": "Say goodbye", "flow": "study", "under": ["a"], "continues": {"branch": "old"}}, "##,
         r##"{"resume": "a"}"##,
     ));
@@ -143,12 +143,12 @@ fn a_change_reads_each_key_into_its_own_change_of_the_item_its_end_last() {
     );
 }
 
-// The acts on one item each read into their own act of the batch, of the item they name: a pause with its words and
-// the items it waits for, a resume, a cancel, a reopen and a follow. Fails where one is read as another.
+// The acts on one item each read into their own act of the batch, of the item they name: a pause with its words
+// (`until`) and the items it waits for, a resume, a cancel, a reopen and a follow. Fails where one is read as another.
 #[test]
 fn a_pause_resume_cancel_reopen_and_follow_each_read_into_their_own_act() {
     let input = request(concat!(
-        r##"{"pause": "#2", "why": "It waits for the design.", "waits_for": ["#3", "#4"]}, "##,
+        r##"{"pause": "#2", "until": "It waits for the design.", "waits_for": ["#3", "#4"]}, "##,
         r##"{"resume": "#5"}, {"cancel": "#6"}, {"reopen": "#7"}, {"follow": "#8"}"##,
     ));
     assert_eq!(
@@ -170,8 +170,8 @@ fn a_pause_resume_cancel_reopen_and_follow_each_read_into_their_own_act() {
 // The acts of questions, talks, other projects, observations and pull requests each read into their own act: a remark
 // and the answer of a split, each of a version of a question; a talk after the message read; words to another
 // project's architect; an observation of the project's, and one of the engine's project where it says so; observations
-// taken into an item, one act each, and deleted; and a pull request closed with the act's reason said on it, or the
-// batch's where it gives none. Fails where one is read as another, or a number, a flag or a reason is lost.
+// taken into an item, one act each, and deleted; and a pull request closed with the act's `comment` said on it, or the
+// batch's reason where it gives none. Fails where one is read as another, or a number, a flag or words are lost.
 #[test]
 fn the_acts_of_questions_talks_observations_and_pull_requests_each_read_into_their_own_act() {
     let input = request(concat!(
@@ -183,7 +183,7 @@ fn the_acts_of_questions_talks_observations_and_pull_requests_each_read_into_the
         r##"{"observe": "Slow page", "text": "It took a second.", "engine": false}, "##,
         r##"{"observations": ["O12", "O13"], "take_into": "#2"}, "##,
         r##"{"observations": ["O14"], "delete": true}, "##,
-        r##"{"close_pull": 21, "why": "Replaced."}, {"close_pull": 22}"##,
+        r##"{"close_pull": 21, "comment": "Replaced."}, {"close_pull": 22}"##,
     ));
     assert_eq!(
         acts(&input),
@@ -272,8 +272,9 @@ fn a_request_that_is_no_batch_is_said_with_what_the_reading_found() {
 // where it names no act, or more than one), with why: a key the act does not take, a key it needs and lacks, a value of
 // a kind the key does not take, a name of no item, an `as` that cannot name an item or that an earlier add gave, a
 // title or a level the installation's levels refuse, a `continues` of both kinds, a name of no observation,
-// observations neither taken in nor deleted, and words of no words. Nothing of the request is read. Fails where a fault
-// is passed over, said as another, or said at the wrong act.
+// observations neither taken in nor deleted, words of no words, and a `why` on an act, which is the batch's reason
+// alone. Nothing of the request is read. Fails where a fault is passed over, said as another, or said at the wrong
+// act.
 #[test]
 fn every_act_that_cannot_be_read_is_said_at_once_by_its_place_with_why() {
     let acting = acting();
@@ -290,7 +291,8 @@ fn every_act_that_cannot_be_read_is_said_at_once_by_its_place_with_why() {
         r##"{"change": "#2", "continues": {"branch": "old", "pull": 1}}, "##,
         r##"{"observations": ["12"], "delete": true}, {"observations": ["O12"]}, "##,
         r##"{"tell": "two", "text": " "}, {"close_pull": "PR12"}, "##,
-        r##"{"observe": "Slow", "text": "It is slow.", "engine": "yes"}"##,
+        r##"{"observe": "Slow", "text": "It is slow.", "engine": "yes"}, "##,
+        r##"{"close_pull": 12, "why": "It is old."}"##,
     ));
     let why = |name: &str, places: &[(&str, &str)]| said(tool, name, places);
     let missing = |act: &str, key: &str| why("missing", &[("act", act), ("key", key)]);
@@ -303,7 +305,7 @@ fn every_act_that_cannot_be_read_is_said_at_once_by_its_place_with_why() {
         ("?", why("two_acts", &[("acts", "`resume`, `cancel`")])),
         ("?", why("no_act", &[])),
         ("follow", why("not_taken", &[("act", "follow"), ("keys", "`level`")])),
-        ("pause", missing("pause", "why")),
+        ("pause", missing("pause", "until")),
         ("talk", missing("talk", "after")),
         ("add", missing("add", "under")),
         ("add", missing("add", "flow")),
@@ -325,9 +327,13 @@ fn every_act_that_cannot_be_read_is_said_at_once_by_its_place_with_why() {
             "observe",
             why("not_a_value", &[("key", "engine"), ("value", "\"yes\"")]),
         ),
+        (
+            "close_pull",
+            why("not_taken", &[("act", "close_pull"), ("keys", "`why`")]),
+        ),
     ];
     // The second add that gives the `as` `b` is the one refused; the first is read.
-    let at: Vec<usize> = (1..=10).chain(12..=20).collect();
+    let at: Vec<usize> = (1..=10).chain(12..=21).collect();
     assert_eq!(at.len(), each.len());
     let lines: Vec<String> = (at.iter().zip(&each))
         .map(|(n, (act, why))| said(tool, "at", &[("n", &n.to_string()), ("act", act), ("why", why)]))
