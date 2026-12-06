@@ -96,12 +96,14 @@ fn splitting() -> Compiled {
         task = "Plan the work, and ask how it is to be split."
         split_question = "split"
         watches = ["start", "plan_questions", "plan_words"]
+        reads = ["text"]
         outputs = ["text", "plan_questions", "plan_words"]
 
         [kinds]
         start = "last_and_latest"
         plan_questions = "all"
         plan_words = "all"
+        text = "latest"
     "#;
     compiled(flow, &parts, &[("plan", plan)])
 }
