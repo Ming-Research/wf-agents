@@ -80,11 +80,11 @@ commit of main. Before each new run of L1, P1 and K1, the engine fetches main an
 no merge and no commit, so that nothing piles up: a branch that took main in would gain a merge commit each time main
 moved, for as long as the architect runs.
 
-**L1 Learn the project** (agent). Run by `session`, which the engine writes each time it begins a new session of the
-architect's line, saying why: the first time, the context reached its limit, the guide changed, a round was stopped,
-the model changed. A new policy does not run it; it is given the latest. It is given the policy, the notes, `place` and
-`tree`. It may use `look`, and reads the code and the design tree with its own tools. It writes `notes` and
-`policy_change`. Its task:
+**L1 Learn the project** (agent). Run by `start` in the line's first session, and by `session`, which the engine writes
+each time it begins a new session of the architect's line after that, saying why: the context reached its limit, the
+guide changed, a round was stopped, the model changed. A new policy does not run it; it is given the latest. It is given
+the policy, the notes, `place` and `tree`. It may use `look`, and reads the code and the design tree with its own tools.
+It writes `notes` and `policy_change`. Its task:
 
 ```
 Learn where the project stands before you keep its items. Ask `look` in one return for the project's `items`, what
@@ -210,8 +210,9 @@ every line against the items at the start of every session. These rules go into 
 
 The architect's line is not compacted. When its context reaches the installation's limit, the engine begins a new
 session and writes `session`, so the line goes through L1 again: it reads the project, the policy and the notes, and K1
-then goes on with what is waiting. The line's file says so, and the engine begins a new session for that line at the
-limit instead of having the program compact it.
+then goes on with what is waiting. The line's file says so (`anew_at_limit`), and the engine begins a new session for
+that line at the limit instead of having the program compact it (decision
+a-session-is-compacted-at-the-installations-number).
 
 ### What the architect is given
 
@@ -316,17 +317,15 @@ when the engine does.
 
 ### What the engine changes
 
-1. `session`, written as the architect's line begins a new session; a line's file that says so begins a new session at
-   the installation's limit instead of being compacted.
-2. The data `happened`, `talks` (with the item whole) and `architects`, written for each project.
-3. The tools `look` and `act`, carried out in the loop as `fork` is; the summary and plan code they share with the page
+1. The data `happened`, `talks` (with the item whole) and `architects`, written for each project.
+2. The tools `look` and `act`, carried out in the loop as `fork` is; the summary and plan code they share with the page
    moved below `service`, or given to the loop through an interface (principle dependencies-one-way).
-4. The working directory that follows main, with no branch, and `follows_main` in `your_line.toml`.
-5. Talks and remarks readable by the architect's line of the item's project, and given in bounds: the open questions
+3. The working directory that follows main, with no branch, and `follows_main` in `your_line.toml`.
+4. Talks and remarks readable by the architect's line of the item's project, and given in bounds: the open questions
    and those answered since the cell last ran; the latest twenty talk messages.
-6. The architect's rules as a line's rules in `flow/agents/rules/`, where what they say of the roots changes: the few
+5. The architect's rules as a line's rules in `flow/agents/rules/`, where what they say of the roots changes: the few
    things the project delivers are deliver items under the project's root.
-7. The engineer's question that asks how to split a work named `split` in D1, a change of `flow/` that the owner
+6. The engineer's question that asks how to split a work named `split` in D1, a change of `flow/` that the owner
    approves when it is made.
 
 ## Part 2. The page
@@ -399,7 +398,6 @@ The architect is built in the owner's session, beside a test installation, and t
   works out or what `query` cannot read.
 - the-stores-comments-are-what-agents-are-told: its rejected line on a layer of views for agents gives way to that rule,
   and the words of the views are counted.
-- a-session-is-compacted-at-the-installations-number: the architect's line begins a new session at the limit.
 - an-items-talk-is-the-owners-and-the-architects-alone: the talk is given to the architect's line of the item's project,
   and to no other agent.
 - a-talk-message-is-given-within-a-bound: the talk part of `item` keeps its bound.

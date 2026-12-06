@@ -194,11 +194,12 @@ export function tokensWords(spent: Spent): string {
   ].join(', ');
 }
 
-/// Why a line began a new session, as a clause: `a new one, its context having been 612k tokens, past the limit of 500k`.
+/// Why a line began a new session, as a clause: `a new one, its context of 612k tokens having reached the limit of
+/// 500k`.
 export function sessionWords(why: SessionWhy): string {
   switch (why.kind) {
     case 'limit':
-      return `a new one, its context having been ${tokens(why.context)} tokens, past the limit of ${tokens(why.limit)}`;
+      return `a new one, its context of ${tokens(why.context)} tokens having reached the limit of ${tokens(why.limit)}`;
     case 'program':
       return `a new one, its rounds running with another agents' program than ${why.was}`;
     case 'model':

@@ -77,6 +77,24 @@ fn a_cell_on_a_line_that_follows_main_follows_it_and_the_others_have_a_branch() 
     );
 }
 
+// Whether a line's session is not compacted, the engine beginning a new one at the installation's number, is the line's
+// to say, and the compiled line and the outline kept with the version carry it, so that a ping or a fork of a work on
+// that version gives the program what its rounds gave; a line that says nothing of it is compacted. Fails where the key
+// is refused, or is not carried to the line or the outline.
+#[test]
+fn a_line_that_says_it_is_not_compacted_is_compiled_and_outlined_so_and_the_others_are_compacted() {
+    let source = set(valid(), "lines/review.toml", "anew_at_limit = true");
+    let flow = compiled(&source);
+    assert!(flow.lines["review"].anew_at_limit && !flow.lines["engineer"].anew_at_limit);
+    let outline = flow::Outline::of(&flow);
+    let outlined = |name: &str| (outline.lines.iter()).any(|l| l.name == name && l.anew_at_limit);
+    assert!(outlined("review") && !outlined("engineer"));
+    assert!(
+        !compiled(&valid()).lines.values().any(|l| l.anew_at_limit),
+        "a line is compacted unless it says so"
+    );
+}
+
 // A line whose agents only read changes no file, so it cannot say they change only the tests: the line's file is at
 // fault where it says so.
 #[test]

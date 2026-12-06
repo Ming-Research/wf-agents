@@ -751,7 +751,7 @@ fn added(history: &ItemHistory, unchanged: bool) -> String {
 fn session_why(why: &SessionWhy) -> String {
     match why {
         SessionWhy::Limit { context, limit } => {
-            format!("a new one, its context having been {context} tokens, past the limit of {limit}")
+            format!("a new one, its context of {context} tokens having reached the limit of {limit}")
         }
         SessionWhy::Program { was } => format!("a new one, its rounds running with another agents' program than {was}"),
         SessionWhy::Model { was } => format!("a new one, its rounds running on another model than {was}"),

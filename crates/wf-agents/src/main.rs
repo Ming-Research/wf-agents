@@ -1311,7 +1311,8 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 }
 
 /// The names of the sources outside a work that write its blocks, which every definition is compiled against:
-/// `dependencies` and `start`, written by the engine's driver, the last as the owner starts the work;
+/// `dependencies`, `start` and `session`, written by the engine's driver, `start` as the owner starts the work and
+/// `session` as it begins a new session of a line one of whose cells is given it;
 /// `answer`, written by the engine's loop, a cell's own questions, as a question of it is asked, asked anew or
 /// withdrawn and as the owner answers one; `asked`, as the questions and their answers come to stand otherwise;
 /// `handed_in`, written by the engine's loop as the first run of a cell that dealt with something finishes; `main`,
@@ -1323,7 +1324,7 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 /// CI said of how long its tests took, `test_runs`, written by it as each of those calls ends, what the call asked
 /// for and gave, and `fork_runs`, written by it as each call of `fork` ends, the same; and `words`, written by the engine's loop as the owner speaks to a cell, the
 /// cell's own words.
-const SOURCES: [&str; 13] = [
+const SOURCES: [&str; 14] = [
     "answer",
     "asked",
     "dependencies",
@@ -1331,6 +1332,7 @@ const SOURCES: [&str; 13] = [
     "handed_in",
     "head",
     "main",
+    "session",
     "start",
     "fork_runs",
     "test_runs",

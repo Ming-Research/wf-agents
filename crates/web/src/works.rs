@@ -1470,8 +1470,9 @@ pub enum Step {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum SessionWhy {
-    /// The context of the line's session, as its last round ended, was past the limit the engine held it to, in
-    /// tokens: of the records kept before no session is begun for its size.
+    /// The context of the line's session, as its last round ended, reached the installation's number, in tokens, its
+    /// line's file saying that its session is not compacted; the records kept before hold sessions begun for a size
+    /// past a limit the engine held every line to.
     Limit { context: u64, limit: u64 },
     /// The line's rounds run with another agents' program than this one, which the session was begun with.
     Program { was: String },
@@ -6947,9 +6948,9 @@ pub(crate) mod tests {
         }
     }
 
-    // A session begun for a reason the engine no longer gives (the owner's asking, a size past the limit, another
-    // account) is still in the records of a work kept before, and is given to the page as that reason, with what it
-    // says: the page words it as it did.
+    // A session begun for a reason the engine no longer gives (the owner's asking, another account), or for its size,
+    // which the engine gives now only for a line that is not compacted, is still in the records of a work kept before,
+    // and is given to the page as that reason, with what it says: the page words it as it did.
     #[test]
     fn a_session_begun_for_a_reason_the_engine_no_longer_gives_is_still_given_as_that_reason() {
         use serde_json::json;
