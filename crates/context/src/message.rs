@@ -25,6 +25,9 @@ use crate::text::{self, Piece, fill, filled, join, put, with_slots, written};
 pub enum Stands {
     /// No one has written it yet: it is left out.
     Unwritten,
+    /// The kind the cell is given it in gives none of its versions, as no question of a cell's questions that stands
+    /// open or was answered since the cell last worked from them: it is left out.
+    NonePicked,
     /// The session lacks its latest version and the version the cell last worked from.
     Lacks,
     /// The session lacks its latest version, the version the cell last worked from, an earlier one, and what changed
@@ -57,6 +60,7 @@ impl Stands {
     pub fn name(self) -> &'static str {
         match self {
             Stands::Unwritten => "unwritten",
+            Stands::NonePicked => "none_picked",
             Stands::Lacks => "lacks",
             Stands::LacksLast => "lacks_last",
             Stands::HoldsLast => "holds_last",
@@ -159,7 +163,8 @@ pub struct Datum {
     pub lacks_last: bool,
     /// What changed from the version last worked from to the latest, where it is sent so.
     pub diff: Option<String>,
-    /// Of a datum given `all`, each version sent, the first first.
+    /// Of a datum given as some of its versions one after another (`all`, `latest_entries`, `open_and_newly_answered`),
+    /// each version sent, the first first.
     pub versions: Vec<Version>,
 }
 
@@ -1158,7 +1163,7 @@ impl Build<'_> {
         let form = |text: &str| fill(&text.replace("{choice}", choice), &[("block", block.as_str())]);
         let datum = self.run().and_then(|run| run.data.get(block));
         let text = match (kind, datum) {
-            (InputKind::All, Some(datum)) => self.versions(&form(&words.text), block, &datum.versions),
+            (_, Some(datum)) if kind.one_by_one() => self.versions(&form(&words.text), block, &datum.versions),
             (_, Some(datum)) => self.filled_by(form(&words.text), block, datum, &datum.latest),
             (_, None) => form(&words.text),
         };
@@ -1200,7 +1205,7 @@ impl Build<'_> {
             Some((Form::Whole, join(pieces)))
         };
         match stands {
-            Stands::Unwritten | Stands::Holds => None,
+            Stands::Unwritten | Stands::NonePicked | Stands::Holds => None,
             Stands::HoldsLatest => Some((Form::Held, forms.held)),
             Stands::HoldsNew => Some((Form::Held, forms.held_new)),
             Stands::Lacks if whole => Some((Form::Whole, forms.whole)),
@@ -1227,6 +1232,8 @@ impl Build<'_> {
             InputKind::Latest => &given.latest,
             InputKind::LastAndLatest => &given.last_and_latest,
             InputKind::All => &given.all,
+            InputKind::LatestEntries(_) => &given.latest_entries,
+            InputKind::OpenAndNewlyAnswered => &given.open_and_newly_answered,
         }
     }
 
@@ -1306,9 +1313,9 @@ impl Build<'_> {
         filled(pieces, &places)
     }
 
-    /// The text of a datum given `all` with each of these versions: the first as the text says, and in place of
-    /// `{each_version}` each later one as the first, as what stands before that place says it, and between two of them
-    /// what stands between the first and that place.
+    /// The text of a datum given as some of its versions one after another, as `all`, with each of these versions: the
+    /// first as the text says, and in place of `{each_version}` each later one as the first, as what stands before that
+    /// place says it, and between two of them what stands between the first and that place.
     fn versions(&self, pieces: &[Piece], block: &BlockId, versions: &[Version]) -> Vec<Piece> {
         let each = pieces
             .iter()

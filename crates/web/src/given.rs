@@ -22,8 +22,6 @@ use flow::system::{PROJECT_SETTINGS, Settings, with_slots, written};
 use flow::{CellSpec, Compiled, Kind};
 use serde::Serialize;
 
-use crate::view::InputKind;
-
 /// Where what every agent is sent alike is read from; nothing where the page is served without it.
 #[derive(Clone, Debug, Default)]
 pub struct Alike {
@@ -458,7 +456,7 @@ impl<'a> Build<'a> {
                 only: part.only.map(|o| o.name().to_string()),
                 source,
                 block: part.block.map(|b| b.as_str().to_string()),
-                kind: part.kind.map(|k| kind_name(InputKind::of(k)).to_string()),
+                kind: part.kind.map(|k| k.written()),
                 pieces: part.pieces,
                 held: part.held,
                 held_new: part.held_new,
@@ -515,13 +513,4 @@ fn ticked_names(text: &str) -> Vec<&str> {
         first && rest.iter().all(|p| ok(p))
     };
     text.split('`').skip(1).step_by(2).filter(|s| is_name(s)).collect()
-}
-
-/// A kind as the files write it.
-fn kind_name(kind: InputKind) -> &'static str {
-    match kind {
-        InputKind::Latest => "latest",
-        InputKind::LastAndLatest => "last_and_latest",
-        InputKind::All => "all",
-    }
 }

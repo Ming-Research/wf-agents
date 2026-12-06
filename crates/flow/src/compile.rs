@@ -185,6 +185,12 @@ pub const TURNING: [&str; 2] = [WORDS, ANSWER];
 /// words and its questions ([`WORDS`], [`ANSWER`]).
 const ENTRIES: [&str; 2] = [WORDS, ANSWER];
 
+/// Whether a block that this source outside the work writes, where one does, is a record of entries, every version of
+/// which is an entry beside those before it ([`ENTRIES`]).
+fn records_entries(outside: Option<&str>) -> bool {
+    outside.is_some_and(|source| ENTRIES.contains(&source))
+}
+
 /// What the engine that runs a flow has, by name. A definition that names another source, act or tool is refused.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Has {
@@ -545,6 +551,13 @@ pub enum FaultKind {
     /// The cell is given the block, whose lines name entries of the design tree (`names_tree_entries`), in another
     /// kind than its latest: what changed in its names is not what changed in the entries' text.
     EntriesNotLatest { block: String },
+    /// A cell, or every agent cell, is given the block as its latest entries (`latest_entries`), and the block is no
+    /// record of entries, each version an entry beside those before it, as a cell's words and its questions are: its
+    /// latest versions are no latest entries.
+    NotARecord { block: String },
+    /// A cell, or every agent cell, is given the block as its open questions and those answered since it last worked
+    /// from them (`open_and_newly_answered`), and the block is no cell's questions (of the source [`ANSWER`]).
+    NotQuestions { block: String },
     /// The flow names this cell for the engine to ask in, and it cannot change the work as the answer asks, being of an
     /// engine or of a line that only reads, or writes no questions of its own to ask in, or cannot be spoken to, having
     /// no words of its own (design document `data-and-context`, 34).
@@ -752,7 +765,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
                 interrupts: b.outside.as_deref().is_some_and(|source| TURNING.contains(&source)),
                 // A cell's questions and its words are each a dialogue, every version of which is an entry beside those
                 // before it (design document `data-and-context`, 30, 35).
-                entries: b.outside.as_deref().is_some_and(|source| ENTRIES.contains(&source)),
+                entries: records_entries(b.outside.as_deref()),
             };
             (BlockId(name.clone()), outsiders)
         })
@@ -2390,6 +2403,19 @@ impl<'a> Definition<'a> {
             .map(|(_, kind)| *kind)
     }
 
+    /// The fault of giving the block in this kind, where the kind does not fit it: the latest entries of a block that
+    /// is no record of entries, and the open and newly answered questions of a block that is no cell's questions. None
+    /// where the kind fits it, as every other kind fits every block.
+    fn unfit(&self, block: &str, kind: InputKind) -> Option<FaultKind> {
+        let outside = self.flow.blocks.get(block).and_then(|b| b.outside.as_deref());
+        let block = block.to_string();
+        match kind {
+            InputKind::LatestEntries(_) if !records_entries(outside) => Some(FaultKind::NotARecord { block }),
+            InputKind::OpenAndNewlyAnswered if outside != Some(ANSWER) => Some(FaultKind::NotQuestions { block }),
+            _ => None,
+        }
+    }
+
     /// The blocks a name a cell watches or reads stands for: a group's, where it names a group of the flow, else the
     /// datum itself.
     fn members(&self, name: &str) -> Vec<BlockId> {
@@ -2535,6 +2561,8 @@ impl<'a> Definition<'a> {
                 FaultKind::NotGiven { block: block.clone() }
             } else if names_entries(block) && *kind != InputKind::Latest {
                 FaultKind::EntriesNotLatest { block: block.clone() }
+            } else if let Some(what) = self.unfit(block, *kind) {
+                what
             } else {
                 continue;
             };
@@ -2623,8 +2651,8 @@ impl<'a> Definition<'a> {
     }
 
     /// The faults of what every agent cell reads: a name given twice; one that is neither the engine's datum the flow
-    /// names nor, with `{each}`, a datum each cell has its own of; one with no kind; a kind of what is not named. All
-    /// in `flow.toml`.
+    /// names nor, with `{each}`, a datum each cell has its own of; one with no kind; a kind of what is not named; a
+    /// kind that does not fit a datum the name stands for. All in `flow.toml`.
     fn check_every_agent(&self, faults: &mut Vec<Fault>) {
         let every = self.every;
         let known = |written: &str| match written.contains(EACH) {
@@ -2643,11 +2671,17 @@ impl<'a> Definition<'a> {
             };
             faults.push(fault(FLOW_FILE, format!("every_agent.reads[{i}]"), what));
         }
-        for name in every.kinds.keys() {
-            if !every.reads.contains(name) {
-                let what = FaultKind::NotGiven { block: name.clone() };
-                faults.push(fault(FLOW_FILE, format!("every_agent.kinds.{name}"), what));
-            }
+        for (name, kind) in &every.kinds {
+            let stands_for = (self.every_reads.iter()).find(|n| &n.written == name);
+            let unfit = (stands_for.into_iter())
+                .flat_map(|n| &n.blocks)
+                .find_map(|block| self.unfit(block, *kind));
+            let what = match unfit {
+                _ if !every.reads.contains(name) => FaultKind::NotGiven { block: name.clone() },
+                Some(what) => what,
+                None => continue,
+            };
+            faults.push(fault(FLOW_FILE, format!("every_agent.kinds.{name}"), what));
         }
     }
 

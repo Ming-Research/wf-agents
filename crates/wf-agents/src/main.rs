@@ -1538,6 +1538,12 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::EntriesNotLatest { block } => {
             format!("{block} names entries of the design tree, and is given only as its latest version")
         }
+        F::NotARecord { block } => {
+            format!("{block} is given as its latest entries, but is no record of entries, as a cell's words are")
+        }
+        F::NotQuestions { block } => {
+            format!("{block} is given as its open and newly answered questions, but is no cell's questions")
+        }
         F::CannotBeAskedIn { cell } => format!(
             "the engine cannot ask in {cell}: it must be an agent's cell, on a line that may change the work, with words of its own"
         ),

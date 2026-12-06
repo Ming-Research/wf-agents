@@ -10,6 +10,7 @@
 //! file does not know is refused, so that every new kind of field is added on purpose.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 use std::path::Path;
 use std::{fs, io};
 
@@ -566,7 +567,8 @@ fn takes_a_slot() -> bool {
     true
 }
 
-/// What the context of a cell's session must hold of a block it is given when the cell runs.
+/// What the context of a cell's session must hold of a block it is given when the cell runs. A kind is written by its
+/// name, and one that counts by its name and the count, as `{ latest_entries = 20 }`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InputKind {
@@ -576,6 +578,12 @@ pub enum InputKind {
     LastAndLatest,
     /// Every version.
     All,
+    /// The latest so many versions of a record of entries, each an entry beside those before it, as a cell's words
+    /// are: so that what a work that never ends gives a round stays bounded.
+    LatestEntries(NonZeroU32),
+    /// Of a cell's questions, each question that stands with no answer, and each answered since the version the cell
+    /// last worked from: its latest version and the answer. A question answered before that version is not given again.
+    OpenAndNewlyAnswered,
 }
 
 impl InputKind {
@@ -585,6 +593,26 @@ impl InputKind {
             InputKind::Latest => "latest",
             InputKind::LastAndLatest => "last_and_latest",
             InputKind::All => "all",
+            InputKind::LatestEntries(_) => "latest_entries",
+            InputKind::OpenAndNewlyAnswered => "open_and_newly_answered",
+        }
+    }
+
+    /// Whether a datum given in this kind is given as some of its versions, each whole, one after another: every one,
+    /// the latest entries or the open and newly answered questions; and not as its latest, or what changed in it.
+    pub fn one_by_one(self) -> bool {
+        match self {
+            InputKind::Latest | InputKind::LastAndLatest => false,
+            InputKind::All | InputKind::LatestEntries(_) | InputKind::OpenAndNewlyAnswered => true,
+        }
+    }
+
+    /// The kind as a cell's file writes it: its name, and of one that counts, the count after it, as in
+    /// `latest_entries = 20`.
+    pub fn written(self) -> String {
+        match self {
+            InputKind::LatestEntries(count) => format!("{} = {count}", self.name()),
+            _ => self.name().to_string(),
         }
     }
 }

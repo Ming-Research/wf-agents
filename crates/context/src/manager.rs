@@ -26,7 +26,7 @@
 //! none of it, its latest is sent whole, saying so (design document `data-and-context`, 23). Where the session lacks the
 //! version the cell last worked from, as a session begun anew does, what changed from that version to the latest is
 //! sent all the same, once in the session, after the latest whole where it lacks that too: a session holds what it was
-//! sent as a change, as it holds a version (decision a-datum-is-given-in-one-of-three-kinds).
+//! sent as a change, as it holds a version (decision a-datum-is-given-in-a-kind-its-cell-chooses).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -205,6 +205,18 @@ fn entered(
             })
         };
         let last = last_worked_from(flow, &records, cell, block, all, &seen, &written);
+        // Of a kind that gives some of the datum's versions one after another, those it gives; the latest of them
+        // stands for the datum's latest in the line that says the session holds it. Where it gives none, nothing of the
+        // datum is sent.
+        let picked = picks(&records, given.kind, all, last);
+        let latest = match picked.as_deref() {
+            None => latest,
+            Some([.., top]) => *top,
+            Some([]) => {
+                situation.data.insert(block.to_string(), Stands::NonePicked);
+                continue;
+            }
+        };
         let holds = |at: Seq| held.versions.get(block).is_some_and(|h| h.contains(&at));
         let new = all
             .iter()
@@ -236,12 +248,14 @@ fn entered(
             version: latest.at,
             since: at,
         };
+        // Of the versions a kind gives one after another, each the session lacks is sent whole.
+        let lacks: Vec<&VersionView> = (picked.iter().flatten()).copied().filter(|v| !holds(v.at)).collect();
         // A latest version the session holds is never sent again, though the session lacks the version the cell last
         // worked from: what changed since that one is sent in its place, where it is no longer than the latest.
-        let (stands, fills) = if given.kind == InputKind::All && !lacking.is_empty() {
-            datum.versions = lacking.iter().map(|v| version(v)).collect::<Result<_, String>>()?;
-            let fills = lacking.iter().flat_map(|v| whole(v.at)).collect();
-            let stands = if holds(all[0].at) {
+        let (stands, fills) = if let (Some(picked), false) = (&picked, lacks.is_empty()) {
+            datum.versions = lacks.iter().map(|v| version(v)).collect::<Result<_, String>>()?;
+            let fills = lacks.iter().flat_map(|v| whole(v.at)).collect();
+            let stands = if holds(picked[0].at) {
                 Stands::HoldsLast
             } else {
                 Stands::Lacks
@@ -489,6 +503,48 @@ pub fn given_version(flow: &Compiled, words: &Agents, work: &Work, block: &Block
         by: by(flow, records, block, of),
     };
     Ok(message::whole_version(flow, words, block, &version))
+}
+
+/// The versions of a datum that a kind giving some of them one after another gives, in order: of `all`, every one; of
+/// `latest_entries`, the latest so many, or every one where there are fewer; of `open_and_newly_answered`, those
+/// [`open_and_newly_answered`] gives. None of a kind that gives the latest or what changed in it.
+fn picks<'v>(
+    records: &Records,
+    kind: InputKind,
+    all: &'v [VersionView],
+    last: Option<Seq>,
+) -> Option<Vec<&'v VersionView>> {
+    match kind {
+        InputKind::Latest | InputKind::LastAndLatest => None,
+        InputKind::All => Some(all.iter().collect()),
+        InputKind::LatestEntries(count) => {
+            let from = all.len().saturating_sub(count.get() as usize);
+            Some(all[from..].iter().collect())
+        }
+        InputKind::OpenAndNewlyAnswered => Some(open_and_newly_answered(records, all, last)),
+    }
+}
+
+/// Of a cell's questions, the versions given as `open_and_newly_answered`, in order: of each question that stands with
+/// no answer to its latest version, that version; of each whose latest version was answered in a version later than
+/// the one the cell last worked from, its latest version and that answer. A question withdrawn, one answered in a
+/// version the cell has worked from, and one whose latest version is in another cell's questions give none. The
+/// version of the datum an entry of the records wrote, a question asked, asked anew or withdrawn, or an answer, is the
+/// one at the place right after it, written in the same act ([`decide::questions`]).
+fn open_and_newly_answered<'v>(records: &Records, all: &'v [VersionView], last: Option<Seq>) -> Vec<&'v VersionView> {
+    let written = |entry: Seq| all.iter().find(|v| v.at == Seq(entry.0 + 1));
+    let mut given: Vec<&VersionView> = Vec::new();
+    for standing in decide::questions::questions(records).values() {
+        let asked = written(standing.latest.at).filter(|_| standing.stands());
+        let answered = standing.answer.map(|answer| written(answer.at));
+        match (asked, answered) {
+            (Some(asked), None) => given.push(asked),
+            (Some(asked), Some(Some(answer))) if Some(answer.at) > last => given.extend([asked, answer]),
+            _ => {}
+        }
+    }
+    given.sort_by_key(|v| v.at);
+    given
 }
 
 /// What changed in a datum from its version at `since` to its latest, as a round is sent it: of a datum whose versions

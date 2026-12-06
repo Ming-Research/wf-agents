@@ -113,22 +113,34 @@ The doubt is already in the session's context, since the session wrote it, so no
 reopened after the doubt was written, the writer would run next all the same, and the doubt would be filled, since the
 new session lacks it.
 
-## The three kinds of what a cell is given
+## The kinds of what a cell is given
 
-17. Each datum a cell watches or reads is given in one of three kinds, which says what the context must hold of it when
+17. Each datum a cell watches or reads is given in one of five kinds, which says what the context must hold of it when
     the cell runs.
 
     - **The latest.** Only the latest version.
     - **The last and the latest.** The version the cell last worked from, and the latest, so that the agent sees what
       changed between them.
     - **All of it.** Every version, as with a dialogue.
+    - **The latest entries.** Of a record of entries, each version an entry beside those before it, as a cell's words
+      and its questions are, the latest so many versions, as many as the cell's file writes with the kind
+      (`{ latest_entries = 20 }`), or every one where there are fewer: so that a work that never ends is not given
+      more each round.
+    - **The open and newly answered questions.** Of a cell's questions, the latest version of each question that
+      stands with no answer, and of each answered since the version the cell last worked from, its latest version and
+      the answer. A question answered before that version, and one withdrawn, are not given.
+
+    The last three are filled alike: each version the kind gives that the session lacks, whole. The compiler refuses
+    the latest entries of a datum that is no record of entries, and the open and newly answered questions of a datum
+    that is no cell's questions.
 
     At a cell's first round there is no version it last worked from, and a datum of the second kind is filled as its
     latest. Where the session lacks the version the cell last worked from, as one reopened since does, what changed
     since that version is filled all the same, once in the session: after the latest whole where the session lacks that
     too, and alone where it holds it. Where the change would be longer than the latest, the latest whole is filled in
     its place, saying which version the cell last worked from. So a cell that looks again at what it looked at before
-    sees what changed in its first round, however its session began (decision a-datum-is-given-in-one-of-three-kinds).
+    sees what changed in its first round, however its session began (decision
+    a-datum-is-given-in-a-kind-its-cell-chooses).
 
     A version the session holds already is not sent again; the heading says only that it is held. The system prompt says
     where its text is: in the message that gave it, or in the session's own return that handed it in, where it carries

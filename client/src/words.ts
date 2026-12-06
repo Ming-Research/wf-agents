@@ -214,6 +214,10 @@ export function faultWords(fault: Fault): string {
       return `${w.block} names entries of the design tree, but no datum of the flow is the design tree.`;
     case 'entriesNotLatest':
       return `${w.block} names entries of the design tree, and is given only as its latest version.`;
+    case 'notARecord':
+      return `${w.block} is given as its latest entries, but is no record of entries, as a cell's words are.`;
+    case 'notQuestions':
+      return `${w.block} is given as its open and newly answered questions, but is no cell's questions.`;
     case 'cannotBeAskedIn':
       return `The engine cannot ask in ${w.cell}: it must be an agent's cell, on a line that may change the work, with words of its own.`;
     case 'notWatched':
@@ -304,9 +308,12 @@ export function faultWords(fault: Fault): string {
   }
 }
 
-/// A kind a cell gives a block in, as its file writes it; nothing where it says none.
+/// A kind a cell gives a block in, as its file writes it, one that counts with its count (`latest_entries = 20`);
+/// nothing where it says none.
 export function inputKindWords(kind: InputKind | null): string {
-  return kind === null ? '' : kind.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+  if (kind === null) return '';
+  if (typeof kind === 'object') return `latest_entries = ${kind.latestEntries}`;
+  return kind.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 }
 
 /// A kind as the files write it, after what it is the kind of: ` latest`; nothing where there is none.
@@ -317,8 +324,8 @@ function kindAfter(kind: InputKind | null): string {
 /// Names a cell takes, each with the kind it is given it in, as a crossing or a row says them: the names, then after a
 /// comma their kind where they share one (`a_questions, all`), else each name with its own (`x latest, y all`).
 function namesWithKinds(cell: Cell, names: string[]): string {
-  const kinds = [...new Set(names.map((n) => kindOf(cell, n)))];
-  if (kinds.length === 1) return `${names.join(', ')}${kinds[0] === null ? '' : `,${kindAfter(kinds[0])}`}`;
+  const kinds = [...new Set(names.map((n) => kindAfter(kindOf(cell, n))))];
+  if (kinds.length === 1) return `${names.join(', ')}${kinds[0] === '' ? '' : `,${kinds[0]}`}`;
   return names.map((n) => `${n}${kindAfter(kindOf(cell, n))}`).join(', ');
 }
 
