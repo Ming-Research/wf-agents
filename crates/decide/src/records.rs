@@ -136,13 +136,10 @@ impl Records {
     /// The latest version of the block that the run was told of: the one it started from, or one put in to its round
     /// after it began, as `started` (the run's start) and the records say. Only what was put in before the place
     /// `before` counts where one is given. This is the one definition of what a run was told, for the walk, the engine
-    /// and the page.
+    /// and the page: the walk's index gives `told_of` the versions put in to the run, which it keeps apart.
     pub fn told(&self, started: &Started, block: &BlockId, before: Option<Seq>) -> Option<Seq> {
-        let began = started.basis.get(block).copied().flatten();
-        let put_in = (self.put_in.iter())
-            .filter(|p| p.run == started.run && &p.block == block && before.is_none_or(|place| p.at < place))
-            .map(|p| p.version);
-        began.into_iter().chain(put_in).max()
+        let of_run = self.put_in.iter().filter(|p| p.run == started.run);
+        told_of(started, of_run, block, before)
     }
 
     /// The number of the datum's version written at this place: its place among the datum's versions, counted from one
@@ -777,4 +774,18 @@ pub enum RecordFault {
     /// The work was reopened at this place with no cancel since it was last reopened: only a cancelled item is
     /// reopened.
     ReopenedNotCancelled(Seq),
+}
+
+/// What a run was told of the block ([`Records::told`]), given its start and the versions put in to it.
+pub(crate) fn told_of<'a>(
+    started: &Started,
+    put_in: impl IntoIterator<Item = &'a PutIn>,
+    block: &BlockId,
+    before: Option<Seq>,
+) -> Option<Seq> {
+    let began = started.basis.get(block).copied().flatten();
+    let put_in = (put_in.into_iter())
+        .filter(|p| &p.block == block && before.is_none_or(|place| p.at < place))
+        .map(|p| p.version);
+    began.into_iter().chain(put_in).max()
 }

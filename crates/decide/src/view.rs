@@ -5,9 +5,10 @@
 use std::collections::BTreeMap;
 
 use crate::flow::{BlockId, CellId, Flow};
+use crate::index::{Index, Indexed, Raw, check};
 use crate::records::{Cause, Outsider, Records, RunId, Seq};
 use crate::room::Room;
-use crate::walk::{Decision, Version, Walk, check, decide_on, read_runs, read_versions, rule};
+use crate::walk::{Decision, Meanings, Walk, decide_on};
 
 /// A work as it is now. On records that cannot be those of a work the decision says so, and the rest is what those
 /// records give: to be shown for the tracing of the fault, not relied on.
@@ -97,16 +98,15 @@ pub fn view(flow: &Flow, records: &Records) -> View {
 
 /// The work as it is now, in the room the engine leaves it.
 pub fn view_in(flow: &Flow, records: &Records, room: Room) -> View {
-    let walk = Walk::new(flow, records);
+    let index = Index::of(records);
+    let walk = Walk::new(flow, Indexed::new(records, &index));
     let cells = (flow.cells().iter().enumerate())
         .map(|(i, cell)| {
             let record = walk.record(&cell.id);
-            let open = (walk.runs.values())
-                .find(|r| r.open() && r.started.cell == cell.id)
-                .map(|r| OpenRun {
-                    run: r.started.run,
-                    under_way: r.under_way(),
-                });
+            let open = (walk.ix().open()).find(|r| r.started.cell == cell.id).map(|r| OpenRun {
+                run: r.started.run,
+                under_way: r.under_way(),
+            });
             let needs = walk.needs(i);
             let runs_on = (cell.runs_on.iter())
                 .map(|block| {
@@ -131,51 +131,61 @@ pub fn view_in(flow: &Flow, records: &Records, room: Room) -> View {
         })
         .collect();
     // The records that are no work's are shown all the same, and what they decide is their fault.
-    let decision = match check(records) {
+    let decision = match check(records, &index) {
         Err(fault) => Decision::Fault(fault),
         Ok(()) => decide_on(&walk, room),
     };
     View {
         decision,
         cells,
-        blocks: shown(&walk.versions),
+        blocks: shown(&walk.meanings, |block, v| walk.ruled(block, v)),
     }
 }
 
 /// Every version of every block that has one, in the order they were written, read from the records alone, with no
 /// flow.
 pub fn versions(records: &Records) -> BTreeMap<BlockId, Vec<VersionView>> {
-    shown(&read_versions(records, &read_runs(records), None))
+    let index = Index::of(records);
+    shown(&Meanings::new(Indexed::new(records, &index), None), |_, _| false)
 }
 
 /// The versions of each block as the walk reads them by the flow, each judge's point the owner ruled on marked, as
 /// what reads which versions are new to a cell must take them.
 pub fn ruled_versions(flow: &Flow, records: &Records) -> BTreeMap<BlockId, Vec<VersionView>> {
-    let runs = read_runs(records);
-    let mut versions = read_versions(records, &runs, Some(flow));
-    rule(flow, &runs, &mut versions);
-    shown(&versions)
+    let index = Index::of(records);
+    let walk = Walk::new(flow, Indexed::new(records, &index));
+    shown(&walk.meanings, |block, v| walk.ruled(block, v))
 }
 
-/// The versions as the walk reads them, for whoever shows them.
-fn shown(versions: &BTreeMap<&BlockId, Vec<Version<'_>>>) -> BTreeMap<BlockId, Vec<VersionView>> {
-    (versions.iter())
-        .map(|(block, versions)| {
-            let versions = (versions.iter())
-                .map(|v| VersionView {
-                    at: v.at,
-                    by: match (v.by, v.outsider) {
-                        (Some(run), _) => Writer::Run(run),
-                        (None, Some(Outsider::Outside)) => Writer::Outside,
-                        (None, _) => Writer::Person,
-                    },
-                    meaning: v.meaning,
-                    value: v.value.map(str::to_string),
-                    empty: v.empty,
-                    ruled: v.ruled,
+/// Every version of every block, with the meaning each has, for whoever shows them; `ruled` says which are a judge's
+/// points the owner ruled on.
+fn shown(meanings: &Meanings<'_>, ruled: impl Fn(&BlockId, &Raw<'_>) -> bool) -> BTreeMap<BlockId, Vec<VersionView>> {
+    let ix = &meanings.ix;
+    (ix.blocks())
+        .map(|(block, b)| {
+            // Read from the first version on, the meaning each has is the latest that gave one.
+            let mut meaning = None;
+            let versions = (0..b.count())
+                .map(|k| {
+                    let v = ix.raw(b, k);
+                    if meanings.gives(block, b, k) {
+                        meaning = Some(v.at);
+                    }
+                    VersionView {
+                        at: v.at,
+                        by: match (v.by, v.outsider) {
+                            (Some(run), _) => Writer::Run(run),
+                            (None, Some(Outsider::Outside)) => Writer::Outside,
+                            (None, _) => Writer::Person,
+                        },
+                        meaning,
+                        value: v.value.map(str::to_string),
+                        empty: v.empty,
+                        ruled: ruled(block, &v),
+                    }
                 })
                 .collect();
-            ((*block).clone(), versions)
+            (block.clone(), versions)
         })
         .collect()
 }

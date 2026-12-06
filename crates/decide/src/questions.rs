@@ -4,6 +4,9 @@
 //! A question's versions are the entries written under its name, the latest being what it is now. Its answer is the
 //! last answer given to that latest version: one given to an earlier version answers it no more. A question stands
 //! until a version withdraws it, and holds its cell while it stands, its cell waits for it, and it has no answer.
+//!
+//! This module is the one place that rule is written: the walk reads it through its index, which takes each question's
+//! entries from `entries` and asks [`Standing`] whether the question holds its cell.
 
 use std::collections::BTreeMap;
 
@@ -35,21 +38,64 @@ impl Standing<'_> {
     }
 }
 
-/// Each question of the work as it stands now, by its name.
+/// Each question of the work as it stands now, by its name: one pass over the questions, then one over the answers.
 pub fn questions(records: &Records) -> BTreeMap<&str, Standing<'_>> {
-    let mut latest: BTreeMap<&str, &Questioned> = BTreeMap::new();
-    for q in &records.questions {
-        let entry = latest.entry(q.name.as_str()).or_insert(q);
-        if q.at > entry.at {
-            *entry = q;
+    (entries(records).into_iter())
+        .map(|(name, entries)| (name, entries.standing(records)))
+        .collect()
+}
+
+/// Where the entries of one question are in the lists of the records.
+#[derive(Debug)]
+pub(crate) struct Entries {
+    /// Its versions, by their positions, in the order of the list.
+    pub(crate) versions: Vec<usize>,
+    /// Its latest version: the first of the list at the latest place.
+    pub(crate) latest: usize,
+    /// The answer to its latest version at the latest place, the last of the list where two share it.
+    answer: Option<usize>,
+}
+
+impl Entries {
+    /// The question as it stands, read from the records these positions are in.
+    pub(crate) fn standing<'a>(&self, records: &'a Records) -> Standing<'a> {
+        Standing {
+            latest: &records.questions[self.latest],
+            answer: self.answer.map(|i| &records.answers[i]),
         }
     }
-    (latest.into_iter())
-        .map(|(name, latest)| {
-            let answer = (records.answers.iter())
-                .filter(|a| a.question == name && a.version == latest.at)
-                .max_by_key(|a| a.at);
-            (name, Standing { latest, answer })
-        })
-        .collect()
+}
+
+/// Where the entries of each question of the work are, by its name: one pass over the questions, then one over the
+/// answers.
+pub(crate) fn entries(records: &Records) -> BTreeMap<&str, Entries> {
+    let mut entries: BTreeMap<&str, Entries> = BTreeMap::new();
+    for (i, q) in records.questions.iter().enumerate() {
+        match entries.get_mut(q.name.as_str()) {
+            Some(question) => {
+                question.versions.push(i);
+                if q.at > records.questions[question.latest].at {
+                    question.latest = i;
+                }
+            }
+            None => {
+                let question = Entries {
+                    versions: vec![i],
+                    latest: i,
+                    answer: None,
+                };
+                entries.insert(q.name.as_str(), question);
+            }
+        }
+    }
+    for (i, a) in records.answers.iter().enumerate() {
+        let Some(question) = entries.get_mut(a.question.as_str()) else {
+            continue;
+        };
+        let to_latest = records.questions[question.latest].at == a.version;
+        if to_latest && question.answer.is_none_or(|j| a.at >= records.answers[j].at) {
+            question.answer = Some(i);
+        }
+    }
+    entries
 }
