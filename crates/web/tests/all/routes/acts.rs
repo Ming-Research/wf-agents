@@ -427,8 +427,10 @@ async fn added_followed(router: &axum::Router) {
 
 // The work's page gives the card of the version its work runs on whole, in the order it names it: each part the page
 // shows of every work in its place among the data, by its name as the flow writes it, which marks it as a part, so that
-// the page draws each where the card puts it and no part as a section of a datum. Fails where a part is left out,
-// moved, or given by another name.
+// the page draws each where the card puts it and no part as a section of a datum. Each cell of the outline names its own
+// questions and words, by which the page tells a cell's questions or words on the card from a text, never by the
+// datum's name. Fails where a part is left out, moved, or given by another name, or where a cell's questions are not
+// given.
 #[tokio::test(start_paused = true)]
 async fn a_works_page_gives_the_parts_of_its_card_in_their_places_marked_as_parts() {
     let dir = tempfile::tempdir().unwrap();
@@ -458,6 +460,18 @@ async fn a_works_page_gives_the_parts_of_its_card_in_their_places_marked_as_part
         json!(["@now", "plan", "@rounds", "@talk"]),
         "{page}"
     );
+    // The plan asks the owner and is spoken to; the build does neither.
+    let cell = |id: &str| {
+        let cells = page["outline"]["cells"].as_array().expect("the outline's cells");
+        cells
+            .iter()
+            .find(|c| c["id"] == id)
+            .expect("the cell is outlined")
+            .clone()
+    };
+    assert_eq!(cell("plan")["questions"], json!("plan_questions"), "{page}");
+    assert_eq!(cell("plan")["words"]["block"], json!("plan_words"), "{page}");
+    assert_eq!(cell("build")["questions"], Value::Null, "{page}");
 }
 
 // What is new to the owner lowers what the items say of the work, as the page reads them: of an item added followed, the

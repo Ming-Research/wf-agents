@@ -30,7 +30,7 @@ fn outlined(id: &str, title: &str, line: &str, watches: &[&str]) -> Value {
         .collect();
     json!({
         "id": id, "title": title, "line": line, "agent": true, "given": given, "watches": watched, "reads": [],
-        "words": null,
+        "words": null, "questions": null,
     })
 }
 
@@ -157,6 +157,7 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                     {
                         "id": "merge", "title": "Merge", "line": null, "agent": false, "given": [],
                         "watches": [{ "name": "code", "blocks": ["code"], "do": null }], "reads": [], "words": null,
+                        "questions": null,
                     },
                 ],
                 "lines": [{ "name": "engineer", "cells": ["plan", "build"] }, { "name": "reviewer", "cells": ["review"] }],

@@ -304,6 +304,10 @@ pub struct OutlineCell {
     pub reads: Vec<Read>,
     /// Its own words, the dialogue the owner speaks with it in, where it has them.
     pub words: Option<OutlineWords>,
+    /// Its own questions, the datum of which what it asks the owner and the owner's answers are versions, where it has
+    /// them: what tells the page that a datum its card names is a cell's questions, never the datum's name (principle
+    /// engine-knows-no-cell).
+    pub questions: Option<String>,
 }
 
 /// A cell's own words: the datum, and what the engine writes of each version of it, each text by its name.
@@ -349,6 +353,7 @@ impl OutlineView {
             watches: Vec::new(),
             reads: Vec::new(),
             words: None,
+            questions: None,
         };
         let Some(outline) = outline else {
             let card = data_of(installed_card)
@@ -395,6 +400,7 @@ impl OutlineView {
                         .map(|(name, text)| (name.clone(), flow::system::with_slots(text)))
                         .collect(),
                 }),
+                questions: cell.questions.as_ref().map(ToString::to_string),
             })
             .collect();
         let gone: Vec<OutlineCell> = (ran.iter())
@@ -1439,8 +1445,8 @@ mod tests {
     }
 
     // A work on an earlier version is drawn by that version's outline whole: each cell's title, line, what it is given,
-    // watches and reads, and its words, the version's lines in the order of its cells, its groups and its card, the
-    // parts the page shows of every work in their places among the data and marked as parts (decision
+    // watches and reads, its words and its questions, the version's lines in the order of its cells, its groups and its
+    // card, the parts the page shows of every work in their places among the data and marked as parts (decision
     // a-works-past-is-drawn-from-its-outline). Fails where a part of the outline is left out or taken from another, as
     // the groups or the card of the version, or the list a block is given by, where a part is left out of the card or
     // moved, or where a part is read as a datum to draw as a section.
@@ -1465,6 +1471,7 @@ mod tests {
             block: "t1_words".into(),
             writes: vec![("owner".to_string(), "Said:\n\n{words}".to_string())],
         });
+        cell.questions = Some("t1_questions".into());
         let outline = flow::Outline {
             name: "staged".to_string(),
             cells: vec![cell, outlined("M1", "Merge", None, false)],
@@ -1547,5 +1554,8 @@ mod tests {
             )]
         );
         assert!(view.cells[1].words.is_none() && view.cells[1].given.is_empty());
+        // The cell's questions, by the version's word, which the page tells a cell's questions on the card by.
+        assert_eq!(write.questions.as_deref(), Some("t1_questions"));
+        assert!(view.cells[1].questions.is_none());
     }
 }

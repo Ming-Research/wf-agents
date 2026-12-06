@@ -886,6 +886,9 @@ export interface OutlineCell {
   reads: Read[];
   /// Its own words, where it has them: the datum, and what the engine writes of each version of it, by the text's name.
   words: { block: string; writes: [string, SentPiece[]][] } | null;
+  /// Its own questions, where it has them: the datum of which what it asks the owner and the owner's answers are
+  /// versions. Absent from an engine that does not give it yet, as none.
+  questions?: string | null;
 }
 
 /// One work: as it is now, and step by step from its start.
