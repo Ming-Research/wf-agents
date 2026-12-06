@@ -16,7 +16,7 @@ use store::{
 use tokio::sync::oneshot;
 use work::{Time, Took, Work};
 
-use crate::works::{START, act_on, add_to, deliver_flow, new_item, trial_flow};
+use crate::works::{START, act_on, add_to, home_flow, new_item, trial_flow};
 
 /// The store of these tests: a store on a file, whose saves fail once a set number of them have been made.
 struct Failing {
@@ -316,7 +316,7 @@ fn opened_on(dir: &tempfile::TempDir, rigs: &Rigs) -> Result<(Service, Inbox), s
     let clock = Arc::new(TokioClock::new(START));
     Service::open(
         Box::new(store),
-        vec![trial_flow(), deliver_flow()],
+        vec![trial_flow(), home_flow()],
         carriers,
         clock,
         driver::Launch::new("test"),
@@ -428,7 +428,7 @@ async fn the_time_is_asked_of_the_loop_and_is_its_clocks() {
     let clock = Arc::new(TokioClock::new(START));
     let (mut service, mut inbox) = Service::open(
         Box::new(store),
-        vec![trial_flow(), deliver_flow()],
+        vec![trial_flow(), home_flow()],
         carriers,
         clock,
         driver::Launch::new("test"),

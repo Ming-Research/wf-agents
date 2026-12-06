@@ -218,7 +218,7 @@ fn reopened(s: &mut S, policy: Policy) -> Vec<Todo> {
     let now = Time(s.clock);
     let (mut driver, mut todos) = Driver::open(
         Box::new(s.db.open()),
-        vec![s.flow.clone(), deliver()],
+        support::with_homes(vec![s.flow.clone()]),
         slots_of(SLOTS),
         Some(policy),
         driver::ToolWords::default(),
@@ -314,7 +314,7 @@ impl S {
         let db = Db::new();
         let (mut driver, _) = Driver::open(
             Box::new(db.open()),
-            vec![flow.clone(), deliver()],
+            support::with_homes(vec![flow.clone()]),
             slots_of(SLOTS),
             Some(policy),
             driver::ToolWords::default(),
@@ -326,7 +326,7 @@ impl S {
             title: "Home".to_string(),
             level: "1".to_string(),
             project: PROJECT.to_string(),
-            flow: "deliver".to_string(),
+            flow: support::HOME.to_string(),
             why: Some("The works of the tests stand under it.".to_string()),
             root: true,
             ..NewItem::default()
@@ -1460,7 +1460,7 @@ fn waiting(policy: Policy) -> (S, u64) {
 fn opened_again(s: &mut S, policy: Policy) {
     let (driver, _) = Driver::open(
         Box::new(s.db.open()),
-        vec![s.flow.clone(), deliver()],
+        support::with_homes(vec![s.flow.clone()]),
         slots_of(SLOTS),
         Some(policy),
         driver::ToolWords::default(),

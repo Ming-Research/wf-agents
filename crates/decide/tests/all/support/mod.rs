@@ -49,13 +49,19 @@ fn tests_for(cells: &[Cell], given: &BTreeMap<TestName, Test>) -> BTreeMap<TestN
 }
 
 /// The flow of these cells, with these named tests and the owner's word for each other test a cell names, and these
-/// writers of blocks besides the cells: people write each other block a named test reads, and the notes.
+/// writers of blocks besides the cells: people write each other block a named test reads, and the notes. Where
+/// `ends_at_last` says so, its last cell ends the work, as the merge, the conclusion and the delivery end the works of
+/// the engine's flows; else no cell ends it but those the cells say do.
 fn flow_of(
-    cells: Vec<Cell>,
+    mut cells: Vec<Cell>,
+    ends_at_last: bool,
     tests: &BTreeMap<TestName, Test>,
     notes: &[BlockId],
     declared: &BTreeMap<BlockId, Outsiders>,
 ) -> Flow {
+    if ends_at_last && let Some(last) = cells.last_mut() {
+        last.ends = true;
+    }
     let tests = tests_for(&cells, tests);
     let mut outsiders = declared.clone();
     for block in tests.values().flat_map(|t| &t.reads) {
@@ -93,6 +99,8 @@ pub struct World {
     /// Who besides the cells writes these blocks, which [`World::install`] keeps. Every other block a named test reads
     /// people write, as the owner's word.
     outsiders: BTreeMap<BlockId, Outsiders>,
+    /// No cell ends the work ([`World::unending`]), which [`World::install`] keeps; else its last cell ends it.
+    unending: bool,
     seq: u64,
     ids: u64,
 }
@@ -141,13 +149,14 @@ impl World {
     pub fn with_tests(cells: Vec<Cell>, tests: BTreeMap<TestName, Test>) -> Self {
         let mut tests = tests;
         tests.entry(GATE.into()).or_insert_with(gate_word);
-        let flow = flow_of(cells, &tests, &[], &BTreeMap::new());
+        let flow = flow_of(cells, true, &tests, &[], &BTreeMap::new());
         Self {
             flow,
             records: Records::default(),
             tests,
             notes: Vec::new(),
             outsiders: BTreeMap::new(),
+            unending: false,
             seq: 0,
             ids: 0,
         }
@@ -160,9 +169,19 @@ impl World {
         Self::new(cells)
     }
 
-    /// Installs a changed flow over the same records, with the same named tests, notes and writers of blocks.
+    /// A work on these cells none of which ends it, as the work of a project's root, which goes on for good: its last
+    /// cell is run again by what is new to it.
+    pub fn unending(cells: Vec<Cell>) -> Self {
+        let mut w = Self::new(cells.clone());
+        w.unending = true;
+        w.install(cells);
+        w
+    }
+
+    /// Installs a changed flow over the same records, with the same named tests, notes and writers of blocks, its last
+    /// cell ending the work unless the work is one no cell ends.
     pub fn install(&mut self, cells: Vec<Cell>) {
-        self.flow = flow_of(cells, &self.tests, &self.notes, &self.outsiders);
+        self.flow = flow_of(cells, !self.unending, &self.tests, &self.notes, &self.outsiders);
     }
 
     /// Makes these blocks notes: what a person writes in them are their words to the cells that read them, which a

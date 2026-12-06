@@ -13,7 +13,7 @@ use service::{Along, CallReply, Queued, Round, RoundReply, Rounds, Scripted, Too
 use store::{ItemChange, Storage, Store, WorkNumber};
 
 use crate::routes::{
-    START, add_item, deliver_flow, edit, get_json, greeted, home, not_homes, pass, post, post_as, refused, running,
+    START, add_item, edit, get_json, greeted, home, home_flow, not_homes, pass, post, post_as, refused, running,
     running_flow, running_on, running_scripted, times, trial_dir, trial_flow, trial_has, trial_script,
 };
 
@@ -820,7 +820,7 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
     let store = Store::open(dir.join("store.sqlite")).unwrap();
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, deliver_flow()],
+        vec![flow, home_flow()],
         crate::routes::project_slots(2),
         None,
         driver::ToolWords::default(),
@@ -832,7 +832,7 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
         title: "Home".to_string(),
         level: "2".to_string(),
         project: "trial".to_string(),
-        flow: "deliver".to_string(),
+        flow: "home".to_string(),
         why: Some("The home of the items.".to_string()),
         root: true,
         ..driver::NewItem::default()
@@ -878,7 +878,7 @@ fn cross_project_root(dir: &Path) -> Store {
     let store = Store::open(dir.join("store.sqlite")).unwrap();
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, deliver_flow()],
+        vec![flow, home_flow()],
         crate::routes::project_slots(2),
         None,
         driver::ToolWords::default(),
@@ -899,9 +899,9 @@ fn cross_project_root(dir: &Path) -> Store {
         };
         driver.add(work::Time(START), new, &work::Actor::Owner).unwrap().0
     };
-    let home = add("Home", "trial", "deliver", true, vec![]);
+    let home = add("Home", "trial", "home", true, vec![]);
     let trial = add("Item of trial", "trial", "trial", false, vec![home]);
-    let other_home = add("Home", "other", "deliver", true, vec![]);
+    let other_home = add("Home", "other", "home", true, vec![]);
     let other = add("Item of other", "other", "trial", false, vec![other_home]);
     drop(driver);
     let mut store = Store::open(dir.join("store.sqlite")).unwrap();
@@ -952,16 +952,17 @@ fn roots_of(answer: &Value) -> Option<RootsLine> {
     })
 }
 
-// The items that stand at a root, those that ended among them, are one line, those that have not ended first; no item the
-// engine added stands at one, and a deliverable that does is not given. Fails where an item that ended is left out of
-// the line, or each stands in a line of its own.
+// The items that stand at a root, those that ended among them, are one line, those that have not ended first; no item
+// the engine added stands at one, and an item on a flow whose items stand at one, as the home is, is not given. Fails
+// where an item that ended is left out of the line, or each stands in a line of its own.
 #[tokio::test(start_paused = true)]
 async fn the_items_at_a_root_are_one_line_with_those_that_ended_among_them() {
     let dir = tempfile::tempdir().unwrap();
     let store = legacy_roots(dir.path(), 2);
     let running = running_on(Box::new(store), dir);
     let router = &running.router;
-    // The items are #2 and #3 under the home, #1, which stands at a root as a project's root does and is no line.
+    // The items are #2 and #3 under the home, #1, which stands at a root as a project's root does, its flow saying its
+    // items stand at one, and is in no line.
     let answer = get_json(router, "/api/v1/attention").await;
     assert_eq!(
         roots_of(&answer),

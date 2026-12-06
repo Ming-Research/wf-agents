@@ -209,8 +209,8 @@ fn no_place(placing: &Placing) -> String {
             .to_string(),
         Placing::UnderAndRoot => "an item added under an item (--under) is no root (--root): say only one".to_string(),
         Placing::NotARoot(flow) => format!(
-            "a root is an item that only delivers what the items it depends on make, and flow {flow} has a cell of an \
-             agent's: add the item under the item of its own project that waits for it (--under)"
+            "a root is an item on a flow whose items stand at a root (root = true in its flow.toml), and flow {flow} \
+             says no such thing: add the item under the item of its own project that waits for it (--under)"
         ),
     }
 }
@@ -756,6 +756,9 @@ mod tests {
         let both = failed_words(&Failed::NoPlace(Placing::UnderAndRoot));
         assert!(both.contains("say only one"), "{both}");
         let works = failed_words(&Failed::NoPlace(Placing::NotARoot("engineer".to_string())));
-        assert!(works.contains("flow engineer has a cell of an agent's"), "{works}");
+        assert!(
+            works.contains("root = true") && works.contains("flow engineer says no such thing"),
+            "{works}"
+        );
     }
 }

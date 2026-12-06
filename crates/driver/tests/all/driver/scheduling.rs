@@ -453,6 +453,70 @@ fn a_deliver_item_takes_no_slot_of_its_project() {
     assert_eq!(slots(&h), Slots { slots: 1, taken: 1 });
 }
 
+/// A flow of one agent's cell that takes no slot (`takes_slot = false`) and ends nothing, as the keeping of a project's
+/// items: the owner's start runs it, and so does each request people write after.
+fn keeping() -> flow::Compiled {
+    let flow = r#"
+        name = "keeping"
+        order = ["keep"]
+        [limits]
+        runs = 2
+        returns = 2
+        calls = 3
+    "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/notes.toml", "shown = true\n"),
+        START_BLOCK,
+    ];
+    let keep = r#"
+        title = "Keep"
+        kind = "agent"
+        line = "main"
+        task = "Keep the notes for what is new."
+        effort = "high"
+        takes_slot = false
+        watches = ["start", "request"]
+        outputs = ["notes"]
+
+        [kinds]
+        start = "last_and_latest"
+        request = "last_and_latest"
+    "#;
+    compiled(flow, &parts, &[("keep", keep)])
+}
+
+// Reference: the design `the-architect-in-the-flow`, the cells L1, P1 and K1, which take no slot, and decision
+// `slots-in-the-scheduler`. With the project's one slot taken and a work waiting for it, an agent's cell that says it
+// takes no slot begins its round at once, and the slots taken stay as they were; a cell that says nothing waits for
+// the slot. Its round finished, its work, whose flow has no cell that ends it, has not ended: it waits at its last
+// cell for what runs it, and the next request runs it again, still with no slot free. Fails where the cell waits for a
+// slot or is counted as taking one, or where the last cell's finish ends the work.
+#[test]
+fn an_agents_cell_that_takes_no_slot_runs_with_none_free_and_its_work_goes_on_past_its_last_cells_finish() {
+    let mut h = H::with_slots(vec![keeping(), plain()], 1);
+    let (_, one) = h.add_let_on(new_item("one", &[], "plain"));
+    assert_eq!(h.round(one).1, "write");
+    let (_, other) = h.add_let_on(new_item("other", &[], "plain"));
+    assert_eq!(h.decision(other), waits_for_a_slot());
+    let (_, kept) = h.add_let_on(new_item("kept", &[], "keeping"));
+    assert_eq!(h.round(kept).1, "keep");
+    assert_eq!(slots(&h), Slots { slots: 1, taken: 1 });
+    assert_eq!(h.decision(other), waits_for_a_slot());
+    h.hands_in(kept, &[("notes", None)]);
+    assert!(
+        matches!(h.decision(kept), Decision::Wait { ref at, .. } if at.as_str() == "keep"),
+        "{:?}",
+        h.decision(kept)
+    );
+    assert_eq!(
+        rounds(&h.on(kept, wrote("request", Outsider::Person, None))),
+        [(kept, "keep".to_string(), 1)]
+    );
+    assert_eq!(slots(&h), Slots { slots: 1, taken: 1 });
+}
+
 /// A flow whose first cell is the engine's own act, which takes no slot: it makes the place the writer, an agent,
 /// writes in, once the items the work's item depends on have merged; then the merge.
 fn started() -> flow::Compiled {

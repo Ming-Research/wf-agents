@@ -115,8 +115,8 @@ fn an_item_is_added_at_the_level_it_is_given_and_one_the_engine_lacks_is_refused
     // The refused item is not added: the home, #1, is all there is.
     assert_eq!(
         plain(&engine.says(&["list"])),
-        "Works go on; slots taken: script 0 of 2.\nscript: 1 not ended (1 not started).\n#1 (project script) \"Home\" at level 1, W1 on deliver: \
-         not started, paused at V1: The home of an item a test adds.\n"
+        "Works go on; slots taken: script 0 of 2.\nscript: 1 not ended (1 not started).\n#1 (project script) \"Home\" \
+         at level 1, W1 on home: not started, paused at V1: The home of an item a test adds.\n"
     );
     engine.says(&add("1"));
     // Added with no request, nothing runs its first cell, and only the review makes the merge's precondition hold: the
@@ -259,7 +259,7 @@ fn an_item_is_added_where_it_stands_and_a_change_that_leaves_an_item_at_a_root_i
     let mut as_root = item("Greet the user").to_vec();
     as_root.push("--root");
     let works = engine.refuses(&as_root);
-    assert!(works.contains("flow trial has a cell of an agent's"), "{works}");
+    assert!(works.contains("flow trial says no such thing"), "{works}");
     assert_eq!(
         plain(&engine.says(&["list"])),
         "Works go on; slots taken: script 0 of 2.\nNo items.\n"

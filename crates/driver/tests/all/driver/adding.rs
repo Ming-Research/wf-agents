@@ -32,11 +32,11 @@ fn items_and_their_works_are_numbered_from_one_in_the_order_they_are_added() {
     assert_eq!(
         shown,
         [
-            (WorkNumber(1), ItemNumber(1), "deliver", "home", vec![a]),
+            (WorkNumber(1), ItemNumber(1), support::HOME, "home", vec![a]),
             (wa, a, "judged", "a", vec![]),
-            (WorkNumber(3), ItemNumber(3), "deliver", "home", vec![b]),
+            (WorkNumber(3), ItemNumber(3), support::HOME, "home", vec![b]),
             (wb, b, "short", "b", vec![a]),
-            (WorkNumber(5), ItemNumber(5), "deliver", "home", vec![c]),
+            (WorkNumber(5), ItemNumber(5), support::HOME, "home", vec![c]),
             (wc, c, "plain", "c", vec![a, b]),
         ]
     );

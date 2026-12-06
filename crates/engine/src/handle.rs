@@ -562,15 +562,11 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             }
         }
         Event::MergedOutside { pull, why } => {
-            // A work that has ended, or is stopped, takes no merge outside the engine. Nor does one whose last cell has
-            // a round under way, which merges the work as it ends. One whose merge landed ends as merged as the walk
-            // next reads it, which is as this is handled. One whose merge failed and waits, or whose request has no
-            // answer, takes it: its run is abandoned, as a cancel's is.
-            let under_way = flow
-                .flow
-                .cells()
-                .last()
-                .is_some_and(|last| work.run_under_way(&last.id).is_some());
+            // A work that has ended, or is stopped, takes no merge outside the engine. Nor does one with a round under
+            // way of a cell that ends it, which merges the work as it ends. One whose merge landed ends as merged as
+            // the walk next reads it, which is as this is handled. One whose merge failed and waits, or whose request
+            // has no answer, takes it: its run is abandoned, as a cancel's is.
+            let under_way = (flow.flow.ending().iter()).any(|cell| work.run_under_way(cell).is_some());
             let ended = matches!(decide(&flow.flow, &work.records), Decision::Ended(_));
             if work.records.stopped().is_some() || ended || under_way || work.records.merge_landed().is_some() {
                 return Err(Refused::AlreadyStopped);

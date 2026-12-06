@@ -13,9 +13,9 @@
 //! [`Times::queued`]; a measurement that has waited for its turn on its machine longer than [`Times::machine`], read
 //! from the same summary the page draws the wait from, so that it is never one the page counts as waiting on the owner;
 //! slots of a project free while items of the project could be let on, as `wf-agents candidates` counts them, a line for
-//! each such project; the items that are no deliverable and
-//! stand at a root, with no parent of their own project ([`driver::parentless`]), those that ended among them, in one
-//! line that holds at most [`ROOTS`] of them and says how many more there are; and a work the owner paused without
+//! each such project; the items that stand at a root, with no parent of their own project and on no flow whose items
+//! stand at one ([`driver::parentless`]), those that ended among them, in one line that holds at most [`ROOTS`] of them
+//! and says how many more there are; and a work the owner paused without
 //! saying why; and what the owner waits on the architect for: from the talks between the two ([`Talks`]), an item whose
 //! owner's words the architect has not answered, and, of a work that has not ended, the questions the owner may answer
 //! whose latest version has no remark of the architect's. Neither is the owner's to end, and the page counts neither. Two things are said once, as they come, and never again: a work that ended, and a work
@@ -221,7 +221,7 @@ pub enum Line {
         free: u64,
         items: usize,
     },
-    /// These items are no deliverable and stand at a root, with no parent of their own project
+    /// These items stand at a root, with no parent of their own project, and are on no flow whose items stand at one
     /// ([`driver::parentless`]): of an item that has not ended, no item of its project that depends on it has not
     /// ended. The line is as new as the newest of them, and holds at
     /// most [`ROOTS`] of them whole, those that have not ended first, and then the newest to stand there; `more` are
@@ -905,17 +905,23 @@ pub(crate) fn gather(
             things.push(thing(line, 3, came, work));
         }
     }
-    // The items that stand at a root, in one line: no parent of their own project, and no deliverable, which stands at
-    // one as a project's root does.
-    let nodes: Vec<(u64, Option<&str>, &[u64], bool)> = (items.iter())
+    // The items that stand at a root with no parent of their own project, in one line: an item on a flow whose items
+    // stand at a root, as a project's root is, stands there rightly and is none of them.
+    let nodes: Vec<(u64, Option<&str>, &[u64], bool, bool)> = (items.iter())
         .map(|item| {
             let ended = matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. });
-            (item.number, item.project.as_deref(), item.depends_on.as_slice(), ended)
+            (
+                item.number,
+                item.project.as_deref(),
+                item.depends_on.as_slice(),
+                ended,
+                item.work.root,
+            )
         })
         .collect();
     let parentless = driver::parentless(&nodes);
     let roots: Vec<Rooted> = (items.iter())
-        .filter(|item| parentless.contains(&item.number) && !item.work.delivers)
+        .filter(|item| parentless.contains(&item.number))
         .map(|item| Rooted {
             of: of_item(item),
             ended: matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. }),

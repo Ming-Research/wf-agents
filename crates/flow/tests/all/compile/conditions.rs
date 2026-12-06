@@ -355,8 +355,8 @@ fn a_condition_on_a_test_names_a_declared_test() {
 }
 
 #[test]
-fn the_last_cell_has_no_condition() {
+fn a_cell_whose_act_ends_the_work_has_no_condition() {
     let when = "kind = \"engine\"\nwhen = { test = \"has_comment\" }";
     let source = edit(valid(), "cells/merge.toml", "kind = \"engine\"", when);
-    assert_eq!(faults(&source), [at("cells/merge.toml", "when", LastHasCondition)]);
+    assert_eq!(faults(&source), [at("cells/merge.toml", "when", EndHasCondition)]);
 }

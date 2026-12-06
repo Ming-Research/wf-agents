@@ -681,7 +681,7 @@ fn what_went_past_the_lines_of_its_history_and_what_is_under_way_are_given_again
     };
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, crate::routes::deliver_flow()],
+        vec![flow, crate::routes::home_flow()],
         crate::routes::project_slots(10),
         Some(policy),
         driver::ToolWords::default(),
@@ -799,7 +799,7 @@ fn what_a_work_spent_on_a_fork_is_counted_in_the_system_view_in_its_total_its_we
     };
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, crate::routes::deliver_flow()],
+        vec![flow, crate::routes::home_flow()],
         crate::routes::project_slots(10),
         Some(policy),
         driver::ToolWords::default(),
@@ -886,7 +886,7 @@ fn what_the_span_spent_is_given_by_the_project_of_each_work_and_adds_up_to_the_s
     };
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, crate::routes::deliver_flow()],
+        vec![flow, crate::routes::home_flow()],
         crate::routes::project_slots(10),
         Some(policy),
         driver::ToolWords::default(),
@@ -1046,7 +1046,7 @@ fn a_call_past_its_line_by_the_size_of_its_result_alone_is_given_with_its_size_a
     };
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, crate::routes::deliver_flow()],
+        vec![flow, crate::routes::home_flow()],
         crate::routes::project_slots(10),
         Some(policy),
         driver::ToolWords::default(),
@@ -1152,7 +1152,7 @@ fn a_result_of_version_is_shown_counted_and_judged_as_the_content_of_the_version
     };
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, crate::routes::deliver_flow()],
+        vec![flow, crate::routes::home_flow()],
         crate::routes::project_slots(10),
         Some(policy),
         driver::ToolWords::default(),
@@ -1214,7 +1214,7 @@ fn a_stop_is_given_with_the_rests_of_what_is_under_way_and_holds_a_work_that_wou
     };
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, crate::routes::deliver_flow()],
+        vec![flow, crate::routes::home_flow()],
         crate::routes::project_slots(10),
         Some(policy),
         driver::ToolWords::default(),
@@ -1316,7 +1316,7 @@ fn what_a_program_left_running_is_kept_and_given_in_the_system_view() {
         let store = Store::open(&path).unwrap();
         driver::Driver::open(
             Box::new(store),
-            vec![flow, crate::routes::deliver_flow()],
+            vec![flow, crate::routes::home_flow()],
             crate::routes::project_slots(10),
             None,
             driver::ToolWords::default(),
@@ -1452,7 +1452,7 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
     };
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, crate::routes::deliver_flow()],
+        vec![flow, crate::routes::home_flow()],
         crate::routes::project_slots(10),
         Some(policy),
         driver::ToolWords::default(),
@@ -1559,7 +1559,7 @@ fn an_item_merged_outside_the_engine_is_counted_as_neither_a_merge_nor_a_cancel_
     };
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, crate::routes::deliver_flow()],
+        vec![flow, crate::routes::home_flow()],
         crate::routes::project_slots(10),
         Some(policy),
         driver::ToolWords::default(),
@@ -1630,7 +1630,7 @@ fn driver_of_the_trial() -> (driver::Driver, tempfile::TempDir) {
     };
     let (driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, crate::routes::deliver_flow()],
+        vec![flow, crate::routes::home_flow()],
         crate::routes::project_slots(10),
         Some(policy),
         driver::ToolWords::default(),
@@ -1797,7 +1797,7 @@ fn the_calls_the_fast_budget_kept_short_of_time_are_counted_by_project_and_day()
     .unwrap();
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
-        vec![flow, crate::routes::deliver_flow()],
+        vec![flow, crate::routes::home_flow()],
         crate::routes::project_slots(10),
         None,
         driver::ToolWords::default(),

@@ -221,7 +221,7 @@ async fn started_on_a_work_going_on_the_engine_pauses_it_and_says_so_until_the_o
         let store = store::Store::open(&path).unwrap();
         let (mut driver, _) = driver::Driver::open(
             Box::new(store),
-            vec![flow, crate::routes::deliver_flow()],
+            vec![flow, crate::routes::home_flow()],
             crate::routes::project_slots(2),
             None,
             driver::ToolWords::default(),

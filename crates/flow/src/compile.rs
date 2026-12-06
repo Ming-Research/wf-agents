@@ -17,7 +17,7 @@ use crate::outline::Renumbering;
 use crate::source::{
     BLOCKS_DIR, BlockDef, BlockFile, CELLS_DIR, CellFile, ChangedBy, DATA_DIR, Effort, EveryAgentFile, FLOW_FILE,
     FlowDef, FlowFile, InputKind, Keys, Kind, LINES_DIR, LineFile, Listed, OF_A_CELL, QuestionFile, RenumberingFile,
-    Source, TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, rules_file, waits_file,
+    Source, TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, act_file, rules_file, waits_file,
 };
 
 /// A flow's definition compiled.
@@ -50,6 +50,9 @@ pub struct Compiled {
     pub waits: Waits,
     /// What the item's card shows the owner of the work, in the order the flow names them; none where it names none.
     pub card: Vec<BlockId>,
+    /// An item of the flow stands at a root of its project's tree, as `flow.toml` says (`root = true`): it is added
+    /// with `--root`, and needs no item of its project over it.
+    pub root: bool,
     /// The cell in whose questions the engine asks what it asks of a work (design document `data-and-context`, 34);
     /// none where the flow names none.
     pub engine_asks_in: Option<CellId>,
@@ -621,8 +624,9 @@ pub enum FaultKind {
     /// A condition reads a block that neither a cell before it, people nor the outside write, so that it is decided
     /// by nothing that comes before the cell.
     ConditionNotWrittenBefore { block: String },
-    /// The last cell has a condition: a work ends when its last cell has a record, so the last cell always runs.
-    LastHasCondition,
+    /// A cell whose act ends the work has a condition: a work ends only as such a cell's run finishes, so the cell
+    /// always runs where the walk comes to it.
+    EndHasCondition,
     /// A cell uses a test the flow has no file `tests/<test>.toml` for.
     UndeclaredTest { test: String },
     /// A declared test reads no block.
@@ -789,6 +793,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
         limits,
         waits: parsed.waits.clone(),
         card: parsed.card.iter().map(|b| BlockId(b.clone())).collect(),
+        root: parsed.root,
         engine_asks_in: parsed.engine_asks_in.as_ref().map(|c| CellId(c.clone())),
         every_agent: def.every_agent(),
         earlier_ids: (parsed.earlier_ids.iter())
@@ -899,11 +904,15 @@ struct Parsed {
     own: Own,
     /// The table of earlier ids, as `flow.toml` writes it.
     earlier_ids: Vec<RenumberingFile>,
+    /// Whether an item of the flow stands at a root, as `flow.toml` says.
+    root: bool,
+    /// The acts whose files beside the flows say that a cell they carry out ends its work (`ends_work = true`).
+    ending: BTreeSet<String>,
 }
 
 /// What `flow.toml` says of the flow as a whole beside its order, limits and groups: the engine's data it uses, the
-/// tools of every agent cell, what the item's card shows, what every agent cell reads, the cell the engine asks in and
-/// the table of earlier ids.
+/// tools of every agent cell, what the item's card shows, what every agent cell reads, the cell the engine asks in, the
+/// table of earlier ids and whether its items stand at a root.
 struct Whole {
     data: Vec<String>,
     tools: Vec<String>,
@@ -911,6 +920,7 @@ struct Whole {
     engine_asks_in: Option<String>,
     every_agent: EveryAgentFile,
     earlier_ids: Vec<RenumberingFile>,
+    root: bool,
 }
 
 /// The data each cell has its own of that the flow's cells name, each made from its file beside the flows
@@ -994,6 +1004,7 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
             engine_asks_in: flow.engine_asks_in.clone(),
             every_agent: flow.every_agent.clone(),
             earlier_ids: flow.earlier_ids.clone(),
+            root: flow.root,
         };
         (whole, FlowDef::from(flow), files)
     });
@@ -1016,6 +1027,8 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
                 every_agent: whole.every_agent,
                 own,
                 earlier_ids: whole.earlier_ids,
+                root: whole.root,
+                ending: files.ending,
             })
         }
         parsed => {
@@ -1145,6 +1158,33 @@ impl From<FlowFile> for FlowDef {
     }
 }
 
+/// The act whose file beside the flows this is ([`act_file`]); none where it is no act's file.
+fn acted_by(path: &str) -> Option<&str> {
+    let dir = format!("../{}/{}/", crate::agents::AGENTS_DIR, crate::agents::ACTS_DIR);
+    let act = path.strip_prefix(dir.as_str())?.strip_suffix(".toml")?;
+    (act_file(act) == path).then_some(act)
+}
+
+/// Whether the act's file says that a cell the act carries out ends its work: its key `ends_work`, true or false. A
+/// file that does not say it ends none; one that says it with another value is at fault there.
+fn ends_work(path: &str, text: &str, faults: &mut Vec<Fault>) -> bool {
+    let Some(table) = shape::<toml::Table>(path, text, faults) else {
+        return false;
+    };
+    match table.get(ENDS_WORK) {
+        None => false,
+        Some(toml::Value::Boolean(ends)) => *ends,
+        Some(other) => {
+            let message = format!("`{ENDS_WORK}` is true or false, and is {other}");
+            faults.push(fault(path, ENDS_WORK, FaultKind::Unreadable { message }));
+            false
+        }
+    }
+}
+
+/// The key of an act's file that says whether a cell the act carries out ends its work.
+const ENDS_WORK: &str = "ends_work";
+
 /// The name of the thing a file defines: its file's name without `.toml`.
 fn stem(path: &str) -> &str {
     // default: a path with no slash is its own file name.
@@ -1165,6 +1205,8 @@ struct Files {
     cell_data: Vec<(String, String, BlockFile)>,
     rule_sets: Option<BTreeMap<String, RuleSetFile>>,
     waits: Option<Waits>,
+    /// The acts whose files say that a cell they carry out ends its work, each by its name.
+    ending: BTreeSet<String>,
 }
 
 impl Files {
@@ -1189,6 +1231,10 @@ impl Files {
                 read.rule_sets = shape(&path, text, faults);
             } else if path == waits_file() {
                 read.waits = shape(&path, text, faults);
+            } else if let Some(act) = acted_by(&path)
+                && ends_work(&path, text, faults)
+            {
+                read.ending.insert(act.to_string());
             }
         }
         read
@@ -1461,6 +1507,8 @@ struct Definition<'a> {
     card: &'a [String],
     /// The cell the engine asks in, as `flow.toml` names it.
     engine_asks_in: Option<&'a str>,
+    /// The acts whose files say that a cell they carry out ends its work.
+    ending: &'a BTreeSet<String>,
 }
 
 /// What stands in the name every agent cell reads for each cell that has its own of a datum, the rest of the
@@ -1508,6 +1556,7 @@ impl<'a> Definition<'a> {
             own: &parsed.own,
             card: &parsed.card,
             engine_asks_in: parsed.engine_asks_in.as_deref(),
+            ending: &parsed.ending,
         };
         let mut uses: BTreeMap<&'a str, Uses<'a>> = flow.blocks.keys().map(|b| (b.as_str(), Uses::default())).collect();
         for (place, id, file) in def.ordered() {
@@ -1997,8 +2046,10 @@ impl<'a> Definition<'a> {
             }
         };
 
-        if file.when.is_some() && place + 1 == self.flow.order.len() {
-            found.push(("when".to_string(), FaultKind::LastHasCondition));
+        // The cell ends the work where the file of its act says the act ends one.
+        let ends = file.kind == Kind::Engine && (file.act.as_ref()).is_some_and(|act| self.ending.contains(act));
+        if file.when.is_some() && ends {
+            found.push(("when".to_string(), FaultKind::EndHasCondition));
         }
         let applies = self.keys(place, file, "when", file.when.as_ref(), &mut found);
         let requires = self.keys(place, file, "requires", file.requires.as_ref(), &mut found);
@@ -2041,7 +2092,9 @@ impl<'a> Definition<'a> {
             outputs: file.outputs.iter().map(|b| BlockId(b.clone())).collect(),
             limit: runs,
             calls: limits.calls,
-            slot: file.kind == Kind::Agent,
+            slot: file.kind == Kind::Agent && file.takes_slot,
+            agent: file.kind == Kind::Agent,
+            ends,
             turn: file.takes_turn,
             dialogues: self.dialogues(id, file),
             verdicts: self.verdicts(id, file),

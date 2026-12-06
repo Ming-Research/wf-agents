@@ -594,9 +594,9 @@ enum Ending {
     MergedOutside(u64),
 }
 
-/// How the work ended, where it has, and when, as the work's summary says it ([`decide::ended_at`]): merged when its
-/// last cell, the merge, finished, the latest finish of all; or cancelled when its item was; or merged outside the engine
-/// when its item was ended as so merged, which the engine did not merge and is counted as no merge of its own.
+/// How the work ended, where it has, and when, as the work's summary says it ([`decide::ended_at`]): merged when a cell
+/// that ends it, the merge, finished, the latest finish of all; or cancelled when its item was; or merged outside the
+/// engine when its item was ended as so merged, which the engine did not merge and is counted as no merge of its own.
 fn ended(driver: &Driver, kept: Kept<'_>, at_once: &driver::AtOnce) -> Result<Option<Ending>, Broken> {
     let view = viewed_at(driver, kept.head.number, at_once)?;
     let Decision::Ended(end) = view.decision else {

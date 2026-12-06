@@ -280,8 +280,9 @@ new session lacks it.
       the same way, to stop where it is and hand in what it has now, and goes on to hand it in: it is held to no block
       its cell must write and may deal with nothing, its return being otherwise judged as any is. The cell the owner's
       words or answer is new to runs next, and the later cell runs again for what its round left undealt with (8). A
-      round that cannot hand in, one of an act of the engine's, which has nothing to hand in, or of the flow's last cell,
-      whose finish ends the work, is stopped, has dealt with nothing (8), and its cell runs again.
+      round that cannot hand in, one of an act of the engine's, which has nothing to hand in, or of a cell that ends the
+      work, whose finish would end it, is stopped, has dealt with nothing (8), and its cell runs again. The last cell of
+      a work no cell of which ends it, as the keeping of a project's items, is an agent's like any other, and is told.
 
 ## Dialogues between a maker and those who judge it
 

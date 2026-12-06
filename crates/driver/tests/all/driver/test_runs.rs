@@ -27,9 +27,14 @@ pub(super) fn runs_from(from: &str, writes: &str) -> Compiled {
         calls = 8
     "#;
     let waits = flow::waits_file();
+    let merge_act = flow::act_file("merge");
     let calls = format!("from = \"{from}\"\n\n[writes]\n{writes}");
     let parts = [
         (waits.as_str(), include_str!("../../../../../flow/agents/waits.toml")),
+        (
+            merge_act.as_str(),
+            include_str!("../../../../../flow/agents/acts/merge.toml"),
+        ),
         ("lines/main.toml", ""),
         ("blocks/text.toml", ""),
         ("blocks/merged.toml", "shown = true\n"),

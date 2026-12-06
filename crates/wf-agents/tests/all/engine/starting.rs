@@ -577,9 +577,10 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
         .find(|r| r["name"] == "deliver")
         .expect("the deliver flow is listed");
     assert_eq!(deliver["cells"], serde_json::json!(["V1"]), "{deliver}");
-    // Every flow named runs: an item is added on each.
+    // Every flow named runs: an item is added as a root of each. Where the flow says its items stand at a root it is
+    // added, and where it does not it is refused for that alone, which only a flow the engine runs is.
     for name in &flows {
-        let said = engine.add(&[
+        let out = engine.command(&[
             "add",
             "--title",
             "Try it",
@@ -587,10 +588,19 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
             name,
             "--project",
             "script",
+            "--root",
             "--write",
             "background=What it is to try.",
         ]);
-        assert!(said.starts_with("Added item"), "{name}: {said}");
+        let (said, refused) = (
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+        assert!(
+            (out.status.success() && said.starts_with("Added item"))
+                || (!out.status.success() && refused.contains(&format!("flow {name} says no such thing"))),
+            "{name}: {said}{refused}"
+        );
     }
     drop(engine);
 }

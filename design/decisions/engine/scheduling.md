@@ -13,7 +13,8 @@ Pause all and the engine's pause at start pause each work going on, as one batch
 - rejected: an agent proposed letting one work through the pause of everything as a third mechanism, with its own record, button and command; the owner rejected it, because a mechanism added for one case is too much when letting one work on by hand does it.
 
 ### decision slots-in-the-scheduler
-The engine starts an agent's round only when a slot of the work's project is free, and otherwise its walk says it waits for a slot; what carries out the rounds sets no limit of its own.
+A round of a cell that takes a slot, an agent's unless its file says `takes_slot = false`, starts only when a slot of its project is free, else the walk says it waits for one; carriers set no limit.
+- replaced: Every agent's round taking a slot was on main; the owner changed it, because a project's architect keeps the project's items while every slot of the project is taken, and lets the next item on as one comes free.
 - replaced: Each step of a work counting the free slots by itself was on main; the owner changed it, because two steps that count at the same time see the same free slot, and either use more than the slots or hold each other back.
 - replaced: One number of slots for every project was on main; the owner changed it, because the projects then competed for the slots, and with a number for each project none waits for another's.
 

@@ -125,18 +125,22 @@ pub fn home() -> NewItem {
         title: "Home".to_string(),
         level: "1".to_string(),
         project: "trial".to_string(),
-        flow: "deliver".to_string(),
+        flow: "home".to_string(),
         why: Some("The home of the items a test adds with no place.".to_string()),
         root: true,
         ..NewItem::default()
     }
 }
 
-/// The flow of a deliverable item as the repository defines it (`flow/deliver`), which the root of the tree the items
-/// of the tests stand under runs on.
-pub fn deliver_flow() -> Compiled {
-    let source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
+/// The flow the root of the tree the items of the tests stand under runs on: the flow of a deliverable item as the
+/// repository defines it (`flow/deliver`), named `home`, as one whose items stand at a root (`root = true`), which no
+/// flow of the repository says yet.
+pub fn home_flow() -> Compiled {
+    let mut source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
         .expect("the deliver flow is read");
+    source.flow = source
+        .flow
+        .replacen("name = \"deliver\"", "name = \"home\"\nroot = true", 1);
     let has = flow::Has {
         sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
         texts: driver::texts(),
@@ -793,7 +797,7 @@ fn open(
     let clock: Arc<dyn service::Clock> = clock.clone();
     Service::open(
         Box::new(store),
-        vec![trial_flow(), deliver_flow()],
+        vec![trial_flow(), home_flow()],
         carriers,
         clock,
         driver::Launch::new("test"),

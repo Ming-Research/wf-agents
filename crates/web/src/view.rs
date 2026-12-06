@@ -824,7 +824,7 @@ pub enum What {
     ConditionNotWrittenBefore {
         block: String,
     },
-    LastHasCondition,
+    EndHasCondition,
     UndeclaredTest {
         test: String,
     },
@@ -916,7 +916,7 @@ pub enum FlowRefusal {
     Empty,
     Twice,
     ConditionOnOwnOutput,
-    LastHasCondition,
+    EndHasCondition,
     NoLimit,
     NoSuchTest,
     Unwritten,
@@ -1192,7 +1192,7 @@ impl What {
             F::NotAValue { block, is } => What::NotAValue { block, is },
             F::ConditionOnOwnOutput { block } => What::ConditionOnOwnOutput { block },
             F::ConditionNotWrittenBefore { block } => What::ConditionNotWrittenBefore { block },
-            F::LastHasCondition => What::LastHasCondition,
+            F::EndHasCondition => What::EndHasCondition,
             F::UndeclaredTest { test } => What::UndeclaredTest { test },
             F::ReadsEmpty { test } => What::ReadsEmpty { test },
             F::TestNamesNoValue { test } => What::TestNamesNoValue { test },
@@ -1217,7 +1217,7 @@ impl What {
                     FlowFault::Empty => (FlowRefusal::Empty, None),
                     FlowFault::Twice(c) => (FlowRefusal::Twice, Some(c)),
                     FlowFault::ConditionOnOwnOutput(c) => (FlowRefusal::ConditionOnOwnOutput, Some(c)),
-                    FlowFault::LastHasCondition(c) => (FlowRefusal::LastHasCondition, Some(c)),
+                    FlowFault::EndHasCondition(c) => (FlowRefusal::EndHasCondition, Some(c)),
                     FlowFault::NoLimit(c) => (FlowRefusal::NoLimit, Some(c)),
                     FlowFault::NoSuchTest(c, _) => (FlowRefusal::NoSuchTest, Some(c)),
                     FlowFault::Unwritten(..) => (FlowRefusal::Unwritten, None),
@@ -1323,6 +1323,7 @@ mod tests {
             reads: Vec::new(),
             words: None,
             questions: None,
+            ends: None,
         }
     }
 
@@ -1343,6 +1344,7 @@ mod tests {
             earlier_ids: Vec::new(),
             own: Vec::new(),
             from: BTreeMap::new(),
+            root: false,
         };
         let records = Records {
             started: vec![started(1, "T1", 3), started(2, "T2@1", 5), started(3, "X1@1", 7)],
@@ -1406,6 +1408,7 @@ mod tests {
             earlier_ids: Vec::new(),
             own: Vec::new(),
             from: BTreeMap::new(),
+            root: false,
         };
         let view = OutlineView::of(Some(&outline), &["installed".into()], &Records::default(), &|_| None);
         assert!(view.kept);

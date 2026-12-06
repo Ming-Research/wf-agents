@@ -68,12 +68,27 @@ pub fn has() -> Has {
 }
 
 /// The words the engine says to the owner, as the files beside the repository's flows have them: what a flow compiled
-/// without them says in their places is nothing, as the engine refuses to start on.
+/// without them says in their places is nothing, as the engine refuses to start on. Beside them, the files of the acts
+/// that end a work, which say so: a cell of the act `merge` ends its work, as the merge of the repository's flows does.
 pub fn beside() -> BTreeMap<String, String> {
-    [(
-        flow::waits_file(),
-        include_str!("../../../../../flow/agents/waits.toml").to_string(),
-    )]
+    [
+        (
+            flow::waits_file(),
+            include_str!("../../../../../flow/agents/waits.toml").to_string(),
+        ),
+        (
+            flow::act_file("merge"),
+            include_str!("../../../../../flow/agents/acts/merge.toml").to_string(),
+        ),
+        (
+            flow::act_file("deliver"),
+            include_str!("../../../../../flow/agents/acts/deliver.toml").to_string(),
+        ),
+        (
+            flow::act_file("conclude"),
+            include_str!("../../../../../flow/agents/acts/conclude.toml").to_string(),
+        ),
+    ]
     .into()
 }
 
@@ -402,6 +417,41 @@ pub fn deliver() -> Compiled {
         ..Default::default()
     };
     compile(&source, &has).expect("the deliver flow compiles")
+}
+
+/// The name of the flow the homes of the tests' items are on ([`home_flow`]).
+pub const HOME: &str = "home";
+
+/// The flow of the homes the items of a test stand under: the deliver flow of the repository, named [`HOME`], whose
+/// items stand at a root (`root = true`), which no flow of the repository says yet. A home only delivers what stands
+/// under it, as a project's deliver items do, and is added with `--root`, as only an item of such a flow may be.
+pub fn home_flow() -> Compiled {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
+    let mut source = flow::read(&dir).expect("the deliver flow is read");
+    let named = "name = \"deliver\"";
+    assert!(source.flow.contains(named), "the deliver flow names itself so");
+    source.flow = source
+        .flow
+        .replacen(named, &format!("name = \"{HOME}\"\nroot = true"), 1);
+    let has = Has {
+        sources: [DEPENDENCIES.to_string()].into(),
+        texts: driver::texts(),
+        acts: ["deliver".to_string()].into(),
+        ..Default::default()
+    };
+    compile(&source, &has).expect("the flow of the homes compiles")
+}
+
+/// These flows, with the flows of the homes and of deliverable items where they are not among them: every item a test
+/// adds with no place stands under a home, and a test adds deliverable items as it does any other.
+pub fn with_homes(mut flows: Vec<Compiled>) -> Vec<Compiled> {
+    if !flows.iter().any(|flow| flow.name == "deliver") {
+        flows.push(deliver());
+    }
+    if !flows.iter().any(|flow| flow.name == HOME) {
+        flows.push(home_flow());
+    }
+    flows
 }
 
 /// A database file in a directory of its own, which goes with it.
@@ -868,10 +918,7 @@ pub fn open_with_policy(
     let (store, calls) = Failing::new(db.open());
     calls.lock().expect("the calls are noted").plan = plan;
     // The flow of the homes the items of a store stand under, where the test brings none.
-    let mut flows = flows;
-    if !flows.iter().any(|flow| flow.name == "deliver") {
-        flows.push(deliver());
-    }
+    let flows = with_homes(flows);
     (
         Driver::open(
             Box::new(store),
@@ -1089,9 +1136,7 @@ impl H {
         policy: Option<fn() -> driver::Policy>,
     ) -> Self {
         // The flow of the item every other stands under, where a test brings none.
-        if !flows.iter().any(|flow| flow.name == "deliver") {
-            flows.push(deliver());
-        }
+        flows = with_homes(flows);
         let db = Db::new();
         let made = policy.map(|make| make());
         let (opened, calls) = open_with_policy(
@@ -1196,7 +1241,7 @@ impl H {
             root: true,
             why: Some(HOME_WHY.to_string()),
             project: project.to_string(),
-            ..new_item("home", &[], "deliver")
+            ..new_item("home", &[], HOME)
         }
     }
 
@@ -1513,10 +1558,8 @@ impl H {
     /// file with them. What it gives as it opens is what is outstanding from then on: a round under way is given again
     /// as its work reads on the version it is on now (decision a-move-is-read-through-the-renumberings). Gives what
     /// opening gave.
-    pub fn install(&mut self, mut flows: Vec<Compiled>) -> Vec<Todo> {
-        if !flows.iter().any(|flow| flow.name == "deliver") {
-            flows.push(deliver());
-        }
+    pub fn install(&mut self, flows: Vec<Compiled>) -> Vec<Todo> {
+        let flows = with_homes(flows);
         self.flows = flows;
         self.driver = None;
         let policy = self.policy.map(|make| make());

@@ -101,6 +101,21 @@ const REVIEW_ONCE: &str = r#"
     text = "last_and_latest"
 "#;
 
+/// A keeping of the text the writer wrote: an agent's cell that takes no slot, and after which no cell ends the work,
+/// as the keeping of a project's items. Its task is `{task}`, so that two versions can differ by it.
+const KEEP: &str = r#"
+    title = "Keep"
+    kind = "agent"
+    effort = "high"
+    line = "main"
+    task = "{task}"
+    takes_slot = false
+    watches = ["text"]
+    outputs = ["kept"]
+    [kinds]
+    text = "last_and_latest"
+"#;
+
 /// A version of the flow `staged` with this table of earlier ids, these lines and these blocks beside the request, the
 /// start and what merged, each shown, so that one no cell reads has a reader, and these cells in this order.
 fn staged(table: &str, lines: &[&str], blocks: &[&str], cells: &[(&str, &str)]) -> Compiled {
@@ -220,6 +235,10 @@ fn staged_with_handed_in(table: &str, blocks: &[&str], cells: &[(&str, &str)]) -
     files.insert(
         flow::waits_file(),
         include_str!("../../../../../flow/agents/waits.toml").to_string(),
+    );
+    files.insert(
+        flow::act_file("merge"),
+        include_str!("../../../../../flow/agents/acts/merge.toml").to_string(),
     );
     for block in blocks {
         files.insert(format!("blocks/{block}.toml"), "shown = true\n".to_string());
@@ -353,6 +372,48 @@ fn a_work_that_merged_stays_ended_on_its_version_when_a_cell_follows_its_last_an
     let kept = h.d().work(work).expect("the work is there");
     assert!(!kept.on.installed());
     assert_eq!(version_of(&h, work), version);
+}
+
+/// A version of the flow `staged` none of whose cells ends its work: the writer, then the keeping, told this task.
+fn unending(task: &str) -> Compiled {
+    let keep = KEEP.replace("{task}", task);
+    let flow = "name = \"staged\"\norder = [\"T1\", \"K1\"]\n[limits]\nruns = 3\nreturns = 2\ncalls = 3\n";
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/text.toml", "shown = true\n"),
+        ("blocks/kept.toml", "shown = true\n"),
+        START_BLOCK,
+    ];
+    compiled(flow, &parts, &[("T1", WRITE), ("K1", keep.as_str())])
+}
+
+// Reference: the design `the-architect-in-the-flow` (the work of a project's root never ends) and decision
+// `a-work-that-ended-stays-on-its-version`. A work whose flow has no cell that ends it has not ended once its last cell
+// has finished, on the version it ran on as much as on the one installed: another version installed, it is put on that
+// one and goes on. Fails where the end is read from the last cell of the version's outline, which would leave the work
+// on that version for good.
+#[test]
+fn a_work_whose_cells_end_nothing_is_put_on_the_version_installed_after_its_last_cell_finished() {
+    let mut h = H::with(vec![unending("Keep the text.")]);
+    let (_, work) = h.add_let_on(new_item("a", &[], "staged"));
+    let version = version_of(&h, work);
+    h.hands_in(work, &[("text", None)]);
+    h.hands_in(work, &[("kept", None)]);
+    assert!(
+        !matches!(h.decision(work), Decision::Ended(_)),
+        "{:?}",
+        h.decision(work)
+    );
+    h.install(vec![unending("Keep the text as it now stands.")]);
+    let kept = h.d().work(work).expect("the work is there");
+    assert!(kept.on.installed(), "the work is put on the version installed");
+    assert_ne!(version_of(&h, work), version);
+    assert!(
+        !matches!(h.decision(work), Decision::Ended(_)),
+        "{:?}",
+        h.decision(work)
+    );
 }
 
 // A work that ended on a version no longer installed refuses what cannot have happened to it by its end alone, and the

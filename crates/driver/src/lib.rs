@@ -980,8 +980,8 @@ pub struct NewItem {
     /// The items it stands under: each comes to depend on it as it is added, in the same step. An item is added under
     /// at least one of its own project, or as a root.
     pub under: Vec<ItemNumber>,
-    /// Whether it is added as a root of the tree, named with the owner, which only an item whose flow has no cell of
-    /// an agent's may be.
+    /// Whether it is added as a root of the tree, which only an item whose flow says its items stand at a root
+    /// (`root = true` in its `flow.toml`) may be.
     pub root: bool,
 }
 
@@ -992,7 +992,8 @@ pub enum Placing {
     Nowhere,
     /// It was said to stand under items and to be a root.
     UnderAndRoot,
-    /// It was to be a root, and the flow of this name has a cell of an agent's.
+    /// It was to be a root, and the flow of this name does not say that its items stand at a root (`root = true` in its
+    /// `flow.toml`).
     NotARoot(String),
 }
 
@@ -1473,16 +1474,16 @@ impl Driver {
 
     /// Adds an item together with its one work and with what people write for it first, all of it or none, and gives
     /// their numbers with what is to be done, and each item it leaves with more open children than the warning
-    /// ([`Driver::hold_children`]). The work is added paused, so that
-    /// it begins no round until the owner lets it on. What is kept of it from its start is, in this order, its pause,
-    /// what the driver says of the item's dependencies, what people wrote, and what follows from looking at it then.
-    /// An item that would leave an item with more open children than the most is refused ([`Failed::Crowded`]).
-    /// So is one that would leave a main dependency going round that did not before ([`Failed::Detour`]), and one that
-    /// is added with no place in the tree: it stands under the items `under` names, each of which comes to depend on it
-    /// in the same transaction, or it is a root of the tree, on a flow with no cell of an agent's ([`Failed::NoPlace`]).
-    /// Where it stands under items, each is judged as a change of it to depend on the new item is
-    /// ([`changes::judge`]), and where it would leave an item with no parent of its own project that had one it is
-    /// refused ([`Failed::Orphaned`]); each reason it is refused for is given ([`Failed::Several`]).
+    /// ([`Driver::hold_children`]). The work is added paused, so that it begins no round until the owner lets it on.
+    /// What is kept of it from its start is, in this order, its pause, what the driver says of the item's dependencies,
+    /// what people wrote, and what follows from looking at it then. An item that would leave an item with more open
+    /// children than the most is refused ([`Failed::Crowded`]). So is one that would leave a main dependency going
+    /// round that did not before ([`Failed::Detour`]), and one that is added with no place in the tree: it stands under
+    /// the items `under` names, each of which comes to depend on it in the same transaction, or it is a root of the
+    /// tree, on a flow that says its items stand at a root ([`Failed::NoPlace`]). Where it stands under items, each is
+    /// judged as a change of it to depend on the new item is ([`changes::judge`]), and where it would leave an item
+    /// with no parent of its own project that had one it is refused ([`Failed::Orphaned`]); each reason it is refused
+    /// for is given ([`Failed::Several`]).
     ///
     /// The driver keeps no key of the caller's for an add: a caller that was stopped before it had the numbers finds
     /// the item among those the driver shows, or adds it again as another item.
@@ -1520,7 +1521,7 @@ impl Driver {
         match (new.root, new.under.is_empty()) {
             (true, false) => return Err(Failed::NoPlace(Placing::UnderAndRoot)),
             (false, true) => return Err(Failed::NoPlace(Placing::Nowhere)),
-            (true, true) if !changes::delivers(&flow) => return Err(Failed::NoPlace(Placing::NotARoot(new.flow))),
+            (true, true) if !flow.root => return Err(Failed::NoPlace(Placing::NotARoot(new.flow))),
             _ => {}
         }
         let mut depends_on = new.depends_on;
@@ -1629,7 +1630,7 @@ impl Driver {
                 refused,
             })?;
         }
-        let crowded = self.held_to_what_it_leaves((Some(adding), new.root.then_some(adding)), |items, ended, _| {
+        let crowded = self.held_to_what_it_leaves((Some(adding), flow.root), |items, ended, _| {
             items.push(Item::new(adding, now, first.clone(), Vec::new()));
             ended.insert(adding, None);
             for item in items.iter_mut().filter(|item| under.contains(&item.number)) {
@@ -1748,21 +1749,31 @@ impl Driver {
             .collect()
     }
 
+    /// The items on a flow whose items stand at a root, as the version each one's work is on says
+    /// ([`flow::Outline::root`]): each stands there rightly, and needs no item over it.
+    fn rooted(&self) -> BTreeSet<ItemNumber> {
+        (self.works.values())
+            .filter(|held| held.on.outline().is_some_and(|outline| outline.root))
+            .map(|held| held.item.number)
+            .collect()
+    }
+
     /// What an act does to the items, held to what it may leave: `act` makes, on copies of every item and of how each
     /// one's work has ended (none for one that has not), what the act leaves them as, and gives the main dependencies
     /// the act chooses, each by the item it is on, in the order chosen; the main dependencies are worked out from them
-    /// as the store will once the act is kept ([`store::settled`]). Each of these the act leaves wrong is found, and the
-    /// act is refused with all of them (decision `an-item-needs-a-parent`): each main dependency going round that did
-    /// not before ([`changes::new_detours`]); each main dependency it asks for and does not leave
+    /// as the store will once the act is kept ([`store::settled`]). Each of these the act leaves wrong is found, and
+    /// the act is refused with all of them (decision `an-item-needs-a-parent`): each main dependency going round that
+    /// did not before ([`changes::new_detours`]); each main dependency it asks for and does not leave
     /// ([`changes::not_main`]); each item it leaves with no parent of its own project, that had one before
-    /// ([`changes::new_orphans`]), `allowed` the item the act adds as a root, which has none; and, where the driver holds the act to how many open
-    /// children it may leave an item with, each item left past the most ([`changes::crowding`]). Refused with the one
-    /// of them there is, or with [`Failed::Several`] where there are more. Else each item the act leaves past the
+    /// ([`changes::new_orphans`]), each item on a flow whose items stand at a root standing there rightly, the item the
+    /// act adds among them where `rooted` says its flow is such a flow; and, where the driver holds the act to how many
+    /// open children it may leave an item with, each item left past the most ([`changes::crowding`]). Refused with the
+    /// one of them there is, or with [`Failed::Several`] where there are more. Else each item the act leaves past the
     /// warning, `added` the item the act adds, said as none.
     #[allow(clippy::type_complexity)]
     fn held_to_what_it_leaves(
         &self,
-        (added, allowed): (Option<ItemNumber>, Option<ItemNumber>),
+        (added, rooted): (Option<ItemNumber>, bool),
         act: impl FnOnce(&mut Vec<Item>, &mut BTreeMap<ItemNumber, Option<End>>, &mut Vec<(ItemNumber, ItemNumber)>),
     ) -> Result<Vec<Crowded>, Failed> {
         let standing = self.ends();
@@ -1786,7 +1797,9 @@ impl Driver {
         if !not_main.is_empty() {
             refused.push(Failed::NotMain(not_main));
         }
-        let orphans = changes::new_orphans((&before, &standing), (&items, &ended), allowed, added);
+        let mut at_root = self.rooted();
+        at_root.extend(added.filter(|_| rooted));
+        let orphans = changes::new_orphans((&before, &standing), (&items, &ended), &at_root, added);
         if !orphans.is_empty() {
             refused.push(Failed::Orphaned(orphans));
         }
@@ -1840,7 +1853,7 @@ impl Driver {
         // How many open children the changes leave each item with, each that changes its item made as the store keeps
         // it: a change of an item at this time, a cancel, an end as merged outside the engine and a reopen in how the
         // item's work has ended.
-        let crowded = self.held_to_what_it_leaves((None, None), |items, ended, chosen| {
+        let crowded = self.held_to_what_it_leaves((None, false), |items, ended, chosen| {
             let at: BTreeMap<ItemNumber, usize> =
                 (items.iter().enumerate()).map(|(at, item)| (item.number, at)).collect();
             for ((item, asked), _) in asked.iter().zip(&changed).filter(|(_, changes)| **changes) {
@@ -5356,11 +5369,15 @@ mod tests {
 
     use super::*;
 
-    /// The flow of a deliverable item as the repository defines it, which the root of the tree the works of a test stand
-    /// under runs on.
+    /// The flow the root of the tree the works of a test stand under runs on: the flow of a deliverable item as the
+    /// repository defines it, named `home`, as one whose items stand at a root (`root = true`), which no flow of the
+    /// repository says yet.
     fn deliver() -> Compiled {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
-        let source = flow::read(&dir).expect("the deliver flow is read");
+        let mut source = flow::read(&dir).expect("the deliver flow is read");
+        source.flow = source
+            .flow
+            .replacen("name = \"deliver\"", "name = \"home\"\nroot = true", 1);
         let has = Has {
             sources: [DEPENDENCIES.to_string()].into(),
             texts: texts(),
@@ -5377,7 +5394,7 @@ mod tests {
             title: "Home".to_string(),
             level: "1".to_string(),
             project: "small".to_string(),
-            flow: "deliver".to_string(),
+            flow: "home".to_string(),
             why: Some("The works of a test stand under it.".to_string()),
             root: true,
             ..NewItem::default()
@@ -5407,6 +5424,10 @@ mod tests {
                 .collect(),
             files: test_support::texts(&[
                 (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                (
+                    &flow::act_file("merge"),
+                    include_str!("../../../flow/agents/acts/merge.toml"),
+                ),
                 ("lines/main.toml", ""),
                 ("blocks/text.toml", ""),
                 ("blocks/merged.toml", "shown = true\n"),
@@ -5710,6 +5731,10 @@ mod tests {
                 .collect(),
             files: test_support::texts(&[
                 (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                (
+                    &flow::act_file("merge"),
+                    include_str!("../../../flow/agents/acts/merge.toml"),
+                ),
                 ("lines/main.toml", ""),
                 ("blocks/request.toml", "from = \"owner\"\n"),
                 (

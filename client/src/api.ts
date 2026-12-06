@@ -296,7 +296,7 @@ export type What =
   | { kind: 'notAValue'; block: string; is: string }
   | { kind: 'conditionOnOwnOutput'; block: string }
   | { kind: 'conditionNotWrittenBefore'; block: string }
-  | { kind: 'lastHasCondition' }
+  | { kind: 'endHasCondition' }
   | { kind: 'undeclaredTest'; test: string }
   | { kind: 'readsEmpty'; test: string }
   | { kind: 'testNamesNoValue'; test: string }
@@ -318,7 +318,7 @@ export type What =
   | { kind: 'idStillHeld'; id: string }
   | {
       kind: 'flowRefused';
-      reason: 'empty' | 'twice' | 'conditionOnOwnOutput' | 'lastHasCondition' | 'noLimit' | 'noSuchTest' | 'unwritten';
+      reason: 'empty' | 'twice' | 'conditionOnOwnOutput' | 'endHasCondition' | 'noLimit' | 'noSuchTest' | 'unwritten';
       cell: string | null;
     };
 

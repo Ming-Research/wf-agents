@@ -2888,6 +2888,10 @@ pub struct Start {
 /// `agents/acts/merge.toml`.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Merge {
+    /// Whether a cell the act carries out ends its work as its run finishes: the compiler reads it from the files of a
+    /// flow's version ([`crate::source::act_file`]), where the act's file says it.
+    #[serde(default)]
+    pub ends_work: bool,
     pub text: String,
     pub moved: String,
     /// The work's head moved since the check passed: the merge fails in passing, and the review and the check run first.
@@ -2904,6 +2908,10 @@ pub struct Merge {
 /// `agents/acts/deliver.toml`.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Deliver {
+    /// Whether a cell the act carries out ends its work as its run finishes: the compiler reads it from the files of a
+    /// flow's version ([`crate::source::act_file`]), where the act's file says it.
+    #[serde(default)]
+    pub ends_work: bool,
     pub none: String,
     pub one: String,
     pub many: String,
@@ -2913,6 +2921,10 @@ pub struct Deliver {
 /// `agents/acts/conclude.toml`.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Conclude {
+    /// Whether a cell the act carries out ends its work as its run finishes: the compiler reads it from the files of a
+    /// flow's version ([`crate::source::act_file`]), where the act's file says it.
+    #[serde(default)]
+    pub ends_work: bool,
     pub text: String,
 }
 

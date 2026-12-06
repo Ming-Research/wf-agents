@@ -20,14 +20,14 @@ fn item(title: &str, on: Value) -> Value {
     })
 }
 
-/// A root of the tree that is a deliverable and has no home, which items come to depend on and have it for their main
-/// dependency: the first item that depends on it is the one it stands under.
+/// A root of the tree, on the flow whose items stand at one, which has no home, which items come to depend on and have
+/// it for their main dependency: the first item that depends on it is the one it stands under.
 fn leaf(title: &str) -> Value {
     json!({
         "title": title,
         "dependsOn": [],
         "project": "trial",
-        "flow": "deliver",
+        "flow": "home",
         "writes": [],
         "root": true,
         "why": "A root.",

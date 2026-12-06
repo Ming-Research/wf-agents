@@ -381,6 +381,10 @@ pub struct Summary {
     /// shows as a deliverable rather than as a work.
     #[serde(default)]
     pub delivers: bool,
+    /// Its flow says that its items stand at a root of their project's tree (`root = true` in its `flow.toml`), as the
+    /// version it is on has it: its item needs no item of its project over it.
+    #[serde(default)]
+    pub root: bool,
     pub added: u64,
     /// Whether a person or the engine paused the work (a person is the owner, a session or the architect of a project,
     /// `paused_by` says which), where it is paused: no round of it begins but those of a run that answers a note, a
@@ -668,10 +672,10 @@ pub enum Now {
     /// The engine could not work out what the work does now, and says why in the words of what it could not read; the
     /// engine goes on with the work, and the rest of the summary is as worked out.
     Broken { words: String },
-    /// It has ended: its last cell, the merge, has a record; or its item was ended as merged by a pull request outside
-    /// the engine, which is said by a step of the history ([`Step::MergedOutside`]). At this time, the merge's finish or
-    /// the end outside ([`decide::ended_at`]); none where its records hold no such entry, as of a work that ended before
-    /// the engine kept its versions and kept no run.
+    /// It has ended: a cell that ends it, the merge, has a record; or its item was ended as merged by a pull request
+    /// outside the engine, which is said by a step of the history ([`Step::MergedOutside`]). At this time, the merge's
+    /// finish or the end outside ([`decide::ended_at`]); none where its records hold no such entry, as of a work that
+    /// ended before the engine kept its versions and kept no run.
     Merged { time: Option<u64> },
     /// It has ended: its item was cancelled, at this time, the cancel's that stands; none where its records hold no
     /// cancel.
@@ -2402,8 +2406,8 @@ pub struct NewItem {
     /// as a root.
     #[serde(default)]
     pub under: Vec<u64>,
-    /// Whether it is added as a root of the tree, named with the owner, which only an item whose flow has no cell of an
-    /// agent's may be.
+    /// Whether it is added as a root of the tree, which only an item whose flow says its items stand at a root
+    /// (`root = true` in its `flow.toml`) may be.
     #[serde(default)]
     pub root: bool,
 }
@@ -2860,6 +2864,7 @@ impl Summary {
             item: kept.head.item.0,
             flow: kept.head.flow.clone(),
             delivers: delivers(kept),
+            root: root(kept),
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
             paused_by: decide::pause(&work.records)
@@ -2913,6 +2918,7 @@ impl Summary {
             item: kept.head.item.0,
             flow: kept.head.flow.clone(),
             delivers: delivers(kept),
+            root: root(kept),
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
             paused_by: decide::pause(&work.records)
@@ -4271,6 +4277,12 @@ fn writer_of(kept: Kept<'_>, block: &BlockId, version: &VersionView) -> Result<W
     })
 }
 
+/// Whether the work's flow says its items stand at a root, as the version the work is on has it; a work on none kept is
+/// on a flow kept before any flow said so, and its item stands at none.
+fn root(kept: Kept<'_>) -> bool {
+    (kept.on.outline()).is_some_and(|outline| outline.root)
+}
+
 /// Whether the work's flow only delivers, no cell of it an agent's, as the version the work is on has it. Of a work on
 /// none kept, whether its flow only delivers is not known, and it is taken as a work of its own, whose row is drawn:
 /// taken for a deliverable, its row would be hidden.
@@ -5210,6 +5222,10 @@ pub(crate) mod tests {
                 .collect(),
             files: test_support::texts(&[
                 (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                (
+                    &flow::act_file("merge"),
+                    include_str!("../../../flow/agents/acts/merge.toml"),
+                ),
                 ("lines/main.toml", ""),
                 ("blocks/request.toml", "from = \"owner\"\n"),
                 ("blocks/text.toml", ""),
@@ -5402,6 +5418,10 @@ pub(crate) mod tests {
         files.insert(
             flow::waits_file(),
             include_str!("../../../flow/agents/waits.toml").to_string(),
+        );
+        files.insert(
+            flow::act_file("merge"),
+            include_str!("../../../flow/agents/acts/merge.toml").to_string(),
         );
         let source = Source {
             flow: text.to_string(),
@@ -5967,14 +5987,43 @@ pub(crate) mod tests {
 
     /// The flow of a deliverable item as the repository defines it (`flow/deliver`), whose one cell is the engine's.
     fn only_delivers() -> flow::Compiled {
+        delivering("deliver", false)
+    }
+
+    /// The flow of a deliverable item as the repository defines it, named `home`, as one whose items stand at a root
+    /// (`root = true`), which no flow of the repository says yet: the flow of a home the works of a test stand under.
+    fn home_flow() -> flow::Compiled {
+        delivering("home", true)
+    }
+
+    /// The flow of a deliverable item as the repository defines it, under this name, its items standing at a root where
+    /// `root` says so.
+    fn delivering(name: &str, root: bool) -> flow::Compiled {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
-        let source = flow::read(&dir).expect("the deliver flow is read");
+        let mut source = flow::read(&dir).expect("the deliver flow is read");
+        let named = format!("name = \"{name}\"\nroot = {root}");
+        source.flow = source.flow.replacen("name = \"deliver\"", &named, 1);
         let has = Has {
             sources: [driver::DEPENDENCIES.to_string()].into(),
             acts: ["deliver".to_string()].into(),
             ..Has::default()
         };
         compile(&source, &has).expect("the deliver flow compiles")
+    }
+
+    // Whether a work's flow says its items stand at a root is as the version it is on has it, and a work on none kept
+    // stands at none, no flow having said so then: the flow installed here says so, so that a reading of it fails both
+    // a work on an earlier version that does not say so and one on none kept. Fails where the page reads the root from
+    // the flow installed, or from a flow having no agent's cell. Milliseconds.
+    #[test]
+    fn a_work_stands_at_a_root_as_the_version_it_is_on_says_and_one_on_none_kept_at_none() {
+        let installed = home_flow();
+        let work = Work::default();
+        let stored = Stored::new(&installed.name);
+        let of = |on: &driver::On| root(stored.kept(&installed, on, &work));
+        assert!(of(&driver::On::installed_flow(&installed)));
+        assert!(!of(&earlier(flow::Outline::of(&only_delivers()))));
+        assert!(!of(&driver::On::NotKept { end: End::Merged }));
     }
 
     // What a round, a ping or a fork took is told in the kinds its record tells. Tokens a record does not tell apart
@@ -6662,7 +6711,7 @@ pub(crate) mod tests {
         let store = store::Store::in_memory().expect("the store is made");
         let (mut driver, _) = Driver::open(
             Box::new(store),
-            vec![flow, only_delivers()],
+            vec![flow, home_flow()],
             [("small".to_string(), 2)].into(),
             None,
             driver::ToolWords::default(),
@@ -6674,7 +6723,7 @@ pub(crate) mod tests {
             title: "Home".to_string(),
             level: "1".to_string(),
             project: "small".to_string(),
-            flow: "deliver".to_string(),
+            flow: "home".to_string(),
             why: Some("The work stands under it.".to_string()),
             root: true,
             ..driver::NewItem::default()

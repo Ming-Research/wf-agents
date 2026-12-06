@@ -169,8 +169,8 @@ enum Command {
         /// projects depend on stands at a root of its own project, and is refused.
         #[arg(long = "under", value_name = "ITEM", conflicts_with = "root")]
         under: Vec<u64>,
-        /// Adds it as a new root of the tree, which is named with the owner: only an item whose flow has no cell of an
-        /// agent's may be one, and none else may stand with no item of its own project that depends on it.
+        /// Adds it as a new root of the tree: only an item whose flow says its items stand at a root (`root = true` in
+        /// its `flow.toml`) may be one, and none else may stand with no item of its own project that depends on it.
         #[arg(long)]
         root: bool,
         /// A tag it carries, which classifies it; given once for each.
@@ -1606,8 +1606,8 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::ConditionNotWrittenBefore { block } => {
             format!("the condition reads {block}, which neither a cell before this one, people nor the outside write")
         }
-        F::LastHasCondition => {
-            "the last cell has a condition, but a work ends when its last cell has a record, so it always runs"
+        F::EndHasCondition => {
+            "the cell ends the work and has a condition: a work ends only as such a cell finishes, so it always runs"
                 .to_string()
         }
         F::UndeclaredTest { test } => format!("the test {test} has no file tests/{test}.toml"),

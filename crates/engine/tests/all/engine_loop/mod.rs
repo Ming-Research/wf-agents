@@ -66,7 +66,9 @@ fn judged_source() -> Source {
         calls = 3
     "#;
     let waits = flow::waits_file();
+    let merge_act = flow::act_file("merge");
     let parts = [
+        (merge_act.as_str(), "ends_work = true\n"),
         (waits.as_str(), include_str!("../../../../../flow/agents/waits.toml")),
         ("lines/main.toml", ""),
         ("lines/other.toml", ""),

@@ -209,8 +209,8 @@ export type Now =
   /// The engine could not work out what the work does now, and says why in the words of what it could not read; it goes
   /// on with the work, and the rest of the summary is as worked out.
   | { kind: 'broken'; words: string }
-  /// It has ended: its last cell, the merge, finished, at this time; none where its records hold no finish, as of a work
-  /// that ended before the engine kept its versions and kept no run.
+  /// It has ended: a cell that ends it, the merge, finished, at this time; none where its records hold no finish, as of
+  /// a work that ended before the engine kept its versions and kept no run.
   | { kind: 'merged'; time: number | null }
   /// It has ended: its item was cancelled, at this time; none where its records hold no cancel.
   | { kind: 'cancelled'; time: number | null }

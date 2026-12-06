@@ -316,20 +316,17 @@ when the engine does.
 
 ### What the engine changes
 
-1. A root on the flow `architect`, one for each project, under which the project's deliver items stand; the check that
-   an item has a parent of its project counts it.
-2. `session`, written as the architect's line begins a new session; a line's file that says so begins a new session at
+1. `session`, written as the architect's line begins a new session; a line's file that says so begins a new session at
    the installation's limit instead of being compacted.
-3. The data `happened`, `talks` (with the item whole) and `architects`, written for each project.
-4. The tools `look` and `act`, carried out in the loop as `fork` is; the summary and plan code they share with the page
+2. The data `happened`, `talks` (with the item whole) and `architects`, written for each project.
+3. The tools `look` and `act`, carried out in the loop as `fork` is; the summary and plan code they share with the page
    moved below `service`, or given to the loop through an interface (principle dependencies-one-way).
-5. P2's act: write a draft as the policy.
-6. The working directory that follows main, with no branch, and `follows_main` in `your_line.toml`.
-7. Talks and remarks readable by the architect's line of the item's project, and given in bounds: the open questions
+4. The working directory that follows main, with no branch, and `follows_main` in `your_line.toml`.
+5. Talks and remarks readable by the architect's line of the item's project, and given in bounds: the open questions
    and those answered since the cell last ran; the latest twenty talk messages.
-8. The architect's rules as a line's rules in `flow/agents/rules/`, where what they say of the roots changes: the few
+6. The architect's rules as a line's rules in `flow/agents/rules/`, where what they say of the roots changes: the few
    things the project delivers are deliver items under the project's root.
-9. The engineer's question that asks how to split a work named `split` in D1, a change of `flow/` that the owner
+7. The engineer's question that asks how to split a work named `split` in D1, a change of `flow/` that the owner
    approves when it is made.
 
 ## Part 2. The page
@@ -408,4 +405,3 @@ The architect is built in the owner's session, beside a test installation, and t
 - a-talk-message-is-given-within-a-bound: the talk part of `item` keeps its bound.
 - no-flow-of-the-engine-plans-the-work: replaced by an architect flow for each project.
 - one-architect-for-each-project: each project's architect is the work of the project's root item.
-- an-item-needs-a-parent: a root is an item on the flow `architect`, one for each project for now.

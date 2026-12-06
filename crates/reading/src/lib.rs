@@ -520,8 +520,8 @@ impl<'a> Reading<'a> {
 /// waits for someone, or it has come to a stop that nothing but a person or a source outside the work can end.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Rest {
-    /// The work has ended: its last cell has a run that finished, or it was cancelled and nothing of it is open or
-    /// under way.
+    /// The work has ended: a cell that ends it has a run that finished, or it was cancelled and nothing of it is open
+    /// or under way.
     Ended,
     /// A round is under way or a run goes on or is abandoned, or a cell has something new to run it and nothing holds
     /// it back but, at most, the pause, a slot or the work's turn: at this cell.
@@ -654,11 +654,8 @@ impl Reading<'_> {
         let last = &cells[cells.len() - 1].id;
         let abandoned = |run: RunId| records.abandoned.iter().any(|a| a.run == run);
         let open = |s: &Started| !self.finished.contains_key(&s.run) && !abandoned(s.run);
-        if self
-            .started
-            .values()
-            .any(|s| &s.cell == last && self.finished.contains_key(&s.run))
-        {
+        let ending = flow.ending();
+        if (self.started.values()).any(|s| ending.contains(&s.cell) && self.finished.contains_key(&s.run)) {
             return Rest::Ended;
         }
         // A round under way, even of a run being stopped, ends before anything else begins.

@@ -1,8 +1,9 @@
 //! An item left at a root of the tree: one that no item of its own project depends on, or, where it has not ended, none
 //! of its project that has not ended depends on. An act, changes asked together or an item added, is refused where it
-//! leaves one that did not stand so before it, whatever flow the item is on, judged by what the whole act leaves; an
-//! item that stood at a root already is left alone. The three changes the architect made on 2026-12-01 that left items
-//! at a root, and the three items added under an item of another project on 2026-12-03, each replayed as it was made.
+//! leaves one that did not stand so before it, whatever flow the item is on but a flow whose items stand at a root
+//! (`root = true`), judged by what the whole act leaves; an item that stood at a root already is left alone, and an
+//! item of such a flow stands at one rightly. The three changes the architect made on 2026-12-01 that left items at a
+//! root, and the three items added under an item of another project on 2026-12-03, each replayed as it was made.
 
 use driver::changes::Refused;
 use driver::{Asked, Detour, NewItem, NotMade, Orphan, Placing, Unchangeable};
@@ -31,11 +32,12 @@ fn orphaned(items: &[(ItemNumber, bool)]) -> Failed {
     )
 }
 
-/// An item that stands at a root, which the items to depend on it come to stand under.
+/// An item that stands at a root, on the flow of the tests' homes, whose items stand at one, which the items to depend
+/// on it come to stand under.
 fn leaf(h: &mut H, title: &str) -> ItemNumber {
     h.add(NewItem {
         root: true,
-        ..new_item(title, &[], "deliver")
+        ..new_item(title, &[], support::HOME)
     })
     .0
 }
@@ -189,10 +191,10 @@ fn an_act_that_makes_a_main_dependency_go_round_and_leaves_an_item_at_a_root_is_
     );
 }
 
-// An item is added where it stands: under an item, which then depends on it and says why, or as a root of the owner's
-// naming.
+// An item is added where it stands: under an item, which then depends on it and says why, or as a root, on a flow whose
+// items stand at one.
 #[test]
-fn an_item_is_added_under_an_item_which_comes_to_depend_on_it_or_as_a_root_on_a_flow_that_only_delivers() {
+fn an_item_is_added_under_an_item_which_comes_to_depend_on_it_or_as_a_root_on_a_flow_whose_items_stand_at_one() {
     let mut h = H::new();
     let top = leaf(&mut h, "top");
     let (item, _) = h.add(NewItem {
@@ -211,13 +213,16 @@ fn an_item_is_added_under_an_item_which_comes_to_depend_on_it_or_as_a_root_on_a_
         .map(|change| change.why.clone())
         .collect();
     assert_eq!(reasons, [Some(driver::ADDED_UNDER.to_string())]);
-    // The root of the owner's naming, on the flow that only delivers, has no item over it.
+    // The root, on a flow whose items stand at one, has no item over it.
     assert_eq!(h.d().main_dependent(top), None);
 }
 
-// An add that says no place, two, or a root of a flow that does work of its own is refused, and nothing changes.
+// An add that says no place, two, or a root of a flow that does not say its items stand at one is refused, and nothing
+// changes: an agent's flow and the flow of a deliverable item alike, which says no such thing. The engine reads it from
+// the flow's key, and names no flow (principle engine-knows-no-cell). Fails where a flow with no agent's cell is still
+// taken for one whose items stand at a root.
 #[test]
-fn an_item_added_with_no_place_or_two_or_a_root_of_a_flow_that_does_work_is_refused() {
+fn an_item_added_with_no_place_or_two_or_a_root_of_a_flow_that_does_not_stand_at_one_is_refused() {
     let mut h = H::new();
     let top = leaf(&mut h, "top");
     let attempt = |h: &mut H, new: NewItem| h.refused(|d, now| d.add(now, new, &work::Actor::Owner).map(drop));
@@ -250,11 +255,45 @@ fn an_item_added_with_no_place_or_two_or_a_root_of_a_flow_that_does_work_is_refu
         attempt(
             &mut h,
             NewItem {
+                root: true,
+                ..new_item("delivers", &[], "deliver")
+            }
+        ),
+        Failed::NoPlace(Placing::NotARoot("deliver".into()))
+    );
+    assert_eq!(
+        attempt(
+            &mut h,
+            NewItem {
                 under: vec![ItemNumber(99)],
                 ..new_item("nothing there", &[], "short")
             }
         ),
         Failed::NoSuchItem(ItemNumber(99))
+    );
+}
+
+// An item on a flow whose items stand at a root stands there rightly, however it came to: added under another item and
+// then left with none over it, the act that leaves it so is taken. An item of a flow that does not say so, a
+// deliverable item among them, left so is refused. Fails where the parent check counts an item of such a flow as one
+// left at a root, or stops counting an item of another flow.
+#[test]
+fn an_item_on_a_flow_whose_items_stand_at_a_root_is_no_orphan_there_and_one_on_another_flow_is() {
+    let mut h = H::new();
+    let top = leaf(&mut h, "top");
+    let (rooted, _) = h.add(NewItem {
+        under: vec![top],
+        ..new_item("rooted", &[], support::HOME)
+    });
+    taken(&mut h, vec![(top, Asked::Item(ItemChange::NoLongerDependsOn(rooted)))]);
+    assert!(depends_on(&h, top).is_empty());
+    let (nested, _) = h.add(NewItem {
+        under: vec![top],
+        ..new_item("nested", &[], "deliver")
+    });
+    assert_eq!(
+        refused(&mut h, vec![(top, Asked::Item(ItemChange::NoLongerDependsOn(nested)))]),
+        orphaned(&[(nested, true)])
     );
 }
 
@@ -343,7 +382,7 @@ fn an_item_added_under_an_item_of_another_project_is_refused_as_it_would_stand_a
     let (home, _) = h.add(NewItem {
         project: "f".to_string(),
         root: true,
-        ..new_item("home of f", &[], "deliver")
+        ..new_item("home of f", &[], support::HOME)
     });
     let (item, _) = h.add(NewItem {
         under: vec![home],
@@ -381,7 +420,7 @@ fn a_root_of_a_project_is_depended_on_by_an_item_of_another_and_left_alone() {
         .add(NewItem {
             project: "f".to_string(),
             root: true,
-            ..new_item("root of f", &[], "deliver")
+            ..new_item("root of f", &[], support::HOME)
         })
         .0;
     let (other, _) = h.add(NewItem {
@@ -409,7 +448,7 @@ fn an_item_added_under_items_of_two_projects_has_a_parent_where_one_is_of_its_ow
     let (home, _) = h.add(NewItem {
         project: "f".to_string(),
         root: true,
-        ..new_item("home of f", &[], "deliver")
+        ..new_item("home of f", &[], support::HOME)
     });
     let (item, _) = h.add(NewItem {
         under: vec![over, home],

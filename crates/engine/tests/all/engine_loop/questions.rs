@@ -128,6 +128,7 @@ fn asking_of(asks_in: &str, skippable: bool) -> Compiled {
         watches = ["code"]
         outputs = ["merged"]
     "#;
+    files.insert(flow::act_file("merge"), "ends_work = true\n".to_string());
     let source = Source {
         flow,
         cells: [
@@ -967,6 +968,7 @@ fn ask_from_files() -> Compiled {
             "../agents/waits.toml",
             include_str!("../../../../../flow/agents/waits.toml"),
         ),
+        ("../agents/acts/merge.toml", "ends_work = true\n"),
     ];
     let source = Source {
         flow: flow.to_string(),
@@ -1117,6 +1119,7 @@ fn asking_then_checked() -> Compiled {
         watches = ["passed"]
         outputs = ["merged"]
     "#;
+    files.insert(flow::act_file("merge"), "ends_work = true\n".to_string());
     let source = Source {
         flow: flow.to_string(),
         cells: [

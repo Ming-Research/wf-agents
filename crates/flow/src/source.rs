@@ -51,6 +51,13 @@ pub fn waits_file() -> String {
     format!("../{}/{}", agents::AGENTS_DIR, agents::WAITS_FILE)
 }
 
+/// The path, from a flow's directory, of the file beside the flows of what the engine's act of this name writes:
+/// `agents/acts/<act>.toml`. Where it says `ends_work = true`, a cell the act carries out ends its work as its run
+/// finishes; where it says nothing of it, or the flow's files hold no such file, the act ends no work.
+pub fn act_file(act: &str) -> String {
+    format!("../{}/{}/{act}.toml", agents::AGENTS_DIR, agents::ACTS_DIR)
+}
+
 /// The text of a flow's files.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Source {
@@ -249,6 +256,10 @@ pub struct FlowFile {
     /// added to.
     #[serde(default)]
     pub earlier_ids: Vec<RenumberingFile>,
+    /// Whether an item of the flow stands at a root of its project's tree: it is added with `--root`, and needs no item
+    /// of its project over it. A flow that does not say so has no item at a root.
+    #[serde(default)]
+    pub root: bool,
 }
 
 /// A renumbering of the table of earlier ids, as `flow.toml` writes it: each cell whose id changed, by the id it had,
@@ -541,9 +552,18 @@ pub struct CellFile {
     /// say so, one work at a time, from its first round of such a cell while its walk stays at them.
     #[serde(default)]
     pub takes_turn: bool,
+    /// Whether each round of an agent cell takes one of the slots of its work's project: it does unless the cell says
+    /// `takes_slot = false`. An engine cell's act takes none, whatever it says.
+    #[serde(default = "takes_a_slot")]
+    pub takes_slot: bool,
     /// The tools of the engine's that an agent cell may ask for in its return, by name, each a tool the engine has.
     #[serde(default)]
     pub tools: Vec<String>,
+}
+
+/// What a cell's file that says nothing of `takes_slot` says: each round of an agent cell takes a slot.
+fn takes_a_slot() -> bool {
+    true
 }
 
 /// What the context of a cell's session must hold of a block it is given when the cell runs.

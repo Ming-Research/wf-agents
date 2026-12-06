@@ -3157,15 +3157,20 @@ mod tests {
             let trial = flow::compile(&source, &has).expect("the trial flow compiles");
             let carriers = Scripted::new(Script::default()).carriers(&Projects::one("trial"));
             let clock = Arc::new(TokioClock::new(Time(1_800_000_000_000)));
-            let source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
+            // The home the work stands under is on the deliver flow of the repository, named `home`, as one whose items
+            // stand at a root (`root = true`), which no flow of the repository says yet.
+            let mut source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
                 .expect("the deliver flow is read");
+            source.flow = source
+                .flow
+                .replacen("name = \"deliver\"", "name = \"home\"\nroot = true", 1);
             let has = Has {
                 sources: [driver::DEPENDENCIES.to_string()].into(),
                 texts: driver::texts(),
                 acts: ["deliver".to_string()].into(),
                 ..Has::default()
             };
-            let deliver = flow::compile(&source, &has).expect("the deliver flow compiles");
+            let deliver = flow::compile(&source, &has).expect("the flow of the home compiles");
             let (mut service, inbox) = Service::open(
                 Box::new(store),
                 vec![trial, deliver],
@@ -3178,7 +3183,7 @@ mod tests {
                 title: "Home".to_string(),
                 level: "1".to_string(),
                 project: "trial".to_string(),
-                flow: "deliver".to_string(),
+                flow: "home".to_string(),
                 why: Some("The work stands under it.".to_string()),
                 root: true,
                 ..NewItem::default()

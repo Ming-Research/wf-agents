@@ -123,8 +123,9 @@ fn flow_files(source: &Source) -> Vec<(String, String)> {
             .iter()
             .filter(|(path, _)| path.ends_with(".toml"))
             // A flow's files hold every file beside the flows too (`../agents/`), kept with its version; the compile
-            // shapes only the rules and the waits of them. The others are shaped by the read of the files beside the
-            // flows, which `missed_beside_the_flows` plants a key in.
+            // shapes only the rules and the waits of them, and of an act's file reads only whether the act ends a work.
+            // The others are shaped by the read of the files beside the flows, which `missed_beside_the_flows` plants a
+            // key in.
             .filter(|(path, _)| {
                 !path.starts_with("../agents/")
                     || path.as_str() == flow::rules_file()

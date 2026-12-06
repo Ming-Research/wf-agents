@@ -22,11 +22,12 @@
 //! so no cell will write what it waits for, and it goes on only once a person or a source outside the work writes what
 //! runs a cell ([`Decision::Stalled`]). One round of a work is under way at a time: a round of a cell after one the
 //! owner turned to, by words or by an answer, is told, once for each version, to hand in what it has now
-//! ([`Decision::Hurry`]), or, where it is an act of the engine's, which has nothing to hand in, or the last cell, whose
-//! finish ends the work, is stopped; nothing else begins until it has ended, and what it left
-//! undealt with is still new to its cell, which runs again later. A work has ended when its last
-//! cell has a record or its item is cancelled and not reopened since; a reopened work is walked from its records as any
-//! other, what its cancel abandoned leaving no record.
+//! ([`Decision::Hurry`]), or, where it is an act of the engine's, which has nothing to hand in, or a cell that ends the
+//! work, whose finish would end it with no later run, is stopped; nothing else begins until it has ended, and what it
+//! left undealt with is still new to its cell, which runs again later. A work has ended when a cell that ends it
+//! ([`crate::flow::Cell::ends`]) has a run that finished, or its item is cancelled and not reopened since; a work none
+//! of whose cells ends it goes on for good, its last cell run again by what is new to it. A reopened work is walked
+//! from its records as any other, what its cancel abandoned leaving no record.
 //!
 //! A pause of the work changes none of this order. It holds back the run the walk comes to, unless one of that run's
 //! reasons is a note a person wrote, or the owner turning to the cell, since the cell last ran (since the run of its
@@ -110,7 +111,7 @@ pub enum Decision {
     /// with these as its reason, worked out again from the records each time it is shown.
     Stalled {
         /// Where it stands: the first cell that applies whose preconditions do not hold, or, where there is none, its
-        /// last cell, which has no record.
+        /// last cell, which nothing new runs.
         at: CellId,
         /// The keys of that cell's preconditions that do not hold, each of which only cells make hold; none where it
         /// stands at its last cell for want of anything new to run it.
@@ -142,7 +143,8 @@ pub enum Unrun {
 /// How a work ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum End {
-    /// Its last cell, the merge, has a record.
+    /// A cell that ends the work, the merge, the conclusion of a study or the delivery of an item, has a run that
+    /// finished.
     Merged,
     /// Its item was cancelled.
     Cancelled,
@@ -165,7 +167,7 @@ pub enum Abandoning {
     /// The owner turned to this cell before it, by a new version of this block, and the cell is to run first: the
     /// round under way, which cannot be told to hand in what it has, is stopped, and its cell runs again later (design
     /// document `data-and-context`, 35). A round cannot be told where its cell is an act of the engine's, which has
-    /// nothing to hand in, or the flow's last, whose finish ends the work with no later run.
+    /// nothing to hand in, or one that ends the work, whose finish would end it with no later run.
     Stopped { cell: CellId, block: BlockId },
 }
 
@@ -218,16 +220,17 @@ pub fn decide(flow: &Flow, records: &Records) -> Decision {
     decide_in(flow, records, Room::FREE)
 }
 
-/// How a work on these records ended, as the walk reads an end, by the last cell of its flow alone: merged, where that
-/// cell has a run that finished; else, where no run of the work is open and no round of it is under way, a round being
-/// stopped included, merged where a merge request the engine sent landed, else cancelled or merged outside the engine,
-/// whichever stands; none where it has not ended. So a work that ended is read as ended from its records and its flow's
-/// last cell, whatever else that flow holds, and nothing of it is running (decisions
-/// a-work-that-ended-stays-on-its-version, a-work-is-ended-only-when-no-round-of-it-is-under-way and
-/// a-landed-merge-ends-the-work-as-merged).
-pub fn ended(last: &CellId, records: &Records) -> Option<End> {
+/// How a work on these records ended, as the walk reads an end, by the cells of its flow that end a work alone,
+/// `ending`: merged, where one of those cells has a run that finished; else, where no run of the work is open and no
+/// round of it is under way, a round being stopped included, merged where a merge request the engine sent landed, else
+/// cancelled or merged outside the engine, whichever stands; none where it has not ended. So a work that ended is read
+/// as ended from its records and the cells of its flow that end a work, whatever else that flow holds, and nothing of
+/// it is running (decisions a-work-that-ended-stays-on-its-version,
+/// a-work-is-ended-only-when-no-round-of-it-is-under-way and a-landed-merge-ends-the-work-as-merged). With no cell that
+/// ends it, a work ends only by its cancel or its merge outside the engine.
+pub fn ended(ending: &[CellId], records: &Records) -> Option<End> {
     let finished = |run| records.finished.iter().any(|f| f.run == run);
-    if (records.started.iter()).any(|s| &s.cell == last && finished(s.run)) {
+    if !ending.is_empty() && (records.started.iter()).any(|s| ending.contains(&s.cell) && finished(s.run)) {
         return Some(End::Merged);
     }
     let abandoned = |run| records.abandoned.iter().any(|a| a.run == run);
@@ -315,7 +318,7 @@ pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
 pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
     let (flow, records) = (walk.flow, walk.records);
     let cells = flow.cells();
-    if let Some(end) = ended(&cells[cells.len() - 1].id, records) {
+    if let Some(end) = ended(flow.ending(), records) {
         return Decision::Ended(end);
     }
     if let Some(stopped) = records.stopped()
@@ -354,9 +357,10 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
     // A round under way is dealt with only for a cell before it that the owner turned to.
     if let Some(run) = walk.runs.values().find(|r| r.under_way()) {
         if let Some((turned_to, block, version)) = walk.stopping(run) {
-            // An agent's round is told to hand in what it has, and its cell runs again later. An act of the engine's
-            // has nothing to be told, and the last cell's finish ends the work, with no later run: each is stopped.
-            let tells = (walk.flow.place(&run.started.cell)).is_some_and(|i| i + 1 < cells.len() && cells[i].slot);
+            // An agent's round is told to hand in what it has, and its cell runs again later, whether or not it takes
+            // a slot and wherever it stands in the order. An act of the engine's has nothing to be told, and the finish
+            // of a cell that ends the work would end it, with no later run: each is stopped.
+            let tells = (walk.flow.place(&run.started.cell)).is_some_and(|i| cells[i].agent && !cells[i].ends);
             if !tells {
                 return Decision::Abandon {
                     cell: run.started.cell.clone(),
@@ -1509,10 +1513,11 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The work at its last cell, which has no record and which nothing new runs, every cell before it passed: what it
-    /// waits for is what runs that cell. Where a person or a source outside the work writes one of those blocks, it
-    /// waits for them, as it does at a precondition they make hold ([`Waited::New`]); where only cells do, it is
-    /// stalled, and each cell that writes it, the last itself apart, is given with why it does not run.
+    /// The work at its last cell, which nothing new runs, every cell before it passed: the cell has no record, or it
+    /// does not end the work and has dealt with all that ran it. What the work waits for is what runs that cell. Where
+    /// a person or a source outside the work writes one of those blocks, it waits for them, as it does at a
+    /// precondition they make hold ([`Waited::New`]); where only cells do, it is stalled, and each cell that writes it,
+    /// the last itself apart, is given with why it does not run.
     fn stalled_at_the_end(&self) -> Decision {
         let cells = self.flow.cells();
         let last = cells.len() - 1;

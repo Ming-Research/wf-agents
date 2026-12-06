@@ -1208,6 +1208,7 @@ mod tests {
             reads: Vec::new(),
             words: None,
             questions: None,
+            ends: None,
         };
         Outline {
             name: "small".to_string(),
@@ -1218,6 +1219,7 @@ mod tests {
             earlier_ids: Vec::new(),
             own: Vec::new(),
             from: BTreeMap::new(),
+            root: false,
         }
     }
 

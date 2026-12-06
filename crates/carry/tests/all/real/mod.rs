@@ -1172,10 +1172,7 @@ fn open(
     clock: &Arc<Moved>,
 ) -> (Service, Inbox) {
     // The items stand under homes, roots of the tree that only deliver: the flow they run on is held beside the tests'.
-    let mut flows = vec![flow.clone()];
-    if flow.name != "deliver" {
-        flows.push(compiled(On::Deliver));
-    }
+    let flows = vec![flow.clone(), home_flow()];
     let mut carriers = carry::carriers_keeping(settings.clone(), programs.clone(), data, beside(), &flows, kept)
         .expect("the carriers are made");
     if deaf {
@@ -1185,6 +1182,22 @@ fn open(
     let store = Store::open(data.join("store.sqlite")).expect("the store opens");
     let clock: Arc<dyn Clock> = clock.clone();
     Service::open(Box::new(store), flows, carriers, clock, driver::Launch::new("test")).expect("the loop opens")
+}
+
+/// The flow of the homes the tests' items stand under: the repository's deliver flow, named `home`, as one whose items
+/// stand at a root (`root = true`), which no flow of the repository says yet, so that a home is added with `--root`.
+fn home_flow() -> Compiled {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
+    let mut source = flow::read(&dir).expect("the deliver flow is read");
+    source.flow = source
+        .flow
+        .replacen("name = \"deliver\"", "name = \"home\"\nroot = true", 1);
+    let has = Has {
+        sources: BTreeSet::from([driver::DEPENDENCIES.to_string()]),
+        acts: BTreeSet::from(["deliver".to_string()]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the flow of the homes compiles")
 }
 
 /// The project the tests' items belong to where a test names none.
@@ -1503,7 +1516,7 @@ impl Real {
             title: "Home".to_string(),
             level: self.level.clone(),
             project: self.project.clone(),
-            flow: "deliver".to_string(),
+            flow: "home".to_string(),
             why: Some("The home of an item a test adds.".to_string()),
             root: true,
             ..NewItem::default()

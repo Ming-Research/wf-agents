@@ -29,8 +29,9 @@ fn turning_with(written: bool, task: &str, noted: bool) -> Compiled {
     turning_built(written, task, noted, false)
 }
 
-/// The same, where `prepared` says so with the writer an act of the engine, which takes no slot, in the place of an
-/// agent's round.
+/// The same, where `prepared` says so with the writer an act of the engine, which takes no slot and ends nothing, in
+/// the place of an agent's round. The merge is the engine's act `merge`, which ends the work, as its file beside the
+/// repository's flows says.
 fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Compiled {
     let flow = format!(
         r#"
@@ -63,7 +64,7 @@ fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Comp
         r#"
         title = "Write"
         kind = "engine"
-        act = "merge"
+        act = "check"
         watches = ["main"]
         outputs = ["text"]
     "#
@@ -106,16 +107,11 @@ fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Comp
     );
     let land = r#"
         title = "Land"
-        kind = "agent"
-        effort = "high"
-        line = "main"
-        task = "Land the work."
+        kind = "engine"
+        act = "merge"
         takes_turn = true
         watches = ["verdict"]
         outputs = ["merged"]
-
-        [kinds]
-        verdict = "last_and_latest"
     "#;
     let mut cells = vec![("check", check.as_str()), ("land", land)];
     if written {
@@ -126,11 +122,11 @@ fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Comp
         cells: (cells.iter())
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .collect(),
-        files: test_support::texts(&parts),
+        files: support::beside_with(&parts),
     };
     let has = Has {
         sources: ["dependencies".to_string(), "main".to_string()].into(),
-        acts: ["merge".to_string()].into(),
+        acts: ["check".to_string(), "merge".to_string()].into(),
         ..Default::default()
     };
     compile(&source, &has).expect("the flow compiles")
