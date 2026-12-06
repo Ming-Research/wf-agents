@@ -1071,8 +1071,8 @@ pub fn main_faults(flow: &Compiled) -> Vec<String> {
 /// What is wrong with the flow for the acts, each in words with the cell: the cell of `check` has one choice among its
 /// outputs, and it offers the values the check writes; the cells of `start`, `mergeable`, `merge`, `deliver`,
 /// `conclude` and `adopt` have no choice among their outputs, since they have no outcome to choose; and the cell of
-/// `adopt` watches one block, writes one, and requires one test of an answer that reads the block it watches (module
-/// `adopt`). A flow with any of these is not run with the real carriers.
+/// `adopt` watches one block, writes one, and has as its condition one test of an answer that reads the block it
+/// watches (module `adopt`). A flow with any of these is not run with the real carriers.
 pub fn faults(flow: &Compiled, values: &CheckValues) -> Vec<String> {
     let (passed, failed) = (&values.passed, &values.failed);
     let mut faults = Vec::new();

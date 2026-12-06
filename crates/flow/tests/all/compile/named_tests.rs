@@ -354,14 +354,14 @@ const FOLLOWED: &str = "says = \"The owner said to go on with the reply\"\nkind 
                         question = { name = \"go\", asked_by = \"answer\", option = 1 }\n";
 
 /// The small flow with its answering cell asking the owner, this test of an answer, and the check, which stands after
-/// the answering cell, requiring it.
+/// the answering cell, running only where it holds: its condition.
 fn followed(test: &str) -> Source {
     let source = set(answer_asks(), "tests/followed.toml", test);
     edit(
         source,
         "cells/check.toml",
         "outputs = [\"ci\"]",
-        "requires = { test = \"followed\" }\noutputs = [\"ci\"]",
+        "when = { test = \"followed\" }\noutputs = [\"ci\"]",
     )
 }
 
@@ -457,23 +457,24 @@ fn only_a_test_of_an_answer_names_a_question() {
 }
 
 #[test]
-fn a_cell_does_not_wait_before_itself_for_the_answer_to_its_own_question() {
-    // The answering cell's precondition becomes the owner's answer to its own question, about the plan a cell before it
-    // writes; the owner's confirmation it read before is shown, so that it keeps a reader.
+fn a_cell_does_not_run_on_the_answer_to_its_own_question() {
+    // The answering cell's condition becomes the owner's answer to its own question, about the plan a cell before it
+    // writes: the cell would never run to ask anew once the owner answered otherwise. What the condition read before is
+    // shown, so that it keeps a reader.
     let about_the_plan = FOLLOWED.replace("reads = [\"reply\"]", "reads = [\"plan\"]");
-    let source = set(answer_asks(), "tests/plan_confirmed.toml", &about_the_plan);
+    let source = set(answer_asks(), "tests/has_comment.toml", &about_the_plan);
     let source = edit(
         source,
-        "blocks/owner/confirmed.toml",
+        "blocks/owner/commented.toml",
         "from = \"owner\"",
         "from = \"owner\"\nshown = true",
     );
     let own = TestOnOwnOutput {
-        test: "plan_confirmed".to_string(),
+        test: "has_comment".to_string(),
         block: "answer_questions".to_string(),
     };
     assert_eq!(
         faults_with(&source, &has_all()),
-        [at("cells/answer.toml", "requires.test", own)]
+        [at("cells/answer.toml", "when.test", own)]
     );
 }

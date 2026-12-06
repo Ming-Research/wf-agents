@@ -15,10 +15,6 @@ Each time something happens to a work, the walk goes through the cells from the 
 A cell whose condition does not hold is passed, what it wrote still counting; a precondition holds the work at its cell, unless only a source outside the work makes it hold and the cell has run.
 - rejected: an agent proposed that what a cell wrote no longer counts while the walk passes it; the owner rejected it, because a cell that is not run leaves what it wrote valid, and only a veto, such as his refused approval, voids something.
 
-### decision a-test-may-wait-for-the-owners-answer-about-what-it-reads
-A named test of the kind `answered` holds where the owner answered a cell's question, asked after the latest version of each block the test reads, with the option the test names.
-- rejected: an agent proposed that the cell to run once the owner answers require only that every question have an answer, as the study's conclusion does, its act reading the option taken; the owner rejected it, because a version written anew without asking anew, or one refused, could then go on.
-
 ### decision meaning-told-by-the-writer
 A choice or list changes meaning when its value changes; prose when its writer says so, over the version its round was told; an empty text over none or empty, or an empty added entry, says nothing.
 - rejected: an agent proposed taking every new text of a block as a change that runs the cells after it; the owner rejected it, because a mechanical comparison would run everything after a reworded text again.

@@ -99,11 +99,13 @@ you changed it.
 Its `[do]` for `session`: "Do the whole task: this session holds nothing of the project yet."
 
 **P1 Draft the policy** (agent). Run by `policy_change`, by the owner's answer to its question, and by `p1_words`, the
-owner's words to it. It is given the policy, the notes, `policy_change` and its last
-`policy_draft`, and may use `look`. It writes `policy_draft`, the whole new policy in at most fifty lines; one question,
-which it waits for: whether the work is to follow this draft, with the options "follow" and "do not follow"; and its
-answers in `p1_words`. While the question waits, the work stays at P1 and K1 does not run. The policy is a datum of the
-system, not a file of the repository, so the question is P1's own and not one about a protected file. Its task:
+owner's words to it. Any answer to a question the work waits for runs the asking cell again (decision
+an-answer-that-changes-nothing-runs-no-cell), "follow" as much as "do not follow", so P1 runs first for either. It is
+given the policy, the notes, `policy_change` and its last `policy_draft`, and may use `look`. It writes `policy_draft`,
+the whole new policy in at most fifty lines; one question, which it waits for: whether the work is to follow this
+draft, with the options "follow" and "do not follow"; and its answers in `p1_words`. While the question waits, the work
+stays at P1 and K1 does not run. The policy is a datum of the system, not a file of the repository, so the question is
+P1's own and not one about a protected file. Its task:
 
 ```
 Bring the policy up to date for what `policy_change` asks. Read the policy, and look at the items the change touches.
@@ -116,15 +118,15 @@ Its `[do]`: for `policy_change`, "Draft the policy anew for what it asks."; for 
 change the draft as the owner's words say, and ask again."; for `p1_words`, "The owner wrote to you about the draft:
 answer, and change the draft where the owner asks."
 
-**P2 The policy takes effect** (engine). Run by a new `policy_draft` once P1's question on that draft is answered
-"follow": its precondition is a named test of an answer, which holds only where the latest version of P1's question,
-asked after the latest `policy_draft`, is answered with that option (decision
-a-test-may-wait-for-the-owners-answer-about-what-it-reads). Its act, `adopt`, writes that draft, as it is, as the new
-`policy`, saying which answer of the owner's it follows (decision the-engine-adopts-what-the-owner-said-to-follow). The
-engine does it, not an agent, because copying a text exactly is what a program does without fault (principle
-mechanical-engine), and an engine step is a cell the owner sees on the chart (Article 7). Any answer to a question the
-work waits for runs the asking cell again (decision an-answer-that-changes-nothing-runs-no-cell), "follow" as much as
-"do not follow": P1 is entered for "follow" and hands in nothing, and P2 then runs.
+**P2 The policy takes effect** (engine). Run by a new `policy_draft` where P1's question on that draft is answered
+"follow". That is its condition, a named test of the kind `answered`, which holds only where the latest version of P1's
+question, asked after the latest `policy_draft`, is answered with that option. While it does not hold, P2 is passed and
+holds back nothing after it: K1 runs while there is no draft, and after "do not follow" once P1 has run for the answer;
+a precondition would hold K1 as well. Entered for "follow", P1 hands in nothing, and P2 then runs. Its act, `adopt`,
+writes that draft, as it is, as the new `policy`, saying which answer of the owner's it follows (decision
+the-engine-adopts-what-the-owner-said-to-follow). The engine does it, not an agent, because copying a text exactly is
+what a program does without fault (principle mechanical-engine), and an engine step is a cell the owner sees on the
+chart (Article 7).
 
 **K1 Keep the items** (agent). Run by `happened`, `talks`, `architects` and `policy`. It is given the policy and the
 notes, and what of those four it has not dealt with. It may use `look`, `act`, `query` and `version`. It writes `notes`

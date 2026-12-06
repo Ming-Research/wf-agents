@@ -1,7 +1,8 @@
 //! The engine's act `adopt`: it writes, as its cell's output, the version of the block its cell watches that its run
-//! began from, as it is, and after it the owner's answer it follows, which the test of an answer its cell requires reads
-//! (decision the-engine-adopts-what-the-owner-said-to-follow). It names no block of its own: the cell's file says what it
-//! watches, what it writes and which answer it waits for. It does nothing outside the engine.
+//! began from, as it is, and after it the owner's answer it follows, which the test of an answer of its cell's
+//! condition reads (decision the-engine-adopts-what-the-owner-said-to-follow). The cell is passed while that answer is
+//! not given, so that it holds back no cell after it. The act names no block of its own: the cell's file says what it
+//! watches, what it writes and which answer it runs on. It does nothing outside the engine.
 
 use decide::{Answer, Cell, Condition, RunId, Test, TestKind};
 use flow::Compiled;
@@ -10,9 +11,9 @@ use work::{Handed, Question, Work};
 
 use crate::host::Failed;
 
-/// The tests of an answer the cell requires, each with the answer it looks for.
+/// The tests of an answer of the cell's condition, each with the answer it looks for.
 fn followed_by<'f>(flow: &'f Compiled, cell: &'f Cell) -> Vec<(&'f Test, &'f Answer)> {
-    (cell.requires.iter())
+    (cell.applies.iter())
         .filter_map(|key| match key {
             Condition::Test(name) => flow.flow.tests().get(name),
             Condition::Is { .. } => None,
@@ -23,9 +24,10 @@ fn followed_by<'f>(flow: &'f Compiled, cell: &'f Cell) -> Vec<(&'f Test, &'f Ans
 }
 
 /// What is wrong with a cell of `adopt`, each in words: it watches one block, whose version it writes; it writes one
-/// block; and it requires one test of an answer, which reads the block it watches and no other, so that the answer it
-/// follows is one to the question asked about the version it writes. That it writes no choice is said with the other
-/// acts ([`super::faults`]).
+/// block; and its condition names one test of an answer, which reads the block it watches and no other, so that the
+/// answer it follows is one to the question asked about the version it writes. As its condition, and not as a
+/// precondition, the test passes the cell while the answer is not given, and holds back no cell after it. That it
+/// writes no choice is said with the other acts ([`super::faults`]).
 pub(crate) fn faults(flow: &Compiled, cell: &Cell) -> Vec<String> {
     let mut faults = Vec::new();
     if cell.runs_on.len() != 1 {
@@ -39,11 +41,12 @@ pub(crate) fn faults(flow: &Compiled, cell: &Cell) -> Vec<String> {
     }
     match followed_by(flow, cell).as_slice() {
         [(test, _)] if test.reads != cell.runs_on => {
-            faults.push("the test of an answer it requires must read the block it watches and no other".to_string());
+            let what = "the test of an answer its condition names must read the block it watches and no other";
+            faults.push(what.to_string());
         }
         [_] => {}
         tests => faults.push(format!(
-            "it must require one test of an answer, and requires {}",
+            "its condition must name one test of an answer, and names {}",
             tests.len()
         )),
     }
@@ -51,10 +54,10 @@ pub(crate) fn faults(flow: &Compiled, cell: &Cell) -> Vec<String> {
 }
 
 /// What the act hands in for the run, as `agents/acts/adopt.toml` words it: the version of the block its cell watches
-/// that the run began from, whole, and after it the owner's answer the test of an answer its cell requires reads, by
-/// the question's name, the version answered, by its number among the versions of its cell's questions, and the option
-/// taken, with what it does. Where the flow or the records do not give that, which the check of the flow and the walk
-/// do not let come about, the act adopts nothing: the round fails, and the work waits for the owner with why.
+/// that the run began from, whole, and after it the owner's answer the test of an answer of its cell's condition reads,
+/// by the question's name, the version answered, by its number among the versions of its cell's questions, and the
+/// option taken, with what it does. Where the flow or the records do not give that, which the check of the flow and the
+/// walk do not let come about, the act adopts nothing: the round fails, and the work waits for the owner with why.
 pub(crate) fn adopted(flow: &Compiled, work: &Work, run: RunId, words: &Adopt) -> Result<Vec<Handed>, Failed> {
     let refused = |why: String| Failed::refused(format!("the act adopt adopts nothing: {why}"));
     let records = &work.records;
@@ -73,7 +76,7 @@ pub(crate) fn adopted(flow: &Compiled, work: &Work, run: RunId, words: &Adopt) -
     let tests = followed_by(flow, cell);
     let [(test, answer)] = tests.as_slice() else {
         return Err(refused(format!(
-            "the cell {} does not require one test of an answer",
+            "the condition of the cell {} does not name one test of an answer",
             cell.id
         )));
     };
@@ -90,9 +93,10 @@ pub(crate) fn adopted(flow: &Compiled, work: &Work, run: RunId, words: &Adopt) -
         .map(|block| started.basis.get(block).copied().flatten())
         .collect();
     let Some(taken) = decide::questions::followed(records, answer, &about) else {
+        let (question, option) = (&answer.question, answer.option);
         return Err(refused(format!(
-            "the owner has not answered the question {} about the version of {watched} the run began from with option {}",
-            answer.question, answer.option
+            "the owner has not answered the question {question} with option {option} about the version of {watched} \
+             the run began from"
         )));
     };
     let asked = (records.questions.iter()).find(|q| q.name == answer.question && q.at == taken.version);
@@ -129,11 +133,12 @@ pub(crate) fn adopted(flow: &Compiled, work: &Work, run: RunId, words: &Adopt) -
 #[cfg(test)]
 mod tests {
     //! The act on a work taken through the engine's own loop (`engine::handle`), on a flow whose blocks have names of
-    //! their own, so that the act is seen to take what it reads and writes from the cell's file: a cell drafts the rules
-    //! and asks the owner, in a question it waits for, whether the work is to follow the draft; the act's cell requires
-    //! that the owner answered so about the latest draft, and writes it as the rules; a last cell keeps by them.
+    //! their own, so that the act is seen to take what it reads and writes from the cell's file: a cell drafts the
+    //! rules and asks the owner, in a question it waits for, whether the work is to follow the draft; the act's cell
+    //! runs where the owner answered so about the latest draft, its condition, and writes it as the rules; a last cell
+    //! keeps by them and by what happens, and is not held back by the act's cell while that answer is not given.
 
-    use decide::{BlockId, Decision, Maker, Outsider, Waited};
+    use decide::{BlockId, Decision, Outsider, Waited};
     use engine::{Came, Effect, Event, Question, Spent, Time, Way, handle};
     use flow::{Has, Source, compile};
 
@@ -159,8 +164,9 @@ why = " Why: {why}"
     /// The words block a cell has its own of, written by the engine's source of the owner's words.
     const WORDS: &str = "from = \"words\"\n\n[writes]\nowner = \"The owner: {words}\"\nreply = \"{reply}\"\n";
 
-    /// The drafting cell, which a change the owner asks for runs, and which asks the owner; the act's cell, which
-    /// requires the test `followed` and writes the draft as the rules; and a cell that keeps by the rules.
+    /// The drafting cell, which a change the owner asks for runs, and which asks the owner; the act's cell, which runs
+    /// where the test `followed` holds, its condition, and writes the draft as the rules; and a cell that keeps by the
+    /// rules and by what happens, which the owner writes here.
     fn adopting() -> Compiled {
         let draft = r#"
             title = "Draft"
@@ -180,7 +186,7 @@ why = " Why: {why}"
             title = "Adopt"
             kind = "engine"
             act = "adopt"
-            requires = { test = "followed" }
+            when = { test = "followed" }
             watches = ["proposal"]
             outputs = ["rules"]
         "#;
@@ -190,17 +196,19 @@ why = " Why: {why}"
             effort = "high"
             line = "main"
             task = "Keep the work by the rules."
-            watches = ["rules"]
+            watches = ["rules", "events"]
             outputs = ["notes"]
 
             [kinds]
             rules = "latest"
+            events = "latest"
         "#;
         let followed = "says = \"The owner said to follow the latest proposal\"\nkind = \"answered\"\n\
                         reads = [\"proposal\"]\nquestion = { name = \"follow\", asked_by = \"draft\", option = 1 }\n";
         let files = [
             ("lines/main.toml", ""),
             ("blocks/change.toml", "from = \"owner\"\n"),
+            ("blocks/events.toml", "from = \"owner\"\n"),
             ("blocks/proposal.toml", ""),
             ("blocks/rules.toml", ""),
             ("blocks/notes.toml", "shown = true\n"),
@@ -341,17 +349,27 @@ why = " Why: {why}"
         Came::works(vec!["draft_questions".into()], Vec::new())
     }
 
-    /// A work whose drafting cell handed in this proposal and asked whether to follow it: the work waits for the answer.
-    fn drafted(proposal: &str) -> W {
-        let mut w = W::new();
-        let effects = w.on(Event::Wrote {
-            block: "change".into(),
+    /// The owner writes the block.
+    fn owner_writes(block: &str, content: &str) -> Event {
+        Event::Wrote {
+            block: block.into(),
             by: Outsider::Person,
-            content: "Put the red items first.".to_string(),
+            content: content.to_string(),
             matters: true,
             value: None,
-        });
-        let (run, cell) = round(&effects);
+        }
+    }
+
+    /// Whether the act's cell would run on what is new to it, its condition holding.
+    fn followed(w: &W) -> bool {
+        decide::applies(&w.flow.flow, &w.work.records, &"adopt".into())
+    }
+
+    /// A work whose drafting cell handed in this proposal and asked whether to follow it: the work waits for the
+    /// answer.
+    fn drafted(proposal: &str) -> W {
+        let mut w = W::new();
+        let (run, cell) = round(&w.on(owner_writes("change", "Put the red items first.")));
         assert_eq!(cell, "draft");
         assert_eq!(w.returns(run, drafts(proposal)), [], "the work waits for the answer");
         w
@@ -386,23 +404,9 @@ why = " Why: {why}"
         let mut w = drafted("Red items first.");
         let (run, cell) = round(&w.answers(2));
         assert_eq!(cell, "draft");
-        // Entered for the answer, the drafting cell hands in nothing: the act does not run, and the work waits before
-        // it for the owner's answer, a version of the drafting cell's questions, or for that cell.
+        // Entered for the answer, the drafting cell hands in nothing: the act's cell is passed, and nothing runs.
         assert_eq!(w.returns(run, takes_the_answer()), []);
-        let answer = Maker::Outside {
-            source: "answer".to_string(),
-        };
-        let draft = Maker::Cell { cell: "draft".into() };
-        assert_eq!(
-            w.decision(),
-            Decision::Wait {
-                at: "adopt".into(),
-                on: vec![Waited::Precondition {
-                    on: "followed".into(),
-                    by: vec![answer, draft],
-                }],
-            }
-        );
+        assert!(!followed(&w));
         assert!(
             !w.work.records.started.iter().any(|s| s.cell.as_str() == "adopt"),
             "the act never ran"
@@ -419,6 +423,36 @@ why = " Why: {why}"
                 "Red items first.\n\nThis follows the owner's answer to the question `follow`, version 1: option 1, \
                  follow."
             )
+        );
+    }
+
+    // The act's cell holds back no cell after it: the cell that keeps by the rules runs while there is no draft, and
+    // while the draft is answered not to follow, the drafting cell running first for that answer. Only the question the
+    // drafting cell waits for holds the work, at that cell.
+    #[test]
+    fn a_later_cell_runs_while_no_draft_exists_and_while_the_draft_is_answered_not_to_follow() {
+        let mut w = W::new();
+        let (run, cell) = round(&w.on(owner_writes("events", "A work merged.")));
+        assert_eq!(cell, "keep", "with no draft, the act's cell is passed");
+        assert_eq!(w.returns(run, Came::hands_in(Vec::new())), []);
+        let (run, cell) = round(&w.on(owner_writes("change", "Put the red items first.")));
+        assert_eq!(cell, "draft");
+        assert_eq!(w.returns(run, drafts("Red items first.")), []);
+        assert_eq!(
+            w.on(owner_writes("events", "Another work merged.")),
+            [],
+            "the question the drafting cell waits for holds the work there"
+        );
+        let (run, cell) = round(&w.answers(2));
+        assert_eq!(cell, "draft", "the drafting cell runs first for the answer");
+        let (_, cell) = round(&w.returns(run, takes_the_answer()));
+        assert_eq!(
+            cell, "keep",
+            "the act's cell is passed, and the later cell runs for what happened"
+        );
+        assert!(
+            !w.work.records.started.iter().any(|s| s.cell.as_str() == "adopt"),
+            "the act never ran"
         );
     }
 
@@ -461,7 +495,7 @@ why = " Why: {why}"
         let mut w = drafted("Red items first.");
         let (run, _) = round(&w.answers(1));
         // Entered for the answer, the drafting cell writes a new draft and asks nothing: the answer was about the
-        // draft before it, so the act does not run, and only the drafting cell could make it run.
+        // draft before it, so the act's cell is passed, and only the drafting cell asking anew could make it run.
         let effects = w.returns(
             run,
             Came::works(
@@ -475,11 +509,7 @@ why = " Why: {why}"
             ),
         );
         assert_eq!(effects, []);
-        assert!(
-            matches!(w.decision(), Decision::Stalled { at, .. } if at.as_str() == "adopt"),
-            "{:?}",
-            w.decision()
-        );
+        assert!(!followed(&w), "the act's cell is passed");
         assert_eq!(w.latest("rules"), None);
     }
 
@@ -511,7 +541,7 @@ why = " Why: {why}"
     }
 
     #[test]
-    fn a_cell_of_the_act_watches_one_block_writes_one_and_requires_one_test_of_an_answer_on_what_it_watches() {
+    fn a_cell_of_the_act_watches_one_block_writes_one_and_has_one_test_of_an_answer_on_it_as_its_condition() {
         let flow = adopting();
         let adopt = (flow.flow.cells().iter())
             .find(|c| c.id.as_str() == "adopt")
@@ -525,14 +555,22 @@ why = " Why: {why}"
             [
                 "it must watch one block, the one whose version it writes, and watches 2",
                 "it must write one block, and writes 2",
-                "the test of an answer it requires must read the block it watches and no other",
+                "the test of an answer its condition names must read the block it watches and no other",
             ]
         );
         let mut free = adopt.clone();
-        free.requires.clear();
+        free.applies.clear();
         assert_eq!(
             faults(&flow, &free),
-            ["it must require one test of an answer, and requires 0"]
+            ["its condition must name one test of an answer, and names 0"]
+        );
+        // As a precondition, the test would hold the work before the cell, and every cell after it, while the answer
+        // is not given.
+        let mut held = adopt.clone();
+        held.requires = std::mem::take(&mut held.applies);
+        assert_eq!(
+            faults(&flow, &held),
+            ["its condition must name one test of an answer, and names 0"]
         );
     }
 }
