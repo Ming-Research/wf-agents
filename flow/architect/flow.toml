@@ -33,8 +33,18 @@ tools = ["look", "act", "query", "version"]
 # The table of earlier ids (principle cell-numbering). Only added to.
 earlier_ids = []
 
-# No `[every_agent]`: only P1 asks the owner, and what follows from an answer goes into the policy, so no other cell is
-# given P1's questions or its words.
+# What every agent cell of the flow reads beside what its own file names, given first: every cell's questions and every
+# cell's words, which here are P1's alone, so that what the owner answered and said is known to the whole work
+# (decisions a-cell-that-asks-has-its-own-questions and each-cell-that-asks-has-a-dialogue-with-the-owner). `{each}_`
+# names each cell's own datum. Each is given in the kind P1 takes its own in, so that a work that never ends is not
+# given more each round: the questions that stand and those answered since the cell last ran, and the latest twenty
+# entries of the words.
+[every_agent]
+reads = ["{each}_questions", "{each}_words"]
+
+[every_agent.kinds]
+"{each}_questions" = "open_and_newly_answered"
+"{each}_words" = { latest_entries = 20 }
 
 # Each limit counts within one run or one row of runs, never over the work's life, so that a work that never ends is not
 # stopped by having run long. `runs`: no cell of this flow judges another, and its one way round is K1, after P1, asking

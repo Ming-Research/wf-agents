@@ -258,12 +258,14 @@ new session lacks it.
     it, by writing its datum anew. It does not withdraw one the owner has answered at its latest version: a return that
     does is sent back.
 
-33. Every agent's cell reads every cell's questions, all of them, so that what was asked and how it was answered is
-    known to all; in the architect's flow, whose work never ends, only the cell that asks reads its own (45). Whether a
-    question stands with no answer to it as last asked is worked out by the engine from all of them, as `asked`. A cell
-    that is not to run while one stands has that as its precondition, and watches `asked` so that an answer runs it
-    again, as the check before the merge does. The architect's remark on a question is no version of any datum: the
-    owner reads it with the question, and no cell is given it or run by it.
+33. Every agent's cell reads every cell's questions, so that what was asked and how it was answered is known to all:
+    all of them, or, in the architect's flow, whose work never ends, those that stand and those answered since the cell
+    last ran (45). Whether a question stands with no answer to it as last asked is worked out by the engine from all of
+    them, as `asked`. A cell that is not to run while one stands has that as its precondition, and watches `asked` so
+    that an answer runs it again, as the check before the merge does. The architect's remark on a question is no
+    version of any datum and runs no cell: the owner reads it with the question, and the architect reads it with the
+    question's item, in the view `item` of the tool `look`, which a round given an entry of `talks` is given after the
+    entry (17).
 
 34. A question the engine asks of a work, such as whether a change of a protected file may merge, is asked in the
     questions of the cell the flow names for it, one that can change the work as the answer asks and can be spoken to:
@@ -282,8 +284,8 @@ new session lacks it.
     writes each time the owner speaks and the cell writes in answer, and which the cell watches. A flow in which a cell
     that may ask has none is refused as it loads.
 
-    - Every agent's cell reads every cell's words, all of them, so that what the owner says once is known to the whole
-      work; only the cell spoken to watches its own, and runs. In the architect's flow only that cell reads them (45).
+    - Every agent's cell reads every cell's words, so that what the owner says once is known to the whole work: all of
+      them, or, in the architect's flow, the latest twenty (45). Only the cell spoken to watches its own, and runs.
     - The owner speaks to a cell, or to a line, whose words reach the cell that line has reached: the one running or
       holding the work on that line, or else the one of that line that ran last. The page shows the cell the words will
       reach, as the engine decides it; where no cell can take them they are not sent, and the page says so: they never
@@ -409,6 +411,6 @@ new session lacks it.
     reads `policy`, `notes` and `policy_draft`, and writes `policy_draft` and the question `follow`, which it waits for.
     P2 The policy takes effect, an act of the engine's, runs on a new `policy_draft` where the owner answered "follow"
     to that question about it, and writes the draft as `policy`. K1 Keep the items watches `happened`, `talks`,
-    `architects` and `policy`, reads `notes` and `main`, and writes `notes` and `policy_change`. No cell but P1 is given
-    P1's questions and words: what follows from an answer goes into the policy, and a work that never ends would be
-    given more of them each round.
+    `architects` and `policy`, reads `notes` and `main`, and writes `notes` and `policy_change`. Every agent's cell is
+    given P1's questions and words (33, 35): the questions that stand and those answered since the cell last ran, and
+    the latest twenty entries of the words, so that a work that never ends is not given more of them each round.

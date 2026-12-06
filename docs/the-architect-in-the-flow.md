@@ -80,8 +80,9 @@ architect's read-only directory and writes `place` (decision a-work-that-follows
 **L1 Learn the project** (agent). Run by `start` in the line's first session, and by `session`, which the engine writes
 each time it begins a new session of the architect's line after that, saying why: the context reached its limit, the
 guide changed, a round was stopped, the model changed. A new policy does not run it; it is given the latest. It is given
-the policy, the notes, `place`, `main` and `tree`. Its task asks it to use `look`, and it reads the code and the design
-tree with its own tools. It writes `notes` and `policy_change`. Its task:
+the policy, the notes, `place`, `main` and `tree`, and, as every agent cell of the flow is, P1's questions and words.
+Its task asks it to use `look`, and it reads the code and the design tree with its own tools. It writes `notes` and
+`policy_change`. Its task:
 
 ```
 Learn where the project stands before you keep its items. Ask `look` in one return for the project's `items`, what
@@ -128,9 +129,10 @@ what a program does without fault (principle mechanical-engine), and an engine s
 chart (Article 7).
 
 **K1 Keep the items** (agent). Run by `happened`, `talks`, `architects` and `policy`. It is given the policy, the notes
-and `main`, and what of those four it has not dealt with. It uses `look`, `act`, `query` and `version`. It writes
-`notes` and `policy_change`, and asks the owner no question: what concerns an item it writes in that item's talk, and a
-change of the policy goes through P1, so it never stops to wait for an answer. Its task:
+and `main`, and, as every agent cell of the flow is, P1's questions and words; of the four that run it, it is given what
+it has not dealt with. It uses `look`, `act`, `query` and `version`. It writes `notes` and `policy_change`, and asks the
+owner no question: what concerns an item it writes in that item's talk, and a change of the policy goes through P1, so
+it never stops to wait for an answer. Its task:
 
 ```
 Keep the project's items as the architect's rules say: their dependencies, their order, their content, and whether
@@ -162,8 +164,8 @@ under way, as no entry of `happened`, `talks` or `architects` does: their files 
 | `policy` | P2 | what goes first and what can wait for now, each with its reason | the latest; at most fifty lines |
 | `policy_change` | L1, K1 | what of the policy should change, and why | the latest |
 | `policy_draft` | P1 | the new policy, waiting for the owner's answer | the latest |
-| `p1_questions` | P1, the owner | P1's question and the owner's answer | those open, and the one answered since P1 last ran |
-| `p1_words` | the owner, P1 | what the owner and P1 say of the draft | the latest twenty |
+| `p1_questions` | P1, the owner | P1's question and the owner's answer | to every agent cell: those open, and the one answered since the cell last ran |
+| `p1_words` | the owner, P1 | what the owner and P1 say of the draft | to every agent cell: the latest twenty |
 | `notes` | L1, K1 | the architect's notes | the latest; at most twenty lines |
 | `happened` | the engine | what in the project needs the architect, one entry each | the latest twenty; each it has not dealt with is named in why it runs |
 | `talks` | the engine | the owner's words in the talks of the project's items, the root's included, each with the item whole | the latest twenty |
@@ -173,7 +175,10 @@ under way, as no entry of `happened`, `talks` or `architects` does: their files 
 A question is a tool for a decision, not a place to keep what was decided: once the owner answers, the architect
 writes what follows into an item, the notes or the policy, and the answered question is given no more and not shown on
 the root's window. The same holds of a talk: what is settled there goes where it belongs, and only the latest twenty
-messages are given.
+messages are given. Every agent cell of the flow is given P1's questions and words (`[every_agent]` of the flow's
+file), in the kinds the table says, so that what the owner answered and said is known to the whole work (decisions
+a-cell-that-asks-has-its-own-questions and each-cell-that-asks-has-a-dialogue-with-the-owner), and a work that never
+ends is not given more of them each round.
 
 No kind of what a round is given names the entries a cell has not dealt with, so K1 is given `happened` as its latest
 twenty entries, as it is given `talks` and `architects`. Within a session it holds those given before, and so is sent
