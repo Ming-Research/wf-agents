@@ -1,6 +1,7 @@
 //! The engine's own acts, as the rounds of the cells they carry out (`CellSpec.act`): `start` makes the work's branch
-//! and worktree, `check` checks the work before its merge, `mergeable` looks, as the work's branch or main moves, at
-//! what the check before the merge would find of the branch against main that needs no workflow of the host, `merge`
+//! and worktree, `place` makes the directory of a work that follows main, at main's head on no branch
+//! (`crate::follows`), `check` checks the work before its merge, `mergeable` looks, as the work's branch or main moves,
+//! at what the check before the merge would find of the branch against main that needs no workflow of the host, `merge`
 //! merges the commit the check passed, `deliver` says that a deliverable item, made of the items it depends on, is
 //! delivered, `conclude` says that a study is concluded, and `adopt` writes the version of the block its cell watches
 //! that the owner answered the work is to follow as its cell's output. An act hands in the cell's outputs with what it
@@ -16,7 +17,8 @@
 //! One act at a time works in the project's repository: two at once would race over its worktrees and its main branch.
 //! The host's verdict is waited for beside what other acts do. `deliver` does nothing outside the engine: the items it
 //! is made of were each merged by their own works, and what it writes is said from its item; `conclude` and `adopt` do
-//! nothing outside the engine either.
+//! nothing outside the engine either. `place` makes no branch: a work that follows main has none, and lets go of
+//! nothing it holds on the host.
 //!
 //! Once a work has ended and nothing of it is under way, the acts let go of what they made for it: its worktree is
 //! taken away, and the host closes what it holds open for a work that did not merge, its pull request; the branch
@@ -482,6 +484,13 @@ impl<H: Host> Inner<H> {
                 let content = fill(text, &parts);
                 Ok(Done::HandsIn(Box::new(Came::hands_in(prose(&outputs, &content)))))
             }
+            "place" => {
+                let placed = make_place(project, &host, &place, &self.repository).await?;
+                // The design tree is read from the directory as the work's branch is read after `start`.
+                looking().tell(&placed.place, teller, false).await?;
+                let content = placed_in(&placed, &project.main, &words.place);
+                Ok(Done::HandsIn(Box::new(Came::hands_in(prose(&outputs, &content)))))
+            }
             "check" => {
                 // The check reads the branch for its round, and holds the work's head to what the judges that take it
                 // dealt with, as the flow's graph finds them.
@@ -769,6 +778,38 @@ pub(crate) async fn start(
         host.reopen(branch).await?;
     }
     Ok(started)
+}
+
+/// Makes the directory of a work that follows main, holding the repository: at the head of main the host gives, on no
+/// branch ([`git::place_on_main`]); a directory there already, as one a `place` that stopped before it said so leaves,
+/// is taken as it is, at the commit it holds, and no second is made. The configuration is refused before the host's
+/// read, a fetch on GitHub, and again just before the directory is made, as for [`start`]. The commit the directory
+/// holds is kept beside it ([`crate::follows::keep`]), so that the first run of the work starts no program to move it
+/// where main has not moved since.
+pub(crate) async fn make_place(
+    project: &Project,
+    host: &impl Host,
+    place: &git::Place,
+    repository: &Mutex<()>,
+) -> Result<git::OnMain, Failed> {
+    let _held = repository.lock().await;
+    git::configuration(project, place).await?;
+    let main = host.main().await?;
+    let placed = git::place_on_main(project, place, &main).await?;
+    crate::follows::keep(&placed.place, &placed.at).await?;
+    Ok(placed)
+}
+
+/// What `place` writes, in the words of `agents/acts/place.toml`: where the work's directory is, and the commit of main
+/// it was made at, `main` being the main branch's name.
+fn placed_in(placed: &git::OnMain, main: &str, words: &flow::agents::Place) -> String {
+    let worktree = placed.place.dir.display().to_string();
+    let slots = [
+        ("worktree", worktree.as_str()),
+        ("commit", placed.at.as_str()),
+        ("main", main),
+    ];
+    fill(&words.text, &slots)
 }
 
 /// What the check tells the head of main it is checked against, as it reads it.
@@ -1072,7 +1113,9 @@ pub fn main_faults(flow: &Compiled) -> Vec<String> {
 /// outputs, and it offers the values the check writes; the cells of `start`, `mergeable`, `merge`, `deliver`,
 /// `conclude` and `adopt` have no choice among their outputs, since they have no outcome to choose; and the cell of
 /// `adopt` watches one block, writes one, and has as its condition one test of an answer that reads the block it
-/// watches (module `adopt`). A flow with any of these is not run with the real carriers.
+/// watches (module `adopt`); and a flow whose work follows main has what the directory that follows main needs, and
+/// nothing that needs a branch (`crate::follows::faults`). A flow with any of these is not run with the real
+/// carriers.
 pub fn faults(flow: &Compiled, values: &CheckValues) -> Vec<String> {
     let (passed, failed) = (&values.passed, &values.failed);
     let mut faults = Vec::new();
@@ -1121,6 +1164,7 @@ pub fn faults(flow: &Compiled, values: &CheckValues) -> Vec<String> {
             );
         }
     }
+    faults.extend(crate::follows::faults(flow));
     faults
 }
 
@@ -2185,6 +2229,73 @@ pub(crate) mod tests {
             .expect_err("the check is refused");
         assert!(refused.why.contains("merge.x.driver"), "{refused}");
         assert!(!marked.exists(), "the merge driver was run");
+    }
+
+    // `place` makes the directory of a work that follows main at the head of main its host gives, on no branch, makes
+    // no branch, keeps beside the directory the commit it holds, and says where the directory is and at which commit of
+    // main it was made. Fails before the act: no act makes such a directory.
+    #[tokio::test]
+    async fn place_makes_a_directory_at_mains_head_on_no_branch_and_says_where_and_at_which_commit() {
+        let repo = Repo::new("true");
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let place = repo.place(WORK);
+        let host = Fake::new(&main);
+        let placed = make_place(&repo.project, &host, &place, &Mutex::new(()))
+            .await
+            .expect("the directory is made");
+        let made_at = git::OnMain {
+            place: place.clone(),
+            at: main.clone(),
+        };
+        assert_eq!(placed, made_at);
+        assert_eq!(host.asked(), [Asked::Main]);
+        assert_eq!(run(&place.dir, &["rev-parse", "HEAD"]), main);
+        let on = run(&place.dir, &["rev-parse", "--symbolic-full-name", "HEAD"]);
+        assert_eq!(on, "HEAD", "the directory is on no branch");
+        assert!(
+            !git::branch_made(&repo.project, &place).await.unwrap(),
+            "no branch is made"
+        );
+        let kept = std::fs::read_to_string(crate::follows::kept_at(&place)).expect("the commit is kept");
+        assert_eq!(kept, main);
+        let said = placed_in(&placed, "main", &words().place);
+        let dir = place.dir.display().to_string();
+        assert!(
+            said.contains(&dir) && said.contains(&main) && said.contains("main"),
+            "{said}"
+        );
+    }
+
+    // A `place` given again after a stop that left its directory made, and nothing said or kept, takes the directory
+    // there, at the commit it was made at, whatever main did since: it makes no second directory, and it is no error. A
+    // directory there that is on a branch is no directory of a work that follows main, and is refused.
+    #[tokio::test]
+    async fn a_place_given_again_takes_the_directory_there_and_makes_no_second() {
+        let repo = Repo::new("true");
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let place = repo.place(WORK);
+        make_place(&repo.project, &Fake::new(&main), &place, &Mutex::new(()))
+            .await
+            .expect("the directory is made");
+        std::fs::remove_file(crate::follows::kept_at(&place)).expect("what was kept is taken away");
+        let moved = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
+        let again = make_place(&repo.project, &Fake::new(&moved), &place, &Mutex::new(()))
+            .await
+            .expect("the directory there is taken");
+        assert_eq!(again.at, main, "the directory is taken at the commit it holds");
+        let listed = run(&repo.project.repo, &["worktree", "list", "--porcelain"]);
+        let worktrees = listed.lines().filter(|line| line.starts_with("worktree ")).count();
+        assert_eq!(worktrees, 2, "the repository's checkout and one directory: {listed}");
+        let kept = std::fs::read_to_string(crate::follows::kept_at(&place)).expect("the commit is kept");
+        assert_eq!(kept, main);
+        let other = repo.place(WorkNumber(2));
+        git::start(&repo.project, &other, "main", "main")
+            .await
+            .expect("a work with a branch starts");
+        let refused = make_place(&repo.project, &Fake::new(&moved), &other, &Mutex::new(()))
+            .await
+            .expect_err("a directory on a branch is refused");
+        assert!(refused.why.contains("is on refs/heads/"), "{}", refused.why);
     }
 
     #[tokio::test]

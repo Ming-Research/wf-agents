@@ -1,6 +1,7 @@
 //! What the engine reads of a work's branch as data of the work, in one step for each: the design tree (`crate::tree`)
 //! and the work's head (`crate::head`), each the block of its source, read at the work's branch and not at what its
-//! worktree has checked out. A version is written only where what is read differs from the latest. The step is taken
+//! worktree has checked out; of a work that follows main, which has no branch, at the commit its directory holds
+//! ([`read_at`]). A version is written only where what is read differs from the latest. The step is taken
 //! as the branch takes main in for a run, at the end of each round of the work, by the check before it judges and by
 //! the merge before it merges (decision a-version-read-at-a-rounds-end-is-that-rounds): read at the end of an agent's
 //! round on a line that may change the work, a version is what the round committed, which its run hands in; read
@@ -82,15 +83,17 @@ struct At {
 }
 
 impl At {
-    /// The branch as it stands, asked of git once for every datum `kept` reads.
-    async fn read(place: &Place, reading: &Reading, kept: &[Kept]) -> Result<At, String> {
-        let mut names = vec![format!("{}^{{commit}}", place.reference())];
+    /// The branch as it stands, or the work's directory where `at` names the commit it holds ([`read_at`]), asked of
+    /// git once for every datum `kept` reads.
+    async fn read(place: &Place, at: &str, reading: &Reading, kept: &[Kept]) -> Result<At, String> {
+        let mut names = vec![format!("{at}^{{commit}}")];
         let of_tree = kept.iter().any(|k| k.datum == Datum::Tree);
         if of_tree {
-            names.push(tree::at_head(place, &reading.tree));
+            names.push(tree::at_head(at, &reading.tree));
         }
         let mut found = git::objects(&place.dir, &names).await?.into_iter();
-        let head = (found.next().flatten()).ok_or_else(|| format!("{} names no commit", place.reference()))?;
+        let head =
+            (found.next().flatten()).ok_or_else(|| format!("{at} in {} names no commit", place.dir.display()))?;
         Ok(At {
             head,
             tree: found.next().flatten(),
@@ -117,6 +120,9 @@ pub(crate) struct Looking {
     /// them included: a read that writes from outside takes none of the branch's data then, since what it holds beyond
     /// the records is that cell's, which the run entered for the results hands in as it ends.
     held: bool,
+    /// Whether the work follows main and has no branch ([`follows_main`]): its data are read at the commit its
+    /// directory holds.
+    follows: bool,
 }
 
 impl Looking {
@@ -154,6 +160,7 @@ impl Looking {
             kept,
             awaiting,
             held: !waiting.is_empty(),
+            follows: follows_main(flow),
         }
     }
 
@@ -199,7 +206,7 @@ impl Looking {
         if kept.is_empty() {
             return Ok(Vec::new());
         }
-        let at = At::read(place, &self.reading, kept).await?;
+        let at = At::read(place, &read_at(place, self.follows), &self.reading, kept).await?;
         let mut new = Vec::new();
         for kept in kept {
             if let Some(content) = kept.datum.read(place, &at, &self.reading, kept.last.as_deref()).await? {
@@ -294,6 +301,7 @@ impl Looking {
             kept: Vec::new(),
             awaiting: false,
             held: false,
+            follows: false,
         }
     }
 
@@ -311,6 +319,7 @@ impl Looking {
             kept,
             awaiting: false,
             held: false,
+            follows: false,
         }
     }
 
@@ -342,6 +351,7 @@ impl Looking {
             kept,
             awaiting: false,
             held: false,
+            follows: false,
         }
     }
 
@@ -352,6 +362,21 @@ impl Looking {
         (self.kept.iter())
             .find(|k| k.datum == Datum::Head)
             .and_then(|k| k.last.as_deref())
+    }
+}
+
+/// Whether the work of the flow follows main and has no branch of its own: a line of it follows main, which the check
+/// of a flow for the acts holds every agent line of it to ([`crate::follows::faults`]).
+pub(crate) fn follows_main(flow: &Compiled) -> bool {
+    flow.cells.iter().any(|cell| cell.follows_main)
+}
+
+/// The name git reads the work's data at, in the work's directory: the head of its branch, or, of a work that follows
+/// main (`follows`), the commit its directory holds, on no branch.
+pub(crate) fn read_at(place: &Place, follows: bool) -> String {
+    match follows {
+        true => "HEAD".to_string(),
+        false => place.reference(),
     }
 }
 

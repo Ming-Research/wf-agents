@@ -29,6 +29,8 @@
 //!   for it, and as the owner looks at the accounts' usage: an account in use, the network and a short request.
 //! - `agents`: the agents' rounds, run with the program, a few at a time.
 //! - [`catch_up`]: the work's branch taking main in as a run of a cell that changes the code starts.
+//! - `follows`: the directory of a work that follows main, which has no branch, moved to main's head as a run of a cell
+//!   on a line that follows main starts.
 //! - `kept`: what each round of an agent was told and returned, where it is kept and how it is read back.
 //! - `tools`: the tools, `query` and `run_tests`.
 //! - `branch`: what the engine reads of a work's branch as data of the work, in one step: [`tree`], the design tree on
@@ -55,6 +57,7 @@ mod changed;
 pub mod commit_lines;
 mod expected;
 mod file_changes;
+mod follows;
 pub mod git;
 pub mod head;
 mod held;
