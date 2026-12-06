@@ -62,10 +62,16 @@ const ACT_KEYS = [
   'close_pull',
 ] as const;
 
+/// The keys of an act that hold its own words, in the order they are looked for: what its pause waits for, the words
+/// said on a pull request as it is closed, and what it says, as in a talk or to another project's architect. None of
+/// them is the batch's reason, `why`, which no act takes.
+const OWN_KEYS = ['until', 'comment', 'text'] as const;
+
 /// One act of a batch as the round asked for it: its name; what it names, as written (an item as `#721`, the name an
 /// earlier add gave its item, or the title of the item an add makes); the number of the item it names, where it names
-/// one by its number; and the other keys it was given, by their names, with the words of its own: what a pause or an
-/// add keeps beside the batch's reason, or else what it says, as in a talk or to another project's architect.
+/// one by its number; and the other keys it was given, by their names, with the words of its own (`OWN_KEYS`): what a
+/// pause or an add keeps beside the batch's reason, what is said on a pull request as it is closed, or else what it
+/// says, as in a talk or to another project's architect.
 export interface AskedAct {
   act: string;
   names: string;
@@ -108,8 +114,8 @@ export function batchOf(halt: number, input: string): AskedBatch | null {
     if (named === undefined) return [];
     const value = fields[named];
     const names = typeof value === 'string' ? value : JSON.stringify(value);
-    const own = typeof fields.why === 'string' ? fields.why : typeof fields.text === 'string' ? fields.text : null;
-    const ownKey = typeof fields.why === 'string' ? 'why' : own === null ? null : 'text';
+    const ownKey = OWN_KEYS.find((k) => typeof fields[k] === 'string');
+    const own = ownKey === undefined ? null : String(fields[ownKey]);
     return [
       {
         act: named,

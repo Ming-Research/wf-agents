@@ -53,14 +53,19 @@ describe('a batch of acts, as a round asked for it', () => {
     ]);
     // An act whose naming key does not come first is read by it all the same; one named by an earlier add's name has no
     // number.
-    const later = batchOf(1, JSON.stringify({ why: 'w', acts: [{ why: 'x', pause: 'a' }] }));
+    const later = batchOf(1, JSON.stringify({ why: 'w', acts: [{ until: 'x', pause: 'a' }] }));
     expect(later?.acts).toEqual([{ act: 'pause', names: 'a', item: null, keys: [], own: 'x' }]);
-    // What an act says is its own words where it gives no reason of its own; an act the page does not know is read by
-    // its first key and shown, not passed over.
-    const acts = [{ talk: '#43', after: 2, text: 'It waits.' }, { later: '#5' }];
+    // What an act says, and the words said on a pull request it closes, are its own words; an act the page does not
+    // know is read by its first key and shown, not passed over.
+    const acts = [
+      { talk: '#43', after: 2, text: 'It waits.' },
+      { close_pull: 12, comment: 'Replaced.' },
+      { later: '#5' },
+    ];
     const said = batchOf(2, JSON.stringify({ why: 'w', acts }));
     expect(said?.acts).toEqual([
       { act: 'talk', names: '#43', item: 43, keys: ['after'], own: 'It waits.' },
+      { act: 'close_pull', names: '12', item: null, keys: [], own: 'Replaced.' },
       { act: 'later', names: '#5', item: 5, keys: [], own: null },
     ]);
   });

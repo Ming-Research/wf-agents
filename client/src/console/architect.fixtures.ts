@@ -43,7 +43,7 @@ export const BATCH = JSON.stringify({
   why: `#41 merged, so #${LET_ON} can start, and #${PAUSED} waits for it.`,
   acts: [
     { resume: `#${LET_ON}` },
-    { pause: `#${PAUSED}`, why: `Waits for #${LET_ON}.`, waits_for: [`#${LET_ON}`] },
+    { pause: `#${PAUSED}`, until: `Waits for #${LET_ON}.`, waits_for: [`#${LET_ON}`] },
     { add: 'Show the policy on the page', as: 'a', level: '2', flow: 'engineer', under: [`#${UNDER}`] },
   ],
 });
