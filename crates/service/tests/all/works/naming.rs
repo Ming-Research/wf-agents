@@ -180,6 +180,7 @@ fn opened() -> Opened {
         tests_tool: None,
         fork_tool: None,
         views: Some(views.clone()),
+        acting: None,
     };
     let clock = Arc::new(TokioClock::new(START));
     let (service, inbox) = Service::open(
