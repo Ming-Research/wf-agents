@@ -20,11 +20,13 @@ fn script_asking(request: &str) -> Script {
         .expect("the script reads")
 }
 
-/// Views that say what each call asked of them, and keep it: the work that asked, its project, the time and the
-/// request.
+/// A call the views were asked: the work that asked, its project, the time and the request.
+type Call = (WorkNumber, Option<String>, Time, String);
+
+/// Views that say what each call asked of them, and keep it.
 #[derive(Default)]
 struct Asked {
-    calls: Mutex<Vec<(WorkNumber, Option<String>, Time, String)>>,
+    calls: Mutex<Vec<Call>>,
 }
 
 impl service::Views for Asked {
