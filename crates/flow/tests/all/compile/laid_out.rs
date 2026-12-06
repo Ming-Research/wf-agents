@@ -190,6 +190,20 @@ fn a_line_names_only_the_sets_of_rules_beside_the_flows_each_once_and_none_of_th
     assert!(faults_with(&source, &places_none).contains(&at_guide));
 }
 
+// The set of rules the architect keeps a project's items by is one a line may take, as the repository's `rules.toml`
+// beside the flows names it.
+#[test]
+fn a_line_may_take_the_architects_rules() {
+    let source = set(valid(), "lines/review.toml", "rules = [\"general\", \"architect\"]");
+    let compiled = compiled(&source);
+    let judge = compiled
+        .cells
+        .iter()
+        .find(|c| c.id.as_str() == "judge")
+        .expect("the cell");
+    assert_eq!(judge.system, ["general", "architect"]);
+}
+
 #[test]
 fn each_fault_is_in_the_file_of_the_thing_it_is_about_flow_toml_first_then_the_cells_in_order_then_the_rest() {
     let source = edit(valid(), "tests/may_merge.toml", "reads = [\"ci\"]", "reads = []");
