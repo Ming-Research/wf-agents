@@ -99,8 +99,9 @@ export interface Group {
 }
 
 /// What the context of a cell's session must hold of a block the cell is given when the cell runs: its latest
-/// version, the version the cell last worked from and the latest, or every version.
-export type InputKind = 'latest' | 'lastAndLatest' | 'all';
+/// version, the version the cell last worked from and the latest, every version, the latest so many entries of a
+/// record of entries, or a cell's questions that stand open and those answered since the cell last worked from them.
+export type InputKind = 'latest' | 'lastAndLatest' | 'all' | { latestEntries: number } | 'openAndNewlyAnswered';
 
 /// One key of a cell's `when` or `requires`: a block or a datum with the value it must have (`deep_needed = "yes"`),
 /// or a named test that holds (`test = "settled"`).
@@ -273,6 +274,10 @@ export type What =
   | { kind: 'entriesWithoutTree'; block: string }
   /// The cell is given a block that names entries of the design tree in another kind than its latest.
   | { kind: 'entriesNotLatest'; block: string }
+  /// A cell is given a block as its latest entries, and the block is no record of entries.
+  | { kind: 'notARecord'; block: string }
+  /// A cell is given a block as its open and newly answered questions, and the block is no cell's questions.
+  | { kind: 'notQuestions'; block: string }
   /// The flow names a cell for the engine to ask in that cannot change the work or cannot be spoken to.
   | { kind: 'cannotBeAskedIn'; cell: string }
   | { kind: 'engineIsGiven'; block: string }

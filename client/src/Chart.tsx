@@ -84,12 +84,18 @@ function keyOf(chosen: NonNullable<Chosen>): string | null {
 }
 
 /// What a kind of what a cell is given is drawn with inside the ring of `reads`: the latest version, the last and the
-/// latest, every version.
-const KIND_SIGNS: Record<InputKind, string> = {
+/// latest, every version, the latest so many entries by their count, the open and newly answered questions.
+const KIND_SIGNS: Record<Exclude<InputKind, { latestEntries: number }>, string> = {
   latest: '1',
   lastAndLatest: '2',
   all: '+',
+  openAndNewlyAnswered: '?',
 };
+
+/// The sign of a kind inside the ring of `reads`.
+function kindSign(kind: InputKind): string {
+  return typeof kind === 'object' ? String(kind.latestEntries) : KIND_SIGNS[kind];
+}
 
 /// A mark of the chart, drawn in a box of 24 units at the mark's size; what it draws past its box, as an arrow, shows.
 const glyph = (key: string, child: ReactNode) => (
@@ -140,7 +146,7 @@ function dataParts(mark: Pick<Mark, 'write' | 'watch' | 'read' | 'kind'>, arrow:
         <circle className="part read" cx="12" cy="12" r="8" />
         {mark.kind && (
           <text className="part kind" x="12" y="12">
-            {KIND_SIGNS[mark.kind]}
+            {kindSign(mark.kind)}
           </text>
         )}
       </>,

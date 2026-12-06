@@ -3,12 +3,15 @@
 # `last_and_latest`, what changed since the version the cell last worked from, or the latest whole where the change
 # would be longer; where the session lacks the version last worked from, the latest whole where it lacks that too, and
 # then the change, once in a session, where it is no longer than the latest; `all`, each version the session lacks,
-# whole. Whole is as far as `bound` below allows. `{choice}` in a text is `choice` below for a datum that is a
-# choice, and nothing for another; `{since}` is `since` below where the session lacks the version the cell last worked
-# from, an earlier one, and nothing otherwise. Filled in a run: `number`, `last_number`, `first_number`, `value`,
-# `content`; `diff`, each changed line with two on each side, or, of a datum whose versions the engine compares itself,
-# what it says changed: of the design tree the files, one to a line, of the work's head the command that shows what the
-# work itself changed; `each_version`, each later version as the first.
+# whole; `latest_entries`, of a record of entries, each of the latest so many versions, as many as the cell's file says,
+# that the session lacks, whole; `open_and_newly_answered`, of a cell's questions, the latest version of each question
+# that stands with no answer, and of each answered since the version the cell last worked from, its latest version and
+# the answer, each the session lacks, whole. Whole is as far as `bound` below allows. `{choice}` in a text is `choice`
+# below for a datum that is a choice, and nothing for another; `{since}` is `since` below where the session lacks the
+# version the cell last worked from, an earlier one, and nothing otherwise. Filled in a run: `number`, `last_number`,
+# `first_number`, `value`, `content`; `diff`, each changed line with two on each side, or, of a datum whose versions the
+# engine compares itself, what it says changed: of the design tree the files, one to a line, of the work's head the
+# command that shows what the work itself changed; `each_version`, each later version as the first.
 choice = ", with the value `{value}`"
 # What stands in place of a datum's content where the session holds its latest version already: `{number}` its latest
 # version, `{last_number}` the one the cell last worked from; `held_new` where the cell never worked from it, as a cell
@@ -60,4 +63,10 @@ whole = "## `{block}`, version {number}{choice}{by}{since}\n\n{content}"
 lacks_compared = "## `{block}`, version {number}{choice}{by}: this session has read none of it\n\n{content}"
 
 [all]
+text = "## `{block}`, version {first_number}{choice}{by}\n\n{content}\n\n{each_version}"
+
+[latest_entries]
+text = "## `{block}`, version {first_number}{choice}{by}\n\n{content}\n\n{each_version}"
+
+[open_and_newly_answered]
 text = "## `{block}`, version {first_number}{choice}{by}\n\n{content}\n\n{each_version}"

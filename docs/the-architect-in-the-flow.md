@@ -322,8 +322,7 @@ when the engine does.
 3. The tools `look` and `act`, carried out in the loop as `fork` is; the summary and plan code they share with the page
    moved below `service`, or given to the loop through an interface (principle dependencies-one-way).
 4. The working directory that follows main, with no branch, and `follows_main` in `your_line.toml`.
-5. Talks and remarks readable by the architect's line of the item's project, and given in bounds: the open questions
-   and those answered since the cell last ran; the latest twenty talk messages.
+5. Talks and remarks readable by the architect's line of the item's project.
 6. The architect's rules as a line's rules in `flow/agents/rules/`, where what they say of the roots changes: the few
    things the project delivers are deliver items under the project's root.
 7. The engineer's question that asks how to split a work named `split` in D1, a change of `flow/` that the owner

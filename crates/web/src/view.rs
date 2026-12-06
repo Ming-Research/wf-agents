@@ -492,13 +492,16 @@ impl Read {
 }
 
 /// What the context must hold of a block a cell is given: its latest version, the version the cell last worked from and
-/// the latest, or every version.
+/// the latest, every version, the latest so many entries, or the questions open and those answered since the cell last
+/// worked from them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum InputKind {
     Latest,
     LastAndLatest,
     All,
+    LatestEntries(u32),
+    OpenAndNewlyAnswered,
 }
 
 impl InputKind {
@@ -507,6 +510,8 @@ impl InputKind {
             flow::InputKind::Latest => InputKind::Latest,
             flow::InputKind::LastAndLatest => InputKind::LastAndLatest,
             flow::InputKind::All => InputKind::All,
+            flow::InputKind::LatestEntries(count) => InputKind::LatestEntries(count.get()),
+            flow::InputKind::OpenAndNewlyAnswered => InputKind::OpenAndNewlyAnswered,
         }
     }
 }
@@ -714,6 +719,14 @@ pub enum What {
     },
     /// The cell is given a block that names entries of the design tree in another kind than its latest.
     EntriesNotLatest {
+        block: String,
+    },
+    /// A cell is given a block as its latest entries, and the block is no record of entries.
+    NotARecord {
+        block: String,
+    },
+    /// A cell is given a block as its open and newly answered questions, and the block is no cell's questions.
+    NotQuestions {
         block: String,
     },
     /// The flow names a cell for the engine to ask in that cannot change the work or cannot be spoken to.
@@ -1155,6 +1168,8 @@ impl What {
             F::VerdictWithoutDialogue { verdict } => What::VerdictWithoutDialogue { verdict },
             F::EntriesWithoutTree { block } => What::EntriesWithoutTree { block },
             F::EntriesNotLatest { block } => What::EntriesNotLatest { block },
+            F::NotARecord { block } => What::NotARecord { block },
+            F::NotQuestions { block } => What::NotQuestions { block },
             F::CannotBeAskedIn { cell } => What::CannotBeAskedIn { cell },
             F::NeverNew {
                 watched,

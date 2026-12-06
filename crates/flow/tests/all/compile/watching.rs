@@ -4,11 +4,13 @@
 //! cell the engine asks in (34); and what the item's card shows. A cell's file names nothing of the forms written before
 //! this one.
 
+use std::num::NonZeroU32;
+
 use decide::{BlockId, CellId};
 use flow::FaultKind::*;
 use flow::{CellSpec, Compiled, FLOW_FILE, Has, InputKind, Listed, Source, Taken, Watched};
 
-use crate::support::{at, compiled, edit, faults, faults_with, has, set, unknown_key, valid};
+use crate::support::{at, compiled, edit, faults, faults_with, has, set, unknown_key, unreadable, valid};
 
 /// What the planning cell of the small flow watches.
 const PLAN_TAKES: &str = "watches = [\"request\", \"opinions\"]";
@@ -768,5 +770,103 @@ fn the_engine_asks_in_no_cell_of_the_engine_and_none_of_a_line_that_only_reads()
     assert_eq!(
         faults_with(&reading, &has_all()),
         [at(FLOW_FILE, "engine_asks_in", what)]
+    );
+}
+
+/// The answering cell of [`answer_asks`] given its questions and its words, and the comments and the plan it watches,
+/// in these kinds as written, in place of those it is given them in.
+fn answer_given(questions: &str, words: &str, comments: &str, plan: &str) -> Source {
+    let kinds = "comments = \"last_and_latest\"\nplan = \"last_and_latest\"\n\
+                 answer_questions = \"all\"\nanswer_words = \"all\"";
+    let given = format!("comments = {comments}\nplan = {plan}\nanswer_questions = {questions}\nanswer_words = {words}");
+    edit(answer_asks(), "cells/answer.toml", kinds, &given)
+}
+
+// A record of entries, as a cell's words and its questions, may be given as its latest entries, so many as its cell's
+// file says, and a cell's questions as those that stand open and those answered since the cell last worked from them
+// (design document `data-and-context`, 17).
+#[test]
+fn a_record_of_entries_is_taken_as_its_latest_entries_and_a_cells_questions_as_those_open_and_newly_answered() {
+    let latest = "\"last_and_latest\"";
+    let source = answer_given("\"open_and_newly_answered\"", "{ latest_entries = 20 }", latest, latest);
+    let taken = given(cell(&compiled_all(&source), "answer"));
+    let twenty = InputKind::LatestEntries(NonZeroU32::new(20).expect("twenty is not zero"));
+    assert!(taken.contains(&("answer_words".to_string(), twenty)), "{taken:?}");
+    let open = ("answer_questions".to_string(), InputKind::OpenAndNewlyAnswered);
+    assert!(taken.contains(&open), "{taken:?}");
+    // A cell's questions are a record of entries as well.
+    let questions = answer_given("{ latest_entries = 5 }", "\"all\"", latest, latest);
+    let taken = given(cell(&compiled_all(&questions), "answer"));
+    let five = InputKind::LatestEntries(NonZeroU32::new(5).expect("five is not zero"));
+    assert!(taken.contains(&("answer_questions".to_string(), five)), "{taken:?}");
+}
+
+// The latest entries of what is no record of entries, and the open and newly answered questions of what is no cell's
+// questions, its words among them, are refused, each where its kind is written; a count of none cannot be read.
+#[test]
+fn the_latest_entries_of_what_is_no_record_and_the_open_questions_of_what_are_no_questions_are_refused() {
+    let open = "\"open_and_newly_answered\"";
+    let source = answer_given("\"all\"", open, "{ latest_entries = 3 }", open);
+    let file = "cells/answer.toml";
+    let no_questions = |block: &str| NotQuestions {
+        block: block.to_string(),
+    };
+    let no_record = |block: &str| NotARecord {
+        block: block.to_string(),
+    };
+    assert_eq!(
+        faults_with(&source, &has_all()),
+        [
+            at(file, "kinds.answer_words", no_questions("answer_words")),
+            at(file, "kinds.comments", no_record("comments")),
+            at(file, "kinds.plan", no_questions("plan")),
+        ]
+    );
+    let none = edit(
+        valid(),
+        file,
+        "comments = \"last_and_latest\"",
+        "comments = { latest_entries = 0 }",
+    );
+    let message = unreadable(&none, file);
+    assert!(message.contains("nonzero"), "{message}");
+}
+
+// What every agent cell reads takes the two kinds on the data they fit, and is refused them on another, where
+// `[every_agent.kinds]` writes the kind.
+#[test]
+fn what_every_agent_cell_reads_takes_the_latest_entries_and_the_open_questions_only_of_the_data_they_fit() {
+    let every = |kinds: &str| {
+        let mut source = answer_asks();
+        source
+            .flow
+            .push_str("\n[every_agent]\nreads = [\"{each}_questions\", \"{each}_words\", \"request\"]\n");
+        source.flow.push_str("\n[every_agent.kinds]\n");
+        source.flow.push_str(kinds);
+        source
+    };
+    let fits = every(
+        "\"{each}_questions\" = \"open_and_newly_answered\"\n\"{each}_words\" = { latest_entries = 20 }\n\
+         request = \"latest\"\n",
+    );
+    let taken = given(cell(&compiled_all(&fits), "plan"));
+    let open = ("answer_questions".to_string(), InputKind::OpenAndNewlyAnswered);
+    assert!(taken.contains(&open), "{taken:?}");
+    let unfit = every(
+        "\"{each}_questions\" = \"all\"\n\"{each}_words\" = \"open_and_newly_answered\"\n\
+         request = { latest_entries = 2 }\n",
+    );
+    let request = NotARecord {
+        block: "request".to_string(),
+    };
+    let words = NotQuestions {
+        block: "answer_words".to_string(),
+    };
+    assert_eq!(
+        faults_with(&unfit, &has_all()),
+        [
+            at(FLOW_FILE, "every_agent.kinds.request", request),
+            at(FLOW_FILE, "every_agent.kinds.{each}_words", words),
+        ]
     );
 }

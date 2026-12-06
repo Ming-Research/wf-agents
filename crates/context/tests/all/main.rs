@@ -8,5 +8,6 @@ extern crate test_support;
 mod support;
 
 mod engineer;
+mod kinds;
 mod message;
 mod witness;

@@ -10,11 +10,12 @@ Every round of an agent's cell, the first included, is sent the contents of the 
 - replaced: Telling a round only the names and versions of its data, for its agent to read the contents itself, was on main; the owner changed it, because a round should be given the contents, not a list of what changed.
 - rejected: an agent proposed giving a cell's first round only the names and versions, with the contents read in later rounds; the owner rejected it, because the model has no first round: a cell's first round is only the engine finding the cell by its data.
 
-### decision a-datum-is-given-in-one-of-three-kinds
-A cell gives each datum it watches or reads as its latest version, as the version it last worked from and the latest, or as all its versions; each is filled by its own kind, which the cell chooses.
+### decision a-datum-is-given-in-a-kind-its-cell-chooses
+A cell gives each datum it watches or reads in a kind it chooses: its latest, the last worked from and the latest, all, its latest so many entries, or, of questions, those open or newly answered.
 - rejected: an agent proposed that where one datum of a round is of the first kind, the cell redo everything and the other data be given as their latest; the owner rejected it, because each input is filled by its own kind, so a cell may take a dialogue whole and the plan as what changed in it.
 - rejected: the owner proposed giving nearly every cell only what changed in the data it works from; the owner rejected it, because the kinds already do that where a cell works from what changed, and give a dialogue whole and the rest as their latest.
 - replaced: Giving a datum of the second kind as its latest alone where the session lacked the version the cell last worked from was on main; the owner changed it, because a review must see what changed since the version it last reviewed, however its session began.
+- replaced: Three kinds, the latest, the last and the latest, and all, were on main; the owner changed it, because a work that never ends, given a record of entries or a cell's questions whole, would be given more each round.
 
 ### decision a-held-version-is-told-where-to-be-found
 The system prompt says that a version the session holds is in the message that gave it or in the session's own return that handed it in, with no number, and that the tool `version` gives it again.

@@ -2895,6 +2895,8 @@ pub struct Given {
     pub latest: GivenKind,
     pub last_and_latest: GivenKind,
     pub all: GivenKind,
+    pub latest_entries: GivenKind,
+    pub open_and_newly_answered: GivenKind,
 }
 
 /// How the entries a block names are given: each file's entries under `file`, `{path}` the file's path, and an entry
