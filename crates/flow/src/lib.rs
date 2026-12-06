@@ -39,6 +39,6 @@ pub use compile::{
 pub use decide::{Test, TestKind};
 pub use outline::{Outline, Renumbering, reading};
 pub use source::{
-    BLOCKS_DIR, CELLS_DIR, ChangedBy, DATA_DIR, Effort, FLOW_FILE, InputKind, Keys, Kind, LINES_DIR, Listed, OF_A_CELL,
-    OWNER, Source, TESTS_DIR, Task, Texts, WHEN_TEST, act_file, read, rules_file, waits_file,
+    BLOCKS_DIR, CELLS_DIR, CardPart, ChangedBy, DATA_DIR, Effort, FLOW_FILE, InputKind, Keys, Kind, LINES_DIR, Listed,
+    OF_A_CELL, OWNER, Source, TESTS_DIR, Task, Texts, WHEN_TEST, act_file, read, rules_file, waits_file,
 };

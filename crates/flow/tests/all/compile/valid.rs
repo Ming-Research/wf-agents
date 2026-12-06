@@ -92,6 +92,7 @@ fn a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_
         levels_above: 0,
         takes_main: false,
         takes_turn: false,
+        split_question: None,
         watches: Vec::new(),
     };
     // Each datum a cell watches runs it on itself.
