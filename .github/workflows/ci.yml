@@ -55,7 +55,9 @@ on:
         required: true
       runner:
         description: The machine the engine picked for the run, the label of the runners its jobs run on, which the run's name holds
-        required: true
+        # The default is there only so that an engine installed before PR694 can dispatch this workflow; it is removed once the installed engine is at or after PR694.
+        required: false
+        default: '14900k'
       test_stop:
         description: >-
           How long one test may run before it is stopped, in whole seconds, as the engine's history of the project's
