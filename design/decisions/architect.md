@@ -9,12 +9,17 @@ Each project has its own architect, the work of the project's root item on the f
 - rejected: an agent proposed sending what one project asks of another in a fixed form through the engine's queues; the owner rejected it, because a fixed form makes talking hard.
 
 ### decision keeping-the-items-is-the-architects-duty
-The architect is responsible only for the items, at all times: their dependencies, their order, their content and whether each starts or waits; all else it does serves that, and it writes no code.
+The architect is responsible only for the items, at all times: their dependencies, order, content and whether each starts or waits; all else it does serves that, its policy too, and it writes no code.
 - rejected: an agent proposed an architect whose duties start with the projects' direction, judging whether engineers are right, and deep technical questions; the owner rejected it, because the engineers now make the technical decisions of their work, so the architect no longer makes the key ones.
 - rejected: the owner proposed a PM beside the architect, to keep the process and the status of the work; the owner rejected it, because the runner took over the PM's dispatching, waiting, merging and finishing.
 - rejected: an agent proposed a standing observation manager, as a role of its own; the owner rejected it, because handling observations needs no role of its own.
 - replaced: An architect that also kept its own understanding of the project, a plan separate from the items, and a policy agreed with the owner was on main; the owner changed it, because the architect is responsible for moving the items forward, and only for that.
 - rejected: an agent proposed the architect's rules as a flat list, with none weighing more than another; the owner rejected it, because keeping the items is the architect's first duty and all else serves it, and the previous agent had only listed items at the root.
+
+### decision the-policy-the-owner-follows
+What goes first and what can wait is kept in the project's policy, which its architect drafts and asks the owner about; the engine makes a draft the policy only once the owner answers to follow it.
+- replaced: An architect's flow that drove the project by its policy, making and ordering the items, was on main; the owner changed it, because where a project goes mostly needs his word, and the assistant had answered 27 of the engineers' 35 questions for him.
+- replaced: Keeping what goes first and what can wait in the architect's notebook, a file outside the engine, was on main; the owner changed it, because the owner read that file only in git.
 
 ### decision the-architect-changes-items-unasked
 The architect changes items without the owner's approval and says why with every change, a written text too; the engine keeps the reason and who made it for the owner to read afterwards.
