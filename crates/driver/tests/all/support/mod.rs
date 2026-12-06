@@ -660,6 +660,18 @@ impl Storage for Failing {
         self.store.save(work, given)
     }
 
+    fn open_scope(&mut self) -> Result<(), store::Fault> {
+        self.store.open_scope()
+    }
+
+    fn commit_scope(&mut self) -> Result<(), store::Fault> {
+        self.store.commit_scope()
+    }
+
+    fn roll_back_scope(&mut self) -> Result<(), store::Fault> {
+        self.store.roll_back_scope()
+    }
+
     fn keep_pause_batch(&mut self, at: Time) -> Result<u64, store::Fault> {
         self.call(Op::PauseBatch)?;
         self.store.keep_pause_batch(at)
@@ -712,6 +724,15 @@ impl Storage for Failing {
 
     fn add_observation(&mut self, new: &store::NewObservation, at: Time) -> Result<u64, store::Fault> {
         self.store.add_observation(new, at)
+    }
+
+    fn change_observations(
+        &mut self,
+        why: &str,
+        changes: &[(u64, store::ObservationChange)],
+        at: Time,
+    ) -> Result<Result<Vec<bool>, Vec<store::NotMade>>, store::Fault> {
+        self.store.change_observations(why, changes, at)
     }
 
     fn engine_observations(&self) -> Result<Vec<store::Observation>, store::Fault> {

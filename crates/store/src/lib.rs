@@ -10,6 +10,13 @@
 //! Whatever drives the engine reaches the store through [`Storage`] (principle `outside-behind-interfaces`):
 //! [`Store`] is the real one, kept in SQLite, and a test gives its own to make the store fail at a step it chooses.
 //!
+//! Each write keeps all it writes or none, in a transaction of its own. Several writes are kept together, all of them or
+//! none, in a scope ([`Storage::open_scope`], [`in_scope`]): while one is open, each write joins the scope's one
+//! transaction at a savepoint of its own, so that a write that fails leaves the scope as it was before it, and the
+//! scope's writes are then kept, or rolled back, as one. A connection of its own to the file cannot join a scope, and
+//! waits for the scope's lock, so what writes in a scope adds and changes observations through the store's own
+//! connection ([`Storage::add_observation`], [`Storage::change_observations`]).
+//!
 //! Every table is only inserted into (decision `tables-only-added-to`): a work is saved by inserting the entries it has
 //! that the store does not hold yet, after checking that what the store holds is where the work begins. A work changed
 //! where it may only be added to is a fault of the engine, and is refused rather than written over what was kept
@@ -295,6 +302,9 @@ pub enum StopAct {
 /// The items and the works, kept in one SQLite database.
 pub struct Store {
     db: Connection,
+    /// How many scopes of writes are open, one within another ([`Storage::open_scope`]): none while each write makes a
+    /// transaction of its own.
+    scopes: usize,
 }
 
 /// The database file opened for reading alone. The last process to close a database in write-ahead mode removes its log,
@@ -363,6 +373,21 @@ pub enum Fault {
     /// A value of this table could not be written as JSON, or what the table holds could not be read back as one;
     /// in the words of the reader or the writer.
     Value { table: &'static str, message: String },
+    /// A scope of writes ([`Storage::open_scope`]) could not do what it was asked.
+    Scope(Scoping),
+    /// The store does not do this, as a store of the tests that keeps only what its tests need: what it was asked to
+    /// do, as a clause.
+    Cannot(&'static str),
+}
+
+/// Why a scope of writes ([`Storage::open_scope`]) could not do what it was asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scoping {
+    /// It was to be committed or rolled back, and no scope was open.
+    NoneOpen,
+    /// The database ended the scope's transaction by itself, as it does on some faults, and kept none of the writes
+    /// made in it: nothing more is written in it, which would be kept alone, outside the scope.
+    Lost,
 }
 
 /// An entry of a work, as a table keys it.
@@ -436,6 +461,16 @@ impl std::fmt::Display for Fault {
                     "a value of the table {table} could not be read or written: {message}"
                 )
             }
+            Fault::Scope(Scoping::NoneOpen) => write!(
+                f,
+                "a scope of writes was to be committed or rolled back, and none was open"
+            ),
+            Fault::Scope(Scoping::Lost) => write!(
+                f,
+                "the database ended the transaction of the scope of writes by itself, and kept none of the writes made \
+                 in it"
+            ),
+            Fault::Cannot(what) => write!(f, "this store cannot {what}"),
         }
     }
 }
@@ -507,6 +542,33 @@ pub trait Storage {
     /// nothing.
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), Fault>;
 
+    /// Opens a scope of writes: every write of the store from now until the scope is committed or rolled back joins one
+    /// transaction, which takes the file's lock for writing as the scope opens, instead of making one of its own. Each
+    /// write is still whole in it: one that fails leaves the scope as it was before the write. The store's own reads in
+    /// the meantime see what the scope wrote, and another connection to the file sees none of it until the scope is
+    /// committed. A scope opened while one is open is within it: committing it keeps its writes in the scope around it,
+    /// and rolling it back undoes its writes alone. [`in_scope`] opens one and closes it.
+    ///
+    /// A store that keeps no scope, as one of the tests that stands in for the real one may, refuses
+    /// ([`Fault::Cannot`]) rather than making each write alone.
+    fn open_scope(&mut self) -> Result<(), Fault> {
+        Err(Fault::Cannot("make several writes in one scope"))
+    }
+
+    /// Commits the scope opened last: all its writes are kept, in the scope around it where it is within one, and in
+    /// the file otherwise. Refused where no scope is open, and where the database ended the scope's transaction by
+    /// itself, which kept none of its writes; the scope is closed in every case.
+    fn commit_scope(&mut self) -> Result<(), Fault> {
+        Err(Fault::Cannot("make several writes in one scope"))
+    }
+
+    /// Rolls back the scope opened last: none of its writes is kept. Refused where no scope is open, and, for a scope
+    /// within another, where the database ended the transaction by itself, which lost the writes of the scopes around
+    /// it too; the scope is closed in every case.
+    fn roll_back_scope(&mut self) -> Result<(), Fault> {
+        Err(Fault::Cannot("make several writes in one scope"))
+    }
+
     /// Keeps a new batch of pauses at this time, and gives its number, one more than the latest's.
     fn keep_pause_batch(&mut self, at: Time) -> Result<u64, Fault>;
 
@@ -550,6 +612,18 @@ pub trait Storage {
 
     /// Adds an observation the engine makes, as [`Observations::add`] adds one, and gives its number.
     fn add_observation(&mut self, new: &NewObservation, at: Time) -> Result<u64, Fault>;
+
+    /// Makes changes of observations as [`Observations::change`] makes them, on the store's own connection, so that
+    /// they join a scope that is open, where a connection of their own would wait for the scope's lock. A store that
+    /// changes no observation, as one of the tests may, refuses ([`Fault::Cannot`]).
+    fn change_observations(
+        &mut self,
+        _why: &str,
+        _changes: &[(u64, ObservationChange)],
+        _at: Time,
+    ) -> Result<Result<Vec<bool>, Vec<NotMade>>, Fault> {
+        Err(Fault::Cannot("change observations"))
+    }
 
     /// Adds an observation that says a step became slower, and keeps that it was said, in one transaction, and gives its
     /// number.
@@ -662,6 +736,35 @@ pub(crate) fn execute(db: &Connection, sql: &str, params: impl Params) -> rusqli
     cached(db, sql)?.execute(params)
 }
 
+/// Makes the writes in a transaction of their own on the connection, which takes the file's lock for writing as it
+/// begins: all of them are kept, or none.
+pub(crate) fn alone<T>(db: &mut Connection, writes: impl FnOnce(&Connection) -> Result<T, Fault>) -> Result<T, Fault> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let made = writes(&tx)?;
+    tx.commit()?;
+    Ok(made)
+}
+
+/// Makes the writes in one scope of the store ([`Storage::open_scope`]): all of them are kept, or none. Where the
+/// writes fail, the scope is rolled back and their fault is given; where the rollback fails too, its fault is given
+/// instead, as the store is then not known to be as it was before the scope.
+pub fn in_scope<S, T>(store: &mut S, writes: impl FnOnce(&mut S) -> Result<T, Fault>) -> Result<T, Fault>
+where
+    S: Storage + ?Sized,
+{
+    store.open_scope()?;
+    match writes(store) {
+        Ok(made) => {
+            store.commit_scope()?;
+            Ok(made)
+        }
+        Err(fault) => {
+            store.roll_back_scope()?;
+            Err(fault)
+        }
+    }
+}
+
 impl Store {
     /// The runs of each workflow of each project, by GitHub's number of the run, that the readings of main kept are
     /// of: which runs of a project's nightly workflows are read already, as the engine starts.
@@ -688,20 +791,58 @@ impl Store {
 
     /// Keeps a switch as turned on or off by this person at this time.
     fn keep_switch(&mut self, switch: Switch, on: bool, by: Pauser, at: Time) -> Result<(), Fault> {
-        execute(
-            &self.db,
-            "INSERT INTO switches (switch, is_on, by, time) VALUES (?1, ?2, ?3, ?4)",
-            // A switch row names the owner, who turns it, as `Owner`: the table's own check allows nothing else.
-            rusqlite::params![
-                switch.name(),
-                on,
-                match by {
-                    Pauser::Person => "Owner",
-                    Pauser::Engine => "Engine",
-                },
-                at.0
-            ],
-        )?;
+        self.write(|db| {
+            execute(
+                db,
+                "INSERT INTO switches (switch, is_on, by, time) VALUES (?1, ?2, ?3, ?4)",
+                // A switch row names the owner, who turns it, as `Owner`: the table's own check allows nothing else.
+                rusqlite::params![
+                    switch.name(),
+                    on,
+                    match by {
+                        Pauser::Person => "Owner",
+                        Pauser::Engine => "Engine",
+                    },
+                    at.0
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Makes one write of the store whole: in a transaction of its own ([`alone`]) where no scope is open, and where one
+    /// is, at a savepoint of the scope's transaction, so that the write joins the scope and one that fails leaves the
+    /// scope as it was before it.
+    fn write<T>(&mut self, writes: impl FnOnce(&Connection) -> Result<T, Fault>) -> Result<T, Fault> {
+        if self.scopes == 0 {
+            return alone(&mut self.db, writes);
+        }
+        self.held()?;
+        let mut point = self.db.savepoint()?;
+        let written = writes(&point);
+        match written {
+            Ok(made) => {
+                point.commit()?;
+                Ok(made)
+            }
+            Err(fault) => {
+                // What the write did is undone, unless the database ended the scope's whole transaction by itself, as
+                // it does on some faults: the scope's next step then says it is lost.
+                if !point.is_autocommit() {
+                    point.rollback()?;
+                    point.commit()?;
+                }
+                Err(fault)
+            }
+        }
+    }
+
+    /// Refuses where a scope is open and the database ended its transaction by itself: what was written in the scope is
+    /// lost, and a write made now would be kept alone, outside it.
+    fn held(&self) -> Result<(), Fault> {
+        if self.scopes > 0 && self.db.is_autocommit() {
+            return Err(Fault::Scope(Scoping::Lost));
+        }
         Ok(())
     }
 
@@ -728,7 +869,7 @@ impl Store {
         let db = read_only(path.as_ref())?;
         if migrate::to_do(&db, &known())?.is_none() {
             migrate::check_current(&db)?;
-            return Store { db }.accounts();
+            return Store { db, scopes: 0 }.accounts();
         }
         let copy = scratch.join(MIGRATED_COPY);
         let read = Store::migrated_copy(&db, &copy).and_then(|migrated| migrated.accounts());
@@ -747,7 +888,10 @@ impl Store {
         let tx = migrated.transaction_with_behavior(TransactionBehavior::Immediate)?;
         bring(&tx, &known(), None)?;
         tx.commit()?;
-        Ok(Store { db: migrated })
+        Ok(Store {
+            db: migrated,
+            scopes: 0,
+        })
     }
 
     /// A store kept in memory alone, for tests.
@@ -766,7 +910,7 @@ impl Store {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         bring(&tx, &known, None)?;
         tx.commit()?;
-        Ok(Store { db })
+        Ok(Store { db, scopes: 0 })
     }
 }
 
@@ -779,24 +923,21 @@ impl Storage for Store {
         first: &Work,
         dependents: Dependents<'_>,
     ) -> Result<(ItemNumber, WorkNumber), Fault> {
-        let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let item = items::add_item(&tx, item, at)?;
-        let depends: Vec<(ItemNumber, ItemChange)> = (dependents.items.iter())
-            .map(|on| (*on, ItemChange::DependsOn(item)))
-            .collect();
-        items::change(&tx, at, dependents.why, dependents.by, &depends)?;
-        let work = items::add_work(&tx, item, flow, at)?;
-        tables::save(&tx, work, first)?;
-        mains::settle(&tx, Some(at), &[])?;
-        tx.commit()?;
-        Ok((item, work))
+        self.write(|db| {
+            let item = items::add_item(db, item, at)?;
+            let depends: Vec<(ItemNumber, ItemChange)> = (dependents.items.iter())
+                .map(|on| (*on, ItemChange::DependsOn(item)))
+                .collect();
+            items::change(db, at, dependents.why, dependents.by, &depends)?;
+            let work = items::add_work(db, item, flow, at)?;
+            tables::save(db, work, first)?;
+            mains::settle(db, Some(at), &[])?;
+            Ok((item, work))
+        })
     }
 
     fn keep_flow(&mut self, kept: &KeptFlow) -> Result<(), Fault> {
-        let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        flows::keep(&tx, kept)?;
-        tx.commit()?;
-        Ok(())
+        self.write(|db| flows::keep(db, kept))
     }
 
     fn outlines(&self) -> Result<Vec<KeptOutline>, Fault> {
@@ -811,22 +952,21 @@ impl Storage for Store {
         works: &[(WorkNumber, &Work)],
         by: Option<&Actor>,
     ) -> Result<(), Fault> {
-        let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        items::change(&tx, at, why, by, changes)?;
-        for (work, given) in works {
-            items::known(&tx, *work)?;
-            tables::save(&tx, *work, given)?;
-        }
-        // Each main dependency chosen, by the item it is on and in the order given.
-        let chosen: Vec<(ItemNumber, ItemNumber)> = (changes.iter())
-            .filter_map(|(item, change)| match change {
-                ItemChange::Main(on) => Some((*on, *item)),
-                _ => None,
-            })
-            .collect();
-        mains::settle(&tx, Some(at), &chosen)?;
-        tx.commit()?;
-        Ok(())
+        self.write(|db| {
+            items::change(db, at, why, by, changes)?;
+            for (work, given) in works {
+                items::known(db, *work)?;
+                tables::save(db, *work, given)?;
+            }
+            // Each main dependency chosen, by the item it is on and in the order given.
+            let chosen: Vec<(ItemNumber, ItemNumber)> = (changes.iter())
+                .filter_map(|(item, change)| match change {
+                    ItemChange::Main(on) => Some((*on, *item)),
+                    _ => None,
+                })
+                .collect();
+            mains::settle(db, Some(at), &chosen)
+        })
     }
 
     fn items(&self) -> Result<Vec<Item>, Fault> {
@@ -848,22 +988,79 @@ impl Storage for Store {
 
     /// Each call reads the whole of what the store holds of the work, to compare it with the given work.
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), Fault> {
-        let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        items::known(&tx, work)?;
-        let ends = mains::ends(&tx, work)?;
-        tables::save(&tx, work, given)?;
-        // A cancel or a reopen may move a main dependency, at the time of the last thing that happened to the work;
-        // nothing else a work keeps does.
-        if mains::ends(&tx, work)? != ends {
-            mains::settle(&tx, given.time_of(given.tick()), &[])?;
+        self.write(|db| {
+            items::known(db, work)?;
+            let ends = mains::ends(db, work)?;
+            tables::save(db, work, given)?;
+            // A cancel or a reopen may move a main dependency, at the time of the last thing that happened to the work;
+            // nothing else a work keeps does.
+            if mains::ends(db, work)? != ends {
+                mains::settle(db, given.time_of(given.tick()), &[])?;
+            }
+            Ok(())
+        })
+    }
+
+    fn open_scope(&mut self) -> Result<(), Fault> {
+        self.held()?;
+        if self.scopes == 0 {
+            self.db.execute_batch("BEGIN IMMEDIATE")?;
+        } else {
+            self.db.execute_batch(&format!("SAVEPOINT scope_{}", self.scopes))?;
         }
-        tx.commit()?;
+        self.scopes += 1;
+        Ok(())
+    }
+
+    fn commit_scope(&mut self) -> Result<(), Fault> {
+        let Some(around) = self.scopes.checked_sub(1) else {
+            return Err(Fault::Scope(Scoping::NoneOpen));
+        };
+        let held = self.held();
+        self.scopes = around;
+        held?;
+        if around > 0 {
+            self.db.execute_batch(&format!("RELEASE scope_{around}"))?;
+            return Ok(());
+        }
+        if let Err(fault) = self.db.execute_batch("COMMIT") {
+            // A commit that failed may leave the transaction open: it is rolled back, so that the store's next write
+            // makes a transaction of its own.
+            if !self.db.is_autocommit() {
+                self.db.execute_batch("ROLLBACK")?;
+            }
+            return Err(fault.into());
+        }
+        Ok(())
+    }
+
+    fn roll_back_scope(&mut self) -> Result<(), Fault> {
+        let Some(around) = self.scopes.checked_sub(1) else {
+            return Err(Fault::Scope(Scoping::NoneOpen));
+        };
+        self.scopes = around;
+        if self.db.is_autocommit() {
+            // The database ended the transaction by itself and kept none of it, which is what a rollback asks; but a
+            // scope within another lost the writes of the scopes around it with it.
+            if around > 0 {
+                return Err(Fault::Scope(Scoping::Lost));
+            }
+            return Ok(());
+        }
+        if around == 0 {
+            self.db.execute_batch("ROLLBACK")?;
+        } else {
+            self.db
+                .execute_batch(&format!("ROLLBACK TO scope_{around}; RELEASE scope_{around}"))?;
+        }
         Ok(())
     }
 
     fn keep_pause_batch(&mut self, at: Time) -> Result<u64, Fault> {
-        execute(&self.db, "INSERT INTO pause_batches (time) VALUES (?1)", [at.0])?;
-        Ok((self.db).last_insert_rowid() as u64)
+        self.write(|db| {
+            execute(db, "INSERT INTO pause_batches (time) VALUES (?1)", [at.0])?;
+            Ok(db.last_insert_rowid() as u64)
+        })
     }
 
     fn pause_batches(&self) -> Result<Vec<PauseBatch>, Fault> {
@@ -878,12 +1075,14 @@ impl Storage for Store {
     }
 
     fn end_retired_pause(&mut self, at: Time) -> Result<(), Fault> {
-        execute(
-            &self.db,
-            "INSERT INTO switches (switch, is_on, by, time) VALUES (?1, 0, ?2, ?3)",
-            rusqlite::params![RETIRED_PAUSE, tables::name("switches", &Pauser::Engine)?, at.0],
-        )?;
-        Ok(())
+        self.write(|db| {
+            execute(
+                db,
+                "INSERT INTO switches (switch, is_on, by, time) VALUES (?1, 0, ?2, ?3)",
+                rusqlite::params![RETIRED_PAUSE, tables::name("switches", &Pauser::Engine)?, at.0],
+            )?;
+            Ok(())
+        })
     }
 
     fn keeping_warm(&self) -> Result<bool, Fault> {
@@ -946,19 +1145,21 @@ impl Storage for Store {
             .as_ref()
             .map(|kind| tables::name("accounts", kind))
             .transpose()?;
-        execute(
-            &self.db,
-            "INSERT INTO accounts (name, what, time, taker, left_resets, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            rusqlite::params![
-                record.name,
-                what,
-                record.at.0,
-                taker,
-                record.left_resets.map(|t| t.0),
-                kind
-            ],
-        )?;
-        Ok(())
+        self.write(|db| {
+            execute(
+                db,
+                "INSERT INTO accounts (name, what, time, taker, left_resets, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                rusqlite::params![
+                    record.name,
+                    what,
+                    record.at.0,
+                    taker,
+                    record.left_resets.map(|t| t.0),
+                    kind
+                ],
+            )?;
+            Ok(())
+        })
     }
 
     fn stops(&self) -> Result<Vec<StopRecord>, Fault> {
@@ -977,20 +1178,31 @@ impl Storage for Store {
 
     fn keep_stop(&mut self, record: &StopRecord) -> Result<(), Fault> {
         let what = tables::name("stops", &record.what)?;
-        execute(
-            &self.db,
-            "INSERT INTO stops (what, time) VALUES (?1, ?2)",
-            rusqlite::params![what, record.at.0],
-        )?;
-        Ok(())
+        self.write(|db| {
+            execute(
+                db,
+                "INSERT INTO stops (what, time) VALUES (?1, ?2)",
+                rusqlite::params![what, record.at.0],
+            )?;
+            Ok(())
+        })
     }
 
     fn add_observation(&mut self, new: &NewObservation, at: Time) -> Result<u64, Fault> {
-        Observations::insert(&mut self.db, new, at)
+        self.write(|db| Observations::insert(db, new, at))
+    }
+
+    fn change_observations(
+        &mut self,
+        why: &str,
+        changes: &[(u64, ObservationChange)],
+        at: Time,
+    ) -> Result<Result<Vec<bool>, Vec<NotMade>>, Fault> {
+        self.write(|db| Observations::alter(db, why, changes, at))
     }
 
     fn add_slow_step_observation(&mut self, new: &NewObservation, at: Time, said: &SlowStep) -> Result<u64, Fault> {
-        Observations::insert_saying(&mut self.db, new, at, said)
+        self.write(|db| Observations::insert_saying(db, new, at, said))
     }
 
     fn slow_steps_said(&self) -> Result<std::collections::BTreeSet<SlowStep>, Fault> {
@@ -1004,7 +1216,7 @@ impl Storage for Store {
         machine: &str,
         kind: &str,
     ) -> Result<Option<u64>, Fault> {
-        Observations::insert_loading(&mut self.db, new, at, machine, kind)
+        self.write(|db| Observations::insert_loading(db, new, at, machine, kind))
     }
 
     fn machine_holds(&self) -> Result<Vec<MachineHold>, Fault> {
@@ -1055,27 +1267,29 @@ impl Storage for Store {
     }
 
     fn keep_machine_hold(&mut self, hold: &MachineHold) -> Result<(), Fault> {
-        execute(
-            &self.db,
-            "INSERT OR IGNORE INTO machine_holds \
-             (work, asking, measure, again, machine, asked, began, ended, cores, how, unseen, disturbed) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-            rusqlite::params![
-                hold.work.0,
-                hold.asking,
-                hold.measure,
-                hold.again,
-                hold.machine,
-                hold.asked.0,
-                hold.began.map(|began| began.0),
-                hold.ended.0,
-                hold.cores,
-                hold.how.as_str(),
-                hold.unseen,
-                hold.disturbed
-            ],
-        )?;
-        Ok(())
+        self.write(|db| {
+            execute(
+                db,
+                "INSERT OR IGNORE INTO machine_holds \
+                 (work, asking, measure, again, machine, asked, began, ended, cores, how, unseen, disturbed) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                rusqlite::params![
+                    hold.work.0,
+                    hold.asking,
+                    hold.measure,
+                    hold.again,
+                    hold.machine,
+                    hold.asked.0,
+                    hold.began.map(|began| began.0),
+                    hold.ended.0,
+                    hold.cores,
+                    hold.how.as_str(),
+                    hold.unseen,
+                    hold.disturbed
+                ],
+            )?;
+            Ok(())
+        })
     }
 
     fn engine_observations(&self) -> Result<Vec<Observation>, Fault> {
@@ -1094,30 +1308,26 @@ impl Storage for Store {
     }
 
     fn keep_slots(&mut self, record: &SlotsRecord) -> Result<(), Fault> {
-        execute(
-            &self.db,
-            "INSERT INTO slots_set (slots, time) VALUES (?1, ?2)",
-            rusqlite::params![record.slots, record.at.0],
-        )?;
-        Ok(())
+        self.write(|db| {
+            execute(
+                db,
+                "INSERT INTO slots_set (slots, time) VALUES (?1, ?2)",
+                rusqlite::params![record.slots, record.at.0],
+            )?;
+            Ok(())
+        })
     }
 
     fn keep_launch(&mut self, record: &LaunchRecord) -> Result<LaunchId, Fault> {
-        let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let launch = launches::keep(&tx, record)?;
-        tx.commit()?;
-        Ok(launch)
+        self.write(|db| launches::keep(db, record))
     }
 
     fn keep_launch_end(&mut self, end: &LaunchEnd) -> Result<(), Fault> {
-        launches::keep_end(&self.db, end)
+        self.write(|db| launches::keep_end(db, end))
     }
 
     fn keep_sample(&mut self, sample: &Sample) -> Result<(), Fault> {
-        let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        samples::keep(&tx, sample)?;
-        tx.commit()?;
-        Ok(())
+        self.write(|db| samples::keep(db, sample))
     }
 
     fn nightly_reads(&self) -> Result<Vec<NightlyRead>, Fault> {
@@ -1125,11 +1335,11 @@ impl Storage for Store {
     }
 
     fn keep_nightly(&mut self, read: &NightlyRead) -> Result<(), Fault> {
-        nightly::keep(&self.db, read)
+        self.write(|db| nightly::keep(db, read))
     }
 
     fn keep_main_readings(&mut self, run: &MainReadings) -> Result<Vec<work::timed::Reading>, Fault> {
-        main_readings::keep(&mut self.db, run)
+        self.write(|db| main_readings::keep(db, run))
     }
 
     fn main_readings(&self, commits: usize) -> Result<Vec<OfProject>, Fault> {

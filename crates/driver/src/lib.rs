@@ -5024,6 +5024,48 @@ fn keep(store: &mut dyn Storage, held: &mut Held, policy: Option<&Policy>) -> Re
     }
 }
 
+/// Keeps the works as the driver holds them, each of which has grown, in one scope of the store: all of them, or none
+/// ([`store::in_scope`]). Where the store does not take one of them, because it differs from the rows the store keeps or
+/// has a value that cannot be written, nothing of any of them was saved and the store is sound: each work in memory is
+/// brought to the work as the store keeps it, as [`keep`] brings the one it keeps. Any other failure of the store leaves
+/// the works ahead of it.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "only the tests keep several works at once so far; the first other caller fulfils this no more"
+    )
+)]
+fn keep_all(store: &mut dyn Storage, held: &mut [&mut Held], policy: Option<&Policy>) -> Result<(), StepFailed> {
+    let saved = store::in_scope(store, |store| {
+        for one in held.iter() {
+            store.save(one.head.number, &one.work)?;
+        }
+        Ok(())
+    });
+    match saved {
+        Ok(()) => {
+            // Each is worked out again, though one before it is refused, as the store keeps every one of them now: the
+            // first refusal is given.
+            let mut first = Ok(());
+            for one in held.iter_mut() {
+                let updated = one.update(policy).map_err(StepFailed::Refused);
+                if first.is_ok() {
+                    first = updated;
+                }
+            }
+            first
+        }
+        Err(fault @ (store::Fault::Diverged { .. } | store::Fault::Value { .. })) => {
+            for one in held.iter_mut() {
+                reload(store, one, policy)?;
+            }
+            Err(StepFailed::Unsaved(fault))
+        }
+        Err(fault) => Err(StepFailed::Store(fault)),
+    }
+}
+
 /// Pauses the work as the engine, for this reason, where it is going and no pause holds it: the pause is kept as any
 /// event is, and gives what is to be done. Where the pause itself is refused or not taken, the work is held at fault as
 /// the store keeps it, so that nothing more is decided of it and the others go on. Fails only where the store fails.
@@ -5871,5 +5913,92 @@ mod tests {
         assert_ne!(driver.suites(next), given, "the merge of another work is in them");
         assert_eq!(driver.suites(next), driver.suites(next));
         assert_eq!(worked_out(), 1, "worked out once for the new merge, not for each ask");
+    }
+
+    /// A driver on a store of its own file, with two works added and let on, and the directory the file is in, which
+    /// goes with it.
+    fn two_works() -> (tempfile::TempDir, Driver, WorkNumber, WorkNumber) {
+        let dir = tempfile::tempdir().expect("a directory for the store");
+        let store = Store::open(dir.path().join("store.db")).expect("the store opens");
+        let mut now = Time(1_800_000_000_000);
+        let (mut driver, _) = Driver::open(
+            Box::new(store),
+            vec![flow(), deliver()],
+            1,
+            None,
+            ToolWords::default(),
+            now,
+            Launch::new("test"),
+        )
+        .expect("the driver opens");
+        let one = added(&mut driver, &mut now);
+        let two = added(&mut driver, &mut now);
+        (dir, driver, one, two)
+    }
+
+    /// A copy of the work as the driver holds it, paused by the owner at this time, in memory alone.
+    fn paused(driver: &Driver, work: WorkNumber, at: Time) -> Held {
+        let mut held = driver.works[&work].clone();
+        let paused = Event::Paused {
+            by: Pauser::Person,
+            why: Some("To see it kept.".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+        };
+        let taken = Taken {
+            at,
+            launch: held.launch,
+        };
+        engine::handle(&held.flow, &mut held.work, taken, paused).expect("the pause is taken");
+        held
+    }
+
+    /// The records of the work as the store keeps them.
+    fn kept(driver: &Driver, work: WorkNumber) -> Result<decide::Records, store::Fault> {
+        driver.store.load(work).map(|kept| kept.records)
+    }
+
+    // Two works that grew, kept together, are both kept, and each is held as the store keeps it. Fails where either is
+    // not kept.
+    #[test]
+    fn works_kept_together_are_all_kept() {
+        let (_dir, mut driver, one, two) = two_works();
+        let at = Time(1_800_000_100_000);
+        let (mut first, mut second) = (paused(&driver, one, at), paused(&driver, two, at));
+        assert_ne!(
+            first.work.records, driver.works[&one].work.records,
+            "the work did not grow"
+        );
+        let saved = keep_all(driver.store.as_mut(), &mut [&mut first, &mut second], None);
+        assert!(saved.is_ok(), "the works were not kept");
+        assert_eq!(kept(&driver, one), Ok(first.work.records));
+        assert_eq!(kept(&driver, two), Ok(second.work.records));
+    }
+
+    // Where the store does not take the second of two works kept together, neither is kept, not even the first, which
+    // it would have taken alone, and each work in memory is brought back to what the store keeps. Fails where the first
+    // is kept on its own, or held ahead of the store.
+    #[test]
+    fn where_the_store_does_not_take_one_of_the_works_kept_together_neither_is_kept() {
+        let (_dir, mut driver, one, two) = two_works();
+        let at = Time(1_800_000_100_000);
+        let (one_before, two_before) = (kept(&driver, one), kept(&driver, two));
+        let mut first = paused(&driver, one, at);
+        // The second lacks what the store holds of it.
+        let mut second = driver.works[&two].clone();
+        second.work = Work::default();
+        let saved = keep_all(driver.store.as_mut(), &mut [&mut first, &mut second], None);
+        assert!(
+            matches!(saved, Err(StepFailed::Unsaved(store::Fault::Diverged { .. }))),
+            "the store took a work that lacks what it holds"
+        );
+        assert_eq!(
+            (kept(&driver, one), kept(&driver, two)),
+            (one_before.clone(), two_before.clone())
+        );
+        assert_eq!(
+            (Ok(first.work.records), Ok(second.work.records)),
+            (one_before, two_before)
+        );
     }
 }
