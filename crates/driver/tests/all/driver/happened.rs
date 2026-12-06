@@ -475,7 +475,7 @@ fn a_batch_tells_another_projects_architect_of_an_item_it_depends_on_cancelled()
     let batched = h.act_batch(two.ours, two.call, why, vec![cancelling(two.x.0)]);
     assert!(batched.made(), "{batched:?}");
     let elsewhere = cancelled_elsewhere(two.y, "y", two.x.0, "x", why);
-    assert_eq!(told(&h, two.theirs), [elsewhere.clone()]);
+    assert_eq!(told(&h, two.theirs), std::slice::from_ref(&elsewhere));
     assert_eq!(
         told(&h, two.ours),
         ours_before,

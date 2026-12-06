@@ -46,10 +46,25 @@ struct Counting {
 }
 
 impl service::Views for Counting {
-    fn look(&self, driver: &driver::Driver, _: Time, _: (WorkNumber, Option<&str>), _: &str) -> String {
+    fn reads_host(&self, _: &str) -> bool {
+        false
+    }
+
+    fn look(
+        &self,
+        driver: &driver::Driver,
+        _: Time,
+        _: (WorkNumber, Option<&str>),
+        _: &str,
+        _: Option<&service::HostRead>,
+    ) -> String {
         let works = driver.works().count();
         self.held.lock().expect("the counts").push(works);
         format!("The driver holds {works} works.")
+    }
+
+    fn item(&self, _: &driver::Driver, _: Time, _: (WorkNumber, Option<&str>), item: ItemNumber) -> String {
+        unreachable!("no round of these trials is given an entry that names {item}")
     }
 }
 
