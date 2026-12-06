@@ -704,7 +704,7 @@ fn a_list_view_asked_with_what_it_does_not_take_is_refused_saying_why() {
         (
             r#"{"nothing": 1}"#,
             "it names no view: the views are `item`, `items`, `text`, `recent`, `startable`, `search`, \
-             `observations`, `owner`",
+             `observations`, `owner`, `pulls`, `main`",
         ),
     ] {
         let result = look(&driver, &looking, START, "trial", &format!("[{input}]"));

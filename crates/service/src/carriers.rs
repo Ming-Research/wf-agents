@@ -697,13 +697,27 @@ pub const LOOK: &str = "look";
 /// the carriers, which has the page's code, so that `service` depends on none of it (principle
 /// `dependencies-one-way`).
 ///
-/// It is called inside the loop, between two things it takes, and returns at once: it reads the driver and nothing
-/// outside it, the observations among it, which the driver reads on its store's own connection, and changes nothing.
+/// It is called inside the loop, between two things it takes, and returns at once: it reads the driver, the
+/// observations among it, which the driver reads on its store's own connection, and what the loop gives it, and changes
+/// nothing. A view that reads the host of the project, as its open pull requests do, is worked out once the loop has
+/// read the host off the loop ([`HostRead`]).
 pub trait Views: Send + Sync {
+    /// Whether the views `input` asks for read the host of the asking work's project: the loop then reads the host
+    /// once, off the loop, and works the views out once it has.
+    fn reads_host(&self, input: &str) -> bool;
+
     /// The call's result: the views `input` asks for, worked out from `driver` at `now`, in the words of the tool's
-    /// file, for the work that asks, `asking`, whose item is of the project `project`, none where it is of none. What
-    /// the request asks that cannot be read is said in the result, which is all the call is given.
-    fn look(&self, driver: &driver::Driver, now: Time, asking: (WorkNumber, Option<&str>), input: &str) -> String;
+    /// file, for the work that asks, `asking`, whose item is of the project `project`, none where it is of none, with
+    /// what the host of that project said where the loop read it for the call. What the request asks that cannot be
+    /// read is said in the result, which is all the call is given.
+    fn look(
+        &self,
+        driver: &driver::Driver,
+        now: Time,
+        asking: (WorkNumber, Option<&str>),
+        input: &str,
+        host: Option<&HostRead>,
+    ) -> String;
 }
 
 /// What looks at the network while the rounds of a service wait for it to be reached: whether the service, the agents'

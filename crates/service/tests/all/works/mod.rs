@@ -249,6 +249,8 @@ struct Forks {
     script: Arc<Mutex<ForkScript>>,
     /// What works out the views of the tool `look`, which the loop answers a call of itself, where a cell may ask it.
     views: Option<Arc<dyn service::Views>>,
+    /// The host the acts ask for the views of `look` that read it, where a cell's views read one.
+    host: Option<Arc<looking::HostAsked>>,
 }
 
 /// What the agents' carrier does with the forks it is asked beside answering them, and with those the engine ended on.
@@ -495,12 +497,13 @@ impl Trial {
         let (work, event) = match message {
             Message::Happened { work, event } => (work, event),
             // The time a wait was for has come: the loop takes it as it comes, and nothing more is said of it.
-            // So is what a look or a call said of an account's usage.
+            // So is what a look or a call said of an account's usage, and what the host said for a call's views.
             message @ (Message::Due { .. }
             | Message::Tick { .. }
             | Message::Looked { .. }
             | Message::Usage { .. }
-            | Message::ForkBegins { .. }) => {
+            | Message::ForkBegins { .. }
+            | Message::HostRead { .. }) => {
                 self.service.take(message).expect("the loop takes it");
                 self.steps += 1;
                 self.check();
@@ -784,9 +787,16 @@ fn open(
         }),
         None => recording.clone(),
     };
+    let acts: Arc<dyn Rounds> = match &forks.host {
+        Some(host) => Arc::new(looking::Hosting {
+            acts: recording.clone(),
+            host: host.clone(),
+        }),
+        None => recording.clone(),
+    };
     let carriers = Carriers {
         agents,
-        acts: recording.clone(),
+        acts,
         tools: recording.clone(),
         outside: (outside.cloned()).unwrap_or_else(|| Arc::new(recording.scripted.clone())),
         host: Some(Arc::new(recording.scripted.clone())),

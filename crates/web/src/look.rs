@@ -6,12 +6,16 @@
 //! was, and what the engine does not know is said as not known.
 //!
 //! The views built here are `item` ([`item`]), `items` ([`items`]), `text` ([`text`]), `recent` ([`recent`]),
-//! `startable` ([`startable`]), `search` ([`search`]), `observations` ([`observations`]) and `owner` ([`owner`]).
+//! `startable` ([`startable`]), `search` ([`search`]), `observations` ([`observations`]), `owner` ([`owner`]),
+//! `pulls` ([`pulls`]) and `main` ([`main`]). `pulls` reads the host of the asking work's project, which the loop reads
+//! once for the request, off the loop, before the views are worked out ([`service::HostRead`]).
 
 mod item;
 mod items;
+mod main;
 mod observations;
 mod owner;
+mod pulls;
 mod recent;
 mod search;
 mod startable;
@@ -20,7 +24,7 @@ mod text;
 use driver::{Driver, Kept};
 use flow::agents::{Tool, ViewBounds, fill};
 use serde_json::{Map, Value};
-use service::Levels;
+use service::{HostRead, Levels};
 use store::WorkNumber;
 use work::{Actor, Time};
 
@@ -31,7 +35,7 @@ use crate::works::{Halt, Maker, Now, Obstacle, Pauser, Summary, Waited, actor_of
 const LEAST_ROOM: usize = 2048;
 
 /// The views a request may name, each by its key.
-const VIEWS: [&str; 8] = [
+const VIEWS: [&str; 10] = [
     "item",
     "items",
     "text",
@@ -40,6 +44,8 @@ const VIEWS: [&str; 8] = [
     "search",
     "observations",
     "owner",
+    "pulls",
+    "main",
 ];
 
 /// The views of the tool `look`, in the words of its file, as the engine's loop asks for them.
@@ -92,15 +98,38 @@ enum View {
     Observation { number: u64, from: usize },
     /// What in the project waits on the owner.
     Owner,
+    /// The open pull requests and the branches of the asking work's project on its host.
+    Pulls,
+    /// Main of the asking work's project: its head, whether it is red, and its nightly workflows.
+    Main,
 }
 
 impl service::Views for Looking {
-    fn look(&self, driver: &Driver, now: Time, asking: (WorkNumber, Option<&str>), input: &str) -> String {
+    // Only `pulls` reads the host. A request that cannot be read reads nothing, and says why at once; a view past the
+    // most views of a request is not run, and reads nothing either.
+    fn reads_host(&self, input: &str) -> bool {
+        match serde_json::from_str::<Value>(input) {
+            Ok(Value::Array(views)) => (views.iter().take(self.bounds.views)).any(|view| view.get("pulls").is_some()),
+            Ok(view @ Value::Object(_)) => view.get("pulls").is_some(),
+            // default: a request that is no list of views is answered at once with why, and reads nothing.
+            _ => false,
+        }
+    }
+
+    fn look(
+        &self,
+        driver: &Driver,
+        now: Time,
+        asking: (WorkNumber, Option<&str>),
+        input: &str,
+        host: Option<&HostRead>,
+    ) -> String {
         let said = Said {
             tool: &self.tool,
             bounds: &self.bounds,
             now,
             project: asking.1,
+            host,
         };
         let asked = match serde_json::from_str::<Value>(input) {
             Ok(Value::Array(views)) => views,
@@ -181,6 +210,8 @@ impl Looking {
                 observations::one(driver, said, (number, from), left.min(self.bounds.observations))
             }
             Ok(View::Owner) => owner::view(driver, &self.levels, said, left.min(self.bounds.owner)),
+            Ok(View::Pulls) => pulls::view(driver, said, (left.min(self.bounds.pulls), self.bounds.pulls)),
+            Ok(View::Main) => main::view(driver, said, (left.min(self.bounds.main), self.bounds.main)),
         }
     }
 }
@@ -258,9 +289,12 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
             days: own,
             to: whole("to")?,
         }),
-        "startable" | "owner" if own != 0 => Err(not_a_value(said, name, &object[name])),
+        // A view of the asking work's own project takes no number but 0, which names none.
+        "startable" | "owner" | "pulls" | "main" if own != 0 => Err(not_a_value(said, name, &object[name])),
         "startable" => Ok(View::Startable),
         "owner" => Ok(View::Owner),
+        "pulls" => Ok(View::Pulls),
+        "main" => Ok(View::Main),
         "search" => {
             // default: the view's own key is there, as `named` found it.
             let text = named_by(name)?.unwrap_or_default();
@@ -389,6 +423,38 @@ fn cut_at(text: &str, room: usize) -> usize {
     }
 }
 
+/// Lines given whole where they fit in `room` bytes, and else as many as fit before a line that says how many are left:
+/// of a view that has no part to ask for, whose rest is given by asking it alone in a request where the request's
+/// other views left it less than its `bound`, and by no view where they did not.
+fn fitted(said: &Said<'_>, lines: &[String], (room, bound): (usize, usize)) -> String {
+    let whole = lines.join("\n");
+    if whole.len() <= room {
+        return whole;
+    }
+    let name = match room < bound {
+        true => "left_alone",
+        false => "left_bound",
+    };
+    let mut out = String::new();
+    for (at, line) in lines.iter().enumerate() {
+        let (count, bytes) = ((lines.len() - at).to_string(), room.to_string());
+        let left = said.text(name, &[("count", &count), ("bytes", &bytes)]);
+        if out.len() + line.len() + 1 + left.len() > room {
+            out.push_str(&left);
+            return out;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+/// At most the first twelve characters of a commit's whole name, which name it among a repository's commits.
+fn short(commit: &str) -> &str {
+    // default: a name of twelve characters or fewer is given whole.
+    commit.char_indices().nth(12).map_or(commit, |(at, _)| &commit[..at])
+}
+
 /// The byte of `text` a read from `from` begins at: the start of the character it falls in.
 fn char_start(text: &str, from: usize) -> usize {
     let mut at = from.min(text.len());
@@ -406,6 +472,8 @@ pub(crate) struct Said<'a> {
     now: Time,
     /// The project of the asking work's item; none where it is of none.
     project: Option<&'a str>,
+    /// What the host of that project said, where the loop read it for the request.
+    host: Option<&'a HostRead>,
 }
 
 impl Said<'_> {

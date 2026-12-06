@@ -3003,7 +3003,7 @@ impl Summary {
 /// The pull request the work made itself, the latest: none for a work whose item was ended as merged outside the
 /// engine, whose own pull request the engine closed, and whose pull request is the one that merged it, read from the
 /// host ([`Summary::saw`]).
-fn own_pull(work: &Work) -> Option<Pull> {
+pub(crate) fn own_pull(work: &Work) -> Option<Pull> {
     if work.records.merged_outside().is_some() {
         return None;
     }

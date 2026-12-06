@@ -292,6 +292,14 @@ pub enum Message {
     Read(Reader),
     /// The time of the engine's wait, this halt of this work, has come.
     Due { work: WorkNumber, halt: HaltId },
+    /// The host of the project of the work that made this call of the tool [`LOOK`] was read for its views, which the
+    /// loop works out now, as `input` asks.
+    HostRead {
+        work: WorkNumber,
+        call: HaltId,
+        input: String,
+        read: HostRead,
+    },
     /// The time the driver asked to be told has come; where it asked for a check of the outside of the agents' rounds,
     /// the check heard this, under the account of this name, the one in use as it was taken, and where it asked for a
     /// look at the network to the acts' host, the look found it reached or not.
@@ -849,6 +857,26 @@ impl Service {
                         result: self.carriers.halts.waited.clone(),
                     };
                     let todos = self.give_event(now, work, event)?;
+                    self.hand(now, todos)?;
+                }
+            }
+            Message::HostRead {
+                work,
+                call,
+                input,
+                read,
+            } => {
+                // A call withdrawn while the host was read has its result already, and what was read is dropped; a call
+                // made again as its result was lost has none, and is answered.
+                let open = (self.driver.work(work)).is_some_and(|kept| {
+                    let halted = kept.work.records.halted.iter().any(|c| c.halt == call);
+                    halted && !kept.work.results.contains_key(&call)
+                });
+                if open && let Some(views) = self.carriers.views.clone() {
+                    let now = self.now()?;
+                    let project = (self.driver.work(work)).and_then(|kept| kept.item.project.clone());
+                    let result = views.look(&self.driver, now, (work, project.as_deref()), &input, Some(&read));
+                    let todos = self.give_event(now, work, Event::Done { halt: call, result })?;
                     self.hand(now, todos)?;
                 }
             }
@@ -1730,7 +1758,7 @@ impl Service {
                 return Ok(self.ask_fork(work, *call, input));
             }
             // The views of the items are worked out from the driver, which only the loop holds, as they stand now: the
-            // call has its result at once.
+            // call has its result at once, or once the host its views read was read.
             Effect::Halt {
                 halt: call,
                 what: Halt::Asked(Ask::Tool { name, input }),
@@ -1811,8 +1839,9 @@ impl Service {
                         }),
                     });
                 }
-                // A call of the views is answered as it is handed out, so one not answered was never handed out in
-                // this process: it is answered as withdrawn here. One answered keeps its answer, whether or not the
+                // A call of the views is answered as it is handed out, or once the host it reads was read: one not
+                // answered was never handed out in this process, or waits for the host, and is answered as withdrawn
+                // here, what the host says after being dropped. One answered keeps its answer, whether or not the
                 // work holds its text.
                 Some(Halt::Asked(Ask::Tool { name, .. })) if name == LOOK && self.carriers.views.is_some() => {
                     let answered = records.done.iter().any(|done| done.halt == *call);
@@ -1923,11 +1952,39 @@ impl Service {
     }
 
     /// The result of a call of the tool [`LOOK`] the work `asking` made, whose item is of the project it names: the
-    /// views it asks for, worked out from the driver as it stands at `now` ([`Views::look`]).
+    /// views it asks for, worked out from the driver as it stands at `now` ([`Views::look`]). Views that read the host
+    /// of that project are worked out once the host was read, in a task of its own that reads it once for the call,
+    /// its open pull requests and its branches side by side, and says what it read to the loop
+    /// ([`Message::HostRead`]); the call has its result then.
     fn views(&self, now: Time, asking: (WorkNumber, Option<&str>), call: HaltId, input: &str) -> Option<Event> {
         // default: the caller names the tool only where the carriers have what works out its views.
         let views = self.carriers.views.as_ref()?;
-        let result = views.look(&self.driver, now, asking, input);
+        if let (true, Some(project)) = (views.reads_host(input), asking.1) {
+            let (acts, to) = (self.carriers.acts.clone(), self.to.clone());
+            let (work, project, input) = (asking.0, project.to_string(), input.to_string());
+            tokio::spawn(async move {
+                let (for_pulls, for_branches) = (acts.clone(), acts);
+                let (of_pulls, of_branches) = (project.clone(), project.clone());
+                let pulls = tokio::spawn(async move { for_pulls.open_pulls(&of_pulls).await });
+                let branches = tokio::spawn(async move { for_branches.branches(&of_branches).await });
+                let pulls = (pulls.await).unwrap_or_else(|e| Err(format!("it could not be asked: {e}")));
+                let branches = (branches.await).unwrap_or_else(|e| Err(format!("it could not be asked: {e}")));
+                let read = HostRead {
+                    project,
+                    pulls,
+                    branches,
+                };
+                // default: the send fails only where the loop has ended, and then no round waits for the call.
+                let _ = to.send(Message::HostRead {
+                    work,
+                    call,
+                    input,
+                    read,
+                });
+            });
+            return None;
+        }
+        let result = views.look(&self.driver, now, asking, input, None);
         Some(Event::Done { halt: call, result })
     }
 

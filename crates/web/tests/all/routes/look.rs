@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use serde_json::Value;
-use service::Views;
+use service::{HostBranch, HostRead, OpenPull, Views};
 use store::{ItemNumber, Store, WorkNumber};
 use web::look::Looking;
 
@@ -147,7 +147,13 @@ pub(super) fn planned(driver: &mut driver::Driver, at: u64, work: WorkNumber) {
 
 /// What the views give at this time, asked by a work of an item of this project.
 pub(super) fn look(driver: &driver::Driver, looking: &Looking, at: u64, project: &str, input: &str) -> String {
-    looking.look(driver, work::Time(at), (WorkNumber(1), Some(project)), input)
+    looking.look(driver, work::Time(at), (WorkNumber(1), Some(project)), input, None)
+}
+
+/// What the views give at this time, asked by a work of an item of this project, with what its host said.
+fn look_hosted(driver: &driver::Driver, looking: &Looking, at: u64, host: &HostRead, input: &str) -> String {
+    let asking = (WorkNumber(1), Some(host.project.as_str()));
+    looking.look(driver, work::Time(at), asking, input, Some(host))
 }
 
 /// What a result gives under the heading of its first view.
@@ -446,4 +452,274 @@ fn the_tree_draws_an_item_several_wait_for_once_points_to_it_elsewhere_and_folds
         .expect("a fold says how to ask for what it holds");
     let under = look(&driver, &looking_all, now, "trial", &asked_in(note).expect("a view"));
     assert!(under.contains(&item_line(d, "List the words")), "{under}");
+}
+
+/// A pull request open on the host of the project, updated at `updated`.
+fn open_pull(number: u64, title: &str, branch: &str, draft: bool, updated: u64) -> OpenPull {
+    OpenPull {
+        number,
+        title: title.to_string(),
+        url: format!("https://github.com/o/r/pull/{number}"),
+        branch: branch.to_string(),
+        draft,
+        updated,
+    }
+}
+
+/// A branch on the host, at a commit named by forty times this letter, the branch of this work where its name is one.
+fn host_branch(name: &str, letter: char, work: Option<WorkNumber>) -> HostBranch {
+    HostBranch {
+        name: name.to_string(),
+        commit: letter.to_string().repeat(40),
+        work,
+    }
+}
+
+// The view of the host gives each open pull request, the smallest number first, with its branch, how long the host has
+// seen nothing happen to it and the item whose work keeps it as its own; then the branches with no pull request and no
+// item, each with the start of its commit's name. A work's own branch and a branch a pull request is on are not among
+// them; the branch of a work the driver does not hold is. Fails where a branch with an item or a pull request is
+// listed, or where the item of a pull request is not named.
+#[test]
+fn the_view_of_the_host_gives_the_open_pull_requests_with_their_items_and_the_branches_no_item_has() {
+    let (_dir, mut driver) = opened();
+    let trial = home(&mut driver, "trial");
+    let (a, work) = add(&mut driver, ("Write the greeting", "trial", "Greet."), &[trial], &[]);
+    let pulled = engine::Event::Pulled {
+        number: 12,
+        url: "https://github.com/o/r/pull/12".to_string(),
+    };
+    happened(&mut driver, START + S, work, pulled);
+    let now = START + 3 * 86_400 * S;
+    let host = HostRead {
+        project: "trial".to_string(),
+        pulls: Ok(Some(vec![
+            open_pull(13, "Try a farewell", "farewell", true, now - 2 * 86_400 * S),
+            open_pull(12, "Greet the user", "greet", false, now - 3_600 * S),
+        ])),
+        branches: Ok(Some(vec![
+            host_branch("farewell", 'f', None),
+            host_branch("greet", 'a', None),
+            host_branch("old-idea", 'b', None),
+            host_branch("work-1-0a1b2c3d", 'c', Some(work)),
+            host_branch("work-99-0a1b2c3d", 'd', Some(WorkNumber(99))),
+        ])),
+    };
+    let looking = looking(|_| {});
+    let result = look_hosted(&driver, &looking, now, &host, r#"[{"pulls": 0}]"#);
+    assert_eq!(
+        first_view(&result),
+        format!(
+            "Open pull requests of trial, as its host said now, 2:\n\
+             - PR12 \"Greet the user\", branch greet, still for 1h 00m: continued by {a} \"Write the greeting\"\n\
+             - PR13 \"Try a farewell\" (draft), branch farewell, still for 2d 00h: no item continues it\n\
+             Branches of trial on its host with no pull request and no item, 2:\n\
+             - old-idea, at bbbbbbbbbbbb\n\
+             - work-99-0a1b2c3d, at dddddddddddd"
+        )
+    );
+}
+
+// What the host could not say is said with why, never as none: the open pull requests not known, and then every
+// branch with no item, with or without a pull request; a host with no pull requests and no branches apart from the
+// local repository says so; a host not read for the request is said not read; and the view takes no number but 0.
+// Fails where what the host could not say is read as none.
+#[test]
+fn the_view_of_the_host_says_what_the_host_could_not_say_and_never_takes_it_for_none() {
+    let (_dir, mut driver) = opened();
+    home(&mut driver, "trial");
+    let looking = looking(|_| {});
+    let refused = HostRead {
+        project: "trial".to_string(),
+        pulls: Err("HTTP 403: API rate limit exceeded".to_string()),
+        branches: Ok(Some(vec![host_branch("greet", 'a', None)])),
+    };
+    let result = look_hosted(&driver, &looking, START, &refused, r#"[{"pulls": 0}]"#);
+    assert_eq!(
+        first_view(&result),
+        "Open pull requests of trial: not known, as its host could not say: HTTP 403: API rate limit exceeded.\n\
+         Branches of trial on its host with no item, 1, with or without a pull request:\n\
+         - greet, at aaaaaaaaaaaa"
+    );
+    let local = HostRead {
+        project: "trial".to_string(),
+        pulls: Ok(None),
+        branches: Ok(None),
+    };
+    let result = look_hosted(&driver, &looking, START, &local, r#"[{"pulls": 0}]"#);
+    assert_eq!(
+        first_view(&result),
+        "The host of trial has no pull requests, as the local repository.\n\
+         The host of trial keeps no branches apart from the local repository."
+    );
+    let result = look(&driver, &looking, START, "trial", r#"[{"pulls": 0}]"#);
+    assert_eq!(
+        first_view(&result),
+        "Not given: the host of trial was not read for this request."
+    );
+    let result = look(&driver, &looking, START, "trial", r#"[{"main": 2}]"#);
+    assert_eq!(
+        first_view(&result),
+        "Not given: `main` holds 2, which it does not take."
+    );
+}
+
+// The view of the host past its bound gives the lines that fit and says how many it left out, within the bound. Fails
+// where the view passes its bound, or drops lines without saying so.
+#[test]
+fn the_view_of_the_host_past_its_bound_says_how_many_lines_it_left_out() {
+    let (_dir, mut driver) = opened();
+    home(&mut driver, "trial");
+    let branches = (0..300)
+        .map(|n| host_branch(&format!("idea-{n:03}"), 'b', None))
+        .collect();
+    let host = HostRead {
+        project: "trial".to_string(),
+        pulls: Ok(Some(Vec::new())),
+        branches: Ok(Some(branches)),
+    };
+    let looking = looking(|bounds| bounds.pulls = 3000);
+    let result = look_hosted(&driver, &looking, START, &host, r#"[{"pulls": 0}]"#);
+    let view = first_view(&result);
+    assert!(view.len() <= 3000, "{} bytes", view.len());
+    let given = view.lines().filter(|line| line.starts_with("- idea-")).count();
+    assert!(given > 0, "{view}");
+    assert!(
+        view.ends_with(&format!(
+            "({} more lines not given, past the 3000 bytes this view gives.)",
+            300 - given
+        )),
+        "{view}"
+    );
+}
+
+/// A reading of a nightly workflow of the project `trial`, read at `read`, of the run of this number on the commit
+/// named by forty times this letter, at `at`.
+fn nightly(
+    workflow: &str,
+    state: store::NightlyState,
+    (id, letter, at): (u64, char, u64),
+    read: u64,
+) -> store::NightlyRead {
+    store::NightlyRead {
+        project: "trial".to_string(),
+        workflow: workflow.to_string(),
+        read_at: work::Time(read),
+        state,
+        run: Some(store::NightlyRun {
+            id,
+            url: format!("https://github.com/o/r/actions/runs/{id}"),
+            commit: letter.to_string().repeat(40),
+            at: work::Time(at),
+        }),
+        why: None,
+        held: false,
+        found: None,
+    }
+}
+
+// The view of main says what the engine knows of the project's main: its head not known where no work of it is told
+// one, why the watch could not read it, red since the end of the nightly run that failed, no work waiting, and each
+// nightly workflow the project declares with its latest run and result, the failed one with its failed jobs and tests,
+// and one never read as not read yet. Fails where a workflow never read is left out, or main is said green or with no
+// state.
+#[test]
+fn the_view_of_main_gives_its_head_its_red_and_each_nightly_workflows_latest_run() {
+    let (_dir, mut driver) = opened();
+    home(&mut driver, "trial");
+    let declared = ["bench.yml", "docs.yml", "nightly.yml"].map(str::to_string);
+    driver.declare_nightly("trial", &declared);
+    let mut failed = nightly(
+        "nightly.yml",
+        store::NightlyState::Failed,
+        (7, 'b', START + 10 * S),
+        START + 20 * S,
+    );
+    failed.found = Some(store::NightlyFound {
+        jobs: vec![store::NightlyJob {
+            name: "slow tests".to_string(),
+            url: None,
+            tail: None,
+        }],
+        jobs_unreadable: None,
+        tests: store::NightlyTests::Read {
+            failed: vec![store::NightlyTest {
+                unit: "engine".to_string(),
+                name: "a_long_test".to_string(),
+            }],
+            unbuilt: Vec::new(),
+            more: 2,
+        },
+    });
+    driver.keep_nightly(failed).unwrap();
+    let passed = nightly(
+        "bench.yml",
+        store::NightlyState::Passed,
+        (8, 'c', START + 5 * S),
+        START + 20 * S,
+    );
+    driver.keep_nightly(passed).unwrap();
+    driver.main_unreadable(work::Time(START + 30 * S), "trial", "git fetch failed");
+    let looking = looking(|_| {});
+    let result = look(&driver, &looking, START + 60 * S, "trial", r#"[{"main": 0}]"#);
+    let lines: Vec<&str> = first_view(&result).lines().collect();
+    assert_eq!(
+        lines[..5],
+        [
+            "Main of trial: its head is not known, as no work of it that has not ended is told main's head.",
+            "Its head could not be read since 2026-11-10T00:00:30Z (30s ago): git fetch failed.",
+            "Red since 2026-11-10T00:00:10Z (50s ago).",
+            "Works waiting for main: none.",
+            "Nightly workflows:",
+        ],
+        "{lines:#?}"
+    );
+    assert_eq!(
+        lines[5],
+        "- bench.yml: passed, run https://github.com/o/r/actions/runs/8 on cccccccccccc at 2026-11-10T00:00:05Z (55s \
+         ago)"
+    );
+    assert_eq!(lines[6], "- docs.yml: not read yet");
+    assert_eq!(
+        lines[7],
+        "- nightly.yml: failed, run https://github.com/o/r/actions/runs/7 on bbbbbbbbbbbb at 2026-11-10T00:00:10Z (50s \
+         ago); main red by it since 2026-11-10T00:00:10Z (50s ago)"
+    );
+    assert_eq!(
+        lines[8..],
+        [
+            "  Failed jobs: slow tests.",
+            "  Failed tests: test a_long_test of engine, and 2 more."
+        ]
+    );
+}
+
+// The view of main past its bound gives the lines that fit and says how many it left out, within the bound; cut by
+// the room the other views of the request left it, it says to ask it alone. Fails where the view passes its bound, or
+// drops lines without saying so.
+#[test]
+fn the_view_of_main_past_its_bound_says_how_many_lines_it_left_out() {
+    let (_dir, mut driver) = opened();
+    home(&mut driver, "trial");
+    let workflows: Vec<String> = (0..300).map(|n| format!("check-{n:03}.yml")).collect();
+    driver.declare_nightly("trial", &workflows);
+    let bounded = looking(|bounds| bounds.main = 3000);
+    let result = look(&driver, &bounded, START, "trial", r#"[{"main": 0}]"#);
+    let view = first_view(&result);
+    assert!(view.len() <= 3000, "{} bytes", view.len());
+    assert!(view.contains("\nNot known, as its head is not known.\n"), "{view}");
+    let given = view.lines().filter(|line| line.starts_with("- check-")).count();
+    assert!(given > 0, "{view}");
+    assert!(
+        view.ends_with(&format!(
+            "({} more lines not given, past the 3000 bytes this view gives.)",
+            300 - given
+        )),
+        "{view}"
+    );
+    // Cut by the room the request left it, below its own bound, it says to ask it alone.
+    let crowded = looking(|bounds| bounds.total = 4000);
+    let result = look(&driver, &crowded, START, "trial", r#"[{"main": 0}]"#);
+    assert!(result.len() <= 4000, "{} bytes", result.len());
+    assert!(result.ends_with(": ask it alone in a request.)"), "{result}");
 }

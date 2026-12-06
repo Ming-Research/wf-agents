@@ -20,27 +20,35 @@ words = '''
   - `{"observations": 0}`: your project's observations no item has taken in, newest first, those of one `tag` where
     it is given; `{"observations": n}`, On whole.
   - `{"owner": 0}`: what in your project waits on the owner.
+  - `{"pulls": 0}`: your project's open pull requests, each with its branch and the items that continue it, then its
+    branches on the host with no pull request and no item, as the host says when you ask.
+  - `{"main": 0}`: main's head; whether it is red, green or not known; when red, what fails, the commits it came in
+    by and the works waiting for main; and each nightly workflow's latest run.
   A view of one item gives at most 32 KB, a tree or a text 48 KB, what happened 24 KB, the others 16 KB, and one
   request 96 KB: a view past that is not run, and is named. What is cut says how much is left and the view to ask for
   the rest.'''
 # The result is worked out from the engine's own records, so the engine keeps none of it: the records keep that the call
 # was answered and when, and the round given the result holds it in its message; a call whose result a stop of the
-# engine lost is made again before a round is given it, and is worked out again then, at the moment it says.
+# engine lost is made again before a round is given it, and is worked out again then, at the moment it says. `pulls`
+# alone reads what the records do not hold, the host of the project, which the engine reads for the call as it is made,
+# and again where it is made again: the round's message holds what was given.
 kept = false
 
 # How much a request gives: `views` and `total` for the whole request; `item`, `items`, `text`, `recent`, `startable`,
-# `search`, `observations` and `owner` the bytes of each kind of view; `talk`, `course` and `runs` how many of the latest
-# entries of those parts an item's view gives, and `message` the bytes of each talk message it gives; `reason` the
-# characters of a text someone wrote that a line of the tree gives, and `line_chars` those of a reason or of a line of
-# an observation's text that a line of the other lists gives; `days` how far back `recent` looks where it is asked 0;
-# `around` the characters a match of a search gives on either side; `lines` the first lines of an observation's text
-# its line in the list gives.
+# `search`, `observations`, `owner`, `pulls` and `main` the bytes of each kind of view; `talk`, `course` and `runs` how
+# many of the latest entries of those parts an item's view gives, and `message` the bytes of each talk message it gives;
+# `reason` the characters of a text someone wrote that a line of the tree gives, and `line_chars` those of a reason or
+# of a line of an observation's text that a line of the other lists gives; `days` how far back `recent` looks where it
+# is asked 0; `around` the characters a match of a search gives on either side; `lines` the first lines of an
+# observation's text its line in the list gives.
 [bounds]
 views = 10
 total = 98304
 item = 32768
 items = 49152
 text = 49152
+pulls = 16384
+main = 16384
 talk = 10
 message = 1500
 course = 20
@@ -343,8 +351,90 @@ owner_line = "- {named}: {why}{question}"
 owner_question = " (question {name}, version {version})"
 installation = "What the whole installation waits on the owner for, which is of no project:"
 installation_line = "- {why}, since {since}"
+# A view of the asking work's project, `pulls` or `main`: `no_own_project` where its item is of none. After the lines
+# that fit, `{count}` the lines left out and `{bytes}` the room the view had: `left_bound` where that was its bound,
+# and `left_alone` where the request's other views left it less.
+no_own_project = "Not given: the asking work's item is of no project, and this view is of its project."
+left_bound = "({count} more lines not given, past the {bytes} bytes this view gives.)"
+left_alone = "({count} more lines not given, past the {bytes} bytes the request left it: ask it alone in a request.)"
+# The host: `host_unread` where it was not read for the request. The open pull requests: `pulls_head`, `{count}` of
+# them, or why they are not known, or that the host has none. A line: `{pull}` as `pull` says it, `{draft}` as
+# `pull_draft` where it is one, `{ago}` how long the host has seen nothing happen to it, and `{by}` the items that
+# continue it, as `pull_by` says them (`{items}`, each as `pull_item_ended` says one whose work ended), or
+# `pull_no_item`. The branches with no pull request and no item: `branches_head`, `{count}` of them, or
+# `branches_head_unknown_pulls` where which have a pull request is not known; each line `{name}` and `{commit}`.
+host_unread = "Not given: the host of {project} was not read for this request."
+pulls_head = "Open pull requests of {project}, as its host said now, {count}:"
+pulls_unknown = "Open pull requests of {project}: not known, as its host could not say: {why}."
+pulls_without = "The host of {project} has no pull requests, as the local repository."
+pull_line = "- {pull} \"{title}\"{draft}, branch {branch}, still for {ago}: {by}"
+pull_draft = " (draft)"
+pull_by = "continued by {items}"
+pull_no_item = "no item continues it"
+pull_item_ended = "{named}, which ended"
+branches_head = "Branches of {project} on its host with no pull request and no item, {count}:"
+branches_head_unknown_pulls = "Branches of {project} on its host with no item, {count}, with or without a pull request:"
+branches_unknown = "Branches of {project} on its host: not known, as its host could not say: {why}."
+branches_without = "The host of {project} keeps no branches apart from the local repository."
+branch_line = "- {name}, at {commit}"
+# Main: its head as its works were last told, `{head}` the start of its name and `{commit}` as `main_commit` says it
+# where the line of main's commits holds it; or each head told, or none. `main_unread` where the watch of main could not
+# read it, the head said being the last read. Then `main_red`, `main_green` (`{tests}` and `{checks}` how many
+# passed), or `main_not_known`.
+main_head = "Main of {project}: its head is {head}{commit}, as its works were last told."
+main_commit = ", \"{subject}\", committed at {at}"
+main_heads = "Main of {project}: its works were last told more than one head: {heads}."
+main_no_head = "Main of {project}: its head is not known, as no work of it that has not ended is told main's head."
+main_unread = "Its head could not be read since {since}: {why}."
+main_red = "Red since {since}."
+main_green = "Green: the latest reading on {head} of each of its {tests} tests and {checks} checks passed."
+main_not_known = "Not known since {head}: no reading of a test or a check stands on it."
+main_not_known_no_head = "Not known, as its head is not known."
+# A red main: what fails, `{failing}` as `failing_test` or `failing_check` names it, and `{head}` where it last failed.
+# Where each came in, those that came in between the same two heads together: after `{passed}`, the head it last passed
+# on, up to `{failed}`, the head it first failed on, by `{count}` commits of main, each a `merge_line` (`{pulls}` as
+# `merge_pulls` says them, or nothing); or why that is not known, one of the `line_` texts. The works waiting for main,
+# each as `waiting_work` says it.
+failing = "Failing on its head:"
+failing_test = "test {name} of {unit}"
+failing_check = "check {name}"
+failing_line = "- {failing}, failed on {head}"
+came = "Where they came in:"
+came_range = "- {failing}: after {passed}, its last pass, to {failed}, its first failure, by {count} commits of main:"
+came_same = "- {failing}: it passed and then failed on {failed}, with no commit between."
+came_no_pass = "- {failing}: not known, as no reading of it passed before it first failed, on {failed}."
+came_unknown = "- {failing}: after {passed}, its last pass, to {failed}, its first failure; commits not known: {why}."
+line_not_read = "main's commits were not read yet"
+line_without = "the host has no pull requests, and main's commits are read only with them"
+line_unread = "main's commits could not be read since {since}: {why}"
+line_lacks = "main's commits as last read do not hold both heads in that order"
+merge_line = "  - {commit} \"{subject}\"{pulls}, committed at {at}"
+merge_pulls = ", by {pulls}"
+waiting = "Works waiting for main: {works}."
+waiting_work = "{work} of {named}"
+# The nightly workflows the project declares: each one's run that makes main red, with `{since}`, its failed jobs and
+# tests as far as they were read (`{more}` as `nightly_more` says the tests not named), and the units not built; and its
+# latest reading where that is another: passed, not known since `{since}` with `{why}`, or not read yet. `{run}` is the
+# run a reading rests on, as `nightly_run` says it, or nothing.
+nightly = "Nightly workflows:"
+nightly_none = "Nightly workflows: none declared."
+nightly_run = ", run {url} on {commit} at {at}"
+nightly_passed = "- {workflow}: passed{run}"
+nightly_failed = "- {workflow}: failed{run}; main red by it since {since}"
+nightly_failed_read = "- {workflow}: failed{run}"
+nightly_found_unknown = "  Why it failed is not known: the engine kept nothing of it."
+nightly_jobs = "  Failed jobs: {jobs}."
+nightly_jobs_unknown = "  Failed jobs: not known: {why}."
+nightly_tests = "  Failed tests: {tests}{more}."
+nightly_tests_unknown = "  Failed tests: not known: {why}."
+nightly_more = ", and {count} more"
+nightly_unbuilt = "  Not built: {units}."
+nightly_unbuilt_unit = "{unit}: {why}"
+nightly_not_known = "- {workflow}: not known since {since}: {why}{run}"
+nightly_once = "it ran once, so how often it runs is not known"
+nightly_unread = "- {workflow}: not read yet"
 
 # One request: a list of views, each an object naming one view by its key, with what that view takes.
 [request]
 type = "array"
-items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, startable = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }
+items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, startable = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, pulls = { type = "integer" }, main = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }

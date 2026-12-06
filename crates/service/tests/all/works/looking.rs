@@ -1,14 +1,22 @@
 //! A cell reads views of the items by the tool `look`, which the loop answers itself through what works out the views
-//! (`service::Views`), since only the loop holds the driver they are worked out from. The views here are the test's,
-//! which say what they were asked; the page's are tested with the page's code (crate `web`, `routes::look`).
+//! (`service::Views`), since only the loop holds the driver they are worked out from. Views that read the host of the
+//! asking work's project are worked out once the loop read the host off the loop, once for the call. The views here are
+//! the test's, which say what they were asked; the page's are tested with the page's code (crate `web`,
+//! `routes::look`).
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use decide::HaltId;
-use service::{Act, Script, Scripted};
+use service::{
+    Act, BranchesSaid, HostBranch, HostRead, OpenPull, PullsSaid, Release, ReleaseReply, Round, RoundReply, Rounds,
+    Script, Scripted,
+};
 use store::WorkNumber;
 use work::{Ask, Halt, Time, Work};
 
+use super::Recording;
 use crate::works::{Forks, Trial, trial_script_text};
 
 /// The trial's script, the build asking for views by this request where it asks the CI.
@@ -20,22 +28,96 @@ fn script_asking(request: &str) -> Script {
         .expect("the script reads")
 }
 
-/// A call the views were asked: the work that asked, its project, the time and the request.
-type Call = (WorkNumber, Option<String>, Time, String);
+/// A call the views were asked: the work that asked, its project, the time, the request, and what the host said where
+/// the loop read it for the call.
+type Call = (WorkNumber, Option<String>, Time, String, Option<HostRead>);
 
-/// Views that say what each call asked of them, and keep it.
+/// Views that say what each call asked of them, and keep it; a request that names `pulls` reads the host.
 #[derive(Default)]
 struct Asked {
     calls: Mutex<Vec<Call>>,
 }
 
 impl service::Views for Asked {
-    fn look(&self, driver: &driver::Driver, now: Time, asking: (WorkNumber, Option<&str>), input: &str) -> String {
+    fn reads_host(&self, input: &str) -> bool {
+        input.contains("pulls")
+    }
+
+    fn look(
+        &self,
+        driver: &driver::Driver,
+        now: Time,
+        asking: (WorkNumber, Option<&str>),
+        input: &str,
+        host: Option<&HostRead>,
+    ) -> String {
         let (work, project) = asking;
         let held = driver.work(work).is_some();
-        let call = (work, project.map(str::to_string), now, input.to_string());
+        let call = (work, project.map(str::to_string), now, input.to_string(), host.cloned());
         self.calls.lock().expect("the calls").push(call);
         format!("Views of {input} for {work}, of {project:?}, which the driver holds: {held}.")
+    }
+}
+
+/// What the host of the trial's project says where the views of `look` read it, and each read the acts asked of it,
+/// by what was read and of which project, in order.
+pub(super) struct HostAsked {
+    pulls: PullsSaid,
+    branches: BranchesSaid,
+    asked: Mutex<Vec<(&'static str, String)>>,
+}
+
+impl HostAsked {
+    fn new(pulls: PullsSaid, branches: BranchesSaid) -> HostAsked {
+        HostAsked {
+            pulls,
+            branches,
+            asked: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn asked(&self) -> Vec<(&'static str, String)> {
+        self.asked.lock().expect("the reads").clone()
+    }
+}
+
+/// The trial's acts, whose host says what [`HostAsked`] is given.
+pub(super) struct Hosting {
+    pub(super) acts: Arc<Recording>,
+    pub(super) host: Arc<HostAsked>,
+}
+
+impl Rounds for Hosting {
+    fn give(&self, round: Round, reply: RoundReply) {
+        self.acts.give(round, reply);
+    }
+
+    fn stop(&self, round: Round, reply: RoundReply) {
+        self.acts.stop(round, reply);
+    }
+
+    fn release(&self, release: Release, reply: ReleaseReply) {
+        self.acts.release(release, reply);
+    }
+
+    fn open_pulls(&self, project: &str) -> Pin<Box<dyn Future<Output = PullsSaid> + Send + '_>> {
+        self.host
+            .asked
+            .lock()
+            .expect("the reads")
+            .push(("pulls", project.to_string()));
+        let said = self.host.pulls.clone();
+        Box::pin(async move { said })
+    }
+
+    fn branches(&self, project: &str) -> Pin<Box<dyn Future<Output = BranchesSaid> + Send + '_>> {
+        self.host
+            .asked
+            .lock()
+            .expect("the reads")
+            .push(("branches", project.to_string()));
+        let said = self.host.branches.clone();
+        Box::pin(async move { said })
     }
 }
 
@@ -82,9 +164,65 @@ async fn a_cells_call_of_look_is_answered_by_the_loop_through_the_views_for_the_
     );
     let calls = views.calls.lock().expect("the calls").clone();
     assert_eq!(calls.len(), 1, "the call is answered once");
-    let (asking, of, _, input) = &calls[0];
+    let (asking, of, _, input, host) = &calls[0];
     assert_eq!(
-        (*asking, of.as_deref(), input.as_str()),
-        (work, Some(project.as_str()), request)
+        (*asking, of.as_deref(), input.as_str(), host),
+        (work, Some(project.as_str()), request, &None)
     );
+}
+
+// Reads: a call of `look` whose views read the host of the asking work's project is answered once the host was read,
+// once for the call however many of its views read it: its open pull requests and its branches each asked once, of
+// that project, and what the host said given to the views whole. Fails where the host is read once for each view, or
+// of another project, or where the views are worked out before the host was read.
+#[tokio::test(start_paused = true)]
+async fn a_call_of_look_whose_views_read_the_host_reads_it_once_for_the_asking_project_and_gives_it_to_the_views() {
+    let request = r#"[{"pulls": 0}, {"pulls": 0}]"#;
+    let pulls: PullsSaid = Ok(Some(vec![OpenPull {
+        number: 12,
+        title: "Greet the user".to_string(),
+        url: "https://host.example/pull/12".to_string(),
+        branch: "greet".to_string(),
+        draft: false,
+        updated: 0,
+    }]));
+    let branches: BranchesSaid = Ok(Some(vec![HostBranch {
+        name: "greet".to_string(),
+        commit: "a".repeat(40),
+        work: None,
+    }]));
+    let views = Arc::new(Asked::default());
+    let host = Arc::new(HostAsked::new(pulls.clone(), branches.clone()));
+    let forks = Forks {
+        views: Some(views.clone()),
+        host: Some(host.clone()),
+        ..Forks::default()
+    };
+    let mut trial = Trial::opened_by(script_asking(request), (None, None), Scripted::halts(), forks);
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.drive(work).await;
+    let project = (trial.service.driver().work(work))
+        .and_then(|kept| kept.item.project.clone())
+        .expect("the item has a project");
+    let mut asked = host.asked();
+    asked.sort();
+    assert_eq!(
+        asked,
+        [("branches", project.clone()), ("pulls", project.clone())],
+        "the host is read once for the call"
+    );
+    let (_, result) = look_call(&trial.work(work));
+    assert!(
+        result.is_some_and(|result| result.starts_with("Views of ")),
+        "the call has its result"
+    );
+    let calls = views.calls.lock().expect("the calls").clone();
+    assert_eq!(calls.len(), 1, "the views are worked out once, after the host was read");
+    let read = HostRead {
+        project,
+        pulls,
+        branches,
+    };
+    assert_eq!(calls[0].4, Some(read));
 }
