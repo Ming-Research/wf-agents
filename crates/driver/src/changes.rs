@@ -171,19 +171,23 @@ pub fn judge(
     let mut changed = Vec::new();
     let mut refused = Vec::new();
     for (at, (item, asked)) in changes.iter().enumerate() {
-        match judge_one(&items, *item, asked) {
-            Ok(changes) => match if changes {
-                made(&mut items, *item, asked)
-            } else {
-                Ok(())
-            } {
-                Ok(()) => changed.push(changes),
-                Err(why) => refused.push(NotMade { at, item: *item, why }),
-            },
+        match take(&mut items, *item, asked) {
+            Ok(changes) => changed.push(changes),
             Err(why) => refused.push(NotMade { at, item: *item, why }),
         }
     }
     if refused.is_empty() { Ok(changed) } else { Err(refused) }
+}
+
+/// Judges one change against the items as they stand, and makes it in them where it makes its item other than it is:
+/// whether it does, or why it is refused, the items then left as they were. What [`judge`] does with each change in
+/// turn, for a caller that judges changes one at a time among other acts.
+pub fn take(items: &mut BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &Asked) -> Result<bool, Refused> {
+    let changes = judge_one(items, number, asked)?;
+    if changes {
+        made(items, number, asked)?;
+    }
+    Ok(changes)
 }
 
 /// How many open children an act may leave an item with, as the installation sets it: past `warn` the act is done and

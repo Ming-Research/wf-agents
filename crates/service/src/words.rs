@@ -72,7 +72,7 @@ impl fmt::Display for Refusal {
 }
 
 /// Why the driver did not do what it was asked, as a clause.
-fn failed_words(failed: &Failed) -> String {
+pub(crate) fn failed_words(failed: &Failed) -> String {
     match failed {
         Failed::NoSuchItem(item) => format!("there is no item {item}"),
         // One change asked is refused in its own words; of several, each refused is named by its place, and none was
@@ -433,6 +433,11 @@ fn driver_fault(fault: &driver::Fault) -> String {
                 works = works.join(", ")
             )
         }
+        F::Numbered { asked, kept } => format!(
+            "the store numbered an item a batch of acts added {} with its work {}, where the engine had them as {} and \
+             {}: the store holds items or works the engine does not, and nothing of the batch was kept",
+            kept.0, kept.1, asked.0, asked.1
+        ),
     }
 }
 
