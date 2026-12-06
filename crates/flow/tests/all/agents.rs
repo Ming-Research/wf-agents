@@ -218,6 +218,8 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
         );
         let bytes = file.get("given_bytes").map(|v| v.as_integer().unwrap());
         assert_eq!(tool.given_bytes.map(|b| b as i64), bytes, "{name}");
+        let kept = file.get("kept").map(|v| v.as_bool().unwrap());
+        assert_eq!(tool.kept, kept != Some(false), "{name}");
         assert_eq!(tool.request, file["request"], "{name}");
         assert_eq!(
             tool.unreadable.as_deref(),
@@ -320,6 +322,25 @@ fn a_project_declares_its_files_settings_protection_and_heavy_commands_in_its_ow
     );
     assert_eq!(declaration.heavy.commands, ["cargo", "npm"]);
     assert!(declaration.local.is_none() && declaration.pull_request.is_none() && declaration.ci.is_none());
+}
+
+// A tool says in its own file whether the engine keeps its results, so that the engine names no tool: the reads of the
+// engine's own records, `query` and `version`, say they are not kept; `run_tests` and `fork`, which bring in what the
+// store does not hold, say nothing and keep theirs; and a file with `kept = false` taken out keeps them too. Fails
+// where the engine keeps or drops a tool's results by its name, or where a file that says nothing drops them.
+#[test]
+fn a_tool_s_file_says_whether_its_results_are_kept_and_one_that_says_nothing_keeps_them() {
+    let read = agents::read(&beside()).unwrap();
+    let not_kept: Vec<String> = read.results_not_kept().into_iter().collect();
+    assert_eq!(not_kept, ["query", "version"]);
+    assert!(read.tools["run_tests"].kept && read.tools["fork"].kept);
+    let dir = copy("results-kept");
+    change(&dir, "agents/tools/query.toml", "kept = false\n", "");
+    let read = agents::read(&dir).unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    assert!(read.tools["query"].kept);
+    let not_kept: Vec<String> = read.results_not_kept().into_iter().collect();
+    assert_eq!(not_kept, ["version"]);
 }
 
 // What the installation held of a project is the project's now: the command that checks it where its repository is the

@@ -101,6 +101,7 @@ A session is given the schema's opening and each table's columns; a query reads 
 - rejected: an agent proposed giving `query` only to the lines that use it; the owner rejected it, because it saves only the review and test lines' part (641 of 3,936 calls to the model), those lines lose the tool, and every cell is given the same tools.
 
 ### decision a-tools-result-is-kept-whole-and-given-cut
-A tool's result is kept whole in the work's records; when a round is given it cut at the tool's limit, the cut names a file in the temporary directory that holds the whole result.
+A tool's result is kept whole in the work's records only where the tool brings in what the store does not hold; a round given it cut is told the file that holds it whole.
+- replaced: Keeping every tool's result whole was on main; the owner changed it, because a result the engine works out from its own records is a second copy of what the store holds, and only what comes from outside is worth keeping.
 - replaced: Keeping a result that was too large only in a file on the engine's machine, and giving its path, was on main; the owner changed it, because an agent on another machine cannot read the engine's file, and he asked that the agent be told the result was too large.
 - rejected: an agent proposed that an agent read the rest of a cut result from the records in parts by queries; the owner rejected it, because the results are hidden from agents and the store reads no value past 64 KB, while a file has no such limit.

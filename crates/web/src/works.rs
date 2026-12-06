@@ -1805,8 +1805,14 @@ pub struct HaltRow {
     pub made: u64,
     /// When it had its result; none while it has none.
     pub done: Option<u64>,
-    /// How long its result is, in characters.
+    /// How long its result is, in characters; none while it has none, and none where the work does not hold its
+    /// result, as one of a tool whose results are not kept once the engine read the work from the store again.
     pub chars: Option<usize>,
+    /// Where the call has its result and the work does not hold it, the try of a round whose message gave the result,
+    /// as the records of what was filled into the sessions say: the page shows the result as that message gave it.
+    /// None, and left out, where the work holds the result, or no try was given it yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_in: Option<TryOf>,
     /// How long a call of a tool took, or has taken so far while it has no result, in milliseconds, against the line
     /// of the calls of its tool as it stood when it was made. Worked out for a work's page only.
     #[serde(default)]
@@ -1816,6 +1822,15 @@ pub struct HaltRow {
     /// result. Worked out for a work's page only.
     #[serde(default)]
     pub size: Option<Against>,
+}
+
+/// A try of a round of a run, the round's first being one and the try's first in its round being one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TryOf {
+    pub run: u64,
+    pub round: usize,
+    pub attempt: usize,
 }
 
 /// How a run ended.
@@ -2157,7 +2172,9 @@ pub struct HaltPage {
     pub halt: u64,
     pub what: Halt,
     /// Its result, as the work reads it (`work::Work::result_text`): of a call of `version`, the version's content;
-    /// none while it has none.
+    /// none while it has none, and none where the work does not hold it, as of a tool whose results are not kept once
+    /// the engine read the work from the store again: the call's row says which try was given it
+    /// ([`HaltRow::sent_in`]).
     pub result: Option<String>,
 }
 
@@ -4345,6 +4362,22 @@ fn wait_obstacle(work: &Work, wait: HaltId) -> Option<Obstacle> {
     }
 }
 
+/// The first try of a round whose message gave the result of the call, where the work does not hold the result: what
+/// was filled into its session, as its records keep it, holds the call's result. None where the work holds the result,
+/// or no try was given it yet.
+fn sent_in(work: &Work, halt: HaltId) -> Option<TryOf> {
+    if work.results.contains_key(&halt) {
+        return None;
+    }
+    let filled = (work.filled.iter())
+        .find(|f| (f.fills.iter()).any(|fill| matches!(fill, FillOf::Results(halts) if halts.contains(&halt))))?;
+    Some(TryOf {
+        run: filled.run.0,
+        round: filled.round,
+        attempt: filled.attempt,
+    })
+}
+
 /// What the halt is.
 fn halt_of(work: &Work, halt: HaltId) -> Result<Halt, Broken> {
     Ok(match work.halts.get(&halt) {
@@ -4570,6 +4603,7 @@ pub(crate) fn runs(kept: Kept<'_>) -> Result<Vec<Run>, Broken> {
                 made: time(work, halted.at)?,
                 done: done.map(|done| time(work, done.at)).transpose()?,
                 chars: work.result_text(halted.halt).map(|result| result.chars().count()),
+                sent_in: done.and_then(|_| sent_in(work, halted.halt)),
                 time: None,
                 size: None,
             });
@@ -7050,5 +7084,33 @@ pub(crate) mod tests {
         )));
         let said = serde_json::json!({ "kind": "paused", "at": "plan", "by": "owner", "ran": false, "why": null });
         assert!(!ran(read(said)));
+    }
+
+    // A call whose result the work does not hold, as one of a tool whose results are not kept once the engine read the
+    // work from the store again, names the first try whose message gave the result, as what was filled into the
+    // sessions says, so that the page shows the result as that message gave it; a call whose result the work holds, or
+    // that no try was given yet, names none. Fails where the page is left with neither the result nor where it was
+    // sent, or is sent to a message for a result it holds.
+    #[test]
+    fn a_call_whose_result_the_work_does_not_hold_names_the_try_whose_message_gave_it() {
+        let mut work = Work::default();
+        for (at, attempt) in [(5, 1), (6, 2)] {
+            work.filled.push(work::Filled {
+                at: Seq(at),
+                run: RunId(2),
+                round: 1,
+                attempt,
+                fills: vec![FillOf::Results(vec![HaltId(1)])],
+            });
+        }
+        let first = TryOf {
+            run: 2,
+            round: 1,
+            attempt: 1,
+        };
+        assert_eq!(sent_in(&work, HaltId(1)), Some(first));
+        assert_eq!(sent_in(&work, HaltId(3)), None, "no try was given it");
+        work.results.insert(HaltId(1), "rows".to_string());
+        assert_eq!(sent_in(&work, HaltId(1)), None, "the work holds it");
     }
 }

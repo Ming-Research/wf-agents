@@ -75,6 +75,7 @@ mod tests;
 #[path = "../build_support/migrations.rs"]
 mod migrations_build;
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
 
@@ -308,6 +309,8 @@ pub struct Store {
     /// How many scopes of writes are open, one within another ([`Storage::open_scope`]): none while each write makes a
     /// transaction of its own.
     scopes: usize,
+    /// The tools whose results the store does not keep the text of, by name ([`Store::not_keeping_results_of`]).
+    not_kept: BTreeSet<String>,
 }
 
 /// The database file opened for reading alone. The last process to close a database in write-ahead mode removes its log,
@@ -857,7 +860,12 @@ impl Store {
         let db = read_only(path.as_ref())?;
         if migrate::to_do(&db, &known())?.is_none() {
             migrate::check_current(&db)?;
-            return Store { db, scopes: 0 }.accounts();
+            return Store {
+                db,
+                scopes: 0,
+                not_kept: BTreeSet::new(),
+            }
+            .accounts();
         }
         let copy = scratch.join(MIGRATED_COPY);
         let read = Store::migrated_copy(&db, &copy).and_then(|migrated| migrated.accounts());
@@ -879,6 +887,7 @@ impl Store {
         Ok(Store {
             db: migrated,
             scopes: 0,
+            not_kept: BTreeSet::new(),
         })
     }
 
@@ -898,7 +907,20 @@ impl Store {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         bring(&tx, &known, None)?;
         tx.commit()?;
-        Ok(Store { db, scopes: 0 })
+        Ok(Store {
+            db,
+            scopes: 0,
+            not_kept: BTreeSet::new(),
+        })
+    }
+
+    /// The same store, keeping no text of a result of a call of a tool of these names, whose files say their results
+    /// are not kept (`kept = false`): the records keep that each such call was answered, and when, and the work holds
+    /// what it came to in memory alone (crate `work`, module `made_again`). A store not told keeps the text of every
+    /// result. What it kept before is kept as it was.
+    pub fn not_keeping_results_of(mut self, tools: BTreeSet<String>) -> Store {
+        self.not_kept = tools;
+        self
     }
 }
 
@@ -911,6 +933,7 @@ impl Storage for Store {
         first: &Work,
         dependents: Dependents<'_>,
     ) -> Result<(ItemNumber, WorkNumber), Fault> {
+        let not_kept = self.not_kept.clone();
         self.write(|db| {
             let item = items::add_item(db, item, at)?;
             let depends: Vec<(ItemNumber, ItemChange)> = (dependents.items.iter())
@@ -918,7 +941,7 @@ impl Storage for Store {
                 .collect();
             items::change(db, at, dependents.why, dependents.by, &depends)?;
             let work = items::add_work(db, item, flow, at)?;
-            tables::save(db, work, first)?;
+            tables::save(db, work, first, &not_kept)?;
             mains::settle(db, Some(at), &[])?;
             Ok((item, work))
         })
@@ -940,11 +963,12 @@ impl Storage for Store {
         works: &[(WorkNumber, &Work)],
         by: Option<&Actor>,
     ) -> Result<(), Fault> {
+        let not_kept = self.not_kept.clone();
         self.write(|db| {
             items::change(db, at, why, by, changes)?;
             for (work, given) in works {
                 items::known(db, *work)?;
-                tables::save(db, *work, given)?;
+                tables::save(db, *work, given, &not_kept)?;
             }
             // Each main dependency chosen, by the item it is on and in the order given.
             let chosen: Vec<(ItemNumber, ItemNumber)> = (changes.iter())
@@ -976,10 +1000,11 @@ impl Storage for Store {
 
     /// Each call reads the whole of what the store holds of the work, to compare it with the given work.
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), Fault> {
+        let not_kept = self.not_kept.clone();
         self.write(|db| {
             items::known(db, work)?;
             let ends = mains::ends(db, work)?;
-            tables::save(db, work, given)?;
+            tables::save(db, work, given, &not_kept)?;
             // A cancel or a reopen may move a main dependency, at the time of the last thing that happened to the work;
             // nothing else a work keeps does.
             if mains::ends(db, work)? != ends {

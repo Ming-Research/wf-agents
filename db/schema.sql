@@ -653,12 +653,24 @@ CREATE TABLE halts (
     FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
 );
 
--- The result of a halt.
+-- The result of a halt. A call of a tool whose file says its results are not kept (`kept = false`), as a query of these
+-- records, has none here: `done` keeps that it was answered and when, and the round given its result holds it in its
+-- message. A result kept before such calls kept none is here as it was.
 CREATE TABLE results (
     work INTEGER NOT NULL,
     halt INTEGER NOT NULL,
     result TEXT NOT NULL, -- Hidden from agents.
     PRIMARY KEY (work, halt),
+    FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
+);
+
+-- A call of a tool whose results are not kept was made again, and its answer taken at `at`: it had its result, which
+-- the engine lost as it read the work from the store again, as when it starts again, before a round was given it.
+CREATE TABLE made_again (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    halt INTEGER NOT NULL,
+    PRIMARY KEY (work, at),
     FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
 );
 

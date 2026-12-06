@@ -877,7 +877,7 @@ impl Inner {
                 let at = (&of.project, &place);
                 let changes = branch::changes((flow, work), (round.run, round.number), at, &read_with).await?;
                 // The task as the message sends it, each setting it names with its value beside it; and a result of the
-                // tool `query` longer than its file says a message gives, cut as the tool cuts it, the records holding
+                // tool `query` longer than its file says a message gives, cut as the tool cuts it, the work holding
                 // it whole and a file in the temporary directory, which the program is let read, holding it whole for
                 // the agent; and the version each call of `version` gave, as a message gives a version.
                 let files = tools::files_dir(&std::env::temp_dir(), &git::tag(&self.installation), round.work);

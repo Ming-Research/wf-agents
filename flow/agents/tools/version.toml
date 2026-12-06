@@ -2,10 +2,14 @@
 # number among the datum's versions, the number a message tells it by (decision a-version-is-numbered-within-its-datum);
 # run by the engine. The version is given as a message gives a datum given `latest`, whole as far as a message gives a
 # version whole (`[bound] content_bytes` of `../message/given.toml`), and past that cut, with the file that holds it
-# whole. The records keep which version a call gave, not its content, which they hold already.
+# whole.
 words = '''
 `version`: gives a version of a datum this cell is given, as `{"block": "...", "version": n}`, numbered as your messages
   number its versions.'''
+# The engine works each result out from its own records, which hold every version already, so it keeps none: the records
+# keep that the call was answered and when, and the round given the result holds it in its message; a call whose result
+# a stop of the engine lost is made again before a round is given it.
+kept = false
 
 # What the tool says in place of a version. `unreadable`, where the request is not of that shape: `{error}` what the
 # reading said. `not_given`, where the cell is not given the datum: `{block}` the name asked for, `{given}` the data the

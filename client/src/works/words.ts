@@ -1028,6 +1028,15 @@ export function ranLast(run: Pick<Run, 'rounds'>): RanOn | null {
   return null;
 }
 
+/// What a call's row says where the engine does not hold its result, as one of a tool whose results are not kept: that
+/// the result is in the message of the round given it, which `message` opens; or, where no round was given it yet,
+/// that.
+export const RESULT_NOT_KEPT = {
+  sent: 'its result is not kept: it is in the message of the round given it',
+  message: 'the message that gave its result',
+  none: 'its result is not kept, and no round was given it yet',
+} as const;
+
 /// A call's state in words: when it was made and, once it has one, when its result came; a call with no result of a
 /// run that was abandoned was withdrawn with it.
 export function callState(row: HaltRow, abandoned = false): string {

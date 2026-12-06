@@ -303,8 +303,9 @@ is given are in the data's table above; the page's are in part 2.
 - The work's records: the engine reads a work's whole records each time it decides what runs next, which is a defect of
   the engine, being mended by #724, which has a decision read only the records it uses.
 - Tool results: a tool's result is kept whole only where it brings in what the store does not hold (`run_tests`,
-  `fork`). What the engine works out from its own records (`query`, `version`, `look`) is not kept again: the records
-  keep what was asked and when. This holds for every work, not only the architect's.
+  `fork`), as decision a-tools-result-is-kept-whole-and-given-cut says. What the engine works out from its own records
+  is not kept again: the records keep what was asked and when. `query` and `version` say so in their files
+  (`kept = false`), and the file of `look` is to say it too.
 - How fast the store grows for an architect is measured on the test installation before the real one.
 
 ### What is not the architect's
@@ -324,13 +325,12 @@ when the engine does.
    moved below `service`, or given to the loop through an interface (principle dependencies-one-way).
 5. P2's act: write a draft as the policy.
 6. The working directory that follows main, with no branch, and `follows_main` in `your_line.toml`.
-7. Tool results kept only for tools that bring in what the store does not hold.
-8. Talks and remarks readable by the architect's line of the item's project, and given in bounds: the open questions
+7. Talks and remarks readable by the architect's line of the item's project, and given in bounds: the open questions
    and those answered since the cell last ran; the latest twenty talk messages.
-9. The architect's rules as a line's rules in `flow/agents/rules/`, where what they say of the roots changes: the few
+8. The architect's rules as a line's rules in `flow/agents/rules/`, where what they say of the roots changes: the few
    things the project delivers are deliver items under the project's root.
-10. The engineer's question that asks how to split a work named `split` in D1, a change of `flow/` that the owner
-    approves when it is made.
+9. The engineer's question that asks how to split a work named `split` in D1, a change of `flow/` that the owner
+   approves when it is made.
 
 ## Part 2. The page
 
@@ -406,8 +406,6 @@ The architect is built in the owner's session, beside a test installation, and t
 - an-items-talk-is-the-owners-and-the-architects-alone: the talk is given to the architect's line of the item's project,
   and to no other agent.
 - a-talk-message-is-given-within-a-bound: the talk part of `item` keeps its bound.
-- a-tools-result-is-kept-whole-and-given-cut: only the results of tools that bring in what the store does not hold are
-  kept.
 - no-flow-of-the-engine-plans-the-work: replaced by an architect flow for each project.
 - one-architect-for-each-project: each project's architect is the work of the project's root item.
 - an-item-needs-a-parent: a root is an item on the flow `architect`, one for each project for now.

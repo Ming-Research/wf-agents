@@ -9,7 +9,7 @@
 //! commands and how its host checks and merges) is not beside the flows but in the project's own declaration
 //! ([`Declaration`]), at the root of its repository.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -596,6 +596,14 @@ impl Agents {
         // default: a root with no UTF-8 file name gives an empty prefix, which only labels a file in a message.
         let root = self.root.file_name().and_then(|n| n.to_str()).unwrap_or_default();
         format!("{root}/{path}")
+    }
+
+    /// The names of the tools whose files say their results are not kept ([`Tool::kept`]).
+    pub fn results_not_kept(&self) -> BTreeSet<String> {
+        (self.tools.iter())
+            .filter(|(_, tool)| !tool.kept)
+            .map(|(name, _)| name.clone())
+            .collect()
     }
 }
 
@@ -1589,6 +1597,10 @@ fn results() -> String {
     "test-results".to_string()
 }
 
+fn kept() -> bool {
+    true
+}
+
 /// `agents/installation.toml`: the installation's settings the words sent to the agents may name, whose values the
 /// engine fills in from the installation, read once for every project; and what a tool's result says where a work's item
 /// belongs to no project the installation names.
@@ -2059,8 +2071,15 @@ pub struct Tool {
     #[serde(default)]
     pub texts: BTreeMap<String, String>,
     /// How many bytes of a result of the tool `query` a message gives; a result longer is given cut and kept whole in
-    /// the records and in a file. Only `query` has its results cut. With none, a result is given whole.
+    /// a file, and in the records where the tool's results are kept. Only `query` has its results cut. With none, a
+    /// result is given whole.
     pub given_bytes: Option<usize>,
+    /// Whether the engine keeps the text of each result of the tool in the work's records (`kept`): a tool that brings
+    /// in what the store does not hold, as a run of the tests, keeps it; one whose result the engine works out from its
+    /// own records, as a query of them, says `kept = false`, and the records keep only that the call was answered and
+    /// when, the round given the result holding it in its message. A file that says nothing keeps it.
+    #[serde(default = "kept")]
+    pub kept: bool,
     /// The shape of a request of it.
     pub request: toml::Value,
     /// What fills each place of its words that the engine fills by how the installation runs the tool, by the place's

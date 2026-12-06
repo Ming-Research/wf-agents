@@ -95,10 +95,15 @@ pub fn handle_then(
     let releasing = release(end_of(flow, work), work).is_some();
     let ended = end_of(flow, work).is_some();
     let mut effects = Vec::new();
+    let made_again_before = work.made_again.len();
     take(flow, work, now, event, &mut effects)?;
     // A call held is asked for again once its wait has its result.
     if let Some(wait) = result_of {
         asked_again(flow, work, wait, &mut effects);
+    }
+    // A round under way that was held back for the results of calls made again is given once it has them all.
+    if let Some(halt) = result_of.filter(|_| work.made_again.len() > made_again_before) {
+        effects.extend(given_again(work, halt));
     }
     // What a round returned is taken as the round ends: where it meets everything the flow requires, the run finishes
     // here, before the walk, so that no cell before it comes between.
@@ -211,11 +216,12 @@ fn end_of(flow: &Compiled, work: &Work) -> Option<End> {
 }
 
 /// What was to be done for the work and is not yet known as done. Of a run that goes on: its round under way, and
-/// its calls that have no result. Of a run that finished: the calls its return asked for that have no result, while
-/// the work has not ended. Of a run that was abandoned: the stopping of its round under way, and the withdrawing of its
-/// calls that have no result; so too the calls a work that has ended was waiting on. Of a work that has ended with
-/// nothing under way: letting go of what it holds outside, until it is said to be let go. A driver that starts anew
-/// asks for these again.
+/// its calls that have no result; where the round is given results the work does not hold, as those of a tool whose
+/// results are not kept, the calls made again in its place, the round being given once they have their results. Of a
+/// run that finished: the calls its return asked for that have no result, while the work has not ended. Of a run that
+/// was abandoned: the stopping of its round under way, and the withdrawing of its calls that have no result; so too the
+/// calls a work that has ended was waiting on. Of a work that has ended with nothing under way: letting go of what it
+/// holds outside, until it is said to be let go. A driver that starts anew asks for these again.
 pub fn pending(flow: &Compiled, work: &Work) -> Vec<Effect> {
     pending_after(end_of(flow, work), work)
 }
@@ -234,12 +240,18 @@ pub fn pending_after(end: Option<End>, work: &Work) -> Vec<Effect> {
             && under_way
             && let Some(given) = work.given.get(&(run, number))
         {
-            effects.push(Effect::Round {
-                run,
-                cell: started.cell.clone(),
-                number,
-                given: given.clone(),
-            });
+            // A round given results the work does not hold is given once the calls are made again and have them
+            // ([`given_again`]).
+            let lost = made_again(work, run);
+            match lost.is_empty() {
+                true => effects.push(Effect::Round {
+                    run,
+                    cell: started.cell.clone(),
+                    number,
+                    given: given.clone(),
+                }),
+                false => effects.extend(lost),
+            }
         }
         if tally.abandoned.contains(&run) && under_way {
             effects.push(Effect::Stop { run });
@@ -909,7 +921,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 return Err(Refused::NoSuchHalt(halt));
             }
             if done(work, halt).is_some() {
-                return Err(Refused::AlreadyDone(halt));
+                return answered_again(work, halt, result);
             }
             // The call of a run that was abandoned has its result too: that it was withdrawn, or what came back
             // before it could be.
@@ -1283,6 +1295,17 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
     let begins = matches!(next, Step::Begin | Step::Retry | Step::SendBack { .. });
     if begins && at.holds(flow, &cell) {
         return Ok(false);
+    }
+    // A round of a run given results the work does not hold, as those of a tool whose results are not kept once the
+    // work was read from the store again, does not begin: each such call is made again, and the run rests until it has
+    // their results. A call made again while its answer is still to come is answered twice, and the second is dropped
+    // ([`answered_again`]).
+    if begins {
+        let lost = made_again(work, run);
+        if !lost.is_empty() {
+            effects.extend(lost);
+            return Ok(false);
+        }
     }
     let mut written_over = Vec::new();
     let given = match next {
@@ -1905,6 +1928,64 @@ fn ended(work: &Work, run: RunId) -> usize {
 /// When the call had its result, if it has one.
 fn done(work: &Work, halt: HaltId) -> Option<decide::Seq> {
     work.records.done.iter().find(|d| d.halt == halt).map(|d| d.at)
+}
+
+/// The result of a call that has its result already. Of a call whose result the work does not hold, as one of a tool
+/// whose results are not kept once the work was read from the store again, it is the answer of the call made again
+/// ([`made_again`]): the work holds the result again, and the records keep that the call was made again, at this place.
+/// A call made again before its first answer came, as when a round would begin twice meanwhile, is answered more than
+/// once: each later answer is dropped, and changes nothing. Any other call that has its result is refused.
+fn answered_again(work: &mut Work, halt: HaltId, result: String) -> Result<(), Refused> {
+    if !work.results.contains_key(&halt) {
+        let at = work.tick();
+        work.made_again.push(work::MadeAgain { at, halt });
+        work.results.insert(halt, result);
+        return Ok(());
+    }
+    if work.made_again.iter().any(|m| m.halt == halt) {
+        return Ok(());
+    }
+    Err(Refused::AlreadyDone(halt))
+}
+
+/// Each call the run is given the result of that the work does not hold ([`Work::lost`]), to be made again, as the run
+/// that asked for it made it.
+fn made_again(work: &Work, run: RunId) -> Vec<Effect> {
+    (work.lost(run).into_iter())
+        .filter_map(|halt| {
+            let asked_by = work.records.halted.iter().find(|c| c.halt == halt)?.run;
+            let what = work.halts.get(&halt)?.clone();
+            Some(Effect::Halt {
+                halt,
+                run: asked_by,
+                what,
+            })
+        })
+        .collect()
+}
+
+/// The round under way of each open run that the result of this call, made again, was the last the run lacked of: given
+/// again, as the driver that starts anew gives it ([`pending`]), which held it back until the run had every result.
+fn given_again(work: &Work, halt: HaltId) -> Vec<Effect> {
+    let tally = Tally::of(work);
+    let mut effects = Vec::new();
+    for started in &work.records.started {
+        let run = started.run;
+        let number = tally.began(run);
+        if !tally.open(run) || number <= tally.ended(run) || !work.lost(run).is_empty() {
+            continue;
+        }
+        let gives = work.given_results(run).contains(&halt);
+        if let (true, Some(given)) = (gives, work.given.get(&(run, number))) {
+            effects.push(Effect::Round {
+                run,
+                cell: started.cell.clone(),
+                number,
+                given: given.clone(),
+            });
+        }
+    }
+    effects
 }
 
 /// The calls of the run that have no result.

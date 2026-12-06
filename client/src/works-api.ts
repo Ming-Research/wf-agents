@@ -745,14 +745,25 @@ export interface HaltRow {
   what: Halt;
   made: number;
   done: number | null;
-  /// How long its result is, in characters.
+  /// How long its result is, in characters; none while it has none, and none where the engine does not hold its
+  /// result, as one of a tool whose results are not kept once the engine read the work from the store again.
   chars: number | null;
+  /// Where the call has its result and the engine does not hold it, the try of a round whose message gave the result;
+  /// left out where the engine holds it, or no try was given it yet.
+  sentIn?: TryOf | null;
   /// How long a call of a tool took, or has taken so far while it has no result, against the line of the calls of its
   /// tool as it stood when it was made.
   time: Against | null;
   /// How long the result of a call of a tool is, in bytes, against the line of the results of the calls of its tool as
   /// it stood when it was made; none while it has no result.
   size: Against | null;
+}
+
+/// A try of a round of a run, the round's first being one and the try's first in its round being one.
+export interface TryOf {
+  run: number;
+  round: number;
+  attempt: number;
 }
 
 export type RunEnd =

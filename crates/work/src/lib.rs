@@ -19,6 +19,7 @@ pub mod conversation;
 pub mod filled;
 pub mod flows;
 pub mod gave;
+pub mod made_again;
 pub mod measured;
 pub mod observations;
 pub mod remark;
@@ -31,6 +32,7 @@ pub use began_on::BeganOn;
 pub use filled::{Fill, FillFault, Filled};
 pub use flows::{OnFlow, Read, Version, version_of};
 pub use gave::{Gave, VERSION};
+pub use made_again::MadeAgain;
 pub use measured::{BesideKind, ForkBegan, Forked, Measured, Measures, Pinged, SpentBeside, unended_forks};
 pub use observations::Observed;
 pub use remark::Remark;
@@ -57,8 +59,13 @@ pub struct Work {
     pub back: BTreeMap<(RunId, usize), Back>,
     /// What each halt is.
     pub halts: BTreeMap<HaltId, Halt>,
-    /// The result of each halt that has one.
+    /// The result of each halt that has one, but of a call of a tool whose results are not kept once the work was read
+    /// from the store again: the records keep no text of those, which is held here only from the call's answer on, for
+    /// the rounds given it (module [`made_again`]).
     pub results: BTreeMap<HaltId, String>,
+    /// Each call that had its result and was made again, because the work did not hold its result, in order (module
+    /// [`made_again`]).
+    pub made_again: Vec<MadeAgain>,
     /// What each round that ended took, by its run and its number in the run, the first being one.
     pub spent: BTreeMap<(RunId, usize), Spent>,
     /// When each thing that happened was taken, in order: the first place given to its entries, and the time.
@@ -193,6 +200,7 @@ impl Work {
             back,
             halts,
             results,
+            made_again,
             spent,
             moments,
             sessions,
@@ -226,6 +234,7 @@ impl Work {
             back: back.clone(),
             halts: halts.clone(),
             results: results.clone(),
+            made_again: made_again.clone(),
             spent: spent.clone(),
             moments: moments.clone(),
             sessions: sessions.clone(),
@@ -323,6 +332,7 @@ impl Work {
             .chain(self.kept_time.iter().map(|k| k.at))
             .chain(self.talked.iter().map(|t| t.at))
             .chain(self.remarks.iter().map(|r| r.at))
+            .chain(self.made_again.iter().map(|m| m.at))
     }
 
     /// When the entry at this place was added: the time of the thing that happened it belongs to. A place after the

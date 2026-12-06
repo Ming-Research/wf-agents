@@ -14,8 +14,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work::timed::{Base, Job, Picked, Reading, Short, ShortHow, ShortOfTime, Source, Step, Test};
 use work::{
-    Acted, BeganOn, Filled, ForkBegan, Forked, KeptTime, LaunchId, LeftBehind, Measured, Measures, Merged, Moment,
-    Observed, OnFlow, Pinged, Pulled, Ran, RanOn, Remark, SaidSession, Session, Spent, Talked, Time, Timed, Took, Work,
+    Acted, Ask, BeganOn, Filled, ForkBegan, Forked, Halt, KeptTime, LaunchId, LeftBehind, MadeAgain, Measured,
+    Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn, Remark, SaidSession, Session, Spent,
+    Talked, Time, Timed, Took, Work,
 };
 
 use crate::{Divergence, Entry, Fault, WorkNumber, cached, execute};
@@ -515,6 +516,17 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     })?
     .into_iter()
     .collect();
+    out.made_again = rows(
+        db,
+        "SELECT at, halt FROM made_again WHERE work = ?1 ORDER BY at",
+        w,
+        |row| {
+            Ok(MadeAgain {
+                at: Seq(row.get(0)?),
+                halt: HaltId(row.get(1)?),
+            })
+        },
+    )?;
 
     out.spent = rows(
         db,
@@ -1036,9 +1048,11 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     Ok(out)
 }
 
-/// Keeps what the given work has that the store does not hold yet; or, where what the store holds is not where the
-/// given work begins, keeps nothing and says where. Everything is checked before anything is written.
-pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<(), Fault> {
+/// Keeps what the given work has that the store does not hold yet, but the text of a result of a call of a tool that
+/// `not_kept` names, which the work holds in memory alone (crate `work`, module `made_again`); or, where what the store
+/// holds is not where the given work begins, keeps nothing and says where. Everything is checked before anything is
+/// written.
+pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work, not_kept: &BTreeSet<String>) -> Result<(), Fault> {
     let w = work.0;
     // What the store holds is read as the given work was, through the readings of its moves, so that like is compared
     // with like: the store keeps every name as it was recorded.
@@ -1093,6 +1107,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
     let back = gained("back", &held.back, &given.back, round_entry)?;
     let calls = gained("halts", &held.halts, &given.halts, |c| Entry::Halt(*c))?;
     let results = gained("results", &held.results, &given.results, |c| Entry::Halt(*c))?;
+    let results = (results.into_iter()).filter(|(call, _)| !of_tool_not_kept(given, **call, not_kept));
+    let made_again = grown("made_again", &held.made_again, &given.made_again, |m| Entry::At(m.at))?;
     let spent = gained("spent", &held.spent, &given.spent, round_entry)?;
     let moments = grown("moments", &held.moments, &given.moments, |m| Entry::At(m.from))?;
     let acted = gained("acted", &held.acted, &given.acted, |place| Entry::At(*place))?;
@@ -1424,6 +1440,13 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
             db,
             "INSERT INTO results (work, halt, result) VALUES (?1, ?2, ?3)",
             params![w, call.0, result],
+        )?;
+    }
+    for m in made_again {
+        execute(
+            db,
+            "INSERT INTO made_again (work, at, halt) VALUES (?1, ?2, ?3)",
+            params![w, m.at.0, m.halt.0],
         )?;
     }
     for ((run, round), s) in spent {
@@ -1815,6 +1838,11 @@ fn gained<'a, K: Ord, V: PartialEq>(
         }
     }
     Ok(given.iter().filter(|(k, _)| !held.contains_key(k)).collect())
+}
+
+/// Whether the call is of a tool whose results are not kept: one of the names in `not_kept`.
+fn of_tool_not_kept(work: &Work, call: HaltId, not_kept: &BTreeSet<String>) -> bool {
+    matches!(work.halts.get(&call), Some(Halt::Asked(Ask::Tool { name, .. })) if not_kept.contains(name))
 }
 
 fn round_entry(&(run, round): &(RunId, usize)) -> Entry {

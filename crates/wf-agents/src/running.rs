@@ -171,6 +171,12 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 return ExitCode::FAILURE;
             }
         };
+        // The store keeps no text of a result of a tool whose file says its results are not kept: the records keep that
+        // each call was answered, and when. A script reads no tool's file, and its store keeps every result.
+        let store = match &with {
+            Read::Settings(_, beside, _) => store.not_keeping_results_of(beside.results_not_kept()),
+            Read::Script(_) => store,
+        };
         let levels = match &with {
             Read::Script(_) => script_levels(),
             Read::Settings(settings, ..) => match settings.levels() {
