@@ -319,6 +319,7 @@ fn starting(item: Item) -> Round {
         lines: Default::default(),
         known_tests: Default::default(),
         account: None,
+        named_items: Default::default(),
     }
 }
 
@@ -377,6 +378,7 @@ fn checking(item: Item, kept: Work) -> Round {
         lines: Default::default(),
         known_tests: Default::default(),
         account: None,
+        named_items: Default::default(),
     }
 }
 
@@ -809,6 +811,7 @@ fn merging(head: &str) -> Round {
         lines: Default::default(),
         known_tests: Default::default(),
         account: None,
+        named_items: Default::default(),
     }
 }
 

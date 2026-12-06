@@ -1709,6 +1709,7 @@ impl Service {
                 lines,
                 known_tests,
                 account: self.account_in_use(),
+                named_items: BTreeMap::new(),
             };
             Ok((round, spec.kind))
         };
@@ -1719,7 +1720,8 @@ impl Service {
                 number,
                 given,
             } => {
-                let (round, kind) = round(*run, cell, *number, given.clone())?;
+                let (mut round, kind) = round(*run, cell, *number, given.clone())?;
+                round.named_items = self.named_items(now, &round);
                 let reply = RoundReply::new(work, *run, self.to.clone());
                 self.rounds(kind).give(round, reply);
             }
@@ -1896,6 +1898,28 @@ impl Service {
             }
         }
         Ok(None)
+    }
+
+    /// What the round is given after each version new to its cell that names an item ([`Round::named_items`]): each
+    /// item the versions name, whole, as the view `item` of [`LOOK`] gives it to the round's work at `now`, worked out
+    /// here as the round is handed out, since only the loop holds the driver it is worked out from; an item several
+    /// versions name once, at the latest of them ([`context::named_items`]). The store keeps the versions alone, and
+    /// the round's message what it was given. None where the carriers have nothing that works out the views, as they
+    /// then answer no call of [`LOOK`] either.
+    fn named_items(&self, now: Time, round: &Round) -> BTreeMap<(BlockId, Seq), String> {
+        let Some(views) = self.carriers.views.as_ref() else {
+            return BTreeMap::new();
+        };
+        let asking = (round.work, round.item.project.as_deref());
+        let named = context::named_items(&round.flow, &round.kept, round.run, round.number);
+        (named.into_iter())
+            .filter_map(|(version, item)| {
+                // The engine writes an item's number alone in the place of the item, so a version that names one names
+                // it so; one that names it otherwise names no item there is, and is given as it is.
+                let item = ItemNumber::from_written(&item)?;
+                Some((version, views.item(&self.driver, now, asking, item)))
+            })
+            .collect()
     }
 
     /// Asks the fork a call of the tool `fork` asks for, in a task of its own, which answers the call once the fork

@@ -25,7 +25,7 @@ use driver::{Driver, Kept};
 use flow::agents::{Tool, ViewBounds, fill};
 use serde_json::{Map, Value};
 use service::{HostRead, Levels};
-use store::WorkNumber;
+use store::{ItemNumber, WorkNumber};
 use work::{Actor, Time};
 
 use crate::works::{Halt, Maker, Now, Obstacle, Pauser, Summary, Waited, actor_of};
@@ -177,6 +177,13 @@ impl service::Views for Looking {
             out.push_str(&line);
         }
         out
+    }
+
+    // The request of the view `item` alone, as a cell would ask it: the result begins with the moment it was worked
+    // out, and the view keeps its bound and its notes of what is cut.
+    fn item(&self, driver: &Driver, now: Time, asking: (WorkNumber, Option<&str>), item: ItemNumber) -> String {
+        let request = serde_json::json!([{ "item": item.0 }]);
+        service::Views::look(self, driver, now, asking, &request.to_string(), None)
     }
 }
 

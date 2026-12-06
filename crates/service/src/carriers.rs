@@ -23,12 +23,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use decide::run::Failure;
-use decide::{BlockId, End, HaltId, Hindrance, Outsider, Pauser, RunId};
+use decide::{BlockId, End, HaltId, Hindrance, Outsider, Pauser, RunId, Seq};
 use driver::history::Lines;
 use driver::{Accounts, Along, Found, Going, Instead, Limit, Policy, Said, Under};
 use engine::{Came, Event};
 use flow::{CellSpec, Compiled, Kind};
-use store::{AccountKind, Item, WorkNumber};
+use store::{AccountKind, Item, ItemNumber, WorkNumber};
 use tokio::sync::{mpsc, oneshot, watch};
 use work::{Fill, Given, Left, Measures, RanOn, Spent, Time, Took, Why, Work};
 
@@ -693,9 +693,9 @@ pub trait Tools: Send + Sync {
 pub const LOOK: &str = "look";
 
 /// What works out the views a call of the tool [`LOOK`] asks for: the items, their works, questions and talks as the
-/// owner's page works them out, from the driver as the loop holds it. It is given to the loop by the program that wires
-/// the carriers, which has the page's code, so that `service` depends on none of it (principle
-/// `dependencies-one-way`).
+/// owner's page works them out, from the driver as the loop holds it; and, by the same view, each item a round is given
+/// after a version that names it ([`Round::named_items`]). It is given to the loop by the program that wires the
+/// carriers, which has the page's code, so that `service` depends on none of it (principle `dependencies-one-way`).
 ///
 /// It is called inside the loop, between two things it takes, and returns at once: it reads the driver, the
 /// observations among it, which the driver reads on its store's own connection, and what the loop gives it, and changes
@@ -718,6 +718,12 @@ pub trait Views: Send + Sync {
         input: &str,
         host: Option<&HostRead>,
     ) -> String;
+
+    /// The item of this number whole, as a call of [`LOOK`] that asks its view `item` alone gives it to the work
+    /// `asking`, whose item is of the project it names, worked out from `driver` at `now`: what a round is given after
+    /// a version new to its cell that names the item ([`Round::named_items`]). An item there is none of is said so, as
+    /// the view says it.
+    fn item(&self, driver: &driver::Driver, now: Time, asking: (WorkNumber, Option<&str>), item: ItemNumber) -> String;
 }
 
 /// What looks at the network while the rounds of a service wait for it to be reached: whether the service, the agents'
@@ -1158,6 +1164,12 @@ pub struct Round {
     /// The account the round runs under: the one in use as it was handed out, every try of it running under it. Where
     /// none was, the round fails as its credential cannot be given (decision no-default-credential).
     pub account: Option<Account>,
+    /// Of each version the round is given that is new to its cell and names an item (`names_item`), by the block and
+    /// the version's place, the item whole, as the view `item` of [`LOOK`] gave it to the round's work as the loop
+    /// handed the round out, which the round is given after the version (`context::with_items`); an item several such
+    /// versions name stands at the latest of them alone (`context::named_items`). Empty for a round handed out to be
+    /// stopped or told, and for one of a cell given no such datum.
+    pub named_items: BTreeMap<(BlockId, Seq), String>,
 }
 
 /// A call of a run that a tool answers, to make or to withdraw.

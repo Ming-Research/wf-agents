@@ -59,6 +59,14 @@ impl service::Views for Asked {
         self.calls.lock().expect("the calls").push(call);
         format!("Views of {input} for {work}, of {project:?}, which the driver holds: {held}.")
     }
+
+    // The trial flow has no datum whose versions name an item, so no round of it is given one.
+    fn item(&self, _: &driver::Driver, _: Time, asking: (WorkNumber, Option<&str>), item: store::ItemNumber) -> String {
+        panic!(
+            "the views of {item} are asked for {}, whose flow names no item",
+            asking.0
+        )
+    }
 }
 
 /// What the host of the trial's project says where the views of `look` read it, and each read the acts asked of it,

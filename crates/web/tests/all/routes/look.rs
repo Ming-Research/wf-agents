@@ -303,6 +303,47 @@ fn an_item_of_another_project_gives_no_talk_and_says_so() {
     );
 }
 
+// The item a round is given after an entry that names it is the view `item` alone, as a call of `look` asking it gives
+// it to the round's work at that moment: of the work's own project, with its talk; of another project, without it,
+// saying so. Fails where it differs from what the tool gives, or gives another project's talk.
+#[test]
+fn an_item_named_by_an_entry_is_given_as_the_view_gives_it_to_the_asking_works_project_or_to_another() {
+    let (_dir, mut driver) = opened();
+    let trial = home(&mut driver, "trial");
+    let (a, work) = add(
+        &mut driver,
+        ("Write the greeting", "trial", "Greet the user, please."),
+        &[trial],
+        &[],
+    );
+    let said = engine::Event::Talked {
+        who: work::talk::Who::Owner,
+        after: 0,
+        text: "Keep this between us.".to_string(),
+    };
+    happened(&mut driver, START + S, work, said);
+    let looking = looking(|_| {});
+    let now = START + 10 * S;
+    let request = serde_json::json!([{ "item": a.0 }]).to_string();
+    let given = |project: &str| looking.item(&driver, work::Time(now), (WorkNumber(1), Some(project)), a);
+    for project in ["trial", "other"] {
+        assert_eq!(
+            given(project),
+            look(&driver, &looking, now, project, &request),
+            "{project}"
+        );
+    }
+    let own = given("trial");
+    assert!(own.starts_with("Worked out at 2026-11-10T00:00:10Z."), "{own}");
+    assert!(own.contains("Keep this between us."), "{own}");
+    let not_own = "Its talk and the remarks on its questions are not given: it is of another project.";
+    let other = given("other");
+    assert!(
+        other.contains(not_own) && !other.contains("Keep this between us."),
+        "{other}"
+    );
+}
+
 // A text past the bound of its view is cut, saying how many bytes are left and the view that gives the rest; asked by
 // that view, the next piece goes on where the first ended, and the pieces together are the version whole. Fails where a
 // piece passes the bound, where a byte is lost or given twice between pieces, or where a cut says a wrong count.

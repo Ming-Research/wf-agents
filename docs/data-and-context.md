@@ -161,6 +161,12 @@ new session lacks it.
     is given the same way, with the file that holds the whole result. The records hold every version whole, and each
     test's output whole.
 
+    An entry may name an item, as each entry of the owner's words in the talks of a project's items does. Where the
+    datum's file says so (`names_item`), a round given an entry new to its cell is given the item whole after the
+    entry, in the entry's fence, as the view `item` of the tool `look` gives it at the moment the engine's loop hands
+    the round out; an item that several such entries of the round name is given once, after the latest of them. The
+    records keep the entry alone, and the round's message keeps what the round was given.
+
 18. The kind belongs to a cell's datum, not to the data: two cells may take the same data in different kinds.
 
 19. Where several data are new in one round, each is filled by its own kind, and none changes how another is filled.

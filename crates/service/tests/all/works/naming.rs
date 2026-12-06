@@ -1,0 +1,311 @@
+//! A round given entries new to its cell of a datum whose entries each name an item (`names_item`), as the owner's
+//! words in the talks of a project's items do, is given each item whole after the entry: the loop works it out through
+//! what works out the views of `look` (`service::Views`), as it hands the round out, since only the loop holds the
+//! driver; and the carrier puts it after the entry in the round's message (crate `context`, `with_items`). The views
+//! here are the test's, which say what they were asked and what the driver held of the item as they were asked; the
+//! page's are tested with the page's code (crate `web`, `routes::look`).
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use decide::{BlockId, Seq};
+use driver::NewItem;
+use driver::entries::TALKS;
+use engine::{Came, Event};
+use flow::{Compiled, Has, Source};
+use service::{
+    Act, Carriers, Clock, HostRead, Inbox, Message, Round, RoundReply, Rounds, Scripted, Service, TokioClock, Views,
+};
+use store::{ItemNumber, Store, WorkNumber};
+use work::talk::Who;
+use work::{Spent, Time};
+
+use crate::works::{START, act_on, add_to, new_item, slots, trial_flow};
+
+/// The flow of a project's architect, as far as these tests need it: its items stand at a root, and its one cell, an
+/// agent's, watches the owner's words in the talks of the project's items, defined by the repository's file beside the
+/// flows, whose entries each name an item.
+fn keeper() -> Compiled {
+    let flow = r#"
+        name = "keeper"
+        root = true
+        order = ["keep"]
+        data = ["talks"]
+        [limits]
+        runs = 3
+        returns = 2
+        calls = 3
+    "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/kept.toml", "shown = true\n"),
+        (
+            "../data/talks.toml",
+            include_str!("../../../../../flow/data/talks.toml"),
+        ),
+    ];
+    let keep = r#"
+        title = "Keep the items"
+        kind = "agent"
+        effort = "high"
+        line = "main"
+        task = "Keep the items."
+        watches = ["talks"]
+        outputs = ["kept"]
+
+        [kinds]
+        talks = { latest_entries = 20 }
+    "#;
+    let source = Source {
+        flow: flow.to_string(),
+        cells: test_support::texts(&[("keep", keep)]),
+        files: test_support::texts(&parts),
+    };
+    let has = Has {
+        sources: [TALKS.to_string()].into(),
+        texts: driver::texts(),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the flow of the architect compiles")
+}
+
+/// Rounds that keep each round they are given, with its reply, and end none until the test ends it.
+#[derive(Default)]
+struct Kept {
+    given: Mutex<Vec<(Round, RoundReply)>>,
+}
+
+impl Kept {
+    /// The round given last for the work, taken out with its reply.
+    fn take(&self, work: WorkNumber) -> (Round, RoundReply) {
+        let mut given = self.given.lock().expect("the rounds given");
+        let at = (given.iter())
+            .rposition(|(round, _)| round.work == work)
+            .unwrap_or_else(|| panic!("no round of {work} is given"));
+        given.remove(at)
+    }
+
+    /// How many rounds are given and not yet taken out.
+    fn count(&self) -> usize {
+        self.given.lock().expect("the rounds given").len()
+    }
+}
+
+impl Rounds for Kept {
+    fn give(&self, round: Round, reply: RoundReply) {
+        self.given.lock().expect("the rounds given").push((round, reply));
+    }
+
+    fn stop(&self, _: Round, reply: RoundReply) {
+        reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING);
+    }
+}
+
+/// An item as the views were asked it: the work that asked, its project, the time, the item, and how many messages
+/// the item's talk held in the driver as they were asked.
+type Asked = (WorkNumber, Option<String>, Time, ItemNumber, u64);
+
+/// Views that give an item as a text that says what they were asked and what the driver held, and keep it.
+#[derive(Default)]
+struct Shown {
+    asked: Mutex<Vec<Asked>>,
+}
+
+/// What [`Shown`] gives of an item it was asked.
+fn shown((work, project, now, item, said): &Asked) -> String {
+    format!(
+        "{item} for {work} of {project:?} at {}, its talk at message {said}.",
+        now.0
+    )
+}
+
+impl Views for Shown {
+    fn reads_host(&self, _: &str) -> bool {
+        false
+    }
+
+    fn look(
+        &self,
+        _: &driver::Driver,
+        _: Time,
+        asking: (WorkNumber, Option<&str>),
+        _: &str,
+        _: Option<&HostRead>,
+    ) -> String {
+        panic!("{} calls no tool", asking.0)
+    }
+
+    fn item(&self, driver: &driver::Driver, now: Time, asking: (WorkNumber, Option<&str>), item: ItemNumber) -> String {
+        let said = (driver.works().find(|kept| kept.item.number == item)).map(|kept| work::talk::latest(kept.work));
+        let asked = (
+            asking.0,
+            asking.1.map(str::to_string),
+            now,
+            item,
+            said.expect("the item is held"),
+        );
+        let text = shown(&asked);
+        self.asked.lock().expect("the items asked").push(asked);
+        text
+    }
+}
+
+/// A loop over a new store with the flow of the architect and the trial flow, whose rounds are kept, and whose views
+/// are [`Shown`].
+struct Opened {
+    _dir: tempfile::TempDir,
+    service: Service,
+    inbox: Inbox,
+    clock: Arc<TokioClock>,
+    rounds: Arc<Kept>,
+    views: Arc<Shown>,
+}
+
+fn opened() -> Opened {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let (rounds, views) = (Arc::new(Kept::default()), Arc::new(Shown::default()));
+    let carriers = Carriers {
+        agents: rounds.clone(),
+        acts: rounds.clone(),
+        tools: Arc::new(Scripted::new(Default::default())),
+        outside: Arc::new(Scripted::new(Default::default())),
+        host: None,
+        slots: slots(),
+        engine_project: Scripted::ENGINE_PROJECT.to_string(),
+        children: None,
+        tokens: Arc::new(service::KeptTokens::new()),
+        halts: Scripted::halts(),
+        tests_tool: None,
+        fork_tool: None,
+        views: Some(views.clone()),
+    };
+    let clock = Arc::new(TokioClock::new(START));
+    let (service, inbox) = Service::open(
+        Box::new(store),
+        vec![keeper(), trial_flow()],
+        carriers,
+        clock.clone(),
+        driver::Launch::new("test"),
+    )
+    .unwrap();
+    Opened {
+        _dir: dir,
+        service,
+        inbox,
+        clock,
+        rounds,
+        views,
+    }
+}
+
+/// The owner says this in the work's item's talk, having read it to the message numbered `after`.
+fn says(service: &mut Service, work: WorkNumber, after: u64, text: &str) {
+    let act = Act::Talk {
+        who: Who::Owner,
+        after,
+        text: text.to_string(),
+    };
+    let (acted, taken) = act_on(service, work, act);
+    assert!(acted.is_ok() && taken.is_ok(), "the owner's words are taken");
+}
+
+/// The owner lets the work on.
+fn lets_on(service: &mut Service, work: WorkNumber) {
+    let (acted, taken) = act_on(service, work, Act::Resume { why: None });
+    assert!(acted.is_ok() && taken.is_ok(), "the work is let on");
+}
+
+/// The places of the versions of the owner's words in the talks that the work holds, in order.
+fn entries(service: &Service, work: WorkNumber) -> Vec<Seq> {
+    let kept = service.driver().work(work).expect("the work is held");
+    let versions = decide::versions(&kept.work.records);
+    (versions.get(&BlockId::from(TALKS)).into_iter().flatten())
+        .map(|v| v.at)
+        .collect()
+}
+
+// Reads: the owner speaks twice in an item's talk and once in the root's while the architect's work is paused; let on,
+// its round is given each item whole after the latest entry that names it, as the views gave it to the architect's
+// work and its project at the moment the round was handed out, with the item's talk as the driver held it then; the
+// item two entries name is given once. Once the round dealt with them, the owner speaks again, and the next round is
+// given the item after the new entry alone, worked out anew. A round of a cell given no such datum is given no item.
+// Fails where an item is given twice, at an entry that is not the latest naming it, as it stood before the round was
+// handed out, or again with an entry the cell has dealt with.
+#[tokio::test(start_paused = true)]
+async fn a_round_given_new_entries_that_name_items_is_given_each_item_once_as_it_stands_as_the_round_is_handed_out() {
+    let mut opened = opened();
+    let service = &mut opened.service;
+    let root = NewItem {
+        title: "Keep the items".to_string(),
+        level: "1".to_string(),
+        project: "trial".to_string(),
+        flow: "keeper".to_string(),
+        root: true,
+        ..NewItem::default()
+    };
+    let (root, keeping) = add_to(service, root);
+    let (item, greeting) = add_to(
+        service,
+        NewItem {
+            under: vec![root],
+            ..new_item("Greet the user", &[])
+        },
+    );
+    says(service, greeting, 0, "Is this the right order?");
+    says(service, greeting, 1, "And the title?");
+    says(service, keeping, 0, "What comes first?");
+    assert_eq!(opened.rounds.count(), 0, "the architect's work is paused");
+    tokio::time::advance(Duration::from_secs(60)).await;
+    let handed = opened.clock.now().expect("the clock reads");
+    lets_on(service, keeping);
+    let (round, reply) = opened.rounds.take(keeping);
+    let talks = entries(service, keeping);
+    assert_eq!(talks.len(), 3, "an entry for each message");
+    let project = Some("trial".to_string());
+    let expected = BTreeMap::from([
+        (
+            (BlockId::from(TALKS), talks[1]),
+            shown(&(keeping, project.clone(), handed, item, 2)),
+        ),
+        (
+            (BlockId::from(TALKS), talks[2]),
+            shown(&(keeping, project.clone(), handed, root, 1)),
+        ),
+    ]);
+    assert_eq!(round.named_items, expected);
+    assert_eq!(
+        opened.views.asked.lock().unwrap().len(),
+        2,
+        "each item is worked out once"
+    );
+
+    // The round deals with every entry it was given; the loop takes what came before its end, and then its end.
+    reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING);
+    loop {
+        let message = opened.inbox.recv().await.expect("the round's end");
+        let ended = matches!(
+            &message,
+            Message::Happened { work, event: Event::Returned { .. } } if *work == keeping
+        );
+        service.take(message).expect("the loop takes it");
+        if ended {
+            break;
+        }
+    }
+    tokio::time::advance(Duration::from_secs(60)).await;
+    says(service, greeting, 2, "Keep it short.");
+    let again = opened.clock.now().expect("the clock reads");
+    let (round, _reply) = opened.rounds.take(keeping);
+    let talks = entries(service, keeping);
+    let expected = BTreeMap::from([(
+        (BlockId::from(TALKS), talks[3]),
+        shown(&(keeping, project, again, item, 3)),
+    )]);
+    assert_eq!(round.named_items, expected);
+
+    lets_on(service, greeting);
+    let (round, _reply) = opened.rounds.take(greeting);
+    assert!(round.named_items.is_empty(), "{:?}", round.named_items);
+}
