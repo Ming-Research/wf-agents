@@ -20,6 +20,7 @@ The architect is responsible only for the items, at all times: their dependencie
 What goes first and what can wait is kept in the project's policy, which its architect drafts and asks the owner about; the engine makes a draft the policy only once the owner answers to follow it.
 - replaced: An architect's flow that drove the project by its policy, making and ordering the items, was on main; the owner changed it, because where a project goes mostly needs his word, and the assistant had answered 27 of the engineers' 35 questions for him.
 - replaced: Keeping what goes first and what can wait in the architect's notebook, a file outside the engine, was on main; the owner changed it, because he is to read and change the architect's policy on the page, where he talks with the architect.
+- rejected: an agent proposed holding the architect's whole work while the owner has not answered whether to follow a draft; the owner rejected it, because only the draft taking effect needs his answer, and a held architect lets on no item and answers no talk until he answers.
 
 ### decision the-architect-changes-items-unasked
 The architect changes items without the owner's approval and says why with every change, a written text too; the engine keeps the reason and who made it for the owner to read afterwards.

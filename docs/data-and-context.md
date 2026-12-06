@@ -413,9 +413,9 @@ new session lacks it.
     work (design document `the-architect-in-the-flow`). S1 Start, an act of the engine's, watches `start` and writes
     `place`. L1 Learn the project watches `start` and `session`, reads `policy`, `notes`, `place`, `main` and `tree`,
     and writes `notes` and `policy_change`. P1 Draft the policy watches `policy_change` and its questions and words,
-    reads `policy`, `notes` and `policy_draft`, and writes `policy_draft` and the question `follow`, which it waits for.
-    P2 The policy takes effect, an act of the engine's, runs on a new `policy_draft` where the owner answered "follow"
-    to that question about it, and writes the draft as `policy`. K1 Keep the items watches `happened`, `talks`,
+    reads `policy`, `notes` and `policy_draft`, and writes `policy_draft` and the question `follow`, which it does not
+    wait for. P2 The policy takes effect, an act of the engine's, runs on a new `policy_draft` where the owner answered
+    "follow" to that question about it, and writes the draft as `policy`. K1 Keep the items watches `happened`, `talks`,
     `architects` and `policy`, reads `notes` and `main`, and writes `notes` and `policy_change`. Every agent's cell is
     given P1's questions and words (33, 35): the questions that stand and those answered since the cell last ran, and
     the latest twenty entries of the words, so that a work that never ends is not given more of them each round.

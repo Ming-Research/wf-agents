@@ -29,8 +29,8 @@ architects = """Another project's architect wrote to you: read the items it name
 policy = """The policy changed: look at the items the change touches, and pause, let on or move them as the policy now says."""
 
 # A record of entries is given as the entries new to the cell since it last worked from it, every one up to a bound,
-# so that none piles up unread while the cell does not run, as while P1's question waits for the owner, and a work that
-# never ends is still not given more each round. Where more are new than the bound, the round is told how many earlier
+# so that none piles up unread while the cell does not run, as while the work is paused, and a work that never ends is
+# still not given more each round. Where more are new than the bound, the round is told how many earlier
 # ones are left out and that `version` gives each. What happened is short, one line an entry; the owner's words come
 # with the item whole, and another architect's words may be long, so their bounds are lower.
 [kinds]

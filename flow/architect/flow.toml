@@ -9,8 +9,8 @@ name = "architect"
 root = true
 
 # The order of the walk, from the first cell to the one that keeps the items. The stages are Start, Learn, Policy and
-# Keep. The walk goes from the first cell, so a new session runs L1 before K1 goes on, and P1 and P2 run before K1 while
-# the policy is being changed.
+# Keep. The walk goes from the first cell, so a new session runs L1 before K1 goes on, P1 runs before K1 when a change
+# of the policy is asked for, and P2 runs before K1 once the owner answers to follow the draft.
 order = ["S1", "L1", "P1", "P2", "K1"]
 
 # The engine's own data this flow uses, each defined once in `../data/`; a datum each cell has its own of, in
@@ -20,9 +20,9 @@ order = ["S1", "L1", "P1", "P2", "K1"]
 data = ["start", "main", "tree", "session", "happened", "talks", "architects"]
 
 # What the item's card shows the owner of the work, in this order: what the work does now and the rounds it ran; the
-# policy and, while P1 waits, its draft, its question and the owner's words to it; the notes, which the architect keeps
-# for its own use and the owner reads (principle what-an-agent-keeps-is-readable); and the item's talk. The page shows
-# what this names, and names no datum of its own.
+# policy and, while P1's question is not answered, its draft, its question and the owner's words to it; the notes,
+# which the architect keeps for its own use and the owner reads (principle what-an-agent-keeps-is-readable); and the
+# item's talk. The page shows what this names, and names no datum of its own.
 card = ["@now", "@rounds", "policy", "policy_draft", "p1_questions", "p1_words", "notes", "@talk"]
 
 # The engine's tools every agent cell of the flow may ask for, each defined once in `../agents/tools/`. The form of a
