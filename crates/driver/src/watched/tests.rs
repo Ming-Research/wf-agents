@@ -419,7 +419,10 @@ fn paused(waits_for: Vec<u64>) -> Work {
 // work is worked out again, and nothing is told, as nothing came to be. The time a call takes is printed (run the test
 // with `--no-capture` to read it); no time fails it, as a shared machine's time says nothing of the code, and a cost
 // that grows with the works shows as more than the one work worked out again. Measured in CI on 2026-12-06: 2.3 ms a
-// call on average. Fails where more than the one work that changed is worked out again in a call.
+// call on average. Ten calls, each changing another of the last ten works, hold that as well as more would: the hundred
+// calls the test made at first took about 230 ms at that rate (worked out, not measured), past the limit for one test
+// run before every merge (`test_too_long` of the declaration, 200 ms). Fails where more than the one work that changed
+// is worked out again in a call.
 #[test]
 fn working_out_what_an_architect_watches_reads_again_only_the_work_that_changed() {
     let dir = tempfile::tempdir().expect("a directory for the store");
@@ -467,10 +470,10 @@ fn working_out_what_an_architect_watches_reads_again_only_the_work_that_changed(
         .notice(now, &mut todos)
         .expect("the first call works the set out");
     assert_eq!(driver.watched["one"].ended.len(), ENDED as usize);
-    const CALLS: u64 = 100;
+    const CALLS: u64 = 10;
     let (mut longest, mut total) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
     for call in 0..CALLS {
-        let changed = WorkNumber(WORKS + 1 - call % 10);
+        let changed = WorkNumber(WORKS + 1 - call);
         driver.works.get_mut(&changed).expect("the work is held").revision = crate::next_revision();
         WORKED_OUT.with(|worked_out| worked_out.set(0));
         let began = std::time::Instant::now();
