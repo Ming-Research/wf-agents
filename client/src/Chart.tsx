@@ -84,8 +84,9 @@ function keyOf(chosen: NonNullable<Chosen>): string | null {
 }
 
 /// What a kind of what a cell is given is drawn with inside the ring of `reads`: the latest version, the last and the
-/// latest, every version, the latest so many entries by their count, the open and newly answered questions.
-const KIND_SIGNS: Record<Exclude<InputKind, { latestEntries: number }>, string> = {
+/// latest, every version, the latest so many entries by their count, the entries new to the cell by their count after
+/// a plus, the open and newly answered questions.
+const KIND_SIGNS: Record<Exclude<InputKind, object>, string> = {
   latest: '1',
   lastAndLatest: '2',
   all: '+',
@@ -94,7 +95,8 @@ const KIND_SIGNS: Record<Exclude<InputKind, { latestEntries: number }>, string> 
 
 /// The sign of a kind inside the ring of `reads`.
 function kindSign(kind: InputKind): string {
-  return typeof kind === 'object' ? String(kind.latestEntries) : KIND_SIGNS[kind];
+  if (typeof kind !== 'object') return KIND_SIGNS[kind];
+  return 'latestEntries' in kind ? String(kind.latestEntries) : `+${kind.newEntries}`;
 }
 
 /// A mark of the chart, drawn in a box of 24 units at the mark's size; what it draws past its box, as an arrow, shows.

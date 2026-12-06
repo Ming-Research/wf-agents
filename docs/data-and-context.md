@@ -117,7 +117,7 @@ new session lacks it.
 
 ## The kinds of what a cell is given
 
-17. Each datum a cell watches or reads is given in one of five kinds, which says what the context must hold of it when
+17. Each datum a cell watches or reads is given in one of six kinds, which says what the context must hold of it when
     the cell runs.
 
     - **The latest.** Only the latest version.
@@ -128,13 +128,18 @@ new session lacks it.
       and its questions are, the latest so many versions, as many as the cell's file writes with the kind
       (`{ latest_entries = 20 }`), or every one where there are fewer: so that a work that never ends is not given
       more each round. Which data are records of entries their files say (`records_entries`).
+    - **The new entries.** Of a record of entries, each version later than the one the cell last worked from, up to as
+      many as the cell's file writes with the kind (`{ new_entries = 100 }`): the latest of them where more are new,
+      the round being told how many earlier ones are left out, by their numbers, and that the tool `version` gives
+      each. So a cell that deals with every entry, as the architect's does with what happened in its project, is given
+      each one, however many came while it did not run, and is never given one it already worked from.
     - **The open and newly answered questions.** Of a cell's questions, the latest version of each question that
       stands with no answer, and of each answered since the version the cell last worked from, its latest version and
       the answer. A question answered before that version, and one withdrawn, are not given.
 
-    The last three are filled alike: each version the kind gives that the session lacks, whole. The compiler refuses
-    the latest entries of a datum that is no record of entries, and the open and newly answered questions of a datum
-    that is no cell's questions.
+    The last four are filled alike: each version the kind gives that the session lacks, whole. The compiler refuses
+    the latest entries and the new entries of a datum that is no record of entries, and the open and newly answered
+    questions of a datum that is no cell's questions.
 
     At a cell's first round there is no version it last worked from, and a datum of the second kind is filled as its
     latest. Where the session lacks the version the cell last worked from, as one reopened since does, what changed

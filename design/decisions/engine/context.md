@@ -11,7 +11,7 @@ Every round of an agent's cell, the first included, is sent the contents of the 
 - rejected: an agent proposed giving a cell's first round only the names and versions, with the contents read in later rounds; the owner rejected it, because the model has no first round: a cell's first round is only the engine finding the cell by its data.
 
 ### decision a-datum-is-given-in-a-kind-its-cell-chooses
-The engine gives a cell each datum in a kind the cell chooses: its latest, the last worked from and the latest, all, its latest so many entries, or, of questions, those open or newly answered.
+The engine gives a cell each datum in a kind the cell chooses: its latest, the last worked from and the latest, all, so many latest or new entries, or, of questions, those open or newly answered.
 - rejected: an agent proposed that where one datum of a round is of the first kind, the cell redo everything and the other data be given as their latest; the owner rejected it, because each input is filled by its own kind, so a cell may take a dialogue whole and the plan as what changed in it.
 - rejected: the owner proposed giving nearly every cell only what changed in the data it works from; the owner rejected it, because the kinds already do that where a cell works from what changed, and give a dialogue whole and the rest as their latest.
 - replaced: Giving a datum of the second kind as its latest alone where the session lacked the version the cell last worked from was on main; the owner changed it, because a review must see what changed since the version it last reviewed, however its session began.

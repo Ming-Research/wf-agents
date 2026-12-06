@@ -38,7 +38,8 @@ use work::{Ask, Back, Fill, Given, Halt, Why, Work};
 
 use crate::diff;
 use crate::message::{
-    self, By, Datum, Form, HaltHead, Main, NewVersions, Run, Sent, Situation, Standing, Stands, Values, Version,
+    self, By, Datum, Form, HaltHead, LeftOut, Main, NewVersions, Run, Sent, Situation, Standing, Stands, Values,
+    Version,
 };
 use crate::text::as_written;
 use decide::run::Unmet;
@@ -227,6 +228,16 @@ fn entered(
             last: last.map(|at| number_of(block, at)).transpose()?,
             ..Datum::default()
         };
+        // Of a kind that gives the entries new to the cell up to a bound, the earlier new ones the bound leaves out,
+        // which the round is told of by their numbers.
+        let left: Vec<&VersionView> = left_out(given.kind, all, last);
+        if let (Some(first), Some(end)) = (left.first(), left.last()) {
+            datum.left_out = Some(LeftOut {
+                count: left.len(),
+                from: number_of(block, first.at)?,
+                to: number_of(block, end.at)?,
+            });
+        }
         let whole = |at: Seq| {
             vec![Fill::Whole {
                 block: block.clone(),
@@ -572,8 +583,10 @@ pub fn with_items(work: &Work, given_as: &mut Changes, items: &BTreeMap<(BlockId
 }
 
 /// The versions of a datum that a kind giving some of them one after another gives, in order: of `all`, every one; of
-/// `latest_entries`, the latest so many, or every one where there are fewer; of `open_and_newly_answered`, those
-/// [`open_and_newly_answered`] gives. None of a kind that gives the latest or what changed in it.
+/// `latest_entries`, the latest so many, or every one where there are fewer; of `new_entries`, of those later than the
+/// version the cell last worked from, the latest so many, or every one where there are fewer; of
+/// `open_and_newly_answered`, those [`open_and_newly_answered`] gives. None of a kind that gives the latest or what
+/// changed in it.
 fn picks<'v>(
     records: &Records,
     kind: InputKind,
@@ -587,7 +600,31 @@ fn picks<'v>(
             let from = all.len().saturating_sub(count.get() as usize);
             Some(all[from..].iter().collect())
         }
+        InputKind::NewEntries(count) => {
+            let new = new_since(all, last);
+            let from = new.len().saturating_sub(count.get() as usize);
+            Some(new[from..].to_vec())
+        }
         InputKind::OpenAndNewlyAnswered => Some(open_and_newly_answered(records, all, last)),
+    }
+}
+
+/// The versions of a datum later than the version the cell last worked from, in order: every one where it worked
+/// from none.
+fn new_since(all: &[VersionView], last: Option<Seq>) -> Vec<&VersionView> {
+    all.iter().filter(|v| Some(v.at) > last).collect()
+}
+
+/// Of a kind that gives the entries new to the cell up to a bound (`new_entries`), the new ones it leaves out, earlier
+/// than those it gives, in order; none of another kind, and none where the bound leaves none out.
+fn left_out(kind: InputKind, all: &[VersionView], last: Option<Seq>) -> Vec<&VersionView> {
+    match kind {
+        InputKind::NewEntries(count) => {
+            let new = new_since(all, last);
+            let given = new.len().saturating_sub(count.get() as usize);
+            new[..given].to_vec()
+        }
+        _ => Vec::new(),
     }
 }
 

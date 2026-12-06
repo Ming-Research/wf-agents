@@ -485,7 +485,8 @@ pub struct BlockFile {
     pub changed_by: Option<ChangedBy>,
     /// Of a block a source outside the work writes, each version of it is an entry beside those before it, which
     /// replaces none, as a cell's words and its questions are: it is a record of entries, which a cell may be given as
-    /// its latest entries (`latest_entries`). A block that leaves it out is no record.
+    /// its latest entries (`latest_entries`) or as the entries new to the cell (`new_entries`). A block that leaves it
+    /// out is no record.
     #[serde(default)]
     pub records_entries: bool,
     /// Of a block a source outside the work writes, a new version of it is the owner turning to the cells it runs, as
@@ -668,6 +669,11 @@ pub enum InputKind {
     /// The latest so many versions of a record of entries, each an entry beside those before it, as a cell's words
     /// are: so that what a work that never ends gives a round stays bounded.
     LatestEntries(NonZeroU32),
+    /// Of a record of entries, each version new to the cell, later than the one it last worked from, up to so many:
+    /// the latest of them where more are new, the round being told how many earlier ones are not given and that the
+    /// tool `version` gives each. So a cell that deals with every entry is given each, however many came while it did
+    /// not run, and what a round is given stays bounded.
+    NewEntries(NonZeroU32),
     /// Of a cell's questions, each question that stands with no answer, and each answered since the version the cell
     /// last worked from: its latest version and the answer. A question answered before that version is not given again.
     OpenAndNewlyAnswered,
@@ -681,16 +687,21 @@ impl InputKind {
             InputKind::LastAndLatest => "last_and_latest",
             InputKind::All => "all",
             InputKind::LatestEntries(_) => "latest_entries",
+            InputKind::NewEntries(_) => "new_entries",
             InputKind::OpenAndNewlyAnswered => "open_and_newly_answered",
         }
     }
 
     /// Whether a datum given in this kind is given as some of its versions, each whole, one after another: every one,
-    /// the latest entries or the open and newly answered questions; and not as its latest, or what changed in it.
+    /// the latest entries, the new entries or the open and newly answered questions; and not as its latest, or what
+    /// changed in it.
     pub fn one_by_one(self) -> bool {
         match self {
             InputKind::Latest | InputKind::LastAndLatest => false,
-            InputKind::All | InputKind::LatestEntries(_) | InputKind::OpenAndNewlyAnswered => true,
+            InputKind::All
+            | InputKind::LatestEntries(_)
+            | InputKind::NewEntries(_)
+            | InputKind::OpenAndNewlyAnswered => true,
         }
     }
 
@@ -698,7 +709,7 @@ impl InputKind {
     /// `latest_entries = 20`.
     pub fn written(self) -> String {
         match self {
-            InputKind::LatestEntries(count) => format!("{} = {count}", self.name()),
+            InputKind::LatestEntries(count) | InputKind::NewEntries(count) => format!("{} = {count}", self.name()),
             _ => self.name().to_string(),
         }
     }

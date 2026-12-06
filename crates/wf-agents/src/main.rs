@@ -1562,7 +1562,7 @@ fn words(what: &FaultKind, field: &str) -> String {
             format!("{block} names entries of the design tree, and is given only as its latest version")
         }
         F::NotARecord { block } => {
-            format!("{block} is given as its latest entries, but is no record of entries, as a cell's words are")
+            format!("{block} is given as entries of a record, but is no record of entries, as a cell's words are")
         }
         F::NotQuestions { block } => {
             format!("{block} is given as its open and newly answered questions, but is no cell's questions")

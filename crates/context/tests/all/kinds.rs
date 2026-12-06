@@ -1,7 +1,7 @@
-//! The two kinds that keep what a round of a work that never ends is given bounded (design document
-//! `data-and-context`, 17): the latest so many entries of a record of entries, as a cell's words, and a cell's
-//! questions that stand open or were answered since the cell last worked from them. Each is filled into a session as
-//! `all` is, each version it gives that the session lacks whole.
+//! The kinds that keep what a round of a work that never ends is given bounded (design document `data-and-context`,
+//! 17): the latest so many entries of a record of entries, as a cell's words; the entries of such a record new to the
+//! cell, up to so many; and a cell's questions that stand open or were answered since the cell last worked from them.
+//! Each is filled into a session as `all` is, each version it gives that the session lacks whole.
 
 use crate::support;
 
@@ -16,6 +16,11 @@ use work::{Question, Said, Way};
 /// own words, may ask the owner, and is given its questions as those open and newly answered; `look`, on the line
 /// `two`, is run by the work `talk` hands in, and is given `talk`'s words as their latest three entries.
 fn kinds() -> flow::Compiled {
+    kinds_with("{ latest_entries = 3 }")
+}
+
+/// The small flow of these tests, `look` given `talk`'s words in this kind, as its file writes it.
+fn kinds_with(look_words: &str) -> flow::Compiled {
     let flow =
         "name = \"kinds\"\norder = [\"talk\", \"look\"]\n\n[limits]\nruns = 1000\nreturns = 1000\ncalls = 1000\n";
     let mut files = test_support::texts(&[
@@ -39,13 +44,15 @@ fn kinds() -> flow::Compiled {
     let talk = "watches = [\"request\", \"talk_questions\", \"talk_words\"]\n\
                 outputs = [\"work\", \"talk_questions\", \"talk_words\"]\n\n\
                 [kinds]\nrequest = \"latest\"\ntalk_questions = \"open_and_newly_answered\"\ntalk_words = \"all\"\n";
-    let look = "watches = [\"work\"]\nreads = [\"talk_words\"]\noutputs = []\n\n\
-                [kinds]\nwork = \"latest\"\ntalk_words = { latest_entries = 3 }\n";
+    let look = format!(
+        "watches = [\"work\"]\nreads = [\"talk_words\"]\noutputs = []\n\n\
+         [kinds]\nwork = \"latest\"\ntalk_words = {look_words}\n"
+    );
     let source = flow::Source {
         flow: flow.to_string(),
         cells: [
             ("talk".to_string(), cell("Talk", "one", talk)),
-            ("look".to_string(), cell("Look", "two", look)),
+            ("look".to_string(), cell("Look", "two", &look)),
         ]
         .into(),
         files,
@@ -59,7 +66,12 @@ fn kinds() -> flow::Compiled {
 
 /// A work of the small flow of these tests.
 fn work() -> Sim {
-    support::sim_of(kinds(), support::words())
+    work_on(kinds())
+}
+
+/// A work of this flow.
+fn work_on(flow: flow::Compiled) -> Sim {
+    support::sim_of(flow, support::words())
 }
 
 /// The round given, which is of this cell.
@@ -99,7 +111,13 @@ fn exchange(sim: &mut Sim, words: &str, reply: &str, work: &str) -> support::Giv
 
 /// A work of the small flow whose `talk` handed in its first work, which `look` saw before the owner said anything.
 fn begun() -> Sim {
-    let mut sim = work();
+    begun_on(kinds())
+}
+
+/// A work of this flow, the small flow in another kind of `look`'s, whose `talk` handed in its first work, which `look`
+/// saw before the owner said anything.
+fn begun_on(flow: flow::Compiled) -> Sim {
+    let mut sim = work_on(flow);
     sim.writes("request", "Greet the user.");
     next(&mut sim, "talk", &[("work", "Hello.")]);
     next(&mut sim, "look", &[]);
@@ -109,7 +127,12 @@ fn begun() -> Sim {
 /// A work whose `talk` had two exchanges of words with the owner, four entries of its words: `look` saw the first two
 /// and is run again by the work the second exchange handed in. Gives the work and that round of `look`.
 fn two_exchanges() -> (Sim, support::Given) {
-    let mut sim = begun();
+    two_exchanges_on(kinds())
+}
+
+/// [`two_exchanges`], of a work of this flow.
+fn two_exchanges_on(flow: flow::Compiled) -> (Sim, support::Given) {
+    let mut sim = begun_on(flow);
     exchange(&mut sim, "Cut it short.", "Cut.", "Hi.");
     next(&mut sim, "look", &[]);
     let round = exchange(&mut sim, "Be warmer.", "Warmed.", "Hi, friend.");
@@ -135,6 +158,31 @@ fn a_session_that_holds_some_of_the_latest_entries_is_sent_only_those_it_lacks()
     // `look`'s session holds the first two entries, of which the second is among the latest three.
     let entered = sim.enter(&round, sim.begins(&round));
     assert_eq!(filled(&entered, "talk_words"), words[2..].to_vec(), "{}", entered.text);
+}
+
+// A datum given as the entries new to the cell, up to so many: `look` last worked from the first two entries of
+// `talk`'s words, and two more came. Bound to one, it is given the latest, and told that the one before it, new to it
+// as well, is not given and that the tool `version` gives it; bound to two, it is given both and told of none left
+// out; and a session that holds nothing is given only those new to the cell, not the latest so many. Fails where an
+// entry new to the cell is left out unsaid, as the latest entries leave one out, or one it worked from is given again.
+#[test]
+fn a_datum_given_as_its_new_entries_is_given_each_new_one_up_to_the_bound_and_told_of_the_rest() {
+    let (sim, round) = two_exchanges_on(kinds_with("{ new_entries = 1 }"));
+    let words = sim.versions("talk_words");
+    let entered = sim.enter(&round, sim.begins(&round));
+    assert_eq!(filled(&entered, "talk_words"), words[3..].to_vec(), "{}", entered.text);
+    assert!(entered.text.contains("Warmed."), "{}", entered.text);
+    assert!(!entered.text.contains("Be warmer."), "{}", entered.text);
+    let left = "Version 3 of `talk_words`, new to you, is not given here. The tool `version` gives it";
+    assert!(entered.text.contains(left), "{}", entered.text);
+    let (sim, round) = two_exchanges_on(kinds_with("{ new_entries = 2 }"));
+    let words = sim.versions("talk_words");
+    let entered = sim.enter(&round, sim.begins(&round));
+    assert_eq!(filled(&entered, "talk_words"), words[2..].to_vec(), "{}", entered.text);
+    assert!(!entered.text.contains("is not given here"), "{}", entered.text);
+    let anew = sim.enter(&round, true);
+    assert_eq!(filled(&anew, "talk_words"), words[2..].to_vec(), "{}", anew.text);
+    assert!(!anew.text.contains("Cut."), "{}", anew.text);
 }
 
 #[test]

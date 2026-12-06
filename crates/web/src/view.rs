@@ -518,8 +518,8 @@ impl Read {
 }
 
 /// What the context must hold of a block a cell is given: its latest version, the version the cell last worked from and
-/// the latest, every version, the latest so many entries, or the questions open and those answered since the cell last
-/// worked from them.
+/// the latest, every version, the latest so many entries, the entries new to the cell up to so many, or the questions
+/// open and those answered since the cell last worked from them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum InputKind {
@@ -527,6 +527,7 @@ pub enum InputKind {
     LastAndLatest,
     All,
     LatestEntries(u32),
+    NewEntries(u32),
     OpenAndNewlyAnswered,
 }
 
@@ -537,6 +538,7 @@ impl InputKind {
             flow::InputKind::LastAndLatest => InputKind::LastAndLatest,
             flow::InputKind::All => InputKind::All,
             flow::InputKind::LatestEntries(count) => InputKind::LatestEntries(count.get()),
+            flow::InputKind::NewEntries(count) => InputKind::NewEntries(count.get()),
             flow::InputKind::OpenAndNewlyAnswered => InputKind::OpenAndNewlyAnswered,
         }
     }

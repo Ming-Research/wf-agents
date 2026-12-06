@@ -169,30 +169,36 @@ under way, as no entry of `happened`, `talks` or `architects` does: their files 
 | `p1_questions` | P1, the owner | P1's question and the owner's answer | to every agent cell: those open, and the one answered since the cell last ran |
 | `p1_words` | the owner, P1 | what the owner and P1 say of the draft | to every agent cell: the latest twenty |
 | `notes` | L1, K1 | the architect's notes | the latest; at most twenty lines |
-| `happened` | the engine | what in the project needs the architect, one entry each | the latest twenty; each it has not dealt with is named in why it runs |
-| `talks` | the engine | the owner's words in the talks of the project's items, the root's included, each with the item whole | the latest twenty |
-| `architects` | the engine | what other projects' architects said to this one | the latest twenty |
+| `happened` | the engine | what in the project needs the architect, one entry each | those new to K1, up to a hundred; each is named in why it runs |
+| `talks` | the engine | the owner's words in the talks of the project's items, the root's included, each with the item whole | those new to K1, up to twenty |
+| `architects` | the engine | what other projects' architects said to this one | those new to K1, up to twenty |
 | `tree` | the engine | the design tree's files that changed | the files that changed |
 
 A question is a tool for a decision, not a place to keep what was decided: once the owner answers, the architect
 writes what follows into an item, the notes or the policy, and the answered question is given no more and not shown on
-the root's window. The same holds of a talk: what is settled there goes where it belongs, and only the latest twenty
-messages are given. Every agent cell of the flow is given P1's questions and words (`[every_agent]` of the flow's
-file), in the kinds the table says, so that what the owner answered and said is known to the whole work (decisions
+the root's window. The same holds of a talk: what is settled there goes where it belongs, and only the messages new to
+K1 are given. Every agent cell of the flow is given P1's questions and words (`[every_agent]` of the flow's file), in
+the kinds the table says, so that what the owner answered and said is known to the whole work (decisions
 a-cell-that-asks-has-its-own-questions and each-cell-that-asks-has-a-dialogue-with-the-owner), and a work that never
 ends is not given more of them each round.
 
-No kind of what a round is given names the entries a cell has not dealt with, so K1 is given `happened` as its latest
-twenty entries, as it is given `talks` and `architects`. Within a session it holds those given before, and so is sent
-only the new ones; a new session is sent the latest twenty. Each entry new to K1 is named by its number in why it runs,
-and the tool `version` gives one past the twenty.
+K1 is given `happened`, `talks` and `architects` as their new entries (`new_entries`): each entry later than the one K1
+last worked from, up to a hundred of `happened` and twenty of the others, the latest of them where more are new. Where
+more are new than that, as after days in which P1's question waited for the owner and K1 did not run, the round is told
+how many earlier ones are not given and their numbers, and that the tool `version` gives each, to be read before K1
+says it dealt with the datum: dealing with it consumes every entry it was told of, and none is to be consumed unread.
+Each entry new to K1 is named by its number in why it runs.
 
 ### What happened in the project
 
 The engine writes an entry of `happened` once, as the thing happens. K1 deals with it and says so in its return, and the
 entry is done; one it did not deal with stays new, and K1 is run again for it. Nothing is said a second time after a
 while, as `wf-agents wait` does for a session that might miss it: a cell's return is what says that a thing was dealt
-with. An act the engine knows the architect itself made writes no entry.
+with. What the architect's own acts made writes no entry, as the records say who made it: an item it ended, a pause it
+made, an item it made depend on another project's cancelled item, a slot free where only items its acts reached could
+start. What followed from its acts in the same call does: a pause it did not make that is over, a work the engine
+paused as the slots were given away. As the engine starts, what the start itself caused is told, such as a work it
+paused for a look it refused, or how a work stands as a newly installed flow reads it; what stood before is not.
 
 | What happened | What K1 does |
 | --- | --- |
@@ -362,11 +368,6 @@ is given are in the data's table above; the page's are in part 2.
 What is the whole system's, such as the engine or GitHub being down, an account's limit spent or a token lost, is not
 any architect's: the owner and the assistant see it on the page and mend it, since an architect in the engine stops
 when the engine does.
-
-### What the engine changes
-
-1. The entries of `happened` for a red main, a nightly workflow that failed or did not run, an observation the engine
-   added, and a round that went past the lines the engine draws from its cell's past rounds, told as the round ends.
 
 ## Part 2. The page
 

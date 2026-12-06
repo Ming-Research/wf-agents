@@ -163,9 +163,21 @@ pub struct Datum {
     pub lacks_last: bool,
     /// What changed from the version last worked from to the latest, where it is sent so.
     pub diff: Option<String>,
-    /// Of a datum given as some of its versions one after another (`all`, `latest_entries`, `open_and_newly_answered`),
-    /// each version sent, the first first.
+    /// Of a datum given as some of its versions one after another (`all`, `latest_entries`, `new_entries`,
+    /// `open_and_newly_answered`), each version sent, the first first.
     pub versions: Vec<Version>,
+    /// Of a datum given as the entries new to the cell up to a bound (`new_entries`), the earlier new entries the bound
+    /// leaves out, which the round is told of after what it is given of the datum; none where it leaves none out.
+    pub left_out: Option<LeftOut>,
+}
+
+/// The entries of a datum new to a cell that the bound of its kind leaves out, earlier than those given: how many, and
+/// the numbers of the first and the last of them, every version of the datum between them being one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LeftOut {
+    pub count: usize,
+    pub from: u64,
+    pub to: u64,
 }
 
 /// The versions a round is told of a datum or group new to it, by their numbers: of a group, among the versions of the
@@ -1182,10 +1194,30 @@ impl Build<'_> {
             Some(datum) => self.filled_by(form(text), block, datum, &datum.latest),
             None => form(text),
         };
+        // What the bound of a kind that gives the entries new to the cell leaves out is said after what is given of
+        // the datum, in the kind's words for one or for more.
+        let more = datum.and_then(|datum| datum.left_out).and_then(|left| {
+            let words = match left.count {
+                1 => words.more_one.as_deref(),
+                _ => words.more.as_deref(),
+            }?;
+            let (count, from, to) = (left.count.to_string(), left.from.to_string(), left.to.to_string());
+            Some(filled(form(words), &[("left", &count), ("from", &from), ("to", &to)]))
+        });
+        let then_more = |mut pieces: Vec<Piece>| match &more {
+            Some(more) => {
+                pieces.push(Piece::Text {
+                    text: "\n\n".to_string(),
+                });
+                pieces.extend(more.iter().cloned());
+                join(pieces)
+            }
+            None => pieces,
+        };
         DatumForms {
-            text,
-            held: held_as(&given.held),
-            held_new: held_as(&given.held_new),
+            text: then_more(text),
+            held: then_more(held_as(&given.held)),
+            held_new: then_more(held_as(&given.held_new)),
             whole,
             lacks_compared,
         }
@@ -1233,6 +1265,7 @@ impl Build<'_> {
             InputKind::LastAndLatest => &given.last_and_latest,
             InputKind::All => &given.all,
             InputKind::LatestEntries(_) => &given.latest_entries,
+            InputKind::NewEntries(_) => &given.new_entries,
             InputKind::OpenAndNewlyAnswered => &given.open_and_newly_answered,
         }
     }

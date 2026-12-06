@@ -621,9 +621,9 @@ pub enum FaultKind {
     /// The cell is given the block, whose lines name entries of the design tree (`names_tree_entries`), in another
     /// kind than its latest: what changed in its names is not what changed in the entries' text.
     EntriesNotLatest { block: String },
-    /// A cell, or every agent cell, is given the block as its latest entries (`latest_entries`), and the block is no
-    /// record of entries, each version an entry beside those before it, as a cell's words and its questions are: its
-    /// latest versions are no latest entries.
+    /// A cell, or every agent cell, is given the block as its latest entries (`latest_entries`) or as the entries new
+    /// to the cell (`new_entries`), and the block is no record of entries, each version an entry beside those before
+    /// it, as a cell's words and its questions are: its versions are no entries.
     NotARecord { block: String },
     /// A cell, or every agent cell, is given the block as its open questions and those answered since it last worked
     /// from them (`open_and_newly_answered`), and the block is no cell's questions (of the source [`ANSWER`]).
@@ -2524,16 +2524,16 @@ impl<'a> Definition<'a> {
             .map(|(_, kind)| *kind)
     }
 
-    /// The fault of giving the block in this kind, where the kind does not fit it: the latest entries of a block that
-    /// is no record of entries, and the open and newly answered questions of a block that is no cell's questions. None
-    /// where the kind fits it, as every other kind fits every block.
+    /// The fault of giving the block in this kind, where the kind does not fit it: the latest entries or the new
+    /// entries of a block that is no record of entries, and the open and newly answered questions of a block that is no
+    /// cell's questions. None where the kind fits it, as every other kind fits every block.
     fn unfit(&self, block: &str, kind: InputKind) -> Option<FaultKind> {
         let declared = self.flow.blocks.get(block);
         let outside = declared.and_then(|b| b.outside.as_deref());
         let record = declared.is_some_and(|b| b.records_entries);
         let block = block.to_string();
         match kind {
-            InputKind::LatestEntries(_) if !record => Some(FaultKind::NotARecord { block }),
+            InputKind::LatestEntries(_) | InputKind::NewEntries(_) if !record => Some(FaultKind::NotARecord { block }),
             InputKind::OpenAndNewlyAnswered if outside != Some(ANSWER) => Some(FaultKind::NotQuestions { block }),
             _ => None,
         }

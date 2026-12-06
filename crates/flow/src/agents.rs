@@ -3104,6 +3104,7 @@ pub struct Given {
     pub last_and_latest: GivenKind,
     pub all: GivenKind,
     pub latest_entries: GivenKind,
+    pub new_entries: GivenKind,
     pub open_and_newly_answered: GivenKind,
 }
 
@@ -3140,6 +3141,11 @@ pub struct GivenKind {
     /// Of a datum whose versions the engine compares itself, as the design tree, what is sent in place of `text` where
     /// the session holds none of its versions: its latest whole, saying so (design document `data-and-context`, 23).
     pub lacks_compared: Option<String>,
+    /// Of a kind that gives the entries new to the cell up to a bound, what is sent after what is given of the datum
+    /// where the bound leaves earlier new entries out: `more_one` where it leaves one out, `more` where it leaves out
+    /// more; `{left}` how many, `{from}` and `{to}` the numbers of the first and the last of them.
+    pub more: Option<String>,
+    pub more_one: Option<String>,
 }
 
 /// `agents/message/results.toml`: what a round is told of the results of the calls it is given. In a text, `{name}` is

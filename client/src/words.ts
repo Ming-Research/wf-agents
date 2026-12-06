@@ -219,7 +219,7 @@ export function faultWords(fault: Fault): string {
     case 'entriesNotLatest':
       return `${w.block} names entries of the design tree, and is given only as its latest version.`;
     case 'notARecord':
-      return `${w.block} is given as its latest entries, but is no record of entries, as a cell's words are.`;
+      return `${w.block} is given as entries of a record, but is no record of entries, as a cell's words are.`;
     case 'notQuestions':
       return `${w.block} is given as its open and newly answered questions, but is no cell's questions.`;
     case 'cannotBeAskedIn':
@@ -320,7 +320,9 @@ export function faultWords(fault: Fault): string {
 /// nothing where it says none.
 export function inputKindWords(kind: InputKind | null): string {
   if (kind === null) return '';
-  if (typeof kind === 'object') return `latest_entries = ${kind.latestEntries}`;
+  if (typeof kind === 'object') {
+    return 'latestEntries' in kind ? `latest_entries = ${kind.latestEntries}` : `new_entries = ${kind.newEntries}`;
+  }
   return kind.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 }
 
