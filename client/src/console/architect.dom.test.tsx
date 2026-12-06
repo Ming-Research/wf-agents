@@ -6,10 +6,21 @@ import { type Root, createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { ItemTitlesProvider } from '../itemNumbers';
-import type { HaltPage, Item, TalkPage, VersionPage, WorkPage } from '../works-api';
+import type { Act, HaltPage, Item, TalkPage, VersionPage, WorkPage } from '../works-api';
 import { INTERFACE, type Source, SourceContext } from '../works/source';
 import { ACTOR_WORDS, PART_WORDS, VERSION_WORDS, WINDOW_SECTIONS } from '../works/words';
-import { BATCH_ANSWER, CONTENTS, LET_ON, PAUSED, ROOT, architectPage, letOnItem } from './architect.fixtures';
+import {
+  BATCH_ANSWER,
+  CONTENTS,
+  LET_ON,
+  NEW_DRAFT,
+  OWNER_TO_P1,
+  P1_REPLIED,
+  PAUSED,
+  ROOT,
+  architectPage,
+  letOnItem,
+} from './architect.fixtures';
 import { ItemPanel } from './ItemWindow';
 
 let root: Root | undefined;
@@ -54,8 +65,9 @@ const TALK = (item: number): Promise<TalkPage> =>
     ],
   });
 
-/// Draws the window of this item with its work's page, as the console does, and lets what it reads come in.
-async function draw(item: Item, page: WorkPage): Promise<HTMLElement> {
+/// Draws the window of this item with its work's page, as the console does, and lets what it reads come in; what the
+/// owner does in it is told to `acted`, and the engine answers that it took it, giving the words to P1.
+async function draw(item: Item, page: WorkPage, acted: (what: Act) => void = () => undefined): Promise<HTMLElement> {
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -67,7 +79,10 @@ async function draw(item: Item, page: WorkPage): Promise<HTMLElement> {
           <ItemPanel
             item={item}
             page={{ page }}
-            act={() => Promise.resolve(null)}
+            act={(_work, what) => {
+              acted(what);
+              return Promise.resolve({ reached: 'P1' });
+            }}
             loadVersion={SOURCE.loadVersion}
             loadTalk={TALK}
             sayInTalk={() => Promise.resolve({ n: 3 })}
@@ -93,24 +108,48 @@ const section = (el: HTMLElement, name: string) =>
     (f) => f.querySelector('.cw-fold-head > span:nth-child(2)')?.textContent === name,
   ) as HTMLElement;
 
+/// What each message of a section says, by who wrote it and what it says.
+const said = (el: HTMLElement) =>
+  [...el.querySelectorAll('.cw-message')].map((m) => [
+    words(m.querySelector('.status-word')),
+    words(m.querySelector('.cw-md')),
+  ]);
+
+/// Types into a box as the browser would, so that React hears it.
+function type(box: HTMLTextAreaElement, text: string) {
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, text);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
 describe("the window of a project's root, whose card names the parts of every work", () => {
-  it('draws its Item tab in the order its card names: what it does now, its rounds, the policy, its draft and the notes, then its talk', async () => {
+  // P1's question on the draft is answered: what is P1's on the card is settled, so its draft, its question and its
+  // words are not drawn, and the owner's words to P1 and its reply stand in Agents, once. Fails where an answered
+  // question, or a draft the owner has decided on, is shown on the Item tab.
+  it('draws its Item tab in the order its card names: what it does now, its rounds, the policy and the notes, then its talk', async () => {
     const { item, page } = architectPage(Date.now());
     const el = await draw(item, page);
     expect(heads(el)).toEqual([
       WINDOW_SECTIONS.now,
       WINDOW_SECTIONS.rounds,
       'policy',
-      'policy_draft',
       'notes',
       WINDOW_SECTIONS.talk,
       WINDOW_SECTIONS.agents,
       WINDOW_SECTIONS.changes,
     ]);
+    // The answered question is shown nowhere.
+    expect(el.querySelector('.cw-choice')).toBeNull();
+    expect(el.textContent).not.toContain('Is the work to follow this draft of the policy?');
     // The talk's answers are the architect's.
     expect([...section(el, WINDOW_SECTIONS.talk).querySelectorAll('.cw-message .status-word')].map(words)).toEqual([
       'You',
       'Architect',
+    ]);
+    expect(said(section(el, WINDOW_SECTIONS.agents))).toEqual([
+      ['You', OWNER_TO_P1],
+      ['Draft the policy', P1_REPLIED],
     ]);
   });
 
@@ -126,13 +165,75 @@ describe("the window of a project's root, whose card names the parts of every wo
     expect(now.querySelector('.cw-now-waits')).toBeNull();
   });
 
-  it('counts what it waits on the owner for, and draws the question to answer on the item, as every question is', async () => {
+  // While P1's question on a new draft waits, the draft, the question and the owner's words to P1 stand under the
+  // policy, where the card names them, and the question is answered where it stands (principle asked-where-it-arises).
+  // Fails where the question stands in another section, as the last one, or where the draft is left out.
+  it('counts what it waits on the owner for, and draws the draft, the question on it and the words to P1 under the policy', async () => {
     const { item, page } = architectPage(Date.now(), true);
-    const el = await draw({ ...item, work: page.summary }, page);
+    const sent: Act[] = [];
+    const el = await draw({ ...item, work: page.summary }, page, (what) => sent.push(what));
     expect(words(el.querySelector('.cw-now-waits'))).toBe(PART_WORDS.waitsOnYou(1));
+    expect(heads(el)).toEqual([
+      WINDOW_SECTIONS.now,
+      WINDOW_SECTIONS.rounds,
+      'policy',
+      'policy_draft',
+      'p1_questions',
+      'p1_words',
+      'notes',
+      WINDOW_SECTIONS.talk,
+      WINDOW_SECTIONS.agents,
+      WINDOW_SECTIONS.changes,
+    ]);
+    // The draft shown is the one the question waits on.
+    expect(NEW_DRAFT).toContain('The flow chart comes next.');
+    expect(words(section(el, 'policy_draft').querySelector('.cw-md'))).toContain('The flow chart comes next.');
     const card = el.querySelector('[data-wait="answer-follow"]') as HTMLElement;
     expect(words(card)).toContain('Is the work to follow this draft of the policy?');
-    expect(card.closest('.cw-fold')).toBe(section(el, 'notes'));
+    expect(card.closest('.cw-fold')).toBe(section(el, 'p1_questions'));
+    expect(el.querySelectorAll('.cw-choice')).toHaveLength(1);
+    // The option picked is sent from where the question stands, to the version that waits.
+    await act(async () => (card.querySelector('.cw-option') as HTMLButtonElement).click());
+    const send = [...card.querySelectorAll('button')].find((b) => words(b).startsWith('Send'));
+    await act(async () => send?.click());
+    expect(sent).toEqual([{ kind: 'answer', question: 'follow', version: 5, option: 1 }]);
+  });
+
+  // The owner's words to P1 and its replies stand in P1's words, with the box that writes to P1; Agents does not show
+  // them again. What is typed in the box is kept, so that it stands when the window is drawn again (principle
+  // typed-words-are-kept), and Discuss on P1's question quotes it into that box. Fails where the words stand twice,
+  // where the box is not P1's, or where what was typed is lost.
+  it("draws the owner's words to P1 with the box that writes to P1, which keeps what is typed", async () => {
+    const { item, page } = architectPage(Date.now(), true);
+    const sent: Act[] = [];
+    const el = await draw({ ...item, work: page.summary }, page, (what) => sent.push(what));
+    const toP1 = section(el, 'p1_words');
+    expect(said(toP1)).toEqual([
+      ['You', OWNER_TO_P1],
+      ['Draft the policy', P1_REPLIED],
+    ]);
+    expect(said(section(el, WINDOW_SECTIONS.agents))).toEqual([]);
+    const box = toP1.querySelector('textarea') as HTMLTextAreaElement;
+    expect(box.getAttribute('aria-label')).toBe('What to say to Draft the policy');
+    type(box, 'Half a thought');
+    // Drawn again, the box holds what was typed; the box of Agents does not.
+    act(() => root?.unmount());
+    const again = await draw({ ...item, work: page.summary }, page, (what) => sent.push(what));
+    const kept = section(again, 'p1_words').querySelector('textarea') as HTMLTextAreaElement;
+    expect(kept.value).toBe('Half a thought');
+    expect((section(again, WINDOW_SECTIONS.agents).querySelector('textarea') as HTMLTextAreaElement).value).toBe('');
+    // Sent, the words go to P1 itself.
+    type(kept, 'The tree can wait.');
+    const send = [...section(again, 'p1_words').querySelectorAll('button')].find((b) => words(b) === 'Send');
+    await act(async () => send?.click());
+    expect(sent).toEqual([{ kind: 'say', to: { kind: 'cell', cell: 'P1' }, words: 'The tree can wait.' }]);
+    // Discuss on P1's question quotes it into P1's box.
+    const discuss = [...section(again, 'p1_questions').querySelectorAll('button')].find((b) => words(b) === 'Discuss');
+    await act(async () => discuss?.click());
+    expect(words(section(again, 'p1_words').querySelector('.cw-quoted'))).toContain(
+      'Is the work to follow this draft of the policy?',
+    );
+    expect(section(again, WINDOW_SECTIONS.agents).querySelector('.cw-quoted')).toBeNull();
   });
 
   it('lists its runs newest first, each act with the item it reaches as a link, the reason and the engine’s answer', async () => {

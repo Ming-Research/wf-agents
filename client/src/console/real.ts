@@ -3,9 +3,11 @@
 // otherwise what the engine gives, with nothing where it gives nothing.
 //
 // From the engine, with the mocks off:
-// - The body, from the work's blocks: a section for each datum the flow's card names, in its order and by its name,
-//   with its current version; a part of every work the card names is the window's to draw (`card.ts`). The questions put to the owner are not read from each cell's questions: the panel draws
-//   each from the work's page, once, where a text points to it or else at the end of the last section.
+// - The body, from the work's blocks: a section for each text the flow's card names, in its order and by its name,
+//   with its current version; a part of every work, a cell's questions and a cell's words the card names are the
+//   window's to draw (`card.ts`). The questions put to the owner are not read from each cell's questions: the panel
+//   draws each from the work's page, once, where the card names its cell's questions, else where a text points to it,
+//   else at the end of the last section.
 // - The messages: of each cell's own words (a block among its outputs the engine's source of the owner's words
 //   writes), each version the engine wrote is the owner's, to that cell, and each the cell's run wrote is its answer,
 //   to the owner; each with the words alone, read back out of the version by the block's `owner` or `reply` text; of a
@@ -20,7 +22,7 @@
 import { mocksShown } from '../mock-data';
 import type { SentPiece } from '../api';
 import type { Item, Region, Version, VersionPage, Wait, WorkPage } from '../works-api';
-import { dataOf } from './card';
+import { textsOf } from './card';
 import { bodyMock, type ItemMock, itemMock, workTierMock } from './mock';
 import type { Body, Message, Part } from './window';
 
@@ -135,10 +137,11 @@ export async function readBody(page: WorkPage, load: LoadVersion): Promise<Body>
     }
     return { before: await contentOf(load, work, block, read.number) };
   };
-  // A section for each datum the card of the version the work runs on names, in its order and by its name; a part the
-  // page shows of every work is drawn by the window where the card puts it, and is no section.
+  // A section for each text the card of the version the work runs on names, in its order and by its name; a part the
+  // page shows of every work, a cell's questions and a cell's words are drawn by the window where the card puts them,
+  // and are no sections of text.
   const sections = await Promise.all(
-    dataOf(page.outline.card).map(async (title) => {
+    textsOf(page).map(async (title) => {
       const [parts, earlier] = await Promise.all([current(title), before(title)]);
       return { title, parts, ...earlier };
     }),

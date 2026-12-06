@@ -1,10 +1,10 @@
-// What the item's window draws of the card its work's flow names, in the card's order: each datum a section, and each
-// part the page shows of every work where the card puts it (what the work does now, the rounds it ran, the item's
-// talk), so that the window names no flow and no cell (principle engine-knows-no-cell); and what it draws of those
-// parts and of the item's record of changes, worked out here from the work's page. Pure, so that the window and its
-// tests read the same.
+// What the item's window draws of the card its work's flow names, in the card's order: each datum a section, a cell's
+// questions and a cell's words each drawn as such (`cardData`), and each part the page shows of every work where the
+// card puts it (what the work does now, the rounds it ran, the item's talk), so that the window names no flow and no
+// cell (principle engine-knows-no-cell); and what it draws of those parts and of the item's record of changes, worked
+// out here from the work's page. Pure, so that the window and its tests read the same.
 
-import type { Actor, HaltRow, Item, ItemHistory, Run, Step, Version, WorkPage } from '../works-api';
+import type { Actor, HaltRow, Item, ItemHistory, Question, Run, Step, Version, WorkPage } from '../works-api';
 import { type ChangePiece, ADDED_PIECES, changedPieces, steppedPieces } from '../works/words';
 import type { HistoryRow } from '../works/placing';
 
@@ -34,8 +34,53 @@ export function cardEntries(card: readonly string[]): CardEntry[] {
   });
 }
 
-/// The data the card names, in its order: what the window draws as the body's sections.
+/// The data the card names, in its order.
 export const dataOf = (card: readonly string[]): string[] => card.filter((name) => !name.startsWith(PART_MARK));
+
+/// What a datum the card names is to the window, as the version of the flow the work runs on says it, never by the
+/// datum's name (principle engine-knows-no-cell): a cell's questions (`questions`), where those of its questions that
+/// wait for an answer stand; a cell's words (`words`), where the owner's words to the cell and its replies stand, with
+/// the box to write to it; or a text (`text`), drawn as a section of its latest version, which is a cell's where runs
+/// of that cell alone wrote every version of it that holds something. Where the card names a cell's questions, each
+/// datum of that cell stands only while one of its questions waits for an answer: the owner reads it to answer, and
+/// once the owner has answered, the owner has decided on what the cell wrote and nothing more waits on it. Every other
+/// datum always stands.
+export interface CardDatum {
+  kind: 'questions' | 'words' | 'text';
+  block: string;
+  /// The cell it is of; none of a text no one cell alone wrote.
+  cell: string | null;
+  stands: boolean;
+}
+
+/// Whether a question put to the owner waits for an answer: it is asked, not withdrawn, and its latest version has no
+/// answer.
+export const unanswered = (q: Question): boolean =>
+  q.withdrawn === null && q.ask !== null && q.version !== null && q.answer === null;
+
+/// The data the card of the version the work runs on names, in its order, each as the window draws it now.
+export function cardData(page: Pick<WorkPage, 'outline' | 'blocks' | 'questions'>): CardDatum[] {
+  const cells = page.outline.cells;
+  const of = (block: string): Omit<CardDatum, 'stands'> => {
+    const asks = cells.find((c) => c.questions === block);
+    if (asks !== undefined) return { kind: 'questions', block, cell: asks.id };
+    const spoken = cells.find((c) => c.words?.block === block);
+    if (spoken !== undefined) return { kind: 'words', block, cell: spoken.id };
+    // Who wrote each version that holds something: a cell by its runs, or none where the owner or the outside wrote it.
+    const writers = [...new Set(versionsShown(page, block).map((v) => (v.by.kind === 'run' ? v.by.cell : null)))];
+    return { kind: 'text', block, cell: writers.length === 1 ? writers[0] : null };
+  };
+  const data = dataOf(page.outline.card).map(of);
+  // The cells whose questions the card names, and the cells with a question that waits for an answer.
+  const asking = new Set(data.flatMap((d) => (d.kind === 'questions' && d.cell !== null ? [d.cell] : [])));
+  // default: a work read with no questions has none that waits.
+  const waiting = new Set((page.questions ?? []).filter(unanswered).map((q) => q.cell));
+  return data.map((d) => ({ ...d, stands: d.cell === null || !asking.has(d.cell) || waiting.has(d.cell) }));
+}
+
+/// The data the card names that are texts, in its order: what the window draws as the body's sections of text.
+export const textsOf = (page: Pick<WorkPage, 'outline' | 'blocks' | 'questions'>): string[] =>
+  cardData(page).flatMap((d) => (d.kind === 'text' ? [d.block] : []));
 
 /// The tool by which a project's architect changes the project's items, as the engine names it
 /// (`flow/agents/tools/act.toml`): a call of it is one batch of acts, `{"why": "...", "acts": [...]}`, each act an

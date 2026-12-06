@@ -1,9 +1,10 @@
-// A made-up architect of a project, for the tests of the item window: the project's root item, on a flow whose card
-// names the parts of every work among its data (`@now`, `@rounds`, the policy, its draft, the notes, `@talk`), with the
-// runs of its work, each of the architect's cells once: one that learned the project, one that drafted the policy, the
-// engine's adopting it, one that kept the items and asked for a batch of acts, and one under way; and an item of the
-// project the architect let on in that batch, whose record of changes says so. The contents of the versions and the
-// engine's answer to the batch are kept here, as the interface would give them.
+// A made-up architect of a project, for the tests of the item window: the project's root item, on a flow whose card is
+// the real architect flow's (`@now`, `@rounds`, the policy, its draft, P1's questions and words, the notes, `@talk`),
+// with the runs of its work, each of the architect's cells once: one that learned the project, one that drafted the
+// policy, the engine's adopting it, one that kept the items and asked for a batch of acts, and one under way; P1's
+// question on the draft, answered, or asked again on a new draft and waiting; the owner's words to P1 and P1's reply;
+// and an item of the project the architect let on in that batch, whose record of changes says so. The contents of the
+// versions and the engine's answer to the batch are kept here, as the interface would give them.
 
 import type {
   Actor,
@@ -35,8 +36,18 @@ export const LET_ON = 43;
 export const PAUSED = 44;
 export const UNDER = 40;
 
-/// The card of the architect's flow, as the outline of its version gives it.
-export const ARCHITECT_CARD = ['@now', '@rounds', 'policy', 'policy_draft', 'notes', '@talk'];
+/// The card of the architect's flow, as the outline of its version gives it: the real flow's, as
+/// `flow/architect/flow.toml` writes it, which a test of `card.test.ts` holds it to.
+export const ARCHITECT_CARD = [
+  '@now',
+  '@rounds',
+  'policy',
+  'policy_draft',
+  'p1_questions',
+  'p1_words',
+  'notes',
+  '@talk',
+];
 
 /// What the architect's batch was given, as its call was asked for.
 export const BATCH = JSON.stringify({
@@ -51,13 +62,24 @@ export const BATCH = JSON.stringify({
 /// The engine's answer to the batch, as the call's result.
 export const BATCH_ANSWER = 'Every act was made.\n`a` is #45.';
 
-/// The contents of the versions of the root's work, by block and number.
+/// What the owner said to P1 about the draft, and P1's reply, as the window draws them.
+export const OWNER_TO_P1 = 'Say why the tree can wait.';
+export const P1_REPLIED = 'The console is what the owner uses each day; the tree is not yet.';
+
+/// The draft P1 wrote anew, on which its question waits.
+export const NEW_DRAFT = 'Finish the console first.\n\nThe tree can wait.\n\nThe flow chart comes next.';
+
+/// The contents of the versions of the root's work, by block and number; P1's words as the engine writes them, by the
+/// texts of the datum's file (`flow/data/of_a_cell/words.toml`).
 export const CONTENTS: Record<string, string> = {
   'notes/1': 'Look again at #44 once #43 merges.',
   'policy_draft/1': 'Finish the console first.',
   'policy_draft/2': 'Finish the console first.\n\nThe tree can wait.',
+  'policy_draft/3': NEW_DRAFT,
   'policy/1': 'Finish the console first.',
   'policy/2': 'Finish the console first.\n\nThe tree can wait.',
+  'p1_words/1': `The owner:\n\n${OWNER_TO_P1}`,
+  'p1_words/2': `An agent:\n\n${P1_REPLIED}`,
 };
 
 const NOTHING: Spent = {
@@ -73,8 +95,8 @@ const NOTHING: Spent = {
 
 const watching = (...blocks: string[]): Watch[] => blocks.map((b) => ({ name: b, blocks: [b], do: null }));
 
-/// The outline of the architect's flow: its cells in the order of the walk, its one line, `project_architect`, and its
-/// card.
+/// The outline of the architect's flow: its cells in the order of the walk, P1's questions and words, its one line,
+/// `project_architect`, and its card.
 export const ARCHITECT_OUTLINE: Outline = {
   kept: true,
   cells: [
@@ -87,6 +109,7 @@ export const ARCHITECT_OUTLINE: Outline = {
       watches: watching('start'),
       reads: [],
       words: null,
+      questions: null,
     },
     {
       id: 'L1',
@@ -97,6 +120,7 @@ export const ARCHITECT_OUTLINE: Outline = {
       watches: watching('start', 'session'),
       reads: [],
       words: null,
+      questions: null,
     },
     {
       id: 'P1',
@@ -106,7 +130,26 @@ export const ARCHITECT_OUTLINE: Outline = {
       given: [],
       watches: watching('policy_change', 'p1_questions', 'p1_words'),
       reads: [],
-      words: { block: 'p1_words', writes: [] },
+      words: {
+        block: 'p1_words',
+        writes: [
+          [
+            'owner',
+            [
+              { piece: 'text', text: 'The owner:\n\n' },
+              { piece: 'slot', name: 'words' },
+            ],
+          ],
+          [
+            'reply',
+            [
+              { piece: 'text', text: 'An agent:\n\n' },
+              { piece: 'slot', name: 'reply' },
+            ],
+          ],
+        ],
+      },
+      questions: 'p1_questions',
     },
     {
       id: 'P2',
@@ -117,6 +160,7 @@ export const ARCHITECT_OUTLINE: Outline = {
       watches: watching('policy_draft'),
       reads: [],
       words: null,
+      questions: null,
     },
     {
       id: 'K1',
@@ -127,6 +171,7 @@ export const ARCHITECT_OUTLINE: Outline = {
       watches: watching('happened', 'talks', 'architects', 'policy'),
       reads: [],
       words: null,
+      questions: null,
     },
   ],
   lines: [{ name: 'project_architect', cells: ['L1', 'P1', 'K1'] }],
@@ -139,8 +184,8 @@ export const architectOf = (run: number): Actor => ({
   Architect: { project: 'wf-agents', work: ROOT, run, call: 9 },
 });
 
-/// A version of a block, written by this writer at this place and time.
-const version = (number: number, at: number, time: number, by: Writer): Version => ({
+/// A version of a block, written by this writer at this place and time; a reply to the owner where `reply`.
+const version = (number: number, at: number, time: number, by: Writer, reply = false): Version => ({
   at,
   number,
   time,
@@ -150,6 +195,7 @@ const version = (number: number, at: number, time: number, by: Writer): Version 
   saidTo: null,
   chars: 40,
   empty: false,
+  reply,
 });
 
 /// A round of a run, began and ended at these times, with what came back.
@@ -213,8 +259,9 @@ const call = (halt: number, name: string, input: string, made: number): HaltRow 
   size: null,
 });
 
-/// The root's work's page as it stands at `start`: its runs, its blocks and, where `asking`, P1's question on the
-/// latest draft, which waits on the owner.
+/// The root's work's page as it stands at `start`: its runs, its blocks, the owner's words to P1 and its reply, and P1's
+/// question on the draft: where `asking`, asked again on a new draft and waiting on the owner; otherwise answered
+/// "follow", the draft being the policy.
 export function architectPage(start: number, asking = false): { item: Item; page: WorkPage } {
   const t = (minutesAgo: number) => start - minutesAgo * MINUTE;
   const steps: Step[] = [
@@ -237,7 +284,7 @@ export function architectPage(start: number, asking = false): { item: Item; page
     run(2, 'P1', 20, t(280), [{ kind: 'changed', block: 'policy_change', workedFrom: null, behind: false }], [], [], {
       at: 21,
       time: t(279),
-      writes: ['policy_draft'],
+      writes: ['policy_draft', 'p1_questions'],
     }),
     run(3, 'P2', 30, t(270), [{ kind: 'changed', block: 'policy_draft', workedFrom: null, behind: false }], [], [], {
       at: 31,
@@ -269,20 +316,37 @@ export function architectPage(start: number, asking = false): { item: Item; page
     ),
   ];
   const by = (n: number, cell: string): Writer => ({ kind: 'run', run: n, cell });
+  // P1's question on each draft, asked, then answered by the owner, each a version of P1's questions; where `asking`,
+  // asked again on the draft P1 wrote anew.
+  const asked = [
+    version(1, 21, t(279), by(2, 'P1')),
+    version(2, 25, t(275), { kind: 'owner' }),
+    version(3, 61, t(100), by(4, 'P1')),
+    version(4, 65, t(95), { kind: 'owner' }),
+  ];
   const blocks = [
     { name: 'notes', versions: [version(1, 12, t(297), by(1, 'L1'))] },
     {
       name: 'policy_draft',
-      versions: [version(1, 21, t(279), by(2, 'P1')), version(2, 61, t(100), by(5, 'P1'))],
+      versions: [
+        version(1, 21, t(279), by(2, 'P1')),
+        version(2, 61, t(100), by(4, 'P1')),
+        ...(asking ? [version(3, 78, t(65), by(6, 'P1'))] : []),
+      ],
     },
-    { name: 'policy', versions: [version(1, 31, t(270), by(3, 'P2')), version(2, 71, t(90), by(6, 'P2'))] },
+    { name: 'p1_questions', versions: asking ? [...asked, version(5, 78, t(65), by(6, 'P1'))] : asked },
+    {
+      name: 'p1_words',
+      versions: [version(1, 55, t(110), { kind: 'owner' }), version(2, 61, t(100), by(4, 'P1'), true)],
+    },
+    { name: 'policy', versions: [version(1, 31, t(270), by(3, 'P2')), version(2, 71, t(90), by(5, 'P2'))] },
     { name: 'happened', versions: [version(1, 79, t(61), { kind: 'outside' })] },
     { name: 'talks', versions: [version(1, 94, t(3), { kind: 'outside' })] },
   ];
   const question: Question = {
     name: 'follow',
     cell: 'P1',
-    version: 4,
+    version: asking ? 5 : 3,
     engine: false,
     waits: true,
     withdrawn: null,
@@ -292,14 +356,14 @@ export function architectPage(start: number, asking = false): { item: Item; page
       { does: 'do not follow', follows: 'P1 changes the draft as you say.' },
     ],
     recommends: 1,
-    answer: null,
+    answer: asking ? null : { option: 1, at: t(95), why: null },
   };
   const waits: Wait[] = asking
     ? [
         {
           key: 'answer-follow',
           why: 'P1 waits for your answer.',
-          ends: { kind: 'answer', question: 'follow', version: 4 },
+          ends: { kind: 'answer', question: 'follow', version: 5 },
         },
       ]
     : [];
@@ -347,8 +411,11 @@ export function architectPage(start: number, asking = false): { item: Item; page
     cells: [],
     blocks,
     steps,
-    speaking: [{ to: { kind: 'line', line: 'project_architect' }, cell: 'P1', refused: null }],
-    questions: asking ? [question] : [],
+    speaking: [
+      { to: { kind: 'line', line: 'project_architect' }, cell: 'P1', refused: null },
+      { to: { kind: 'cell', cell: 'P1' }, cell: 'P1', refused: null },
+    ],
+    questions: [question],
   };
   return { item, page };
 }

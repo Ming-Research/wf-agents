@@ -1,36 +1,94 @@
+import { parse } from 'smol-toml';
 import { describe, expect, it } from 'vitest';
 
+import architectFlow from '../../../flow/architect/flow.toml?raw';
 import { placeSteps } from '../works/placing';
 import { changedPieces } from '../works/words';
 import { ARCHITECT_CARD, BATCH, LET_ON, PAUSED, architectOf, architectPage, letOnItem } from './architect.fixtures';
 import {
   batchOf,
+  cardData,
   cardEntries,
   changesDone,
   dataOf,
   nowDoing,
   runsDone,
+  textsOf,
   versionsShown,
 } from './card';
 
 const START = Date.UTC(2026, 11, 6, 9);
 
 describe('the card of a flow, as the item window reads it', () => {
+  // The tests of the architect's window draw the card the real flow names: one kept beside it would let the page be
+  // tested on a card no flow has. Fails where `flow/architect/flow.toml` changes its card and the fixture does not.
+  it("is, in the architect's made-up work, the card the real architect flow writes", () => {
+    expect(ARCHITECT_CARD).toEqual(parse(architectFlow).card);
+  });
+
   it('reads each name in the order of the card: a part by its mark, a datum otherwise, and a part it does not know as such', () => {
     expect(cardEntries([...ARCHITECT_CARD, '@later'])).toEqual([
       { kind: 'part', part: 'now' },
       { kind: 'part', part: 'rounds' },
       { kind: 'datum', block: 'policy' },
       { kind: 'datum', block: 'policy_draft' },
+      { kind: 'datum', block: 'p1_questions' },
+      { kind: 'datum', block: 'p1_words' },
       { kind: 'datum', block: 'notes' },
       { kind: 'part', part: 'talk' },
       { kind: 'unknown', name: '@later' },
     ]);
-    // The sections of the body are the data alone, in the card's order; a card of data alone is read as it always was.
-    expect(dataOf(ARCHITECT_CARD)).toEqual(['policy', 'policy_draft', 'notes']);
+    // The data are those of the card alone, in its order; a card of data alone is read as it always was.
+    expect(dataOf(ARCHITECT_CARD)).toEqual(['policy', 'policy_draft', 'p1_questions', 'p1_words', 'notes']);
     expect(cardEntries(['background', 'plan_owner'])).toEqual([
       { kind: 'datum', block: 'background' },
       { kind: 'datum', block: 'plan_owner' },
+    ]);
+  });
+});
+
+// What each datum of the card is, the version of the flow says: a cell's questions or words by the outline, never by
+// the datum's name, and a text a cell's where runs of that cell alone wrote it. Where the card names a cell's
+// questions, each datum of that cell stands only while one of its questions waits for an answer. Fails where a cell's
+// questions or words are drawn as a text, where the draft P1 alone writes stands once its question is answered, or
+// where a datum of another cell is taken away with it.
+describe("the data of a card, each as the window draws it now", () => {
+  const kinds = (asking: boolean) =>
+    cardData(architectPage(START, asking).page).map((d) => [d.block, d.kind, d.cell, d.stands]);
+
+  it("gives a cell's questions, its words and the texts it alone writes, standing while its question waits", () => {
+    expect(kinds(true)).toEqual([
+      ['policy', 'text', 'P2', true],
+      ['policy_draft', 'text', 'P1', true],
+      ['p1_questions', 'questions', 'P1', true],
+      ['p1_words', 'words', 'P1', true],
+      ['notes', 'text', 'L1', true],
+    ]);
+    // P1's question is answered: what is P1's is settled, and the rest stands as it did.
+    expect(kinds(false)).toEqual([
+      ['policy', 'text', 'P2', true],
+      ['policy_draft', 'text', 'P1', false],
+      ['p1_questions', 'questions', 'P1', false],
+      ['p1_words', 'words', 'P1', false],
+      ['notes', 'text', 'L1', true],
+    ]);
+    // The sections of text are the texts alone, whether they stand or not.
+    expect(textsOf(architectPage(START).page)).toEqual(['policy', 'policy_draft', 'notes']);
+  });
+
+  it("takes a text more than one writer wrote for no cell's, and a cell's datum as standing where its questions are not on the card", () => {
+    const { page } = architectPage(START);
+    // The owner wrote the notes too; the card names P1's words, not its questions.
+    const owners = { ...page.blocks[0].versions[0], at: 90, number: 2, by: { kind: 'owner' as const } };
+    const shared = {
+      ...page,
+      blocks: page.blocks.map((b) => (b.name === 'notes' ? { ...b, versions: [...b.versions, owners] } : b)),
+      outline: { ...page.outline, card: ['policy_draft', 'p1_words', 'notes'] },
+    };
+    expect(cardData(shared).map((d) => [d.block, d.cell, d.stands])).toEqual([
+      ['policy_draft', 'P1', true],
+      ['p1_words', 'P1', true],
+      ['notes', null, true],
     ]);
   });
 });

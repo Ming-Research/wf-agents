@@ -694,6 +694,14 @@ export const MESSAGE_BOX = {
   keyDoes: 'send the message typed in a box of the item window',
 } as const;
 
+/// What the window says where the owner's words to a line or to a cell reach no cell: why, in the engine's words where
+/// it gives them, and else that it does not say.
+export const SPEAKING_WORDS = {
+  noOne: (why: string): string => `No cell takes the words: ${why}`,
+  unsaid: 'the engine does not say which cell the words would reach',
+  noReason: 'the engine does not say why',
+} as const;
+
 /// What the item's talk with the architect says: while it is read, where it could not be, what its box is for, and on
 /// pointing at the mark of the owner's own message, whether the architect has answered it.
 export const TALK_WORDS = {
