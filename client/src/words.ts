@@ -216,6 +216,10 @@ export function faultWords(fault: Fault): string {
       return `${w.block} names entries of the design tree, and is given only as its latest version.`;
     case 'cannotBeAskedIn':
       return `The engine cannot ask in ${w.cell}: it must be an agent's cell, on a line that may change the work, with words of its own.`;
+    case 'cannotAskHowToSplit':
+      return `The cell names ${w.question} as the question in which it asks how its work is to be split, but only an agent's cell that writes questions of its own can ask it.`;
+    case 'noSuchCardPart':
+      return `The card names ${w.name}, which is no part the page shows of every work.`;
     case 'notWatched':
       return `There is a do for ${w.block}, but ${w.block} is not watched.`;
     case 'neverNew':

@@ -8,7 +8,7 @@ use std::path::Path;
 
 use decide::{BlockId, CellId};
 use flow::outline::{Outline, OutlinedCell, OutlinedLine, taken_out};
-use flow::{Compiled, Has, Renumbering, reading};
+use flow::{CardEntry, CardPart, Compiled, Has, Renumbering, reading};
 
 /// The engineer's flow as the repository defines it, compiled against what the engine has for it.
 fn engineer() -> Compiled {
@@ -209,7 +209,13 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
     );
     let groups: Vec<&str> = outline.groups.iter().map(|g| g.name.as_str()).collect();
     assert_eq!(groups, ["change", "plan"]);
-    assert_eq!(outline.card, [BlockId::from("background"), BlockId::from("plan_owner")]);
+    assert_eq!(
+        outline.card,
+        [
+            CardEntry::Datum(BlockId::from("background")),
+            CardEntry::Datum(BlockId::from("plan_owner"))
+        ]
+    );
     assert_eq!(outline.earlier_ids, Vec::new());
     assert_eq!(outline.own, ["{cell}_handed_in", "{cell}_questions", "{cell}_words"]);
     // The merge alone ends a work, as its act's file says, and every other cell says that it does not; the engineer's
@@ -259,6 +265,14 @@ fn an_outline_kept_before_a_part_was_added_reads_with_that_part_absent() {
     let outline: Outline = serde_json::from_str(kept).expect("the outline kept reads with today's reader");
     assert_eq!(outline.ending(), [CellId::from("M1")]);
     assert!(!outline.root);
+    // Its card, kept as names before a card could name a part, reads as data.
+    assert_eq!(
+        outline.card,
+        [
+            CardEntry::Datum(BlockId::from("background")),
+            CardEntry::Datum(BlockId::from("plan_owner"))
+        ]
+    );
     let cell = outline.cell(&CellId::from("R1")).expect("R1");
     assert_eq!(cell.title, "Initial research");
     assert_eq!(cell.words.as_ref().map(|w| w.block.as_str()), Some("r1_words"));
@@ -273,6 +287,25 @@ fn an_outline_kept_before_a_part_was_added_reads_with_that_part_absent() {
     // A line kept with its name alone reads with whether its agents only read not known.
     let line: OutlinedLine = serde_json::from_str(r#"{"name": "engineer"}"#).expect("it reads");
     assert_eq!(line.reads_only, None);
+}
+
+// The card is kept as the names the flow writes, a datum by its name and a part by its mark and word, so that the card
+// of an outline is kept alike before and after a card could name a part. Read back, a marked name is the part again,
+// and a marked name that is no part is refused rather than read as a datum. Fails where a part is kept in another form
+// than its name, reads back as a datum, or an unknown part reads at all.
+#[test]
+fn an_outline_keeps_its_card_as_the_names_the_flow_writes() {
+    let mut outline = tabled(Vec::new());
+    outline.card = vec![
+        CardEntry::Datum(BlockId::from("background")),
+        CardEntry::Part(CardPart::Talk),
+    ];
+    let kept = serde_json::to_value(&outline).expect("the outline is written");
+    assert_eq!(kept["card"], serde_json::json!(["background", "@talk"]));
+    let read: Outline = serde_json::from_value(kept).expect("and read");
+    assert_eq!(read.card, outline.card);
+    let unknown = serde_json::from_str::<Outline>(r#"{"name": "engineer", "cells": [], "card": ["@later"]}"#);
+    assert!(unknown.is_err(), "a marked name that is no part reads");
 }
 
 // A version kept before its cells said whether a finished run of them ends a work ran as the engine then read every
