@@ -15,7 +15,8 @@
 //! version; it waits for a lock another connection holds rather than failing. The engine adds and changes observations
 //! on the store's own connection instead ([`crate::Storage::add_observation`],
 //! [`crate::Storage::change_observations`]), so that what it writes joins a scope of the store's that is open, which a
-//! connection of its own would wait for.
+//! connection of its own would wait for; and the engine's loop reads them there for a view an agent asks for
+//! ([`crate::Storage::observations`]), so that the view sees what such a scope wrote.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};

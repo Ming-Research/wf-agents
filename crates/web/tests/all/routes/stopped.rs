@@ -138,6 +138,10 @@ impl Storage for Failing {
         self.store.engine_observations()
     }
 
+    fn observations(&self, selection: &store::Selection) -> Result<store::Listing, store::Fault> {
+        self.store.observations(selection)
+    }
+
     fn slots_set(&self) -> Result<Vec<store::SlotsRecord>, store::Fault> {
         self.store.slots_set()
     }

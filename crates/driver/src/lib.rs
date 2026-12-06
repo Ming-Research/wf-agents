@@ -4245,6 +4245,12 @@ impl Driver {
         self.mains.get(&item).copied()
     }
 
+    /// The observations this selection gives, as the store keeps them now, read on the store's own connection: nothing
+    /// the driver decides reads them, and only a view an agent asks for, worked out on the loop, reads them here.
+    pub fn observations(&self, selection: &store::Selection) -> Result<store::Listing, store::Fault> {
+        self.store.observations(selection)
+    }
+
     /// Every work with its item, in the order of the works' numbers.
     pub fn works(&self) -> impl Iterator<Item = Kept<'_>> {
         self.shown().map(Held::kept)
