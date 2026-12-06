@@ -198,6 +198,8 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                         // Neither is a cell's reply to the owner, and neither is news to them: the item is not followed.
                         "reply": false,
                         "read": true,
+                        // Nor is any version the owner's words to a cell that was told them: no cell of this flow has words.
+                        "taken": false,
                     }],
                 },
                 {
@@ -215,6 +217,8 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                         // Neither is a cell's reply to the owner, and neither is news to them: the item is not followed.
                         "reply": false,
                         "read": true,
+                        // Nor is any version the owner's words to a cell that was told them: no cell of this flow has words.
+                        "taken": false,
                     }],
                 },
             ],

@@ -12,6 +12,16 @@ use decide::{
     Started, TestKind, TestName, Write,
 };
 
+/// The latest version of the block the run was told of: the one it started from, or one put in to its round, those put
+/// in before the place `before` where one is given. Written here from the design tree, apart from the records' own.
+fn told(records: &Records, started: &Started, block: &BlockId, before: Option<Seq>) -> Option<Seq> {
+    let began = started.basis.get(block).copied().flatten();
+    let put_in = (records.put_in.iter())
+        .filter(|p| p.run == started.run && &p.block == block && before.is_none_or(|place| p.at < place))
+        .map(|p| p.version);
+    began.into_iter().chain(put_in).max()
+}
+
 /// Who wrote a version of a block.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Writer {
@@ -147,11 +157,7 @@ impl<'a> Reading<'a> {
                     Writer::Cell(_, run) => {
                         // The latest version the run was told of before it wrote: the one it started from, or one
                         // put in to its round.
-                        let began = started[run].basis.get(e.block).copied().flatten();
-                        let put_in = (records.put_in.iter())
-                            .filter(|p| p.run == *run && &p.block == e.block && p.at < e.at)
-                            .map(|p| p.version);
-                        let from = began.into_iter().chain(put_in).max();
+                        let from = told(records, started[run], e.block, Some(e.at));
                         let seen = from
                             .and_then(|v| of_block.iter().find(|x| x.at == v))
                             .map(|x| x.meaning);
@@ -253,20 +259,12 @@ impl<'a> Reading<'a> {
     /// The latest version of the block the run was told of before this place: the one it started from, or one put in
     /// to it.
     pub fn told_before(&self, run: RunId, block: &BlockId, place: Seq) -> Option<Seq> {
-        let began = self.started[&run].basis.get(block).copied().flatten();
-        let put_in = (self.records.put_in.iter())
-            .filter(|p| p.run == run && &p.block == block && p.at < place)
-            .map(|p| p.version);
-        began.into_iter().chain(put_in).max()
+        told(self.records, self.started[&run], block, Some(place))
     }
 
     /// The latest version of the block the run was told of: the one it started from, or one put in to it.
     pub fn told(&self, run: RunId, block: &BlockId) -> Option<Seq> {
-        let began = self.started[&run].basis.get(block).copied().flatten();
-        let put_in = (self.records.put_in.iter())
-            .filter(|p| p.run == run && &p.block == block)
-            .map(|p| p.version);
-        began.into_iter().chain(put_in).max()
+        told(self.records, self.started[&run], block, None)
     }
 
     /// Whether the run finished before this place saying it dealt with the block: its return named it, or, where it did

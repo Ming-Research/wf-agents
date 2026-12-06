@@ -20,7 +20,7 @@
 //!   message of the talk stands at a place in the order of what happened to the work as every other entry does (crate
 //!   `work`, module `talk`).
 
-use decide::{BlockId, Heard, Records, Seq};
+use decide::{BlockId, CellId, Heard, Records, Seq};
 use work::Work;
 
 use crate::Kept;
@@ -196,6 +196,48 @@ pub fn words_of(kept: &Kept<'_>) -> Vec<BlockId> {
         .collect()
 }
 
+/// The versions of a cell's words that the cell has been told, each by its block and the place of its version: of each
+/// cell's words block (`words` pairs a cell with its block), every version a person or the outside wrote (the owner's
+/// words, which the engine writes as the outside) at or before the latest version any run of that cell was told of, at
+/// its start or by its being put into its round ([`Records::told`]). A later version told includes the earlier, as the
+/// words are given whole.
+pub fn taken(records: &Records, words: &[(CellId, BlockId)]) -> Vec<(BlockId, Seq)> {
+    let mut found = Vec::new();
+    for (cell, block) in words {
+        let told = (records.started.iter())
+            .filter(|started| &started.cell == cell)
+            .filter_map(|started| records.told(started, block, None))
+            .max();
+        let Some(told) = told else {
+            continue;
+        };
+        found.extend(
+            (records.written.iter())
+                .filter(|written| &written.block == block && written.at <= told)
+                .map(|written| (block.clone(), written.at)),
+        );
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// The versions of the work's cells' words that the cells have been told ([`taken`]): the cell of each words block is
+/// found by what the flow versions the work was on say, as [`words_of`] finds the block.
+pub fn taken_of(kept: &Kept<'_>) -> Vec<(BlockId, Seq)> {
+    let outlines = kept
+        .on
+        .outline()
+        .into_iter()
+        .chain(kept.passed.iter().map(|outline| &**outline));
+    let mut words: Vec<(CellId, BlockId)> = (outlines.flat_map(|outline| outline.cells.iter()))
+        .filter_map(|cell| cell.words.as_ref().map(|words| (cell.id.clone(), words.block.clone())))
+        .collect();
+    words.sort();
+    words.dedup();
+    taken(&kept.work.records, &words)
+}
+
 /// What the item's card shows of the work: what the version of its flow the work is on names, or, of a work on none
 /// kept, what the flow installed names.
 pub fn card_of(kept: &Kept<'_>) -> Vec<BlockId> {
@@ -249,6 +291,7 @@ mod tests {
     //! an area is and what a clear leaves. Each case would give another list of areas were the rule it names broken.
 
     use decide::{Cleared, Finished, Follow, FollowCause, Outsider, Reach, ReadMark, RunId, Write, Written};
+    use std::collections::BTreeMap;
     use std::sync::Arc;
 
     use flow::{Compiled, Has, Source, compile};
@@ -1107,6 +1150,8 @@ mod tests {
             work.contents
                 .insert((BlockId::from("write_words"), Seq(at)), content.to_string());
         }
+        // The cell the words are said to began a run from them, on the version it was on then.
+        began(&mut work, 4, "write", "write_words", Some(3));
         let passed = [Arc::new(flow::Outline::of(&before))];
         let with = Kept {
             head: &head,
@@ -1118,8 +1163,105 @@ mod tests {
         };
         assert_eq!(words_of(&with), vec![block("write_words")]);
         assert_eq!(replies_of(&with), vec![(block("write_words"), Seq(5))]);
+        assert_eq!(taken_of(&with), vec![(block("write_words"), Seq(3))]);
         let without = Kept { passed: &[], ..with };
         assert_eq!(words_of(&without), Vec::<BlockId>::new());
         assert_eq!(replies_of(&without), Vec::<(BlockId, Seq)>::new());
+        assert_eq!(taken_of(&without), Vec::<(BlockId, Seq)>::new());
+    }
+
+    /// A run of the cell began from this version of its words, or none.
+    fn began(work: &mut Work, run: u64, cell: &str, block_name: &str, from: Option<u64>) {
+        work.records.started.push(decide::Started {
+            run: RunId(run),
+            cell: cell.into(),
+            at: Seq(run),
+            because: Vec::new(),
+            basis: BTreeMap::from([(block(block_name), from.map(Seq))]),
+        });
+    }
+
+    /// A version of the block was put into the round of the run, at this place.
+    fn put_in(work: &mut Work, run: u64, name: &str, version: u64, at: u64) {
+        work.records.put_in.push(decide::PutIn {
+            run: RunId(run),
+            block: block(name),
+            version: Seq(version),
+            at: Seq(at),
+        });
+    }
+
+    fn taken_in(work: &Work) -> Vec<u64> {
+        let words = [("r1".into(), block("r1_words"))];
+        taken(&work.records, &words).into_iter().map(|(_, at)| at.0).collect()
+    }
+
+    // Reference: decision words-are-put-into-a-round-under-way: words put into a round under way reach the cell, so the
+    // cell was told them though the run began from an earlier version. Fails where only the version a run began from
+    // counts as told: the second saying then reads as not taken, as the page drew it once in #468.
+    #[test]
+    fn what_was_put_into_a_round_under_way_is_taken_though_the_run_began_from_an_earlier_version() {
+        let mut work = Work::default();
+        spoken(&mut work, "r1_words", 2, false);
+        began(&mut work, 3, "r1", "r1_words", Some(2));
+        spoken(&mut work, "r1_words", 5, false);
+        assert_eq!(taken_in(&work), [2], "the second saying was told to no run yet");
+        put_in(&mut work, 3, "r1_words", 5, 6);
+        assert_eq!(taken_in(&work), [2, 5], "put into the round, the second saying is told");
+    }
+
+    // Reference: the same rule as the walk's: a run that ended or was abandoned after the put-in was still told. Fails
+    // where a run no longer open stops counting what it was told.
+    #[test]
+    fn what_a_run_was_told_stays_taken_after_the_run_is_abandoned() {
+        let mut work = Work::default();
+        spoken(&mut work, "r1_words", 2, false);
+        began(&mut work, 3, "r1", "r1_words", Some(2));
+        spoken(&mut work, "r1_words", 5, false);
+        put_in(&mut work, 3, "r1_words", 5, 6);
+        work.records.abandoned.push(decide::Abandoned {
+            run: RunId(3),
+            at: Seq(7),
+        });
+        assert_eq!(taken_in(&work), [2, 5]);
+    }
+
+    // Reference: a version is taken by a run of the cell whose words it is and by none other. Fails where a put-in of
+    // another cell's run, or of another block, or a run that began before the words, counts for the cell.
+    #[test]
+    fn a_version_is_taken_only_by_a_run_of_its_cell_told_of_that_block() {
+        let mut work = Work::default();
+        spoken(&mut work, "r1_words", 2, false);
+        spoken(&mut work, "r1_words", 5, false);
+        began(&mut work, 3, "other", "r1_words", Some(2));
+        put_in(&mut work, 3, "r1_words", 5, 6);
+        began(&mut work, 4, "r1", "r1_words", None);
+        put_in(&mut work, 4, "r1_card", 5, 7);
+        assert_eq!(
+            taken_in(&work),
+            Vec::<u64>::new(),
+            "no run of the cell was told of its words"
+        );
+        began(&mut work, 8, "r1", "r1_words", Some(2));
+        assert_eq!(
+            taken_in(&work),
+            [2],
+            "a run of the cell began from the first, and told of no later one"
+        );
+    }
+
+    // Reference: the module's own rule that a cell's own words are no owner's words to take: a version a run wrote is the
+    // cell's reply, which no run is told as words to it. Fails where a reply of the cell, standing at or before the version a run was told, is listed as taken.
+    #[test]
+    fn a_reply_of_the_cell_is_no_version_that_is_taken() {
+        let mut work = Work::default();
+        spoken(&mut work, "r1_words", 2, false);
+        began(&mut work, 3, "r1", "r1_words", Some(2));
+        // The cell answers, the owner speaks again, and a later run begins from the second saying: the reply stands
+        // between the two sayings, at or before what the run was told.
+        run(&mut work, "r1_words", 4, false);
+        spoken(&mut work, "r1_words", 5, false);
+        began(&mut work, 7, "r1", "r1_words", Some(5));
+        assert_eq!(taken_in(&work), [2, 5]);
     }
 }

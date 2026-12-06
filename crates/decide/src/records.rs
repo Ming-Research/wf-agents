@@ -133,6 +133,18 @@ impl Records {
         places
     }
 
+    /// The latest version of the block that the run was told of: the one it started from, or one put in to its round
+    /// after it began, as `started` (the run's start) and the records say. Only what was put in before the place
+    /// `before` counts where one is given. This is the one definition of what a run was told, for the walk, the engine
+    /// and the page.
+    pub fn told(&self, started: &Started, block: &BlockId, before: Option<Seq>) -> Option<Seq> {
+        let began = started.basis.get(block).copied().flatten();
+        let put_in = (self.put_in.iter())
+            .filter(|p| p.run == started.run && &p.block == block && before.is_none_or(|place| p.at < place))
+            .map(|p| p.version);
+        began.into_iter().chain(put_in).max()
+    }
+
     /// The number of the datum's version written at this place: its place among the datum's versions, counted from one
     /// in the order they were written, so that its first version is 1 and its second 2 (decision
     /// a-version-is-numbered-within-its-datum). None where no version of it was written there. The place of an entry

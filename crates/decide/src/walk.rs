@@ -1320,11 +1320,7 @@ impl<'a> Walk<'a> {
     /// The latest version of the block the run's round was told of: the one it started from, or one put in to it
     /// since.
     pub(crate) fn told(&self, run: &RunView<'a>, block: &BlockId) -> Option<Seq> {
-        let began = run.started.basis.get(block).copied().flatten();
-        let put_in = (self.records.put_in.iter())
-            .filter(|p| p.run == run.started.run && &p.block == block)
-            .map(|p| p.version);
-        began.into_iter().chain(put_in).max()
+        self.records.told(run.started, block, None)
     }
 
     /// Whether the finished run dealt with the block: its return named it, or, of a run whose return did not say, the
@@ -1980,13 +1976,8 @@ pub(crate) fn read_versions<'a>(
             || over.is_some_and(|over| {
                 // The latest version the run was told of before it wrote: the one it started from, or one put in to its
                 // round.
-                let from = (w.by.and_then(|run| runs.get(&run))).and_then(|r| {
-                    let began = r.started.basis.get(w.block).copied().flatten();
-                    let put_in = (records.put_in.iter())
-                        .filter(|p| p.run == r.started.run && &p.block == w.block && p.at < w.at)
-                        .map(|p| p.version);
-                    began.into_iter().chain(put_in).max()
-                });
+                let from =
+                    (w.by.and_then(|run| runs.get(&run))).and_then(|r| records.told(r.started, w.block, Some(w.at)));
                 of_block.iter().find(|v| Some(v.at) == from).map(|v| v.meaning) == Some(over.meaning)
             });
         let nothing = says_nothing(

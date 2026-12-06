@@ -1489,6 +1489,7 @@ mod tests {
                 empty: false,
                 reply: false,
                 read: false,
+                taken: false,
             }],
         };
         let mut page = work(0, 0, 0, 0, 0);

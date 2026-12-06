@@ -1643,8 +1643,8 @@ function Settled({ options, chosen, recommended }: {
   );
 }
 
-/// Whether the cell the owner's words went to has taken them: a clock until a run of it begins with them, then the
-/// page's tick; what it means said on pointing at it.
+/// Whether the cell the owner's words went to has taken them: a clock until a run of it is told them, at its start or
+/// in its round, then the page's tick; what it means said on pointing at it.
 function TakenMark({ taken, to }: { taken: boolean; to: string }) {
   return (
     <ReceiptMark taken={taken} words={taken ? `Taken by ${to}` : `Not taken yet: ${to} takes it as it next runs`} />

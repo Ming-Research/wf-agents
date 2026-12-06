@@ -1361,6 +1361,11 @@ pub struct Version {
     /// the owner's words to a cell, which the engine writes so); of a cell's reply, whether the owner has read it.
     #[serde(default)]
     pub read: bool,
+    /// Whether it is the owner's words to a cell that the cell has been told: a run of the cell the block is the words
+    /// of started from this version or a later one, or had one put into its round ([`driver::news::taken_of`]). False
+    /// of a version that is no words to a cell, and of one no run has been told of.
+    #[serde(default)]
+    pub taken: bool,
 }
 
 /// Who wrote a version of a block, as a round is told it: the owner, by a person's write, by words to a cell or by an
@@ -3685,6 +3690,7 @@ impl WorkPage {
         let work = kept.work;
         let records = &work.records;
         let replies = driver::news::replies_of(&kept);
+        let taken = driver::news::taken_of(&kept);
         let unread = driver::news::of_work(&kept).unread;
         let mut blocks = Vec::new();
         for (block, versions) in &view.blocks {
@@ -3711,6 +3717,7 @@ impl WorkPage {
                         chars: chars(work, block, version.at)?,
                         empty: version.empty,
                         reply: replies.contains(&(block.clone(), version.at)),
+                        taken: taken.contains(&(block.clone(), version.at)),
                     })
                 })
                 .collect::<Result<_, Broken>>()?;
