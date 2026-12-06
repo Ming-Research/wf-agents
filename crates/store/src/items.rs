@@ -35,6 +35,19 @@ impl std::fmt::Display for ItemNumber {
     }
 }
 
+impl ItemNumber {
+    /// The item a number written as [`Display`](std::fmt::Display) writes it, `#79`, numbers; none for any other text.
+    pub fn from_written(text: &str) -> Option<ItemNumber> {
+        let digits = text.strip_prefix('#')?;
+        // A sign is no part of a number, which `parse` would take.
+        if !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        // default: it returns none for text that is not an item's number, and its callers decide what to do with none.
+        digits.parse().ok().map(ItemNumber)
+    }
+}
+
 /// A work's number as it is written wherever the engine writes one in words: `W43`.
 impl std::fmt::Display for WorkNumber {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
