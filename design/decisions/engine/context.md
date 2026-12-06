@@ -15,7 +15,7 @@ A cell gives each datum it watches or reads in a kind it chooses: its latest, th
 - rejected: an agent proposed that where one datum of a round is of the first kind, the cell redo everything and the other data be given as their latest; the owner rejected it, because each input is filled by its own kind, so a cell may take a dialogue whole and the plan as what changed in it.
 - rejected: the owner proposed giving nearly every cell only what changed in the data it works from; the owner rejected it, because the kinds already do that where a cell works from what changed, and give a dialogue whole and the rest as their latest.
 - replaced: Giving a datum of the second kind as its latest alone where the session lacked the version the cell last worked from was on main; the owner changed it, because a review must see what changed since the version it last reviewed, however its session began.
-- replaced: Three kinds, the latest, the last and the latest, and all, were on main; the owner changed it, because a work that never ends, given a record of entries or a cell's questions whole, would be given more each round.
+- replaced: Giving a datum in one of three kinds, its latest, the last worked from and the latest, or all, was on main; the owner changed it, because a work that never ends, given a record of entries or a cell's questions whole, would be given more each round.
 
 ### decision a-held-version-is-told-where-to-be-found
 The system prompt says that a version the session holds is in the message that gave it or in the session's own return that handed it in, with no number, and that the tool `version` gives it again.
