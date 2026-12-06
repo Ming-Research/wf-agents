@@ -126,7 +126,7 @@ function draw(element: ReactNode, s: ReturnType<typeof sources>) {
 }
 
 /// The columns of what a round's calls have come to so far.
-const CALLS = ['Context', 'Added', 'Per call', 'Cost'];
+const CALLS = ['Context', 'Added', 'Per call', 'Per 1k characters', 'Cost'];
 
 const texts = (root: ParentNode, selector: string) => [...root.querySelectorAll(selector)].map((e) => e.textContent?.trim() ?? '');
 
@@ -773,6 +773,7 @@ describe('the System view', () => {
           context: 182_400,
           added: { value: 96_000, line: line(60_000, 'cell'), past: true },
           perCall: { value: 8_000, line: line(5_000, 'cell'), past: true },
+          perThousandChars: { value: 12_000, line: line(5_000, 'cell'), past: true },
           cost: { value: 1_240_000, line: line(900_000, 'flow'), past: true },
         },
         {
@@ -781,6 +782,7 @@ describe('the System view', () => {
           context: 64_000,
           added: { value: 21_000, line: line(60_000, 'cell'), past: false },
           perCall: { value: 3_000, line: line(5_000, 'cell'), past: false },
+          perThousandChars: { value: 1_500, line: line(5_000, 'cell'), past: false },
           cost: { value: 310_000, line: line(900_000, 'flow'), past: false },
         },
         {
@@ -789,9 +791,10 @@ describe('the System view', () => {
           context: 12_000,
           added: { value: 4_000, line: null, past: false },
           perCall: { value: 2_000, line: null, past: false },
+          perThousandChars: { value: 1_500, line: null, past: false },
           cost: { value: 52_000, line: null, past: false },
         },
-        { work: 503, ...at, context: null, added: null, perCall: null, cost: null },
+        { work: 503, ...at, context: null, added: null, perCall: null, perThousandChars: null, cost: null },
       ];
     };
   }
@@ -810,29 +813,32 @@ describe('the System view', () => {
     await settle();
     // Past: each figure beside its line, in the colour of a warning.
     const past = rowOf(container, 500);
-    expect(texts(past, 'td').slice(5)).toEqual(['182k', '96k of 60k', '8.0k of 5.0k', '$1.24 of $0.90']);
-    expect(past.querySelectorAll('.warn-text')).toHaveLength(3);
+    expect(texts(past, 'td').slice(5)).toEqual(['182k', '96k of 60k', '8.0k of 5.0k', '12k of 5.0k', '$1.24 of $0.90']);
+    expect(past.querySelectorAll('.warn-text')).toHaveLength(4);
     const added = past.querySelectorAll('td')[6].querySelector('span') as HTMLElement;
     expect(added.getAttribute('title')).toContain("The tokens the round's context has grown by since it began.");
     expect(added.getAttribute('title')).toContain(
-      'stops a round only where its growth over the round and its growth for each call',
+      'stops a round only where its growth over the round, its growth for each call after the first and its growth for each thousand characters',
     );
     expect(added.getAttribute('title')).toContain('Its line is 60k, which 12 rounds of its cell give; it is past it.');
-    const cost = past.querySelectorAll('td')[8].querySelector('span') as HTMLElement;
+    const perChars = past.querySelectorAll('td')[8].querySelector('span') as HTMLElement;
+    expect(perChars.getAttribute('title')).toContain('for each thousand characters of the message it was given');
+    expect(perChars.getAttribute('title')).toContain('it is past it.');
+    const cost = past.querySelectorAll('td')[9].querySelector('span') as HTMLElement;
     expect(cost.getAttribute('title')).toContain("12 agents' rounds of its flow give");
     // Within: the line beside each, in no colour.
     const within = rowOf(container, 501);
-    expect(texts(within, 'td').slice(5)).toEqual(['64k', '21k of 60k', '3.0k of 5.0k', '$0.31 of $0.90']);
+    expect(texts(within, 'td').slice(5)).toEqual(['64k', '21k of 60k', '3.0k of 5.0k', '1.5k of 5.0k', '$0.31 of $0.90']);
     expect(within.querySelectorAll('.warn-text')).toHaveLength(0);
     expect(within.querySelectorAll('td')[6].querySelector('span')?.getAttribute('title')).toContain('it is within it.');
     // No line yet: the figure alone, and the title says why.
     const alone = rowOf(container, 502);
-    expect(texts(alone, 'td').slice(5)).toEqual(['12k', '4.0k', '2.0k', '$0.05']);
+    expect(texts(alone, 'td').slice(5)).toEqual(['12k', '4.0k', '2.0k', '1.5k', '$0.05']);
     expect(alone.querySelectorAll('.warn-text')).toHaveLength(0);
     expect(alone.querySelectorAll('td')[6].querySelector('span')?.getAttribute('title')).toContain('No line yet');
     // No call told yet, as of an engine's act, which makes none: said so, not left empty or shown as nought.
     const none = rowOf(container, 503);
-    expect(texts(none, 'td').slice(5)).toEqual(['none yet', 'none yet', 'none yet', 'none yet']);
+    expect(texts(none, 'td').slice(5)).toEqual(['none yet', 'none yet', 'none yet', 'none yet', 'none yet']);
     expect(none.querySelectorAll('td')[5].querySelector('.muted')?.getAttribute('title')).toContain(
       'Told once the round has made a call',
     );

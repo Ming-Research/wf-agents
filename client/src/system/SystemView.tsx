@@ -209,7 +209,7 @@ export function SystemView({ period, active = true }: { period: Period; active?:
 /// stand, each count unfolding its works; and the rounds under way. While a stop of the engine stands, the engine says
 /// when it is expected to end, and each round under way how much longer it is expected to take, as the span read last
 /// gives them, and what each agent's round's calls have come to so far as the engine last said it.
-function NowPart({ items, engine, copies, copiesFailed, system, going }: {
+export function NowPart({ items, engine, copies, copiesFailed, system, going }: {
   items: Items;
   engine: Engine | null;
   copies: Copies | null;
@@ -378,7 +378,7 @@ function NowPart({ items, engine, copies, copiesFailed, system, going }: {
 }
 
 /// The columns of what a round's calls have come to so far.
-const CALLS = ['Context', 'Added', 'Per call', 'Cost'];
+const CALLS = ['Context', 'Added', 'Per call', 'Per 1k characters', 'Cost'];
 
 /// Whether the figures are those of the round the item's work has under way.
 function runsAs(item: Item, g: Going): boolean {
@@ -388,7 +388,7 @@ function runsAs(item: Item, g: Going): boolean {
 
 /// What the run guard stops a round on, said where a figure it is judged by is.
 const GUARD =
-  'The run guard stops a round only where its growth over the round and its growth for each call after the first are both past their lines.';
+  'The run guard stops a round only where its growth over the round, its growth for each call after the first and its growth for each thousand characters of the message it was given are all past their lines.';
 
 /// A round under way, with how much longer it is expected to take where `rests` gives what is under way, and what its
 /// calls have come to so far where `going` gives it.
@@ -435,6 +435,13 @@ function RunningRow({ item, rests, going }: { item: Item; rests: UnderWay[] | nu
           figure={going?.perCall}
           unit={tokens}
           says={`The tokens its context has grown by for each call after the first, told from the second call. ${GUARD}`}
+        />
+      </td>
+      <td className="num">
+        <FigureCell
+          figure={going?.perThousandChars}
+          unit={tokens}
+          says={`The tokens its context has grown by since the round began, for each thousand characters of the message it was given: a round whose message is large is expected to grow more. ${GUARD}`}
         />
       </td>
       <td className="num">

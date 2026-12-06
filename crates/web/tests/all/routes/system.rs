@@ -734,16 +734,18 @@ fn what_went_past_the_lines_of_its_history_and_what_is_under_way_are_given_again
     );
     // What the calls of the last round have come to, as its carrier says it: a prompt of 12,000 tokens after three calls
     // that grew it by 4,000, against lines of 3,000 and 1,500 for the growth over the round and for each call after the
-    // first and of 400,000 for the cost, of which the growth is past both, and the cost past none. No round says
-    // anything before its carrier does.
+    // first, of 10,000 for each thousand characters of the message of 200 characters it was given, and of 400,000 for
+    // the cost, of which the growth is past all three, and the cost past none. No round says anything before its
+    // carrier does.
     assert!(web::system::Going::of(&driver).is_empty());
     let lines = driver::history::Lines {
         added: Some(history_line(3_000.0)),
         rate: Some(history_line(1_500.0)),
+        added_per_thousand_chars: Some(history_line(10_000.0)),
         cost: Some(history_line(400_000.0)),
         ..driver::history::Lines::default()
     };
-    let says = driver::Going::of(&lines, 3, Some(12_000), 4_000, Some(250_000));
+    let says = driver::Going::of(&lines, 3, Some(12_000), 4_000, 200, Some(250_000));
     let (run, round) = (last["run"].as_u64().unwrap(), last["round"].as_u64().unwrap() as usize);
     let under = driver::Under::Round {
         run: decide::RunId(run),
@@ -761,6 +763,7 @@ fn what_went_past_the_lines_of_its_history_and_what_is_under_way_are_given_again
             "context": 12_000,
             "added": figure(4_000, 3_000, true),
             "perCall": figure(2_000, 1_500, true),
+            "perThousandChars": figure(20_000, 10_000, true),
             "cost": figure(250_000, 400_000, false),
         }])
     );

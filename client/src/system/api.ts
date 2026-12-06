@@ -520,8 +520,8 @@ export interface Figure {
 }
 
 /// What the calls of an agent's round under way have come to so far, each none before a call tells it: the whole prompt
-/// of the latest call in tokens, the tokens the context has grown by over the round and for each call after the first
-/// (from the second call), and what the calls cost in millionths of a dollar, priced from the calls.
+/// of the latest call in tokens, the tokens the context has grown by over the round, for each call after the first
+/// (from the second call) and for each thousand characters of the message the round was given, and what the calls cost in millionths of a dollar, priced from the calls.
 export interface Going {
   work: number;
   run: number;
@@ -529,6 +529,7 @@ export interface Going {
   context: number | null;
   added: Figure | null;
   perCall: Figure | null;
+  perThousandChars: Figure | null;
   cost: Figure | null;
 }
 

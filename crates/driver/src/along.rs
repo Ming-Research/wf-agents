@@ -69,6 +69,9 @@ pub struct Going {
     /// The tokens its context has grown by for each call after the first, against the line of the run guard. Told from
     /// the second call.
     pub per_call: Option<Figure>,
+    /// The tokens its context has grown by over the round for each thousand characters of the message it was given,
+    /// against the line of the run guard; a message of none counts as one character.
+    pub per_thousand_chars: Option<Figure>,
     /// What the calls cost, in millionths of a dollar, priced from the calls, against the line of rounds on its model;
     /// none where what some of them cost is not known, no report of their model pricing them.
     pub cost: Option<Figure>,
@@ -76,8 +79,16 @@ pub struct Going {
 
 impl Going {
     /// What `calls` calls to the model came to: the latest's whole prompt, the rises of the prompts over them and what
-    /// they cost, none where that is not known, against the lines the round is judged by. None where no call was made.
-    pub fn of(lines: &Lines, calls: u32, context: Option<u64>, added: u64, usd_micros: Option<u64>) -> Going {
+    /// they cost, none where that is not known, against the lines the round is judged by, the round having been given
+    /// a message of `given` characters. None where no call was made.
+    pub fn of(
+        lines: &Lines,
+        calls: u32,
+        context: Option<u64>,
+        added: u64,
+        given: u64,
+        usd_micros: Option<u64>,
+    ) -> Going {
         if calls == 0 {
             return Going::default();
         }
@@ -89,6 +100,10 @@ impl Going {
                 value: added as f64 / f64::from(calls - 1),
                 line: lines.rate,
             }),
+            per_thousand_chars: figure(
+                added as f64 * 1_000.0 / given.max(1) as f64,
+                lines.added_per_thousand_chars,
+            ),
             cost: usd_micros.and_then(|usd| figure(usd as f64, lines.cost)),
         }
     }
@@ -135,6 +150,7 @@ mod tests {
         Lines {
             added: Some(line(5_000.0)),
             rate: Some(line(1_500.0)),
+            added_per_thousand_chars: Some(line(10_000.0)),
             cost: Some(line(400_000.0)),
             ..Lines::default()
         }
@@ -144,7 +160,7 @@ mod tests {
     // call after the first 2k, which is past a line of 1.5k and not past one of 5k.
     #[test]
     fn three_calls_tell_the_last_prompt_the_rises_and_what_each_is_judged_against() {
-        let going = Going::of(&lines(), 3, Some(12_000), 4_000, Some(250_000));
+        let going = Going::of(&lines(), 3, Some(12_000), 4_000, 200, Some(250_000));
         assert_eq!(going.context, Some(12_000));
         let added = going.added.expect("added");
         assert_eq!((added.value, added.line.map(|l| l.value)), (4_000.0, Some(5_000.0)));
@@ -155,13 +171,26 @@ mod tests {
             (2_000.0, Some(1_500.0))
         );
         assert!(per_call.past(), "2k a call is past a line of 1.5k");
+        // 4k over a message of 200 characters is 20,000 for a thousand, past a line of 10,000.
+        let per_thousand_chars = going.per_thousand_chars.expect("per thousand characters");
+        assert_eq!(
+            (per_thousand_chars.value, per_thousand_chars.line.map(|l| l.value)),
+            (20_000.0, Some(10_000.0))
+        );
+        assert!(per_thousand_chars.past());
+        let large = Going::of(&lines(), 3, Some(12_000), 4_000, 4_000, Some(250_000));
+        assert!(
+            !large.per_thousand_chars.expect("per thousand characters").past(),
+            "a large message explains it"
+        );
         let cost = going.cost.expect("cost");
         assert_eq!(cost.value, 250_000.0);
         assert!(!cost.past());
     }
 
-    // The same growth against a line below it is past it; the run guard stops a round only where growth and growth for
-    // each call are both past (`crates/carry_base/src/guard.rs`), so the two figures say that as the guard does.
+    // The same growth against a line below it is past it; the run guard stops a round only where growth, growth for
+    // each call and growth for each character of the message are all past (`crates/carry_base/src/guard.rs`), so the
+    // figures say that as the guard does.
     #[test]
     fn a_figure_is_past_exactly_where_it_is_above_its_own_line() {
         let low = Lines {
@@ -169,26 +198,36 @@ mod tests {
             rate: Some(line(1_500.0)),
             ..Lines::default()
         };
-        let going = Going::of(&low, 3, Some(12_000), 4_000, Some(0));
+        let going = Going::of(&low, 3, Some(12_000), 4_000, 200, Some(0));
         assert!(going.added.expect("added").past());
         assert!(going.per_call.expect("per call").past());
-        let equal = Going::of(&low, 3, Some(12_000), 3_000, Some(0));
+        let equal = Going::of(&low, 3, Some(12_000), 3_000, 200, Some(0));
         assert!(!equal.added.expect("added").past(), "at its line is not past it");
+    }
+
+    // A message of none counts as one character, as the run guard counts it.
+    #[test]
+    fn a_message_of_no_characters_counts_as_one() {
+        let going = Going::of(&lines(), 3, Some(12_000), 4_000, 0, Some(0));
+        assert_eq!(
+            going.per_thousand_chars.expect("per thousand characters").value,
+            4_000_000.0
+        );
     }
 
     // One call has no call after it, so there is no growth for each call; no call tells nothing at all.
     #[test]
     fn one_call_tells_no_growth_for_each_call_and_none_tells_nothing() {
-        let one = Going::of(&lines(), 1, Some(9_000), 0, Some(10_000));
+        let one = Going::of(&lines(), 1, Some(9_000), 0, 200, Some(10_000));
         assert_eq!(one.context, Some(9_000));
         assert!(one.per_call.is_none());
-        assert_eq!(Going::of(&lines(), 0, None, 0, Some(0)), Going::default());
+        assert_eq!(Going::of(&lines(), 0, None, 0, 200, Some(0)), Going::default());
     }
 
     // What the calls cost is none where some of it is not known, no report of their model pricing them: never nothing.
     #[test]
     fn a_cost_not_known_is_none() {
-        let going = Going::of(&lines(), 3, Some(12_000), 4_000, None);
+        let going = Going::of(&lines(), 3, Some(12_000), 4_000, 200, None);
         assert_eq!(going.cost, None);
         assert!(going.added.is_some(), "what is known is told");
     }
@@ -196,8 +235,8 @@ mod tests {
     // A line the history is too short to give is none, and its figure is never past.
     #[test]
     fn a_figure_with_no_line_is_not_past() {
-        let going = Going::of(&Lines::default(), 3, Some(12_000), 4_000, Some(250_000));
-        for figure in [going.added, going.per_call, going.cost] {
+        let going = Going::of(&Lines::default(), 3, Some(12_000), 4_000, 200, Some(250_000));
+        for figure in [going.added, going.per_call, going.per_thousand_chars, going.cost] {
             let figure = figure.expect("a value");
             assert!(figure.line.is_none());
             assert!(!figure.past());

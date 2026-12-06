@@ -1015,7 +1015,7 @@ impl Inner {
                                 // What the calls cost so far is not known where some are of a model no earlier
                                 // report prices.
                                 let usd = (!kept.stream.unpriced()).then(|| kept.stream.cost().0);
-                                let going = Going::of(&round.lines, calls.count, calls.last, calls.added, usd);
+                                let going = Going::of(&round.lines, calls.count, calls.last, calls.added, given, usd);
                                 if going != told_going {
                                     told_going = going;
                                     teller.going(round.number, going);
@@ -6310,6 +6310,20 @@ mod tests {
         (measured, compacted, answered)
     }
 
+    /// Whether each try's measures, as the loop was told them, say its context went past the lines of a signal the run
+    /// guard stops a round on.
+    fn crossed_told(told: &mut tokio::sync::mpsc::UnboundedReceiver<service::Message>) -> Vec<bool> {
+        (std::iter::from_fn(|| told.try_recv().ok()))
+            .filter_map(|message| match message {
+                service::Message::Happened {
+                    event: engine::Event::Measured { measures, .. },
+                    ..
+                } => Some(measures.crossed),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The round carried out, with its teller's channel.
     async fn carried(
         agents: &Agents,
@@ -6415,20 +6429,38 @@ mod tests {
             samples: 3,
             scope: driver::history::Scope::Cell,
         };
-        let lines = driver::history::Lines {
+        let lines = |per_thousand_chars: f64| driver::history::Lines {
             added: Some(line(10.0)),
             rate: Some(line(5.0)),
+            added_per_thousand_chars: Some(line(per_thousand_chars)),
             ..Default::default()
         };
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), left_work(), lines);
+        let (agents, round) = given_round_of(dir.path(), left_work(), lines(1.0));
         let stream = [INIT.to_string(), start(1_000), called(1), start(5_000), called(2)];
         left_by_an_engine(&agents, &round, &stream, 0);
-        let (carried, _) = carried(&agents, &round).await;
-        let Carried::Failed(why, failure, _, _) = carried else {
+        let (stopped, mut heard) = carried(&agents, &round).await;
+        let Carried::Failed(why, failure, _, _) = stopped else {
             panic!("the round did not fail");
         };
         assert_eq!(failure, Failure::Guarded, "{why}");
+        assert_eq!(
+            crossed_told(&mut heard),
+            [true],
+            "its measures say it went past the lines"
+        );
+        // The same growth, past the lines of growth over the round and for each call, is not a stop where the message
+        // the round was given explains it: its line for each thousand characters is far above what it grew by.
+        let dir = tempfile::tempdir().unwrap();
+        let (agents, round) = given_round_of(dir.path(), left_work(), lines(1e12));
+        left_by_an_engine(&agents, &round, &stream, 0);
+        let (explained, mut heard) = carried(&agents, &round).await;
+        assert!(
+            !matches!(explained, Carried::Failed(_, Failure::Guarded, _, _)),
+            "a round explained by its message is not stopped"
+        );
+        // Its measures say it did not cross, so that it is history and is not left out of it as a round past the lines.
+        assert_eq!(crossed_told(&mut heard), [false]);
     }
 
     // A left try whose stream is only a result saying that its session is not found, as version 2.1.327 prints it, was

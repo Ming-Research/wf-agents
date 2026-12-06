@@ -34,6 +34,11 @@ async fn what_the_calls_of_a_round_have_come_to_is_told_while_it_runs_and_let_go
         "one call grows nothing"
     );
     assert!(going.per_call.is_none(), "no call comes after the first");
+    assert_eq!(
+        going.per_thousand_chars.map(|figure| figure.value),
+        Some(0.0),
+        "a call that grows nothing grows nothing for each character of its message"
+    );
     let cost = going.cost.expect("what the call costs").value;
     assert!(cost > 0.0, "the call is priced at its model's: {cost}");
 
