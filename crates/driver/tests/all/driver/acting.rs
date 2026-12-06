@@ -736,9 +736,12 @@ fn tell_to_its_own_project_or_to_one_with_no_architect_is_refused_and_the_batch_
     assert_eq!(entries(&h, ours, ARCHITECTS), Vec::<String>::new());
 }
 
-/// Each observation not deleted, as the store holds it: its title, the project it is of, the project that reported
-/// it, its tags and its text, the newest first.
-fn observed(h: &H) -> Vec<(Option<String>, Option<String>, Option<String>, Vec<String>, String)> {
+/// An observation as the tests read it: its title, the project it is of, the project that reported it, its tags and
+/// its text.
+type Observed = (Option<String>, Option<String>, Option<String>, Vec<String>, String);
+
+/// Each observation not deleted, as the store holds it, the newest first.
+fn observed(h: &H) -> Vec<Observed> {
     let all = Observations::open(&h.db.path).expect("the observations open").all();
     (all.expect("the observations are read").into_iter())
         .map(|o| (o.title, o.project, o.reported_by, o.tags, o.text))
