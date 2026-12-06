@@ -3372,7 +3372,8 @@ mod tests {
             let carriers = Scripted::new(Script::default()).carriers(&Projects::one("trial"));
             let clock = Arc::new(TokioClock::new(Time(1_800_000_000_000)));
             // The home the work stands under is on the deliver flow of the repository, named `home`, as one whose items
-            // stand at a root (`root = true`), which no flow of the repository says yet.
+            // stand at a root (`root = true`): it only delivers, where the repository's flow whose items stand at a
+            // root, the architect's, runs agents.
             let mut source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
                 .expect("the deliver flow is read");
             source.flow = source

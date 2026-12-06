@@ -1198,7 +1198,8 @@ fn open(
 }
 
 /// The flow of the homes the tests' items stand under: the repository's deliver flow, named `home`, as one whose items
-/// stand at a root (`root = true`), which no flow of the repository says yet, so that a home is added with `--root`.
+/// stand at a root (`root = true`), so that a home is added with `--root` and only delivers what stands under it, where
+/// the repository's flow whose items stand at a root, the architect's, runs agents.
 fn home_flow() -> Compiled {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
     let mut source = flow::read(&dir).expect("the deliver flow is read");

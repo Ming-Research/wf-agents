@@ -61,7 +61,7 @@ pub fn trial() -> PathBuf {
 /// The flow the homes of the items run on, which the engine runs beside the trial flow, so that an item has a home to
 /// stand under: an item that only delivers, a root of the tree, added with `--root`, as only an item of a flow that
 /// says its items stand at a root (`root = true`) may be. It stands beside the trial flow (the service crate's
-/// `tests/trial/home`), no flow of the repository saying so yet.
+/// `tests/trial/home`): the repository's flow whose items stand at a root, the architect's, runs agents and never ends.
 pub fn home_flow() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/home")
 }

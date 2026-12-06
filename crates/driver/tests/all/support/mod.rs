@@ -423,8 +423,9 @@ pub fn deliver() -> Compiled {
 pub const HOME: &str = "home";
 
 /// The flow of the homes the items of a test stand under: the deliver flow of the repository, named [`HOME`], whose
-/// items stand at a root (`root = true`), which no flow of the repository says yet. A home only delivers what stands
-/// under it, as a project's deliver items do, and is added with `--root`, as only an item of such a flow may be.
+/// items stand at a root (`root = true`). A home only delivers what stands under it, as a project's deliver items do,
+/// where the repository's flow whose items stand at a root, the architect's, runs agents and never ends; and it is
+/// added with `--root`, as only an item of such a flow may be.
 pub fn home_flow() -> Compiled {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
     let mut source = flow::read(&dir).expect("the deliver flow is read");

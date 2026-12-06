@@ -6035,7 +6035,8 @@ pub(crate) mod tests {
     }
 
     /// The flow of a deliverable item as the repository defines it, named `home`, as one whose items stand at a root
-    /// (`root = true`), which no flow of the repository says yet: the flow of a home the works of a test stand under.
+    /// (`root = true`): the flow of a home the works of a test stand under, which only delivers, where the repository's
+    /// flow whose items stand at a root, the architect's, runs agents.
     fn home_flow() -> flow::Compiled {
         delivering("home", true)
     }

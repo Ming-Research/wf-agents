@@ -271,8 +271,8 @@ pub(crate) fn trial_has_with_words(source: &Source) -> flow::Has {
 
 /// The flow the home an item stands under runs on: an item added with no place stands under a root of its own, as the
 /// engine refuses an item left at a root. It is the flow of a deliverable item as the repository defines it
-/// (`flow/deliver`), named `home`, as one whose items stand at a root (`root = true`), which no flow of the repository
-/// says yet.
+/// (`flow/deliver`), named `home`, as one whose items stand at a root (`root = true`): a home only delivers what stands
+/// under it, where the repository's flow whose items stand at a root, the architect's, runs agents and never ends.
 pub fn home_flow() -> flow::Compiled {
     let mut source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
         .expect("the deliver flow is read");
