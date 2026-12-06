@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Puts together `AGENTS.md` beside this script, which an architect session started in this directory reads: the
-architect's rules and what it reports, the installation's settings an architect works by, the project's constitution,
+architect's rules, the installation's settings an architect works by, the project's constitution,
 the principles of its design tree and the tree's rules, and the rules every agent of the engine works by.
 
 The architect's own files are read as they stand beside this script. What the engine gives its agents is read as the
@@ -19,7 +19,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "AGENTS.md"
 # The architect's own files, in the order they are given.
-OWN = [HERE / "rules.md", HERE / "notes.md"]
+OWN = [HERE / "rules.md"]
 # The settings an architect works by, as prefixes of their names; a project's are added as its own.
 SETTINGS = ["owner.", "agents.slots", "agents.work_budget_usd", "agents.levels.", "items."]
 PROJECT_SETTINGS = ["main", "github.repository"]

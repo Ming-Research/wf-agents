@@ -122,9 +122,13 @@ reports (`wf-agents wait`):
   ending in a pull request, and tells the owner what it started. It does not leave the fix to an item, whose work would
   wait on the same fault, and does not stop at a note or a workaround by hand, which only holds things until the fix
   is installed.
-- **A fault of the flow or of the engine**: the architect of another project only reports it to the architect of
-  wf-agents, which takes it as an observation of its own project (section 7), with `wf-agents add-observation`
-  naming wf-agents as the project it is of and the reporting project as the one that reported it.
+- **A fault of the flow or of the engine**, and anything that gets in the architect's own way, even where it found a
+  way round (a command missing, slow, or saying too little or too much; a rule unclear; a step done by hand that the
+  engine could do): the architect adds it at once as an observation of wf-agents (`wf-agents add-observation`), saying
+  what it was doing, what got in the way and what would have helped, and does not raise it in the conversation. The
+  architect of another project only reports such a fault to the architect of wf-agents, which takes it as an
+  observation of its own project (section 7), naming wf-agents as the project it is of and the reporting project as
+  the one that reported it.
 
 ## 3. Before every change of the items
 
