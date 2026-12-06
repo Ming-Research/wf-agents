@@ -1,0 +1,9 @@
+# Why this cell exists: so that the architect has a directory to read the project in before its first round. Its work
+# follows main and has no branch: the act makes the directory at the head of main, on no branch, and the engine moves it
+# to main's head before each new run of the line (decision a-work-that-follows-main-has-no-branch). It waits for
+# nothing: the root depends on every deliver item of the project, which never all end.
+title = "Start"
+kind = "engine"
+act = "place"
+watches = ["start"]
+outputs = ["place"]

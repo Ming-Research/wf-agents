@@ -1,0 +1,4 @@
+# What the architect keeps for its own use from one session to the next, which the owner reads with each earlier version
+# (principle what-an-agent-keeps-is-readable). The architect's rules say what goes in and when a line is deleted.
+what = "The architect's notes, at most twenty lines: what it must remember from one session to the next that no item, talk or the policy can hold, each line saying why it is kept and when it may be deleted."
+shown = true

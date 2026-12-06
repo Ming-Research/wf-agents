@@ -1,0 +1,11 @@
+# Why this cell exists: so that the draft the owner said to follow becomes the policy exactly as it was drafted. A
+# program copies a text without fault, and an act of the engine's is a cell the owner sees on the chart (decision
+# the-engine-adopts-what-the-owner-said-to-follow). Its condition, not a precondition, passes it while the owner has not
+# answered "follow" about the latest draft, so that it holds back nothing after it: K1 runs while there is no draft, and
+# after "do not follow" once P1 has run for the answer.
+title = "The policy takes effect"
+kind = "engine"
+act = "adopt"
+when = { test = "followed" }
+watches = ["policy_draft"]
+outputs = ["policy"]

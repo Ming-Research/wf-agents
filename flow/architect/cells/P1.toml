@@ -1,0 +1,39 @@
+# Why this cell exists: so that the policy changes only when a change is asked for, and only as the owner says. It
+# drafts the whole new policy and asks the owner whether the work is to follow it; the draft becomes the policy at P2
+# once the owner answers so. While its question waits, the work stays here and K1 does not run. The policy is a datum of
+# the system, not a file of the repository, so the question is this cell's own.
+title = "Draft the policy"
+kind = "agent"
+line = "architect"
+# As L1's: the owner reads every draft before it is followed.
+effort = "high"
+# As L1's: the architect's rounds wait for no slot of the project.
+takes_slot = false
+task = '''
+Bring the policy up to date for what `policy_change` asks. Read the policy, and look at the items the change touches.
+Write in `policy_draft` the whole new policy: what goes first and what can wait for now, each with its reason, in at
+most fifty lines. Ask the owner, in a question you wait for, whether the work is to follow this draft. Where the owner
+answers no, or writes to you, change the draft as the owner says and ask again.
+'''
+watches = ["policy_change", "p1_questions", "p1_words"]
+reads = ["policy", "notes", "policy_draft"]
+outputs = ["policy_draft", "p1_questions", "p1_words"]
+
+# What the cell does when each datum it watches is new; a datum with none is the task's alone. Any answer to the
+# question the work waits for runs this cell, "follow" as much as "do not follow" (decision
+# an-answer-that-changes-nothing-runs-no-cell), so what it does for its questions says what to do for each.
+[do]
+policy_change = """Draft the policy anew for what it asks."""
+p1_questions = """The owner answered: where the answer is no, change the draft as the owner's words say, and ask again; where it is to follow, change nothing."""
+p1_words = """The owner wrote to you about the draft: answer, and change the draft where the owner asks."""
+
+[kinds]
+# What the change asks for, as it stands.
+policy_change = "latest"
+# A question is a tool for a decision: one answered before this cell last ran is given no more.
+p1_questions = "open_and_newly_answered"
+p1_words = { latest_entries = 20 }
+policy = "latest"
+notes = "latest"
+# The draft it wrote last, so that it changes it where the owner said no.
+policy_draft = "latest"

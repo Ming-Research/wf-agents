@@ -1,0 +1,6 @@
+# P2's condition: the owner answered P1's question `follow`, asked about the latest draft, with its first option. While
+# it does not hold, P2 is passed and holds back nothing after it.
+says = "The owner said to follow the latest draft of the policy"
+kind = "answered"
+reads = ["policy_draft"]
+question = { name = "follow", asked_by = "P1", option = 1 }
