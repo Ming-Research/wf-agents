@@ -375,9 +375,6 @@ pub enum Fault {
     Value { table: &'static str, message: String },
     /// A scope of writes ([`Storage::open_scope`]) could not do what it was asked.
     Scope(Scoping),
-    /// The store does not do this, as a store of the tests that keeps only what its tests need: what it was asked to
-    /// do, as a clause.
-    Cannot(&'static str),
 }
 
 /// Why a scope of writes ([`Storage::open_scope`]) could not do what it was asked.
@@ -470,7 +467,6 @@ impl std::fmt::Display for Fault {
                 "the database ended the transaction of the scope of writes by itself, and kept none of the writes made \
                  in it"
             ),
-            Fault::Cannot(what) => write!(f, "this store cannot {what}"),
         }
     }
 }
@@ -548,26 +544,17 @@ pub trait Storage {
     /// the meantime see what the scope wrote, and another connection to the file sees none of it until the scope is
     /// committed. A scope opened while one is open is within it: committing it keeps its writes in the scope around it,
     /// and rolling it back undoes its writes alone. [`in_scope`] opens one and closes it.
-    ///
-    /// A store that keeps no scope, as one of the tests that stands in for the real one may, refuses
-    /// ([`Fault::Cannot`]) rather than making each write alone.
-    fn open_scope(&mut self) -> Result<(), Fault> {
-        Err(Fault::Cannot("make several writes in one scope"))
-    }
+    fn open_scope(&mut self) -> Result<(), Fault>;
 
     /// Commits the scope opened last: all its writes are kept, in the scope around it where it is within one, and in
     /// the file otherwise. Refused where no scope is open, and where the database ended the scope's transaction by
     /// itself, which kept none of its writes; the scope is closed in every case.
-    fn commit_scope(&mut self) -> Result<(), Fault> {
-        Err(Fault::Cannot("make several writes in one scope"))
-    }
+    fn commit_scope(&mut self) -> Result<(), Fault>;
 
     /// Rolls back the scope opened last: none of its writes is kept. Refused where no scope is open, and, for a scope
     /// within another, where the database ended the transaction by itself, which lost the writes of the scopes around
     /// it too; the scope is closed in every case.
-    fn roll_back_scope(&mut self) -> Result<(), Fault> {
-        Err(Fault::Cannot("make several writes in one scope"))
-    }
+    fn roll_back_scope(&mut self) -> Result<(), Fault>;
 
     /// Keeps a new batch of pauses at this time, and gives its number, one more than the latest's.
     fn keep_pause_batch(&mut self, at: Time) -> Result<u64, Fault>;
@@ -614,16 +601,13 @@ pub trait Storage {
     fn add_observation(&mut self, new: &NewObservation, at: Time) -> Result<u64, Fault>;
 
     /// Makes changes of observations as [`Observations::change`] makes them, on the store's own connection, so that
-    /// they join a scope that is open, where a connection of their own would wait for the scope's lock. A store that
-    /// changes no observation, as one of the tests may, refuses ([`Fault::Cannot`]).
+    /// they join a scope that is open, where a connection of their own would wait for the scope's lock.
     fn change_observations(
         &mut self,
-        _why: &str,
-        _changes: &[(u64, ObservationChange)],
-        _at: Time,
-    ) -> Result<Result<Vec<bool>, Vec<NotMade>>, Fault> {
-        Err(Fault::Cannot("change observations"))
-    }
+        why: &str,
+        changes: &[(u64, ObservationChange)],
+        at: Time,
+    ) -> Result<Result<Vec<bool>, Vec<NotMade>>, Fault>;
 
     /// Adds an observation that says a step became slower, and keeps that it was said, in one transaction, and gives its
     /// number.

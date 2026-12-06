@@ -133,6 +133,27 @@ impl Storage for Unreadable {
         self.store.add_observation(new, at)
     }
 
+    fn open_scope(&mut self) -> Result<(), store::Fault> {
+        self.store.open_scope()
+    }
+
+    fn commit_scope(&mut self) -> Result<(), store::Fault> {
+        self.store.commit_scope()
+    }
+
+    fn roll_back_scope(&mut self) -> Result<(), store::Fault> {
+        self.store.roll_back_scope()
+    }
+
+    fn change_observations(
+        &mut self,
+        why: &str,
+        changes: &[(u64, store::ObservationChange)],
+        at: Time,
+    ) -> Result<Result<Vec<bool>, Vec<store::NotMade>>, store::Fault> {
+        self.store.change_observations(why, changes, at)
+    }
+
     fn engine_observations(&self) -> Result<Vec<Observation>, Fault> {
         self.store.engine_observations()
     }
