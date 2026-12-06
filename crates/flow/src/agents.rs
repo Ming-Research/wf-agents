@@ -3447,6 +3447,33 @@ pub fn fill(text: &str, slots: &[(&str, &str)]) -> String {
         .collect()
 }
 
+/// What fills the place of this name in `filled`, a text that is `text` with its places filled ([`fill`]): each piece
+/// sent as written stands in `filled` where it stands in `text`, and a place runs to where the piece after it is first
+/// found, or to the end where none follows. None where `filled` is not so made of `text`, where `text` has no such
+/// place, or where a place stands right after another, as the two cannot be told apart.
+pub fn filled_place<'f>(text: &str, filled: &'f str, place: &str) -> Option<&'f str> {
+    let pieces = pieces(text);
+    let mut rest = filled;
+    let mut found = None;
+    for (at, piece) in pieces.iter().enumerate() {
+        match piece {
+            Piece::Text(words) => rest = rest.strip_prefix(words)?,
+            Piece::Place(name) => {
+                let value = match pieces.get(at + 1) {
+                    None => rest,
+                    Some(Piece::Text(next)) => &rest[..rest.find(next)?],
+                    Some(Piece::Place(_)) => return None,
+                };
+                if *name == place {
+                    found = Some(value);
+                }
+                rest = &rest[value.len()..];
+            }
+        }
+    }
+    found.filter(|_| rest.is_empty())
+}
+
 /// The files beside the flows, in memory: each file of `agents/` whose name ends in `.toml` or `.md`, as deep as it is,
 /// by its path from the directory that holds the flows (`agents/rules/general.md`).
 pub type Held = BTreeMap<String, String>;

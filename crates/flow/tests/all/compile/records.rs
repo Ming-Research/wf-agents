@@ -104,3 +104,55 @@ fn a_block_no_source_writes_is_refused_the_keys_that_say_how_a_sources_versions_
         );
     }
 }
+
+// A block a source writes names an item in each version only where its file says so (`names_item`), and only where a
+// text its source writes it in holds the place of the item: main, whose text has no such place, is refused it there;
+// its text holding the place, it compiles so, and a version made of that text is read for the item it names, while one
+// made of other words, and every version of a block that says nothing of it, name none. A block no source writes is
+// refused the key. Fails where the key is taken from the source, or kept where no text can say the item.
+#[test]
+fn a_block_names_an_item_in_each_version_only_where_its_file_says_so_and_its_text_holds_the_item() {
+    let main = decide::BlockId::from("main");
+    let said = edit(valid(), MAIN, "from = \"main\"", "from = \"main\"\nnames_item = true");
+    let what = MissingPlaceholder {
+        placeholder: "{item}".to_string(),
+    };
+    assert_eq!(faults(&said), [at(MAIN, "writes", what)]);
+
+    let placed = edit(said, MAIN, "is at {head}.", "is at {head}, for {item}.");
+    let with_item = compiled(&placed);
+    let block = &with_item.blocks[&main];
+    assert!(block.names_item, "main names no item");
+    assert_eq!(
+        block.item_named("The main branch main is at c0ffee, for #721.\n"),
+        Some("#721")
+    );
+    assert_eq!(block.item_named("Main moved."), None);
+    let plain = compiled(&valid());
+    assert!(!plain.blocks[&main].names_item, "main names an item by its source");
+    assert_eq!(
+        plain.blocks[&main].item_named("The main branch main is at c0ffee."),
+        None
+    );
+
+    let owners = edit(
+        valid(),
+        "blocks/owner/confirmed.toml",
+        "from = \"owner\"",
+        "from = \"owner\"\nnames_item = true",
+    );
+    let without = KeyWithoutSource {
+        block: "confirmed".to_string(),
+        key: "names_item".to_string(),
+    };
+    let placeholder = MissingPlaceholder {
+        placeholder: "{item}".to_string(),
+    };
+    assert_eq!(
+        faults(&owners),
+        [
+            at("blocks/owner/confirmed.toml", "names_item", without),
+            at("blocks/owner/confirmed.toml", "writes", placeholder),
+        ]
+    );
+}

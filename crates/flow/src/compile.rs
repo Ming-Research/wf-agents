@@ -228,6 +228,10 @@ pub const HANDED_IN: &str = "handed_in";
 /// version, so a flow that has one has this datum.
 pub const TREE: &str = "tree";
 
+/// The place, in a text a source outside the work writes a block's versions in, that holds the item a version names
+/// (`names_item`), as an item's number is written in words (`#721`).
+pub const ITEM_PLACE: &str = "item";
+
 /// What the engine that runs a flow has, by name. A definition that names another source, act or tool is refused.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Has {
@@ -428,12 +432,30 @@ pub struct Block {
     /// file says (`holds_test_results`): a round is given each test's output in it cut as those words say, the records
     /// keeping it whole.
     pub holds_test_results: bool,
+    /// Each version of it names an item, in the place [`ITEM_PLACE`] of a text of its `writes`, as its file says
+    /// (`names_item`): a round given a version new to its cell is given after it the item whole, as the item stands
+    /// when the round is handed out ([`Block::item_named`]).
+    pub names_item: bool,
     /// Who writes it.
     pub writers: Writers,
     /// Who reads it.
     pub readers: Readers,
     /// Of a datum each cell has its own of (`../data/of_a_cell/`), the cell whose own it is; none of any other.
     pub of_cell: Option<CellId>,
+}
+
+impl Block {
+    /// The item a version of the block names, as the version writes it (`#721`), where each version names one
+    /// (`names_item`): what fills the place [`ITEM_PLACE`] of the first text of its `writes` that holds the place and
+    /// that the version's content is made of. None of a block whose versions name no item, and of a version no such
+    /// text makes, as one written in words its file no longer has.
+    pub fn item_named<'c>(&self, content: &'c str) -> Option<&'c str> {
+        if !self.names_item {
+            return None;
+        }
+        let content = content.trim_end_matches('\n');
+        (self.writes.0.iter()).find_map(|(_, text)| crate::agents::filled_place(text, content, ITEM_PLACE))
+    }
 }
 
 /// The shape a return holds a block to, as its file gives it. Two are the same where they are written the same.
@@ -557,7 +579,8 @@ pub enum FaultKind {
     /// The block says who changes what a source outside the work writes of it, and no such source writes it.
     ChangedByWithoutSource { block: String },
     /// The block says by this key how what a source outside the work writes of it is read, as a record of entries
-    /// (`records_entries`) or as the owner turning to the cells it runs (`interrupts`), and no such source writes it.
+    /// (`records_entries`), as the owner turning to the cells it runs (`interrupts`) or as naming an item in each
+    /// version (`names_item`), and no such source writes it.
     KeyWithoutSource { block: String, key: String },
     /// The flow has no file for the block: none in `blocks/`, and none beside the flows that the flow names.
     NoSuchBlock { block: String },
@@ -568,8 +591,9 @@ pub enum FaultKind {
     /// The thing is defined in this file and in another, `also`: two files of one name, or a datum the flow names that
     /// it defines as well.
     DefinedTwice { name: String, also: String },
-    /// The name of a file beside the flows of a datum each cell has its own of does not hold what stands for whose own
-    /// it is, `{cell}`.
+    /// A text does not hold a place it must hold: the name of a file beside the flows of a datum each cell has its own
+    /// of, what stands for whose own it is, `{cell}`; or the texts of the `writes` of a block whose versions each name
+    /// an item (`names_item`), the place that holds the item, `{item}`.
     MissingPlaceholder { placeholder: String },
     /// The cell writes the block, its questions to the owner (one the source [`ANSWER`] writes), and does not watch it:
     /// the owner's answer to a question it asks would run no cell.
@@ -1800,6 +1824,7 @@ impl<'a> Definition<'a> {
             for (key, said) in [
                 ("records_entries", block.records_entries),
                 ("interrupts", block.interrupts),
+                ("names_item", block.names_item),
             ] {
                 if said && block.outside.is_none() {
                     let what = FaultKind::KeyWithoutSource {
@@ -1808,6 +1833,15 @@ impl<'a> Definition<'a> {
                     };
                     faults.push(at(key, what));
                 }
+            }
+            // A version names its item in the place of the text its source writes it in, so a text must hold it.
+            let holds_item =
+                |text: &String| crate::agents::pieces(text).contains(&crate::agents::Piece::Place(ITEM_PLACE));
+            if block.names_item && !block.writes.0.iter().any(|(_, text)| holds_item(text)) {
+                let what = FaultKind::MissingPlaceholder {
+                    placeholder: format!("{{{ITEM_PLACE}}}"),
+                };
+                faults.push(at("writes", what));
             }
             if block.names_tree_entries && !has_tree {
                 let what = FaultKind::EntriesWithoutTree { block: name.clone() };
@@ -3018,6 +3052,7 @@ impl<'a> Definition<'a> {
                         .collect(),
                     names_tree_entries: declared.names_tree_entries,
                     holds_test_results: declared.holds_test_results,
+                    names_item: declared.names_item,
                     writers: Writers {
                         cells: ids(&writers),
                         people: declared.people,

@@ -6,6 +6,11 @@
 what = "The owner's words in the talks of the project's items, the root's included, one entry for each message the owner says: the item, and the number of the message in its talk."
 from = "talks"
 records_entries = true
+# Each entry names its item in `{item}` below, so that the architect reads the item before it answers: a round given an
+# entry new to its cell is given after it the item whole, as the view `item` of the tool `look` gives it as the round is
+# handed out. An item several such entries of one round name is given once, after the latest of them. The store keeps
+# the entry alone.
+names_item = true
 
 # What the engine writes for each message: `{item}` the item, by its number, and `{message}` the number of the message
 # in the item's talk.

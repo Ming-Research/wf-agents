@@ -423,6 +423,9 @@ pub struct BlockDef {
     pub records_entries: bool,
     /// Of a block a source outside the work writes, a new version of it is the owner turning to the cells it runs.
     pub interrupts: bool,
+    /// Of a block a source outside the work writes, each version of it names an item, in the place `{item}` of the text
+    /// the source writes it in: a round given a version new to its cell is given the item whole after it.
+    pub names_item: bool,
     /// Of a choice, by a value of it, the other blocks a return that writes it with that value may hold, and no more
     /// of what its cell may write; none where it says none.
     pub with_nothing_but: BTreeMap<String, Vec<String>>,
@@ -491,6 +494,12 @@ pub struct BlockFile {
     /// the work is paused. A block that leaves it out reaches the cells it runs at their next round.
     #[serde(default)]
     pub interrupts: bool,
+    /// Of a block a source outside the work writes, each version of it names an item, in the place `{item}` of a text
+    /// of its `writes`, as each entry of the owner's words in the talks of a project's items names the item: a round
+    /// given a version new to its cell is given after it the item whole, as the view `item` of the tool `look` gives it
+    /// as the round is handed out. A block that leaves it out is given as it is.
+    #[serde(default)]
+    pub names_item: bool,
     /// Of a choice, by a value of it, the other blocks a return that writes it with that value may hold, and no more
     /// of what its cell may write, its questions and its words among them; none where it says none.
     #[serde(default)]
@@ -535,6 +544,7 @@ impl From<BlockFile> for BlockDef {
             changed_by: block.changed_by,
             records_entries: block.records_entries,
             interrupts: block.interrupts,
+            names_item: block.names_item,
             with_nothing_but: block.with_nothing_but,
             names_tree_entries: block.names_tree_entries,
             holds_test_results: block.holds_test_results,
