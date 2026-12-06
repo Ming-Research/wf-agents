@@ -181,13 +181,28 @@ pub struct Test {
     pub kind: TestKind,
     /// The blocks it reads, as the definition lists them.
     pub reads: Vec<String>,
-    /// The value it looks for in each block it reads; none of a test of content.
+    /// The value it looks for in each block it reads; none of a test of content or of an answer.
     pub is: Option<String>,
+    /// Of a test of an answer, the question whose answer it looks for, as its file writes it; absent of every other
+    /// kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<TestQuestion>,
+}
+
+/// The question a test of an answer reads, as its file writes it: its name, the cell that asks it, and the option the
+/// owner's answer takes, counted from one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestQuestion {
+    pub name: String,
+    pub asked_by: String,
+    pub option: u64,
 }
 
 /// How the blocks a named test reads make it hold: when every one, at least one, or none has the value it looks for;
 /// `noneStanding`, when none has it as written by a person, the outside or a cell that is not skipped now; or,
-/// `anyContent`, when at least one holds anything; or `allContent`, when every one does.
+/// `anyContent`, when at least one holds anything; or `allContent`, when every one does; or `answered`, when the owner
+/// answered the question it names, asked about the latest version of each, with the option it names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TestKind {
@@ -197,6 +212,7 @@ pub enum TestKind {
     NoneStanding,
     AnyContent,
     AllContent,
+    Answered,
 }
 
 /// A cell.
@@ -821,6 +837,28 @@ pub enum What {
     ContentTestNamesValue {
         test: String,
     },
+    /// A test of an answer names a value to look for in what it reads.
+    AnswerNamesValue {
+        test: String,
+    },
+    /// A test of an answer names no question, or one with no name.
+    AnswerNamesNoQuestion {
+        test: String,
+    },
+    /// A test that is not of an answer names a question.
+    QuestionOfAnotherKind {
+        test: String,
+    },
+    /// A test of an answer names a question of this cell, which is no cell of the order that asks the owner.
+    NoAskingCell {
+        test: String,
+        cell: String,
+    },
+    /// A test of an answer looks for this option, and options are counted from one.
+    NoSuchOption {
+        test: String,
+        option: i64,
+    },
     UnusedTest {
         test: String,
     },
@@ -1036,9 +1074,15 @@ impl Test {
                 KindOfTest::NoneStanding => TestKind::NoneStanding,
                 KindOfTest::AnyContent => TestKind::AnyContent,
                 KindOfTest::AllContent => TestKind::AllContent,
+                KindOfTest::Answered => TestKind::Answered,
             },
             reads: names(&test.reads),
             is: test.is.clone(),
+            question: (test.answer.as_ref()).map(|answer| TestQuestion {
+                name: answer.question.clone(),
+                asked_by: answer.cell.to_string(),
+                option: answer.option,
+            }),
         }
     }
 }
@@ -1153,6 +1197,11 @@ impl What {
             F::ReadsEmpty { test } => What::ReadsEmpty { test },
             F::TestNamesNoValue { test } => What::TestNamesNoValue { test },
             F::ContentTestNamesValue { test } => What::ContentTestNamesValue { test },
+            F::AnswerNamesValue { test } => What::AnswerNamesValue { test },
+            F::AnswerNamesNoQuestion { test } => What::AnswerNamesNoQuestion { test },
+            F::QuestionOfAnotherKind { test } => What::QuestionOfAnotherKind { test },
+            F::NoAskingCell { test, cell } => What::NoAskingCell { test, cell },
+            F::NoSuchOption { test, option } => What::NoSuchOption { test, option },
             F::UnusedTest { test } => What::UnusedTest { test },
             F::TestOnOwnOutput { test, block } => What::TestOnOwnOutput { test, block },
             F::TestNotWrittenBefore { test, block } => What::TestNotWrittenBefore { test, block },

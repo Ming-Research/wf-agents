@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::{
     BlockId, Cause, Cell, CellId, Condition, Finished, Flow, HaltId, Halted, Outsider, Questioned, Records, RunId, Seq,
-    Started, TestKind, TestName, Write,
+    Started, Test, TestKind, TestName, Write,
 };
 
 /// Who wrote a version of a block.
@@ -842,7 +842,7 @@ impl Reading<'_> {
     /// of the blocks it reads, all must have the value it tests for, or one, or none; a test of what stands counts a
     /// block that holds the cell back ([`Reading::refuses`]) as having it, and a test of content one whose current
     /// version holds anything. A block never written has its default where the flow gives one, which no cell wrote and
-    /// so stands, and holds no content.
+    /// so stands, and holds no content. A test of an answer is kept as [`Reading::keeping_answer`] says.
     fn keeping_test<'k>(&self, flow: &'k Flow, name: &TestName, i: usize) -> Vec<&'k BlockId> {
         let test = &flow.tests()[name];
         let is = test.is.as_deref();
@@ -860,6 +860,41 @@ impl Reading<'_> {
             TestKind::Any | TestKind::AnyContent if test.reads.iter().any(&has) => Vec::new(),
             TestKind::Any | TestKind::AnyContent => reads.collect(),
             TestKind::None | TestKind::NoneStanding => reads.filter(|b| has(b)).collect(),
+            TestKind::Answered => self.keeping_answer(test),
+        }
+    }
+
+    /// The blocks that keep a test of an answer from holding. It holds where the latest entry of the question it names
+    /// does not withdraw it, is of the cell it names, was written after the current version of each block it reads, and
+    /// the last answer given to that entry takes its option: then none. Where such an entry has no answer with that
+    /// option, the cell's own questions keep it, of which an answer is a version; where there is no such entry, the
+    /// blocks it reads, of which the cell writes a version with the question asked anew. A block it reads never
+    /// written, and a test that names no question, keep it from holding by the blocks it reads.
+    fn keeping_answer<'k>(&self, test: &'k Test) -> Vec<&'k BlockId> {
+        let reads = || -> Vec<&'k BlockId> { test.reads.iter().collect() };
+        let Some(answer) = &test.answer else {
+            return reads();
+        };
+        let mut after: Option<Seq> = None;
+        for block in &test.reads {
+            let Some(version) = self.current(block) else {
+                return reads();
+            };
+            after = after.max(Some(version.at));
+        }
+        let latest = (self.records.questions.iter())
+            .filter(|q| q.name == answer.question)
+            .max_by_key(|q| q.at);
+        let Some(latest) = latest.filter(|q| !q.withdrawn && q.cell == answer.cell && Some(q.at) > after) else {
+            return reads();
+        };
+        let taken = (self.records.answers.iter())
+            .filter(|a| a.question == answer.question && a.version == latest.at)
+            .max_by_key(|a| a.at);
+        if taken.is_some_and(|a| a.option == answer.option) {
+            Vec::new()
+        } else {
+            vec![&answer.questions]
         }
     }
 

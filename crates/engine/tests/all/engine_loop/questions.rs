@@ -411,6 +411,30 @@ fn any_answer_to_a_question_that_waits_runs_the_asking_cell_again_by_a_version_o
     assert_eq!(w.asked().map(|(value, _)| value), Some("answered".to_string()));
 }
 
+// The answer to a question its cell waits for that takes the very option the question recommends: the work goes by no
+// option while the cell waits, so the answer is kept, as a version of the cell's questions that changes their meaning,
+// and not refused as adding nothing. The cell is entered for it, and once it hands in, the work goes on past it. A cell
+// after it that is to run only on that answer can read it from the records, whatever enters the asking cell.
+#[test]
+fn an_answer_taking_the_option_a_question_that_waits_recommends_is_kept_and_the_work_goes_on_past_its_cell() {
+    let (mut w, effects) = researched(vec![asked("which", true)]);
+    assert_eq!(effects, [], "the work waits for the answer at the research");
+    let version = w.version("which");
+    let effects = w.answers("which", version, 1);
+    let answer = w.work.records.answers.last().expect("the answer is kept");
+    assert_eq!(answer.option, 1, "the option the question recommends");
+    assert_eq!(
+        w.turned("research_questions"),
+        1,
+        "it changes the meaning of the research's questions"
+    );
+    let (run, cell, ..) = round(&effects);
+    assert_eq!(cell, "research", "the research is entered for the answer");
+    let effects = w.returns(run, Came::works(vec!["research_questions".into()], Vec::new()));
+    let (_, cell, ..) = round(&effects);
+    assert_eq!(cell, "implement", "the work goes on past the research");
+}
+
 #[test]
 fn an_answer_taking_another_option_than_the_one_the_work_goes_by_tells_a_later_round_to_hand_in_what_it_has_and_runs_the_cell()
  {

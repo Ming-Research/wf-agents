@@ -19,6 +19,10 @@ The engine writes `asked`: `waiting` while a question of the work has no answer 
 - replaced: The check before the merge requiring only that no judge's verdict stood at fail was on main; the owner changed it, because a question not waited for let the work go on by its recommendation, and every question still open should have his answer before the merge.
 - rejected: an agent proposed a second gate before the implementation, holding it while a question that stops the work is open; the owner rejected it, because any cell may ask, and a cell that needs an answer asks and waits by itself.
 
+### decision the-engine-adopts-what-the-owner-said-to-follow
+The act `adopt` writes, as its cell's output, the version of the block its cell watches that its run began from, and names the owner's answer that its cell's test of an answer reads.
+- rejected: an agent proposed that the cell that drafts the text write it as the text in force once the owner answers to follow it; the owner rejected it, because copying a text exactly is what a program does without fault, and an engine step is a cell the owner sees on the chart.
+
 ### decision a-question-says-whether-its-cell-waits
 A question says whether its cell waits for the answer, which holds the work at that cell; one that does not lets the work go on by the option it recommends; a cell has no other way to stop for him.
 - replaced: A confidence from one to five on each question, with four and five letting the work go on, was on main; the owner changed it, because four and five came down to stop or not anyway, and the agent can say itself whether to stop.

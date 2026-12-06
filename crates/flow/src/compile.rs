@@ -8,7 +8,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::run::ReturnRules;
-use decide::{BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsiders, Test, TestKind, TestName, Verdict};
+use decide::{Answer, BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsiders, Test, TestKind, TestName, Verdict};
 
 use serde::de::DeserializeOwned;
 
@@ -16,8 +16,8 @@ use crate::agents::{RuleSetFile, Waits};
 use crate::outline::Renumbering;
 use crate::source::{
     BLOCKS_DIR, BlockDef, BlockFile, CELLS_DIR, CellFile, ChangedBy, DATA_DIR, Effort, EveryAgentFile, FLOW_FILE,
-    FlowDef, FlowFile, InputKind, Keys, Kind, LINES_DIR, LineFile, Listed, OF_A_CELL, RenumberingFile, Source,
-    TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, rules_file, waits_file,
+    FlowDef, FlowFile, InputKind, Keys, Kind, LINES_DIR, LineFile, Listed, OF_A_CELL, QuestionFile, RenumberingFile,
+    Source, TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, rules_file, waits_file,
 };
 
 /// A flow's definition compiled.
@@ -631,6 +631,18 @@ pub enum FaultKind {
     TestNamesNoValue { test: String },
     /// A declared test of content names a value to look for, which it does not read.
     ContentTestNamesValue { test: String },
+    /// A declared test of an answer names a value to look for in what it reads: what it looks for is the option of its
+    /// question.
+    AnswerNamesValue { test: String },
+    /// A declared test of an answer names no question, or a question with no name.
+    AnswerNamesNoQuestion { test: String },
+    /// A declared test that is not of an answer names a question, which only a test of an answer reads.
+    QuestionOfAnotherKind { test: String },
+    /// A declared test of an answer names a question of this cell, which is no cell of the order that asks the owner:
+    /// it has no file, or no block of the source of answers among its outputs.
+    NoAskingCell { test: String, cell: String },
+    /// A declared test of an answer looks for this option, and options are counted from one.
+    NoSuchOption { test: String, option: i64 },
     /// A declared test is used by no cell.
     UnusedTest { test: String },
     /// A cell's precondition is a test that reads a block the cell itself writes, or its condition one that reads a
@@ -720,6 +732,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
                 kind: test.kind,
                 reads: test.reads.iter().map(|b| BlockId(b.clone())).collect(),
                 is: test.is.clone(),
+                answer: test.question.as_ref().and_then(|question| def.answer(question)),
             };
             (TestName(name.clone()), test)
         })
@@ -1757,15 +1770,21 @@ impl<'a> Definition<'a> {
                 faults.push(at("reads", FaultKind::ReadsEmpty { test: test.clone() }));
             }
             let content = matches!(declared.kind, TestKind::AnyContent | TestKind::AllContent);
-            match (content, &declared.is) {
-                (false, None) => faults.push(at("is", FaultKind::TestNamesNoValue { test: test.clone() })),
-                (true, Some(_)) => faults.push(at("is", FaultKind::ContentTestNamesValue { test: test.clone() })),
+            let answered = declared.kind == TestKind::Answered;
+            match (content, answered, &declared.is) {
+                (false, false, None) => faults.push(at("is", FaultKind::TestNamesNoValue { test: test.clone() })),
+                (true, _, Some(_)) => faults.push(at("is", FaultKind::ContentTestNamesValue { test: test.clone() })),
+                (_, true, Some(_)) => faults.push(at("is", FaultKind::AnswerNamesValue { test: test.clone() })),
                 _ => {}
             }
-            // A test of content reads its blocks for content, a value it names besides being its fault alone.
-            let is = declared.is.as_deref().filter(|_| !content);
+            // A test of content reads its blocks for content, and one of an answer for when they were last written, a
+            // value either names besides being its fault alone.
+            let is = declared.is.as_deref().filter(|_| !content && !answered);
             for (field, what) in check_list(&declared.reads, "reads", |block| self.check_read(block, is)) {
                 faults.push(at(&field, what));
+            }
+            for (field, what) in self.check_question(test, declared) {
+                faults.push(at(field, what));
             }
             if declared.kind == TestKind::NoneStanding {
                 for (i, block) in declared.reads.iter().enumerate() {
@@ -1784,6 +1803,66 @@ impl<'a> Definition<'a> {
                 faults.push(at("", FaultKind::UnusedTest { test: test.clone() }));
             }
         }
+    }
+
+    /// The faults of the question a declared test reads, each with its field: a test of an answer names a question by
+    /// a name, of a cell of the order that asks the owner, with an option counted from one; a test of any other kind
+    /// names none.
+    fn check_question(&self, test: &str, declared: &TestFile) -> Vec<(&'static str, FaultKind)> {
+        let named = || test.to_string();
+        let Some(question) = &declared.question else {
+            return match declared.kind {
+                TestKind::Answered => vec![("question", FaultKind::AnswerNamesNoQuestion { test: named() })],
+                _ => Vec::new(),
+            };
+        };
+        if declared.kind != TestKind::Answered {
+            return vec![("question", FaultKind::QuestionOfAnotherKind { test: named() })];
+        }
+        let mut found = Vec::new();
+        if question.name.trim().is_empty() {
+            found.push(("question.name", FaultKind::AnswerNamesNoQuestion { test: named() }));
+        }
+        if self.questions_of(&question.asked_by).is_none() {
+            let what = FaultKind::NoAskingCell {
+                test: named(),
+                cell: question.asked_by.clone(),
+            };
+            found.push(("question.asked_by", what));
+        }
+        if question.option < 1 {
+            let what = FaultKind::NoSuchOption {
+                test: named(),
+                option: question.option,
+            };
+            found.push(("question.option", what));
+        }
+        found
+    }
+
+    /// The block among the outputs of the cell of the order of this id that the engine's source of answers writes: the
+    /// cell's own questions. None where the order has no such cell with a file, or the cell asks the owner nothing.
+    fn questions_of(&self, cell: &str) -> Option<&'a str> {
+        let file = self.cells.get(cell).filter(|_| self.place.contains_key(cell))?;
+        let asks =
+            |block: &&String| self.flow.blocks.get(block.as_str()).and_then(|b| b.outside.as_deref()) == Some(ANSWER);
+        file.outputs.iter().find(asks).map(String::as_str)
+    }
+
+    /// What a test of an answer looks for, as the deciding code reads it ([`decide::Answer`]): the question, the cell
+    /// that asks it with the block of its questions, and the option. None where the cell asks nothing or the option is
+    /// not positive, which [`Self::check_question`] refuses before a definition compiles.
+    fn answer(&self, question: &QuestionFile) -> Option<Answer> {
+        let questions = self.questions_of(&question.asked_by)?;
+        // default: an option that is no positive whole number gives no answer to look for, and a definition that names
+        // one does not compile ([`Self::check_question`]).
+        let option = u64::try_from(question.option).ok().filter(|option| *option > 0)?;
+        Some(Answer {
+            question: question.name.clone(),
+            cell: CellId(question.asked_by.clone()),
+            questions: BlockId(questions.to_string()),
+            option,
+        })
     }
 
     /// The fault of a block a named test reads, looking for this value, or, with none, for content: not declared, or,
@@ -2672,8 +2751,9 @@ impl<'a> Definition<'a> {
     }
 
     /// The faults of a declared test used by the cell of this file at this place, as its condition or a precondition,
-    /// each at the field that names the test, by [`Self::not_before`]. A block the test reads that is not
-    /// declared is the test's fault, not the cell's.
+    /// each at the field that names the test, by [`Self::not_before`]; of a test of an answer, also the cell's own
+    /// questions, where the cell asks the question. A block the test reads that is not declared is the test's fault,
+    /// not the cell's.
     fn check_use(
         &self,
         place: usize,
@@ -2700,6 +2780,18 @@ impl<'a> Definition<'a> {
                 },
                 Some(NotBefore::Later) => FaultKind::TestNotWrittenBefore { test, block },
                 None => continue,
+            };
+            found.push((field.to_string(), what));
+        }
+        // A test of an answer reads the asking cell's questions as well: a cell would wait before itself for the
+        // owner's answer to its own question, and could not run to take it.
+        let asks = (declared_test.question.as_ref()).filter(|_| declared_test.kind == TestKind::Answered);
+        if let Some(questions) = asks.and_then(|question| self.questions_of(&question.asked_by))
+            && file.outputs.iter().any(|output| output == questions)
+        {
+            let what = FaultKind::TestOnOwnOutput {
+                test: test.to_string(),
+                block: questions.to_string(),
             };
             found.push((field.to_string(), what));
         }

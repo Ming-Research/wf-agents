@@ -41,7 +41,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::flow::{BlockId, Cell, CellId, Condition, Flow, TestKind, TestName};
+use crate::flow::{BlockId, Cell, CellId, Condition, Flow, Test, TestKind, TestName};
 use crate::questions::{self, Standing as Question};
 use crate::records::{
     CallsLine, Cause, Finished, HaltId, Halted, Outsider, Pause, Pauser, PutIn, RecordFault, Records, RunId, Seq,
@@ -1280,6 +1280,26 @@ impl<'a> Walk<'a> {
             TestKind::Any | TestKind::AnyContent if test.reads.iter().any(has) => Vec::new(),
             TestKind::Any | TestKind::AnyContent => reads.collect(),
             TestKind::None | TestKind::NoneStanding => reads.filter(|b| has(b)).collect(),
+            TestKind::Answered => self.unanswered(test),
+        }
+    }
+
+    /// The blocks that keep a test of an answer from holding: none where the owner answered the question it names,
+    /// asked about the latest version of each block it reads, with its option ([`questions::followed`]); where the
+    /// question asks about them and has no such answer, the asking cell's questions, an answer of the owner's being a
+    /// version of them; and where it does not ask about them, the blocks it reads, of which that cell writes a new
+    /// version with the question asked anew. A test of an answer that names none, which the compiler refuses, is kept
+    /// from holding by the blocks it reads.
+    fn unanswered(&self, test: &'a Test) -> Vec<&'a BlockId> {
+        let reads = || -> Vec<&'a BlockId> { test.reads.iter().collect() };
+        let Some(answer) = &test.answer else {
+            return reads();
+        };
+        let about: Vec<Option<Seq>> = (test.reads.iter()).map(|b| self.current(b).map(|v| v.at)).collect();
+        match questions::asked_about(self.records, answer, &about) {
+            Some(standing) if standing.answer.is_some_and(|a| a.option == answer.option) => Vec::new(),
+            Some(_) => vec![&answer.questions],
+            None => reads(),
         }
     }
 

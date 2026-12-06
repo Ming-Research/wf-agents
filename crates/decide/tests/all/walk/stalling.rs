@@ -11,6 +11,7 @@ fn waiting_for(test: &str, block: &str, c: Cell) -> (Cell, (TestName, Test)) {
         kind: TestKind::All,
         reads: vec![block.into()],
         is: Some("yes".to_string()),
+        answer: None,
     };
     (requiring(test, c), (test.into(), named))
 }

@@ -24,6 +24,8 @@ describe('the words of the page', () => {
       'kind none_standing, reads [verdict, deep_verdict], is yes',
     );
     expect(readsWords(test('t', '', 'anyContent', ['acceptance'], null))).toBe('kind any_content, reads [acceptance]');
+    const answered = { ...test('t', '', 'answered', ['draft'], null), question: { name: 'go', askedBy: 'P1', option: 1 } };
+    expect(readsWords(answered)).toBe('kind answered, reads [draft], question {name go, asked_by P1, option 1}');
   });
 
   it('say the source outside that writes a block by its key', () => {
@@ -123,6 +125,12 @@ describe('the words of the page', () => {
     expect(
       faultWords({ file: 'tests/t.toml', field: 'is', what: { kind: 'contentTestNamesValue', test: 't' } }),
     ).toBe('The test t looks for content, and names a value to look for, which it does not read.');
+    expect(
+      faultWords({ file: 'tests/t.toml', field: 'question.asked_by', what: { kind: 'noAskingCell', test: 't', cell: 'K1' } }),
+    ).toBe('The test t names a question of K1, which is no cell of the order that asks the owner.');
+    expect(
+      faultWords({ file: 'tests/t.toml', field: 'question.option', what: { kind: 'noSuchOption', test: 't', option: 0 } }),
+    ).toBe('The test t looks for option 0, and options are counted from one.');
     expect(
       faultWords({ file: 'judge.toml', field: 'must_write[1]', what: { kind: 'notAnOutput', block: 'plan' } }),
     ).toBe('The cell must write plan every time, but plan is not among the blocks it may write.');

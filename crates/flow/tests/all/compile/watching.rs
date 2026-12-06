@@ -51,7 +51,7 @@ fn plan_takes(takes: &str) -> Source {
 }
 
 /// What the engine has for the small flow, and besides the sources of the owner's answers and words.
-fn has_all() -> Has {
+pub(super) fn has_all() -> Has {
     let mut has = has();
     for source in ["answer", "words"] {
         has.sources.insert(source.to_string());
@@ -60,14 +60,14 @@ fn has_all() -> Has {
 }
 
 /// The definition compiled against [`has_all`].
-fn compiled_all(source: &Source) -> Compiled {
+pub(super) fn compiled_all(source: &Source) -> Compiled {
     flow::compile(source, &has_all())
         .unwrap_or_else(|faults| panic!("the definition should compile: {}", test_support::short(&faults)))
 }
 
 /// The small flow with the data each cell has its own of, the questions it asks the owner and the owner's words to it, and
 /// its answering cell watching its own of both, which it writes.
-fn answer_asks() -> Source {
+pub(super) fn answer_asks() -> Source {
     let source = set(
         valid(),
         "../data/of_a_cell/questions.toml",

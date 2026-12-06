@@ -462,13 +462,26 @@ impl From<BlockFile> for BlockDef {
 pub struct TestFile {
     /// The words shown for the test.
     pub says: String,
-    /// How the blocks it reads make it hold: `all`, `any`, `none`, `none_standing`, `any_content` or
-    /// `all_content`; another is refused.
+    /// How the blocks it reads make it hold: `all`, `any`, `none`, `none_standing`, `any_content`, `all_content` or
+    /// `answered`; another is refused.
     pub kind: TestKind,
-    /// The blocks it reads: each a choice, or, of a test of content, any block.
+    /// The blocks it reads: each a choice, or, of a test of content or of an answer, any block.
     pub reads: Vec<String>,
-    /// The value it looks for in each block it reads; none of a test of content, which looks for no value.
+    /// The value it looks for in each block it reads; none of a test of content or of an answer, which look for no
+    /// value.
     pub is: Option<String>,
+    /// Of a test of an answer, `answered`, the question whose answer it looks for; none of every other kind.
+    pub question: Option<QuestionFile>,
+}
+
+/// The question a test of an answer reads, as its file writes it: the question's name, the cell that asks it, and the
+/// option, counted from one, that the owner's answer takes. The option is read as any whole number, so that one that is
+/// not positive is a fault of the definition, not of its shape.
+#[derive(Clone, Debug, Deserialize)]
+pub struct QuestionFile {
+    pub name: String,
+    pub asked_by: String,
+    pub option: i64,
 }
 
 /// The file of one cell.

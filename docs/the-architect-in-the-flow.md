@@ -98,8 +98,8 @@ you changed it.
 
 Its `[do]` for `session`: "Do the whole task: this session holds nothing of the project yet."
 
-**P1 Draft the policy** (agent). Run by `policy_change`, by the owner answering its question with "do not follow", and
-by `p1_words`, the owner's words to it. It is given the policy, the notes, `policy_change` and its last
+**P1 Draft the policy** (agent). Run by `policy_change`, by the owner's answer to its question, and by `p1_words`, the
+owner's words to it. It is given the policy, the notes, `policy_change` and its last
 `policy_draft`, and may use `look`. It writes `policy_draft`, the whole new policy in at most fifty lines; one question,
 which it waits for: whether the work is to follow this draft, with the options "follow" and "do not follow"; and its
 answers in `p1_words`. While the question waits, the work stays at P1 and K1 does not run. The policy is a datum of the
@@ -117,11 +117,14 @@ change the draft as the owner's words say, and ask again."; for `p1_words`, "The
 answer, and change the draft where the owner asks."
 
 **P2 The policy takes effect** (engine). Run by a new `policy_draft` once P1's question on that draft is answered
-"follow". It writes that draft, as it is, as the new `policy`, saying which answer of the owner's it follows. The engine
-does it, not an agent, because copying a text exactly is what a program does without fault (principle
-mechanical-engine), and an engine step is a cell the owner sees on the chart (Article 7). An answer that takes the
-recommended option runs no cell (decision an-answer-that-changes-nothing-runs-no-cell), which is why the copy is not
-P1's to make.
+"follow": its precondition is a named test of an answer, which holds only where the latest version of P1's question,
+asked after the latest `policy_draft`, is answered with that option (decision
+a-test-may-wait-for-the-owners-answer-about-what-it-reads). Its act, `adopt`, writes that draft, as it is, as the new
+`policy`, saying which answer of the owner's it follows (decision the-engine-adopts-what-the-owner-said-to-follow). The
+engine does it, not an agent, because copying a text exactly is what a program does without fault (principle
+mechanical-engine), and an engine step is a cell the owner sees on the chart (Article 7). Any answer to a question the
+work waits for runs the asking cell again (decision an-answer-that-changes-nothing-runs-no-cell), "follow" as much as
+"do not follow": P1 is entered for "follow" and hands in nothing, and P2 then runs.
 
 **K1 Keep the items** (agent). Run by `happened`, `talks`, `architects` and `policy`. It is given the policy and the
 notes, and what of those four it has not dealt with. It may use `look`, `act`, `query` and `version`. It writes `notes`

@@ -18,6 +18,7 @@ pub fn word(name: &str) -> Test {
         kind: TestKind::None,
         reads: vec![name.into()],
         is: Some("no".to_string()),
+        answer: None,
     }
 }
 
@@ -28,6 +29,7 @@ pub fn gate_word() -> Test {
         kind: TestKind::All,
         reads: vec![GATE.into()],
         is: Some("yes".to_string()),
+        answer: None,
     }
 }
 

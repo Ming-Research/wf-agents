@@ -2854,6 +2854,7 @@ pub struct Acts {
     pub merge: Merge,
     pub deliver: Deliver,
     pub conclude: Conclude,
+    pub adopt: Adopt,
     pub tree: Tree,
 }
 
@@ -2893,6 +2894,12 @@ pub struct Deliver {
 /// `agents/acts/conclude.toml`.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Conclude {
+    pub text: String,
+}
+
+/// `agents/acts/adopt.toml`: what the act writes, the version it adopts and the owner's answer it follows.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Adopt {
     pub text: String,
 }
 
@@ -3524,6 +3531,7 @@ fn acts_files(from: &Reading, unknown: &mut Vec<String>) -> Result<Acts, String>
         merge: from.file(&at.join("merge.toml"), unknown)?,
         deliver: from.file(&at.join("deliver.toml"), unknown)?,
         conclude: from.file(&at.join("conclude.toml"), unknown)?,
+        adopt: from.file(&at.join("adopt.toml"), unknown)?,
         tree,
     })
 }

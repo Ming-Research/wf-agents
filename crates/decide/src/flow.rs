@@ -85,20 +85,38 @@ pub struct Outsiders {
 }
 
 /// A named test: a test of the blocks of the work itself, which the walk works out from the versions it reads. What
-/// people and the outside do reaches it only as blocks they write.
+/// people and the outside do reaches it only as blocks they write, and the owner's answers as the records keep them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Test {
     /// How the blocks it reads make it hold.
     pub kind: TestKind,
-    /// The blocks it reads: each a choice, or, of a test of content, any block.
+    /// The blocks it reads: each a choice, or, of a test of content or of an answer, any block.
     pub reads: Vec<BlockId>,
-    /// The value it tests for in each block it reads; none of a test of content, which looks for no value.
+    /// The value it tests for in each block it reads; none of a test of content or of an answer, which look for no
+    /// value.
     pub is: Option<String>,
+    /// Of a test of an answer ([`TestKind::Answered`]), the answer it looks for; none of every other kind.
+    pub answer: Option<Answer>,
+}
+
+/// The answer a test of an answer looks for ([`TestKind::Answered`]): to which question of which cell, taking which
+/// option.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    /// The question's name.
+    pub question: String,
+    /// The cell that asks it.
+    pub cell: CellId,
+    /// The cell's own questions: the block the owner's answers to its questions are versions of.
+    pub questions: BlockId,
+    /// The option the answer takes, counted from one.
+    pub option: u64,
 }
 
 /// How the blocks a named test reads make it hold, by which of them have the value it tests for now, or, of a test of
-/// content, hold anything. A block never written has no value, or its default where the flow gives it one, and holds
-/// nothing. A new kind is a new function of the walk.
+/// content, hold anything, or, of a test of an answer, whether the owner answered a question about them. A block never
+/// written has no value, or its default where the flow gives it one, and holds nothing. A new kind is a new function of
+/// the walk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TestKind {
@@ -119,6 +137,12 @@ pub enum TestKind {
     AnyContent,
     /// Every block read holds anything, as [`TestKind::AnyContent`] says. It looks for no value.
     AllContent,
+    /// The owner answered the question the test names ([`Test::answer`]) with the option it names: the question's
+    /// latest version stands, was asked by the cell the test names after the latest version of every block the test
+    /// reads, and its last answer takes that option. So the owner took the option on what those blocks are now: a new
+    /// version of one of them, or the question asked anew, keeps it from holding until the owner answers again. A
+    /// block it reads never written keeps it from holding. It looks for no value.
+    Answered,
 }
 
 /// Why cells do not make a flow.

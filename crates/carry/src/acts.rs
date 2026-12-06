@@ -2,20 +2,21 @@
 //! and worktree, `check` checks the work before its merge, `mergeable` looks, as the work's branch or main moves, at
 //! what the check before the merge would find of the branch against main that needs no workflow of the host, `merge`
 //! merges the commit the check passed, `deliver` says that a deliverable item, made of the items it depends on, is
-//! delivered, and `conclude` says that a study is concluded. An act hands in the cell's outputs with what it did, and
-//! only the check writes a choice ([`faults`] says what a flow needs for them, [`main_faults`] what the watch of main
-//! needs, [`word_faults`] what the merge needs of the check's words); where git or the host fails, or the act cannot be
-//! done, the round fails and hands in nothing; `mergeable` hands in nothing too where it finds nothing. A stopped act
-//! ends its round with nothing handed in. An act takes no cost and no tokens. The first of an act's requests that the
-//! host answers without an error tells its round that the host answered it ([`Answering`]).
+//! delivered, `conclude` says that a study is concluded, and `adopt` writes the version of the block its cell watches
+//! that the owner answered the work is to follow as its cell's output. An act hands in the cell's outputs with what it
+//! did, and only the check writes a choice ([`faults`] says what a flow needs for them, [`main_faults`] what the watch
+//! of main needs, [`word_faults`] what the merge needs of the check's words); where git or the host fails, or the act
+//! cannot be done, the round fails and hands in nothing; `mergeable` hands in nothing too where it finds nothing. A
+//! stopped act ends its round with nothing handed in. An act takes no cost and no tokens. The first of an act's
+//! requests that the host answers without an error tells its round that the host answered it ([`Answering`]).
 //!
 //! What is done in the project's local repository is done the same whatever the host; the host gives the head of
 //! main, the verdict on the work's commit and the merge ([`Host`]).
 //!
 //! One act at a time works in the project's repository: two at once would race over its worktrees and its main branch.
 //! The host's verdict is waited for beside what other acts do. `deliver` does nothing outside the engine: the items it
-//! is made of were each merged by their own works, and what it writes is said from its item; `conclude` does nothing
-//! outside the engine either.
+//! is made of were each merged by their own works, and what it writes is said from its item; `conclude` and `adopt` do
+//! nothing outside the engine either.
 //!
 //! Once a work has ended and nothing of it is under way, the acts let go of what they made for it: its worktree is
 //! taken away, and the host closes what it holds open for a work that did not merge, its pull request; the branch
@@ -36,6 +37,7 @@ use store::{ItemNumber, WorkNumber};
 use tokio::sync::{Mutex, Notify};
 use work::{Handed, Question, Said, Spent, Work};
 
+mod adopt;
 mod answering;
 #[cfg(test)]
 mod ends;
@@ -604,6 +606,10 @@ impl<H: Host> Inner<H> {
                 let content = words.conclude.text.clone();
                 Ok(Done::HandsIn(Box::new(Came::hands_in(prose(&outputs, &content)))))
             }
+            "adopt" => {
+                let handed = adopt::adopted(&round.flow, &round.kept, round.run, &words.adopt)?;
+                Ok(Done::HandsIn(Box::new(Came::hands_in(handed))))
+            }
             other => Err(format!("the engine has no act named {other}").into()),
         }
     }
@@ -1063,9 +1069,10 @@ pub fn main_faults(flow: &Compiled) -> Vec<String> {
 }
 
 /// What is wrong with the flow for the acts, each in words with the cell: the cell of `check` has one choice among its
-/// outputs, and it offers the values the check writes; the cells of `start`, `mergeable`, `merge`, `deliver` and
-/// `conclude` have no choice among their outputs, since they have no outcome to choose. A flow with any of these is not
-/// run with the real carriers.
+/// outputs, and it offers the values the check writes; the cells of `start`, `mergeable`, `merge`, `deliver`,
+/// `conclude` and `adopt` have no choice among their outputs, since they have no outcome to choose; and the cell of
+/// `adopt` watches one block, writes one, and requires one test of an answer that reads the block it watches (module
+/// `adopt`). A flow with any of these is not run with the real carriers.
 pub fn faults(flow: &Compiled, values: &CheckValues) -> Vec<String> {
     let (passed, failed) = (&values.passed, &values.failed);
     let mut faults = Vec::new();
@@ -1103,6 +1110,15 @@ pub fn faults(flow: &Compiled, values: &CheckValues) -> Vec<String> {
                 ));
             }
             _ => {}
+        }
+        if act == "adopt"
+            && let Some(walked) = flow.flow.place(&cell.id).map(|p| &flow.flow.cells()[p])
+        {
+            faults.extend(
+                adopt::faults(flow, walked)
+                    .into_iter()
+                    .map(|fault| format!("{at}: {fault}")),
+            );
         }
     }
     faults

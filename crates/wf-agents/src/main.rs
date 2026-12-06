@@ -1342,8 +1342,9 @@ const SOURCES: [&str; 13] = [
 /// The names of the acts of the engine's own that carry out an engine cell: `start` makes the place a work is done
 /// in, `check` checks the work before its merge, `mergeable` looks as the work's branch or main moves at whether the
 /// work merges, `merge` merges it, `deliver` says that a deliverable item, made of the items it depends on, is
-/// delivered, and `conclude` says that a study is concluded.
-const ACTS: [&str; 6] = ["start", "check", "mergeable", "merge", "deliver", "conclude"];
+/// delivered, `conclude` says that a study is concluded, and `adopt` writes a version the owner answered that the work
+/// is to follow as the cell's output.
+const ACTS: [&str; 7] = ["start", "check", "mergeable", "merge", "deliver", "conclude", "adopt"];
 
 /// The names of the tools an agent may ask the engine for in its return: `query`, one read-only query on the engine's
 /// records, `run_tests`, which runs named tests and checks, or all of them, where the host checks the work, `version`,
@@ -1614,6 +1615,24 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::TestNamesNoValue { test } => format!("the test {test} names no value to look for: it has no is"),
         F::ContentTestNamesValue { test } => {
             format!("the test {test} looks for content, and names a value to look for, which it does not read")
+        }
+        F::AnswerNamesValue { test } => format!(
+            "the test {test} looks for an answer, and names a value to look for in what it reads: what it looks for is \
+             the option of its question"
+        ),
+        F::AnswerNamesNoQuestion { test } => {
+            format!(
+                "the test {test} looks for an answer and names no question: it has no question, or one with no name"
+            )
+        }
+        F::QuestionOfAnotherKind { test } => {
+            format!("the test {test} names a question, which only a test of the kind answered reads")
+        }
+        F::NoAskingCell { test, cell } => {
+            format!("the test {test} names a question of {cell}, which is no cell of the order that asks the owner")
+        }
+        F::NoSuchOption { test, option } => {
+            format!("the test {test} looks for option {option}, and options are counted from one")
         }
         F::UnusedTest { test } => format!("no cell uses the test {test}"),
         F::TestOnOwnOutput { test, block } => format!(

@@ -50,10 +50,13 @@ export function flowsCounted(n: number): string {
   return `${n} ${n === 1 ? 'flow' : 'flows'}`;
 }
 
-/// A named test by its attributes, as its file writes them: a test of content has no `is`.
+/// A named test by its attributes, as its file writes them: a test of content or of an answer has no `is`, and only a
+/// test of an answer has a `question`, its keys in a table.
 export function readsWords(test: Test): string {
   const is = test.is === null ? '' : `, is ${test.is}`;
-  return `kind ${snake(test.kind)}, reads ${listed(test.reads)}${is}`;
+  const q = test.question;
+  const question = q === undefined ? '' : `, question {name ${q.name}, asked_by ${q.askedBy}, option ${q.option}}`;
+  return `kind ${snake(test.kind)}, reads ${listed(test.reads)}${is}${question}`;
 }
 
 /// A line's keys as its file writes them, each with its value, in the order the files write them. A key it leaves out
@@ -255,6 +258,16 @@ export function faultWords(fault: Fault): string {
       return `The test ${w.test} names no value to look for: it has no is.`;
     case 'contentTestNamesValue':
       return `The test ${w.test} looks for content, and names a value to look for, which it does not read.`;
+    case 'answerNamesValue':
+      return `The test ${w.test} looks for an answer, and names a value to look for in what it reads: what it looks for is the option of its question.`;
+    case 'answerNamesNoQuestion':
+      return `The test ${w.test} looks for an answer and names no question: it has no question, or one with no name.`;
+    case 'questionOfAnotherKind':
+      return `The test ${w.test} names a question, which only a test of the kind answered reads.`;
+    case 'noAskingCell':
+      return `The test ${w.test} names a question of ${w.cell}, which is no cell of the order that asks the owner.`;
+    case 'noSuchOption':
+      return `The test ${w.test} looks for option ${w.option}, and options are counted from one.`;
     case 'unusedTest':
       return `No cell uses the test ${w.test}.`;
     case 'testOnOwnOutput':

@@ -28,8 +28,17 @@ export interface Line {
 
 /// How the blocks a named test reads make it hold: when every one, at least one, or none has the value it looks for;
 /// `noneStanding`, when none has it as written by a person, the outside or a cell that is not skipped now; or,
-/// `anyContent`, when at least one holds anything; or `allContent`, when every one does.
-export type TestKind = 'all' | 'any' | 'none' | 'noneStanding' | 'anyContent' | 'allContent';
+/// `anyContent`, when at least one holds anything; or `allContent`, when every one does; or `answered`, when the owner
+/// answered the question it names, asked about the latest version of each, with the option it names.
+export type TestKind = 'all' | 'any' | 'none' | 'noneStanding' | 'anyContent' | 'allContent' | 'answered';
+
+/// The question a test of an answer reads, as its file writes it: its name, the cell that asks it, and the option the
+/// owner's answer takes, counted from one.
+export interface TestQuestion {
+  name: string;
+  askedBy: string;
+  option: number;
+}
 
 /// A named test: the words shown for it, and what it holds on.
 export interface Test {
@@ -41,8 +50,10 @@ export interface Test {
   kind: TestKind;
   /// The blocks it reads, as the definition lists them.
   reads: string[];
-  /// The value it looks for in each block it reads; none of a test of content.
+  /// The value it looks for in each block it reads; none of a test of content or of an answer.
   is: string | null;
+  /// Of a test of an answer, the question whose answer it looks for; absent of every other kind.
+  question?: TestQuestion;
 }
 
 export type Kind = 'agent' | 'engine';
@@ -290,6 +301,11 @@ export type What =
   | { kind: 'readsEmpty'; test: string }
   | { kind: 'testNamesNoValue'; test: string }
   | { kind: 'contentTestNamesValue'; test: string }
+  | { kind: 'answerNamesValue'; test: string }
+  | { kind: 'answerNamesNoQuestion'; test: string }
+  | { kind: 'questionOfAnotherKind'; test: string }
+  | { kind: 'noAskingCell'; test: string; cell: string }
+  | { kind: 'noSuchOption'; test: string; option: number }
   | { kind: 'unusedTest'; test: string }
   | { kind: 'testOnOwnOutput'; test: string; block: string }
   | { kind: 'testNotWrittenBefore'; test: string; block: string }

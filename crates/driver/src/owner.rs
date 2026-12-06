@@ -328,7 +328,7 @@ fn key_words(key: &Condition) -> String {
 
 /// The value of the block that makes the key hold, where the block's values make it plain: the key's own value, or the
 /// named test's where it holds when a block has it; where it holds when none has it, the block's only other value.
-/// None where that is not plain, as of a test of content, which looks for no value.
+/// None where that is not plain, as of a test of content or of an answer, which look for no value.
 fn holding(kept: &Kept<'_>, key: &Condition, block: &BlockId) -> Option<String> {
     let values: &[String] = (kept.flow.blocks.get(block))
         .and_then(|b| b.values.as_deref())
@@ -350,7 +350,7 @@ fn holding(kept: &Kept<'_>, key: &Condition, block: &BlockId) -> Option<String> 
                         _ => None,
                     }
                 }
-                TestKind::AnyContent | TestKind::AllContent => None,
+                TestKind::AnyContent | TestKind::AllContent | TestKind::Answered => None,
             }
         }
     }

@@ -2,10 +2,11 @@
 //! looks for, or, of a test of content, any declared block and no value, and a cell uses none that reads what the cell
 //! writes or what nothing before it writes.
 
-use decide::{BlockId, TestName};
-use flow::{FaultKind::*, TestKind};
+use decide::{Answer, BlockId, CellId, TestName};
+use flow::{FaultKind::*, Source, TestKind};
 
-use crate::support::{at, compiled, edit, faults, set, unreadable, valid};
+use super::watching::{answer_asks, compiled_all, has_all};
+use crate::support::{at, compiled, edit, faults, faults_with, set, unreadable, valid};
 
 const REQUIRES: &str = r#"requires = { test = "may_merge" }"#;
 
@@ -345,5 +346,134 @@ fn a_test_without_a_writer_before_or_after_its_cell_is_not_written_before_it() {
             at("cells/answer.toml", "requires.test", not_before),
             at("blocks/never.toml", "", not_written),
         ]
+    );
+}
+
+/// A test that the owner answered the answering cell's question `go`, asked about its reply, with the first option.
+const FOLLOWED: &str = "says = \"The owner said to go on with the reply\"\nkind = \"answered\"\nreads = [\"reply\"]\n\
+                        question = { name = \"go\", asked_by = \"answer\", option = 1 }\n";
+
+/// The small flow with its answering cell asking the owner, this test of an answer, and the check, which stands after
+/// the answering cell, requiring it.
+fn followed(test: &str) -> Source {
+    let source = set(answer_asks(), "tests/followed.toml", test);
+    edit(
+        source,
+        "cells/check.toml",
+        "outputs = [\"ci\"]",
+        "requires = { test = \"followed\" }\noutputs = [\"ci\"]",
+    )
+}
+
+// Fails before the kind `answered`: the file of the test is one the parser refuses.
+#[test]
+fn a_test_of_an_answer_reads_any_block_and_names_the_question_the_cell_that_asks_it_and_the_option() {
+    let flow = compiled_all(&followed(FOLLOWED));
+    let test = &flow.flow.tests()[&TestName::from("followed")];
+    assert_eq!(test.kind, TestKind::Answered);
+    assert_eq!(test.reads, [BlockId::from("reply")]);
+    assert_eq!(test.is, None);
+    let answer = Answer {
+        question: "go".to_string(),
+        cell: CellId::from("answer"),
+        questions: BlockId::from("answer_questions"),
+        option: 1,
+    };
+    assert_eq!(test.answer, Some(answer));
+}
+
+#[test]
+fn a_test_of_an_answer_naming_no_cell_of_the_order_or_one_that_asks_the_owner_nothing_is_refused() {
+    for cell in ["nobody", "judge"] {
+        let named = FOLLOWED.replace("asked_by = \"answer\"", &format!("asked_by = \"{cell}\""));
+        let what = NoAskingCell {
+            test: "followed".to_string(),
+            cell: cell.to_string(),
+        };
+        assert_eq!(
+            faults_with(&followed(&named), &has_all()),
+            [at("tests/followed.toml", "question.asked_by", what)],
+            "{cell}"
+        );
+    }
+}
+
+#[test]
+fn a_test_of_an_answer_names_a_question_with_a_name_and_an_option_counted_from_one_and_no_value() {
+    let test = || "followed".to_string();
+    let question = "question = { name = \"go\", asked_by = \"answer\", option = 1 }\n";
+    let none = followed(&FOLLOWED.replace(question, ""));
+    assert_eq!(
+        faults_with(&none, &has_all()),
+        [at(
+            "tests/followed.toml",
+            "question",
+            AnswerNamesNoQuestion { test: test() }
+        )]
+    );
+    let valued = followed(&format!("{FOLLOWED}is = \"yes\"\n"));
+    assert_eq!(
+        faults_with(&valued, &has_all()),
+        [at("tests/followed.toml", "is", AnswerNamesValue { test: test() })]
+    );
+    let nameless = FOLLOWED
+        .replace("name = \"go\"", "name = \" \"")
+        .replace("option = 1", "option = 0");
+    assert_eq!(
+        faults_with(&followed(&nameless), &has_all()),
+        [
+            at(
+                "tests/followed.toml",
+                "question.name",
+                AnswerNamesNoQuestion { test: test() }
+            ),
+            at(
+                "tests/followed.toml",
+                "question.option",
+                NoSuchOption {
+                    test: test(),
+                    option: 0
+                }
+            ),
+        ]
+    );
+}
+
+#[test]
+fn only_a_test_of_an_answer_names_a_question() {
+    let source = edit(
+        answer_asks(),
+        "tests/may_merge.toml",
+        "is = \"red\"",
+        "is = \"red\"\nquestion = { name = \"go\", asked_by = \"answer\", option = 1 }",
+    );
+    let what = QuestionOfAnotherKind {
+        test: "may_merge".to_string(),
+    };
+    assert_eq!(
+        faults_with(&source, &has_all()),
+        [at("tests/may_merge.toml", "question", what)]
+    );
+}
+
+#[test]
+fn a_cell_does_not_wait_before_itself_for_the_answer_to_its_own_question() {
+    // The answering cell's precondition becomes the owner's answer to its own question, about the plan a cell before it
+    // writes; the owner's confirmation it read before is shown, so that it keeps a reader.
+    let about_the_plan = FOLLOWED.replace("reads = [\"reply\"]", "reads = [\"plan\"]");
+    let source = set(answer_asks(), "tests/plan_confirmed.toml", &about_the_plan);
+    let source = edit(
+        source,
+        "blocks/owner/confirmed.toml",
+        "from = \"owner\"",
+        "from = \"owner\"\nshown = true",
+    );
+    let own = TestOnOwnOutput {
+        test: "plan_confirmed".to_string(),
+        block: "answer_questions".to_string(),
+    };
+    assert_eq!(
+        faults_with(&source, &has_all()),
+        [at("cells/answer.toml", "requires.test", own)]
     );
 }
