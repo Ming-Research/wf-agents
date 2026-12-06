@@ -40,7 +40,8 @@ pub struct Outline {
     /// The groups of the flow's blocks, by name, each with its blocks as the flow names them.
     #[serde(default)]
     pub groups: Vec<OutlinedGroup>,
-    /// What the item's card shows the owner of the work, in the order the flow names them.
+    /// What the item's card shows the owner of the work, in the order the flow names them: a part the page shows of
+    /// every work ([`crate::source::CardPart`]) by its name, as the flow writes it.
     #[serde(default)]
     pub card: Vec<BlockId>,
     /// The table of earlier ids, oldest first.

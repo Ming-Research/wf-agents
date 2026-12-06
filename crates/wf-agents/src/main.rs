@@ -1557,6 +1557,17 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::CannotBeAskedIn { cell } => format!(
             "the engine cannot ask in {cell}: it must be an agent's cell, on a line that may change the work, with words of its own"
         ),
+        F::CannotAskHowToSplit { question } => format!(
+            "the cell names {question} as the question in which it asks how its work is to be split, but only an \
+             agent's cell that writes questions of its own can ask it"
+        ),
+        F::NoSuchCardPart { name } => {
+            let parts: Vec<&str> = flow::CardPart::ALL.iter().map(|part| part.name()).collect();
+            format!(
+                "the card names {name}, which is no part the page shows of every work: those are {}",
+                parts.join(", ")
+            )
+        }
         F::NeverNew {
             watched,
             block,

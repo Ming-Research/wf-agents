@@ -242,8 +242,9 @@ pub struct FlowFile {
     /// that watches it.
     #[serde(default)]
     pub groups: BTreeMap<String, Vec<String>>,
-    /// What the item's card shows the owner of the work, in this order: data of the flow, each by its name. The page
-    /// shows what this names, and names no datum of its own.
+    /// What the item's card shows the owner of the work, in this order: data of the flow, each by its name, and parts
+    /// the page shows of every work, each by its name in [`CardPart`]. The page shows what this names, and names no
+    /// datum of its own.
     #[serde(default)]
     pub card: Vec<String>,
     /// The cell in whose questions the engine asks what it asks of a work, such as whether a change of a file the
@@ -261,6 +262,41 @@ pub struct FlowFile {
     /// of its project over it. A flow that does not say so has no item at a root.
     #[serde(default)]
     pub root: bool,
+}
+
+/// A part the page shows of every work, whatever its flow, that an item's card may name beside the flow's data: the
+/// card names it by [`CardPart::MARK`] and a word, and names no other part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CardPart {
+    /// What the work does now: the round under way and what it deals with, or what the work waits for.
+    Now,
+    /// The rounds the work ran, each with what it did.
+    Rounds,
+    /// The item's talk between the owner and the architect.
+    Talk,
+}
+
+impl CardPart {
+    /// Every part, in the order of their names.
+    pub const ALL: [CardPart; 3] = [CardPart::Now, CardPart::Rounds, CardPart::Talk];
+
+    /// What a name on the card begins with where it names a part: one that begins with it is read as a part, never as
+    /// a datum.
+    pub const MARK: char = '@';
+
+    /// The part's name, as the card writes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            CardPart::Now => "@now",
+            CardPart::Rounds => "@rounds",
+            CardPart::Talk => "@talk",
+        }
+    }
+
+    /// The part of this name, as the card writes it; none where it names none.
+    pub fn named(name: &str) -> Option<CardPart> {
+        CardPart::ALL.into_iter().find(|part| part.name() == name)
+    }
 }
 
 /// A renumbering of the table of earlier ids, as `flow.toml` writes it: each cell whose id changed, by the id it had,
@@ -560,6 +596,10 @@ pub struct CellFile {
     /// The tools of the engine's that an agent cell may ask for in its return, by name, each a tool the engine has.
     #[serde(default)]
     pub tools: Vec<String>,
+    /// The name of the question in which an agent cell asks how its work is to be split, one of the questions of its
+    /// own: the flow names it, so that the engine's code names no question (principle engine-knows-no-cell). None
+    /// where the cell asks no such question.
+    pub split_question: Option<String>,
 }
 
 /// What a cell's file that says nothing of `takes_slot` says: each round of an agent cell takes a slot.

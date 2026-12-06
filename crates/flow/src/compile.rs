@@ -15,9 +15,9 @@ use serde::de::DeserializeOwned;
 use crate::agents::{RuleSetFile, Waits};
 use crate::outline::Renumbering;
 use crate::source::{
-    BLOCKS_DIR, BlockDef, BlockFile, CELLS_DIR, CellFile, ChangedBy, DATA_DIR, Effort, EveryAgentFile, FLOW_FILE,
-    FlowDef, FlowFile, InputKind, Keys, Kind, LINES_DIR, LineFile, Listed, OF_A_CELL, QuestionFile, RenumberingFile,
-    Source, TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, act_file, rules_file, waits_file,
+    BLOCKS_DIR, BlockDef, BlockFile, CELLS_DIR, CardPart, CellFile, ChangedBy, DATA_DIR, Effort, EveryAgentFile,
+    FLOW_FILE, FlowDef, FlowFile, InputKind, Keys, Kind, LINES_DIR, LineFile, Listed, OF_A_CELL, QuestionFile,
+    RenumberingFile, Source, TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, act_file, rules_file, waits_file,
 };
 
 /// A flow's definition compiled.
@@ -49,6 +49,7 @@ pub struct Compiled {
     /// refuses to run (crate `driver`, `faults`).
     pub waits: Waits,
     /// What the item's card shows the owner of the work, in the order the flow names them; none where it names none.
+    /// A part the page shows of every work ([`CardPart`]) is kept by its name, as the flow writes it.
     pub card: Vec<BlockId>,
     /// An item of the flow stands at a root of its project's tree, as `flow.toml` says (`root = true`): it is added
     /// with `--root`, and needs no item of its project over it.
@@ -273,6 +274,9 @@ pub struct CellSpec {
     pub takes_main: bool,
     /// The cell takes the turn of its work's project, as its file says ([`decide::Cell::turn`]).
     pub takes_turn: bool,
+    /// The name of the question in which the agent cell asks how its work is to be split, one of the questions of its
+    /// own, as its file says; none where it says none.
+    pub split_question: Option<String>,
     /// What runs the cell, by its data: what it watches, each in the order named.
     pub watches: Vec<Watched>,
 }
@@ -562,6 +566,11 @@ pub enum FaultKind {
     /// engine or of a line that only reads, or writes no questions of its own to ask in, or cannot be spoken to, having
     /// no words of its own (design document `data-and-context`, 34).
     CannotBeAskedIn { cell: String },
+    /// The cell names the question in which it asks how its work is to be split (`split_question`), and cannot ask
+    /// it: it is an engine's cell, or writes no questions of its own.
+    CannotAskHowToSplit { question: String },
+    /// The item's card names, by [`CardPart::MARK`] and a word, a part of every work that is none of [`CardPart`].
+    NoSuchCardPart { name: String },
     /// The cell watches a datum or a group, `watched`, each block of which, `block` the first, each of its writers,
     /// cells only (no person or outside writes it), writes only where a block has a value that the cell's own condition
     /// rules out, and that block no cell can change from the writer's value to the cell's: it could never be new to the
@@ -2156,6 +2165,7 @@ impl<'a> Definition<'a> {
                 .map_or(0, |line| line.levels_above),
             takes_main: file.kind == Kind::Agent && file.takes_main,
             takes_turn: file.takes_turn,
+            split_question: file.split_question.clone(),
             watches: takes.watches,
         };
         (cell, spec)
@@ -2584,7 +2594,9 @@ impl<'a> Definition<'a> {
     /// The faults of the questions and the owner's words of a cell (design document
     /// `data-and-context`, 30, 35): a block of either it writes that is not its own; its questions, where it asks, that
     /// it does not watch, so that the owner's answer would run no cell; its questions with no words of its own that it
-    /// watches, so that the owner's words about them would reach no cell; and words of its own where it asks nothing.
+    /// watches, so that the owner's words about them would reach no cell; words of its own where it asks nothing; and
+    /// the question in which it asks how its work is to be split, where it is an engine's cell or has no questions of
+    /// its own to ask it in.
     fn check_own(&self, id: &str, file: &CellFile, takes: &Takes) -> Vec<(String, FaultKind)> {
         let mut found = Vec::new();
         let source = |block: &str| self.flow.blocks.get(block).and_then(|b| b.outside.as_deref());
@@ -2613,6 +2625,14 @@ impl<'a> Definition<'a> {
             } else {
                 words.get_or_insert((field, block));
             }
+        }
+        if let Some(question) = &file.split_question
+            && (file.kind != Kind::Agent || questions.is_none())
+        {
+            let what = FaultKind::CannotAskHowToSplit {
+                question: question.clone(),
+            };
+            found.push(("split_question".to_string(), what));
         }
         match (questions, words) {
             (Some((field, asks)), words) => {
@@ -2685,13 +2705,18 @@ impl<'a> Definition<'a> {
         }
     }
 
-    /// The faults of what the item's card shows: a name given twice, and one that is no datum of the flow.
+    /// The faults of what the item's card shows: a name given twice; one marked as a part of every work that is none of
+    /// [`CardPart`]; and any other that is no datum of the flow.
     fn check_card(&self, faults: &mut Vec<Fault>) {
-        for (field, what) in check_list(self.card, "card", |block| {
+        for (field, what) in check_list(self.card, "card", |name| {
+            if name.starts_with(CardPart::MARK) {
+                let what = FaultKind::NoSuchCardPart { name: name.to_string() };
+                return CardPart::named(name).is_none().then_some(what);
+            }
             let what = FaultKind::NoSuchBlock {
-                block: block.to_string(),
+                block: name.to_string(),
             };
-            (!self.flow.blocks.contains_key(block)).then_some(what)
+            (!self.flow.blocks.contains_key(name)).then_some(what)
         }) {
             faults.push(fault(FLOW_FILE, field, what));
         }

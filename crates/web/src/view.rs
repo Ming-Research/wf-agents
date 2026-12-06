@@ -733,6 +733,15 @@ pub enum What {
     CannotBeAskedIn {
         cell: String,
     },
+    /// The cell names the question in which it asks how its work is to be split, and is an engine's cell or writes no
+    /// questions of its own.
+    CannotAskHowToSplit {
+        question: String,
+    },
+    /// The item's card names a part of every work that the page does not know.
+    NoSuchCardPart {
+        name: String,
+    },
     /// The cell watches a datum or group whose every block's every writer runs only where the cell cannot.
     NeverNew {
         watched: String,
@@ -1171,6 +1180,8 @@ impl What {
             F::NotARecord { block } => What::NotARecord { block },
             F::NotQuestions { block } => What::NotQuestions { block },
             F::CannotBeAskedIn { cell } => What::CannotBeAskedIn { cell },
+            F::CannotAskHowToSplit { question } => What::CannotAskHowToSplit { question },
+            F::NoSuchCardPart { name } => What::NoSuchCardPart { name },
             F::NeverNew {
                 watched,
                 block,

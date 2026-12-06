@@ -18,7 +18,7 @@ solution conflicts with the design tree, do not bend it: say there what it goes 
 what they settle, decide the rest, and keep the plan to each option the owner took.
 
 If the solution is too large for one work and splits into parts that can each be merged on their own, ask the
-owner in a question that waits, listing the parts in order.
+owner in a question named `split` that waits, listing the parts in order.
 '''
 when = { deep_needed = "yes" }
 watches = [
@@ -45,6 +45,9 @@ outputs = [
   "plan_doubts",
   "d1_words",
 ]
+# The name the task gives the question that asks how the work is to be split, so that it is told from the cell's other
+# questions.
+split_question = "split"
 
 # What the cell does when each datum it watches is new; a datum with none is the task's alone.
 [do]

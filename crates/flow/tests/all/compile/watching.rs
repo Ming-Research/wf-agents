@@ -691,6 +691,38 @@ fn the_item_s_card_shows_data_of_the_flow_in_the_order_it_names_them() {
     assert_eq!(faults(&twice), [at(FLOW_FILE, "card[2]", what)]);
 }
 
+// Beside data, the card names the parts the page shows of every work, each by its mark and a word, in the order it
+// names them; a marked name that is none of those parts is refused with a fault of its own, and a part's word without
+// its mark is read as a datum. Fails where a part is refused, its place in the order is lost, an unknown part compiles
+// or is refused as no datum, or an unmarked word is taken for a part.
+#[test]
+fn the_item_s_card_names_the_parts_the_page_shows_of_every_work_beside_data() {
+    let card = |names: &str| {
+        let to = format!("data = [\"request\", \"main\"]\ncard = [{names}]");
+        edit(valid(), FLOW_FILE, "data = [\"request\", \"main\"]", &to)
+    };
+    assert_eq!(
+        compiled(&card("\"@now\", \"request\", \"@rounds\", \"@talk\"")).card,
+        [
+            BlockId::from("@now"),
+            BlockId::from("request"),
+            BlockId::from("@rounds"),
+            BlockId::from("@talk")
+        ]
+    );
+    let what = NoSuchCardPart {
+        name: "@later".to_string(),
+    };
+    assert_eq!(
+        faults(&card("\"request\", \"@later\"")),
+        [at(FLOW_FILE, "card[1]", what)]
+    );
+    let what = NoSuchBlock {
+        block: "talk".to_string(),
+    };
+    assert_eq!(faults(&card("\"talk\"")), [at(FLOW_FILE, "card[0]", what)]);
+}
+
 // A datum each cell has its own of is named by what its file writes, which holds `{cell}`: a file that writes no name,
 // or one that holds no `{cell}`, would make the same datum for every cell, so it is refused in its own file, saying
 // which placeholder it lacks.
