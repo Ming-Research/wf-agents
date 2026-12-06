@@ -300,7 +300,11 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, 
   warnings, such as an item with more open children than `items.children_warn`.
 - The loop carries a batch out in one step, as it does `fork`, and keeps the batch and its result under the call that
   asked for it, in the same store transaction as its changes, so that a call given again after a stop gets the same
-  result and nothing is done twice (principle effects-known-as-done).
+  result and nothing is done twice (principle effects-known-as-done). A batch that closes pull requests is kept in that
+  transaction with what its result says of it and the pull requests to close, keyed by the call; the host is asked
+  after the transaction, and the call is answered once the host has said what came of each close, so that the result
+  says only what is known. After a stop the call is given again, its batch is not made again, and the host is asked
+  again; it finds closed what it closed.
 - An act reaches only the project's own items. On the root it may only say something in the talk and add or remove the
   deliver items under it; pausing, cancelling or writing the root's background is refused. Of another project's item it
   may only make an item of its own depend on it, never take it as that item's main dependent. It adds no item on the
@@ -344,8 +348,6 @@ when the engine does.
 
 1. The entries of `happened` for a red main, a nightly workflow that failed or did not run, an observation the engine
    added, and a round that went past the lines the engine draws from its cell's past rounds, told as the round ends.
-2. Of the tool `act`, whose batch the loop makes with the driver it holds, the acts `tell`, `observe`, `observations`
-   and `close_pull`.
 
 ## Part 2. The page
 
