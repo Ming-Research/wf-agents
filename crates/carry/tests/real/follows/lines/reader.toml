@@ -1,0 +1,3 @@
+# The plan's line: its work follows main, the directory moved to main's head before each new run, and it only reads.
+follows_main = true
+reads_only = true

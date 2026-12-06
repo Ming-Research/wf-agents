@@ -3,9 +3,9 @@
 //! message says ran it and writes the outputs of the cell its message names. The flows are the trial flow
 //! (`crates/service/tests/trial/flow`), whose agents ask and judge, `flow` here, which has the acts of an engineer's
 //! work, the deliver flow as the repository defines it (`flow/deliver`), whose one cell is the act that delivers a
-//! deliverable item, and the study flow (`flow/study`), which ends with a conclusion; the build of each may ask for the
-//! tool `query`, which the tests answer themselves, and may ask the owner a question it waits for. What is written
-//! beside the flows is this repository's (`flow/`).
+//! deliverable item, the study flow (`flow/study`), which ends with a conclusion, and `follows` here, whose work
+//! follows main with no branch; the build of each may ask for the tool `query`, which the tests answer themselves, and
+//! may ask the owner a question it waits for. What is written beside the flows is this repository's (`flow/`).
 //!
 //! The tests are kept in modules by subject, so that a new test goes into the module of what it tests.
 
@@ -16,6 +16,7 @@ mod declared;
 mod delivering;
 mod expected;
 mod failing;
+mod following;
 mod forms;
 mod going;
 mod left;
@@ -387,6 +388,9 @@ pub enum On {
     /// The trial flow with the engineer's line not compacted: it begins a new session at the installation's number
     /// (`anew_at_limit`).
     AnewAtLimit,
+    /// The flow here whose work follows main (`tests/real/follows`): the act `place` makes the work's directory at the
+    /// head of main, and the plan, on a line that follows main and only reads, runs again for each head of main said.
+    Follows,
 }
 
 /// What the fake was given in one call.
@@ -499,6 +503,7 @@ fn compiled(on: On) -> Compiled {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow")
         }
         On::Acts | On::Looking => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow"),
+        On::Follows => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/follows"),
         On::Deliver => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"),
         On::Study => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/study"),
     };
@@ -648,7 +653,7 @@ fn compiled(on: On) -> Compiled {
             "handed_in",
             "main",
         ]),
-        acts: names(&["start", "check", "mergeable", "merge", "deliver", "conclude"]),
+        acts: names(&["start", "check", "mergeable", "merge", "deliver", "conclude", "place"]),
         tools: names(&["fork", "query", "run_tests", "version"]),
         ..Default::default()
     };
@@ -1549,9 +1554,9 @@ impl Real {
 
     /// Adds an item that depends on these items, under a home of its own, with a request where its flow has one, paused
     /// so that its work begins once the test lets it on, and makes its work's place where the flow has agents to run in
-    /// it and no cell that makes it. There it stands in for the start's act, which the trial flows have no cell of, so
-    /// that the tests of what the carriers do for its agents need none. The first item added is #2, its home being #1,
-    /// the second #4.
+    /// it and no cell that makes it, of the act `start` or `place`. There it stands in for the start's act, which the
+    /// trial flows have no cell of, so that the tests of what the carriers do for its agents need none. The first item
+    /// added is #2, its home being #1, the second #4.
     pub async fn add_made_of(&mut self, depends_on: &[ItemNumber]) -> WorkNumber {
         let home = self.add_home();
         let request = (self.flow.blocks.contains_key(&"request".into())).then(|| FirstWrite {
@@ -1583,7 +1588,7 @@ impl Real {
             })
             .expect("the loop takes it");
         let (_, work, _) = answer.try_recv().expect("answered").expect("the item is added");
-        let starts = (self.flow.cells.iter()).any(|cell| cell.act.as_deref() == Some("start"));
+        let starts = (self.flow.cells.iter()).any(|cell| matches!(cell.act.as_deref(), Some("start" | "place")));
         let agents = (self.flow.cells.iter()).any(|cell| cell.kind == flow::Kind::Agent);
         if !starts && agents {
             let project = self.settings.projects[&self.project].clone();
