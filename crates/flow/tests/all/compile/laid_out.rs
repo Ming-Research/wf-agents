@@ -190,6 +190,46 @@ fn a_line_names_only_the_sets_of_rules_beside_the_flows_each_once_and_none_of_th
     assert!(faults_with(&source, &places_none).contains(&at_guide));
 }
 
+// A line names the kinds of the design tree's entries whose files its system prompt holds whole by their names in
+// `tree.toml` beside the flows, each once; the compiled line keeps them in the order named, and a line that names none
+// has none. Where nothing beside the flows names the kinds, a line that names one names one there is not.
+#[test]
+fn a_line_names_only_the_kinds_of_the_design_trees_entries_beside_the_flows_each_once() {
+    let source = set(
+        valid(),
+        "lines/engineer.toml",
+        "entry_kinds = [\"principle\", \"decision\"]",
+    );
+    let compiled = compiled(&source);
+    assert_eq!(compiled.lines["engineer"].entry_kinds, ["principle", "decision"]);
+    assert_eq!(compiled.lines["review"].entry_kinds, Vec::<String>::new());
+
+    let source = set(
+        valid(),
+        "lines/review.toml",
+        "entry_kinds = [\"principle\", \"rule\", \"principle\"]",
+    );
+    let at_kinds = |i: usize, what| at("lines/review.toml", &format!("entry_kinds[{i}]"), what);
+    assert_eq!(
+        faults(&source),
+        [
+            at_kinds(1, NoSuchEntryKind { name: "rule".into() }),
+            at_kinds(2, twice("principle")),
+        ]
+    );
+    let mut without = set(valid(), "lines/review.toml", "entry_kinds = [\"principle\"]");
+    without.files.remove(&flow::tree_file());
+    assert_eq!(
+        faults(&without),
+        [at_kinds(
+            0,
+            NoSuchEntryKind {
+                name: "principle".into()
+            }
+        )]
+    );
+}
+
 // The set of rules the architect keeps a project's items by is one a line may take, as the repository's `rules.toml`
 // beside the flows names it.
 #[test]

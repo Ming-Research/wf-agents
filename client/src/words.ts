@@ -162,6 +162,8 @@ export function faultWords(fault: Fault): string {
       return `The line names the rules ${w.name}, but rules.toml beside the flows has no set ${w.name}.`;
     case 'enginePart':
       return `The engine places ${w.name} in every system prompt itself: a line names only its own sets of rules.`;
+    case 'noSuchEntryKind':
+      return `The line names the kind of entries ${w.name}, but tree.toml beside the flows has no kind ${w.name}.`;
     case 'readsOnlyAndTestsOnly':
       return "The line says its agents change only the project's tests, and that they only read, which changes no file.";
     case 'valuesEmpty':
