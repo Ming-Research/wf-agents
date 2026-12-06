@@ -125,4 +125,10 @@ impl<H: Host> Host for Answering<H> {
         self.tell(branches.is_ok());
         branches
     }
+
+    async fn close_pull(&self, number: u64, said: &str) -> service::PullClosedSaid {
+        let closed = self.host.close_pull(number, said).await;
+        self.tell(closed.is_ok());
+        closed
+    }
 }

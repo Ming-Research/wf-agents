@@ -712,6 +712,24 @@ impl<A: Api> Host for GitHub<A> {
         ))
     }
 
+    /// One read of the pull request, so that one merged or closed already is left as it is and a close asked again
+    /// after a stop says nothing twice; then the words said on it and the close, as a work's own pull request is closed
+    /// ([`Api::close`]). What the architect wrote is published so that GitHub acts on nothing in it.
+    async fn close_pull(&self, number: u64, said: &str) -> service::PullClosedSaid {
+        let Some(pull) = self.api.pull(number).await? else {
+            return Ok(service::PullClosed::NoSuch);
+        };
+        match pull.state {
+            State::Merged => return Ok(service::PullClosed::Merged),
+            State::Closed => return Ok(service::PullClosed::Closed),
+            State::Open => {}
+        }
+        let said = neutral(said, &self.config.withheld, &self.config.words.cut);
+        (self.api.close(number, &said).await)
+            .map_err(|why| format!("GitHub did not close the pull request {}: {why}", pull.url))?;
+        Ok(service::PullClosed::Closed)
+    }
+
     async fn main_pulls(&self, commits: &[String]) -> Result<Option<BTreeMap<String, Vec<u64>>>, String> {
         let mut said = BTreeMap::new();
         for some in commits.chunks(api::COMMITS) {

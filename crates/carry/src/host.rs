@@ -312,6 +312,12 @@ pub trait Host: Send + Sync + 'static {
     /// nothing of there being none.
     fn branches(&self) -> impl Future<Output = Result<Option<Vec<(String, String)>>, String>> + Send;
 
+    /// Closes the pull request of this number, whatever its branch, saying `said` on it first, as the architect of the
+    /// project asks: a pull request closed already is left as it is and said closed, so that a close asked again after
+    /// a stop says nothing twice; one that merged, and one the host has none of, are said so and left. An `Err` is why
+    /// the host could not say, which says nothing of the pull request being closed or not.
+    fn close_pull(&self, number: u64, said: &str) -> impl Future<Output = service::PullClosedSaid> + Send;
+
     /// For each of these commits of main, the numbers of the pull requests merged into main that it is part of, as the
     /// host says them: none for a commit that was not merged by one (pushed to main alone). None where the host has no
     /// pull requests, as the local repository. An `Err` is why the host could not say, which says nothing of a commit
@@ -514,6 +520,10 @@ impl<H: Host> Host for Arc<H> {
 
     async fn branches(&self) -> Result<Option<Vec<(String, String)>>, String> {
         (**self).branches().await
+    }
+
+    async fn close_pull(&self, number: u64, said: &str) -> service::PullClosedSaid {
+        (**self).close_pull(number, said).await
     }
 
     async fn main_pulls(

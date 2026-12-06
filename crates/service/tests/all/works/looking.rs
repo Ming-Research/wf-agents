@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 
 use decide::HaltId;
 use service::{
-    Act, BranchesSaid, HostBranch, HostRead, OpenPull, PullsSaid, Release, ReleaseReply, Round, RoundReply, Rounds,
-    Script, Scripted,
+    Act, BranchesSaid, HostBranch, HostRead, OpenPull, PullClosed, PullClosedSaid, PullsSaid, Release, ReleaseReply,
+    Round, RoundReply, Rounds, Script, Scripted,
 };
 use store::{Storage, Store, WorkNumber};
 use work::{Ask, Halt, Time, Work};
@@ -70,11 +70,16 @@ impl service::Views for Asked {
 }
 
 /// What the host of the trial's project says where the views of `look` read it, and each read the acts asked of it,
-/// by what was read and of which project, in order.
+/// by what was read and of which project, in order; and what it says of closing a pull request, which it closes once,
+/// as GitHub does, an open one closed and one closed already left as it is.
 pub(super) struct HostAsked {
     pulls: PullsSaid,
     branches: BranchesSaid,
     asked: Mutex<Vec<(&'static str, String)>>,
+    /// What it says of closing a pull request; with none, that it keeps no pull requests, as the local repository.
+    closing: Option<PullClosedSaid>,
+    /// Each pull request it closed, once, with the words said on it, in order.
+    closed: Mutex<Vec<(u64, String)>>,
 }
 
 impl HostAsked {
@@ -83,11 +88,26 @@ impl HostAsked {
             pulls,
             branches,
             asked: Mutex::new(Vec::new()),
+            closing: None,
+            closed: Mutex::new(Vec::new()),
         }
     }
 
-    fn asked(&self) -> Vec<(&'static str, String)> {
+    /// A host with no pull requests or branches to read, which says this of each pull request it is asked to close.
+    pub(super) fn closing(said: PullClosedSaid) -> HostAsked {
+        HostAsked {
+            closing: Some(said),
+            ..HostAsked::new(Ok(None), Ok(None))
+        }
+    }
+
+    pub(super) fn asked(&self) -> Vec<(&'static str, String)> {
         self.asked.lock().expect("the reads").clone()
+    }
+
+    /// Each pull request it closed, with the words said on it, in order.
+    pub(super) fn closed(&self) -> Vec<(u64, String)> {
+        self.closed.lock().expect("the closes").clone()
     }
 }
 
@@ -128,6 +148,31 @@ impl Rounds for Hosting {
             .push(("branches", project.to_string()));
         let said = self.host.branches.clone();
         Box::pin(async move { said })
+    }
+
+    fn close_pull(
+        &self,
+        project: &str,
+        number: u64,
+        said: String,
+    ) -> Pin<Box<dyn Future<Output = PullClosedSaid> + Send + '_>> {
+        self.host
+            .asked
+            .lock()
+            .expect("the reads")
+            .push(("close", project.to_string()));
+        let answer = match &self.host.closing {
+            None => Ok(PullClosed::NoPulls),
+            Some(Ok(PullClosed::Closed)) => {
+                let mut closed = self.host.closed.lock().expect("the closes");
+                if !closed.iter().any(|(pull, _)| *pull == number) {
+                    closed.push((number, said));
+                }
+                Ok(PullClosed::Closed)
+            }
+            Some(other) => other.clone(),
+        };
+        Box::pin(async move { answer })
     }
 }
 

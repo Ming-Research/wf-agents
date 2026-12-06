@@ -4,23 +4,25 @@
 //! and the items it left with more open children than the warning; or every refusal, each with the act it refuses.
 //!
 //! An item is named as the owner's page writes it, `#721`, or by the name an earlier add of the same batch gave its
-//! item (`"as": "a"`). A level and a title are checked against the installation's levels here, as a request of the page
-//! is before it reaches the loop; what the driver refuses it says in its own refusals.
+//! item (`"as": "a"`), and an observation as `O12`. A level and a title are checked against the installation's levels
+//! here, as a request of the page is before it reaches the loop; what the driver refuses it says in its own refusals.
+//! The words said on a pull request as it is closed are made here, of the tool's text and the act's reason, and the
+//! result of a batch that closes pull requests ends with what the host said of each ([`closed`]).
 
 use std::collections::BTreeMap;
 
 use decide::BlockId;
-use driver::batch::{Adding, BatchAct, BatchRefused, Batched, Changing, Named, OutOfReach};
+use driver::batch::{Adding, BatchAct, BatchRefused, Batched, Changing, Named, Observing, OutOfReach, Twice};
 use driver::{Crowded, Failed, FirstWrite};
 use flow::agents::{Tool, fill};
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use store::{Continues, ItemNumber};
+use store::{Continues, ItemNumber, PullClosing};
 
-use crate::Levels;
+use crate::{Levels, PullClosed, PullClosedSaid};
 
 /// The acts a request may name, each by its key, with the other keys it takes.
-const ACTS: [(&str, &[&str]); 10] = [
+const ACTS: [(&str, &[&str]); 14] = [
     (
         "add",
         &[
@@ -58,6 +60,10 @@ const ACTS: [(&str, &[&str]); 10] = [
     ("remark", &["question", "version", "text"]),
     ("answer_split", &["question", "version", "option"]),
     ("talk", &["after", "text"]),
+    ("tell", &["text"]),
+    ("observe", &["text", "tags", "engine"]),
+    ("observations", &["take_into", "delete"]),
+    ("close_pull", &["why"]),
 ];
 
 /// The tool `act`'s words, and the levels a level and a title asked for are checked against: what the loop answers a
@@ -103,8 +109,9 @@ pub fn second(acting: &Acting) -> String {
 }
 
 /// The request read into the driver's acts, the levels and the titles it asks for checked; or the call's result where
-/// it cannot be: the request is no batch, or each act that cannot be read is named with why, and nothing is done.
-pub fn read(acting: &Acting, input: &str) -> Result<Read, String> {
+/// it cannot be: the request is no batch, or each act that cannot be read is named with why, and nothing is done. An
+/// observation of a fault of the flow or the engine is of `engine`, the engine's project.
+pub fn read(acting: &Acting, input: &str, engine: &str) -> Result<Read, String> {
     let tool = &acting.tool;
     let request: Request = match serde_json::from_str(input) {
         Ok(request) => request,
@@ -122,7 +129,7 @@ pub fn read(acting: &Acting, input: &str) -> Result<Read, String> {
         }
     }
     let mut read = Read {
-        why: request.why,
+        why: request.why.clone(),
         acts: Vec::new(),
         origin: Vec::new(),
         names: Vec::new(),
@@ -136,6 +143,8 @@ pub fn read(acting: &Acting, input: &str) -> Result<Read, String> {
             acting,
             act,
             labels: &labels,
+            why: &request.why,
+            engine,
         };
         let (name, made) = reader.act();
         read.names.push(name);
@@ -194,6 +203,10 @@ struct Reader<'a> {
     act: &'a Map<String, Value>,
     /// The names the adds before it gave their items.
     labels: &'a BTreeMap<String, usize>,
+    /// The batch's reason, which a pull request closed with no reason of its own is closed for.
+    why: &'a str,
+    /// The engine's project, which an observation of a fault of the flow or the engine is of.
+    engine: &'a str,
 }
 
 impl Reader<'_> {
@@ -404,6 +417,60 @@ impl Reader<'_> {
                     });
                 }
             }
+            "tell" => {
+                let project = self.required_words(name, name, faults);
+                let words = self.required_words(name, "text", faults);
+                if let (Some(project), Some(words)) = (project, words) {
+                    acts.push(BatchAct::Tell { project, words });
+                }
+            }
+            "observe" => {
+                let title = self.required_words(name, name, faults);
+                if let Some(title) = &title
+                    && let Err(why) = self.acting.levels.title_fits(title)
+                {
+                    faults.push(self.said("title", &[("why", &why)]));
+                }
+                let text = self.required_words(name, "text", faults);
+                let tags = self.texts("tags", faults);
+                let of = (self.flag("engine", faults) == Some(true)).then(|| self.engine.to_string());
+                if let (Some(title), Some(text)) = (title, text) {
+                    acts.push(BatchAct::Observe(Observing { title, tags, text, of }));
+                }
+            }
+            "observations" => {
+                let observations = self.observations(faults);
+                let into = self.item("take_into", faults);
+                let delete = self.flag("delete", faults) == Some(true);
+                // An item that cannot be read is said as its own fault, and the act asks to take in all the same.
+                match (self.act.contains_key("take_into"), delete) {
+                    (true, false) => {
+                        if let Some(item) = into {
+                            let taken = observations
+                                .into_iter()
+                                .map(|observation| BatchAct::TakeIn { observation, item });
+                            acts.extend(taken);
+                        }
+                    }
+                    (false, true) => acts.extend(
+                        observations
+                            .into_iter()
+                            .map(|observation| BatchAct::Delete { observation }),
+                    ),
+                    _ => faults.push(self.said("take_or_delete", &[])),
+                }
+            }
+            "close_pull" => {
+                let pull = self.number(name, name, true, faults);
+                // default: a pull request closed with no reason of its own is closed for the batch's.
+                let why = self
+                    .optional_text("why", faults)
+                    .unwrap_or_else(|| self.why.to_string());
+                if let Some(pull) = pull {
+                    let said = self.said("comment", &[("why", &why)]);
+                    acts.push(BatchAct::ClosePull { pull, said });
+                }
+            }
             _ => {
                 let item = self.item(name, faults);
                 let after = self.number(name, "after", true, faults);
@@ -414,6 +481,48 @@ impl Reader<'_> {
             }
         }
         acts
+    }
+
+    /// The text the key holds, which the act needs and which has words.
+    fn required_words(&self, act: &str, key: &str, faults: &mut Vec<String>) -> Option<String> {
+        let text = self.required_text(act, key, faults)?;
+        if text.trim().is_empty() {
+            faults.push(self.said("missing", &[("act", act), ("key", key)]));
+            return None;
+        }
+        Some(text)
+    }
+
+    /// Whether the key says yes, where the act gives it.
+    fn flag(&self, key: &str, faults: &mut Vec<String>) -> Option<bool> {
+        match self.act.get(key)? {
+            Value::Bool(yes) => Some(*yes),
+            other => {
+                faults.push(self.not_a_value(key, other));
+                None
+            }
+        }
+    }
+
+    /// The observations the act names, each written `O12`; none where it names none it can read.
+    fn observations(&self, faults: &mut Vec<String>) -> Vec<u64> {
+        let key = "observations";
+        let texts = self.texts(key, faults);
+        if texts.is_empty()
+            && let Some(value) = self.act.get(key)
+            && value.is_array()
+        {
+            faults.push(self.not_a_value(key, value));
+        }
+        let mut numbers = Vec::with_capacity(texts.len());
+        for text in texts {
+            // default: what follows `O` that is no number names no observation, which is said as a fault.
+            match text.strip_prefix('O').and_then(|number| number.parse::<u64>().ok()) {
+                Some(number) => numbers.push(number),
+                None => faults.push(self.said("no_observation", &[("name", &text)])),
+            }
+        }
+        numbers
     }
 
     /// The text of the act's own key, its name: an add's title.
@@ -599,6 +708,28 @@ pub fn result(acting: &Acting, read: &Read, batched: &Batched) -> String {
     refusals(tool, &each)
 }
 
+/// The result of a batch made that closes pull requests, once the host of its project said what came of each close, in
+/// the order the batch asked them: what the batch made, as it was kept, then a line for each close. A close the host
+/// said nothing of is said not to be known, never as closed.
+pub fn closed(acting: &Acting, closing: &PullClosing, host: &[PullClosedSaid]) -> String {
+    let tool = &acting.tool;
+    let mut out = closing.made.clone();
+    for (k, close) in closing.closes.iter().enumerate() {
+        let pull = close.pull.to_string();
+        let line = match host.get(k) {
+            Some(Ok(PullClosed::Closed)) => said(tool, "pull_closed", &[("pull", &pull)]),
+            Some(Ok(PullClosed::Merged)) => said(tool, "pull_merged", &[("pull", &pull)]),
+            Some(Ok(PullClosed::NoSuch)) => said(tool, "pull_none", &[("pull", &pull)]),
+            Some(Ok(PullClosed::NoPulls)) => said(tool, "no_pulls", &[("pull", &pull)]),
+            Some(Err(why)) => said(tool, "pull_failed", &[("pull", &pull), ("why", why)]),
+            None => said(tool, "pull_unknown", &[("pull", &pull)]),
+        };
+        out.push('\n');
+        out.push_str(&line);
+    }
+    out
+}
+
 /// What a batch's refusals are said in: the tool's words, the request and what came of it.
 struct Words<'a> {
     tool: &'a Tool,
@@ -636,6 +767,10 @@ impl Words<'_> {
     fn refused(&self, why: &BatchRefused) -> String {
         match why {
             BatchRefused::OutOfReach(out) => self.out_of_reach(out),
+            BatchRefused::Twice(Twice::Pull(pull)) => self.said("pull_twice", &[("pull", &pull.to_string())]),
+            BatchRefused::Twice(Twice::Observation(observation)) => {
+                self.said("observation_twice", &[("observation", &observation.to_string())])
+            }
             BatchRefused::Failed(failed) => self.failed(failed),
         }
     }
@@ -650,6 +785,20 @@ impl Words<'_> {
             OutOfReach::MainOfOther(item) => at_item("main_of_other", item),
             OutOfReach::HeldByEngine(item) => at_item("held_by_engine", item),
             OutOfReach::NotSplit(question) => self.said("not_split", &[("question", question)]),
+            OutOfReach::OwnProject => self.said("own_project", &[]),
+            OutOfReach::NoArchitect(project) => self.said("no_architect", &[("project", project)]),
+            OutOfReach::PullOfWork { pull, item } => {
+                let (pull, item) = (pull.to_string(), self.item(*item));
+                self.said("pull_of_work", &[("pull", &pull), ("item", &item)])
+            }
+            OutOfReach::OtherObservation(observation) => {
+                self.said("other_observation", &[("observation", &observation.to_string())])
+            }
+            OutOfReach::TakenIn { observation, item } => {
+                let (observation, item) = (observation.to_string(), self.item(*item));
+                self.said("taken_in", &[("observation", &observation), ("item", &item)])
+            }
+            OutOfReach::Cancelled(item) => at_item("cancelled", item),
             OutOfReach::NoSuchAdd(k) | OutOfReach::AddRefused(k) => {
                 let text = match out {
                     OutOfReach::NoSuchAdd(_) => "no_such_add",

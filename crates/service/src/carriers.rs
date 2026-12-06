@@ -121,6 +121,19 @@ pub trait Rounds: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
+    /// Closes the pull request of this number on the host of this project's repository, saying `said` on it first,
+    /// as the carrier that keeps the repository asks the host; or why the host could not. A pull request found closed
+    /// already is left as it is and said closed, so that a close asked again after a stop is made once. By default no
+    /// repository is kept, and none is closed. It is called off the loop.
+    fn close_pull(
+        &self,
+        _project: &str,
+        _number: u64,
+        _said: String,
+    ) -> Pin<Box<dyn Future<Output = PullClosedSaid> + Send + '_>> {
+        Box::pin(async { Err("these rounds keep no project's repository, so no pull request is closed".to_string()) })
+    }
+
     /// When a line begins a new session, for rounds carried out in sessions: what they run on, and whether a new session
     /// of a line would begin with another system prompt or form of return than its session began with. None, as by
     /// default, for rounds carried out in no session, whose lines the loop begins no session for itself.
@@ -631,6 +644,22 @@ pub struct HostBranch {
     pub commit: String,
     pub work: Option<WorkNumber>,
 }
+
+/// What came of closing a pull request of a project's repository, as its host says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PullClosed {
+    /// It is closed: now, with the words said on it, or before, as by the same close cut off by a stop.
+    Closed,
+    /// It merged, and is not closed.
+    Merged,
+    /// The host has no pull request of that number.
+    NoSuch,
+    /// The host keeps no pull requests, as the local repository does not.
+    NoPulls,
+}
+
+/// What the host of a project's repository says of closing a pull request: what came of it, or why it could not say.
+pub type PullClosedSaid = Result<PullClosed, String>;
 
 /// What the host of a project's repository says of its branches but main and those the engine pushes a call's commit
 /// to for a while: them, in the order of their names; none where the host keeps no branches apart from the local

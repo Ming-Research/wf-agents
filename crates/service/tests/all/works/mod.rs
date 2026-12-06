@@ -523,13 +523,15 @@ impl Trial {
         let (work, event) = match message {
             Message::Happened { work, event } => (work, event),
             // The time a wait was for has come: the loop takes it as it comes, and nothing more is said of it.
-            // So is what a look or a call said of an account's usage, and what the host said for a call's views.
+            // So is what a look or a call said of an account's usage, what the host said for a call's views, and what
+            // it said of closing a batch's pull requests.
             message @ (Message::Due { .. }
             | Message::Tick { .. }
             | Message::Looked { .. }
             | Message::Usage { .. }
             | Message::ForkBegins { .. }
-            | Message::HostRead { .. }) => {
+            | Message::HostRead { .. }
+            | Message::PullsClosed { .. }) => {
                 self.service.take(message).expect("the loop takes it");
                 self.steps += 1;
                 self.check();
@@ -751,6 +753,11 @@ impl Unit {
     }
 }
 
+/// Whether the loop answers a call of the tool of this name itself, handing it to no carrier.
+fn loops(name: &str) -> bool {
+    name == driver::timed::FORK || name == service::LOOK || name == driver::batch::ACT
+}
+
 /// The unit a todo is, where a carrier carries it out.
 fn carried(driver: &driver::Driver, todo: &Todo) -> Option<Unit> {
     let work = todo.work;
@@ -764,12 +771,13 @@ fn carried(driver: &driver::Driver, todo: &Todo) -> Option<Unit> {
                 kept.work.records.rounds.iter().filter(|r| r.run == *run).count(),
             ))
         }
-        // The loop carries out a call of the tool `fork` itself, and answers one of `look`, so that no carrier is handed
-        // either, or its withdrawing.
+        // The loop carries out a call of the tool `fork` itself, answers one of `look`, and makes the batch of one of
+        // `act`, whose call waits for the host where the batch closes pull requests, so that no carrier is handed any
+        // of them, or its withdrawing.
         Effect::Halt {
             what: Halt::Asked(Ask::Tool { name, .. }),
             ..
-        } if name == driver::timed::FORK || name == service::LOOK => None,
+        } if loops(name) => None,
         Effect::Halt {
             halt: call,
             what: Halt::Asked(Ask::Tool { .. }),
@@ -777,7 +785,7 @@ fn carried(driver: &driver::Driver, todo: &Todo) -> Option<Unit> {
         } => Some(Unit::Call(work, *call)),
         Effect::Halt { .. } => None,
         Effect::Withdraw { halt: call } => match driver.work(work)?.work.halts.get(call) {
-            Some(Halt::Asked(Ask::Tool { name, .. })) if name == driver::timed::FORK || name == service::LOOK => None,
+            Some(Halt::Asked(Ask::Tool { name, .. })) if loops(name) => None,
             _ => Some(Unit::Call(work, *call)),
         },
         Effect::Release { .. } => Some(Unit::Release(work)),

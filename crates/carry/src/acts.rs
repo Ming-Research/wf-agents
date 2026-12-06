@@ -407,6 +407,16 @@ impl<H: Host> Rounds for Acts<H> {
         Box::pin(self.inner.host.open_pulls())
     }
 
+    // The acts keep one project's repository, whatever name the loop asks by.
+    fn close_pull(
+        &self,
+        _: &str,
+        number: u64,
+        said: String,
+    ) -> Pin<Box<dyn Future<Output = service::PullClosedSaid> + Send + '_>> {
+        Box::pin(async move { self.inner.host.close_pull(number, &said).await })
+    }
+
     // The acts keep one project's repository, whatever name the loop asks by; a branch named as this installation names
     // a work's is that work's.
     fn branches(&self, _: &str) -> Pin<Box<dyn Future<Output = service::BranchesSaid> + Send + '_>> {
@@ -2197,6 +2207,10 @@ pub(crate) mod tests {
             self.fake.branches().await
         }
 
+        async fn close_pull(&self, number: u64, said: &str) -> service::PullClosedSaid {
+            self.fake.close_pull(number, said).await
+        }
+
         async fn main_pulls(
             &self,
             commits: &[String],
@@ -3629,6 +3643,49 @@ pub(crate) mod tests {
                 ("a-feature", "c1", None),
                 ("work-12-0a1b2c3d", "c2", Some(WorkNumber(12))),
                 ("work-12-ffffffff", "c3", None),
+            ]
+        );
+    }
+
+    // The acts close a pull request of their project's repository through its host, with the words the loop gives, and
+    // give what the host said of it: closed, or why it could not say. Fails where the acts say something the host did
+    // not, or close what the loop did not ask.
+    #[tokio::test]
+    async fn the_acts_close_a_pull_request_through_the_host_and_give_what_it_said() {
+        let repo = Repo::new("true");
+        let host = Arc::new(Fake::new("main"));
+        let acts = Acts::new(
+            host.clone(),
+            repo.project.clone(),
+            repo.data.clone(),
+            "0a1b2c3d".to_string(),
+            words(),
+        );
+        let said = "Closed by the architect: replaced.".to_string();
+        assert_eq!(
+            acts.close_pull("any", 12, said.clone()).await,
+            Ok(service::PullClosed::NoPulls),
+            "a host that keeps no pull requests says so"
+        );
+        host.closes_saying(Ok(service::PullClosed::Closed));
+        assert_eq!(
+            acts.close_pull("any", 12, said.clone()).await,
+            Ok(service::PullClosed::Closed)
+        );
+        host.closes_saying(Err("GitHub cannot be reached".to_string()));
+        assert_eq!(
+            acts.close_pull("any", 13, said.clone()).await,
+            Err("GitHub cannot be reached".to_string())
+        );
+        let asked: Vec<Asked> = (host.asked().into_iter())
+            .filter(|asked| matches!(asked, Asked::ClosePull(..)))
+            .collect();
+        assert_eq!(
+            asked,
+            [
+                Asked::ClosePull(12, said.clone()),
+                Asked::ClosePull(12, said.clone()),
+                Asked::ClosePull(13, said)
             ]
         );
     }

@@ -30,9 +30,11 @@
 //!   loop, which the engine judges the machine by; it asks GitHub for nothing the wait did not.
 //! - `queued`: a run that waits for a runner, which waits on while one is online and is cancelled where none is.
 //! - `pushed`: a push GitHub refuses, which only holds what asked where GitHub fails on its own.
+//! - `closing`: a pull request the architect of the project closes, with its reason said on it.
 
 mod again;
 mod building;
+mod closing;
 mod continued;
 mod ended;
 mod ends;

@@ -81,8 +81,9 @@ pub use act_tool::Acting;
 pub use carriers::{
     Account, Back, BranchesSaid, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings, FileChanged, Fork,
     ForkBegins, ForkFailed, ForkLeft, Forked, Heard, HostBranch, HostRead, Hosting, KeptTokens, LOOK, Login, Mark,
-    Network, OfWork, OpenPull, Outside, Ping, PingReply, Pull, PullsSaid, Release, ReleaseReply, Returned, Round,
-    RoundReply, Rounds, Saying, Seen, Teller, Telling, Token, Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
+    Network, OfWork, OpenPull, Outside, Ping, PingReply, Pull, PullClosed, PullClosedSaid, PullsSaid, Release,
+    ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling, Token, Tokens, Told, ToolCall,
+    Tools, Try, Views, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::{Along, Children, Crowded, Going, Instead, Queued, Said, Under, Window};
@@ -144,6 +145,9 @@ pub struct Service {
     /// The calls of the tool `fork` that were handed out in this process, by work and call: a fork under way, with the
     /// way to cut it where the call is withdrawn, or one that answered. A call handed out before a stop is in none.
     forking: Arc<Mutex<BTreeMap<(WorkNumber, HaltId), Forking>>>,
+    /// The batches of the tool `act`, by work and call, whose pull requests this process is closing: each is closed
+    /// once in a process. One begun before a stop is in none, and is begun again.
+    closing: BTreeSet<(WorkNumber, HaltId)>,
 }
 
 /// Where a call of the tool `fork` stands.
@@ -306,6 +310,13 @@ pub enum Message {
         call: HaltId,
         input: String,
         read: HostRead,
+    },
+    /// The host of the project of a batch of the tool `act` that closes pull requests said what came of each close, in
+    /// the order the batch asked them: the loop answers the call that asked for the batch.
+    PullsClosed {
+        work: WorkNumber,
+        call: HaltId,
+        said: Vec<PullClosedSaid>,
     },
     /// The time the driver asked to be told has come; where it asked for a check of the outside of the agents' rounds,
     /// the check heard this, under the account of this name, the one in use as it was taken, and where it asked for a
@@ -597,8 +608,14 @@ impl Service {
             adding: Arc::default(),
             limits,
             forking: Arc::default(),
+            closing: BTreeSet::new(),
         };
         if let Err(fault) = service.hand(now, todos) {
+            end_launch_as_fault(&mut service.driver, now, fault.to_string());
+            return Err(fault);
+        }
+        // The pull requests of a batch kept before the stop are closed now: the host finds closed those it closed.
+        if let Err(fault) = service.close_pulls() {
             end_launch_as_fault(&mut service.driver, now, fault.to_string());
             return Err(fault);
         }
@@ -887,6 +904,26 @@ impl Service {
                     // What the host said is held by no record of the engine's: the result is kept, so that a round
                     // given it after a stop is given the same, and the host is not read again for it.
                     let todos = self.give_event(now, work, Event::Brought { halt: call, result })?;
+                    self.hand(now, todos)?;
+                }
+            }
+            Message::PullsClosed { work, call, said } => {
+                self.closing.remove(&(work, call));
+                // A batch whose call has its result, as one answered before a stop, waits for nothing.
+                let closings =
+                    (self.driver.pull_closings()).map_err(|fault| Fault::Driver(driver::Fault::Store(fault)))?;
+                if let Some(closing) = closings
+                    .iter()
+                    .find(|closing| closing.work == work && closing.call == call)
+                {
+                    let result = match self.carriers.acting.as_deref() {
+                        Some(acting) => act_tool::closed(acting, closing, &said),
+                        // default: a batch that closes pull requests is made only where the carriers have the tool's
+                        // words, so none is missing here; what the batch made is said as it was kept.
+                        None => closing.made.clone(),
+                    };
+                    let now = self.now()?;
+                    let todos = self.give_event(now, work, Event::Done { halt: call, result })?;
                     self.hand(now, todos)?;
                 }
             }
@@ -2048,34 +2085,49 @@ impl Service {
     /// made here, as the call is handed out ([`driver::Driver::act_batch`]). A call that has its result already made
     /// its batch, and nothing is made again; a call after another of the same return is answered as refused, as a
     /// return holds one batch; and a request that cannot be read is answered with why, nothing being made.
+    ///
+    /// A batch that closes pull requests is kept without the call's result, and the host is asked to close them off
+    /// the loop ([`Service::close_pulls`]): the call is answered once the host has said what came of each
+    /// ([`Message::PullsClosed`]). Such a call, handed out again or withdrawn while it waits, made its batch, which is
+    /// not made again: the call waits for the host as before.
     fn act_call(&mut self, now: Time, todo: &Todo) -> Result<Option<Vec<Todo>>, Fault> {
-        let Effect::Halt {
-            halt: call,
-            what: Halt::Asked(Ask::Tool { name, input }),
-            ..
-        } = &todo.effect
-        else {
-            return Ok(None);
+        let (call, input) = match &todo.effect {
+            Effect::Halt {
+                halt,
+                what: Halt::Asked(Ask::Tool { name, input }),
+                ..
+            } if name == driver::batch::ACT => (*halt, Some(input)),
+            Effect::Withdraw { halt } => (*halt, None),
+            _ => return Ok(None),
         };
-        if name != driver::batch::ACT {
-            return Ok(None);
-        }
         let Some(acting) = self.carriers.acting.clone() else {
             return Ok(None);
         };
-        let (work, call) = (todo.work, *call);
+        let work = todo.work;
         // A work the driver does not hold is the loop's fault, which handing the todo out finds.
         let Some(kept) = self.driver.work(work) else {
             return Ok(None);
         };
         if kept.work.records.done.iter().any(|done| done.halt == call) {
+            return Ok(input.map(|_| Vec::new()));
+        }
+        let closings = (self.driver.pull_closings()).map_err(|fault| Fault::Driver(driver::Fault::Store(fault)))?;
+        if closings
+            .iter()
+            .any(|closing| closing.work == work && closing.call == call)
+        {
+            self.close_pulls()?;
             return Ok(Some(Vec::new()));
         }
+        // A call withdrawn that made no batch is answered as any call of the tool is.
+        let Some(input) = input else {
+            return Ok(None);
+        };
         let answer = |this: &mut Self, result: String| this.give_event(now, work, Event::Done { halt: call, result });
         if self.driver.batch_asked_before(work, call) {
             return answer(self, act_tool::second(&acting)).map(Some);
         }
-        let mut read = match act_tool::read(&acting, input) {
+        let mut read = match act_tool::read(&acting, input, &self.carriers.engine_project) {
             Ok(read) => read,
             Err(result) => return answer(self, result).map(Some),
         };
@@ -2086,6 +2138,9 @@ impl Service {
         match batch {
             Ok((batched, todos)) => {
                 self.acted |= batched.made();
+                if batched.closing {
+                    self.close_pulls()?;
+                }
                 Ok(Some(todos))
             }
             // The store did not take the call's result, nothing of the batch being kept: the work is paused, and the
@@ -2109,6 +2164,39 @@ impl Service {
                 self.carried(now, work, &from, event, Err(failed)).map(Some)
             }
         }
+    }
+
+    /// Asks the host of each batch of the tool `act` that waits for its pull requests to be closed, and that this
+    /// process has not asked already, to close them, in a task of its own, one after another in the order the batch
+    /// asked them, off the loop; the task says what the host said of each to the loop ([`Message::PullsClosed`]).
+    ///
+    /// On GitHub a close costs three starts of `gh`, the program through which the engine makes every call of GitHub:
+    /// one reads the pull request, so that one merged or closed already is left as it is and a close asked again after
+    /// a stop says nothing twice, and two say the words on it and close it, as a work's own pull request is closed. No
+    /// request of GitHub's says words on a pull request and closes it at once.
+    fn close_pulls(&mut self) -> Result<(), Fault> {
+        let closings = (self.driver.pull_closings()).map_err(|fault| Fault::Driver(driver::Fault::Store(fault)))?;
+        for closing in closings {
+            if !self.closing.insert((closing.work, closing.call)) {
+                continue;
+            }
+            let (acts, to) = (self.carriers.acts.clone(), self.to.clone());
+            tokio::spawn(async move {
+                let mut said = Vec::with_capacity(closing.closes.len());
+                for close in closing.closes {
+                    said.push(acts.close_pull(&closing.project, close.pull, close.said).await);
+                }
+                let message = Message::PullsClosed {
+                    work: closing.work,
+                    call: closing.call,
+                    said,
+                };
+                // default: the send fails only where the loop has ended, and the closes are asked again when the
+                // process starts again, the host finding closed those it closed.
+                let _ = to.send(message);
+            });
+        }
+        Ok(())
     }
 
     /// What carries out the rounds of cells of this kind.

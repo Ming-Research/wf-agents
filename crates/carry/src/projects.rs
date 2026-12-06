@@ -346,6 +346,27 @@ impl Rounds for ByProject<dyn Rounds> {
         }
     }
 
+    // A project the settings do not name, or one held for its declaration, has no host to ask, which is not a host with
+    // no pull requests: nothing is closed.
+    fn close_pull(
+        &self,
+        project: &str,
+        number: u64,
+        said: String,
+    ) -> Pin<Box<dyn Future<Output = service::PullClosedSaid> + Send + '_>> {
+        match self.of.get(project) {
+            Some(Ok(rounds)) => rounds.close_pull(project, number, said),
+            Some(Err(why)) => {
+                let why = format!("the project {project} is held: {why}");
+                Box::pin(async move { Err(why) })
+            }
+            None => {
+                let why = format!("the installation's settings do not name the project {project}");
+                Box::pin(async move { Err(why) })
+            }
+        }
+    }
+
     // A project the settings do not name, or one held for its declaration, has no host to ask, which is not a host that
     // keeps no branches.
     fn branches(&self, project: &str) -> Pin<Box<dyn Future<Output = service::BranchesSaid> + Send + '_>> {

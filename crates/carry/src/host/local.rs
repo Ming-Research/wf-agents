@@ -262,6 +262,11 @@ impl Host for Local {
         Ok(None)
     }
 
+    /// The local repository has no pull requests: a work merges in its checkout.
+    async fn close_pull(&self, _: u64, _: &str) -> service::PullClosedSaid {
+        Ok(service::PullClosed::NoPulls)
+    }
+
     /// The local repository has no pull requests: it cannot say by which a commit of main came in.
     async fn main_pulls(&self, _: &[String]) -> Result<Option<std::collections::BTreeMap<String, Vec<u64>>>, String> {
         Ok(None)
