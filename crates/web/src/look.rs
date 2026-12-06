@@ -5,10 +5,16 @@
 //! request. Every result begins with the moment it was worked out; a time is written as a moment with how long ago it
 //! was, and what the engine does not know is said as not known.
 //!
-//! The views built here are `item` ([`item`]), `items` ([`items`]) and `text` ([`text`]).
+//! The views built here are `item` ([`item`]), `items` ([`items`]), `text` ([`text`]), `recent` ([`recent`]),
+//! `startable` ([`startable`]), `search` ([`search`]), `observations` ([`observations`]) and `owner` ([`owner`]).
 
 mod item;
 mod items;
+mod observations;
+mod owner;
+mod recent;
+mod search;
+mod startable;
 mod text;
 
 use driver::{Driver, Kept};
@@ -25,7 +31,16 @@ use crate::works::{Halt, Maker, Now, Obstacle, Pauser, Summary, Waited, actor_of
 const LEAST_ROOM: usize = 2048;
 
 /// The views a request may name, each by its key.
-const VIEWS: [&str; 3] = ["item", "items", "text"];
+const VIEWS: [&str; 8] = [
+    "item",
+    "items",
+    "text",
+    "recent",
+    "startable",
+    "search",
+    "observations",
+    "owner",
+];
 
 /// The views of the tool `look`, in the words of its file, as the engine's loop asks for them.
 pub struct Looking {
@@ -58,6 +73,25 @@ enum View {
         version: Option<u64>,
         from: usize,
     },
+    /// What happened to the project's items in the last days of this number, none naming the bound's, up to a moment,
+    /// in milliseconds since 1970, where one is named.
+    Recent { days: u64, to: Option<u64> },
+    /// The project's items that could be let on now, its slots and its works going on.
+    Startable,
+    /// Where a text is mentioned: in the asking work's project, or in another project's titles and backgrounds; in
+    /// every item where `ended` says, else in those not ended.
+    Search {
+        text: String,
+        ended: bool,
+        project: Option<String>,
+    },
+    /// The project's observations no item has taken in, of the tag where one is named, numbered at most `to` where
+    /// that is named.
+    Observations { tag: Option<String>, to: Option<u64> },
+    /// One observation whole, from a byte of its text on.
+    Observation { number: u64, from: usize },
+    /// What in the project waits on the owner.
+    Owner,
 }
 
 impl service::Views for Looking {
@@ -132,24 +166,43 @@ impl Looking {
                 version,
                 from,
             }) => text::view(driver, said, (item, &block, version, from), left.min(self.bounds.text)),
+            Ok(View::Recent { days, to }) => recent::view(driver, said, (days, to), left.min(self.bounds.recent)),
+            Ok(View::Startable) => startable::view(driver, &self.levels, said, left.min(self.bounds.startable)),
+            Ok(View::Search { text, ended, project }) => search::view(
+                driver,
+                said,
+                (&text, ended, project.as_deref()),
+                left.min(self.bounds.search),
+            ),
+            Ok(View::Observations { tag, to }) => {
+                observations::list(driver, said, (tag.as_deref(), to), left.min(self.bounds.observations))
+            }
+            Ok(View::Observation { number, from }) => {
+                observations::one(driver, said, (number, from), left.min(self.bounds.observations))
+            }
+            Ok(View::Owner) => owner::view(driver, &self.levels, said, left.min(self.bounds.owner)),
         }
     }
 }
 
 /// The view a request names, or why it cannot be read, in the words of the tool's file.
 fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
+    let no_view = || said.text("no_view", &[("views", &ticked(&VIEWS))]);
     let Some(object) = view.as_object() else {
-        return Err(said.text("no_view", &[]));
+        return Err(no_view());
     };
     let named: Vec<&str> = VIEWS.into_iter().filter(|name| object.contains_key(*name)).collect();
     let name = match named.as_slice() {
-        [] => return Err(said.text("no_view", &[])),
+        [] => return Err(no_view()),
         [one] => *one,
         more => return Err(said.text("two_views", &[("views", &ticked(more))])),
     };
     let takes: &[&str] = match name {
         "item" => &["part", "from"],
         "text" => &["block", "version", "from"],
+        "recent" => &["to"],
+        "search" => &["ended", "project"],
+        "observations" => &["tag", "to", "from"],
         _ => &[],
     };
     let more: Vec<&str> = (object.keys().map(String::as_str))
@@ -172,8 +225,17 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
         // largest, which is past the end of any.
         Ok(whole(key)?.map_or(0, |from| usize::try_from(from).unwrap_or(usize::MAX)))
     };
-    // default: the view's own key is there, as `named` found it, so its number is read from it.
-    let own = whole(name)?.unwrap_or_default();
+    // A key the view takes only with another value of its own key than the one it holds.
+    let not_with = |key: &str| {
+        let value = shortened(&object[name].to_string(), 200);
+        said.text("not_with", &[("key", key), ("view", name), ("value", &value)])
+    };
+    // The number the view's own key holds: only `search` holds a text, and reads it below.
+    let own = match name {
+        "search" => 0,
+        // default: the view's own key is there, as `named` found it, so its number is read from it.
+        _ => whole(name)?.unwrap_or_default(),
+    };
     match name {
         "item" => match (named_by("part")?, object.contains_key("from")) {
             (None, true) => {
@@ -192,6 +254,44 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
         "items" => Ok(View::Items {
             under: (own != 0).then_some(own),
         }),
+        "recent" => Ok(View::Recent {
+            days: own,
+            to: whole("to")?,
+        }),
+        "startable" | "owner" if own != 0 => Err(not_a_value(said, name, &object[name])),
+        "startable" => Ok(View::Startable),
+        "owner" => Ok(View::Owner),
+        "search" => {
+            // default: the view's own key is there, as `named` found it.
+            let text = named_by(name)?.unwrap_or_default();
+            if text.trim().is_empty() {
+                return Err(said.text("no_words", &[]));
+            }
+            let ended = match object.get("ended") {
+                None => false,
+                Some(Value::Bool(ended)) => *ended,
+                Some(other) => return Err(not_a_value(said, "ended", other)),
+            };
+            Ok(View::Search {
+                text,
+                ended,
+                project: named_by("project")?,
+            })
+        }
+        "observations" => match own {
+            0 if object.contains_key("from") => Err(not_with("from")),
+            0 => Ok(View::Observations {
+                tag: named_by("tag")?,
+                to: whole("to")?,
+            }),
+            _ => match ["tag", "to"].into_iter().find(|key| object.contains_key(*key)) {
+                Some(key) => Err(not_with(key)),
+                None => Ok(View::Observation {
+                    number: own,
+                    from: from("from")?,
+                }),
+            },
+        },
         _ => match named_by("block")? {
             None => Err(said.text("no_block", &[])),
             Some(block) => Ok(View::Text {
@@ -249,6 +349,28 @@ fn ago(ms: u64) -> String {
     } else {
         format!("{sec}s")
     }
+}
+
+/// A head and as many of the lines after it as fit in `room` bytes, each ending in a line's end. Where some do not fit,
+/// those given end before the first that does not, and the note `left` makes of that line's place follows them: room
+/// for the note is kept after each line given that has lines after it, so the note always fits where the head and the
+/// first note do.
+fn fit(head: &str, lines: &[String], room: usize, left: impl Fn(usize) -> String) -> String {
+    let mut out = format!("{head}\n");
+    for (at, line) in lines.iter().enumerate() {
+        let after = match at + 1 < lines.len() {
+            true => left(at + 1).len() + 1,
+            false => 0,
+        };
+        if out.len() + line.len() + 1 + after > room {
+            out.push_str(&left(at));
+            out.push('\n');
+            return out;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
 }
 
 /// Where a text of at most `room` bytes cut from `text` ends: at the last line's end within the room, where that keeps
@@ -373,6 +495,43 @@ impl Said<'_> {
         match short {
             true => shortened(text, self.bounds.reason),
             false => text.to_string(),
+        }
+    }
+
+    /// A reason given, after its colon, cut at the characters a line of a list gives where it is longer; nothing where
+    /// none was given.
+    fn reason(&self, why: Option<&str>) -> String {
+        match why {
+            Some(why) if !why.trim().is_empty() => {
+                self.text("why", &[("why", &shortened(why, self.bounds.line_chars))])
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// An observation as a view writes it: its number, with its title where it has one.
+    fn observation(&self, number: u64, title: Option<&str>) -> String {
+        let observation = self.text("observation", &[("number", &number.to_string())]);
+        match title {
+            Some(title) => self.text("observation_named", &[("observation", &observation), ("title", title)]),
+            None => observation,
+        }
+    }
+
+    /// Tags, joined by commas, or none.
+    fn tags(&self, tags: &[String]) -> String {
+        match tags.is_empty() {
+            true => self.text("none", &[]),
+            false => tags.join(", "),
+        }
+    }
+
+    /// The asking work's project as a view names it: by its name, or as no project.
+    fn project_name(&self) -> String {
+        match self.project {
+            Some(project) => project.to_string(),
+            // A work of an item of no project reads the items of none, as the tree does.
+            None => self.text("no_project", &[]),
         }
     }
 

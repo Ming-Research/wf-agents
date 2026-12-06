@@ -12,17 +12,29 @@ words = '''
   - `{"items": 0}`: the tree of your project's items not ended, one line an item, each under the item that waits for
     it; `{"items": n}`, the tree under #n. An item several wait for is drawn once, and pointed to elsewhere.
   - `{"text": n, "block": "name"}`: the latest version of a block of #n whole; `version` asks another version.
-  A view of one item gives at most 32 KB, a tree or a text 48 KB, and one request 96 KB: a view past that is not run,
-  and is named. What is cut says how much is left and the view to ask for the rest, which `part` and `from` name.'''
+  - `{"recent": 0}`: what happened to your project's items in the last seven days, newest first; `{"recent": d}`, in
+    the last d days.
+  - `{"startable": 0}`: your project's items that could be let on now, its slots, and its works going on.
+  - `{"search": "words"}`: matches in your project's items not ended, their talks and its observations not taken in;
+    `"ended": true` takes every one, and `"project"` names another project, whose titles and backgrounds it reads.
+  - `{"observations": 0}`: your project's observations no item has taken in, newest first, those of one `tag` where
+    it is given; `{"observations": n}`, On whole.
+  - `{"owner": 0}`: what in your project waits on the owner.
+  A view of one item gives at most 32 KB, a tree or a text 48 KB, what happened 24 KB, the others 16 KB, and one
+  request 96 KB: a view past that is not run, and is named. What is cut says how much is left and the view to ask for
+  the rest.'''
 # The result is worked out from the engine's own records, so the engine keeps none of it: the records keep that the call
 # was answered and when, and the round given the result holds it in its message; a call whose result a stop of the
 # engine lost is made again before a round is given it, and is worked out again then, at the moment it says.
 kept = false
 
-# How much a request gives: `views` and `total` for the whole request; `item`, `items` and `text` the bytes of each
-# kind of view; `talk`, `course` and `runs` how many of the latest entries of those parts an item's view gives, and
-# `message` the bytes of each talk message it gives; `reason` the characters of a text someone wrote that a line of the
-# tree gives.
+# How much a request gives: `views` and `total` for the whole request; `item`, `items`, `text`, `recent`, `startable`,
+# `search`, `observations` and `owner` the bytes of each kind of view; `talk`, `course` and `runs` how many of the latest
+# entries of those parts an item's view gives, and `message` the bytes of each talk message it gives; `reason` the
+# characters of a text someone wrote that a line of the tree gives, and `line_chars` those of a reason or of a line of
+# an observation's text that a line of the other lists gives; `days` how far back `recent` looks where it is asked 0;
+# `around` the characters a match of a search gives on either side; `lines` the first lines of an observation's text
+# its line in the list gives.
 [bounds]
 views = 10
 total = 98304
@@ -34,6 +46,15 @@ message = 1500
 course = 20
 runs = 10
 reason = 80
+recent = 24576
+days = 7
+startable = 16384
+search = 16384
+around = 100
+observations = 16384
+lines = 3
+owner = 16384
+line_chars = 160
 
 # What the result says, each text filled where it is said. `{item}` and `{items}` are filled with numbers written as
 # items' are (#721), `{work}` with one written as a work's (W12); `{at}`, `{since}` and `{until}` with a moment as
@@ -44,10 +65,11 @@ reason = 80
 # Of the whole result: `unreadable`, where the request is no list of views, `{error}` what the reading said;
 # `worked_out` first; `view` before each view, `{view}` the view as asked; `past_count` and `past_total` last, `{views}`
 # the views not run, `{most}` the most views of a request, `{bytes}` the most bytes of it. Of a view that is not given:
-# `refused`, `{why}` one of `no_view`, `two_views` (`{views}` the views it names), `not_taken` (`{view}` its view and
-# `{keys}` the keys it does not take, or `from_without_part`), `not_a_value` (`{key}` and `{value}`, a value of a kind
-# the key does not take), `no_part` (`{part}` the part asked for, `{parts}` the item's parts), `no_block` and
-# `no_item`. Of a part or a text cut: `cut`, `{left}` the bytes left of it and `{ask}` the view that gives the rest;
+# `refused`, `{why}` one of `no_view` (`{views}` the views there are), `two_views` (`{views}` the views it names),
+# `not_taken` (`{view}` its view and `{keys}` the keys it does not take, or `from_without_part`), `not_a_value` (`{key}`
+# and `{value}`, a value of a kind the key does not take), `not_with` (`{key}` a key the view takes only with another
+# value than `{value}`), `no_part` (`{part}` the part asked for, `{parts}` the item's parts), `no_block`, `no_item`,
+# `no_words` and `no_project_named`. `left` where lines of a list are left out past its bound, `{count}` how many. Of a part or a text cut: `cut`, `{left}` the bytes left of it and `{ask}` the view that gives the rest;
 # `past_end`, where `from` is past its end, `{from}` the byte asked from and `{size}` its bytes. Of what is not known,
 # or none: `unknown` and `none`. Of an item: `named` (`{title}` its title), and `other` where it is of another project
 # than the asking work's, `{project}` its project, or `no_project`.
@@ -58,7 +80,7 @@ view = "## {view}"
 past_count = "Not run, as one request gives at most {most} views: {views}."
 past_total = "Not run, as the views before them came to the {bytes} bytes one request gives: {views}. Ask for them in another request."
 refused = "Not given: {why}."
-no_view = "it names no view of `item`, `items` and `text`"
+no_view = "it names no view: the views are {views}"
 two_views = "it names more than one view: {views}"
 not_taken = "`{view}` takes no {keys}"
 from_without_part = "`from` without `part`"
@@ -66,6 +88,10 @@ no_part = "an item has no part `{part}`; its parts are {parts}"
 not_a_value = "`{key}` holds {value}, which it does not take"
 no_block = "`text` names no `block`"
 no_item = "there is no item {item}"
+not_with = "`{key}` is not taken with `{view}` of {value}"
+no_words = "`search` holds no words"
+no_project_named = "no item is of the project {project}"
+left = "(Lines left out past the view's bound: {count}.)"
 cut = "(Cut here, {left} more bytes: ask `{ask}`.)"
 past_end = "Nothing is left from byte {from}: it is {size} bytes."
 moment = "{at} ({ago} ago)"
@@ -232,7 +258,93 @@ text_head = "`{block}` of {named}, version {version} of {count}, by {by} at {at}
 no_text = "{named} has no version {version} of `{block}`; it has {count}."
 no_versions = "{named} has no version of `{block}`."
 
-# One request: a list of views, each an object naming one view by `item`, `items` or `text`, with what that view takes.
+# What happened in the project: `recent_head` of the project `{project}` from `{from}` to `{to}`, or `recent_none`; a
+# line `recent_line`, `{what}` what happened: `recent_added` under the items `{items}`, or `recent_root` where it stands
+# under none; `recent_changed`, `{change}` one of the `course_` texts; `course_paused`, `course_resumed`, `course_wrote`
+# (a text someone wrote with a reason), `course_merged`, where a merge request the engine sent landed, `recent_ended`,
+# where its work ended at the cell `{cell}`, `{title}` its title, with no merge, as a study ends, `recent_outside`
+# (`{pull}` as `pull` says it), `course_cancelled` and `course_reopened`. `recent_cut` where lines are left out, `{ask}`
+# the view that gives them from the moment they begin at; `recent_lost` where more happened at one moment `{at}` than
+# one view holds, `{count}` the lines of it left out.
+recent_head = "What happened to the items of {project} from {from} to {to}, newest first:"
+recent_none = "Nothing happened to the items of {project} from {from} to {to}."
+recent_line = "- {at}: {named} {what}, by {by}{why}"
+recent_added = "added under {items}"
+recent_root = "added at the top of its project's tree"
+recent_changed = "changed: {change}"
+recent_outside = "ended as merged outside the engine by {pull}"
+recent_ended = "ended at {cell}, {title}"
+recent_cut = "(Lines left out: {count}; ask `{ask}`.)"
+recent_lost = "(Lines of {at} left out, as more happened at that moment than one view holds: {count}.)"
+# The items that could be let on now: `startable_head` of `{project}`, `{count}` of them, or `startable_none`; a line
+# `startable_line`, `{level}` its level, `{waiting}` how many items not paused wait for it, `{ago}` how long since it was
+# added, `{why}` the reason of its pause; `startable_waiting`, `{count}` the paused items whose pause waits for items not
+# ended; `red` where the project's main is red; `slots`, `{slots}` the project's slots and `{free}` how many are free, or
+# `slots_unknown`; `going`, `{count}` the works going on, each `going_line` with what it does now, `{state}`, as `now`
+# words it; `going_files` after them.
+startable_head = "Could be let on now in {project}, {count}, by how many items not paused wait for each, then the earliest added; the order the owner gave and which item mends a red main are not known to this view:"
+startable_none = "No item of {project} could be let on now."
+startable_line = "- {named}: level {level}; items not paused that wait for it: {waiting}; added {ago} ago{why}"
+startable_waiting = "Paused items whose pause waits for items to merge or be cancelled: {count}."
+red = "Main of {project} is red since {since}."
+slots = "Slots of {project}: {slots}, {free} free."
+slots_unknown = "Slots of {project}: not known."
+going = "Works going on, {count}:"
+going_line = "- {named}, {work}: {state}"
+going_files = "The files each work changed are not known to this view, which reads no work's repository."
+# A search: `search_head`, `{total}` the matches, `{text}` what was looked for and `{scope}` where, as `search_own`,
+# `search_own_all`, `search_other` or `search_other_all` says it of `{project}`; or `search_none`. A line `search_line`,
+# `{named}` the item or the observation, `{field}` where in it, as one of the `field_` texts says it (`{block}` a block,
+# `{at}` when a reason was given, `{n}` a talk message), `{snippet}` the text around the match, the match between « and
+# », and `{again}` as `again` says how many more times it is there; `search_left` where matches are left out.
+search_head = "Matches of \"{text}\" in {scope}, {total} in all:"
+search_none = "No match of \"{text}\" in {scope}."
+search_own = "the items of {project} not ended, their talks and the observations of {project} no item has taken in"
+search_own_all = "every item of {project}, their talks and every observation of {project}"
+search_other = "the titles and backgrounds of the items of {project} not ended"
+search_other_all = "the titles and backgrounds of every item of {project}"
+search_line = "- {named}, {field}: {snippet}{again}"
+field_title = "title"
+field_block = "`{block}`"
+field_reason = "reason of {at}"
+field_talk = "talk message {n}"
+field_text = "text"
+again = " (more mentions in it: {count})"
+search_left = "(Matches left out: {count}; narrow the search.)"
+# The observations: `observation` writes one's number, and `observation_named` one with its `{title}`.
+# `observations_head` of `{project}`, `{tag}` as `tagged` says it or nothing, `{count}` how many stand, or
+# `observations_none`; a line `observation_line`, `{tags}` its tags, `{by}` who reported it, as `reported_run` (`{cell}`,
+# `{work}` and `{run}` the run whose return carried it) or `reported_project` says it, then its first lines, each
+# `text_line`, and `more_lines` where more are left; `observations_cut` where observations are left out. One whole:
+# `observation_head`, `{taken}` as `taken_in` or `not_taken_in` says it, `{bytes}` the bytes of its text, then its text;
+# `no_observation` where there is none of that number. `observations_unread` where the store could not be read.
+observation = "O{number}"
+observation_named = "{observation} \"{title}\""
+observations_head = "Observations of {project} no item has taken in{tag}, newest first, {count}:"
+observations_none = "No observation of {project}{tag} stands that no item has taken in."
+tagged = ", tagged {tag}"
+observation_line = "- {named}: tags {tags}; reported by {by} at {at}"
+reported_run = "{cell} of {work}, run {run}"
+reported_project = "the project {project}"
+text_line = "  {line}"
+more_lines = "  (Lines left out: {count}; ask `{ask}`.)"
+observations_cut = "(Observations left out: {count}; ask `{ask}`.)"
+observation_head = "{named}: of {project}, tags {tags}; reported by {by} at {at}; {taken}; {bytes} bytes:"
+taken_in = "taken in by {named}"
+not_taken_in = "taken in by no item"
+no_observation = "there is no observation {observation}"
+observations_unread = "The observations could not be read: {why}."
+# What waits on the owner: `owner_head` of `{project}`, `{count}` the things, or `owner_none`; a line `owner_line`,
+# `{why}` the wait in a sentence, `{question}` as `owner_question` says the question it is (`{name}`, `{version}`) or
+# nothing; then `installation` and each `installation_line`, where the whole installation waits on the owner.
+owner_head = "What in {project} waits on the owner, {count}:"
+owner_none = "Nothing of {project} waits on the owner."
+owner_line = "- {named}: {why}{question}"
+owner_question = " (question {name}, version {version})"
+installation = "What the whole installation waits on the owner for, which is of no project:"
+installation_line = "- {why}, since {since}"
+
+# One request: a list of views, each an object naming one view by its key, with what that view takes.
 [request]
 type = "array"
-items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, block = { type = "string" }, version = { type = "integer" } }, additionalProperties = false }
+items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, startable = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }

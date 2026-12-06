@@ -58,7 +58,7 @@ pub enum Standing {
 }
 
 impl Standing {
-    fn of(kept: &Kept<'_>) -> Standing {
+    pub(crate) fn of(kept: &Kept<'_>) -> Standing {
         match kept.decision() {
             Decision::Ended(End::Merged | End::MergedOutside) => Standing::Merged,
             Decision::Ended(End::Cancelled) => Standing::Cancelled,
@@ -236,6 +236,33 @@ impl Candidates {
             rows: found.into_iter().take(CANDIDATES).collect(),
         }
     }
+}
+
+/// An item that could be let on now, as [`Candidates`] finds them, with what the architect's order reads of it
+/// (`architect/rules.md`, section 9): how many items not paused wait for it.
+pub(crate) struct Startable {
+    pub(crate) row: Row,
+    /// How many items that go on, neither ended nor paused, wait for it, by way of any items.
+    pub(crate) waited_by: usize,
+}
+
+/// The items of the project that could be let on now, as [`Candidates`] finds them, those the most items not paused
+/// wait for first, then the earliest added; and how many more paused items of the project are none yet, their pause
+/// waiting for items that have neither merged nor been cancelled. Of the items of no project where `project` is none.
+pub(crate) fn startable(driver: &Driver, project: Option<&str>) -> (Vec<Startable>, usize) {
+    let plan = Plan::of(driver);
+    let (ready, waiting) = plan.paused_free();
+    let of = |row: &&Row| row.project.as_deref() == project;
+    let mut found: Vec<Startable> = (ready.into_iter().filter(of))
+        .map(|row| Startable {
+            row: row.clone(),
+            waited_by: (plan.reach(row.item, Way::Down).into_iter())
+                .filter(|n| plan.rows[n].standing == Standing::Going)
+                .count(),
+        })
+        .collect();
+    found.sort_by_key(|startable| (std::cmp::Reverse(startable.waited_by), startable.row.item));
+    (found, waiting.into_iter().filter(of).count())
 }
 
 /// What an item waits for and what waits for it, walked to a depth: `up`, the items it depends on, each with those it
@@ -496,6 +523,13 @@ impl Hits {
 /// The text around the first mention of the needle, already in small letters, and how many more mentions there are;
 /// none where there is none.
 fn snippet(text: &str, needle: &str) -> Option<(String, usize)> {
+    mention(text, needle, AROUND.saturating_sub(needle.chars().count()) / 2)
+}
+
+/// The text around the first mention of the needle, already in small letters, `side` characters on either side of it,
+/// the mention between « and », `…` where the text is cut, on one line; and how many more mentions there are. None
+/// where there is none.
+pub(crate) fn mention(text: &str, needle: &str, side: usize) -> Option<(String, usize)> {
     let lower = text.to_lowercase();
     let first = lower.find(needle)?;
     let again = lower[first + needle.len()..].matches(needle).count();
@@ -503,7 +537,6 @@ fn snippet(text: &str, needle: &str) -> Option<(String, usize)> {
     // Lowering may change where a letter begins; where it did, the text is shown as it is lowered.
     let same = lower.len() == text.len() && text.is_char_boundary(first) && text.is_char_boundary(end);
     let text: &str = if same { text } else { &lower };
-    let side = AROUND.saturating_sub(needle.chars().count()) / 2;
     let before: String = text[..first]
         .chars()
         .rev()
@@ -832,7 +865,7 @@ impl PlanChanges {
 
 /// Whether people write the block of the work, as the version the work is on says; of a work on none kept, which says
 /// nothing of its blocks, what a person wrote is found by the record alone.
-fn people_write(kept: Kept<'_>, block: &decide::BlockId) -> bool {
+pub(crate) fn people_write(kept: Kept<'_>, block: &decide::BlockId) -> bool {
     match kept.on.outline() {
         Some(_) => kept.from(block) == Some(flow::OWNER),
         None => true,
