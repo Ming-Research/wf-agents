@@ -8,6 +8,7 @@
 //! The tests are kept in modules by subject, so that a new test goes into the module of what it tests.
 
 mod accounts;
+mod acting;
 mod acts;
 mod asking_forks;
 mod cancelling;
@@ -188,6 +189,26 @@ pub fn trial_flow() -> Compiled {
     TRIAL_FLOW.clone()
 }
 
+/// The name of the flow of a project's root in the tests ([`keeper_flow`]).
+pub const KEEPER: &str = "keeper";
+
+/// The flow of a project's root in the tests: the trial flow, named [`KEEPER`], whose items stand at a root
+/// (`root = true`), so that its work is a project's architect, and its build may ask for the tool `act`.
+pub fn keeper_flow() -> Compiled {
+    let mut source = flow::read(&trial_dir().join("flow")).expect("the trial flow is read");
+    let named = "name = \"trial\"";
+    assert!(source.flow.contains(named), "the trial flow names itself so");
+    source.flow = source
+        .flow
+        .replacen(named, &format!("name = \"{KEEPER}\"\nroot = true"), 1);
+    let has = flow::Has {
+        sources: BTreeSet::from([driver::DEPENDENCIES.to_string(), flow::ANSWER.to_string()]),
+        acts: BTreeSet::from(["merge".to_string()]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the keeper's flow compiles")
+}
+
 /// The text of the trial flow's script, read once for the test program.
 pub fn trial_script_text() -> &'static str {
     static TEXT: LazyLock<String> =
@@ -249,6 +270,8 @@ struct Forks {
     script: Arc<Mutex<ForkScript>>,
     /// What works out the views of the tool `look`, which the loop answers a call of itself, where a cell may ask it.
     views: Option<Arc<dyn service::Views>>,
+    /// The tool `act`, whose batches the loop makes itself, where a cell may ask it.
+    acting: Option<Arc<service::Acting>>,
 }
 
 /// What the agents' carrier does with the forks it is asked beside answering them, and with those the engine ended on.
@@ -798,16 +821,15 @@ fn open(
         tests_tool: None,
         fork_tool: forks.tool.clone(),
         views: forks.views.clone(),
+        acting: forks.acting.clone(),
     };
     let clock: Arc<dyn service::Clock> = clock.clone();
-    Service::open(
-        Box::new(store),
-        vec![trial_flow(), home_flow()],
-        carriers,
-        clock,
-        driver::Launch::new("test"),
-    )
-    .expect("the loop opens")
+    // A project's root that keeps the items, where the loop has the tool it keeps them by.
+    let mut flows = vec![trial_flow(), home_flow()];
+    if forks.acting.is_some() {
+        flows.push(keeper_flow());
+    }
+    Service::open(Box::new(store), flows, carriers, clock, driver::Launch::new("test")).expect("the loop opens")
 }
 
 /// The model every round of the agents runs on where their sessions are kept warm.

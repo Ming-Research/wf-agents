@@ -1,0 +1,134 @@
+# Changes the items of the asking work's project, run by the engine: one request is one batch of acts, which the engine
+# makes all of them or none, before the other tools the same return asks for, so that their reads see what it made. The
+# asking work is the project's architect, the work of the project's root: an act reaches only the project's own items,
+# and on the root only says something in its talk and changes which items the root depends on. Each act is kept with the
+# architect of the project, the run and the call, and the batch's reason is kept as the reason of each act that keeps
+# one. The batch and its result are kept under the call that asked for it, with what it made, so that a call given
+# again after a stop is given the same result and nothing is done twice; so its results are kept.
+words = '''
+`act`: changes your project's items, as one batch for one reason, made all of it or none, before your return's other
+  tools run: `{"why": "...", "acts": [...]}`. Name an item as "#721", or by the `as` an earlier `add` gave it. Each act
+  is an object that names one act:
+  - `{"add": "title", "as": "a", "level": "2", "flow": "engineer", "under": ["#721"], "write": {"background": "..."},
+    "tags": [...], "continues": {"branch": "..."} or {"pull": n}, "why": "...", "waits_for": [...]}`: adds the item,
+    paused; `why` is what its pause waits for.
+  - `{"change": "#n", ...}` with any of `title`, `level`, `write`, `tags`, `untags`, `depends_on`,
+    `no_longer_depends_on`, `main` (an item it depends on, to be drawn under it), `continues` (`{}` for nothing) and
+    `merged_outside` (the pull request that merged it).
+  - `{"pause": "#n", "why": "...", "waits_for": [...]}`, `{"resume": "#n"}`, `{"cancel": "#n"}`, `{"reopen": "#n"}`,
+    `{"follow": "#n"}`.
+  - `{"remark": "#n", "question": "...", "version": n, "text": "..."}`; `{"answer_split": "#n", "question": "...",
+    "version": n, "option": n}` answers only the question in which a cell asks how its work is split.
+  - `{"talk": "#n", "after": n, "text": "..."}`: your message in the item's talk, `after` the latest message you read.
+  The result gives the number each `as` got; or every refusal, nothing being done. One batch a return.'''
+
+# What the result says, each text filled where it is said. `{item}` is an item written as items are (#721), or, in a
+# batch refused, an item an add would have made, as `new_labelled` (`{label}` the add's `as`) or `new_unlabelled`
+# (`{n}` the act that adds it, counted from one) says it.
+#
+# Of a batch made: `made`; `label` for each `as`, `{item}` the number its add got; `crowded` for each item it left
+# with more open children than the warning, `{children}` how many and `{limit}` the warning.
+# Of a batch refused: `refused` first, then each refusal: `at` of an act, `{n}` the act counted from one, `{act}` its
+# name and `{why}` why; `whole` of what the whole batch leaves. `unreadable` where the request is no batch, `{error}`
+# what the reading said; `second` where the return asked for a batch before it.
+# Why an act is not read: `no_act`, `two_acts` (`{acts}` those it names), `not_taken` (`{keys}` the keys `{act}` does
+# not take), `missing` (`{key}` the key `{act}` needs), `not_a_value` (`{key}` holds `{value}`), `no_item` (`{name}`
+# names no item), `bad_label` and `label_twice` (`{label}` the `as`), `level` and `title` (`{why}` the installation's
+# levels say), `continues`.
+# Why an act is refused, of what it reaches: `not_a_root`, `other_project`, `on_root`, `root_flow` (`{flow}`),
+# `main_of_other`, `held_by_engine`, `not_split` (`{question}`), `no_such_add` and `add_refused` (`{item}` the add's
+# item).
+# Of what the whole batch leaves: `too_many` (`{item}`, `{children}`, `{limit}` the most), `detour` (`{of}` would stand
+# under `{main}`, which reaches it through `{through}`), `not_main` (`{asked}`'s dependency on `{of}` would not be the
+# main one, `{instead}` as `main_instead` or `main_none` says) and `orphaned`. Any other refusal is said as the engine
+# says it everywhere.
+[texts]
+unreadable = "Nothing was done: the request is not `{\"why\": \"...\", \"acts\": [...]}`: {error}."
+second = "Nothing was done: one return holds one batch of `act`, and this is a second. Put every act in one batch."
+made = "Every act was made."
+label = "`{label}` is {item}."
+crowded = "{item} has {children} open children now, more than {limit} (`items.children_warn`): group some of them under a deliver item."
+refused = "Nothing was done, as the batch was refused:"
+at = "- act {n}, `{act}`: {why}."
+whole = "- what the batch leaves: {why}."
+new_labelled = "`{label}`"
+new_unlabelled = "the item act {n} adds"
+no_act = "it names no act"
+two_acts = "it names more than one act: {acts}"
+not_taken = "`{act}` takes no {keys}"
+missing = "`{act}` needs `{key}`"
+not_a_value = "`{key}` holds {value}, which it does not take"
+no_item = "\"{name}\" names no item: write an item as \"#721\", or as the `as` of an earlier `add`"
+bad_label = "\"{label}\" cannot be an `as`: it is empty, holds a space, begins with # or is only digits"
+label_twice = "an earlier `add` gave the `as` \"{label}\" already"
+level = "the level: {why}"
+title = "the title: {why}"
+continues = "`continues` names either a `branch` or a `pull`, or is `{}`"
+not_a_root = "your work is no project's root, so it reaches no item"
+other_project = "{item} is of another project, or of none: you reach only your project's items"
+on_root = "{item} is your root: on it you only `talk` and change which items it depends on"
+root_flow = "no item is added on the flow {flow}, whose items stand at a root"
+main_of_other = "{item} is of another project, and is drawn under none of your items: depend on it without `main`"
+held_by_engine = "the engine paused {item}, which the owner alone lets on: tell the owner in its talk"
+not_split = "`{question}` is not a question in which a cell asks how its work is split, the only kind you answer"
+no_such_add = "it names {item}, of an add after it"
+add_refused = "it names {item}, whose add was refused"
+too_many = "{item} would have {children} open children, more than {limit} (`items.children_max`): group some of them under a deliver item first"
+detour = "{of} would stand under {main} by its main dependency, but {main} reaches {of} through {through}, which depends on {of} too: make {through} the `main` of {of}"
+not_main = "the dependency of {asked} on {of} would not be its main one: {instead}"
+main_instead = "it would be that of {item}"
+main_none = "no item would depend on it"
+orphaned = "{item} would stand at a root, with no item of your project that has not ended depending on it: put it under one in the same batch"
+
+# One request: the batch's reason, and its acts, each an object that names one act by its key, with the keys that act
+# takes.
+[request]
+type = "object"
+required = ["why", "acts"]
+additionalProperties = false
+
+[request.properties.why]
+type = "string"
+
+[request.properties.acts]
+type = "array"
+
+[request.properties.acts.items]
+type = "object"
+additionalProperties = false
+
+[request.properties.acts.items.properties]
+add = { type = "string" }
+change = { type = "string" }
+pause = { type = "string" }
+resume = { type = "string" }
+cancel = { type = "string" }
+reopen = { type = "string" }
+follow = { type = "string" }
+remark = { type = "string" }
+answer_split = { type = "string" }
+talk = { type = "string" }
+as = { type = "string" }
+title = { type = "string" }
+level = { type = "string" }
+flow = { type = "string" }
+under = { type = "array", items = { type = "string" } }
+write = { type = "object", additionalProperties = { type = "string" } }
+tags = { type = "array", items = { type = "string" } }
+untags = { type = "array", items = { type = "string" } }
+depends_on = { type = "array", items = { type = "string" } }
+no_longer_depends_on = { type = "array", items = { type = "string" } }
+main = { type = "string" }
+merged_outside = { type = "integer" }
+why = { type = "string" }
+waits_for = { type = "array", items = { type = "string" } }
+question = { type = "string" }
+version = { type = "integer" }
+option = { type = "integer" }
+after = { type = "integer" }
+text = { type = "string" }
+
+[request.properties.acts.items.properties.continues]
+type = "object"
+properties = { branch = { type = "string" }, pull = { type = "integer" } }
+additionalProperties = false

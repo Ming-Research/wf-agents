@@ -1,0 +1,698 @@
+//! The tool `act`: a project's architect changes the project's items by a batch of acts, which the engine makes all of
+//! them or none ([`driver::Driver::act_batch`]). The request is read here into the driver's acts, and the result is
+//! worded here, from the texts of `agents/tools/act.toml`: what the batch made, the number each add's name (`as`) got
+//! and the items it left with more open children than the warning; or every refusal, each with the act it refuses.
+//!
+//! An item is named as the owner's page writes it, `#721`, or by the name an earlier add of the same batch gave its
+//! item (`"as": "a"`). A level and a title are checked against the installation's levels here, as a request of the page
+//! is before it reaches the loop; what the driver refuses it says in its own refusals.
+
+use std::collections::BTreeMap;
+
+use decide::BlockId;
+use driver::batch::{Adding, BatchAct, BatchRefused, Batched, Changing, Named, OutOfReach};
+use driver::{Crowded, Failed, FirstWrite};
+use flow::agents::{Tool, fill};
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use store::{Continues, ItemNumber};
+
+use crate::Levels;
+
+/// The acts a request may name, each by its key, with the other keys it takes.
+const ACTS: [(&str, &[&str]); 10] = [
+    (
+        "add",
+        &[
+            "as",
+            "level",
+            "flow",
+            "under",
+            "write",
+            "tags",
+            "continues",
+            "why",
+            "waits_for",
+        ],
+    ),
+    (
+        "change",
+        &[
+            "title",
+            "level",
+            "write",
+            "tags",
+            "untags",
+            "depends_on",
+            "no_longer_depends_on",
+            "main",
+            "continues",
+            "merged_outside",
+        ],
+    ),
+    ("pause", &["why", "waits_for"]),
+    ("resume", &[]),
+    ("cancel", &[]),
+    ("reopen", &[]),
+    ("follow", &[]),
+    ("remark", &["question", "version", "text"]),
+    ("answer_split", &["question", "version", "option"]),
+    ("talk", &["after", "text"]),
+];
+
+/// The tool `act`'s words, and the levels a level and a title asked for are checked against: what the loop answers a
+/// call of the tool with.
+#[derive(Clone)]
+pub struct Acting {
+    pub tool: Tool,
+    pub levels: Levels,
+}
+
+/// A request as it is written: the batch's reason, and its acts, each an object that names one act.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    why: String,
+    acts: Vec<Map<String, Value>>,
+}
+
+/// A request read into the driver's acts, with what its result is worded by.
+pub struct Read {
+    /// The batch's reason.
+    pub why: String,
+    /// The acts of the batch, as the driver makes them.
+    pub acts: Vec<BatchAct>,
+    /// Of each act of the batch, the act of the request it was read from, counted from 0: a change of several things is
+    /// one act of the request and several of the batch.
+    origin: Vec<usize>,
+    /// The name of each act of the request, in order.
+    names: Vec<&'static str>,
+    /// Of each add, in order, the name it gives its item, where it gives one, and the act of the request it is.
+    adds: Vec<(Option<String>, usize)>,
+}
+
+/// A text of the tool's file, its places filled.
+fn said(tool: &Tool, name: &str, places: &[(&str, &str)]) -> String {
+    // default: the texts a tool's file must hold are required by `TOOL_TEXTS`, so a missing one is a file the engine
+    // refused as it read it.
+    fill(tool.texts.get(name).map(String::as_str).unwrap_or_default(), places)
+}
+
+/// What a call is answered with where its return asked for a batch before it: nothing of it is done.
+pub fn second(acting: &Acting) -> String {
+    said(&acting.tool, "second", &[])
+}
+
+/// The request read into the driver's acts, the levels and the titles it asks for checked; or the call's result where
+/// it cannot be: the request is no batch, or each act that cannot be read is named with why, and nothing is done.
+pub fn read(acting: &Acting, input: &str) -> Result<Read, String> {
+    let tool = &acting.tool;
+    let request: Request = match serde_json::from_str(input) {
+        Ok(request) => request,
+        Err(e) => return Err(said(tool, "unreadable", &[("error", &e.to_string())])),
+    };
+    let mut read = Read {
+        why: request.why,
+        acts: Vec::new(),
+        origin: Vec::new(),
+        names: Vec::new(),
+        adds: Vec::new(),
+    };
+    // The name each add gave its item, and the place of that add among the batch's adds.
+    let mut labels: BTreeMap<String, usize> = BTreeMap::new();
+    let mut refused: Vec<String> = Vec::new();
+    for (at, act) in request.acts.iter().enumerate() {
+        let reader = Reader {
+            acting,
+            act,
+            labels: &labels,
+        };
+        let (name, made) = reader.act();
+        read.names.push(name);
+        if name == "add" {
+            // An add's name stands for its item from the act after it, whatever becomes of the rest of the add.
+            let label = act.get("as").and_then(Value::as_str).map(str::to_string);
+            if let Some(label) = &label
+                && !labels.contains_key(label)
+                && !bad_label(label)
+            {
+                labels.insert(label.clone(), read.adds.len());
+            }
+            read.adds.push((label, at));
+        }
+        match made {
+            Ok(acts) => {
+                read.origin.extend(acts.iter().map(|_| at));
+                read.acts.extend(acts);
+            }
+            Err(whys) => {
+                let n = (at + 1).to_string();
+                for why in whys {
+                    refused.push(said(tool, "at", &[("n", &n), ("act", name), ("why", &why)]));
+                }
+            }
+        }
+    }
+    if refused.is_empty() {
+        return Ok(read);
+    }
+    Err(refusals(tool, &refused))
+}
+
+/// The result of a batch that was refused: that nothing was done, then each refusal.
+fn refusals(tool: &Tool, each: &[String]) -> String {
+    let mut out = said(tool, "refused", &[]);
+    for line in each {
+        out.push('\n');
+        out.push_str(line);
+    }
+    out
+}
+
+/// Whether a name an add gives its item cannot name it: it begins with `#`, as an item's number is written, is no more
+/// than digits, or is empty or holds a space.
+fn bad_label(label: &str) -> bool {
+    label.is_empty()
+        || label.starts_with('#')
+        || label.chars().all(|c| c.is_ascii_digit())
+        || label.chars().any(char::is_whitespace)
+}
+
+/// One act of a request as it is read.
+struct Reader<'a> {
+    acting: &'a Acting,
+    act: &'a Map<String, Value>,
+    /// The names the adds before it gave their items.
+    labels: &'a BTreeMap<String, usize>,
+}
+
+impl Reader<'_> {
+    fn said(&self, name: &str, places: &[(&str, &str)]) -> String {
+        said(&self.acting.tool, name, places)
+    }
+
+    /// The act's name, and the driver's acts it is read into, or every reason it cannot be read.
+    fn act(&self) -> (&'static str, Result<Vec<BatchAct>, Vec<String>>) {
+        let named: Vec<&'static str> = (ACTS.iter())
+            .filter(|(name, _)| self.act.contains_key(*name))
+            .map(|(name, _)| *name)
+            .collect();
+        let name = match named.as_slice() {
+            [one] => *one,
+            [] => return ("?", Err(vec![self.said("no_act", &[])])),
+            more => {
+                let acts: Vec<String> = more.iter().map(|act| format!("`{act}`")).collect();
+                return ("?", Err(vec![self.said("two_acts", &[("acts", &acts.join(", "))])]));
+            }
+        };
+        let takes = (ACTS.iter().find(|(act, _)| *act == name)).map(|(_, keys)| *keys);
+        // default: every name in `named` is one of `ACTS`, so its keys are found.
+        let takes: &[&str] = takes.unwrap_or_default();
+        let extra: Vec<String> = (self.act.keys())
+            .filter(|key| key.as_str() != name && !takes.contains(&key.as_str()))
+            .map(|key| format!("`{key}`"))
+            .collect();
+        if !extra.is_empty() {
+            let keys = extra.join(", ");
+            return (
+                name,
+                Err(vec![self.said("not_taken", &[("act", name), ("keys", &keys)])]),
+            );
+        }
+        let mut faults = Vec::new();
+        let acts = self.acts_of(name, &mut faults);
+        match faults.is_empty() {
+            true => (name, Ok(acts)),
+            false => (name, Err(faults)),
+        }
+    }
+
+    /// The driver's acts the act is read into, each fault met said into `faults`.
+    fn acts_of(&self, name: &str, faults: &mut Vec<String>) -> Vec<BatchAct> {
+        let mut acts = Vec::new();
+        match name {
+            "add" => {
+                let title = self.text(name, faults);
+                if let Some(title) = &title
+                    && let Err(why) = self.acting.levels.title_fits(title)
+                {
+                    faults.push(self.said("title", &[("why", &why)]));
+                }
+                let level = match self
+                    .acting
+                    .levels
+                    .of_item(self.optional_text("level", faults).as_deref())
+                {
+                    Ok(level) => Some(level),
+                    Err(why) => {
+                        faults.push(self.said("level", &[("why", &why)]));
+                        None
+                    }
+                };
+                let flow = self.required_text(name, "flow", faults);
+                // An item is added under at least one item of the project.
+                let listed =
+                    (self.act.get("under")).is_some_and(|under| under.as_array().is_none_or(|u| !u.is_empty()));
+                if !listed {
+                    faults.push(self.said("missing", &[("act", name), ("key", "under")]));
+                }
+                let under = self.items("under", faults);
+                if let Some(label) = self.optional_text("as", faults) {
+                    if bad_label(&label) {
+                        faults.push(self.said("bad_label", &[("label", &label)]));
+                    } else if self.labels.contains_key(&label) {
+                        faults.push(self.said("label_twice", &[("label", &label)]));
+                    }
+                }
+                let writes = (self.writes(faults).into_iter())
+                    .map(|(block, content)| FirstWrite {
+                        block,
+                        content,
+                        value: None,
+                    })
+                    .collect();
+                let adding = Adding {
+                    // default: a title that is missing is said as a fault, and no act is made of it.
+                    title: title.unwrap_or_default(),
+                    // default: a level that is refused is said as a fault, and no act is made of it.
+                    level: level.unwrap_or_default(),
+                    // default: a flow that is missing is said as a fault, and no act is made of it.
+                    flow: flow.unwrap_or_default(),
+                    under,
+                    tags: self.texts("tags", faults),
+                    continues: self.continues(faults).flatten(),
+                    writes,
+                    why: self.optional_text("why", faults),
+                    waits_for: self.items("waits_for", faults),
+                    // The items the architect adds are followed for the owner, as the architect's rules say.
+                    follow: true,
+                };
+                acts.push(BatchAct::Add(adding));
+            }
+            "change" => {
+                let Some(item) = self.item(name, faults) else {
+                    return acts;
+                };
+                let mut change = |change: Changing| acts.push(BatchAct::Change { item, change });
+                if let Some(title) = self.optional_text("title", faults) {
+                    if let Err(why) = self.acting.levels.title_fits(&title) {
+                        faults.push(self.said("title", &[("why", &why)]));
+                    }
+                    change(Changing::Title(title));
+                }
+                if let Some(level) = self.optional_text("level", faults) {
+                    match self.acting.levels.of_item(Some(&level)) {
+                        Ok(level) => change(Changing::Level(level)),
+                        Err(why) => faults.push(self.said("level", &[("why", &why)])),
+                    }
+                }
+                for tag in self.texts("tags", faults) {
+                    change(Changing::Tagged(tag));
+                }
+                for tag in self.texts("untags", faults) {
+                    change(Changing::Untagged(tag));
+                }
+                for on in self.items("depends_on", faults) {
+                    change(Changing::DependsOn(on));
+                }
+                for on in self.items("no_longer_depends_on", faults) {
+                    change(Changing::NoLongerDependsOn(on));
+                }
+                if let Some(on) = self.item("main", faults) {
+                    change(Changing::Main(on));
+                }
+                if let Some(continues) = self.continues(faults) {
+                    change(Changing::Continues(continues));
+                }
+                let writes = self.writes(faults);
+                let merged = self.number(name, "merged_outside", false, faults);
+                // The texts are written before the item ends outside the engine, which takes no text after it.
+                acts.extend(
+                    writes
+                        .into_iter()
+                        .map(|(block, content)| BatchAct::Write { item, block, content }),
+                );
+                if let Some(pull) = merged {
+                    acts.push(BatchAct::Change {
+                        item,
+                        change: Changing::MergedOutside(pull),
+                    });
+                }
+            }
+            "pause" => {
+                let Some(item) = self.item(name, faults) else {
+                    return acts;
+                };
+                let why = self.required_text(name, "why", faults);
+                let waits_for = self.items("waits_for", faults);
+                if let Some(why) = why {
+                    acts.push(BatchAct::Pause { item, why, waits_for });
+                }
+            }
+            "resume" | "cancel" | "reopen" | "follow" => {
+                let Some(item) = self.item(name, faults) else {
+                    return acts;
+                };
+                acts.push(match name {
+                    "resume" => BatchAct::Resume { item },
+                    "cancel" => BatchAct::Change {
+                        item,
+                        change: Changing::Cancel,
+                    },
+                    "reopen" => BatchAct::Change {
+                        item,
+                        change: Changing::Reopen,
+                    },
+                    _ => BatchAct::Follow { item },
+                });
+            }
+            "remark" => {
+                let item = self.item(name, faults);
+                let question = self.required_text(name, "question", faults);
+                let version = self.number(name, "version", true, faults);
+                let text = self.required_text(name, "text", faults);
+                if let (Some(item), Some(question), Some(version), Some(text)) = (item, question, version, text) {
+                    acts.push(BatchAct::Remark {
+                        item,
+                        question,
+                        version,
+                        text,
+                    });
+                }
+            }
+            "answer_split" => {
+                let item = self.item(name, faults);
+                let question = self.required_text(name, "question", faults);
+                let version = self.number(name, "version", true, faults);
+                let option = self.number(name, "option", true, faults);
+                if let (Some(item), Some(question), Some(version), Some(option)) = (item, question, version, option) {
+                    acts.push(BatchAct::AnswerSplit {
+                        item,
+                        question,
+                        version,
+                        option,
+                    });
+                }
+            }
+            _ => {
+                let item = self.item(name, faults);
+                let after = self.number(name, "after", true, faults);
+                let text = self.required_text(name, "text", faults);
+                if let (Some(item), Some(after), Some(text)) = (item, after, text) {
+                    acts.push(BatchAct::Talk { item, after, text });
+                }
+            }
+        }
+        acts
+    }
+
+    /// The text of the act's own key, its name: an add's title.
+    fn text(&self, name: &str, faults: &mut Vec<String>) -> Option<String> {
+        self.required_text(name, name, faults)
+    }
+
+    /// The text the key holds, which the act needs.
+    fn required_text(&self, act: &str, key: &str, faults: &mut Vec<String>) -> Option<String> {
+        if !self.act.contains_key(key) {
+            faults.push(self.said("missing", &[("act", act), ("key", key)]));
+            return None;
+        }
+        self.optional_text(key, faults)
+    }
+
+    /// The text the key holds, where the act gives it.
+    fn optional_text(&self, key: &str, faults: &mut Vec<String>) -> Option<String> {
+        match self.act.get(key)? {
+            Value::String(text) => Some(text.clone()),
+            other => {
+                faults.push(self.not_a_value(key, other));
+                None
+            }
+        }
+    }
+
+    /// The texts the key holds, a list of them; none where the act does not give it.
+    fn texts(&self, key: &str, faults: &mut Vec<String>) -> Vec<String> {
+        let Some(value) = self.act.get(key) else {
+            return Vec::new();
+        };
+        let texts: Option<Vec<String>> = match value {
+            Value::Array(values) => values.iter().map(|v| v.as_str().map(str::to_string)).collect(),
+            _ => None,
+        };
+        // default: a value of another kind is said as a fault, and no act is made of the act that gives it.
+        texts.unwrap_or_else(|| {
+            faults.push(self.not_a_value(key, value));
+            Vec::new()
+        })
+    }
+
+    /// The number the key holds, which the act `act` needs where `required`.
+    fn number(&self, act: &str, key: &str, required: bool, faults: &mut Vec<String>) -> Option<u64> {
+        let Some(value) = self.act.get(key) else {
+            if required {
+                faults.push(self.said("missing", &[("act", act), ("key", key)]));
+            }
+            return None;
+        };
+        match value.as_u64() {
+            Some(number) => Some(number),
+            None => {
+                faults.push(self.not_a_value(key, value));
+                None
+            }
+        }
+    }
+
+    /// The item the key names.
+    fn item(&self, key: &str, faults: &mut Vec<String>) -> Option<Named> {
+        let text = self.optional_text(key, faults)?;
+        match self.named(&text) {
+            Some(named) => Some(named),
+            None => {
+                faults.push(self.said("no_item", &[("name", &text)]));
+                None
+            }
+        }
+    }
+
+    /// The items the key names, a list of them; none where the act does not give it.
+    fn items(&self, key: &str, faults: &mut Vec<String>) -> Vec<Named> {
+        let mut items = Vec::new();
+        for text in self.texts(key, faults) {
+            match self.named(&text) {
+                Some(named) => items.push(named),
+                None => faults.push(self.said("no_item", &[("name", &text)])),
+            }
+        }
+        items
+    }
+
+    /// The item a text names: `#721`, or the name an earlier add of the batch gave its item.
+    fn named(&self, text: &str) -> Option<Named> {
+        match text.strip_prefix('#') {
+            // default: what follows `#` that is no number names no item, which the caller says as a fault.
+            Some(number) => number.parse().ok().map(|n| Named::Item(ItemNumber(n))),
+            None => self.labels.get(text).map(|k| Named::Added(*k)),
+        }
+    }
+
+    /// The texts the act writes, each by the block it is written in.
+    fn writes(&self, faults: &mut Vec<String>) -> Vec<(BlockId, String)> {
+        let Some(value) = self.act.get("write") else {
+            return Vec::new();
+        };
+        let written: Option<Vec<(BlockId, String)>> = match value {
+            Value::Object(blocks) => (blocks.iter())
+                .map(|(block, text)| text.as_str().map(|text| (BlockId(block.clone()), text.to_string())))
+                .collect(),
+            _ => None,
+        };
+        // default: a value of another kind is said as a fault, and no act is made of the act that gives it.
+        written.unwrap_or_else(|| {
+            faults.push(self.not_a_value("write", value));
+            Vec::new()
+        })
+    }
+
+    /// What the act asks the item to continue: none where it does not say; nothing where it says `{}`.
+    fn continues(&self, faults: &mut Vec<String>) -> Option<Option<Continues>> {
+        let value = self.act.get("continues")?;
+        let Value::Object(asked) = value else {
+            faults.push(self.not_a_value("continues", value));
+            return None;
+        };
+        let branch = asked.get("branch").map(|v| v.as_str().map(str::to_string));
+        let pull = asked.get("pull").map(Value::as_u64);
+        let others = asked.keys().any(|key| key != "branch" && key != "pull");
+        match (branch, pull, others) {
+            (None, None, false) => Some(None),
+            (Some(Some(name)), None, false) => Some(Some(Continues::Branch(name))),
+            (None, Some(Some(number)), false) => Some(Some(Continues::Pull(number))),
+            _ => {
+                faults.push(self.said("continues", &[]));
+                None
+            }
+        }
+    }
+
+    /// Why the key's value is of a kind the key does not take.
+    fn not_a_value(&self, key: &str, value: &Value) -> String {
+        let mut value = value.to_string();
+        if value.len() > 80 {
+            let mut end = 80;
+            while !value.is_char_boundary(end) {
+                end -= 1;
+            }
+            value.truncate(end);
+            value.push('…');
+        }
+        self.said("not_a_value", &[("key", key), ("value", &value)])
+    }
+}
+
+/// The result of a batch the driver made or refused, in the tool's words: what it made, the number each add's name got
+/// and the items it left with more open children than the warning; or that nothing was done, and each refusal.
+pub fn result(acting: &Acting, read: &Read, batched: &Batched) -> String {
+    let tool = &acting.tool;
+    let words = Words { tool, read, batched };
+    if batched.made() {
+        let mut out = said(tool, "made", &[]);
+        for ((label, _), item) in read.adds.iter().zip(&batched.added) {
+            if let Some(label) = label {
+                out.push('\n');
+                out.push_str(&said(tool, "label", &[("label", label), ("item", &item.to_string())]));
+            }
+        }
+        for crowded in &batched.crowded {
+            out.push('\n');
+            out.push_str(&words.crowded("crowded", crowded));
+        }
+        return out;
+    }
+    let each: Vec<String> = (batched.refused.iter())
+        .map(|refusal| {
+            let why = words.refused(&refusal.why);
+            match refusal.at {
+                Some(at) => {
+                    // default: each act of the batch was read from an act of the request, so its place is found.
+                    let of = read.origin.get(at).copied().unwrap_or(at);
+                    // default: each act of the request has its name, so the name is found.
+                    let act = read.names.get(of).copied().unwrap_or("?");
+                    let n = (of + 1).to_string();
+                    said(tool, "at", &[("n", &n), ("act", act), ("why", &why)])
+                }
+                None => said(tool, "whole", &[("why", &why)]),
+            }
+        })
+        .collect();
+    refusals(tool, &each)
+}
+
+/// What a batch's refusals are said in: the tool's words, the request and what came of it.
+struct Words<'a> {
+    tool: &'a Tool,
+    read: &'a Read,
+    batched: &'a Batched,
+}
+
+impl Words<'_> {
+    fn said(&self, name: &str, places: &[(&str, &str)]) -> String {
+        said(self.tool, name, places)
+    }
+
+    /// An item as the result names it: `#721`; of a batch refused, an item an add of it would have made by the name the
+    /// add gave it, or by the act that adds it, since it was never made.
+    fn item(&self, item: ItemNumber) -> String {
+        let added = (!self.batched.made())
+            .then(|| self.batched.added.iter().position(|added| *added == item))
+            .flatten();
+        match added.and_then(|k| self.read.adds.get(k)) {
+            Some((Some(label), _)) => self.said("new_labelled", &[("label", label)]),
+            Some((None, at)) => self.said("new_unlabelled", &[("n", &(at + 1).to_string())]),
+            None => item.to_string(),
+        }
+    }
+
+    /// An item left with more open children than a limit, in the text of this name.
+    fn crowded(&self, text: &str, crowded: &Crowded) -> String {
+        // default: an item the driver names as none is the one an act adds on its own, which a batch never names so.
+        let item = crowded.item.map_or_else(String::new, |item| self.item(item));
+        let (children, limit) = (crowded.children.to_string(), crowded.limit.to_string());
+        self.said(text, &[("item", &item), ("children", &children), ("limit", &limit)])
+    }
+
+    /// Why an act or the whole batch was refused.
+    fn refused(&self, why: &BatchRefused) -> String {
+        match why {
+            BatchRefused::OutOfReach(out) => self.out_of_reach(out),
+            BatchRefused::Failed(failed) => self.failed(failed),
+        }
+    }
+
+    fn out_of_reach(&self, out: &OutOfReach) -> String {
+        let at_item = |text: &str, item: &ItemNumber| self.said(text, &[("item", &self.item(*item))]);
+        match out {
+            OutOfReach::NotARoot => self.said("not_a_root", &[]),
+            OutOfReach::OtherProject(item) => at_item("other_project", item),
+            OutOfReach::OnRoot(item) => at_item("on_root", item),
+            OutOfReach::RootFlow(flow) => self.said("root_flow", &[("flow", flow)]),
+            OutOfReach::MainOfOther(item) => at_item("main_of_other", item),
+            OutOfReach::HeldByEngine(item) => at_item("held_by_engine", item),
+            OutOfReach::NotSplit(question) => self.said("not_split", &[("question", question)]),
+            OutOfReach::NoSuchAdd(k) | OutOfReach::AddRefused(k) => {
+                let text = match out {
+                    OutOfReach::NoSuchAdd(_) => "no_such_add",
+                    _ => "add_refused",
+                };
+                let named = match self.read.adds.get(*k) {
+                    Some((Some(label), _)) => self.said("new_labelled", &[("label", label)]),
+                    Some((None, at)) => self.said("new_unlabelled", &[("n", &(at + 1).to_string())]),
+                    None => (k + 1).to_string(),
+                };
+                self.said(text, &[("item", &named)])
+            }
+        }
+    }
+
+    /// What the driver refused, in the tool's words where it is what the whole batch leaves, which names the items the
+    /// batch would have added by its own names for them; else as the driver's refusals are said everywhere.
+    fn failed(&self, failed: &Failed) -> String {
+        let lines: Vec<String> = match failed {
+            Failed::Several(several) => {
+                return several
+                    .iter()
+                    .map(|one| self.failed(one))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+            }
+            Failed::Crowded(crowded) => crowded.iter().map(|one| self.crowded("too_many", one)).collect(),
+            Failed::Detour(detours) => (detours.iter())
+                .map(|detour| {
+                    let (of, main, through) = (self.item(detour.of), self.item(detour.main), self.item(detour.through));
+                    self.said("detour", &[("of", &of), ("main", &main), ("through", &through)])
+                })
+                .collect(),
+            Failed::NotMain(not_main) => (not_main.iter())
+                .map(|not| {
+                    let instead = match not.instead {
+                        Some(instead) => self.said("main_instead", &[("item", &self.item(instead))]),
+                        None => self.said("main_none", &[]),
+                    };
+                    let (of, asked) = (self.item(not.of), self.item(not.asked));
+                    self.said("not_main", &[("of", &of), ("asked", &asked), ("instead", &instead)])
+                })
+                .collect(),
+            Failed::Orphaned(orphans) => (orphans.iter())
+                .map(|orphan| {
+                    // default: an item the driver names as none is the one an act adds on its own, which a batch
+                    // never names so.
+                    let item = orphan.item.map_or_else(String::new, |item| self.item(item));
+                    self.said("orphaned", &[("item", &item)])
+                })
+                .collect(),
+            other => vec![crate::words::failed_words(other)],
+        };
+        lines.join("; ")
+    }
+}

@@ -302,7 +302,8 @@ is given are in the data's table above; the page's are in part 2.
 - Tool results: a tool's result is kept whole only where it brings in what the store does not hold (`run_tests`,
   `fork`), as decision a-tools-result-is-kept-whole-and-given-cut says. What the engine works out from its own records
   is not kept again: the records keep what was asked and when. `query`, `version` and `look` say so in their files
-  (`kept = false`).
+  (`kept = false`). The result of `act` is kept: it says what its batch made, or every refusal, as they stood when the
+  batch was made, which no later reading of the records gives, and a call whose result was not kept would be made again.
 - How fast the store grows for an architect is measured on the test installation before the real one.
 
 ### What is not the architect's
@@ -316,8 +317,9 @@ when the engine does.
 1. `session`, written as the architect's line begins a new session; a line's file that says so begins a new session at
    the installation's limit instead of being compacted.
 2. The data `happened`, `talks` (with the item whole) and `architects`, written for each project.
-3. The tools `look` and `act`, carried out in the loop as `fork` is; the summary and plan code they share with the page
-   moved below `service`, or given to the loop through an interface (principle dependencies-one-way).
+3. The tool `look`, carried out in the loop as `fork` is; the summary and plan code it shares with the page moved below
+   `service`, or given to the loop through an interface (principle dependencies-one-way). Of the tool `act`, whose
+   batch the loop makes with the driver it holds, the acts `tell`, `observe`, `observations` and `close_pull`.
 4. Talks and remarks readable by the architect's line of the item's project.
 5. The architect's rules as a line's rules in `flow/agents/rules/`, where what they say of the roots changes: the few
    things the project delivers are deliver items under the project's root.
