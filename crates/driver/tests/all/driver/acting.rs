@@ -39,6 +39,7 @@ fn keeper() -> Compiled {
 
         [kinds]
         start = "last_and_latest"
+        notes = "latest"
     "#;
     compiled(flow, &parts, &[("keep", keep)])
 }
