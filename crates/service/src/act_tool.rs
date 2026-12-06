@@ -786,6 +786,11 @@ impl Words<'_> {
             OutOfReach::RootFlow(flow) => self.said("root_flow", &[("flow", flow)]),
             OutOfReach::MainOfOther(item) => at_item("main_of_other", item),
             OutOfReach::HeldByEngine(item) => at_item("held_by_engine", item),
+            OutOfReach::DrawnUnder { item, under } => {
+                let (item, under) = (self.item(*item), self.item(*under));
+                self.said("drawn_under", &[("item", &item), ("under", &under)])
+            }
+            OutOfReach::Unmerged(pull) => self.said("not_merged", &[("pull", &pull.to_string())]),
             OutOfReach::NotSplit(question) => self.said("not_split", &[("question", question)]),
             OutOfReach::OwnProject => self.said("own_project", &[]),
             OutOfReach::NoArchitect(project) => self.said("no_architect", &[("project", project)]),

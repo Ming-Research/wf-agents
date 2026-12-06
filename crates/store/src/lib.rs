@@ -570,6 +570,11 @@ pub trait Storage {
     /// nothing.
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), Fault>;
 
+    /// The tools whose results the store keeps no text of, by name ([`Store::not_keeping_results_of`]), but of a call
+    /// whose result brought in what the records hold nowhere else (`work::Work::brought`): whoever holds a work in
+    /// memory holds the text of such a result alone.
+    fn results_not_kept(&self) -> &BTreeSet<String>;
+
     /// Opens a scope of writes: every write of the store from now until the scope is committed or rolled back joins one
     /// transaction, which takes the file's lock for writing as the scope opens, instead of making one of its own. Each
     /// write is still whole in it: one that fails leaves the scope as it was before the write. The store's own reads in
@@ -1036,6 +1041,10 @@ impl Storage for Store {
     fn load(&self, work: WorkNumber) -> Result<Work, Fault> {
         items::known(&self.db, work)?;
         tables::load(&self.db, work)
+    }
+
+    fn results_not_kept(&self) -> &BTreeSet<String> {
+        &self.not_kept
     }
 
     /// Each call reads the whole of what the store holds of the work, to compare it with the given work.

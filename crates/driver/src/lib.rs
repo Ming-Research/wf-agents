@@ -171,7 +171,9 @@ pub mod outage;
 pub use accounts::{Accounts, Instead, Live, Moved};
 pub use along::{Along, Figure, Going, Queued, Under};
 use decide::run::Failure;
-use decide::{BlockId, CellId, Decision, End, Holder, Outsider, Pauser, Room, Seq, View, begun, decide, taking_slot};
+use decide::{
+    BlockId, CellId, Decision, End, HaltId, Holder, Outsider, Pauser, Room, Seq, View, begun, decide, taking_slot,
+};
 use engine::{Effect, Event, Gate, Hold, Refused, handle_held, handle_then, held, sends_back};
 use flow::Compiled;
 use flow::agents::{Tool, fill};
@@ -598,8 +600,9 @@ pub struct Driver {
     /// again at the next look.
     unreadable_main: BTreeMap<String, (Time, String)>,
     /// What the watch of each project's main last said of its first-parent commits ([`main_line`]): what the outside
-    /// says at a moment, kept only in memory and read by nothing that decides; lost in a stop, it is said again at the
-    /// next look.
+    /// says at a moment, kept only in memory and read by nothing that decides a work's next step, but a batch's end of
+    /// an item as merged outside the engine, which it refuses for a pull request not seen merged; lost in a stop, it
+    /// is said again at the next look.
     main_lines: BTreeMap<String, main_line::Line>,
     /// What the agents' service last said of each account's usage, and the looks under way ([`usage`]). What the
     /// outside says at a moment, kept only in memory and read by nothing that decides: lost in a stop, it is said again
@@ -879,6 +882,9 @@ struct Held {
     /// The launch of the engine that takes what happens to the work: each moment it adds names it. None only in a
     /// work held by a test that runs no launch.
     launch: Option<LaunchId>,
+    /// The calls whose results the work held as it was last read from the store, which the store keeps the texts of
+    /// whatever their tools' files say: none is dropped from memory ([`Held::drop_given`]).
+    stored: BTreeSet<HaltId>,
 }
 
 /// How a work stands, for the driver: whether it is still to be written to and looked at.
@@ -5050,6 +5056,7 @@ impl Held {
         work: Work,
         launch: Option<LaunchId>,
     ) -> Held {
+        let stored = work.results.keys().copied().collect();
         Held {
             head,
             item,
@@ -5068,6 +5075,7 @@ impl Held {
             part: judged::Part::default(),
             revision: 0,
             launch,
+            stored,
         }
     }
 
@@ -5076,6 +5084,7 @@ impl Held {
     /// store keeps them, and none where its records do not give them: what cannot be decided of the work is why it is
     /// held, and holding it fails never.
     fn hold_at_fault(&mut self, kept: Work, policy: Option<&Policy>) {
+        self.stored = kept.results.keys().copied().collect();
         self.work = kept;
         self.standing = Standing::AtFault;
         self.stalled = false;
@@ -5086,6 +5095,29 @@ impl Held {
         self.warm.clear();
         self.part = self.part_of(model_of(policy));
         self.revision = next_revision();
+    }
+
+    /// Drops from memory the text of each result of the work that the store keeps none of and that no round will be
+    /// given again ([`work::Work::given_for_good`]): a result of a call of a tool `not_kept` names, which brought in
+    /// nothing the records hold nowhere else, and which the work did not hold as it was last read from the store. The
+    /// store keeps such a text nowhere, so the work as the store keeps it does not change; held, it would stay for as
+    /// long as the process runs, in a work that never ends for good. A page that shows the call reads the result from
+    /// the message of the round it was given in.
+    fn drop_given(&mut self, not_kept: &BTreeSet<String>) {
+        let work = &self.work;
+        let held_alone: BTreeSet<HaltId> = (work.results.keys())
+            .filter(|call| !self.stored.contains(*call) && !work.brought.contains(*call))
+            .filter(|call| {
+                matches!(work.halts.get(*call), Some(Halt::Asked(Ask::Tool { name, .. })) if not_kept.contains(name))
+            })
+            .copied()
+            .collect();
+        if held_alone.is_empty() {
+            return;
+        }
+        for call in work.given_for_good(&held_alone) {
+            self.work.results.remove(&call);
+        }
     }
 
     /// What the work adds to the judgments of its flow, as it is held now ([`judged::Part::of`]).
@@ -5307,17 +5339,21 @@ fn stamp(work: &mut Work, before: Seq, acted: Option<&Acted>) {
 fn reload(store: &mut dyn Storage, held: &mut Held, policy: Option<&Policy>) -> Result<(), StepFailed> {
     let mut kept = store.load(held.head.number).map_err(StepFailed::Store)?;
     kept.read_through(&held.work.readings);
+    held.stored = kept.results.keys().copied().collect();
     held.work = kept;
     held.update(policy).map_err(StepFailed::Refused)?;
     Ok(())
 }
 
-/// Keeps the work as the driver holds it, which has grown. Where the store does not take it, because it differs from the
-/// rows the store keeps or has a value that cannot be written, nothing of it was saved and the store is sound: the work
-/// in memory is brought to the work as the store keeps it. Any other failure of the store leaves the work ahead of it.
+/// Keeps the work as the driver holds it, which has grown, and drops from memory the texts of the results the store
+/// keeps none of that no round will be given again ([`Held::drop_given`]). Where the store does not take it, because
+/// it differs from the rows the store keeps or has a value that cannot be written, nothing of it was saved and the
+/// store is sound: the work in memory is brought to the work as the store keeps it. Any other failure of the store
+/// leaves the work ahead of it.
 fn keep(store: &mut dyn Storage, held: &mut Held, policy: Option<&Policy>) -> Result<(), StepFailed> {
     match store.save(held.head.number, &held.work) {
         Ok(()) => {
+            held.drop_given(store.results_not_kept());
             held.update(policy).map_err(StepFailed::Refused)?;
             Ok(())
         }
@@ -5354,6 +5390,7 @@ fn keep_all(store: &mut dyn Storage, held: &mut [&mut Held], policy: Option<&Pol
             // first refusal is given.
             let mut first = Ok(());
             for one in held.iter_mut() {
+                one.drop_given(store.results_not_kept());
                 let updated = one.update(policy).map_err(StepFailed::Refused);
                 if first.is_ok() {
                     first = updated;
@@ -6250,6 +6287,56 @@ mod tests {
         let one = added(&mut driver, &mut now);
         let two = added(&mut driver, &mut now);
         (dir, driver, one, two)
+    }
+
+    // Of a work's results held in memory, the text of each the store keeps none of is dropped once the run given it
+    // finished, and not while a run still open is given it; the text of a tool whose results are kept, of a call that
+    // brought in what the records hold nowhere else, and of one the work held as it was read from the store, the store
+    // keeps, and none is dropped. Fails where a text held in memory alone stays after the run given it finished, which
+    // grew the root's work in memory for as long as the process ran.
+    #[test]
+    fn a_result_held_in_memory_alone_is_dropped_once_the_run_given_it_finished() {
+        let (_dir, driver, one, _) = two_works();
+        let mut held = driver.works[&one].clone();
+        let tool = |name: &str| {
+            Halt::Asked(Ask::Tool {
+                name: name.to_string(),
+                input: String::new(),
+            })
+        };
+        let calls: [(u64, &str); 4] = [(901, "query"), (902, "run_tests"), (903, "look"), (904, "query")];
+        for (call, name) in calls {
+            held.work.halts.insert(HaltId(call), tool(name));
+            held.work
+                .results
+                .insert(HaltId(call), format!("what call {call} came to"));
+        }
+        held.work.brought.insert(HaltId(903));
+        held.stored.insert(HaltId(904));
+        held.work.records.started.push(decide::Started {
+            run: decide::RunId(77),
+            cell: "write".into(),
+            at: Seq(9_000),
+            because: vec![decide::Cause::Results {
+                halts: calls.iter().map(|(call, _)| HaltId(*call)).collect(),
+            }],
+            basis: Default::default(),
+        });
+        let not_kept: BTreeSet<String> = ["query".to_string(), "look".to_string()].into();
+        let all: BTreeSet<HaltId> = calls.iter().map(|(call, _)| HaltId(*call)).collect();
+        held.drop_given(&not_kept);
+        let results = |held: &Held| held.work.results.keys().copied().collect::<BTreeSet<_>>();
+        assert_eq!(results(&held), all, "a result a run still open is given was dropped");
+        held.work.records.finished.push(decide::Finished {
+            run: decide::RunId(77),
+            at: Seq(9_001),
+            writes: Vec::new(),
+            dealt_with: Some(Vec::new()),
+            waits_for: None,
+        });
+        held.drop_given(&not_kept);
+        let left: BTreeSet<HaltId> = [HaltId(902), HaltId(903), HaltId(904)].into();
+        assert_eq!(results(&held), left);
     }
 
     /// A copy of the work as the driver holds it, paused by the owner at this time, in memory alone.

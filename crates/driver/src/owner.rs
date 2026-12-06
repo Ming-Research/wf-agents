@@ -20,9 +20,7 @@
 
 use decide::questions::{self, Standing};
 use decide::run::Limit;
-use decide::{
-    BlockId, CellId, Condition, Decision, End, HaltId, Holder, Maker, Pauser, Records, Seq, TestKind, Waited,
-};
+use decide::{BlockId, CellId, Condition, Decision, End, HaltId, Holder, Maker, Records, Seq, TestKind, Waited};
 use flow::Kind;
 use flow::agents::{OwnerWords, fill, sentence};
 use work::Halt;
@@ -139,8 +137,10 @@ pub fn waits(
         Decision::Ended(end) => Some(ended_at(records, *end)),
         _ => None,
     };
+    // The engine's pause holds the work for the owner whatever pause stands over it: a pause of the architect's made
+    // after it does not hide it, as only the owner lets on a work the engine paused.
     if pause_holds
-        && let Some(pause) = decide::pause(records).filter(|pause| pause.by == Pauser::Engine && pause.batch.is_none())
+        && let Some(pause) = decide::engine_hold(records).filter(|pause| pause.batch.is_none())
         && ended.is_none_or(|at| at.is_some_and(|at| pause.at > at))
     {
         let why = match &pause.why {
@@ -364,7 +364,7 @@ mod tests {
 
     use std::collections::BTreeMap;
 
-    use decide::{Outsider, Pause, Questioned, Returned, RunId, Who, Written};
+    use decide::{Outsider, Pause, Pauser, Questioned, Returned, RunId, Who, Written};
     use flow::{Compiled, Has, Source, compile};
     use store::{First, Item, ItemNumber, WorkHead, WorkNumber};
     use work::{Back, Question, Said, Time, Work};
@@ -821,6 +821,39 @@ mod tests {
         assert_eq!(of(&work, &busy), Vec::<Waiting>::new());
         let mut work = Work::default();
         paused(&mut work, Pauser::Person, None);
+        assert_eq!(of(&work, &held), Vec::<Waiting>::new());
+    }
+
+    // A person's pause made over the engine's, as the architect's of a work the engine held, does not hide the engine's
+    // hold: the work still waits on the owner for it, with its reason, until it is let on. Fails where only the latest
+    // pause is read, which made the engine's hold vanish from what waits on the owner under the architect's pause.
+    #[test]
+    fn the_engines_pause_beneath_a_later_pause_of_a_person_is_still_the_owners() {
+        let mut work = Work::default();
+        paused(&mut work, Pauser::Engine, Some("It spent more than it may."));
+        work.records.pauses.push(Pause {
+            paused: true,
+            at: Seq(31),
+            by: Pauser::Person,
+            why: Some("Wait for the greeting.".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+        });
+        let held = Decision::Paused { cell: "write".into() };
+        let waits = of(&work, &held);
+        assert_eq!(keys(&waits), [PAUSE]);
+        assert_eq!(waits[0].why, "The engine paused the work. It spent more than it may.");
+        // Let on, the work is held by no pause, and a person's pause after that is not the owner's to lift.
+        for (paused, at) in [(false, 32), (true, 33)] {
+            work.records.pauses.push(Pause {
+                paused,
+                at: Seq(at),
+                by: Pauser::Person,
+                why: None,
+                waits_for: Vec::new(),
+                batch: None,
+            });
+        }
         assert_eq!(of(&work, &held), Vec::<Waiting>::new());
     }
 

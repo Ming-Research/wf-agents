@@ -93,6 +93,8 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "root_flow",
             "main_of_other",
             "held_by_engine",
+            "drawn_under",
+            "not_merged",
             "not_split",
             "no_such_add",
             "add_refused",

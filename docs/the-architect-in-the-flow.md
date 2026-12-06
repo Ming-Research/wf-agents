@@ -298,16 +298,20 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, 
 - `add` gives a title, level, flow, the item it goes under, background, tags and what it continues, and may say what
   its pause waits for (`until`) and the items it waits for; an item is added paused, and a deliver item is let on by a
   `resume` in the same batch. `change` changes the title, background, level, tags, dependencies, the main dependency,
-  what it continues, or ends it as merged outside the engine by a pull request. `resume` keeps a reason. `remark` names
-  the question and its version; `talk` names the item and the latest message read; `answer_split` answers only the
-  engineer's question named `split`; `close_pull` closes a pull request with a comment, which GitHub can undo.
+  what it continues, or ends it as merged outside the engine by a pull request the engine has seen merged into main, as
+  the watch of main's commits last read it, so that no program starts for the check. `resume` keeps a reason. `remark`
+  names the question and its version; `talk` names the item and the latest message read; `answer_split` answers only
+  the engineer's question named `split`; `close_pull` closes a pull request with a comment, which GitHub can undo.
 - An `add` may carry a label (`"as": "a"`); later acts of the batch name the new item by it, and the result says which
   number each label got.
 - The acts of a batch share one reason, `why`, which is kept as the reason of each act that keeps one; a pause also has
   its own words on what it waits for, `until`, and a pull request closed has the words said on it, `comment`, or else
   the batch's reason. No key of an act is named `why`, so that each name has one meaning (principle
   one-name-one-meaning). A batch is all done or none, and every refusal is said at once, with the engine's warnings,
-  such as an item with more open children than `items.children_warn`.
+  such as an item with more open children than `items.children_warn`. What the store judges by what the whole batch
+  leaves, the batch judges so too, whatever the order of its acts: an observation taken into an item the batch cancels
+  is refused, and so is a close of a pull request that an item the batch adds continues. A change the store still
+  refuses as the batch is kept refuses the batch, nothing being kept, and does not stop the engine.
 - The loop carries a batch out in one step, as it does `fork`, and keeps the batch and its result under the call that
   asked for it, in the same store transaction as its changes, so that a call given again after a stop gets the same
   result and nothing is done twice (principle effects-known-as-done). A batch that closes pull requests is kept in that
@@ -317,10 +321,13 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, 
   again; it finds closed what it closed.
 - An act reaches only the project's own items. On the root it may only say something in the talk and add or remove the
   deliver items under it; pausing, cancelling or writing the root's background is refused. Of another project's item it
-  may only make an item of its own depend on it, never take it as that item's main dependent. It adds no item on the
-  flow `architect`.
+  may only make an item of its own depend on it, never take it as that item's main dependent: a dependency the store
+  would make the main one, as on an item no item of its own project that is not cancelled depends on, is refused too.
+  It adds no item on the flow `architect`.
 - It cannot merge, install, change the settings, answer a question to the owner other than `split`, let a protected
-  change merge, let on a work the engine held (after a restart or at a limit), unfollow an item or clear what is new.
+  change merge, let on or reopen a work the engine held (after a restart or at a limit), whatever pause it made over
+  the engine's since, unfollow an item or clear what is new. The engine's hold stays among what waits on the owner
+  under such a pause.
 
 ### Slots
 
@@ -341,7 +348,9 @@ is given are in the data's table above; the page's are in part 2.
 - Tool results: a tool's result is kept whole only where it brings in what the store does not hold (`run_tests`,
   `fork`), as decision a-tools-result-is-kept-whole-and-given-cut says. What the engine works out from its own records
   is not kept again: the records keep what was asked and when. `query`, `version` and `look` say so in their files
-  (`kept = false`). The result of `act` is kept: it says what its batch made, or every refusal, as they stood when the
+  (`kept = false`). The engine holds such a text in memory only until the run given it has finished, so that the
+  root's work does not grow in memory for as long as it lives; the page reads it from the message of the round it was
+  given in. The result of `act` is kept: it says what its batch made, or every refusal, as they stood when the
   batch was made, which no later reading of the records gives, and a call whose result was not kept would be made again.
 - How fast the store grows for an architect is measured on the test installation before the real one.
 - The flow's limits count within one run or one row of runs, never over the work's life: a return sent back three times

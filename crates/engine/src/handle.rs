@@ -1932,13 +1932,14 @@ fn done(work: &Work, halt: HaltId) -> Option<decide::Seq> {
     work.records.done.iter().find(|d| d.halt == halt).map(|d| d.at)
 }
 
-/// The result of a call that has its result already. Of a call whose result the work does not hold, as one of a tool
-/// whose results are not kept once the work was read from the store again, it is the answer of the call made again
-/// ([`made_again`]): the work holds the result again, and the records keep that the call was made again, at this place.
-/// A call made again before its first answer came, as when a round would begin twice meanwhile, is answered more than
-/// once: each later answer is dropped, and changes nothing. Any other call that has its result is refused.
+/// The result of a call that has its result already. Of a call whose result the work does not hold and a run still open
+/// is given, as one of a tool whose results are not kept once the work was read from the store again, it is the answer
+/// of the call made again ([`made_again`], [`Work::lacks`]): the work holds the result again, and the records keep that
+/// the call was made again, at this place. A call made again before its first answer came, as when a round would begin
+/// twice meanwhile, is answered more than once: each later answer is dropped, and changes nothing, though the work no
+/// longer holds the text once no run is given it. Any other call that has its result is refused.
 fn answered_again(work: &mut Work, halt: HaltId, result: String) -> Result<(), Refused> {
-    if !work.results.contains_key(&halt) {
+    if work.lacks(halt) {
         let at = work.tick();
         work.made_again.push(work::MadeAgain { at, halt });
         work.results.insert(halt, result);

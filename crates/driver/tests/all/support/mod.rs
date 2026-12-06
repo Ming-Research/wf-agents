@@ -572,6 +572,9 @@ pub enum Plan {
     /// Every call is done but the keeping of the slots the driver opens with, which fails. It is not counted among the
     /// calls the other plans count.
     SlotsFail,
+    /// Every call is done, but every change of observations asked together, which the store refuses each of as one of
+    /// an observation it has none of, making none. It is not counted among the calls the other plans count.
+    RefuseObservations,
 }
 
 /// What the store of the tests was asked, and what it is to do.
@@ -656,7 +659,7 @@ impl Failing {
                 }
                 Ok(())
             }
-            Plan::Untimed { .. } | Plan::SlotsFail => Ok(()),
+            Plan::Untimed { .. } | Plan::SlotsFail | Plan::RefuseObservations => Ok(()),
         }
     }
 }
@@ -712,6 +715,10 @@ impl Storage for Failing {
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), store::Fault> {
         self.call(Op::Save)?;
         self.store.save(work, given)
+    }
+
+    fn results_not_kept(&self) -> &std::collections::BTreeSet<String> {
+        self.store.results_not_kept()
     }
 
     fn open_scope(&mut self) -> Result<(), store::Fault> {
@@ -786,6 +793,16 @@ impl Storage for Failing {
         changes: &[(u64, store::ObservationChange)],
         at: Time,
     ) -> Result<Result<Vec<bool>, Vec<store::NotMade>>, store::Fault> {
+        if self.calls.lock().expect("the calls are noted").plan == Plan::RefuseObservations {
+            let refused = (changes.iter().enumerate())
+                .map(|(at, (observation, _))| store::NotMade {
+                    at,
+                    observation: *observation,
+                    why: store::Refusal::NoSuchObservation,
+                })
+                .collect();
+            return Ok(Err(refused));
+        }
         self.store.change_observations(why, changes, at)
     }
 

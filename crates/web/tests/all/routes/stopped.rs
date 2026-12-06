@@ -61,6 +61,10 @@ impl Storage for Failing {
         self.store.save(work, given)
     }
 
+    fn results_not_kept(&self) -> &std::collections::BTreeSet<String> {
+        self.store.results_not_kept()
+    }
+
     fn keep_pause_batch(&mut self, at: Time) -> Result<u64, store::Fault> {
         self.store.keep_pause_batch(at)
     }

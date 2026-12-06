@@ -898,6 +898,19 @@ pub fn pause(records: &Records) -> Option<&Pause> {
     (records.pauses.iter()).max_by_key(|p| p.at).filter(|p| p.paused)
 }
 
+/// The engine's pause that holds the work, beneath any pause made after it: of the pauses since the work was last let
+/// on, the latest the engine made. None where the engine made none since. A letting on lifts every pause that stands,
+/// and only a person lets a work on, so a person's pause over the engine's leaves the engine's hold in force.
+pub fn engine_hold(records: &Records) -> Option<&Pause> {
+    let mut all: Vec<&Pause> = records.pauses.iter().collect();
+    all.sort_by_key(|p| p.at);
+    let since = match all.iter().rposition(|p| !p.paused) {
+        Some(let_on) => let_on + 1,
+        None => 0,
+    };
+    all[since..].iter().rev().find(|p| p.by == Pauser::Engine).copied()
+}
+
 /// The lettings on of the work's own pauses: each letting on that lifts a pause not written in a batch, or that lifts none
 /// (the first, of a work added paused). Start all, or the owner's switch of a work paused in a batch, lets on a pause of
 /// every work going on, which is no letting on of this work as it stood: a stop of every work and the start after it

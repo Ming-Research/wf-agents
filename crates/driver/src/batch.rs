@@ -3,10 +3,15 @@
 //!
 //! Each act works on copies of what the driver holds, as [`Driver::change`] does: an item an add makes, a change of an
 //! item, and what happens to a work an act reaches, each judged against what the acts before it leave. Every act that
-//! is refused is said with why, and the acts after it are still judged, so that every refusal is said at once. Where no
-//! act is refused, what the whole batch leaves is judged as what one act leaves is (an item left with no parent, a main
-//! dependency going round, an item left with more open children than the most), and the items it leaves past the
-//! warning are said. A batch with a refusal changes nothing, and the call is given the refusals as its result.
+//! is refused is said with why, and the acts after it are still judged, so that every refusal is said at once. What the
+//! store judges by what the whole batch leaves the batch judges so too, whatever the order of the acts: an observation
+//! taken into an item the batch leaves cancelled, and a pull request closed that a work of the project the batch leaves
+//! going has as its own or continues. Where no act is refused, what the whole batch leaves is judged as what one act
+//! leaves is (an item left with no parent, a main dependency going round, an item left with more open children than
+//! the most, an item of another project drawn under one of the project's), and the items it leaves past the warning
+//! are said. A batch with a refusal changes nothing, and the call is given the refusals as its result. A change the
+//! store still refuses as the batch is kept is such a refusal too: nothing of the batch is kept, and the call is
+//! answered with it, so that a call given again after a stop meets the same refusal and stops nothing.
 //!
 //! A batch that is made is kept in one scope of the store with the call's result: the items its adds make, the changes
 //! of items, the works its acts reached and the work that asked, which holds the call and its result. So a call is
@@ -34,8 +39,10 @@
 //! it only says something in the item's talk and changes which items the item depends on, which adds or removes the
 //! items under it; any other act there is refused. Another project's item is only depended on by an item of the
 //! project's own, and is never drawn under it. No item is added on a flow whose items stand at a root, and a work the
-//! engine paused is let on by the owner alone. Of the questions to the owner, the one answered is the one in which a
-//! cell asks how its work is to be split, as the cell's file names it (`split_question`); no other is answered here.
+//! engine paused is let on or reopened by the owner alone, whatever pause was made over the engine's since. An item
+//! ends as merged outside the engine only by a pull request the watch of the project's main has seen merged into it.
+//! Of the questions to the owner, the one answered is the one in which a cell asks how its work is to be split, as the
+//! cell's file names it (`split_question`); no other is answered here.
 //!
 //! Beside the items, an act may tell another project's architect something, as an entry of what other projects'
 //! architects said to it written into that project's root ([`ARCHITECTS`]); add an observation, of the project or, of a
@@ -62,6 +69,7 @@ use work::{Acted, Actor, Ask, Halt, Taken, Time, Work};
 
 use crate::changes::{self, Asked, Crowded, NotMade, Planned};
 use crate::entries::ARCHITECTS;
+use crate::main_line;
 use crate::versions::{self, On};
 use crate::{
     ADDED_UNDER, Driver, Failed, Fault, FirstWrite, Held, Placing, Policy, Standing, TEXT, Todo, next_revision,
@@ -218,8 +226,16 @@ pub enum OutOfReach {
     RootFlow(String),
     /// The item, of another project, would be drawn under the architect's item.
     MainOfOther(ItemNumber),
-    /// The item's work was paused by the engine, which the owner alone lets on.
+    /// The item's work was paused by the engine, and not let on since, whatever pause was made over the engine's: the
+    /// owner alone lets it on, or reopens it.
     HeldByEngine(ItemNumber),
+    /// The item, of another project or of none, would be drawn under this item of the architect's project: what the
+    /// whole batch leaves would make the dependency of this item on it its main one, which was no item's of the
+    /// project before.
+    DrawnUnder { item: ItemNumber, under: ItemNumber },
+    /// The watch of the project's main has not seen the pull request of this number merged into it: an item ends as
+    /// merged outside the engine only by one it has.
+    Unmerged(u64),
     /// No cell of the item's flow asks how its work is to be split in a question of this name.
     NotSplit(String),
     /// The act names the item of the add at this place among the batch's adds, and the batch has no such add before
@@ -282,6 +298,9 @@ pub struct Batched {
     /// Whether the batch, made, closes pull requests: its call is answered once the project's host has said what came
     /// of each close ([`Driver::pull_closings`]), and not as the batch is kept.
     pub closing: bool,
+    /// Each work the batch, made, let on, in the order of their numbers: what was held back for one as it was paused is
+    /// given again, as when the owner lets it on.
+    pub resumed: Vec<WorkNumber>,
 }
 
 impl Batched {
@@ -330,14 +349,18 @@ struct Copies {
     dependencies: BTreeSet<WorkNumber>,
     /// The items cancelled, ended outside the engine or reopened.
     touched: BTreeSet<ItemNumber>,
-    /// Whether a work was let on.
-    resumed: bool,
+    /// The works let on.
+    resumed: BTreeSet<WorkNumber>,
     /// Each observation the acts add, in the order of the acts.
     observed: Vec<NewObservation>,
     /// Each change of an observation the acts make, in the order of the acts.
     observations: Vec<(u64, ObservationChange)>,
+    /// The place in the batch of the act of each change of an observation, in the same order.
+    observation_acts: Vec<usize>,
     /// Each pull request the acts close, in the order of the acts.
     closes: Vec<PullClose>,
+    /// The place in the batch of the act of each close, in the same order.
+    close_acts: Vec<usize>,
     /// The batch as it is kept to wait for the host to close its pull requests, where it closes any, once it is made.
     closing: Option<PullClosing>,
 }
@@ -399,9 +422,10 @@ impl Driver {
     /// tool [`ACT`], all of them or none, for one reason, `why`, and answers the call with what `result` says of what
     /// came of it; gives what came of it, with what is to be done. A batch that is refused changes nothing, and its
     /// refusals are the call's result. A batch that is made is kept with the call's result in one scope of the store,
-    /// before anything follows from it; the store failing then stops the driver, nothing of the batch being kept. A
-    /// batch made that closes pull requests is kept with what `result` says in place of the call's result, and the
-    /// call is answered once the host has said what came of each close ([`Driver::pull_closings`]).
+    /// before anything follows from it; a change the store refuses then refuses the batch, nothing of it being kept,
+    /// and the store failing stops the driver, nothing of the batch being kept. A batch made that closes pull requests
+    /// is kept with what `result` says in place of the call's result, and the call is answered once the host has said
+    /// what came of each close ([`Driver::pull_closings`]).
     ///
     /// Refused itself, nothing being kept, where the work does not wait for the call: it has no such call, the call
     /// has its result, or its batch is kept as it waits for the host to close pull requests.
@@ -415,7 +439,7 @@ impl Driver {
         (asking, call): (WorkNumber, HaltId),
         why: &str,
         acts: Vec<BatchAct>,
-        result: impl FnOnce(&Batched) -> String,
+        result: impl Fn(&Batched) -> String,
     ) -> Result<(Batched, Vec<Todo>), Failed> {
         let architect = self.architect_asking(asking, call);
         let scoped = self.open_watch_by(architect.as_ref().map(|(_, by)| by))?;
@@ -451,7 +475,7 @@ impl Driver {
         architect: Option<(String, Actor)>,
         why: &str,
         acts: Vec<BatchAct>,
-        result: impl FnOnce(&Batched) -> String,
+        result: impl Fn(&Batched) -> String,
     ) -> Result<(Batched, Vec<Todo>), Failed> {
         self.going()?;
         // A batch kept as it waits for the host to close pull requests was made, though its call has no result yet.
@@ -478,7 +502,7 @@ impl Driver {
                 at: None,
                 why: BatchRefused::OutOfReach(OutOfReach::NotARoot),
             });
-            return self.refuse_batch(now, (asking, call), batched, result);
+            return self.refuse_batch(now, (asking, call), batched, &result);
         };
         let observations = match self.observations_named(&project, &acts) {
             Ok(observations) => observations,
@@ -495,12 +519,18 @@ impl Driver {
         };
         let mut copies = Copies::default();
         for (at, act) in acts.into_iter().enumerate() {
-            if let Err(refused) = on.act(act, &mut copies) {
+            if let Err(refused) = on.act(at, act, &mut copies) {
                 batched.refused.push(Refusal {
                     at: Some(at),
                     why: refused,
                 });
             }
+        }
+        // What the store judges by what the whole batch leaves is judged so here, each refusal said at its act.
+        let left = on.refused_by_what_it_leaves(&copies);
+        if !left.is_empty() {
+            batched.refused.extend(left);
+            batched.refused.sort_by_key(|refusal| refusal.at);
         }
         if batched.made() {
             match on.what_it_leaves(&copies.leaves) {
@@ -510,11 +540,14 @@ impl Driver {
                     why: BatchRefused::Failed(failed),
                 }),
             }
+            batched.refused.extend(on.drawn_under(&copies.leaves));
         }
         if !batched.made() {
-            return self.refuse_batch(now, (asking, call), batched, result);
+            batched.crowded.clear();
+            return self.refuse_batch(now, (asking, call), batched, &result);
         }
         batched.closing = !copies.closes.is_empty();
+        batched.resumed = copies.resumed.iter().copied().collect();
         let said = result(&batched);
         // The call has its result as the last thing the batch does to the work that asked, in the room the engine
         // leaves a work a thing happened to; one that closes pull requests is answered once the host has said what came
@@ -549,8 +582,22 @@ impl Driver {
         }
         let todos: Vec<Todo> = effects.into_iter().map(|effect| held.todo(effect)).collect();
         copies.effects.extend(todos);
-        let todos = self.keep_batch(now, (why, &by), copies)?;
-        Ok((batched, todos))
+        let observation_acts = copies.observation_acts.clone();
+        match self.keep_batch(now, (why, &by), copies)? {
+            Keeping::Kept(todos) => Ok((batched, todos)),
+            // The store refused a change the batch judged it would take: nothing of the batch was kept, and the call is
+            // answered with the store's refusals, each at its act, as any refusal of the batch is.
+            Keeping::Refused(refused) => {
+                batched.refused = (refused.into_iter())
+                    .map(|not| Refusal {
+                        at: observation_acts.get(not.at).copied(),
+                        why: of_the_store(not.observation, not.why),
+                    })
+                    .collect();
+                (batched.crowded, batched.closing, batched.resumed) = (Vec::new(), false, Vec::new());
+                self.refuse_batch(now, (asking, call), batched, &result)
+            }
+        }
     }
 
     /// The batches of the tool [`ACT`] that close pull requests and whose calls wait for the host to say what came of
@@ -616,7 +663,7 @@ impl Driver {
         now: Time,
         (asking, call): (WorkNumber, HaltId),
         batched: Batched,
-        result: impl FnOnce(&Batched) -> String,
+        result: &impl Fn(&Batched) -> String,
     ) -> Result<(Batched, Vec<Todo>), Failed> {
         let done = Event::Done {
             halt: call,
@@ -629,8 +676,9 @@ impl Driver {
     /// Keeps what a batch made, in one scope of the store, then makes the copies what the driver holds, and gives what
     /// follows, as after a change: the items added stand under their items, the changes of items are made, the blocks
     /// of what the works wait for are written where they say otherwise, and the free slots are given away. Where the
-    /// store does not keep it the driver stops, nothing of the batch being kept.
-    fn keep_batch(&mut self, now: Time, (why, by): (&str, &Actor), copies: Copies) -> Result<Vec<Todo>, Failed> {
+    /// store refuses a change of an observation, nothing of the batch is kept, and the refusals are given; where the
+    /// store fails, the driver stops, nothing of the batch being kept.
+    fn keep_batch(&mut self, now: Time, (why, by): (&str, &Actor), copies: Copies) -> Result<Keeping, Failed> {
         let Copies {
             works,
             added,
@@ -645,7 +693,7 @@ impl Driver {
             ..
         } = copies;
         // A work let on while every work was paused may be the first to need the account a check found well.
-        let first_to_go_on = resumed && self.no_work_goes_on();
+        let first_to_go_on = !resumed.is_empty() && self.no_work_goes_on();
         let made = Made {
             added: &added,
             changes: &changes,
@@ -654,8 +702,10 @@ impl Driver {
             observations: &observations,
             closing: closing.as_ref(),
         };
-        if let Err(fault) = write_batch(self.store.as_mut(), now, (why, by), &made) {
-            return Err(self.stop(fault, false));
+        match write_batch(self.store.as_mut(), now, (why, by), &made) {
+            Ok(Ok(())) => {}
+            Ok(Err(refused)) => return Ok(Keeping::Refused(refused)),
+            Err(fault) => return Err(self.stop(fault, false)),
         }
         // Kept: what is held is made what was kept.
         for (number, held) in works {
@@ -714,7 +764,30 @@ impl Driver {
         {
             return Err(self.stop(fault, true));
         }
-        self.followed_dependencies(now, (&dependencies, &touched), effects)
+        let todos = self.followed_dependencies(now, (&dependencies, &touched), effects)?;
+        Ok(Keeping::Kept(todos))
+    }
+}
+
+/// What came of keeping a batch made: kept, with what is to be done; or refused by the store, each change of an
+/// observation it refused with why, nothing of the batch being kept.
+enum Keeping {
+    Kept(Vec<Todo>),
+    Refused(Vec<store::NotMade>),
+}
+
+/// Why an act of a batch is refused, of the store's refusal of the change of this observation the act asked for: the
+/// refusal the batch gives of the same thing where it judges it itself.
+fn of_the_store(observation: u64, why: store::Refusal) -> BatchRefused {
+    match why {
+        store::Refusal::NoSuchObservation | store::Refusal::Deleted => {
+            BatchRefused::OutOfReach(OutOfReach::OtherObservation(observation))
+        }
+        store::Refusal::NoSuchItem(item) => BatchRefused::Failed(Failed::NoSuchItem(item)),
+        store::Refusal::ItemCancelled(item) => BatchRefused::OutOfReach(OutOfReach::Cancelled(item)),
+        store::Refusal::ItemOfAnotherProject(item) => BatchRefused::OutOfReach(OutOfReach::OtherProject(item)),
+        store::Refusal::BadTag(tag) => BatchRefused::Failed(Failed::BadTag(tag)),
+        store::Refusal::BlankTitle => BatchRefused::Failed(Failed::BlankTitle),
     }
 }
 
@@ -734,10 +807,21 @@ struct Made<'a> {
 /// Keeps what a batch made in one scope of the store: each item added, with its work and the items it stands under, in
 /// the order of the adds; then the changes of items, in the order made, with the works the acts reached and the work
 /// that asked; then the observations added and changed, the changes for the batch's reason; and last the batch as it
-/// waits for the host to close pull requests. All of it is kept, or, where a write fails, the store numbers an item
-/// otherwise than the driver did, or the store refuses a change of an observation the driver judged, none of it.
-fn write_batch(store: &mut dyn Storage, now: Time, (why, by): (&str, &Actor), made: &Made<'_>) -> Result<(), Fault> {
-    fn writes(store: &mut dyn Storage, now: Time, (why, by): (&str, &Actor), made: &Made<'_>) -> Result<(), Fault> {
+/// waits for the host to close pull requests. All of it is kept; or none of it, where the store refuses a change of an
+/// observation, which is given with why, or where a write fails or the store numbers an item otherwise than the driver
+/// did, which is the fault given.
+fn write_batch(
+    store: &mut dyn Storage,
+    now: Time,
+    (why, by): (&str, &Actor),
+    made: &Made<'_>,
+) -> Result<Result<(), Vec<store::NotMade>>, Fault> {
+    fn writes(
+        store: &mut dyn Storage,
+        now: Time,
+        (why, by): (&str, &Actor),
+        made: &Made<'_>,
+    ) -> Result<Result<(), Vec<store::NotMade>>, Fault> {
         for new in made.added {
             let dependents = Dependents {
                 items: &new.under,
@@ -758,41 +842,31 @@ fn write_batch(store: &mut dyn Storage, now: Time, (why, by): (&str, &Actor), ma
             store.add_observation(observation, now).map_err(Fault::Store)?;
         }
         if !made.observations.is_empty() {
+            // Each change was judged against the store's own reading of the observations it names and against what the
+            // whole batch leaves; a change the store still refuses refuses the batch, and nothing is kept. It is no
+            // fault of the store's: given again, the same batch meets the same refusal.
             let changed = (store.change_observations(why, made.observations, now)).map_err(Fault::Store)?;
-            // Each change was judged against the store's own reading of the observations it names and against what
-            // the batch leaves, so a change the store refuses is a fault of the driver's, and nothing is kept.
             if let Err(refused) = changed {
-                return Err(refused_observations(&refused));
+                return Ok(Err(refused));
             }
         }
         if let Some(closing) = made.closing {
             store.keep_pull_closing(closing).map_err(Fault::Store)?;
         }
-        Ok(())
+        Ok(Ok(()))
     }
     store.open_scope().map_err(Fault::Store)?;
     match writes(store, now, (why, by), made) {
-        Ok(()) => store.commit_scope().map_err(Fault::Store),
+        Ok(Ok(())) => store.commit_scope().map_err(Fault::Store).map(Ok),
+        Ok(Err(refused)) => {
+            store.roll_back_scope().map_err(Fault::Store)?;
+            Ok(Err(refused))
+        }
         Err(fault) => {
             store.roll_back_scope().map_err(Fault::Store)?;
             Err(fault)
         }
     }
-}
-
-/// The fault of a store that refused changes of observations a batch judged it would take: each refused, by the number
-/// of its observation, with why.
-fn refused_observations(refused: &[store::NotMade]) -> Fault {
-    let said: Vec<String> = (refused.iter())
-        .map(|not| format!("O{}: {:?}", not.observation, not.why))
-        .collect();
-    Fault::Store(store::Fault::Value {
-        table: "observation_changes",
-        message: format!(
-            "the store refused changes of observations the batch judged: {}",
-            said.join("; ")
-        ),
-    })
 }
 
 /// The write of the work's block of what it waits for, as the batch so far leaves what its item depends on and how each
@@ -855,9 +929,9 @@ fn on_copy(
 }
 
 impl OnCopies<'_> {
-    /// Makes one act of a batch on the copies, as the acts before it left them, or says why it is refused, the copies
-    /// then left as they were.
-    fn act(&self, act: BatchAct, copies: &mut Copies) -> Result<(), BatchRefused> {
+    /// Makes one act of a batch, the act at the place `at`, on the copies, as the acts before it left them, or says why
+    /// it is refused, the copies then left as they were.
+    fn act(&self, at: usize, act: BatchAct, copies: &mut Copies) -> Result<(), BatchRefused> {
         let acted = Acted::by(self.by.clone());
         let with_why = Acted {
             by: self.by.clone(),
@@ -904,6 +978,11 @@ impl OnCopies<'_> {
                 if !of_dependencies && self.at_root(copies, item) {
                     return Err(BatchRefused::OutOfReach(OutOfReach::OnRoot(item)));
                 }
+                match &asked {
+                    Asked::Reopen => self.not_held(copies, item)?,
+                    Asked::MergedOutside(pull) => self.seen_merged(*pull)?,
+                    Asked::Item(_) | Asked::Cancel => {}
+                }
                 self.change(item, asked, &acted, copies)
             }
             BatchAct::Write { item, block, content } => {
@@ -940,14 +1019,11 @@ impl OnCopies<'_> {
             }
             BatchAct::Resume { item } => {
                 let item = self.reached(copies, adds, item)?;
-                let by_engine = (self.held_of(copies, item))
-                    .and_then(|held| decide::pause(&held.work.records))
-                    .is_some_and(|pause| pause.by == Pauser::Engine);
-                if by_engine {
-                    return Err(BatchRefused::OutOfReach(OutOfReach::HeldByEngine(item)));
-                }
+                self.not_held(copies, item)?;
                 self.happened(item, Event::Resumed, &with_why, copies)?;
-                copies.resumed = true;
+                if let Some(work) = self.held_of(copies, item).map(|held| held.head.number) {
+                    copies.resumed.insert(work);
+                }
                 Ok(())
             }
             BatchAct::Follow { item } => {
@@ -1005,25 +1081,24 @@ impl OnCopies<'_> {
             }
             BatchAct::Tell { project, words } => self.tell(&project, &words, &acted, copies),
             BatchAct::Observe(observing) => self.observe(observing, copies),
+            // Whether the item is cancelled is judged by what the whole batch leaves, as the store judges it
+            // ([`OnCopies::refused_by_what_it_leaves`]).
             BatchAct::TakeIn { observation, item } => {
                 let item = self.reached(copies, adds, item)?;
-                let cancelled =
-                    (self.held_of(copies, item)).is_some_and(|held| held.standing == Standing::Ended(End::Cancelled));
-                if cancelled {
-                    return Err(BatchRefused::OutOfReach(OutOfReach::Cancelled(item)));
-                }
                 self.untaken(observation, copies)?;
                 copies
                     .observations
                     .push((observation, ObservationChange::TakenIn(item)));
+                copies.observation_acts.push(at);
                 Ok(())
             }
             BatchAct::Delete { observation } => {
                 self.untaken(observation, copies)?;
                 copies.observations.push((observation, ObservationChange::Deleted));
+                copies.observation_acts.push(at);
                 Ok(())
             }
-            BatchAct::ClosePull { pull, said } => self.close_pull(pull, said, copies),
+            BatchAct::ClosePull { pull, said } => self.close_pull(at, pull, said, copies),
         }
     }
 
@@ -1093,31 +1168,97 @@ impl OnCopies<'_> {
         }
     }
 
-    /// Closes the pull request once the batch is kept, saying the words on it. Refused where an earlier act of the
-    /// batch closes it, or it is the own pull request of a work of the project that has not ended, or the one the item
-    /// of such a work continues, as the acts so far leave them: the engine closes such a pull request as the work ends.
-    fn close_pull(&self, pull: u64, said: String, copies: &mut Copies) -> Result<(), BatchRefused> {
+    /// Closes the pull request once the batch is kept, saying the words on it: the act at the place `at`. Refused where
+    /// an earlier act of the batch closes it. Whether it is the pull request of a work that has not ended is judged by
+    /// what the whole batch leaves ([`OnCopies::refused_by_what_it_leaves`]).
+    fn close_pull(&self, at: usize, pull: u64, said: String, copies: &mut Copies) -> Result<(), BatchRefused> {
         if copies.closes.iter().any(|close| close.pull == pull) {
             return Err(BatchRefused::Twice(Twice::Pull(pull)));
         }
+        copies.closes.push(PullClose { pull, said });
+        copies.close_acts.push(at);
+        Ok(())
+    }
+
+    /// The refusals of the acts made that what the whole batch leaves gives, whatever the order of the acts, as the
+    /// store judges the batch's writes and the host closes its pull requests only once it is kept, each at its act and
+    /// in the order of the acts: an observation taken into an item whose work the batch leaves cancelled, which would
+    /// be lost with it; and a pull request closed that is the own pull request of a work of the project the batch
+    /// leaves going, or the one the item of such a work continues, which the engine closes as the work ends.
+    fn refused_by_what_it_leaves(&self, copies: &Copies) -> Vec<Refusal> {
+        let mut refused = Vec::new();
+        for (at, (_, change)) in copies.observation_acts.iter().zip(&copies.observations) {
+            let ObservationChange::TakenIn(item) = change else {
+                continue;
+            };
+            // Cancelled as the store reads it: cancelled, and not reopened since.
+            let cancelled = (self.held_of(copies, *item)).is_some_and(|held| held.work.records.cancelled().is_some());
+            if cancelled {
+                refused.push(Refusal {
+                    at: Some(*at),
+                    why: BatchRefused::OutOfReach(OutOfReach::Cancelled(*item)),
+                });
+            }
+        }
+        for (at, close) in copies.close_acts.iter().zip(&copies.closes) {
+            if let Some(item) = self.pull_of_work(copies, close.pull) {
+                refused.push(Refusal {
+                    at: Some(*at),
+                    why: BatchRefused::OutOfReach(OutOfReach::PullOfWork { pull: close.pull, item }),
+                });
+            }
+        }
+        refused.sort_by_key(|refusal| refusal.at);
+        refused
+    }
+
+    /// The item of the project whose work, as the whole batch leaves it, has not ended and has the pull request as its
+    /// own, or whose item continues it; none where there is no such item.
+    fn pull_of_work(&self, copies: &Copies, pull: u64) -> Option<ItemNumber> {
         let works = (self.driver.works.iter())
             // default: a work no act of the batch reached is as the driver holds it.
             .map(|(number, held)| copies.works.get(number).unwrap_or(held))
             .chain(copies.added.iter().map(|new| &new.held));
         for held in works {
-            let ours = held.item.project.as_deref() == Some(self.project.as_str());
+            // An item changed by an act of the batch is as the acts leave it, what it continues among it.
+            let item = match copies.planned.as_ref().and_then(|planned| planned.get(&held.head.item)) {
+                Some(planned) => &planned.item,
+                None => &held.item,
+            };
+            let ours = item.project.as_deref() == Some(self.project.as_str());
             let ended = matches!(held.standing, Standing::Ended(_));
             let its = (held.work.pulls.iter()).any(|pulled| pulled.number == pull)
-                || held.item.continues == Some(Continues::Pull(pull));
+                || item.continues == Some(Continues::Pull(pull));
             if ours && !ended && its {
-                return Err(BatchRefused::OutOfReach(OutOfReach::PullOfWork {
-                    pull,
-                    item: held.head.item,
-                }));
+                return Some(held.head.item);
             }
         }
-        copies.closes.push(PullClose { pull, said });
-        Ok(())
+        None
+    }
+
+    /// Refused where the engine paused the item's work, as the acts so far leave it, and nobody let it on since,
+    /// whatever pause was made over the engine's: such a work is the owner's to let on or reopen
+    /// ([`decide::engine_hold`]).
+    fn not_held(&self, copies: &Copies, item: ItemNumber) -> Result<(), BatchRefused> {
+        let held = (self.held_of(copies, item)).is_some_and(|held| decide::engine_hold(&held.work.records).is_some());
+        match held {
+            true => Err(BatchRefused::OutOfReach(OutOfReach::HeldByEngine(item))),
+            false => Ok(()),
+        }
+    }
+
+    /// Refused where the watch of the project's main has not seen the pull request merged into it: no first-parent
+    /// commit it last read came in by that pull request, as the host said, or it read none ([`Driver::main_lines`]).
+    /// Nothing is started to check it.
+    fn seen_merged(&self, pull: u64) -> Result<(), BatchRefused> {
+        let seen = match self.driver.main_lines.get(&self.project) {
+            Some(main_line::Line::Read(read)) => (read.commits.iter()).any(|commit| commit.pulls.contains(&pull)),
+            Some(main_line::Line::Without | main_line::Line::Unreadable { .. }) | None => false,
+        };
+        match seen {
+            true => Ok(()),
+            false => Err(BatchRefused::OutOfReach(OutOfReach::Unmerged(pull))),
+        }
     }
 
     /// The item an act names, `adds` adds of the batch being before it: one the driver holds, as the act gives it, or
@@ -1493,39 +1634,85 @@ impl OnCopies<'_> {
     /// What the whole batch leaves of the items, judged as what one act leaves is ([`Driver::change`]): each item it
     /// leaves with more open children than the warning, or why it is refused.
     fn what_it_leaves(&self, leaves: &[Leave]) -> Result<Vec<Crowded>, Failed> {
+        self.driver
+            .held_to_what_it_leaves((None, false), |items, ended, chosen| {
+                self.leave(leaves, items, ended, chosen);
+            })
+    }
+
+    /// Takes the steps of what the batch leaves, in the order made, into the items, how each item's work has ended and
+    /// the main dependencies chosen, each of the main dependency of an item by the item that depends on it.
+    fn leave(
+        &self,
+        leaves: &[Leave],
+        items: &mut Vec<Item>,
+        ended: &mut BTreeMap<ItemNumber, Option<End>>,
+        chosen: &mut Vec<(ItemNumber, ItemNumber)>,
+    ) {
         let change = |what: ItemChange, why: &str| Change {
             at: self.now,
             what,
             why: Some(why.to_string()),
             by: Some(self.by.clone()),
         };
-        self.driver
-            .held_to_what_it_leaves((None, false), |items, ended, chosen| {
-                let place = |items: &[Item], number: ItemNumber| items.iter().position(|item| item.number == number);
-                for leave in leaves {
-                    match leave {
-                        Leave::Add { item, under } => {
-                            items.push(Item::clone(item));
-                            ended.insert(item.number, None);
-                            for parent in under {
-                                if let Some(at) = place(items.as_slice(), *parent) {
-                                    items[at].changed(change(ItemChange::DependsOn(item.number), ADDED_UNDER));
-                                }
-                            }
-                        }
-                        Leave::Change(item, what) => {
-                            if let ItemChange::Main(on) = what {
-                                chosen.push((*on, *item));
-                            }
-                            if let Some(at) = place(items.as_slice(), *item) {
-                                items[at].changed(change(what.clone(), self.why));
-                            }
-                        }
-                        Leave::Ended(item, end) => {
-                            ended.insert(*item, *end);
+        let place = |items: &[Item], number: ItemNumber| items.iter().position(|item| item.number == number);
+        for leave in leaves {
+            match leave {
+                Leave::Add { item, under } => {
+                    items.push(Item::clone(item));
+                    ended.insert(item.number, None);
+                    for parent in under {
+                        if let Some(at) = place(items.as_slice(), *parent) {
+                            items[at].changed(change(ItemChange::DependsOn(item.number), ADDED_UNDER));
                         }
                     }
                 }
+                Leave::Change(item, what) => {
+                    if let ItemChange::Main(on) = what {
+                        chosen.push((*on, *item));
+                    }
+                    if let Some(at) = place(items.as_slice(), *item) {
+                        items[at].changed(change(what.clone(), self.why));
+                    }
+                }
+                Leave::Ended(item, end) => {
+                    ended.insert(*item, *end);
+                }
+            }
+        }
+    }
+
+    /// The refusals of what the whole batch leaves for each item of another project, or of none, that it would draw
+    /// under an item of the project: the item's main dependency, as the store chooses it from what the batch leaves
+    /// ([`store::settled`]), made that of an item of the project, where it was no such item's before. The store takes a
+    /// dependent of another project as the main one where the item has no dependent of its own project that is not
+    /// cancelled, as a project's root or an item whose own parents are cancelled: depending on such an item is refused.
+    fn drawn_under(&self, leaves: &[Leave]) -> Vec<Refusal> {
+        let driver = self.driver;
+        let mut items: Vec<Item> = driver.works.values().map(|held| held.item.clone()).collect();
+        let (mut ended, mut chosen) = (driver.ends(), Vec::new());
+        self.leave(leaves, &mut items, &mut ended, &mut chosen);
+        let cancelled: BTreeSet<ItemNumber> = (ended.iter())
+            .filter(|(_, end)| **end == Some(End::Cancelled))
+            .map(|(item, _)| *item)
+            .collect();
+        let mut wanted = driver.mains.clone();
+        wanted.extend(chosen);
+        let mains = store::settled(&items, &cancelled, &wanted);
+        let ours: BTreeSet<ItemNumber> = (items.iter())
+            .filter(|item| item.project.as_deref() == Some(self.project.as_str()))
+            .map(|item| item.number)
+            .collect();
+        (mains.iter())
+            .filter(|(of, main)| !ours.contains(*of) && ours.contains(*main))
+            .filter(|(of, _)| driver.mains.get(*of).is_none_or(|before| !ours.contains(before)))
+            .map(|(of, main)| Refusal {
+                at: None,
+                why: BatchRefused::OutOfReach(OutOfReach::DrawnUnder {
+                    item: *of,
+                    under: *main,
+                }),
             })
+            .collect()
     }
 }

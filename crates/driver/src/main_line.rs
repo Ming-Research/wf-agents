@@ -4,9 +4,11 @@
 //! identity, which every commit of the works is by (decision every-commit-is-by-the-installations-identity): what the
 //! System view says came into main by another, however it came.
 //!
-//! What the outside says at a moment, kept only in memory and read by nothing that decides: lost in a stop, it is read
-//! again at the next look of the watch, from git and the host, so that nothing of it is stored beside the records it is
-//! read with.
+//! What the outside says at a moment, kept only in memory and read by nothing that decides a work's next step: lost in
+//! a stop, it is read again at the next look of the watch, from git and the host, so that nothing of it is stored
+//! beside the records it is read with. A batch of the tool `act` reads it to refuse ending an item as merged outside
+//! the engine by a pull request it has not seen merged into main, so that no program is started for that check
+//! (module `batch`); before the first look after a start, it refuses every such end.
 
 use work::Time;
 

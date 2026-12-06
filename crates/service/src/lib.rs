@@ -126,12 +126,13 @@ pub struct Service {
     /// worktree, under the program the ping runs. Lost in a stop, when the driver gives what is to be done again.
     pinging: BTreeMap<WorkNumber, Pinging>,
     /// What was to be done for a work that lacked what it names, and was not given: the work is paused, and what it
-    /// lacked is given again once the owner lets it on. Lost in a stop, when the driver gives what is to be done again.
+    /// lacked is given again once the owner, or a batch of the tool `act`, lets it on. Lost in a stop, when the driver
+    /// gives what is to be done again.
     held_back: BTreeMap<WorkNumber, Vec<Todo>>,
     /// What a carrier gave of a work, or the loop answered itself, that the store did not take as the work was held, in
-    /// the order it came: nothing of it was kept, the work is paused, and it is given again once the owner lets the work
-    /// on, so that a round that ended is not left under way for ever. Lost in a stop, when the driver gives what is to
-    /// be done again.
+    /// the order it came: nothing of it was kept, the work is paused, and it is given again once the owner, or a batch
+    /// of the tool `act`, lets the work on, so that a round that ended is not left under way for ever. Lost in a stop,
+    /// when the driver gives what is to be done again.
     held_events: BTreeMap<WorkNumber, Vec<Event>>,
     /// Whether the engine added an observation while the loop took what it takes now, which whoever listens is told.
     observed: bool,
@@ -892,11 +893,10 @@ impl Service {
                 read,
             } => {
                 // A call withdrawn while the host was read has its result already, and what was read is dropped; a call
-                // made again as its result was lost has none, and is answered.
-                let open = (self.driver.work(work)).is_some_and(|kept| {
-                    let halted = kept.work.records.halted.iter().any(|c| c.halt == call);
-                    halted && !kept.work.results.contains_key(&call)
-                });
+                // made again as its result was lost, which a run still open is given, waits for it, and is answered.
+                // The records say which, with the texts the work holds: a text not held is no sign that a call is open,
+                // as the text of a call withdrawn is not kept either.
+                let open = (self.driver.work(work)).is_some_and(|kept| kept.work.waits_for_answer(call));
                 if open && let Some(views) = self.carriers.views.clone() {
                     let now = self.now()?;
                     let project = (self.driver.work(work)).and_then(|kept| kept.item.project.clone());
@@ -2136,12 +2136,29 @@ impl Service {
             act_tool::result(&acting, &read, batched)
         });
         match batch {
-            Ok((batched, todos)) => {
+            Ok((batched, mut todos)) => {
                 self.acted |= batched.made();
                 if batched.closing {
                     self.close_pulls()?;
                 }
-                Ok(Some(todos))
+                // What was held back for a work the batch let on is given again, as when the owner lets it on: what the
+                // work lacked, and what the store did not take of it, after what the batch gives.
+                let mut held = Vec::new();
+                for resumed in &batched.resumed {
+                    // default: a work nothing was held back for has nothing to give again.
+                    todos.extend(self.held_back.remove(resumed).unwrap_or_default());
+                    if let Some(events) = self.held_events.remove(resumed) {
+                        held.push((*resumed, events));
+                    }
+                }
+                if held.is_empty() {
+                    return Ok(Some(todos));
+                }
+                self.hand(now, todos)?;
+                for (resumed, events) in held {
+                    self.give_held(now, resumed, events)?;
+                }
+                Ok(Some(Vec::new()))
             }
             // The store did not take the call's result, nothing of the batch being kept: the work is paused, and the
             // call is handed out again once the owner lets it on, when its batch is made anew.

@@ -242,6 +242,11 @@ fn a_batch_adds_items_named_by_their_place_and_says_the_number_each_got() {
     assert_eq!(item(&h, greet).project.as_deref(), Some(PROJECT));
     let delivering = h.d().work(work_of(&h, deliver)).expect("the deliver item's work");
     assert!(!decide::paused(&delivering.work.records), "the deliver item is let on");
+    assert_eq!(
+        batched.resumed,
+        [work_of(&h, deliver)],
+        "the batch says which work it let on"
+    );
     let greeting = h.d().work(work_of(&h, greet)).expect("the work's");
     let pause = decide::pause(&greeting.work.records).expect("a work added is paused");
     assert_eq!(
@@ -501,6 +506,123 @@ fn a_work_the_engine_paused_is_let_on_by_the_owner_alone() {
     let acts = vec![BatchAct::Resume { item: Named::Item(own) }];
     let batched = h.act_batch(keeper, call, "Go on.", acts);
     assert_eq!(refusals(&batched), [out(0, OutOfReach::HeldByEngine(own))]);
+}
+
+// A work the engine paused stays the owner's to let on whatever pause the architect makes over the engine's: a pause
+// and a letting on in one batch, a pause in one batch and a letting on in the next, and a cancel then a reopen, are
+// each refused at the letting on or at the reopen. Fails where only the latest pause is read, which let the architect
+// lift the engine's hold by pausing the work first, or by cancelling and reopening it.
+#[test]
+fn a_pause_or_a_cancel_over_the_engines_pause_does_not_let_the_architect_let_the_work_on() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (own, work) = under(&mut h, "Greet the user", root);
+    h.let_on(work);
+    h.on(
+        work,
+        Event::Paused {
+            by: Pauser::Engine,
+            why: Some("A round failed.".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+        },
+    );
+    let pause = || BatchAct::Pause {
+        item: Named::Item(own),
+        why: "Wait for the goodbye.".to_string(),
+        waits_for: Vec::new(),
+    };
+    let resume = || BatchAct::Resume { item: Named::Item(own) };
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, call, "Go on.", vec![pause(), resume()]);
+    assert_eq!(refusals(&batched), [out(1, OutOfReach::HeldByEngine(own))]);
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, call, "Wait.", vec![pause()]);
+    assert!(batched.made(), "{batched:?}");
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, call, "Go on.", vec![resume()]);
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::HeldByEngine(own))]);
+    let change = |change: Changing| BatchAct::Change {
+        item: Named::Item(own),
+        change,
+    };
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, call, "Drop it.", vec![change(Changing::Cancel)]);
+    assert!(batched.made(), "{batched:?}");
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, call, "Take it up again.", vec![change(Changing::Reopen)]);
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::HeldByEngine(own))]);
+    let held = decide::engine_hold(&h.d().work(work).expect("the work").work.records).expect("the engine's hold");
+    assert_eq!(held.why.as_deref(), Some("A round failed."));
+}
+
+// An item of another project that no item of its own project depends on, as that project's root, would be drawn under
+// the item of this project that came to depend on it, as the store makes the first dependency on an item its main one:
+// the dependency is refused, saying which item would stand under which, and nothing is made. Fails where only a
+// dependency asked as the main one is refused.
+#[test]
+fn a_dependency_that_would_draw_another_projects_item_under_the_projects_is_refused() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (own, _) = under(&mut h, "Greet the user", root);
+    let theirs = root_of_two(&mut h);
+    let other = h.d().work(theirs).expect("the root of two").head.item;
+    let call = asks(&mut h, keeper);
+    let acts = vec![BatchAct::Change {
+        item: Named::Item(own),
+        change: Changing::DependsOn(Named::Item(other)),
+    }];
+    let batched = h.act_batch(keeper, call, "The greeting waits for the project two.", acts);
+    let drawn = OutOfReach::DrawnUnder {
+        item: other,
+        under: own,
+    };
+    assert_eq!(refusals(&batched), [(None, BatchRefused::OutOfReach(drawn))]);
+    assert!(!item(&h, own).depends_on.contains(&other), "the dependency was made");
+}
+
+// An item ends as merged outside the engine only by a pull request the watch of the project's main has seen merged into
+// it: before the watch read main, and for a pull request no commit of main came in by, the end is refused; once a
+// commit of main came in by it, the end is made. Fails where any number is taken, which ended an item for good by a
+// pull request that never merged.
+#[test]
+fn merged_outside_is_refused_for_a_pull_request_the_watch_of_main_has_not_seen_merged() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (own, _) = under(&mut h, "Greet the user", root);
+    let merged = || {
+        vec![BatchAct::Change {
+            item: Named::Item(own),
+            change: Changing::MergedOutside(12),
+        }]
+    };
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, call, "It merged by hand.", merged());
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::Unmerged(12))]);
+    let commit = |sha: &str, pulls: Vec<u64>| driver::main_line::MainCommit {
+        sha: sha.to_string(),
+        time: 1,
+        author: "a".to_string(),
+        subject: "s".to_string(),
+        pulls,
+    };
+    let line = |commits: Vec<driver::main_line::MainCommit>| -> Result<Option<driver::main_line::Read>, String> {
+        Ok(Some(driver::main_line::Read {
+            commits,
+            not_by: Vec::new(),
+        }))
+    };
+    let now = h.now();
+    h.dm().main_line(now, PROJECT, line(vec![commit("a", vec![11])]));
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, call, "It merged by hand.", merged());
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::Unmerged(12))]);
+    let now = h.now();
+    h.dm()
+        .main_line(now, PROJECT, line(vec![commit("a", vec![11]), commit("b", vec![12])]));
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, call, "It merged by hand.", merged());
+    assert!(batched.made(), "{batched:?}");
 }
 
 /// A question the cell asks, with two options, waiting for the answer.
@@ -928,6 +1050,60 @@ fn observations_are_taken_in_or_deleted_and_only_the_projects_own_that_no_item_t
     assert!(of(b).is_none(), "the observation deleted is listed");
 }
 
+// An observation taken into an item that a later act of the same batch cancels is refused at the take-in, as one taken
+// into an item an earlier act cancels is: the store judges the take-in by what the whole batch leaves. Nothing is kept,
+// the call is answered with the refusal, and the driver goes on. Fails where a take-in is judged only against the acts
+// before it, which let the store refuse the batch as it was kept and stop the driver, and at every start after.
+#[test]
+fn an_observation_taken_into_an_item_a_later_act_cancels_is_refused_and_the_driver_goes_on() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let (dropped, _) = under(&mut h, "Greet the user", root);
+    let a = an_observation(&mut h, PROJECT, "a");
+    let call = asks(&mut h, keeper);
+    let acts = vec![
+        BatchAct::TakeIn {
+            observation: a,
+            item: Named::Item(dropped),
+        },
+        BatchAct::Change {
+            item: Named::Item(dropped),
+            change: Changing::Cancel,
+        },
+    ];
+    let batched = h.act_batch(keeper, call, "The greeting goes into the goodbye.", acts);
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::Cancelled(dropped))]);
+    assert!(h.d().fault().is_none(), "the driver stopped: {:?}", h.d().fault());
+    assert_eq!(untaken(&h), [a], "a refused batch took the observation in");
+    let kept = h.d().work(keeper).expect("the root").work;
+    assert_eq!(kept.results.get(&call), Some(&format!("{batched:?}")));
+}
+
+// A change of an observation the store still refuses as the batch is kept refuses the batch: nothing of it is kept,
+// not the add before it, the call is answered with the refusal at its act, and the driver goes on, so that the call
+// given again after a stop stops nothing. Fails where the store's refusal stops the driver, which then stopped again at
+// every start, the call being given again each time.
+#[test]
+fn a_change_of_an_observation_the_store_refuses_as_the_batch_is_kept_refuses_the_batch_and_stops_nothing() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let a = an_observation(&mut h, PROJECT, "a");
+    let call = asks(&mut h, keeper);
+    let first = next_item(&h);
+    h.arm(Plan::RefuseObservations);
+    let acts = vec![
+        adding("Greet the user", "plain", vec![Named::Item(root)]),
+        BatchAct::Delete { observation: a },
+    ];
+    let batched = h.act_batch(keeper, call, "The greeting replaces it.", acts);
+    assert_eq!(refusals(&batched), [out(1, OutOfReach::OtherObservation(a))]);
+    assert!(h.d().fault().is_none(), "the driver stopped: {:?}", h.d().fault());
+    assert!(h.d().works().all(|kept| kept.head.item < first), "the add was kept");
+    assert_eq!(untaken(&h), [a], "the observation was deleted");
+    let kept = h.d().work(keeper).expect("the root").work;
+    assert_eq!(kept.results.get(&call), Some(&format!("{batched:?}")));
+}
+
 // A stop in the batch's write keeps nothing of it: the store fails as it keeps the pull requests the batch closes, the
 // last of its writes, after the item, the observation added and the observation deleted were written in its scope. The
 // driver says it kept nothing, and the store holds none of them; opened again, the call is given again.
@@ -1119,4 +1295,38 @@ fn close_pull_is_refused_for_a_pull_request_an_item_not_ended_continues() {
             said: "Closed.".to_string(),
         }]
     );
+}
+
+// A pull request that a later add of the same batch continues is the engine's to close as that item's work ends, as one
+// an item not ended continues already is: closing it is refused at the close, whatever the order of the two acts, and
+// nothing waits for the host. Fails where a close is judged only against the acts before it, which closed the pull
+// request the new item's work starts from.
+#[test]
+fn close_pull_is_refused_for_a_pull_request_a_later_add_of_the_batch_continues() {
+    let mut h = H::with(vec![plain(), deliver(), keeper(), splitting(), placing()]);
+    let (root, keeper) = root(&mut h);
+    let call = asks(&mut h, keeper);
+    let added = next_item(&h);
+    let acts = vec![
+        BatchAct::ClosePull {
+            pull: 12,
+            said: "Closed: replaced.".to_string(),
+        },
+        BatchAct::Add(Adding {
+            title: "Finish the greeting".to_string(),
+            level: "1".to_string(),
+            flow: "placing".to_string(),
+            under: vec![Named::Item(root)],
+            continues: Some(store::Continues::Pull(12)),
+            follow: true,
+            ..Adding::default()
+        }),
+    ];
+    let batched = h.act_batch(keeper, call, "The greeting goes on from its pull request.", acts);
+    assert_eq!(
+        refusals(&batched),
+        [out(0, OutOfReach::PullOfWork { pull: 12, item: added })]
+    );
+    assert!(!batched.closing);
+    assert_eq!(h.d().pull_closings().expect("the closes are read"), Vec::new());
 }

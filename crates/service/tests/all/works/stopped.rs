@@ -290,6 +290,10 @@ impl Storage for Failing {
         }
         self.store.save(work, given)
     }
+
+    fn results_not_kept(&self) -> &std::collections::BTreeSet<String> {
+        self.store.results_not_kept()
+    }
 }
 
 /// The loop on a store that fails as the rigs say, which fails nowhere until they say it does, and the rigs.
