@@ -246,7 +246,8 @@ fn a_batch_adds_items_named_by_their_place_and_says_the_number_each_got() {
         run: run_of(&h, keeper, call),
         call,
     };
-    let added_under = (item(&h, root).changes.iter())
+    let root_item = item(&h, root);
+    let added_under = (root_item.changes.iter())
         .find(|change| change.what == ItemChange::DependsOn(deliver))
         .expect("the root came to depend on the deliver item");
     assert_eq!(added_under.by.as_ref(), Some(&architect));

@@ -220,7 +220,7 @@ struct New {
 /// is judged.
 enum Leave {
     /// An item added, standing under these items.
-    Add { item: Item, under: Vec<ItemNumber> },
+    Add { item: Box<Item>, under: Vec<ItemNumber> },
     /// A change of an item.
     Change(ItemNumber, ItemChange),
     /// How the item's work has ended now: none where it was reopened.
@@ -1099,7 +1099,7 @@ impl OnCopies<'_> {
         copies.planned = Some(planned);
         copies.effects.extend(todos);
         copies.leaves.push(Leave::Add {
-            item: held.item.clone(),
+            item: Box::new(held.item.clone()),
             under: under.clone(),
         });
         copies.added.push(New {
@@ -1126,7 +1126,7 @@ impl OnCopies<'_> {
                 for leave in leaves {
                     match leave {
                         Leave::Add { item, under } => {
-                            items.push(item.clone());
+                            items.push(Item::clone(item));
                             ended.insert(item.number, None);
                             for parent in under {
                                 if let Some(at) = place(items.as_slice(), *parent) {
