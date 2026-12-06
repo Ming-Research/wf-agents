@@ -780,6 +780,7 @@ fn open(
         scripted: Scripted::new(script.clone()),
         handed: handed.clone(),
         reader: Mutex::new(Store::open(path).expect("the store opens beside the loop's")),
+        not_kept: forks.not_kept.clone(),
     });
     let agents: Arc<dyn Rounds> = match pings {
         Some(pings) => Arc::new(Warm {
@@ -960,15 +961,33 @@ struct Recording {
     /// A store opened beside the loop's on the same file, through which what is handed out is read as the file holds
     /// it.
     reader: Mutex<Store>,
+    /// The tools whose results the loop's store does not keep the text of, as the trial's store is told.
+    not_kept: BTreeSet<String>,
 }
 
 impl Recording {
     /// Checks that the store holds the effect as to be done, and records the unit as handed out. A round given and then
     /// stopped, or a call made and then withdrawn, is one unit, answered once; anything else is handed out once.
-    fn hand(&self, work: WorkNumber, effect: Effect, unit: Unit) {
-        let kept = (self.reader.lock().expect("the store beside the loop's"))
+    ///
+    /// The store keeps no text of a result of a tool whose file says its results are not kept, unless the result
+    /// brought in what the records do not hold: the work holds the texts not kept in memory alone, for the rounds given
+    /// them.
+    /// So what is to be done is read from the work as the store holds it, with each such text the store does not hold
+    /// taken from `held`, the work as the loop held it when it handed this out; any other text missing from the store
+    /// is missing still.
+    fn hand(&self, work: WorkNumber, effect: Effect, unit: Unit, held: &Work) {
+        let mut kept = (self.reader.lock().expect("the store beside the loop's"))
             .load(work)
             .expect("the store has the work");
+        for (call, result) in &held.results {
+            let not_kept = matches!(
+                held.halts.get(call),
+                Some(Halt::Asked(Ask::Tool { name, .. })) if self.not_kept.contains(name)
+            );
+            if not_kept && !held.brought.contains(call) && !kept.results.contains_key(call) {
+                kept.results.insert(*call, result.clone());
+            }
+        }
         assert!(
             engine::pending(&TRIAL_FLOW, &kept).contains(&effect),
             "{effect:?} of work {} is handed out, and the store does not hold it as to be done",
@@ -988,19 +1007,20 @@ impl Rounds for Recording {
             number: round.number,
             given: round.given.clone(),
         };
-        self.hand(round.work, effect, Unit::Round(round.work, round.run, round.number));
+        let unit = Unit::Round(round.work, round.run, round.number);
+        self.hand(round.work, effect, unit, &round.kept);
         self.scripted.give(round, reply);
     }
 
     fn stop(&self, round: Round, reply: RoundReply) {
         let unit = Unit::Round(round.work, round.run, round.number);
-        self.hand(round.work, Effect::Stop { run: round.run }, unit);
+        self.hand(round.work, Effect::Stop { run: round.run }, unit, &round.kept);
         self.scripted.stop(round, reply);
     }
 
     fn release(&self, release: Release, reply: ReleaseReply) {
         let effect = Effect::Release { end: release.end };
-        self.hand(release.work, effect, Unit::Release(release.work));
+        self.hand(release.work, effect, Unit::Release(release.work), &release.kept);
         self.scripted.release(release, reply);
     }
 }
@@ -1015,13 +1035,13 @@ impl Tools for Recording {
                 input: call.input.clone(),
             }),
         };
-        self.hand(call.work, effect, Unit::Call(call.work, call.call));
+        self.hand(call.work, effect, Unit::Call(call.work, call.call), &call.kept);
         self.scripted.call(call, reply);
     }
 
     fn withdraw(&self, call: ToolCall, reply: CallReply) {
         let unit = Unit::Call(call.work, call.call);
-        self.hand(call.work, Effect::Withdraw { halt: call.call }, unit);
+        self.hand(call.work, Effect::Withdraw { halt: call.call }, unit, &call.kept);
         self.scripted.withdraw(call, reply);
     }
 }
