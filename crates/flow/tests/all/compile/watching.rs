@@ -8,7 +8,7 @@ use std::num::NonZeroU32;
 
 use decide::{BlockId, CellId};
 use flow::FaultKind::*;
-use flow::{CellSpec, Compiled, FLOW_FILE, Has, InputKind, Listed, Source, Taken, Watched};
+use flow::{CardEntry, CardPart, CellSpec, Compiled, FLOW_FILE, Has, InputKind, Listed, Source, Taken, Watched};
 
 use crate::support::{at, compiled, edit, faults, faults_with, has, set, unknown_key, unreadable, valid};
 
@@ -666,7 +666,10 @@ fn the_item_s_card_shows_data_of_the_flow_in_the_order_it_names_them() {
     );
     assert_eq!(
         compiled(&source).card,
-        [BlockId::from("request"), BlockId::from("plan")]
+        [
+            CardEntry::Datum(BlockId::from("request")),
+            CardEntry::Datum(BlockId::from("plan"))
+        ]
     );
     let unknown = edit(
         valid(),
@@ -704,10 +707,10 @@ fn the_item_s_card_names_the_parts_the_page_shows_of_every_work_beside_data() {
     assert_eq!(
         compiled(&card("\"@now\", \"request\", \"@rounds\", \"@talk\"")).card,
         [
-            BlockId::from("@now"),
-            BlockId::from("request"),
-            BlockId::from("@rounds"),
-            BlockId::from("@talk")
+            CardEntry::Part(CardPart::Now),
+            CardEntry::Datum(BlockId::from("request")),
+            CardEntry::Part(CardPart::Rounds),
+            CardEntry::Part(CardPart::Talk)
         ]
     );
     let what = NoSuchCardPart {

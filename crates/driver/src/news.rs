@@ -10,9 +10,10 @@
 //!   it is the owner's own, and the engine keeps who wrote it (`Work::acted_for`). What a session wrote is new, and so
 //!   is what a person wrote before who wrote it was kept. What the outside wrote is not new: it is the engine's own
 //!   record of something that came from elsewhere. The item's standing (opened, done, cancelled, reopened or merged) is
-//!   no section. A new section also says the version of its block at the place the engine counts as read, so that the
-//!   page can show only what changed in it since. The sections are the page's to show while the item is open; they are
-//!   counted nowhere.
+//!   no section, and nor is a part the page shows of every work that the card names beside data: it has no versions. A
+//!   new section also says the version of its block at the place the engine counts as read, so that the page can show
+//!   only what changed in it since. The sections are the page's to show while the item is open; they are counted
+//!   nowhere.
 //! - A message of the conversation is unread until the owner reads it, one by one (crate `work`, module
 //!   `conversation`): each new reply of a cell, and each message of the architect in the item's talk, an answer or a
 //!   question alike. What the owner said in the talk, and the owner's words to a cell, are no messages to read: they
@@ -21,6 +22,7 @@
 //!   `work`, module `talk`).
 
 use decide::{BlockId, Heard, Records, Seq};
+use flow::CardEntry;
 use work::Work;
 
 use crate::Kept;
@@ -133,7 +135,7 @@ pub fn replies(records: &Records, words: &[BlockId]) -> Vec<(BlockId, Seq)> {
 
 /// What is new to the owner: `card` is what the item's card shows of the work, `replies` the replies the work has
 /// ([`replies`], or [`replies_of`] where the work's contents are known).
-pub fn news(work: &Work, card: &[BlockId], replies: &[(BlockId, Seq)]) -> News {
+pub fn news(work: &Work, card: &[CardEntry], replies: &[(BlockId, Seq)]) -> News {
     let records = &work.records;
     let seen = Seq(work.tick().0.saturating_sub(1));
     if !records.followed() {
@@ -147,7 +149,12 @@ pub fn news(work: &Work, card: &[BlockId], replies: &[(BlockId, Seq)]) -> News {
     let after = |at: Seq| records.is_after_baseline(at);
     let by_owner = |at: Seq| by_the_owner(work, at);
     let mut sections = Vec::new();
-    for block in card {
+    for entry in card {
+        let block = match entry {
+            CardEntry::Datum(block) => block,
+            // A part the page shows of every work is no block of the work: it has no versions to be new.
+            CardEntry::Part(_) => continue,
+        };
         let all = versions(records, block, &by_owner);
         let new = (all.iter())
             .any(|version| !version.empty && after(version.at) && !matches!(version.by, By::Outside | By::Owner));
@@ -198,7 +205,7 @@ pub fn words_of(kept: &Kept<'_>) -> Vec<BlockId> {
 
 /// What the item's card shows of the work: what the version of its flow the work is on names, or, of a work on none
 /// kept, what the flow installed names.
-pub fn card_of(kept: &Kept<'_>) -> Vec<BlockId> {
+pub fn card_of(kept: &Kept<'_>) -> Vec<CardEntry> {
     match kept.on.outline() {
         Some(outline) => outline.card.clone(),
         None => kept.flow.card.clone(),
@@ -347,8 +354,12 @@ mod tests {
         });
     }
 
-    fn card() -> Vec<BlockId> {
-        vec![block("background"), block("plan_owner")]
+    fn card() -> Vec<CardEntry> {
+        vec![datum("background"), datum("plan_owner")]
+    }
+
+    fn datum(name: &str) -> CardEntry {
+        CardEntry::Datum(block(name))
     }
 
     fn words() -> Vec<BlockId> {
@@ -394,6 +405,20 @@ mod tests {
         assert_eq!(sections(&news_of(&work)), ["plan_owner"]);
         follow(&mut work, 7, false, FollowCause::Asked { why: None }, None);
         assert!(news_of(&work).sections.is_empty());
+    }
+
+    // A part the page shows of every work, named on the card beside data, is no section: it has no versions, and it is
+    // skipped as a part, not looked up as a block. Fails where a version of a block that bears the part's name makes a
+    // section of it.
+    #[test]
+    fn a_part_of_every_work_on_the_card_is_no_section() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Added, None);
+        run(&mut work, "@talk", 2, false);
+        run(&mut work, "plan_owner", 3, false);
+        let card = [CardEntry::Part(flow::CardPart::Talk), datum("plan_owner")];
+        let found = news(&work, &card, &[]);
+        assert_eq!(sections(&found), ["plan_owner"]);
     }
 
     #[test]
@@ -966,7 +991,7 @@ mod tests {
                 work,
             };
             assert_eq!(words_of(&kept), vec![block("write_words")]);
-            assert_eq!(card_of(&kept), vec![block("text")]);
+            assert_eq!(card_of(&kept), vec![datum("text")]);
             of_work(&kept)
         };
         let news = kept(&work);

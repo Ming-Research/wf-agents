@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use decide::{BlockId, CellId, Reading};
 use serde::{Deserialize, Serialize};
 
-use crate::compile::Compiled;
+use crate::compile::{CardEntry, Compiled};
 use crate::source::{InputKind, Kind, Listed, OWNER};
 
 /// A renumbering of the table of earlier ids: the cells whose id changed then, by the id each had, with the id it took,
@@ -40,10 +40,10 @@ pub struct Outline {
     /// The groups of the flow's blocks, by name, each with its blocks as the flow names them.
     #[serde(default)]
     pub groups: Vec<OutlinedGroup>,
-    /// What the item's card shows the owner of the work, in the order the flow names them: a part the page shows of
-    /// every work ([`crate::source::CardPart`]) by its name, as the flow writes it.
+    /// What the item's card shows the owner of the work, in the order the flow names them, each kept as the name the
+    /// flow writes: an outline kept before the card could name a part reads each of its names as a datum.
     #[serde(default)]
-    pub card: Vec<BlockId>,
+    pub card: Vec<CardEntry>,
     /// The table of earlier ids, oldest first.
     #[serde(default)]
     pub earlier_ids: Vec<Renumbering>,

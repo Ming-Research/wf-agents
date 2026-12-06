@@ -11,6 +11,7 @@ use decide::run::ReturnRules;
 use decide::{Answer, BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsiders, Test, TestKind, TestName, Verdict};
 
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use crate::agents::{RuleSetFile, Waits};
 use crate::outline::Renumbering;
@@ -49,8 +50,7 @@ pub struct Compiled {
     /// refuses to run (crate `driver`, `faults`).
     pub waits: Waits,
     /// What the item's card shows the owner of the work, in the order the flow names them; none where it names none.
-    /// A part the page shows of every work ([`CardPart`]) is kept by its name, as the flow writes it.
-    pub card: Vec<BlockId>,
+    pub card: Vec<CardEntry>,
     /// An item of the flow stands at a root of its project's tree, as `flow.toml` says (`root = true`): it is added
     /// with `--root`, and needs no item of its project over it.
     pub root: bool,
@@ -106,6 +106,52 @@ impl Compiled {
             nothing_but,
             verdicts: cell.verdicts.clone(),
         }
+    }
+}
+
+/// A name on the item's card, compiled: a datum of the flow, or a part the page shows of every work. It is kept, as an
+/// outline keeps the card, as the name the flow writes, so that an outline kept before a card could name a part reads
+/// each of its names as a datum.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CardEntry {
+    /// A datum of the flow.
+    Datum(BlockId),
+    /// A part the page shows of every work.
+    Part(CardPart),
+}
+
+impl CardEntry {
+    /// What this name on the card stands for: a part, where it begins with [`CardPart::MARK`], and a datum otherwise.
+    /// None where it begins with the mark and is none of [`CardPart`].
+    pub fn named(name: &str) -> Option<CardEntry> {
+        match name.starts_with(CardPart::MARK) {
+            true => CardPart::named(name).map(CardEntry::Part),
+            false => Some(CardEntry::Datum(BlockId(name.to_string()))),
+        }
+    }
+
+    /// The name, as the flow writes it on the card.
+    pub fn name(&self) -> &str {
+        match self {
+            CardEntry::Datum(block) => block.as_str(),
+            CardEntry::Part(part) => part.name(),
+        }
+    }
+}
+
+impl Serialize for CardEntry {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name())
+    }
+}
+
+impl<'de> Deserialize<'de> for CardEntry {
+    /// A name marked as a part that is none of [`CardPart`] is refused, not read as a datum: it was kept as a part.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        CardEntry::named(&name).ok_or_else(|| {
+            serde::de::Error::custom(format!("`{name}` on the card is marked as a part, and names no part"))
+        })
     }
 }
 
@@ -736,7 +782,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
     def.check_groups(&mut faults);
     def.check_tests(&mut faults);
     def.check_every_agent(&mut faults);
-    def.check_card(&mut faults);
+    let card = def.compiled_card(&mut faults);
     def.check_engine_asks_in(&mut faults);
     check_earlier_ids(&parsed.earlier_ids, &mut faults);
 
@@ -814,7 +860,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
         groups: flow_file.groups.clone(),
         limits,
         waits: parsed.waits.clone(),
-        card: parsed.card.iter().map(|b| BlockId(b.clone())).collect(),
+        card,
         root: parsed.root,
         engine_asks_in: parsed.engine_asks_in.as_ref().map(|c| CellId(c.clone())),
         every_agent: def.every_agent(),
@@ -2705,21 +2751,27 @@ impl<'a> Definition<'a> {
         }
     }
 
-    /// The faults of what the item's card shows: a name given twice; one marked as a part of every work that is none of
-    /// [`CardPart`]; and any other that is no datum of the flow.
-    fn check_card(&self, faults: &mut Vec<Fault>) {
+    /// What the item's card shows, compiled, each name once in the order named, with the faults of what it names: a
+    /// name given twice; one marked as a part of every work that is none of [`CardPart`]; and any other that is no
+    /// datum of the flow.
+    fn compiled_card(&self, faults: &mut Vec<Fault>) -> Vec<CardEntry> {
+        let mut card = Vec::new();
         for (field, what) in check_list(self.card, "card", |name| {
-            if name.starts_with(CardPart::MARK) {
-                let what = FaultKind::NoSuchCardPart { name: name.to_string() };
-                return CardPart::named(name).is_none().then_some(what);
-            }
-            let what = FaultKind::NoSuchBlock {
-                block: name.to_string(),
+            let what = match CardEntry::named(name) {
+                None => FaultKind::NoSuchCardPart { name: name.to_string() },
+                Some(CardEntry::Datum(block)) if !self.flow.blocks.contains_key(block.as_str()) => {
+                    FaultKind::NoSuchBlock { block: block.0 }
+                }
+                Some(entry) => {
+                    card.push(entry);
+                    return None;
+                }
             };
-            (!self.flow.blocks.contains_key(name)).then_some(what)
+            Some(what)
         }) {
             faults.push(fault(FLOW_FILE, field, what));
         }
+        card
     }
 
     /// The fault of the cell the engine asks in: one the order does not name, and one that cannot change the work, of

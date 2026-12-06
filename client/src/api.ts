@@ -280,6 +280,11 @@ export type What =
   | { kind: 'notQuestions'; block: string }
   /// The flow names a cell for the engine to ask in that cannot change the work or cannot be spoken to.
   | { kind: 'cannotBeAskedIn'; cell: string }
+  /// The cell names the question in which it asks how its work is to be split, and is an engine's cell or writes no
+  /// questions of its own.
+  | { kind: 'cannotAskHowToSplit'; question: string }
+  /// The item's card names a part of every work that the page does not know.
+  | { kind: 'noSuchCardPart'; name: string }
   | { kind: 'engineIsGiven'; block: string }
   /// A `do` is said for the block, and the cell does not watch it.
   | { kind: 'notWatched'; block: string }

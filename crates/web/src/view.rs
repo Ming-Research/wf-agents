@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use decide::{Condition as Applies, FlowFault, TestName};
-use flow::{Compiled, FaultKind, Kind as CellKind, TestKind as KindOfTest};
+use flow::{CardEntry, Compiled, FaultKind, Kind as CellKind, TestKind as KindOfTest};
 use serde::{Deserialize, Serialize};
 
 /// What `GET /api/v1/flows/{name}` answers: the definition of a flow, and where an engine runs, which version of the
@@ -127,7 +127,8 @@ pub struct Flow {
     pub tools: Vec<String>,
     /// The groups of the flow's blocks, by name, each with its blocks as the flow names them.
     pub groups: Vec<Group>,
-    /// What the item's card shows the owner of the work, in the order the flow names them; none where it names none.
+    /// What the item's card shows the owner of the work, in the order the flow names them, each by its name as the flow
+    /// writes it: a datum's, or a part's the page shows of every work; none where it names none.
     pub card: Vec<String>,
     /// What every agent's cell reads beside what its own file names, as `flow.toml` writes it.
     pub every_agent: EveryAgent,
@@ -326,7 +327,7 @@ impl OutlineView {
     /// shows.
     pub fn of(
         outline: Option<&flow::Outline>,
-        installed_card: &[decide::BlockId],
+        installed_card: &[CardEntry],
         records: &decide::Records,
         came_from: &dyn Fn(&decide::CellId) -> Option<flow::outline::OutlinedCell>,
     ) -> OutlineView {
@@ -348,7 +349,7 @@ impl OutlineView {
             words: None,
         };
         let Some(outline) = outline else {
-            let card = (installed_card.iter())
+            let card = data_of(installed_card)
                 .filter(|block| records.place([*block], 1).is_some())
                 .map(ToString::to_string)
                 .collect();
@@ -428,9 +429,18 @@ impl OutlineView {
                     blocks: names(&g.blocks),
                 })
                 .collect(),
-            card: names(&outline.card),
+            card: data_of(&outline.card).map(ToString::to_string).collect(),
         }
     }
+}
+
+/// The data a card names, in its order: what the item's card draws as its sections. A part the page shows of every
+/// work is no datum, and has no versions to draw as a section.
+fn data_of(card: &[CardEntry]) -> impl Iterator<Item = &decide::BlockId> {
+    card.iter().filter_map(|entry| match entry {
+        CardEntry::Datum(block) => Some(block),
+        CardEntry::Part(_) => None,
+    })
 }
 
 /// A datum or group a cell watches: its name as the definition writes it, the blocks it stands for (of a datum, the
@@ -1059,7 +1069,7 @@ impl Flow {
                     blocks: blocks.clone(),
                 })
                 .collect(),
-            card: names(&compiled.card),
+            card: compiled.card.iter().map(|entry| entry.name().to_string()).collect(),
             every_agent: EveryAgent::of(&compiled.every_agent),
             cells,
             blocks,
@@ -1259,7 +1269,7 @@ impl What {
 
 #[cfg(test)]
 mod tests {
-    use decide::{BlockId, Finished, Outsider, Records, RunId, Seq, Started, Write, Written};
+    use decide::{Finished, Outsider, Records, RunId, Seq, Started, Write, Written};
 
     use super::*;
 
@@ -1287,9 +1297,9 @@ mod tests {
 
     // A work on no version kept is read from its records: a cell for each id its runs name, in the order they first
     // ran, with no title or line; no lines, groups or words; and it says so. Its card is each datum the card of the
-    // flow installed names that the work has a version of, in that card's order. Fails where a datum a run wrote after
-    // the first run is left out, where a datum the work has no version of is shown, or where the card follows the order
-    // of the writes.
+    // flow installed names that the work has a version of, in that card's order, and no part the page shows of every
+    // work. Fails where a datum a run wrote after the first run is left out, where a datum the work has no version of
+    // or a part is shown, or where the card follows the order of the writes.
     #[test]
     fn a_work_on_no_version_kept_is_outlined_from_its_records_and_the_installed_card() {
         let records = Records {
@@ -1318,8 +1328,17 @@ mod tests {
             ],
             ..Records::default()
         };
-        let installed = |card: &[&str]| -> Vec<BlockId> { card.iter().map(|&b| BlockId::from(b)).collect() };
-        let outline = OutlineView::of(None, &installed(&["background", "plan_owner"]), &records, &|_| None);
+        let installed = |card: &[&str]| -> Vec<CardEntry> {
+            (card.iter())
+                .map(|&name| CardEntry::named(name).expect("a name of the card"))
+                .collect()
+        };
+        let outline = OutlineView::of(
+            None,
+            &installed(&["background", "@talk", "plan_owner"]),
+            &records,
+            &|_| None,
+        );
         assert!(!outline.kept);
         let ids: Vec<&str> = outline.cells.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, ["S1", "R1", "D4", "M2"]);
@@ -1398,9 +1417,10 @@ mod tests {
     }
 
     // A work on an earlier version is drawn by that version's outline whole: each cell's title, line, what it is given,
-    // watches and reads, and its words, the version's lines in the order of its cells, its groups and its card
-    // (decision a-works-past-is-drawn-from-its-outline). Fails where a part of the outline is left out or taken from
-    // another, as the groups or the card of the version, or the list a block is given by.
+    // watches and reads, and its words, the version's lines in the order of its cells, its groups and the data of its
+    // card (decision a-works-past-is-drawn-from-its-outline). Fails where a part of the outline is left out or taken
+    // from another, as the groups or the card of the version, or the list a block is given by, or where a part the page
+    // shows of every work is drawn as a section of the card.
     #[test]
     fn a_work_on_an_earlier_version_is_drawn_by_the_cells_lines_groups_and_card_that_version_has() {
         let mut cell = outlined("T1", "Write", Some("main"), true);
@@ -1430,13 +1450,18 @@ mod tests {
                 name: "opinions".to_string(),
                 blocks: vec!["opinions".into(), "verdict".into()],
             }],
-            card: vec!["text".into(), "plan".into()],
+            card: vec![
+                CardEntry::Datum("text".into()),
+                CardEntry::Part(flow::CardPart::Now),
+                CardEntry::Datum("plan".into()),
+            ],
             earlier_ids: Vec::new(),
             own: Vec::new(),
             from: BTreeMap::new(),
             root: false,
         };
-        let view = OutlineView::of(Some(&outline), &["installed".into()], &Records::default(), &|_| None);
+        let installed = [CardEntry::Datum("installed".into())];
+        let view = OutlineView::of(Some(&outline), &installed, &Records::default(), &|_| None);
         assert!(view.kept);
         assert_eq!(
             view.card,

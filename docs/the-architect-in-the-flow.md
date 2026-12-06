@@ -321,8 +321,6 @@ when the engine does.
 4. Talks and remarks readable by the architect's line of the item's project.
 5. The architect's rules as a line's rules in `flow/agents/rules/`, where what they say of the roots changes: the few
    things the project delivers are deliver items under the project's root.
-6. The engineer's question that asks how to split a work named `split` in D1, a change of `flow/` that the owner
-   approves when it is made.
 
 ## Part 2. The page
 

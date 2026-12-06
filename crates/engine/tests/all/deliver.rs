@@ -9,7 +9,7 @@ use std::path::Path;
 
 use decide::{BlockId, Decision, End, Maker, Outsider, Pauser, Waited, decide};
 use engine::{Came, Effect, Event, Given, Handed, Spent, Time, Work, handle};
-use flow::{Compiled, Has, Kind, compile, read};
+use flow::{CardEntry, Compiled, Has, Kind, compile, read};
 
 /// The deliver flow as the repository defines it, compiled against what the engine has for it.
 fn deliver() -> Compiled {
@@ -269,6 +269,9 @@ fn a_hand_in_beside_which_the_act_writes_what_it_may_not_is_sent_back_and_the_ne
 fn the_card_of_a_deliverable_item_shows_its_background_and_then_what_was_delivered() {
     assert_eq!(
         deliver().card,
-        [BlockId::from("background"), BlockId::from("delivered")]
+        [
+            CardEntry::Datum(BlockId::from("background")),
+            CardEntry::Datum(BlockId::from("delivered"))
+        ]
     );
 }

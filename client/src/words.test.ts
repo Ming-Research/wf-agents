@@ -59,6 +59,9 @@ describe('the words of the page', () => {
     expect(faultWords({ file: 'plan.toml', field: 'watches[2]', what: { kind: 'noSuchBlock', block: 'ghost' } })).toBe(
       "The block ghost is defined by no file of the flow: it has no blocks/ghost.toml and is not among the engine's data the flow names.",
     );
+    expect(faultWords({ file: 'flow.toml', field: 'card[1]', what: { kind: 'noSuchCardPart', name: '@later' } })).toBe(
+      'The card names @later, which is no part the page shows of every work.',
+    );
     expect(
       faultWords({ file: 'flow.toml', field: 'order', what: { kind: 'flowRefused', reason: 'twice', cell: 'a' } }),
     ).toBe('Two cells have the same name. (a)');
@@ -301,6 +304,7 @@ describe('the words of the page', () => {
       said('outputs[0]', { kind: 'verdictOfDialogues', verdict: 'verdict', dialogues: ['plan_review', 'code_review'] }),
       said('outputs[0]', { kind: 'verdictWithoutDialogue', verdict: 'verdict' }),
       said('engine_asks_in', { kind: 'cannotBeAskedIn', cell: 'check' }),
+      said('split_question', { kind: 'cannotAskHowToSplit', question: 'split' }),
       said('do.design', { kind: 'notWatched', block: 'design' }),
     ];
     expect(all).toEqual([
@@ -309,6 +313,7 @@ describe('the words of the page', () => {
       'The cell hands in verdict, its verdict, and judges in plan_review, code_review, so its points could go in more than one.',
       'The cell hands in verdict, its verdict, and judges in no dialogue its points could go in.',
       "The engine cannot ask in check: it must be an agent's cell, on a line that may change the work, with words of its own.",
+      "The cell names split as the question in which it asks how its work is to be split, but only an agent's cell that writes questions of its own can ask it.",
       'There is a do for design, but design is not watched.',
     ]);
     expect(new Set(all).size).toBe(all.length);

@@ -22,7 +22,7 @@ fn opinion(content: &str) -> Event {
 /// What is new in the work's item, the card showing the opinions alone and no cell having words.
 fn news(h: &H, work: WorkNumber) -> news::News {
     let kept = h.d().work(work).expect("the work is there");
-    news::news(kept.work, &[BlockId::from("opinions")], &[])
+    news::news(kept.work, &[flow::CardEntry::Datum(BlockId::from("opinions"))], &[])
 }
 
 // Reference: the records the engine keeps are the store's rows, which a driver opened anew reads whole (principle
