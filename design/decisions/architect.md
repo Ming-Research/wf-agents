@@ -1,10 +1,11 @@
 # The architect
 
-The session that keeps a project's items: where it is started and what it is given, what it is responsible for, when it acts, and what it leaves to the owner.
+The architect that keeps a project's items: where it runs and what it is given, what it is responsible for, when it acts, and what it leaves to the owner.
 
 ### decision one-architect-for-each-project
-Each project has its own architect, put together for the project whose repository it starts in, and when one project needs something of another, the two architects deal with each other.
+Each project has its own architect, the work of the project's root item on the flow `architect`, and when one project needs something of another, the two architects deal with each other.
 - replaced: One architect over every project was on main; the owner changed it, because one architect cannot scale as the projects grow.
+- replaced: The architect as a session beside the engine was on main; the owner changed it, because with an architect for each project the owner would switch between sessions outside the engine, each watching for events by a script, their cost not kept or stoppable by the engine.
 - rejected: an agent proposed sending what one project asks of another in a fixed form through the engine's queues; the owner rejected it, because a fixed form makes talking hard.
 
 ### decision keeping-the-items-is-the-architects-duty

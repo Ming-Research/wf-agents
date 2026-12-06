@@ -73,10 +73,11 @@ A project's tests meet one contract: JUnit results, one name each, fast and full
 - rejected: an agent proposed also reading the old `runner` key as a list of one while projects change; the owner rejected it, because it would be a second way to write the same thing, which someone must remember to remove.
 
 ### decision agents-read-the-records-by-one-query
-An agent reads the engine's records through `query`, one read-only SQL query asked for in its return and answered with rows keyed by column; its cell's data it reads by `version`.
+An agent reads the engine's records through `query`, a read-only SQL query asked for in its return, and its cell's data by `version`; the architect also reads through `look` what the engine works out.
 - rejected: an agent proposed that the engine give each round everything it might need from the records; the owner rejected it, because SQL is needed: an agent given a query, the store and a short description gets what it wants on the first try, while what the engine gives is a guess.
 - rejected: an agent proposed a few fixed commands for reading the records; the owner rejected it, because fixed commands grow with every question, and a query reads more easily than commands wrapped around it.
 - rejected: an agent proposed giving agents the item's data as files or commands; the owner rejected it, because the engine and the agents may be on different machines, and the way into the store is his to control.
+- rejected: an agent proposed that the architect read what it needs through `query`; the owner rejected it, because reading through `query` was awkward and often went wrong, and the architect, which deals with items all day, needs a tool made for what it does.
 - replaced: The installation's switch for `query`, off until the owner turned it on, was on main; the owner changed it, because the flow's cells use the tool, so it is always open.
 - replaced: Setting the tool's four bounds in the installation was on main; the owner changed it, because they are the same on every machine.
 - replaced: Giving cells the list of every item as an input was on main; the owner changed it, because the whole flow was to drop the list in favour of the tool, since a list of every item grows with the items.

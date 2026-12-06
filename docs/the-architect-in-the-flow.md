@@ -395,15 +395,3 @@ The architect is built in the owner's session, beside a test installation, and t
 5. The real installation: each project's root added over its deliver items, its architect let on with a policy the
    owner settled, and the architect session, `assemble.py`, the notebook and the script around `wait` taken away.
    Pull request 695, whose changes of the architect's rules are in the `architect` rule set, is then closed.
-
-## Decisions this changes
-
-- agents-read-the-records-by-one-query: the architect also has `look`, and a view is made only for what the engine
-  works out or what `query` cannot read.
-- the-stores-comments-are-what-agents-are-told: its rejected line on a layer of views for agents gives way to that rule,
-  and the words of the views are counted.
-- an-items-talk-is-the-owners-and-the-architects-alone: the talk is given to the architect's line of the item's project,
-  and to no other agent.
-- a-talk-message-is-given-within-a-bound: the talk part of `item` keeps its bound.
-- no-flow-of-the-engine-plans-the-work: replaced by an architect flow for each project.
-- one-architect-for-each-project: each project's architect is the work of the project's root item.
