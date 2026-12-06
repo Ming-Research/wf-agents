@@ -103,17 +103,30 @@ import {
   TAKEN,
   TALK_WORDS,
   type Tone as WorkTone,
+  PART_WORDS,
   UNREADABLE_FIGURE,
   UNREAD_WORD,
   WINDOW_SECTIONS,
   WRITE_WORDS,
   count,
   itemName,
+  partsText,
   stateOf,
   stateParts,
   waitedWords,
   workName,
 } from '../works/words';
+import {
+  type CardEntry,
+  cardEntries,
+  changesDone,
+  dataOf,
+  nowDoing,
+  type RunDone,
+  runsDone,
+  versionsShown,
+} from './card';
+import { ChangesPart, EarlierVersions, NowPart, RoundsPart } from './CardParts';
 import { Diff } from './diff';
 import { type ItemStanding, age, dollars, linesOf, standingOf } from './items';
 import { changedSince, Markdown, type Pointers } from './markdown';
@@ -503,8 +516,13 @@ function ItemView({
   // default: an item not read yet has no steps, so no session begun.
   const sessions = useMemo(() => sessionsBegun(read?.steps ?? []), [read]);
   const standing = read === null ? null : standingRun(read);
-  // default: no chosen row is the row of the run now standing.
-  const stepRow = row ?? rows.find((r) => r.step.kind === 'run' && r.step.run === standing);
+  // The run the owner opened from the rounds on the Item tab, by its row's key, which Step shows until the page
+  // chooses another row.
+  const [runOpened, setRunOpened] = useState<string | null>(null);
+  useEffect(() => setRunOpened(null), [row]);
+  const rowOpened = runOpened === null ? undefined : rows.find((r) => r.key === runOpened);
+  // default: no row opened or chosen is the row of the run now standing.
+  const stepRow = rowOpened ?? row ?? rows.find((r) => r.step.kind === 'run' && r.step.run === standing);
   const mock = itemOf(item);
   const [body, setBody] = useState<Body>(() => firstBody(item));
   // Without the mocks, the body is read from the work's blocks each time its page is read: whether it was read yet,
@@ -886,7 +904,7 @@ function ItemView({
   const sections: BodySection[] = bodyRead
     ? body.sections
     // default: an item with no outline has no card sections.
-    : (read?.outline.card ?? []).map((title) => ({ title, parts: [] }));
+    : dataOf(read?.outline.card ?? []).map((title) => ({ title, parts: [] }));
   // What a section with nothing in it says.
   const nothingYet = bodyRead ? 'Nothing is written yet' : 'Reading';
   // The questions put to the owner that stand, once the texts that may point to them are read, or could not be; each
@@ -963,6 +981,27 @@ function ItemView({
   const own = last?.parts ?? [];
   const after = questions.filter((q) => !(q.asks !== undefined && held.has(q.asks.question)));
   const asked: Part[] = [...own, ...after];
+  // What the card of the version the work runs on names, in its order: its data and the parts of every work, which the
+  // window draws where the card puts them. A card that names no part is drawn as it always was: its sections, then the
+  // talk.
+  // default: an item not read yet has no card.
+  const entries = useMemo(() => cardEntries(read?.outline.card ?? []), [read]);
+  const parted = entries.some((e) => e.kind !== 'datum');
+  const talkAt = entries.findIndex((e) => e.kind === 'part' && e.part === 'talk');
+  const talkNamed = talkAt >= 0;
+  const beforeTalk = talkNamed ? entries.slice(0, talkAt) : entries;
+  const afterTalk = talkNamed ? entries.slice(talkAt + 1) : [];
+  // Whether the card puts the last section somewhere; where it does not, the questions it would hold stand at the end
+  // of the body.
+  const lastPlaced = last !== undefined && entries.some((e) => e.kind === 'datum' && e.block === last.title);
+  const runs = useMemo(() => (read === null ? [] : runsDone(read, rows)), [read, rows]);
+  const doing = read === null ? null : nowDoing(read, rows);
+  // The item's record of changes, from the work's page where it is read, else from the item as the list gives it.
+  const changes = useMemo(
+    // default: an item whose work is not read yet has the record the list of items gives, and no steps of its work.
+    () => changesDone(item, read?.history ?? item.history, read?.steps ?? []),
+    [item, read],
+  );
   // A press on an option of a question after the last section's own parts, by its place.
   const choose = (at: number, option: number) => {
     const q = after[at - own.length];
@@ -1008,6 +1047,133 @@ function ItemView({
     const at = sel.getRangeAt(0).getBoundingClientRect();
     const frame = host.getBoundingClientRect();
     setOffer({ x: at.left - frame.left + at.width / 2, y: at.top - frame.top, text });
+  };
+  // Each section of a datum the card names but the last, with the version it shows, who wrote it and when, and its
+  // earlier versions a press away where it has them.
+  const earlierOf = (block: string): ReactNode => {
+    const versions = versionsShown(read, block);
+    return versions.length > 1 ? <EarlierVersions block={block} versions={versions} reader={reader} /> : undefined;
+  };
+  const sectionOf = (s: BodySection) => (
+    <Section
+      key={s.title}
+      title={s.title}
+      {...folds(s.title, shut.section(s.title))}
+      isNew={sectionIsNew(news, s.title)}
+      before={s.before}
+      parts={s.parts}
+      empty={nothingYet}
+      pointers={(i) => pointersOf(partKey(s.title, i))}
+      links={pointersOf(null)}
+      askedBy={askedBy}
+      earlier={earlierOf(s.title)}
+    />
+  );
+  // The last section, which holds after its own parts the questions no text holds, and the rulings; with no section,
+  // those alone.
+  const lastSection = (
+    <Section
+      // default: with no section, the questions alone stand under no title.
+      key={last?.title ?? ''}
+      title={last?.title}
+      {...(last === undefined ? {} : folds(last.title, shut.section(last.title)))}
+      isNew={last !== undefined && sectionIsNew(news, last.title)}
+      before={last?.before}
+      parts={asked}
+      keep={rulings.length > 0 || toAnswer.length > 0}
+      empty={last === undefined ? undefined : nothingYet}
+      choose={toAnswer.length > 0 ? choose : undefined}
+      discuss={discuss}
+      about={about}
+      jump={jump}
+      pointers={(i) => pointersOf(last === undefined ? null : partKey(last.title, i))}
+      links={pointersOf(null)}
+      askedBy={askedBy}
+      earlier={last === undefined ? undefined : earlierOf(last.title)}
+      after={
+        <>
+          {rulings.map((r) => (
+            <RulingBox key={r.key} ruling={r} act={send} links={pointersOf(null)} />
+          ))}
+        </>
+      }
+    />
+  );
+  // The item's talk with the architect, where the card puts it, else under the body.
+  const talkPart = (
+    <Talk
+      key="talk"
+      section={talkSection}
+      {...folds(WINDOW_SECTIONS.talk, shut.talk)}
+      messages={talkShown}
+      read={talk !== null}
+      failed={talkFailed}
+      isUnread={(m) => m.from === 'architect' && talkIsUnread(unread, m.n)}
+      followed={followed}
+      mark={(m, readNow) => mark({ kind: 'talk', n: m.n }, { kind: 'talk', n: m.n }, readNow)}
+    >
+      <TalkBox
+        item={item.number}
+        // default: no message shown yet has number 0.
+        after={talkShown.at(-1)?.n ?? 0}
+        say={(said) => sayInTalk(item.number, said)}
+        sent={saidInTalk}
+      />
+    </Talk>
+  );
+  // A cell's title in the version of the flow the work runs on; none where it does not name the cell.
+  // default: a cell the outline does not list has no title.
+  const cellTitle = (cell: string): string | null => read?.outline.cells.find((c) => c.id === cell)?.title ?? null;
+  const rowWords = (r: HistoryRow) => partsText(r.did);
+  // A run opened from the rounds is shown on the Step tab, as its row of the work's history.
+  const openRun = (done: RunDone) => {
+    if (done.row === undefined) return;
+    setRunOpened(done.row.key);
+    setTab('step');
+  };
+  // What the card names, each where it puts it: a datum's section, the last of them holding the questions no text
+  // holds; a part of every work; or what the window says of a part it does not know.
+  const drawEntry = (e: CardEntry, at: number): ReactNode => {
+    switch (e.kind) {
+      case 'datum': {
+        const s = sections.find((x) => x.title === e.block);
+        if (s === undefined) return null;
+        return s === last ? lastSection : sectionOf(s);
+      }
+      case 'part':
+        if (e.part === 'now') {
+          return doing === null ? null : (
+            <NowPart
+              key={at}
+              doing={doing}
+              title={cellTitle}
+              waiting={waitsOf(work).length}
+              words={rowWords}
+              {...folds(WINDOW_SECTIONS.now, shut.section(WINDOW_SECTIONS.now))}
+            />
+          );
+        }
+        if (e.part === 'rounds') {
+          return (
+            <RoundsPart
+              key={at}
+              runs={runs}
+              title={cellTitle}
+              words={rowWords}
+              reader={reader}
+              open={openRun}
+              {...folds(WINDOW_SECTIONS.rounds, shut.section(WINDOW_SECTIONS.rounds))}
+            />
+          );
+        }
+        return null;
+      case 'unknown':
+        return (
+          <p key={at} className="muted">
+            {PART_WORDS.unknownPart(e.name)}
+          </p>
+        );
+    }
   };
   // A message sent stands under the others, the owner's own, until a read of the work brings it.
   const sent = (message: Message) => {
@@ -1084,46 +1250,29 @@ function ItemView({
             <WorkFacts w={work} page={read} verdicts={mock.verdicts} reader={reader} />
           ) : (
             <>
-              <div className="cw-body" onMouseUp={selected}>
-                {bodyFailed !== null && <p className="failed small">The page could not read the item: {bodyFailed}</p>}
-                {sections.slice(0, -1).map((s) => (
-                  <Section
-                    key={s.title}
-                    title={s.title}
-                    {...folds(s.title, shut.section(s.title))}
-                    isNew={sectionIsNew(news, s.title)}
-                    before={s.before}
-                    parts={s.parts}
-                    empty={nothingYet}
-                    pointers={(i) => pointersOf(partKey(s.title, i))}
-                    links={pointersOf(null)}
-                    askedBy={askedBy}
-                  />
-                ))}
-                <Section
-                  title={last?.title}
-                  {...(last === undefined ? {} : folds(last.title, shut.section(last.title)))}
-                  isNew={last !== undefined && sectionIsNew(news, last.title)}
-                  before={last?.before}
-                  parts={asked}
-                  keep={rulings.length > 0 || toAnswer.length > 0}
-                  empty={last === undefined ? undefined : nothingYet}
-                  choose={toAnswer.length > 0 ? choose : undefined}
-                  discuss={discuss}
-                  about={about}
-                  jump={jump}
-                  pointers={(i) => pointersOf(last === undefined ? null : partKey(last.title, i))}
-                  links={pointersOf(null)}
-                  askedBy={askedBy}
-                  after={
-                    <>
-                      {rulings.map((r) => (
-                        <RulingBox key={r.key} ruling={r} act={send} links={pointersOf(null)} />
-                      ))}
-                    </>
-                  }
-                />
-              </div>
+              {parted ? (
+                <>
+                  <div className="cw-body" onMouseUp={selected}>
+                    {bodyFailed !== null && (
+                      <p className="failed small">The page could not read the item: {bodyFailed}</p>
+                    )}
+                    {beforeTalk.map(drawEntry)}
+                    {!lastPlaced && lastSection}
+                  </div>
+                  {talkNamed && talkPart}
+                  {afterTalk.length > 0 && (
+                    <div className="cw-body" onMouseUp={selected}>
+                      {afterTalk.map(drawEntry)}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="cw-body" onMouseUp={selected}>
+                  {bodyFailed !== null && <p className="failed small">The page could not read the item: {bodyFailed}</p>}
+                  {sections.slice(0, -1).map(sectionOf)}
+                  {lastSection}
+                </div>
+              )}
               {offer !== null ? (
                 <button
                   type="button"
@@ -1141,24 +1290,7 @@ function ItemView({
                   Quote
                 </button>
               ) : null}
-              <Talk
-                section={talkSection}
-                {...folds(WINDOW_SECTIONS.talk, shut.talk)}
-                messages={talkShown}
-                read={talk !== null}
-                failed={talkFailed}
-                isUnread={(m) => m.from === 'architect' && talkIsUnread(unread, m.n)}
-                followed={followed}
-                mark={(m, readNow) => mark({ kind: 'talk', n: m.n }, { kind: 'talk', n: m.n }, readNow)}
-              >
-                <TalkBox
-                  item={item.number}
-                  // default: no message shown yet has number 0.
-                  after={talkShown.at(-1)?.n ?? 0}
-                  say={(said) => sayInTalk(item.number, said)}
-                  sent={saidInTalk}
-                />
-              </Talk>
+              {!talkNamed && talkPart}
               <Agents
                 isUnread={isUnread}
                 followed={followed}
@@ -1181,6 +1313,8 @@ function ItemView({
                 act={send}
                 sent={sent}
               />
+              {/* The record of changes is read now and then, so it starts folded, a press away. */}
+              <ChangesPart changes={changes} {...folds(WINDOW_SECTIONS.changes, true)} />
             </>
           )}
         </div>
@@ -1500,6 +1634,7 @@ function Section({
   pointers,
   links,
   askedBy,
+  earlier,
 }: {
   /// Its name, over it; with none, its parts are drawn with no fold.
   title?: string;
@@ -1532,8 +1667,12 @@ function Section({
   links?: Pointers;
   /// The cell a choice belongs to, and the line it is on; none where it belongs to no cell.
   askedBy?: (c: Choice) => { cell: string; line: string | null } | undefined;
+  /// Who wrote the version shown and when, with its earlier versions a press away, drawn after its last passage, or
+  /// first where it has none.
+  earlier?: ReactNode;
 }) {
   const text = parts.findIndex((p) => p.kind === 'text');
+  const lastText = parts.findLastIndex((p) => p.kind === 'text');
   const part = parts[text];
   const written = part?.kind === 'text' ? part.text : undefined;
   // What changed is worked out once for the texts, not at each draw of the window, which draws often.
@@ -1545,24 +1684,28 @@ function Section({
   const drawn = (
     <>
       {parts.length === 0 && empty !== undefined ? <p className="muted">{empty}</p> : null}
+      {lastText < 0 && earlier}
       {parts.map((p, i) => (
-        <div key={i} className="cw-part">
-          {p.kind === 'text' ? (
-            // default: no lit mark lights nothing.
-            <Markdown text={p.text} pointers={pointers?.(i)} lit={i === text ? (lit ?? undefined) : undefined} />
-          ) : (
-            <ChoiceBox
-              p={p}
-              by={askedBy?.(p)}
-              links={links}
-              pick={choose === undefined || p.confirmed === true ? undefined : (o) => choose(i, o)}
-              discuss={discuss === undefined ? undefined : () => discuss(p)}
-              // default: a part nothing is said about has no messages.
-              messages={about?.(p) ?? []}
-              jump={jump}
-            />
-          )}
-        </div>
+        <Fragment key={i}>
+          <div className="cw-part">
+            {p.kind === 'text' ? (
+              // default: no lit mark lights nothing.
+              <Markdown text={p.text} pointers={pointers?.(i)} lit={i === text ? (lit ?? undefined) : undefined} />
+            ) : (
+              <ChoiceBox
+                p={p}
+                by={askedBy?.(p)}
+                links={links}
+                pick={choose === undefined || p.confirmed === true ? undefined : (o) => choose(i, o)}
+                discuss={discuss === undefined ? undefined : () => discuss(p)}
+                // default: a part nothing is said about has no messages.
+                messages={about?.(p) ?? []}
+                jump={jump}
+              />
+            )}
+          </div>
+          {i === lastText && earlier}
+        </Fragment>
       ))}
       {parts.length > 0 || keep ? after : null}
     </>

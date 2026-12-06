@@ -1021,3 +1021,60 @@
   min-width: var(--key);
 }
 
+
+/* The parts of every work the item's card names (`CardParts.tsx`). What the work does now, on one status line, with what
+   woke the run under way in the monospace, and how many things wait on the owner at its right, with the red dot of a
+   stop. */
+.cw-now {
+  margin: 0;
+}
+
+.cw-now-waits {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin-left: auto;
+}
+
+/* What woke a run: its names a small step apart. */
+.cw-woken {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+/* A run among the rounds, and a change of the record, each a block across the window as a message is (`.cw-message`):
+   its head line, then its lines, a small step apart. */
+.cw-round-line {
+  margin: var(--space-4) 0 0;
+}
+
+.cw-batch {
+  margin-top: var(--space-4);
+}
+
+/* The acts of a batch, one a line, with no marks before them. */
+.cw-did {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The button that shows the rows of a list kept back, under the rows shown. */
+.cw-earlier-rows {
+  margin-top: var(--space-8);
+}
+
+/* Under a datum's section, the version shown, who wrote it and when, and the button for its earlier versions; then
+   those versions, each as a message is. A part after it stands as far from it as one part from another. */
+.cw-earlier {
+  margin-top: var(--space-8);
+}
+
+.cw-earlier .status-line {
+  margin: 0;
+}
+
+.cw-earlier + .cw-part {
+  margin-top: var(--space-8);
+}

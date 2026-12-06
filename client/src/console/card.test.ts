@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest';
+
+import { placeSteps } from '../works/placing';
+import { changedPieces } from '../works/words';
+import { ARCHITECT_CARD, BATCH, LET_ON, PAUSED, architectOf, architectPage, letOnItem } from './architect.fixtures';
+import {
+  batchOf,
+  cardEntries,
+  changesDone,
+  dataOf,
+  namesPart,
+  nowDoing,
+  runsDone,
+  versionsShown,
+} from './card';
+
+const START = Date.UTC(2026, 11, 6, 9);
+
+describe('the card of a flow, as the item window reads it', () => {
+  it('reads each name in the order of the card: a part by its mark, a datum otherwise, and a part it does not know as such', () => {
+    expect(cardEntries([...ARCHITECT_CARD, '@later'])).toEqual([
+      { kind: 'part', part: 'now' },
+      { kind: 'part', part: 'rounds' },
+      { kind: 'datum', block: 'policy' },
+      { kind: 'datum', block: 'policy_draft' },
+      { kind: 'datum', block: 'notes' },
+      { kind: 'part', part: 'talk' },
+      { kind: 'unknown', name: '@later' },
+    ]);
+    // The sections of the body are the data alone, in the card's order; a card of data alone is read as it always was.
+    expect(dataOf(ARCHITECT_CARD)).toEqual(['policy', 'policy_draft', 'notes']);
+    expect(cardEntries(['background', 'plan_owner'])).toEqual([
+      { kind: 'datum', block: 'background' },
+      { kind: 'datum', block: 'plan_owner' },
+    ]);
+    expect([namesPart(ARCHITECT_CARD, 'talk'), namesPart(['background'], 'talk')]).toEqual([true, false]);
+  });
+});
+
+describe('a batch of acts, as a round asked for it', () => {
+  it('reads each act by the key that names it wherever it stands, the item it reaches by its number, and the rest of its keys', () => {
+    const batch = batchOf(9, BATCH);
+    expect(batch?.why).toBe(`#41 merged, so #${LET_ON} can start, and #${PAUSED} waits for it.`);
+    expect(batch?.acts).toEqual([
+      { act: 'resume', names: `#${LET_ON}`, item: LET_ON, keys: [], own: null },
+      { act: 'pause', names: `#${PAUSED}`, item: PAUSED, keys: ['waits_for'], own: `Waits for #${LET_ON}.` },
+      // An add names the title of the item it makes, which has no number until the engine answers.
+      {
+        act: 'add',
+        names: 'Show the policy on the page',
+        item: null,
+        keys: ['as', 'level', 'flow', 'under'],
+        own: null,
+      },
+    ]);
+    // An act whose naming key does not come first is read by it all the same; one named by an earlier add's name has no
+    // number.
+    const later = batchOf(1, JSON.stringify({ why: 'w', acts: [{ why: 'x', pause: 'a' }] }));
+    expect(later?.acts).toEqual([{ act: 'pause', names: 'a', item: null, keys: [], own: 'x' }]);
+  });
+
+  it('reads nothing as a batch where the call was given none, which the engine answers itself', () => {
+    expect(batchOf(1, 'not json')).toBeNull();
+    expect(batchOf(1, JSON.stringify({ acts: [] }))).toBeNull();
+    expect(batchOf(1, JSON.stringify(['why']))).toBeNull();
+  });
+});
+
+describe('what the architect did and does now, as its work page gives it', () => {
+  const { page } = architectPage(START);
+  const rows = placeSteps(page);
+
+  it('gives the runs newest first, each with the batch its round asked for, the blocks it wrote and the other tools', () => {
+    const runs = runsDone(page, rows);
+    expect(runs.map((r) => [r.run.run, r.run.cell])).toEqual([
+      [8, 'K1'],
+      [7, 'K1'],
+      [3, 'P2'],
+      [2, 'P1'],
+      [1, 'L1'],
+    ]);
+    const [underWay, kept, , , learned] = runs;
+    expect(underWay.ended).toBeNull();
+    expect(kept.batches.map((b) => [b.halt, b.acts.map((a) => a.act)])).toEqual([[9, ['resume', 'pause', 'add']]]);
+    expect(kept.wrote).toEqual([]);
+    expect([learned.wrote, learned.asked, learned.batches]).toEqual([['notes'], ['look'], []]);
+    // Each run's row of the history is the one the Step tab shows for it.
+    expect(runs.every((r) => r.row !== undefined && r.row.step.kind === 'run' && r.row.step.run === r.run.run)).toBe(
+      true,
+    );
+  });
+
+  it('says the round under way with its run, and between rounds when the last one ended', () => {
+    const doing = nowDoing(page, rows);
+    expect(doing.kind === 'round' && [doing.cell, doing.run, doing.round]).toEqual(['K1', 8, 1]);
+    const resting = { ...page, summary: { ...page.summary, now: { kind: 'waits' as const, at: 'K1', on: [] } } };
+    const between = nowDoing(resting, rows);
+    expect(between).toEqual({ kind: 'between', ended: START - 57 * 60_000 });
+    expect(nowDoing({ ...resting, steps: [] }, [])).toEqual({ kind: 'between', ended: null });
+  });
+
+  it('gives the versions of a datum that hold something, in the order they were written', () => {
+    expect(versionsShown(page, 'policy').map((v) => v.number)).toEqual([1, 2]);
+    expect(versionsShown(page, 'nothing')).toEqual([]);
+    expect(versionsShown(null, 'policy')).toEqual([]);
+  });
+});
+
+describe("an item's record of changes", () => {
+  it('gives each change newest first with who made it and why, and leaves out what the engine did to the work', () => {
+    const { item: root } = architectPage(START);
+    const { item, steps } = letOnItem(root, START);
+    const changes = changesDone(item, item.history, steps);
+    expect(changes.map((c) => [c.by, c.what, c.why])).toEqual([
+      [architectOf(7), ['Let it on'], `#41 merged, so #${LET_ON} can start, and #${PAUSED} waits for it.`],
+      [architectOf(4), changedPieces({ kind: 'dependsOn', item: 41 }), 'It needs the layout of #41.'],
+      ['Owner', changedPieces({ kind: 'title', title: 'Draw the tree again' }), 'A clearer name.'],
+      ['Owner', ['Added it'], null],
+    ]);
+    // An item whose record kept no one says so, and is still in the record.
+    const kept = { time: 1, why: null, what: { kind: 'level' as const, level: '3' } };
+    const before = changesDone(item, { first: { title: 'x', level: null, dependsOn: [] }, changes: [kept] }, []);
+    expect(before.map((c) => c.by)).toEqual([null, null]);
+  });
+});

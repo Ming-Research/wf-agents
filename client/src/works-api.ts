@@ -512,9 +512,25 @@ export interface Item {
   work: Summary;
 }
 
+/// Who did a thing to an item or a work that a person does, as the engine keeps it: the owner, on the owner's page; a
+/// session, such as the assistant's, by the name it gave itself; or the architect of a project, which is the work of
+/// the project's root item, with the run of that work and the call of its round that asked for the thing.
+export type Actor =
+  | 'Owner'
+  | { Session: string }
+  | { Architect: { project: string; work: number; run: number; call: number } };
+
 /// An item as it was added, and each change made to it since, in the order they were made.
 export interface ItemHistory {
-  first: { title: string; level: string | null; dependsOn: number[]; tags?: string[]; continues?: Continues | null };
+  first: {
+    title: string;
+    level: string | null;
+    dependsOn: number[];
+    tags?: string[];
+    continues?: Continues | null;
+    /// Who added it, where that was kept; absent from an engine that does not give it.
+    by?: Actor | null;
+  };
   changes: ItemChange[];
 }
 
@@ -523,6 +539,9 @@ export interface ItemHistory {
 export interface ItemChange {
   time: number;
   why: string | null;
+  /// Who made it; none for a change kept before who made it was kept, and absent from an engine that does not give
+  /// it.
+  by?: Actor | null;
   what: ItemChanged;
 }
 
@@ -788,6 +807,8 @@ export interface Run {
 }
 
 /// One thing that happened to a work. A run stands where it started.
+/// Who of the people did a step, `actor`, is absent from an engine that does not give it, and none where a person did
+/// it before who did it was kept, or the engine or the outside did it.
 export type Step =
   | ({ kind: 'run' } & Run)
   | {
@@ -800,18 +821,22 @@ export type Step =
       changed: boolean;
       value: string | null;
       chars: number;
+      actor?: Actor | null;
+      /// The reason the person gave for the text, where one was given.
+      why?: string | null;
     }
-  | { kind: 'letGo'; at: number; time: number; cell: string }
-  /// The work was paused: by the owner, or by the engine for this reason.
-  | { kind: 'paused'; at: number; time: number; by: Pauser; why: string | null }
-  | { kind: 'resumed'; at: number; time: number }
+  | { kind: 'letGo'; at: number; time: number; cell: string; actor?: Actor | null }
+  /// The work was paused: by a person, or by the engine for this reason.
+  | { kind: 'paused'; at: number; time: number; by: Pauser; why: string | null; actor?: Actor | null }
+  /// The work was let on again, for this reason where whoever let it on gave one.
+  | { kind: 'resumed'; at: number; time: number; actor?: Actor | null; why?: string | null }
   /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
-  | { kind: 'cancelled'; at: number; time: number; why: string | null }
+  | { kind: 'cancelled'; at: number; time: number; why: string | null; actor?: Actor | null }
   /// The work's item was ended as merged by a pull request outside the engine, for this reason where whoever ended it
   /// gave one. The pull request is shown once, as the work's own (`Summary.pull`).
-  | { kind: 'mergedOutside'; at: number; time: number; why: string | null }
+  | { kind: 'mergedOutside'; at: number; time: number; why: string | null; actor?: Actor | null }
   /// The work's item, cancelled, was reopened, for this reason: the work is paused until it is let on.
-  | { kind: 'reopened'; at: number; time: number; why: string }
+  | { kind: 'reopened'; at: number; time: number; why: string; actor?: Actor | null }
   /// A new session of the line began, or begins with the line's next round.
   | { kind: 'session'; at: number; time: number; line: string; why: SessionWhy };
 
@@ -843,7 +868,8 @@ export interface Outline {
   /// Each line with its cells in the order of the walk.
   lines: { name: string; cells: string[] }[];
   groups: { name: string; blocks: string[] }[];
-  /// What the item's card shows.
+  /// What the item's card shows, in its order, each by its name as the flow writes it: a datum, or a part the page
+  /// shows of every work, whose name begins with `@` (`cardEntries`); of a work on no version kept, its data alone.
   card: string[];
 }
 

@@ -1,0 +1,388 @@
+// A made-up architect of a project, for the tests of the item window: the project's root item, on a flow whose card
+// names the parts of every work among its data (`@now`, `@rounds`, the policy, its draft, the notes, `@talk`), with the
+// runs of its work, each of the architect's cells once: one that learned the project, one that drafted the policy, the
+// engine's adopting it, one that kept the items and asked for a batch of acts, and one under way; and an item of the
+// project the architect let on in that batch, whose record of changes says so. The contents of the versions and the
+// engine's answer to the batch are kept here, as the interface would give them.
+
+import type {
+  Actor,
+  CellNow,
+  HaltRow,
+  Item,
+  Outline,
+  Question,
+  Round,
+  Run,
+  Spent,
+  Step,
+  Summary,
+  Version,
+  Wait,
+  WorkPage,
+  Writer,
+} from '../works-api';
+import type { Watch } from '../api';
+import { stateKeyOf } from '../testing';
+
+const MINUTE = 60_000;
+
+/// The number of the project's root item, and of its work.
+export const ROOT = 90;
+/// The number of the item the architect let on, and of its work.
+export const LET_ON = 43;
+/// The item the architect's batch paused, and the item it added under.
+export const PAUSED = 44;
+export const UNDER = 40;
+
+/// The card of the architect's flow, as the outline of its version gives it.
+export const ARCHITECT_CARD = ['@now', '@rounds', 'policy', 'policy_draft', 'notes', '@talk'];
+
+/// What the architect's batch was given, as its call was asked for.
+export const BATCH = JSON.stringify({
+  why: `#41 merged, so #${LET_ON} can start, and #${PAUSED} waits for it.`,
+  acts: [
+    { resume: `#${LET_ON}` },
+    { pause: `#${PAUSED}`, why: `Waits for #${LET_ON}.`, waits_for: [`#${LET_ON}`] },
+    { add: 'Show the policy on the page', as: 'a', level: '2', flow: 'engineer', under: [`#${UNDER}`] },
+  ],
+});
+
+/// The engine's answer to the batch, as the call's result.
+export const BATCH_ANSWER = 'Every act was made.\n`a` is #45.';
+
+/// The contents of the versions of the root's work, by block and number.
+export const CONTENTS: Record<string, string> = {
+  'notes/1': 'Look again at #44 once #43 merges.',
+  'policy_draft/1': 'Finish the console first.',
+  'policy_draft/2': 'Finish the console first.\n\nThe tree can wait.',
+  'policy/1': 'Finish the console first.',
+  'policy/2': 'Finish the console first.\n\nThe tree can wait.',
+};
+
+const NOTHING: Spent = {
+  usdMicros: 0,
+  inputTokens: 0,
+  cacheWrittenTokens: 0,
+  unsplitTokens: 0,
+  cachedTokens: 0,
+  outputTokens: 0,
+  workingMs: 0,
+  rounds: 0,
+};
+
+const watching = (...blocks: string[]): Watch[] => blocks.map((b) => ({ name: b, blocks: [b], do: null }));
+
+/// The outline of the architect's flow: its cells in the order of the walk, its one line and its card.
+export const ARCHITECT_OUTLINE: Outline = {
+  kept: true,
+  cells: [
+    {
+      id: 'S1',
+      title: 'Start',
+      line: null,
+      agent: false,
+      given: [],
+      watches: watching('start'),
+      reads: [],
+      words: null,
+    },
+    {
+      id: 'L1',
+      title: 'Learn the project',
+      line: 'architect',
+      agent: true,
+      given: [],
+      watches: watching('start', 'session'),
+      reads: [],
+      words: null,
+    },
+    {
+      id: 'P1',
+      title: 'Draft the policy',
+      line: 'architect',
+      agent: true,
+      given: [],
+      watches: watching('policy_change', 'p1_questions', 'p1_words'),
+      reads: [],
+      words: { block: 'p1_words', writes: [] },
+    },
+    {
+      id: 'P2',
+      title: 'The policy takes effect',
+      line: null,
+      agent: false,
+      given: [],
+      watches: watching('policy_draft'),
+      reads: [],
+      words: null,
+    },
+    {
+      id: 'K1',
+      title: 'Keep the items',
+      line: 'architect',
+      agent: true,
+      given: [],
+      watches: watching('happened', 'talks', 'architects', 'policy'),
+      reads: [],
+      words: null,
+    },
+  ],
+  lines: [{ name: 'architect', cells: ['L1', 'P1', 'K1'] }],
+  groups: [],
+  card: ARCHITECT_CARD,
+};
+
+/// The architect of the project, as the engine keeps it with what it did in the run of this number.
+export const architectOf = (run: number): Actor => ({
+  Architect: { project: 'wf-agents', work: ROOT, run, call: 9 },
+});
+
+/// A version of a block, written by this writer at this place and time.
+const version = (number: number, at: number, time: number, by: Writer): Version => ({
+  at,
+  number,
+  time,
+  by,
+  meaning: number,
+  value: null,
+  saidTo: null,
+  chars: 40,
+  empty: false,
+});
+
+/// A round of a run, began and ended at these times, with what came back.
+const round = (number: number, began: number, ended: number | null, back: Round['back']): Round => ({
+  number,
+  began,
+  ended,
+  given: number === 1 ? { kind: 'task' } : { kind: 'results', halts: [] },
+  back,
+  spent: null,
+  context: null,
+  compactions: 0,
+  session: { line: 'architect', number: 1 },
+  tries: [],
+  missed: null,
+  estimated: false,
+  judged: { cost: null, time: null },
+});
+
+/// A run of a cell at this place and time, of these rounds and calls, ended at `ended` with these blocks written, or
+/// open where none.
+const run = (
+  n: number,
+  cell: string,
+  at: number,
+  time: number,
+  because: Run['because'],
+  rounds: Round[],
+  halts: HaltRow[],
+  ended: { at: number; time: number; writes: string[] } | null,
+): Step => ({
+  kind: 'run',
+  run: n,
+  cell,
+  at,
+  time,
+  because,
+  basis: [],
+  rounds,
+  halts,
+  end:
+    ended === null
+      ? null
+      : {
+          kind: 'finished',
+          at: ended.at,
+          time: ended.time,
+          writes: ended.writes.map((block) => ({ block, matters: true, value: null, chars: 40 })),
+        },
+  spent: NOTHING,
+});
+
+/// A call of a tool a run made.
+const call = (halt: number, name: string, input: string, made: number): HaltRow => ({
+  halt,
+  what: { kind: 'tool', name, input },
+  made,
+  done: made + MINUTE,
+  chars: 40,
+  time: null,
+  size: null,
+});
+
+/// The root's work's page as it stands at `start`: its runs, its blocks and, where `asking`, P1's question on the
+/// latest draft, which waits on the owner.
+export function architectPage(start: number, asking = false): { item: Item; page: WorkPage } {
+  const t = (minutesAgo: number) => start - minutesAgo * MINUTE;
+  const steps: Step[] = [
+    run(
+      1,
+      'L1',
+      10,
+      t(300),
+      [{ kind: 'noRecord' }],
+      [
+        round(1, t(300), t(299), { kind: 'asked', asks: [{ kind: 'tool', name: 'look', input: '{"items": {}}' }] }),
+        round(2, t(298), t(297), {
+          kind: 'handedIn',
+          blocks: [{ block: 'notes', matters: true, value: null, chars: 40 }],
+        }),
+      ],
+      [call(1, 'look', '{"items": {}}', t(299))],
+      { at: 12, time: t(297), writes: ['notes'] },
+    ),
+    run(2, 'P1', 20, t(280), [{ kind: 'changed', block: 'policy_change', workedFrom: null, behind: false }], [], [], {
+      at: 21,
+      time: t(279),
+      writes: ['policy_draft'],
+    }),
+    run(3, 'P2', 30, t(270), [{ kind: 'changed', block: 'policy_draft', workedFrom: null, behind: false }], [], [], {
+      at: 31,
+      time: t(270),
+      writes: ['policy'],
+    }),
+    run(
+      7,
+      'K1',
+      80,
+      t(60),
+      [{ kind: 'changed', block: 'happened', workedFrom: null, behind: false }],
+      [
+        round(1, t(60), t(59), { kind: 'asked', asks: [{ kind: 'tool', name: 'act', input: BATCH }] }),
+        round(2, t(58), t(57), { kind: 'handedIn', blocks: [] }),
+      ],
+      [call(9, 'act', BATCH, t(59))],
+      { at: 85, time: t(57), writes: [] },
+    ),
+    run(
+      8,
+      'K1',
+      95,
+      t(2),
+      [{ kind: 'changed', block: 'talks', workedFrom: null, behind: false }],
+      [round(1, t(2), null, null)],
+      [],
+      null,
+    ),
+  ];
+  const by = (n: number, cell: string): Writer => ({ kind: 'run', run: n, cell });
+  const blocks = [
+    { name: 'notes', versions: [version(1, 12, t(297), by(1, 'L1'))] },
+    {
+      name: 'policy_draft',
+      versions: [version(1, 21, t(279), by(2, 'P1')), version(2, 61, t(100), by(5, 'P1'))],
+    },
+    { name: 'policy', versions: [version(1, 31, t(270), by(3, 'P2')), version(2, 71, t(90), by(6, 'P2'))] },
+    { name: 'happened', versions: [version(1, 79, t(61), { kind: 'outside' })] },
+    { name: 'talks', versions: [version(1, 94, t(3), { kind: 'outside' })] },
+  ];
+  const question: Question = {
+    name: 'follow',
+    cell: 'P1',
+    version: 4,
+    engine: false,
+    waits: true,
+    withdrawn: null,
+    ask: 'Is the work to follow this draft of the policy?',
+    options: [
+      { does: 'follow', follows: 'The draft becomes the policy.' },
+      { does: 'do not follow', follows: 'P1 changes the draft as you say.' },
+    ],
+    recommends: 1,
+    answer: null,
+  };
+  const waits: Wait[] = asking
+    ? [
+        {
+          key: 'answer-follow',
+          why: 'P1 waits for your answer.',
+          ends: { kind: 'answer', question: 'follow', version: 4 },
+        },
+      ]
+    : [];
+  const cells: CellNow[] = ['S1', 'L1', 'P1', 'P2', 'K1'].map((cell) => ({
+    cell,
+    state: cell === 'K1' ? 'running' : 'done',
+    finished: 1,
+    record: 1,
+    open: cell === 'K1' ? 8 : null,
+  }));
+  const now: Summary['now'] = { kind: 'round', cell: 'K1', run: 8, round: 1, since: t(2) };
+  const summary: Summary = {
+    number: ROOT,
+    item: ROOT,
+    flow: 'architect',
+    added: t(400),
+    paused: null,
+    now,
+    state: stateKeyOf({ now, cells, waits }),
+    cells,
+    waits,
+    spent: NOTHING,
+    last: t(2),
+  };
+  const item: Item = {
+    number: ROOT,
+    title: 'Keep the items of wf-agents',
+    level: '2',
+    project: 'wf-agents',
+    added: t(400),
+    dependsOn: [UNDER],
+    mainDependent: null,
+    history: { first: { title: 'Keep the items of wf-agents', level: '2', dependsOn: [], by: 'Owner' }, changes: [] },
+    work: summary,
+  };
+  const page: WorkPage = {
+    summary,
+    title: item.title,
+    level: item.level,
+    project: item.project,
+    history: item.history,
+    dependencies: { on: [{ item: UNDER, main: true }], by: [] },
+    outline: ARCHITECT_OUTLINE,
+    flow: null,
+    cells: [],
+    blocks,
+    steps,
+    speaking: [{ to: { kind: 'line', line: 'architect' }, cell: 'P1', refused: null }],
+    questions: asking ? [question] : [],
+  };
+  return { item, page };
+}
+
+/// An item of the project the architect let on in its batch, after the owner had titled it: its record holds its adding
+/// by the owner, the owner's title, the architect's dependency with its reason, and the work's letting on by the
+/// architect with the batch's reason.
+export function letOnItem(base: Item, start: number): { item: Item; steps: Step[] } {
+  const t = (minutesAgo: number) => start - minutesAgo * MINUTE;
+  const item: Item = {
+    ...base,
+    number: LET_ON,
+    added: t(10 * 60),
+    history: {
+      first: { title: 'Draw the tree', level: '2', dependsOn: [], by: 'Owner' },
+      changes: [
+        { time: t(5 * 60), why: 'A clearer name.', by: 'Owner', what: { kind: 'title', title: 'Draw the tree again' } },
+        {
+          time: t(2 * 60),
+          why: 'It needs the layout of #41.',
+          by: architectOf(4),
+          what: { kind: 'dependsOn', item: 41 },
+        },
+      ],
+    },
+  };
+  const steps: Step[] = [
+    {
+      kind: 'resumed',
+      at: 81,
+      time: t(59),
+      actor: architectOf(7),
+      why: `#41 merged, so #${LET_ON} can start, and #${PAUSED} waits for it.`,
+    },
+    { kind: 'paused', at: 70, time: t(4 * 60), by: 'engine', why: 'The engine stopped.', actor: null },
+  ];
+  return { item, steps };
+}

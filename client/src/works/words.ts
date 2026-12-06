@@ -10,6 +10,7 @@ import type {
   Failure,
   Halt,
   HeldCall,
+  ItemChanged,
   Limit,
   Line,
   Maker,
@@ -22,6 +23,7 @@ import type {
   Scope,
   SessionWhy,
   Spent,
+  Step,
   Summary,
   Waited,
   Writer,
@@ -563,7 +565,118 @@ export const REPLY_READ = {
 /// The names of the sections of an item's window that are no datum of its card: the talk between the owner and the
 /// architect, and under it what the owner says to the work's cells and their answers, each named for the one the owner
 /// speaks with there.
-export const WINDOW_SECTIONS = { talk: 'Architect', agents: 'Agents' } as const;
+export const WINDOW_SECTIONS = {
+  talk: 'Architect',
+  agents: 'Agents',
+  /// What the work does now, where the card names the part `@now`.
+  now: 'Now',
+  /// The rounds the work ran, where the card names the part `@rounds`.
+  rounds: 'Rounds',
+  /// The item's record of changes, each with who made it and why.
+  changes: 'Changes',
+} as const;
+
+/// What the parts of every work say in the item's window, where its card names them: what the round under way deals
+/// with, or how long the work has waited between rounds and on whom; each round's line, what it was woken by, what it
+/// wrote and asked for, the acts it asked for and why, and the engine's answer to them; how many rounds or changes are
+/// a press away; and what the window says of a part the card names that the page does not know.
+export const PART_WORDS = {
+  round: (round: number): string => `round ${round}`,
+  forAge: (age: string): string => `for ${age}`,
+  ago: (age: string): string => `${age} ago`,
+  noRound: 'No round has run yet',
+  between: (age: string): string => `The last round ended ${age} ago`,
+  waitsOnYou: (n: number): string => (n === 1 ? '1 thing waits on you' : `${n} things wait on you`),
+  wrote: 'Wrote',
+  asked: 'Asked for',
+  acts: 'Acts',
+  why: 'Why',
+  answer: 'The engine answered',
+  answerUnread: 'Reading what the engine answered',
+  failed: 'Failed',
+  underWay: 'Under way',
+  open: 'Show this round as the Step tab does',
+  earlier: (n: number): string => `Show ${n} earlier`,
+  unknownPart: (name: string): string => `The card names ${name}, a part this page does not know`,
+} as const;
+
+/// What the window says of a datum's earlier versions on the item's card: who wrote the version shown and when, the
+/// button that shows the earlier ones, each with what changed from the one before it, and while they are read or where
+/// they could not be.
+export const VERSION_WORDS = {
+  version: (n: number): string => `v${n}`,
+  by: 'by',
+  earlier: (n: number): string => (n === 1 ? 'Show 1 earlier version' : `Show ${n} earlier versions`),
+  hide: 'Hide the earlier versions',
+  reading: 'Reading the earlier versions',
+  unreadable: (why: string): string => `The page could not read the earlier versions: ${why}`,
+} as const;
+
+/// Who did a thing to an item, in the record of its changes: the owner, a session by the name it gave itself, or the
+/// architect, whose run that did it the name opens; and what is said where who did it was not kept.
+export const ACTOR_WORDS = {
+  owner: 'You',
+  session: 'Session',
+  architect: 'Architect',
+  run: (work: string, run: number): string => `Open the run ${run} of ${work} that made it`,
+  unknown: 'Who did it was not kept',
+} as const;
+
+/// A piece of a line of the item's record of changes: words, a name or a value in the monospace, or an item by its
+/// number, which the window draws as a link to it.
+export type ChangePiece = string | { name: string } | { item: number };
+
+/// What each change of an item in its record says, in pieces: what the change did, as the engine keeps it.
+export function changedPieces(what: ItemChanged): ChangePiece[] {
+  switch (what.kind) {
+    case 'title':
+      return ['Titled it ', { name: what.title }];
+    case 'level':
+      return ['Put it at level ', { name: what.level }];
+    case 'dependsOn':
+      return ['Made it depend on ', { item: what.item }];
+    case 'noLongerDependsOn':
+      return ['Made it no longer depend on ', { item: what.item }];
+    case 'main':
+      return ['Drew ', { item: what.item }, ' under it'];
+    case 'tagged':
+      return ['Tagged it ', { name: what.tag }];
+    case 'untagged':
+      return ['Took the tag ', { name: what.tag }, ' off it'];
+    case 'continues':
+      return what.continues === null
+        ? ['Made it continue nothing']
+        : what.continues.kind === 'branch'
+          ? ['Made it continue the branch ', { name: what.continues.name }]
+          : ['Made it continue pull request ', { name: String(what.continues.number) }];
+  }
+}
+
+/// What a step of the item's work that a person did says in the item's record of changes; none of a step that is no
+/// change of the item, as a run, or that the engine or the outside did.
+export function steppedPieces(step: Step): ChangePiece[] | null {
+  switch (step.kind) {
+    case 'paused':
+      return step.by === 'owner' ? ['Paused it'] : null;
+    case 'resumed':
+      return ['Let it on'];
+    case 'cancelled':
+      return ['Cancelled it'];
+    case 'mergedOutside':
+      return ['Ended it as merged outside the engine'];
+    case 'reopened':
+      return ['Reopened it'];
+    case 'wrote':
+      return step.by.kind === 'owner' ? ['Wrote ', { name: step.block }] : null;
+    case 'letGo':
+      return ['Let ', { name: step.cell }, ' go on past its limit'];
+    default:
+      return null;
+  }
+}
+
+/// What the record of an item's changes says of the item's first entry: that it was added.
+export const ADDED_PIECES: ChangePiece[] = ['Added it'];
 
 /// What the button under a question's card does, said on pointing at it: fold the card down to what it asks, or show it
 /// whole.
