@@ -264,9 +264,9 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, 
 - `add` gives a title, level, flow, the item it goes under, background, tags and what it continues, and may pause it
   with a reason and the items it waits for; an item is added paused, and a deliver item is let on by a `resume` in the
   same batch. `change` changes the title, background, level, tags, dependencies, the main dependency, what it continues,
-  or ends it as merged outside the engine by a pull request. `resume` keeps a reason (an engine change). `remark` names
-  the question and its version; `talk` names the item and the latest message read; `answer_split` answers only the
-  engineer's question named `split`; `close_pull` closes a pull request with a reason, which GitHub can undo.
+  or ends it as merged outside the engine by a pull request. `resume` keeps a reason. `remark` names the question and
+  its version; `talk` names the item and the latest message read; `answer_split` answers only the engineer's question
+  named `split`; `close_pull` closes a pull request with a reason, which GitHub can undo.
 - An `add` may carry a label (`"as": "a"`); later acts of the batch name the new item by it, and the result says which
   number each label got.
 - The acts of a batch share one reason, which is kept as the reason of each act that keeps one; a pause also has its own
@@ -318,17 +318,15 @@ when the engine does.
 3. The data `happened`, `talks` (with the item whole) and `architects`, written for each project.
 4. The tools `look` and `act`, carried out in the loop as `fork` is; the summary and plan code they share with the page
    moved below `service`, or given to the loop through an interface (principle dependencies-one-way).
-5. A kind of actor for the architect of a project, with its run and call.
-6. A reason kept with a `resume`.
-7. Slots for each project in the settings, in place of the slots shared by every project.
-8. P2's act: write a draft as the policy.
-9. The working directory that follows main, with no branch, and `follows_main` in `your_line.toml`.
-10. Tool results kept only for tools that bring in what the store does not hold.
-11. Talks and remarks readable by the architect's line of the item's project, and given in bounds: the open questions
-    and those answered since the cell last ran; the latest twenty talk messages.
-12. The architect's rules as a line's rules in `flow/agents/rules/`, where what they say of the roots changes: the few
+5. Slots for each project in the settings, in place of the slots shared by every project.
+6. P2's act: write a draft as the policy.
+7. The working directory that follows main, with no branch, and `follows_main` in `your_line.toml`.
+8. Tool results kept only for tools that bring in what the store does not hold.
+9. Talks and remarks readable by the architect's line of the item's project, and given in bounds: the open questions
+   and those answered since the cell last ran; the latest twenty talk messages.
+10. The architect's rules as a line's rules in `flow/agents/rules/`, where what they say of the roots changes: the few
     things the project delivers are deliver items under the project's root.
-13. The engineer's question that asks how to split a work named `split` in D1, a change of `flow/` that the owner
+11. The engineer's question that asks how to split a work named `split` in D1, a change of `flow/` that the owner
     approves when it is made.
 
 ## Part 2. The page
@@ -406,7 +404,6 @@ The architect is built in the owner's session, beside a test installation, and t
   works out or what `query` cannot read.
 - the-stores-comments-are-what-agents-are-told: its rejected line on a layer of views for agents gives way to that rule,
   and the words of the views are counted.
-- who-did-an-act-is-kept-with-it and a-request-names-who-makes-it: the architect of a project is a maker of acts.
 - a-session-is-compacted-at-the-installations-number: the architect's line begins a new session at the limit.
 - an-items-talk-is-the-owners-and-the-architects-alone: the talk is given to the architect's line of the item's project,
   and to no other agent.

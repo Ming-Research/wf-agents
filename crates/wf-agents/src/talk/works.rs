@@ -197,7 +197,7 @@ fn done(work: u64, act: &Act, said: Option<&Said>) -> String {
         Act::LetGo { cell } => format!("Cell {cell} of work {work} goes on."),
         Act::GoOn { halt } => format!("The run of work {work} whose halt {halt} was at its limit goes on."),
         Act::Pause { .. } => format!("Work {work} is paused."),
-        Act::Resume {} => format!("Work {work} goes on."),
+        Act::Resume { .. } => format!("Work {work} goes on."),
         Act::Cancel { .. } => format!("Work {work} is cancelled."),
         Act::Answer {
             question,
@@ -608,8 +608,12 @@ fn entries(page: &WorkPage, part: Part, fit: Fit) -> Vec<Vec<String>> {
                             format!("  {}: paused, by {}{why}", utc(*time), who(actor.as_ref())),
                         ));
                     }
-                    Step::Resumed { time, actor, .. } => {
-                        happened.push((*time, format!("  {}: let on, by {}", utc(*time), who(actor.as_ref()))));
+                    Step::Resumed { time, actor, why, .. } => {
+                        let why = because(why.as_deref(), fit);
+                        happened.push((
+                            *time,
+                            format!("  {}: let on, by {}{why}", utc(*time), who(actor.as_ref())),
+                        ));
                     }
                     Step::LetGo { time, cell, actor, .. } => {
                         happened.push((
@@ -1384,8 +1388,9 @@ mod tests {
     }
 
     // A text a person wrote, a letting on, a letting go and an end as merged outside the engine are each said in the
-    // history with who did it, and with no one kept they say that it was not kept, never the owner. Fails where one of
-    // these lines leaves out who, gives another, or says the owner for none.
+    // history with who did it, the architect of a project by the project's name, and with no one kept they say that it
+    // was not kept, never the owner; a letting on says why where a reason was kept with it. Fails where one of these
+    // lines leaves out who, gives another, or says the owner for none, or where a letting on leaves out its reason.
     #[test]
     fn a_text_written_a_letting_on_a_letting_go_and_a_merge_outside_say_who_did_them() {
         let page = |actor: Option<service::Actor>| {
@@ -1405,6 +1410,7 @@ mod tests {
                 at: 2,
                 time: 20,
                 actor: actor.clone(),
+                why: Some("The review it waited for is done.".to_string()),
             });
             page.steps.push(Step::LetGo {
                 at: 3,
@@ -1424,7 +1430,10 @@ mod tests {
             [
                 "Work W1, what happened to its item, 1 to 4 of 4:".to_string(),
                 format!("  {}: wrote request, by {who}, because \"It was too vague.\"", utc(10)),
-                format!("  {}: let on, by {who}", utc(20)),
+                format!(
+                    "  {}: let on, by {who}, because \"The review it waited for is done.\"",
+                    utc(20)
+                ),
                 format!("  {}: let plan go on, by {who}", utc(30)),
                 format!(
                     "  {}: merged outside the engine, by {who}, because \"It went in by hand.\"",
@@ -1445,6 +1454,14 @@ mod tests {
         assert_eq!(
             show_part(&page(None), Part::History, 1),
             lines("someone who was not kept")
+        );
+        // The architect of a project, as the engine's interface gives it.
+        let architect: service::Actor =
+            serde_json::from_str(r#"{"Architect":{"project":"wf-agents","work":1,"run":4,"call":9}}"#)
+                .expect("the architect is read");
+        assert_eq!(
+            show_part(&page(Some(architect)), Part::History, 1),
+            lines("the architect of wf-agents")
         );
     }
 

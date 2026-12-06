@@ -339,7 +339,8 @@ pub struct ItemChange {
     pub time: u64,
     #[serde(default)]
     pub why: Option<String>,
-    /// Who made it: the owner, or a session; none for a change kept before who made it was kept.
+    /// Who made it: the owner, a session or the architect of a project; none for a change kept before who made it was
+    /// kept.
     #[serde(default)]
     pub by: Option<work::Actor>,
     pub what: ItemChanged,
@@ -381,11 +382,11 @@ pub struct Summary {
     #[serde(default)]
     pub delivers: bool,
     pub added: u64,
-    /// Whether a person or the engine paused the work (a person is the owner or a session, `paused_by` says which),
-    /// where it is paused: no round of it begins but those of a run that answers a note, a
+    /// Whether a person or the engine paused the work (a person is the owner, a session or the architect of a project,
+    /// `paused_by` says which), where it is paused: no round of it begins but those of a run that answers a note, a
     /// person's words to its cell. A round under way goes on, and what it hands in is taken.
     pub paused: Option<Pauser>,
-    /// Which person paused it, where a person did and it was kept: the owner, or a session.
+    /// Which person paused it, where a person did and it was kept: the owner, a session or the architect of a project.
     #[serde(default)]
     pub paused_by: Option<work::Actor>,
     /// The batch its pause was written in, where it was one of the pauses of a press of Pause all or of the engine's
@@ -884,8 +885,8 @@ pub enum Maker {
 }
 
 /// Who paused a work: a person, or the engine itself. `Owner` is the wire name the page reads and means any person, the
-/// owner or a session; which one is `Summary::paused_by` and the step's `actor`. The name stays until the page shows who
-/// made each act (#414), which changes the page's reading of it with it.
+/// owner, a session or the architect of a project; which one is `Summary::paused_by` and the step's `actor`. The name
+/// stays until the page shows who made each act (#414), which changes the page's reading of it with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Pauser {
@@ -1417,12 +1418,15 @@ pub enum Step {
         #[serde(default)]
         actor: Option<work::Actor>,
     },
-    /// The work was let on again.
+    /// The work was let on again, for this reason where whoever let it on gave one. Which person did is `actor`, where
+    /// it was kept.
     Resumed {
         at: u64,
         time: u64,
         #[serde(default)]
         actor: Option<work::Actor>,
+        #[serde(default)]
+        why: Option<String>,
     },
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
     Cancelled {
@@ -2190,8 +2194,11 @@ pub enum Act {
         #[serde(default)]
         waits_for: Vec<u64>,
     },
-    /// Lets the work on again.
-    Resume {},
+    /// Lets the work on again, saying why where a reason is given: the owner's page gives none.
+    Resume {
+        #[serde(default)]
+        why: Option<String>,
+    },
     /// Cancels the work's item, saying why where a reason is given, such as the item it was joined into.
     Cancel {
         #[serde(default)]
@@ -3788,10 +3795,13 @@ impl WorkPage {
                     actor: actor_of(work, pause.at).filter(|_| pause.by == decide::Pauser::Person),
                 }
             } else {
+                // A letting on has no reason among the records: one given is kept with who let the work on.
+                let acted = work.acted_for(pause.at).filter(|_| pause.by == decide::Pauser::Person);
                 Step::Resumed {
                     at,
                     time,
-                    actor: actor_of(work, pause.at).filter(|_| pause.by == decide::Pauser::Person),
+                    actor: acted.map(|acted| acted.by.clone()),
+                    why: acted.and_then(|acted| acted.why.clone()),
                 }
             });
         }
@@ -4015,7 +4025,7 @@ impl Act {
                 why,
                 waits_for: waits_for.into_iter().map(ItemNumber).collect(),
             },
-            Act::Resume {} => service::Act::Resume,
+            Act::Resume { why } => service::Act::Resume { why },
             Act::Cancel { why } => service::Act::Cancel { why },
             Act::Answer {
                 question,

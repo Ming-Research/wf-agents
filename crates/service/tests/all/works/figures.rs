@@ -34,7 +34,7 @@ fn round_under_way(trial: &Trial, work: WorkNumber) -> (RunId, usize) {
 async fn the_figures_of_a_round_are_said_changed_alone_and_where_it_runs_the_work_is() {
     let mut trial = Trial::open();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume).unwrap();
+    trial.act(work, Act::Resume { why: None }).unwrap();
     let (run, round) = round_under_way(&trial, work);
     let mut changes = trial.service.handle().changes();
     told(&mut changes);

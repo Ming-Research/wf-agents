@@ -560,7 +560,8 @@ pub struct PlanLine {
     pub project: Option<String>,
     pub time: u64,
     pub why: Option<String>,
-    /// Who made the change: the owner, or a session; none where it was kept before who made it was kept.
+    /// Who made the change: the owner, a session or the architect of a project; none where it was kept before who made it
+    /// was kept.
     pub by: Option<work::Actor>,
     pub what: PlanChange,
 }

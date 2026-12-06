@@ -245,7 +245,7 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                     "actor": "Owner",
                     "why": null,
                 },
-                { "kind": "resumed", "at": 4, "time": resumed, "actor": "Owner" },
+                { "kind": "resumed", "at": 4, "time": resumed, "actor": "Owner", "why": null },
                 {
                     "kind": "run",
                     "run": 1,

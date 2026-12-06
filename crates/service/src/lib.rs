@@ -200,7 +200,7 @@ pub enum Message {
         n: usize,
         reply: oneshot::Sender<Result<(), String>>,
     },
-    /// The owner, or a session, acts on a work.
+    /// The owner, a session or the architect of a project acts on a work.
     Act {
         work: WorkNumber,
         act: Act,
@@ -340,29 +340,22 @@ pub enum Act {
     },
     /// Lets the cell go on at its limit: the work waits at the cell for the owner past the cell's limit. Any other cell
     /// is refused.
-    LetGo {
-        cell: CellId,
-    },
+    LetGo { cell: CellId },
     /// Lets the run that reached its limit go on, as the engine's own result of this halt: [`GO_ON`].
-    GoOn {
-        halt: HaltId,
-    },
+    GoOn { halt: HaltId },
     /// Pauses the work as the owner does, saying why where they will, and the items the pause waits for to merge or be
     /// cancelled.
     Pause {
         why: Option<String>,
         waits_for: Vec<ItemNumber>,
     },
-    Resume,
+    /// Lets the work on again, saying why where a reason is given: kept with who let it on. The owner's own letting on
+    /// from the page gives none.
+    Resume { why: Option<String> },
     /// Cancels the work's item, for this reason where one is given.
-    Cancel {
-        why: Option<String>,
-    },
+    Cancel { why: Option<String> },
     /// Says these words to a cell of the work's flow, or to a line of it: to the cell the engine chooses.
-    Say {
-        to: engine::spoken::To,
-        words: String,
-    },
+    Say { to: engine::spoken::To, words: String },
     /// Answers this version of a question, by its number among the versions of its cell's questions, taking this
     /// option, counted from one, and nothing else.
     Answer {
@@ -378,24 +371,15 @@ pub enum Act {
         text: String,
     },
     /// Follows the work's item, for this reason where one is given; one followed already is left as it is.
-    Follow {
-        why: Option<String>,
-    },
+    Follow { why: Option<String> },
     /// Stops following the work's item, for this reason where one is given.
-    Unfollow {
-        why: Option<String>,
-    },
+    Unfollow { why: Option<String> },
     /// Clears what is new in the sections of the work's item's card: all that was written up to this place is read. A
     /// place the work has not reached is refused.
-    Clear {
-        upto: u64,
-    },
+    Clear { upto: u64 },
     /// Marks a message of the work's item's conversation read or unread. An item not followed, and a message the work
     /// does not have, are refused.
-    Mark {
-        of: decide::Heard,
-        read: bool,
-    },
+    Mark { of: decide::Heard, read: bool },
     /// Says this in the work's item's talk, as the owner or the architect, as having read it up to the message numbered
     /// `after` (none, 0).
     Talk {
@@ -997,7 +981,7 @@ impl Service {
             }
             Message::Act { work, act, by, reply } => {
                 let now = self.now()?;
-                let resumes = matches!(act, Act::Resume);
+                let resumes = matches!(act, Act::Resume { .. });
                 match self.act(now, work, act, &by) {
                     Ok((mut todos, acted)) => {
                         // What the work lacked of what was given for it, and what the store did not take of what
@@ -1371,7 +1355,8 @@ impl Service {
     /// the engine chose for them, as it chooses it on the work as it stands before it takes them.
     fn act(&mut self, now: Time, work: WorkNumber, act: Act, by: &Actor) -> Result<(Vec<Todo>, Acted), Refusal> {
         let mut acted = Acted::default();
-        // What the person did is kept with who did it, and with the reason given for a text they wrote.
+        // What the person did is kept with who did it, and with the reason given for a text they wrote or for a letting
+        // on.
         let mut person = work::Acted::by(by.clone());
         let event = match act {
             Act::Write {
@@ -1412,7 +1397,10 @@ impl Service {
                     batch: None,
                 }
             }
-            Act::Resume => Event::Resumed,
+            Act::Resume { why } => {
+                person.why = why;
+                Event::Resumed
+            }
             Act::Cancel { why } => {
                 // A cancel is a change of the item, judged as every change is.
                 let item = (self.driver.work(work).map(|kept| kept.item.number))
@@ -3236,7 +3224,7 @@ mod tests {
                 _inbox: inbox,
                 work,
             };
-            going.acts(Act::Resume);
+            going.acts(Act::Resume { why: None });
             going
         }
 
@@ -3294,7 +3282,7 @@ mod tests {
         );
         assert_eq!(going.service.held_back.get(&going.work), Some(&vec![todo.clone()]));
         // The owner lets it on: what it lacked is given again, and the work is paused again, as it lacks it still.
-        going.acts(Act::Resume);
+        going.acts(Act::Resume { why: None });
         assert_eq!(going.pause().map(|(by, _)| by), Some(Pauser::Engine));
         assert_eq!(going.service.held_back.get(&going.work), Some(&vec![todo]));
         assert!(going.service.driver().fault().is_none());

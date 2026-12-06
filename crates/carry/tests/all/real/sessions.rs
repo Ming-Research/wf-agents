@@ -16,7 +16,7 @@ async fn a_round_ending_with_more_context_than_the_installations_number_has_its_
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let calls = real.calls();
     assert_eq!(calls.len(), 3);
@@ -54,7 +54,7 @@ async fn a_compaction_within_a_round_is_counted_and_given_the_rounds_whole_messa
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| ended(&real.decision(work))).await;
     let calls = real.calls();
     assert!(calls[1].of("Build"), "{}", calls[1].stdin);
@@ -96,7 +96,7 @@ async fn a_run_waiting_as_its_line_begins_a_new_session_is_told_its_task_and_its
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| real.waited_question(work).is_some()).await;
     // The settings give level 1 another model while the build waits for the owner's answer: the engineer's line
     // begins a new session with its next round, and no cell runs for it.

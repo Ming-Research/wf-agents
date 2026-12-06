@@ -64,11 +64,11 @@ CREATE TABLE tagged (
 -- made it said: it was given a title, put at a level, came to depend on an item or no longer depends on one, came to
 -- carry a tag or no longer carries one, or came to continue a branch or a pull request or to continue none. Changes
 -- made together have one time, one reason and one maker. `why` is null for a change kept before changes said why. `by`
--- is who made it, as the name of the owner (`"Owner"`) or of a session (`{"Session":"architect"}`), JSON; it is null for a
--- change kept before who made it was kept, which says only that it is not known. What an item is
--- as it stands is what it was added as with each of its changes made in turn: its latest title and level, or those it
--- was added with where it has none, the items it was added depending on with each it came to depend on, but those it no
--- longer depends on, and so its tags and what it continues.
+-- is who made it, JSON, as `acted` names a maker: the owner (`"Owner"`), a session (`{"Session":"architect"}`) or the
+-- architect of a project (`{"Architect":{..}}`); it is null for a change kept before who made it was kept, which says
+-- only that it is not known. What an item is as it stands is what it was added as with each of its changes made in
+-- turn: its latest title and level, or those it was added with where it has none, the items it was added depending on
+-- with each it came to depend on, but those it no longer depends on, and so its tags and what it continues.
 CREATE TABLE item_changes (
     item INTEGER NOT NULL REFERENCES items (number),
     n INTEGER NOT NULL,
@@ -1121,13 +1121,16 @@ CREATE TABLE moments (
 );
 
 -- Who did a thing that a person did to the work, the thing being the one the moment that begins at `place` took: the
--- owner on the owner's page (`"Owner"`) or a session, such as the architect's or the assistant's, by the name it gave
--- itself (`{"Session":"architect"}`), JSON. `why` is the reason given with a text written to a block, which has none
--- among the work's records; every other thing keeps its reason in its own table. The entries a person made in the thing
--- are theirs: a pause with `pauser` `Person`, a version written by a `Person`, an answer, a remark, a letting go, a
--- follow, a clear, a cancel, a reopen, an end as merged outside the engine and a message of the talk. A thing the
--- engine did has no row, and neither has one a person did before who did it was kept, which says only that it is not
--- known; a pause with `pauser` `Owner` was kept so, and says only that a person paused it.
+-- owner on the owner's page (`"Owner"`); a session, such as the architect's or the assistant's, by the name it gave
+-- itself (`{"Session":"architect"}`); or the architect of a project, an agent the engine runs, with the work of the
+-- project's root item and the run and the call of its round that asked for the thing
+-- (`{"Architect":{"project":"wf-agents","work":3,"run":5,"call":9}}`); JSON. `why` is the reason given with a text
+-- written to a block or with a letting on, which have none among the work's records; every other thing keeps its
+-- reason in its own table. The entries a person made in the thing are theirs: a pause with `pauser` `Person`, a version
+-- written by a `Person`, an answer, a remark, a letting go, a follow, a clear, a cancel, a reopen, an end as merged
+-- outside the engine and a message of the talk. A thing the engine did has no row, and neither has one a person did
+-- before who did it was kept, which says only that it is not known; a pause with `pauser` `Owner` was kept so, and
+-- says only that a person paused it.
 CREATE TABLE acted (
     work INTEGER NOT NULL REFERENCES works (number),
     place INTEGER NOT NULL,

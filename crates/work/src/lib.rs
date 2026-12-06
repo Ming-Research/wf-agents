@@ -117,12 +117,24 @@ pub struct Work {
     pub acted: BTreeMap<Seq, Acted>,
 }
 
-/// Who does a thing to a work that a person does: the owner, on the owner's page, or a session, such as the architect's
-/// or the assistant's, by the name it gave itself to the command line.
+/// Who does a thing to a work that a person does: the owner, on the owner's page; a session, such as the assistant's, by
+/// the name it gave itself to the command line; or the architect of a project, an agent the engine runs. It is kept as
+/// JSON: the owner as `"Owner"`, a session as `{"Session":"NAME"}`, the architect as `{"Architect":{..}}`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Actor {
     Owner,
     Session(String),
+    /// The architect of a project, which is the work of the project's root item, with the run of that work and the call
+    /// of its round that asked for the thing. The engine names it from the call it carries out; no request can
+    /// ([`Actor::named`]).
+    Architect {
+        /// The project, by the name the installation's settings give it.
+        project: String,
+        /// The number of the work of the project's root item.
+        work: u64,
+        run: RunId,
+        call: HaltId,
+    },
 }
 
 /// The names a session may not give itself: `owner`, which says the owner's page, and the engine's own.
@@ -130,7 +142,7 @@ const NOT_A_SESSION: [&str; 2] = ["owner", "engine"];
 
 impl Actor {
     /// The actor a request names: `owner`, or `session:<name>`. A name that is `owner` or the engine's, that is empty,
-    /// or that holds a space or a control character, is refused, with why.
+    /// or that holds a space or a control character, is refused, with why. No request names the architect of a project.
     pub fn named(text: &str) -> Result<Actor, String> {
         if text == "owner" {
             return Ok(Actor::Owner);
@@ -150,18 +162,11 @@ impl Actor {
         }
         Ok(Actor::Session(name.to_string()))
     }
-
-    /// The way a request names the actor ([`Actor::named`]).
-    pub fn header(&self) -> String {
-        match self {
-            Actor::Owner => "owner".to_string(),
-            Actor::Session(name) => format!("session:{name}"),
-        }
-    }
 }
 
 /// Who did a thing to a work that a person did, and why where the thing has no reason of its own among the work's
-/// records: a text written to a block carries the reason given for it here, and every other thing keeps its own.
+/// records: a text written to a block and a letting on carry the reason given for them here, and every other thing
+/// keeps its own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Acted {
     pub by: Actor,
@@ -1044,6 +1049,43 @@ mod tests {
         assert_eq!(work.tick(), Seq(7), "a message's place");
         assert_eq!(talk::latest(&work), 1);
         assert_eq!(talk::Who::Architect.other(), talk::Who::Owner);
+    }
+
+    // Who did a thing is kept as JSON. The owner and a session are written as rows were written before the architect of
+    // a project was kept, and such rows read as they did; the architect is written with its project, its work, and the
+    // run and call that asked, and reads back the same. Fails where an old row no longer reads or reads as another
+    // maker, where the owner or a session is written in a new form, or where the architect loses a part of itself.
+    #[test]
+    fn an_old_row_of_who_did_a_thing_reads_unchanged_and_the_architect_reads_back_whole() {
+        let old = [
+            (r#""Owner""#, Actor::Owner),
+            (r#"{"Session":"assistant"}"#, Actor::Session("assistant".to_string())),
+        ];
+        for (row, actor) in old {
+            assert_eq!(serde_json::from_str::<Actor>(row).expect("an old row reads"), actor);
+            assert_eq!(serde_json::to_string(&actor).expect("the actor is written"), row);
+        }
+        let architect = Actor::Architect {
+            project: "wf-agents".to_string(),
+            work: 7,
+            run: RunId(12),
+            call: HaltId(30),
+        };
+        let row = serde_json::to_string(&architect).expect("the architect is written");
+        assert_eq!(
+            row,
+            r#"{"Architect":{"project":"wf-agents","work":7,"run":12,"call":30}}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<Actor>(&row).expect("the architect reads"),
+            architect
+        );
+        // A request cannot name the architect: it names the owner or a session alone.
+        assert!(Actor::named("architect").is_err());
+        assert_eq!(
+            Actor::named("session:architect"),
+            Ok(Actor::Session("architect".to_string()))
+        );
     }
 
     // A remark is a place in the order of what happened as any other entry is; the last on a version stands for it, and

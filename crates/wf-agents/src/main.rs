@@ -545,14 +545,17 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Lets a work on: its rounds begin again. With --all, lets on every work whose latest pause is one of a batch's,
-    /// the one `pause --all` wrote or the engine's as it started with works going on, instead; a work paused or let on
-    /// by hand since stays as it is.
+    /// Lets a work on: its rounds begin again. The letting on may say why: `wf-agents show` says it with who let the
+    /// work on. With --all, lets on every work whose latest pause is one of a batch's, the one `pause --all` wrote or
+    /// the engine's as it started with works going on, instead; a work paused or let on by hand since stays as it is.
     Resume {
         #[arg(required_unless_present = "all")]
         work: Option<u64>,
         #[arg(long, conflicts_with = "work")]
         all: bool,
+        /// Why the work is let on, in a sentence, such as the item its pause waited for that has merged.
+        #[arg(long, conflicts_with = "all")]
+        why: Option<String>,
         #[command(flatten)]
         at: At,
     },
@@ -1154,8 +1157,8 @@ fn main() -> ExitCode {
                 whole,
             },
         ),
-        Command::Resume { work, all, at } => match (work, all) {
-            (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Resume {})),
+        Command::Resume { work, all, why, at } => match (work, all) {
+            (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Resume { why })),
             _ => talk::ask(at.port, Asked::StartAll),
         },
         Command::Pause {

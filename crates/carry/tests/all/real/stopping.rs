@@ -12,7 +12,7 @@ use crate::real::{Fake, On, Real};
 async fn a_check_under_way_is_stopped_when_its_work_is_cancelled() {
     let mut real = Real::open(On::Acts, Fake::default(), None, "sleep 30");
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.until(|real| matches!(real.decision(work), Decision::Busy { cell, .. } if cell.as_str() == "check"))
         .await;
     let check = real.run_of(work, "check");
@@ -32,7 +32,7 @@ async fn a_compaction_in_a_round_that_is_stopped_is_still_told_as_the_session_re
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.wait(|real| real.calls().len() == 1).await;
     // The compaction is the program's hook, which gives its message once it has told the loop: a round stopped before
     // that has not compacted, so the round is stopped after the hook ended.
@@ -58,7 +58,7 @@ async fn an_agents_round_under_way_is_stopped_when_its_work_is_cancelled() {
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.wait(|real| real.calls().len() == 1).await;
     let plan = real.run_of(work, "plan");
     let began = Instant::now();
@@ -84,7 +84,7 @@ async fn an_agents_round_stopped_after_it_called_the_model_is_taken_for_what_its
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume);
+    real.act(work, Act::Resume { why: None });
     real.wait(|real| real.calls().len() == 1).await;
     let plan = real.run_of(work, "plan");
     let stream = real.data.join(format!("rounds/{}/{}-1.stream.jsonl", work.0, plan.0));
