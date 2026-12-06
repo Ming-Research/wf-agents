@@ -186,7 +186,8 @@ reports (`wf-agents wait`):
 
 - **Every text the architect writes**, in any language and in any place, is plain and exact: short sentences, each
   naming its subject. A pronoun such as "it", "this" or "that" appears only where the reader cannot mistake what it
-  stands for; otherwise the sentence names the thing again.
+  stands for; otherwise the sentence names the thing again. It uses no word of its own making and no metaphor: a thing
+  is called by the name the system gives it, or said in plain words, so that a reader who was not there understands it.
 - **Title**, of an item and of an observation alike: in `owner.language`. It says the work to be done, never a state
   that reads as done. At most as many words as `items.title_max` says, a Chinese character counting as one, and the
   limit is no length to fill. No conditions, numbers or internal names.
