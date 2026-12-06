@@ -25,8 +25,9 @@ fn followed() -> Test {
 
 /// A drafting cell, which a change and its own questions run, the owner's answers being versions of them, and which
 /// writes the proposal and asks the owner about it; the act that adopts a proposal the owner said to follow, which the
-/// proposal runs where the test holds, its condition; and a cell that keeps by the rules and by what happens, which a
-/// source outside the work writes.
+/// proposal runs where the test holds, its condition; a cell that keeps by the rules and by what happens, which a
+/// source outside the work writes; and a last cell, which only the closing of the work runs, which no test writes, so
+/// that the work does not end once the cell before it has run.
 fn adopting() -> World {
     let cells = vec![
         cell(
@@ -36,12 +37,14 @@ fn adopting() -> World {
         ),
         on_test("followed", cell("adopt", &["proposal"], &["rules"])),
         cell("keep", &["rules", "events"], &[]),
+        cell("end", &["closing"], &[]),
     ];
     let tests = BTreeMap::from([(TestName::from("followed"), followed())]);
     let mut w = World::with_tests(cells, tests);
     w.written_by_cells("proposal");
     w.answering("draft_questions");
     w.written_outside("events", "happened");
+    w.written_outside("closing", "closing");
     w
 }
 

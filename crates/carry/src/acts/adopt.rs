@@ -165,8 +165,9 @@ why = " Why: {why}"
     const WORDS: &str = "from = \"words\"\n\n[writes]\nowner = \"The owner: {words}\"\nreply = \"{reply}\"\n";
 
     /// The drafting cell, which a change the owner asks for runs, and which asks the owner; the act's cell, which runs
-    /// where the test `followed` holds, its condition, and writes the draft as the rules; and a cell that keeps by the
-    /// rules and by what happens, which the owner writes here.
+    /// where the test `followed` holds, its condition, and writes the draft as the rules; a cell that keeps by the
+    /// rules and by what happens, which the owner writes here; and a last cell, which only the closing of the work
+    /// runs, which no test writes, so that the work does not end once the cell before it has run.
     fn adopting() -> Compiled {
         let draft = r#"
             title = "Draft"
@@ -203,12 +204,24 @@ why = " Why: {why}"
             rules = "latest"
             events = "latest"
         "#;
+        let end = r#"
+            title = "End"
+            kind = "agent"
+            effort = "high"
+            line = "main"
+            task = "Close the work."
+            watches = ["closing"]
+
+            [kinds]
+            closing = "latest"
+        "#;
         let followed = "says = \"The owner said to follow the latest proposal\"\nkind = \"answered\"\n\
                         reads = [\"proposal\"]\nquestion = { name = \"follow\", asked_by = \"draft\", option = 1 }\n";
         let files = [
             ("lines/main.toml", ""),
             ("blocks/change.toml", "from = \"owner\"\n"),
             ("blocks/events.toml", "from = \"owner\"\n"),
+            ("blocks/closing.toml", "from = \"owner\"\n"),
             ("blocks/proposal.toml", ""),
             ("blocks/rules.toml", ""),
             ("blocks/notes.toml", "shown = true\n"),
@@ -217,10 +230,10 @@ why = " Why: {why}"
             ("tests/followed.toml", followed),
         ];
         let source = Source {
-            flow: "name = \"adopting\"\norder = [\"draft\", \"adopt\", \"keep\"]\n[limits]\nruns = 3\nreturns = 2\n\
-                   calls = 3\n"
+            flow: "name = \"adopting\"\norder = [\"draft\", \"adopt\", \"keep\", \"end\"]\n[limits]\nruns = 3\n\
+                   returns = 2\ncalls = 3\n"
                 .to_string(),
-            cells: [("draft", draft), ("adopt", adopt), ("keep", keep)]
+            cells: [("draft", draft), ("adopt", adopt), ("keep", keep), ("end", end)]
                 .iter()
                 .map(|(id, text)| (id.to_string(), text.to_string()))
                 .collect(),
