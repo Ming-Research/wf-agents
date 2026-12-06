@@ -263,7 +263,9 @@ fn the_items_that_could_start_come_in_the_order_of_what_waits_for_them_then_the_
     let (_dir, mut driver) = opened();
     let root = home(&mut driver, "trial");
     let other = home(&mut driver, "other");
-    let (a, _) = add(&mut driver, ("Write the greeting", "trial", "Greet."), &[root], &[]);
+    // The greeting stands under the item that uses it, so that the root reaches it by one way only.
+    let (x, x_work) = add(&mut driver, ("Use the greeting", "trial", "Use it."), &[root], &[]);
+    let (a, _) = add(&mut driver, ("Write the greeting", "trial", "Greet."), &[x], &[]);
     let (b, _) = add(&mut driver, ("Write the farewell", "trial", "Part."), &[root], &[]);
     let (d, _) = add(
         &mut driver,
@@ -271,7 +273,6 @@ fn the_items_that_could_start_come_in_the_order_of_what_waits_for_them_then_the_
         &[b],
         &[],
     );
-    let (x, x_work) = add(&mut driver, ("Use the greeting", "trial", "Use it."), &[root], &[a]);
     let waits = (Some("It waits for the greeting."), &[a][..]);
     let (p, _) = add_at(
         &mut driver,
