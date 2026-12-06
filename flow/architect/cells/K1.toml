@@ -5,7 +5,7 @@
 # `interrupts`.
 title = "Keep the items"
 kind = "agent"
-line = "architect"
+line = "project_architect"
 # As L1's. It runs for each thing that happens in the project, so each step up of its effort is paid many times a day.
 effort = "high"
 # As L1's: the architect lets on the next item when a slot comes free, which it could not do waiting for one itself.

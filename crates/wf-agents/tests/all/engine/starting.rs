@@ -578,20 +578,26 @@ fn the_engine_runs_the_flows_the_program_carries_in_the_order_named_and_says_its
         .expect("the deliver flow is listed");
     assert_eq!(deliver["cells"], serde_json::json!(["V1"]), "{deliver}");
     // Every flow named runs: an item is added as a root of each. Where the flow says its items stand at a root it is
-    // added, and where it does not it is refused for that alone, which only a flow the engine runs is.
+    // added, and where it does not it is refused for that alone, which only a flow the engine runs is. The background is
+    // written where the flow has one: the architect's root has none.
     for name in &flows {
-        let out = engine.command(&[
+        let shown = get_json(engine.port, &format!("/api/v1/flows/{name}"));
+        let blocks = shown["flow"]["blocks"].as_array().expect("the flow's blocks");
+        let background = blocks.iter().any(|block| block["name"] == "background");
+        let mut args = vec![
             "add",
             "--title",
             "Try it",
             "--flow",
-            name,
+            name.as_str(),
             "--project",
             "script",
             "--root",
-            "--write",
-            "background=What it is to try.",
-        ]);
+        ];
+        if background {
+            args.extend(["--write", "background=What it is to try."]);
+        }
+        let out = engine.command(&args);
         let (said, refused) = (
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr),

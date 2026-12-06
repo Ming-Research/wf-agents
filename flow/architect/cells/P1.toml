@@ -4,7 +4,7 @@
 # the system, not a file of the repository, so the question is this cell's own.
 title = "Draft the policy"
 kind = "agent"
-line = "architect"
+line = "project_architect"
 # As L1's: the owner reads every draft before it is followed.
 effort = "high"
 # As L1's: the architect's rounds wait for no slot of the project.
