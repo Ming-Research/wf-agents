@@ -184,6 +184,8 @@ export function faultWords(fault: Fault): string {
       return "A cell's when or requires has no keys: it says nothing that must hold.";
     case 'changedByWithoutSource':
       return `${w.block} says who changes what its source writes, but no source outside the work writes it.`;
+    case 'keyWithoutSource':
+      return `${w.block} says ${w.key}, how what its source writes is read, but no source outside the work writes it.`;
     case 'noteNotByPeople':
       return `${w.block} is a note, but people do not write it.`;
     case 'noteIsAChoice':

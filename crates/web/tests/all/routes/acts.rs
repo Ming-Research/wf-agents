@@ -328,14 +328,15 @@ async fn a_follow_an_unfollow_and_a_clear_are_taken_and_the_page_marks_what_is_n
 /// a reply, and the item's card shows the plan.
 pub(crate) fn trial_with_words() -> (flow::Compiled, service::Script) {
     // A cell that can be spoken to may ask, so the plan has its questions beside its words.
-    let questions = "from = \"answer\"\nshown = true\n\n[writes]\n\
+    let questions = "from = \"answer\"\nrecords_entries = true\ninterrupts = true\nshown = true\n\n[writes]\n\
         text = \"{question}, {version}: {option}, {does}.\"\n\
         asked = \"{question}, {version}: {ask}{options}{recommends}{waits}\"\n\
         asked_anew = \"{question}, {version} for {was}: {ask}{options}{recommends}{waits}\"\n\
         option = \" [{option}. {does}]\"\nrecommends = \" Recommends {option}.\"\nwaits = \" Waits.\"\n\
         goes_on = \" Goes on.\"\nwithdrawn = \"{question}, {version}: {was} withdrawn.{reason}\"\n\
         why = \" Why: {why}\"\n";
-    let words = "from = \"words\"\n\n[writes]\nowner = \"The owner: {words}\"\nreply = \"{reply}\"\n";
+    let words = "from = \"words\"\nrecords_entries = true\ninterrupts = true\n\n\
+                 [writes]\nowner = \"The owner: {words}\"\nreply = \"{reply}\"\n";
     let source = set(trial_flow(), "blocks/plan_questions.toml", questions);
     let source = set(source, "blocks/plan_words.toml", words);
     // The item's card shows the plan.

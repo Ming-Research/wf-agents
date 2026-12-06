@@ -9,6 +9,12 @@ name = "{cell}_questions"
 what = "The questions the cell asks the owner, each under its name, and the owner's answers to them. Each answer names the question, the version answered and the option chosen."
 from = "answer"
 shown = true
+# Each version is an entry beside those before it, and replaces none: a question asked, asked anew or withdrawn, and
+# an answer.
+records_entries = true
+# The owner's answer turns to the cell at once: it stops a round under way of a later cell, enters the cell where it
+# waits for its calls or for the answer, and is answered while the work is paused.
+interrupts = true
 words = '''
 `{cell}_questions`: what you ask the owner. Ask what your task tells you to, and otherwise only for what the owner alone
 can give: a fact or act, a defect no tool shows, or a choice whose option you take would go against a principle or

@@ -147,6 +147,8 @@ mod tests {
     /// The questions block a cell has its own of, written by the engine's source of answers, in these words.
     const QUESTIONS: &str = r#"
 from = "answer"
+records_entries = true
+interrupts = true
 shown = true
 
 [writes]
@@ -162,7 +164,8 @@ why = " Why: {why}"
 "#;
 
     /// The words block a cell has its own of, written by the engine's source of the owner's words.
-    const WORDS: &str = "from = \"words\"\n\n[writes]\nowner = \"The owner: {words}\"\nreply = \"{reply}\"\n";
+    const WORDS: &str = "from = \"words\"\nrecords_entries = true\ninterrupts = true\n\n\
+                         [writes]\nowner = \"The owner: {words}\"\nreply = \"{reply}\"\n";
 
     /// The drafting cell, which a change the owner asks for runs, and which asks the owner; the act's cell, which runs
     /// where the test `followed` holds, its condition, and writes the draft as the rules; a cell that keeps by the

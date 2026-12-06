@@ -76,7 +76,7 @@ fn judged() -> Compiled {
         ("blocks/merged.toml", "shown = true\n"),
         (
             "blocks/write_questions.toml",
-            "from = \"answer\"\n[writes]\n\
+            "from = \"answer\"\nrecords_entries = true\ninterrupts = true\n[writes]\n\
              text = \"{question}, {version}: {option}, {does}.\"\n\
              asked = \"{question}, {version}: {ask}{options}{recommends}{waits}\"\n\
              asked_anew = \"{question}, {version} for {was}: {ask}{options}{recommends}{waits}\"\n\
@@ -86,7 +86,8 @@ fn judged() -> Compiled {
         ),
         (
             "blocks/write_words.toml",
-            "from = \"words\"\n[writes]\nowner = \"The owner: {words}\"\nreply = \"{reply}\"\n",
+            "from = \"words\"\nrecords_entries = true\ninterrupts = true\n[writes]\n\
+             owner = \"The owner: {words}\"\nreply = \"{reply}\"\n",
         ),
     ];
     let write = r#"
