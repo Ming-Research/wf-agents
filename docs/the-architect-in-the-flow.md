@@ -1,0 +1,418 @@
+# The architect in the flow
+
+Each project gets an architect that runs in the engine, as a flow of its own, and keeps the project's items through its
+cells' inputs and outputs. It takes the place of the architect session that now runs beside the engine. This is the
+design, not yet built: part 1 is the flow and how the architect and the engine deal with each other, part 2 is the
+owner's page. The owner settled part 1 cell by cell; part 2 the assistant designed by common sense, as the owner asked,
+for the owner to tune once it is built. The work that builds a part takes it out of here and writes the decisions it
+makes true.
+
+The owner's assistant stays outside the engine (decision the-assistant-works-outside-the-engine): the owner and the
+assistant think designs through, build what the owner tunes by sight, and mend the system when it is down. Keeping the
+items is the architects' alone.
+
+## Why the architect moves into the engine
+
+Each project is to have its own architect (decision one-architect-for-each-project). Run as sessions beside the engine,
+six architects would bring six faults:
+
+1. Each session's context is put together by `architect/assemble.py` in the repository it starts in, so each project
+   would need an architect directory of its own, and every copy would have to be put together again whenever the rules
+   or the settings change. A checkout not brought up to date gave a session old rules once already. The engine already
+   puts together each agent's context from the project's declaration (`flow/agents/session.toml`): the project's
+   guide, its constitution, the tree's rules and the line's rules. That is what each architect needs.
+2. The engine cannot count what a session outside it spends, stop it, or show it on the page (Article 1), and what the
+   session does is no cell the owner can trace (Article 7).
+3. Each session keeps itself awake with a script around `wf-agents wait` that drops what it saw before; item #722 was
+   made to mend that.
+4. The architect's notebook is a file outside the system, which the owner reads only in git.
+5. The owner would talk with six sessions in six conversations.
+
+## What the old architect taught
+
+The engine ran an architect flow from 2026-10-28 to 11-06 (branch `old-main`, flow `architect`): 933 matters, 1,041
+item changes made and 832 revised. The owner stopped it on 11-10, when how a project moves still came mostly from his
+word, and the assistant had answered 27 of the engineers' 35 questions for him. This design keeps what worked and leaves
+out what went wrong:
+
+1. The owner wanted an architect that first understands the whole project, not one pushed only by events. Its first
+   agent cell, L1, reads the project and its policy at the start of every session.
+2. The policy kept drifting into the architect's own writing. Here P1 drafts a new policy only when one is asked for,
+   and it becomes the policy only once the owner answers that the work is to follow it.
+3. A base session forked for each matter forgot every matter before it and had to be given what came since, and the
+   queue and the base tangled into two paths the owner could not follow. Here one session runs until its context
+   reaches the limit, and there is no queue: the engine's data wake the cell, as they wake every cell.
+4. Triggers the assistant added unasked looped: re-planning after every ten reports made 10 of 20 base rereads, which
+   with the other added conditions cost $36.9. Here nothing runs the architect but a new version of a datum it watches
+   (principle a-cell-knows-only-its-data).
+5. Twenty-four states mixed the items' states with the architect's own. Here an item's state is the item's, and the
+   architect's state is only where its own work stands.
+6. The notebook had several sections and every cell wrote any of them; one section gathered 42 entries nobody handled.
+   Here the notes hold at most twenty lines, by rules that say what goes in and when it is deleted.
+7. The second eye, a check of each change that could lose something, is left out until a test shows a change it would
+   have stopped (principle locate-and-price-the-fix).
+
+## Part 1. The flow
+
+### One architect for each project
+
+Each project has one root item, on the flow `architect`: the project's architect is that item's work. The deliver
+items that are the project's roots today go under it, so that the root depends on them. A project has one root for
+now; the engine allows more on the flow `architect`, should one be needed later. The root is added with the project,
+paused, and the owner lets it on as he lets on any work. The root and its work stay for good. Every work held after the
+engine starts again is held the same way, the architect's too. An item that only items of other projects depend on,
+which today stands at a root of its own, stands under its project's root.
+
+### The cells
+
+```
+S1 Start -> L1 Learn the project -> P1 Draft the policy -> P2 The policy takes effect -> K1 Keep the items
+```
+
+A cell's id is its stage's initial and a number (principle cell-numbering): Start, Learn, Policy, Keep. The walk goes
+from the first cell and enters the first that has something new (decision the-walk-goes-from-the-first-cell), so a new
+session always runs L1 first, and while the policy is being changed, P1 and P2 stand before K1 and K1 does not run.
+
+**S1 Start** (engine). Run by `start`, which the engine writes once, as the owner first lets the root on. It waits for
+nothing: the root depends on every deliver item of the project, which never all end. It makes a read-only working
+directory at the head of main, with no branch, and writes `place`, which says where the directory is and at which
+commit of main. Before each new run of L1, P1 and K1, the engine fetches main and moves the directory to its head, with
+no merge and no commit, so that nothing piles up: a branch that took main in would gain a merge commit each time main
+moved, for as long as the architect runs.
+
+**L1 Learn the project** (agent). Run by `session`, which the engine writes each time it begins a new session of the
+architect's line, saying why: the first time, the context reached its limit, the guide changed, a round was stopped,
+the model changed. A new policy does not run it; it is given the latest. It is given the policy, the notes, `place` and
+`tree`. It may use `look`, and reads the code and the design tree with its own tools. It writes `notes` and
+`policy_change`. Its task:
+
+```
+Learn where the project stands before you keep its items. Ask `look` in one return for the project's `items`, what
+changed in the last seven days (`recent`), the open pull requests (`pulls`) and the observations no item has taken in.
+Read an item whole (`item`) where the list of items or the changes leave you unsure of it. Read the code and the design
+tree only where an item needs it. Then read the policy and the notes. Where the policy does not say what goes first or
+what can wait, or the items go against it, write in `policy_change` what should change and why. Check each line of the
+notes against the items: delete a line an item now holds or whose condition has passed, and hand in `notes` whole if
+you changed it.
+```
+
+Its `[do]` for `session`: "Do the whole task: this session holds nothing of the project yet."
+
+**P1 Draft the policy** (agent). Run by `policy_change`, by the owner answering its question with "do not follow", and
+by `p1_words`, the owner's words to it. It is given the policy, the notes, `policy_change` and its last
+`policy_draft`, and may use `look`. It writes `policy_draft`, the whole new policy in at most fifty lines; one question,
+which it waits for: whether the work is to follow this draft, with the options "follow" and "do not follow"; and its
+answers in `p1_words`. While the question waits, the work stays at P1 and K1 does not run. The policy is a datum of the
+system, not a file of the repository, so the question is P1's own and not one about a protected file. Its task:
+
+```
+Bring the policy up to date for what `policy_change` asks. Read the policy, and look at the items the change touches.
+Write in `policy_draft` the whole new policy: what goes first and what can wait for now, each with its reason, in at
+most fifty lines. Ask the owner, in a question you wait for, whether the work is to follow this draft. Where the owner
+answers no, or writes to you, change the draft as the owner says and ask again.
+```
+
+Its `[do]`: for `policy_change`, "Draft the policy anew for what it asks."; for `p1_questions`, "The owner answered no:
+change the draft as the owner's words say, and ask again."; for `p1_words`, "The owner wrote to you about the draft:
+answer, and change the draft where the owner asks."
+
+**P2 The policy takes effect** (engine). Run by a new `policy_draft` once P1's question on that draft is answered
+"follow". It writes that draft, as it is, as the new `policy`, saying which answer of the owner's it follows. The engine
+does it, not an agent, because copying a text exactly is what a program does without fault (principle
+mechanical-engine), and an engine step is a cell the owner sees on the chart (Article 7). An answer that takes the
+recommended option runs no cell (decision an-answer-that-changes-nothing-runs-no-cell), which is why the copy is not
+P1's to make.
+
+**K1 Keep the items** (agent). Run by `happened`, `talks`, `architects` and `policy`. It is given the policy and the
+notes, and what of those four it has not dealt with. It may use `look`, `act`, `query` and `version`. It writes `notes`
+and `policy_change`, and asks the owner no question: what concerns an item it writes in that item's talk, and a change
+of the policy goes through P1, so it never stops to wait for an answer. Its task:
+
+```
+Keep the project's items as the architect's rules say: their dependencies, their order, their content, and whether
+each starts or waits. Deal with each new thing you are given: the owner's words first, then a red main, then a work
+that waits, then the rest. Change items with `act`, and say why. Answer the owner in the talk of the item the words are
+about. Where the policy should change, write in `policy_change` what should change and why. Keep the notes by their
+rules, and hand them in whole when you change them.
+```
+
+Its `[do]`: for `happened`, "Deal with each new entry as the architect's rules say for it."; for `talks`, "The owner
+wrote in an item's talk, which comes with the item whole: read the item and the items it names, then answer in the
+talk, and change the items where the answer needs it."; for `architects`, "Another project's architect wrote to you:
+read the items it names, then act, and answer with `tell`."; for `policy`, "The policy changed: look at the items the
+change touches, and pause, let on or move them as the policy now says."
+
+The owner's words in an item's talk reach K1 with the item whole, given by the engine with the entry, so that K1 reads
+the item before it answers. On 2026-12-06, in the talk of #721, the architect answered the owner without reading the
+item, answered wrongly, and the owner had to tell it to look.
+
+### The data
+
+| Datum | Written by | What it is | What a round is given of it |
+| --- | --- | --- | --- |
+| `start` | the engine | the owner first let the root on | one version |
+| `place` | S1 | the architect's read-only directory | one version |
+| `session` | the engine | a new session of the line begins, and why | the latest |
+| `policy` | P2 | what goes first and what can wait for now, each with its reason | the latest; at most fifty lines |
+| `policy_change` | L1, K1 | what of the policy should change, and why | the latest |
+| `policy_draft` | P1 | the new policy, waiting for the owner's answer | the latest |
+| `p1_questions` | P1, the owner | P1's question and the owner's answer | those open, and the one answered since P1 last ran |
+| `p1_words` | the owner, P1 | what the owner and P1 say of the draft | the latest twenty |
+| `notes` | L1, K1 | the architect's notes | the latest; at most twenty lines |
+| `happened` | the engine | what in the project needs the architect, one entry each | the entries K1 has not dealt with |
+| `talks` | the engine | the owner's words in the talks of the project's items, the root's included, each with the item whole | the latest twenty |
+| `architects` | the engine | what other projects' architects said to this one | the latest twenty |
+| `tree` | the engine | the design tree's files that changed | the files that changed |
+
+A question is a tool for a decision, not a place to keep what was decided: once the owner answers, the architect
+writes what follows into an item, the notes or the policy, and the answered question is given no more and not shown on
+the root's window. The same holds of a talk: what is settled there goes where it belongs, and only the latest twenty
+messages are given.
+
+### What happened in the project
+
+The engine writes an entry of `happened` once, as the thing happens. K1 deals with it and says so in its return, and the
+entry is done; one it did not deal with stays new, and K1 is run again for it. Nothing is said a second time after a
+while, as `wf-agents wait` does for a session that might miss it: a cell's return is what says that a thing was dealt
+with. An act the engine knows the architect itself made writes no entry.
+
+| What happened | What K1 does |
+| --- | --- |
+| A work merged, by the engine or outside it | Narrows the items it delivered part of, and sees what its parent still lacks |
+| A study ended | Reads its conclusion and adds parts under the item that waited for it |
+| Every item an item's pause waited for ended | Reads the pause's reason and the item, and lets it on unless it is built in the session |
+| A work failed, or the engine judged it Stuck or Broken | Finds where it is stuck; changes the item where the item is at fault, otherwise tells the owner in its talk |
+| An engineer asked how to split a work (the question named `split`) | Adds the parts as items and answers the question |
+| A question to the owner was asked or asked anew | Reads the question and the work, and writes a remark |
+| An engineer or the engine added an observation | Takes it into an item, makes one, or leaves it, by the rules' section 7 |
+| Main went red; a nightly workflow failed or did not run | Makes an item to mend it, first of all |
+| An item of another project that one of this project's items depends on was cancelled | Sees whether this project's item can still be done |
+| A work's rounds went past the lines the engine draws from its cell's past rounds | Sees whether the item is too large or of the wrong scope |
+| A slot of the project came free while an item could start | Lets on the next item by the rules' section 9: the one that mends main first, then what the owner said comes first, then the one the most items wait for |
+
+### The notes
+
+The notes hold only what the architect must remember from one session to the next and that no item, item talk or the
+policy can hold: a promise it made to the owner or another architect that no item tracks, and something to look at
+again at a later moment that no pause or dependency of an item can say. They hold nothing about one item (that goes in
+the item's background, talk or pause), nothing of what goes first or waits (that is the policy, changed through P1), no
+rule, no state of items or works, and none of the owner's words or answers (those go where they belong). Each line says
+what it is, why it is kept and when it may be deleted. The notes hold at most twenty lines and are handed in whole. A
+line is deleted when its condition has passed or an item has taken it over; each rewrite checks every line; L1 checks
+every line against the items at the start of every session. These rules go into the architect's rules.
+
+### The session
+
+The architect's line is not compacted. When its context reaches the installation's limit, the engine begins a new
+session and writes `session`, so the line goes through L1 again: it reads the project, the policy and the notes, and K1
+then goes on with what is waiting. The line's file says so, and the engine begins a new session for that line at the
+limit instead of having the program compact it.
+
+### What the architect is given
+
+The system prompt of the architect's line is made as every line's is (`flow/agents/session.toml`): the project's guide,
+its constitution, the tree's rules, the line's rules and how a cell returns, and besides them the project's principles,
+whole. The line's rules are `general` and a new set, `architect`, which is the architect's rules (`architect/rules.md`
+today) moved into `flow/agents/rules/`, with what only a session beside the engine needed taken out, and the notes'
+rules added. Four rules that hold for every agent moved from `engineering` to `general` (on this branch): say whether a
+claim is a goal, a proposal, an implemented capability or a measurement on a given day; old material is evidence only;
+read the design tree first to learn why, and read a named address with `query` or git; a reference leads to its target
+and a cited passage supports the claim.
+
+`flow/agents/how_you_work_here.md`, which every agent is given, now tells only what an agent needs to read what it is
+given (on this branch), and nothing of the flow around it (principle an-agent-knows-only-its-task): what a block is,
+that each message gives a task and is answered by one return, what a message holds, and to work from what is new. Its
+last line says what the current directory is, by the line (`flow/agents/your_line.toml`): the worktree of the work's
+own branch, or, for the architect, the latest commit of main as each message arrives, on no branch.
+
+### The tools
+
+The architect deals with items all day, and `query` cannot give where a work stands, which the engine works out and
+does not store, nor read talks and remarks, which are hidden from agents; putting an item together by SQL takes several
+rounds and goes wrong, which is why `version` was added. So the architect has two tools of its own, asked for in the
+return like every tool (decision tools-are-asked-for-in-the-return), and `query` stays for what they do not cover. A
+view is made only for what the engine works out or what `query` cannot read, never for a plain read of the records.
+
+- `look` only reads; `act` changes items, and each act is kept with the architect of the project, the round, and why.
+- A return holds at most one `act` batch; a second is refused. The `look`, `query` and `version` requests of the same
+  return run after the batch, and see what it made. A `look` request holds at most ten views.
+- What `look` gives is worked out by the engine at that moment, by the same code as the page. What the engine does not
+  know is said as not known, never as none or as normal.
+- Bounds are in bytes, as every tool's are; one return's views come to at most 96 KB, and a view past the total is not
+  run and is named. A cut says how much is left and how to ask for it.
+- Each result begins with the moment it was worked out, and a time is written as a moment with how long ago it was.
+- Talks and remarks are given of the project's own items only; a search of another project reads titles and
+  backgrounds.
+
+| View | What it gives, in order | Bound |
+| --- | --- | --- |
+| `item #n` | The head: number, title, project, level, flow, tags, who added it and when. Now: the cell its work is at, what it waits for and from whom, since when; a pause's author, reason, the items it waits for, since when; an end, when, how and why. The background's latest version whole, with its number and writer. The other blocks: name, versions, size, writer. The items it depends on and those that depend on it, one line each, other projects' marked. Open questions: name, version, what is asked, options, recommendation, remark, age. The latest ten talk messages, numbered, each at most 1,500 bytes. Its course: added, changed, paused, let on, written, merged, cancelled, with when, who and why, the latest twenty. Its pull request and the files its work changed. The latest ten runs: cell, end, the first line of why, how many rounds and calls went past the engine's lines, cost and time | 32 KB; each part continues on request, as `item #n talk <from>` |
+| `items [#n]` | The project's tree from its root, or from #n: one line an item, indented by depth, with its state (the cell it runs at, what it waits for, paused with the first 80 characters of its reason and for how long, not begun), how long it has been still, and a mark where a round went past the engine's lines. Ended items are counted on their parent's line; a deliver item's line gives its progress: merged, open, and Stuck or Broken. An item several wait for is drawn once and pointed to elsewhere; other projects' items are marked | 48 KB, the deepest levels folded past it; Whitefoot's 142 open items come to about 34 KB, worked out from a recorded list |
+| `recent [days]` | What happened in those days, newest first, one line each: when, which item, what (added under which, changed, paused, let on, merged, merged outside, study ended, cancelled, reopened), who, and the first 160 characters of why; seven days unless told | 24 KB, continued from a moment |
+| `startable` | The items that could be let on now, in the order of the rules' section 9: level, how many items not paused wait for it, how long since added, the pause's reason; then the project's slots and how many are free, and the works going on, each with its cell and the files it changed | 16 KB |
+| `search <text>` | Matches in titles, backgrounds, reasons given for changes, the project's talks and observations, one line each with 100 characters either side; the project's items not ended unless told | 16 KB, with the total |
+| `observations [tag or On]` | The observations no item has taken in, newest first: number, title, tags, who reported it, the first three lines; given a number, that observation whole | 16 KB |
+| `text #n <block> [version]` | A block of an item whole, the latest unless told, with its version, writer and time | 48 KB a piece, continued on request |
+| `pulls` | The project's open pull requests: number, title, branch, the item that continues it (by the work's own pull request, or by the item's `continues`), how long still; then the project's branches on GitHub with no pull request and no item, with their last commit. The branches are read once a project and kept, as the pull requests are | 16 KB |
+| `main` | Main's head; red, or not known since a commit, and green only where a reading on the head says so; when red, the failing tests, the merges between the last passing head and the first failing one (a range, not one merge), and the works waiting for main; each nightly workflow's latest run, its result and failed jobs | 16 KB |
+| `owner` | What in the project waits on the owner, from the one list the page counts: questions, works held, protected changes, cells at their limits, works held after a restart | 16 KB |
+
+The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, `follow`, `remark`, `answer_split`,
+`talk`, `observe`, `observations`, `tell`, `close_pull`.
+
+- `add` gives a title, level, flow, the item it goes under, background, tags and what it continues, and may pause it
+  with a reason and the items it waits for; an item is added paused, and a deliver item is let on by a `resume` in the
+  same batch. `change` changes the title, background, level, tags, dependencies, the main dependency, what it continues,
+  or ends it as merged outside the engine by a pull request. `resume` keeps a reason (an engine change). `remark` names
+  the question and its version; `talk` names the item and the latest message read; `answer_split` answers only the
+  engineer's question named `split`; `close_pull` closes a pull request with a reason, which GitHub can undo.
+- An `add` may carry a label (`"as": "a"`); later acts of the batch name the new item by it, and the result says which
+  number each label got.
+- The acts of a batch share one reason, which is kept as the reason of each act that keeps one; a pause also has its own
+  words on what it waits for. A batch is all done or none, and every refusal is said at once, with the engine's
+  warnings, such as an item with more open children than `items.children_warn`.
+- The loop carries a batch out in one step, as it does `fork`, and keeps the batch and its result under the call that
+  asked for it, in the same store transaction as its changes, so that a call given again after a stop gets the same
+  result and nothing is done twice (principle effects-known-as-done).
+- An act reaches only the project's own items. On the root it may only say something in the talk and add or remove the
+  deliver items under it; pausing, cancelling or writing the root's background is refused. Of another project's item it
+  may only make an item of its own depend on it, never take it as that item's main dependent. It adds no item on the
+  flow `architect`.
+- It cannot merge, install, change the settings, answer a question to the owner other than `split`, let a protected
+  change merge, let on a work the engine held (after a restart or at a limit), unfollow an item or clear what is new.
+
+### Slots
+
+Each project has its own number of slots, set by the owner in the installation's settings; there are no slots shared by
+every project, so the projects do not compete. Within a project the architect sets the order: when one of the
+project's slots comes free, K1 lets on the next item by the rules' section 9, and the rest stay paused. A deliver item
+takes no slot.
+
+### What grows for as long as the architect runs
+
+The root and its work stay for good, so whatever grows with each round, message or event has a live part with an upper
+bound, which is all that a round is given, a new session is filled with and a look at the page reads at first; what
+passes out of it is kept in the store and read only when someone asks for what came earlier. The bounds of what a round
+is given are in the data's table above; the page's are in part 2.
+
+- The work's records: the engine reads a work's whole records each time it decides what runs next, which is a defect of
+  the engine, being mended by #724, which has a decision read only the records it uses.
+- Tool results: a tool's result is kept whole only where it brings in what the store does not hold (`run_tests`,
+  `fork`). What the engine works out from its own records (`query`, `version`, `look`) is not kept again: the records
+  keep what was asked and when. This holds for every work, not only the architect's.
+- How fast the store grows for an architect is measured on the test installation before the real one.
+
+### What is not the architect's
+
+What is the whole system's, such as the engine or GitHub being down, an account's limit spent or a token lost, is not
+any architect's: the owner and the assistant see it on the page and mend it, since an architect in the engine stops
+when the engine does.
+
+### What the engine changes
+
+1. A root on the flow `architect`, one for each project, under which the project's deliver items stand; the check that
+   an item has a parent of its project counts it.
+2. `session`, written as the architect's line begins a new session; a line's file that says so begins a new session at
+   the installation's limit instead of being compacted.
+3. The data `happened`, `talks` (with the item whole) and `architects`, written for each project.
+4. The tools `look` and `act`, carried out in the loop as `fork` is; the summary and plan code they share with the page
+   moved below `service`, or given to the loop through an interface (principle dependencies-one-way).
+5. A kind of actor for the architect of a project, with its run and call.
+6. A reason kept with a `resume`.
+7. Slots for each project in the settings, in place of the slots shared by every project.
+8. P2's act: write a draft as the policy.
+9. The working directory that follows main, with no branch, and `follows_main` in `your_line.toml`.
+10. Tool results kept only for tools that bring in what the store does not hold.
+11. Talks and remarks readable by the architect's line of the item's project, and given in bounds: the open questions
+    and those answered since the cell last ran; the latest twenty talk messages.
+12. The architect's rules as a line's rules in `flow/agents/rules/`, where what they say of the roots changes: the few
+    things the project delivers are deliver items under the project's root.
+13. The engineer's question that asks how to split a work named `split` in D1, a change of `flow/` that the owner
+    approves when it is made.
+
+## Part 2. The page
+
+### The item window, by flow
+
+The item window keeps its four tabs. The Work, Step and Usage tabs are the same for every flow. The Item tab shows what
+the item's flow names, in the order it names it: each flow says in its `card` which of its data stand there, and, beside
+the data, which of a few parts the page knows of every work: what the work does now, the rounds it ran with what each
+did, and the item's talk. So the page names no flow and no cell (principle engine-knows-no-cell), and a flow whose work
+is not one change gets an Item tab fit for it. The engineer's and the study's Item tab stay as they are.
+
+### The architect's Item tab
+
+The project's root item opens like any item, and its Item tab shows, in this order:
+
+1. **What it does now**: the round under way and what it deals with, or, between rounds, that it waits for something
+   new, or what it waits on the owner for.
+2. **What it did**: its rounds, newest first, one line each: what it dealt with and what it did, each act with the item
+   it changed as a link and the reason it gave. What it said to another project's architect, and what that architect
+   said to it, stands in the round that dealt with it. A line opens to the round as the Step tab shows it.
+3. **Policy**: the policy as it stands, with who wrote it and when, the earlier versions folded, each with what changed;
+   while P1 waits, its draft, its question and the owner's words to it (`p1_words`), with a box that keeps what was
+   typed (principle typed-words-are-kept). Answered questions are not shown.
+4. **Talk**: the root's talk, as every item's talk is drawn, with the box to write in.
+
+What grows is shown by its live part first, with the earlier a press away. On the Console the root stands at the left
+of the project's tree, its card saying the architect's state in a few words and counting what it waits on the owner for.
+
+### The other items' windows
+
+- An item's talk stays in its Architect section; its answers now come from the project's architect.
+- The item's record of changes, which the engine keeps and the page does not show yet, is shown, each change with who
+  made it and why, so that the owner reads the architect's changes where they happened.
+- The architect's remark on a question stays where it is.
+
+### The settings
+
+The Settings view gives each project's number of slots beside the project, where the one number for every project stood
+before.
+
+### Counts, and the Flow and Works views
+
+P1's question is counted in the one count of what waits on the owner, and the architect's unread messages in the blue
+number, as every cell's are (principle one-count-of-what-waits). The flow `architect` is drawn on the Flow view as every
+flow is; on the Works view the architect's work is a row like any other.
+
+## Testing it
+
+The architect is built in the owner's session, beside a test installation, and tuned there before it is installed:
+
+- a data directory of its own, apart from `wf-agents-data`, with a new store, its own port and page, and the engine
+  built from the branch the work is on;
+- two small test projects, local git repositories with no GitHub, so that two architects can talk;
+- cases run one by one, the owner watching: an architect let on with no policy asks for one; the owner asks in an
+  item's talk and the architect reads the item first; a work merges and the architect narrows its item and lets the
+  next one on when a slot comes free; a question comes and the architect writes a remark; an engineer asks how to split
+  a work; one architect needs an item of the other project; the owner has the policy changed and the architect moves
+  items for it; the context reaches its limit and a new session goes through L1.
+
+## The order of building
+
+1. The flow's files: the flow `architect`, its cells, data and line, the rule sets, the tools.
+2. The engine's changes listed in part 1.
+3. The test installation, and the cases above.
+4. The page.
+5. The real installation: each project's root added over its deliver items, its architect let on with a policy the
+   owner settled, and the architect session, `assemble.py`, the notebook and the script around `wait` taken away. The
+   changes of the architect's rules on pull request 695 go into the `architect` rule set, and that pull request is then
+   closed.
+
+## Decisions this changes
+
+- agents-read-the-records-by-one-query: the architect also has `look`, and a view is made only for what the engine
+  works out or what `query` cannot read.
+- the-stores-comments-are-what-agents-are-told: its rejected line on a layer of views for agents gives way to that rule,
+  and the words of the views are counted.
+- who-did-an-act-is-kept-with-it and a-request-names-who-makes-it: the architect of a project is a maker of acts.
+- a-session-is-compacted-at-the-installations-number: the architect's line begins a new session at the limit.
+- an-items-talk-is-the-owners-and-the-architects-alone: the talk is given to the architect's line of the item's project,
+  and to no other agent.
+- a-talk-message-is-given-within-a-bound: the talk part of `item` keeps its bound.
+- a-tools-result-is-kept-whole-and-given-cut: only the results of tools that bring in what the store does not hold are
+  kept.
+- slots-in-the-scheduler: slots are counted for each project.
+- no-flow-of-the-engine-plans-the-work: replaced by an architect flow for each project.
+- one-architect-for-each-project: each project's architect is the work of the project's root item.
+- an-item-needs-a-parent: a root is an item on the flow `architect`, one for each project for now.
