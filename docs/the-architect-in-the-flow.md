@@ -2,10 +2,10 @@
 
 Each project gets an architect that runs in the engine, as a flow of its own, and keeps the project's items through its
 cells' inputs and outputs. It takes the place of the architect session that now runs beside the engine. This is the
-design, not yet built: part 1 is the flow and how the architect and the engine deal with each other, part 2 is the
-owner's page. The owner settled part 1 cell by cell; part 2 the assistant designed by common sense, as the owner asked,
-for the owner to tune once it is built. The work that builds a part takes it out of here and writes the decisions it
-makes true.
+design: part 1 is the flow and how the architect and the engine deal with each other, part 2 is the owner's page. The
+owner settled part 1 cell by cell; part 2 the assistant designed by common sense, as the owner asked, for the owner to
+tune as he uses it. Both parts are built, but for what "What the engine changes" lists at the end of part 1; "The order
+of building" says which steps are left. The work that builds a part writes the decisions it makes true.
 
 The owner's assistant stays outside the engine (decision the-assistant-works-outside-the-engine): the owner and the
 assistant think designs through, build what the owner tunes by sight, and mend the system when it is down. Keeping the
@@ -281,10 +281,10 @@ view is made only for what the engine works out or what `query` cannot read, nev
 
 | View | What it gives, in order | Bound |
 | --- | --- | --- |
-| `item #n` | The head: number, title, project, level, flow, tags, who added it and when. Now: the cell its work is at, what it waits for and from whom, since when; a pause's author, reason, the items it waits for, since when; an end, when, how and why. The data its flow's card shows, the background first, each latest version whole, with its number and writer. The other blocks: name, versions, size, writer. The items it depends on and those that depend on it, one line each, other projects' marked. Open questions: name, version, what is asked, options, recommendation, remark, age. The latest ten talk messages, numbered, each at most 1,500 bytes. Its course: added, changed, paused, let on, written, merged, cancelled, with when, who and why, the latest twenty. Its pull request and the files its work changed. The latest ten runs: cell, end, the first line of why, how many rounds and calls went past the engine's lines, cost and time | 32 KB; each part continues on request, as `item #n talk <from>` |
+| `item #n` | The head: number, title, project, level, flow, tags, who added it and when. Now: the cell its work is at, what it waits for and from whom, since when; a pause's author, reason, the items it waits for, since when; an end, when, how and why. The data its flow's card shows, the background first, each latest version whole, with its number and writer. The other blocks: name, versions, size, writer. The items it depends on and those that depend on it, one line each, other projects' marked. Open questions: name, version, what is asked, options, recommendation, remark, age. The latest ten talk messages, numbered, each at most 1,500 bytes. Its course: added, changed, paused, let on, written, merged, cancelled, with when, who and why, the latest twenty. Its pull request; the files its work changed are not known to the view, which reads no work's repository. The latest ten runs: cell, end, the first line of why, how many rounds and calls went past the engine's lines, cost and time | 32 KB; each part continues on request, as `item #n talk <from>` |
 | `items [#n]` | The project's tree from its root, or from #n: one line an item, indented by depth, with its state (the cell it runs at, what it waits for, paused with the first 80 characters of its reason and for how long, not begun), how long it has been still, and a mark where a round went past the engine's lines. Ended items are counted on their parent's line; a deliver item's line gives its progress: merged, open, and Stuck or Broken. An item several wait for is drawn once and pointed to elsewhere; other projects' items are marked | 48 KB, the deepest levels folded past it; Whitefoot's 142 open items come to about 34 KB, worked out from a recorded list |
 | `recent [days]` | What happened in those days, newest first, one line each: when, which item, what (added under which, changed, paused, let on, merged, merged outside, study ended, cancelled, reopened), who, and the first 160 characters of why; seven days unless told | 24 KB, continued from a moment |
-| `startable` | The items that could be let on now, in the order of the rules' section 9: level, how many items not paused wait for it, how long since added, the pause's reason; then the project's slots and how many are free, and the works going on, each with its cell and the files it changed | 16 KB |
+| `startable` | The items that could be let on now, by how many items not paused wait for each, then the earliest added: level, how many items not paused wait for it, how long since added, the pause's reason. The order the owner gave and which item mends a red main are not known to the view, which says so. Then how many paused items wait for items not ended, whether main is red, the project's slots and how many are free, and the works going on, each with what it does now; the files each changed are not known to the view | 16 KB |
 | `search <text>` | Matches in titles, backgrounds, reasons given for changes, the project's talks and observations, one line each with 100 characters either side; the project's items not ended unless told | 16 KB, with the total |
 | `observations [tag or On]` | The observations no item has taken in, newest first: number, title, tags, who reported it, the first three lines; given a number, that observation whole | 16 KB |
 | `text #n <block> [version]` | A block of an item whole, the latest unless told, with its version, writer and time | 48 KB a piece, continued on request |
@@ -395,8 +395,8 @@ of the project's tree, its card saying the architect's state in a few words and 
 ### The other items' windows
 
 - An item's talk stays in its Architect section; its answers now come from the project's architect.
-- The item's record of changes, which the engine keeps and the page does not show yet, is shown, each change with who
-  made it and why, so that the owner reads the architect's changes where they happened.
+- The item's record of changes, which the engine keeps, is shown, each change with who made it and why, so that the
+  owner reads the architect's changes where they happened.
 - The architect's remark on a question stays where it is.
 
 ### Counts, and the Flow and Works views
@@ -420,10 +420,10 @@ The architect is built in the owner's session, beside a test installation, and t
 
 ## The order of building
 
-1. The flow's files: the flow `architect`, its cells, data and line, the rule sets, the tools.
+1. The flow's files: the flow `architect`, its cells, data and line, the rule sets, the tools. Built.
 2. The engine's changes listed in part 1.
 3. The test installation, and the cases above.
-4. The page.
+4. The page. Built, for the owner to tune as he uses it.
 5. The real installation: each project's root added over its deliver items, its architect let on with a policy the
    owner settled, and the architect session, `assemble.py`, the notebook and the script around `wait` taken away.
    Pull request 695, whose changes of the architect's rules are in the `architect` rule set, is then closed.
