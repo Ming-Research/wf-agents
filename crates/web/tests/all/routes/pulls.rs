@@ -20,6 +20,7 @@ fn open(number: u64, title: &str, draft: bool) -> OpenPull {
         number,
         title: title.to_string(),
         url: format!("https://github.com/o/r/pull/{number}"),
+        branch: format!("pull-{number}"),
         draft,
         updated: crate::routes::START - 3_600_000,
     }

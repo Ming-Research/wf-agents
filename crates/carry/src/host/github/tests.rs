@@ -1044,6 +1044,35 @@ async fn a_pull_request_closed_on_github_fails_the_round() {
     assert_eq!(hub.opened(), 1, "no second pull request is opened");
 }
 
+// The branches the host says GitHub has are every branch of the repository, each with the commit it is at, in the
+// order of their names, but main and the branches calls of `run_tests` push to: a work's branch its check pushed, and a
+// branch a person pushed. A list git cannot get is an `Err` with its words, never none. Fails where main or a call's
+// branch is listed, or where a branch is given at another commit than GitHub's.
+#[tokio::test]
+async fn the_branches_on_github_are_listed_with_their_commits_but_main_and_the_branches_of_calls() {
+    let hub = Hub::new();
+    assert_eq!(hub.host.branches().await, Ok(Some(Vec::new())), "GitHub has main alone");
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.verdict(&head).await.unwrap().unwrap();
+    let main = hub.main_on_github();
+    run(&hub.github().bare, &["branch", "a-feature", &main]);
+    run(&hub.github().bare, &["branch", "wf-try/work-1-0a1b2c3d/call-2", &main]);
+    assert_eq!(
+        hub.host.branches().await,
+        Ok(Some(vec![
+            ("a-feature".to_string(), main),
+            (hub.place().branch, hub.pushed()),
+        ]))
+    );
+    let elsewhere = Hub::new().with(|config| config.url = "/no/such/repository".to_string());
+    let refused = elsewhere.host.branches().await.expect_err("git cannot list them");
+    assert!(
+        refused.starts_with("the branches could not be listed on GitHub: "),
+        "{refused}"
+    );
+}
+
 // What the host says of its open pull requests is the open ones of the repository, whatever their branch, as a person
 // lists them: one closed is gone from it, and a list GitHub refuses is an `Err` with its words, never none.
 #[tokio::test]
@@ -1060,6 +1089,7 @@ async fn the_open_pull_requests_are_the_open_ones_and_a_list_github_refuses_is_s
             number: 1,
             title: "Greet the user".to_string(),
             url: "https://github.example/pull/1".to_string(),
+            branch: kept[0].branch.clone(),
             draft: kept[0].draft,
             updated: kept[0].updated,
         }]))

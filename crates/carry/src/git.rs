@@ -71,6 +71,17 @@ pub fn place(data: &Path, tag: &str, work: WorkNumber) -> Place {
     }
 }
 
+/// The work whose branch this is, as the installation of this tag names its works' branches ([`place`]); none for a
+/// branch of any other name, another installation's works' included.
+pub(crate) fn work_of(name: &str, tag: &str) -> Option<WorkNumber> {
+    let number = name.strip_prefix(BRANCH_PREFIX)?.strip_suffix(tag)?.strip_suffix('-')?;
+    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    // default: a number too large for a work's is no work's, as no work is numbered so.
+    number.parse().ok().map(WorkNumber)
+}
+
 /// Whether the name is one the engine gives a work's branch, `work-<the work's number>-<an installation's tag>`, of any
 /// installation: a branch of that name is a work's, and what is on it is not the engine's to close.
 pub fn is_a_works_branch(name: &str) -> bool {

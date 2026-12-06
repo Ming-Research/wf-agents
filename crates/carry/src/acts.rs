@@ -407,6 +407,26 @@ impl<H: Host> Rounds for Acts<H> {
         Box::pin(self.inner.host.open_pulls())
     }
 
+    // The acts keep one project's repository, whatever name the loop asks by; a branch named as this installation names
+    // a work's is that work's.
+    fn branches(&self, _: &str) -> Pin<Box<dyn Future<Output = service::BranchesSaid> + Send + '_>> {
+        Box::pin(async move {
+            let tag = &self.inner.tag;
+            let listed = self.inner.host.branches().await;
+            listed.map(|listed| {
+                listed.map(|listed| {
+                    (listed.into_iter())
+                        .map(|(name, commit)| service::HostBranch {
+                            work: git::work_of(&name, tag),
+                            name,
+                            commit,
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+        })
+    }
+
     fn changes(&self, of: OfWork) -> Pin<Box<dyn Future<Output = Result<Option<Changes>, String>> + Send + '_>> {
         Box::pin(async move {
             let inner = &self.inner;
@@ -2173,6 +2193,10 @@ pub(crate) mod tests {
             self.fake.open_pulls().await
         }
 
+        async fn branches(&self) -> Result<Option<Vec<(String, String)>>, String> {
+            self.fake.branches().await
+        }
+
         async fn main_pulls(
             &self,
             commits: &[String],
@@ -3571,6 +3595,42 @@ pub(crate) mod tests {
         // Main moved by that very merge: the commit checked does not hold it.
         let again = merge(&host, &branch(&place), Some(&checked), &lock, &mut Stop::never()).await;
         assert_eq!(again, Ok(merged));
+    }
+
+    // The acts say the branches the host keeps apart from the local repository, each with the work it is the branch of
+    // where its name is the one this installation gives that work's branch; and none where the host keeps none, as the
+    // local repository. Fails where another installation's work's branch is taken for this one's work.
+    #[tokio::test]
+    async fn the_acts_say_the_hosts_branches_each_with_the_work_this_installation_names_it_for() {
+        let repo = Repo::new("true");
+        let host = Arc::new(Fake::new("main"));
+        let acts = Acts::new(
+            host.clone(),
+            repo.project.clone(),
+            repo.data.clone(),
+            "0a1b2c3d".to_string(),
+            words(),
+        );
+        assert_eq!(acts.branches("any").await, Ok(None), "the host keeps none");
+        host.branches_are(&[
+            ("a-feature", "c1"),
+            ("work-12-0a1b2c3d", "c2"),
+            ("work-12-ffffffff", "c3"),
+        ]);
+        let said = (acts.branches("any").await)
+            .expect("the host says")
+            .expect("it keeps branches");
+        let works: Vec<(&str, &str, Option<WorkNumber>)> = (said.iter())
+            .map(|branch| (branch.name.as_str(), branch.commit.as_str(), branch.work))
+            .collect();
+        assert_eq!(
+            works,
+            [
+                ("a-feature", "c1", None),
+                ("work-12-0a1b2c3d", "c2", Some(WorkNumber(12))),
+                ("work-12-ffffffff", "c3", None),
+            ]
+        );
     }
 
     #[tokio::test]

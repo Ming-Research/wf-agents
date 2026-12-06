@@ -128,6 +128,7 @@ impl Rounds for Scripted {
                 number: pull.number,
                 title: pull.title.clone(),
                 url: format!("https://host.example/pull/{}", pull.number),
+                branch: pull.branch.clone(),
                 draft: pull.draft,
                 updated: pull.updated,
             })

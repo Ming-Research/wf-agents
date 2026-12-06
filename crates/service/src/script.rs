@@ -162,6 +162,8 @@ pub struct PullScript {
     pub project: String,
     pub number: u64,
     pub title: String,
+    /// The branch its head is on.
+    pub branch: String,
     #[serde(default)]
     pub draft: bool,
     /// When it was last updated, in milliseconds since 1970.
