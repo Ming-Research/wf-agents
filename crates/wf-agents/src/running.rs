@@ -204,6 +204,18 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 },
             },
         };
+        // The tool `act`, whose batches the loop makes with the driver it holds, where the files beside the flows have
+        // it: the items it adds and changes are checked against the installation's levels. A script reads no tool's
+        // file, and its engine has no such tool.
+        let acting: Option<Arc<service::Acting>> = match &with {
+            Read::Script(_) => None,
+            Read::Settings(_, beside, _) => (beside.tools.get(driver::batch::ACT)).map(|tool| {
+                Arc::new(service::Acting {
+                    tool: tool.clone(),
+                    levels: levels.clone(),
+                })
+            }),
+        };
         // What `wf-agents wait` goes by: the settings' table, or, for a script, which has no settings, what the
         // settings take where the table is left out.
         let (again, turn, queued, machine) = match &with {
@@ -276,6 +288,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             }
         };
         carriers.views = views;
+        carriers.acting = acting;
         // Each flow the engine starts with: the page says what an agent is sent from its files, and its version beside
         // the files it reads.
         let installed: Vec<(String, Arc<Compiled>)> = (flows.iter())
