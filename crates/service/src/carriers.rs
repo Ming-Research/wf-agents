@@ -1057,6 +1057,10 @@ pub struct Carriers {
     /// What works out the views of the tool [`LOOK`], which the loop answers a call of with. With none, a call of it is
     /// given to the tools like any other, which have no such tool.
     pub views: Option<Arc<dyn Views>>,
+    /// The tool `act` ([`driver::batch::ACT`]) as the words beside the flows say it, with the levels the items it adds
+    /// and changes are checked against: the loop makes a call's batch with the driver it holds. With none, a call of it
+    /// is given to the tools like any other, which have no such tool.
+    pub acting: Option<Arc<crate::Acting>>,
 }
 
 impl Carriers {
@@ -1729,6 +1733,7 @@ mod tests {
             tests_tool: None,
             fork_tool: None,
             views: None,
+            acting: None,
         }
     }
 

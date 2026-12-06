@@ -315,7 +315,8 @@ is given are in the data's table above; the page's are in part 2.
 - Tool results: a tool's result is kept whole only where it brings in what the store does not hold (`run_tests`,
   `fork`), as decision a-tools-result-is-kept-whole-and-given-cut says. What the engine works out from its own records
   is not kept again: the records keep what was asked and when. `query`, `version` and `look` say so in their files
-  (`kept = false`).
+  (`kept = false`). The result of `act` is kept: it says what its batch made, or every refusal, as they stood when the
+  batch was made, which no later reading of the records gives, and a call whose result was not kept would be made again.
 - How fast the store grows for an architect is measured on the test installation before the real one.
 
 ### What is not the architect's
@@ -328,8 +329,8 @@ when the engine does.
 
 1. The entries of `happened` for a red main, a nightly workflow that failed or did not run, an observation the engine
    added, and a round that went past the lines the engine draws from its cell's past rounds, told as the round ends.
-2. The tools `look` and `act`, carried out in the loop as `fork` is; the summary and plan code they share with the page
-   moved below `service`, or given to the loop through an interface (principle dependencies-one-way).
+2. Of the tool `act`, whose batch the loop makes with the driver it holds, the acts `tell`, `observe`, `observations`
+   and `close_pull`.
 
 ## Part 2. The page
 

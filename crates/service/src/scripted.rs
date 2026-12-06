@@ -77,6 +77,7 @@ impl Scripted {
             tests_tool: None,
             fork_tool: None,
             views: None,
+            acting: None,
         }
     }
 

@@ -40,6 +40,8 @@
 //! go on at once is what the carriers say of the project as the loop opens ([`Carriers::slots`]), and then what the
 //! owner last set of it ([`Handle::set_slots`]), which the driver takes at once; it gives no more.
 //!
+//! - `act_tool`: the tool `act`, a batch of acts on a project's items, which the loop makes with the driver it holds
+//!   as the call is handed out, before the other calls handed out with it.
 //! - `carriers`: the interfaces, what each is given, and how it says what came of it.
 //! - `clock`: the clock, read by the loop alone.
 //! - `levels`: the levels of the items, which choose what their agents' rounds run on.
@@ -51,6 +53,7 @@
 #[macro_use]
 extern crate test_support;
 
+mod act_tool;
 mod carriers;
 mod clock;
 mod fork_tool;
@@ -74,6 +77,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 pub use work::Actor;
 use work::{Ask, Halt, RanOn, Time};
 
+pub use act_tool::Acting;
 pub use carriers::{
     Account, Back, BranchesSaid, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings, FileChanged, Fork,
     ForkBegins, ForkFailed, ForkLeft, Forked, Heard, HostBranch, HostRead, Hosting, KeptTokens, LOOK, Login, Mark,
@@ -130,6 +134,9 @@ pub struct Service {
     held_events: BTreeMap<WorkNumber, Vec<Event>>,
     /// Whether the engine added an observation while the loop took what it takes now, which whoever listens is told.
     observed: bool,
+    /// Whether a batch of the tool `act` changed the items while the loop took what it takes now, which whoever listens
+    /// is told.
+    acted: bool,
     /// The lock every handle takes to add an account.
     adding: Arc<tokio::sync::Mutex<()>>,
     /// The usage limit of each account that stands, as last told to whoever listens: told again once it changed.
@@ -586,6 +593,7 @@ impl Service {
             held_back: BTreeMap::new(),
             held_events: BTreeMap::new(),
             observed,
+            acted: false,
             adding: Arc::default(),
             limits,
             forking: Arc::default(),
@@ -1504,10 +1512,18 @@ impl Service {
         Ok((todos, acted))
     }
 
-    /// Hands out what is to be done, and gives the driver what the loop answers itself, until nothing is left.
+    /// Hands out what is to be done, and gives the driver what the loop answers itself, until nothing is left. A batch
+    /// of the tool `act` is made before every other call handed out with it, so that the reads a return asks beside
+    /// its batch, `look`, `query` and `version`, see what the batch made.
     fn hand(&mut self, now: Time, todos: Vec<Todo>) -> Result<(), Fault> {
-        let mut queue = VecDeque::from(todos);
+        let (batches, others): (Vec<Todo>, Vec<Todo>) = todos.into_iter().partition(is_batch);
+        let mut queue = VecDeque::from(batches);
+        queue.extend(others);
         while let Some(todo) = queue.pop_front() {
+            if let Some(todos) = self.act_call(now, &todo)? {
+                queue.extend(todos);
+                continue;
+            }
             // A ping runs beside no round of its line and no letting go of what its work holds: these wait for the
             // pings that hold them to end, and a round stopped before it was given is not given. Everything else
             // is done beside it.
@@ -1854,6 +1870,17 @@ impl Service {
                         result: self.carriers.halts.withdrawn.clone(),
                     }));
                 }
+                // A batch is made as its call is handed out, and kept with its result, so a call with no result made
+                // nothing: it is answered as withdrawn here, and nothing of it is made.
+                Some(Halt::Asked(Ask::Tool { name, .. }))
+                    if name == driver::batch::ACT && self.carriers.acting.is_some() =>
+                {
+                    let answered = records.done.iter().any(|done| done.halt == *call);
+                    return Ok((!answered).then(|| Event::Done {
+                        halt: *call,
+                        result: self.carriers.halts.withdrawn.clone(),
+                    }));
+                }
                 Some(Halt::Asked(Ask::Tool { name, input })) => {
                     let called = (records.halted.iter().find(|c| c.halt == *call)).ok_or(Missing::Halt(*call))?;
                     let order = ToolCall {
@@ -2015,6 +2042,75 @@ impl Service {
         Some(Event::Done { halt: call, result })
     }
 
+    /// Makes the batch a call of the tool `act` asks for, where the todo hands one out and the carriers have the tool,
+    /// and gives what is to be done after it; none for any other todo, which is handed out as any is. The batch changes
+    /// items through the driver, which only the loop holds, and is kept with the call's result in one write, so it is
+    /// made here, as the call is handed out ([`driver::Driver::act_batch`]). A call that has its result already made
+    /// its batch, and nothing is made again; a call after another of the same return is answered as refused, as a
+    /// return holds one batch; and a request that cannot be read is answered with why, nothing being made.
+    fn act_call(&mut self, now: Time, todo: &Todo) -> Result<Option<Vec<Todo>>, Fault> {
+        let Effect::Halt {
+            halt: call,
+            what: Halt::Asked(Ask::Tool { name, input }),
+            ..
+        } = &todo.effect
+        else {
+            return Ok(None);
+        };
+        if name != driver::batch::ACT {
+            return Ok(None);
+        }
+        let Some(acting) = self.carriers.acting.clone() else {
+            return Ok(None);
+        };
+        let (work, call) = (todo.work, *call);
+        // A work the driver does not hold is the loop's fault, which handing the todo out finds.
+        let Some(kept) = self.driver.work(work) else {
+            return Ok(None);
+        };
+        if kept.work.records.done.iter().any(|done| done.halt == call) {
+            return Ok(Some(Vec::new()));
+        }
+        let answer = |this: &mut Self, result: String| this.give_event(now, work, Event::Done { halt: call, result });
+        if self.driver.batch_asked_before(work, call) {
+            return answer(self, act_tool::second(&acting)).map(Some);
+        }
+        let mut read = match act_tool::read(&acting, input) {
+            Ok(read) => read,
+            Err(result) => return answer(self, result).map(Some),
+        };
+        let (why, acts) = (std::mem::take(&mut read.why), std::mem::take(&mut read.acts));
+        let batch = self.driver.act_batch(now, (work, call), &why, acts, |batched| {
+            act_tool::result(&acting, &read, batched)
+        });
+        match batch {
+            Ok((batched, todos)) => {
+                self.acted |= batched.made();
+                Ok(Some(todos))
+            }
+            // The store did not take the call's result, nothing of the batch being kept: the work is paused, and the
+            // call is handed out again once the owner lets it on, when its batch is made anew.
+            Err(Failed::Unsaved(fault)) => {
+                let engine = &self.carriers.engine_project;
+                let paused = (self.driver.pause_unsaved(now, work, &fault, engine)).map_err(Fault::Driver)?;
+                self.observed |= paused.observed;
+                if !paused.observed {
+                    self.held_back.entry(work).or_default().push(todo.clone());
+                }
+                Ok(Some(paused.todos))
+            }
+            // What the driver refused of the call itself is what the work refused of what came from the call.
+            Err(failed) => {
+                let event = Event::Done {
+                    halt: call,
+                    result: String::new(),
+                };
+                let from = Source::of_carrier(&event);
+                self.carried(now, work, &from, event, Err(failed)).map(Some)
+            }
+        }
+    }
+
     /// What carries out the rounds of cells of this kind.
     fn rounds(&self, kind: Kind) -> &dyn Rounds {
         &**self.carriers.rounds(kind)
@@ -2052,6 +2148,7 @@ impl Service {
             self.limits = limits;
         }
         let observations = std::mem::take(&mut self.observed);
+        let items = items || std::mem::take(&mut self.acted);
         if !works.is_empty() || items || accounts || engine || observations {
             // default: nobody may be listening.
             let _ = self.changed.send(Changed {
@@ -2798,6 +2895,11 @@ fn known_for(
 fn kind_of(kept: &driver::Kept<'_>, cell: &CellId) -> Option<Kind> {
     kept.cell(cell)
         .map(|c| if c.agent { Kind::Agent } else { Kind::Engine })
+}
+
+/// Whether the todo hands out a call of the tool `act`, whose batch is made before every other call handed out with it.
+fn is_batch(todo: &Todo) -> bool {
+    matches!(&todo.effect, Effect::Halt { what: Halt::Asked(Ask::Tool { name, .. }), .. } if name == driver::batch::ACT)
 }
 
 /// What the work keeps of a fork of the round of this number of the run that ended, whether it answered or failed
