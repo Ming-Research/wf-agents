@@ -25,10 +25,11 @@ outputs = ["policy_draft", "p1_questions", "p1_words"]
 # only where it changes the option the work goes by (decision an-answer-that-changes-nothing-runs-no-cell): "Do not
 # follow", which the engine's question does not recommend, and "Follow" given after it to the same version. What it does
 # for its questions says what to do for each: a draft handed in again, even unchanged, is a new version the engine asks
-# about anew, which would undo the answer to follow it.
+# about anew, which would undo the answer to follow it; and where the owner said not to follow it and gave no words of
+# what to change, a draft handed in unchanged would only be asked about again, so the cell asks the owner in its words.
 [do]
 policy_change = """Draft the policy anew for what it asks."""
-p1_questions = """The owner answered: where the answer to `follow` is not to follow the draft, change it as the owner's words say; where it is to follow, hand in nothing."""
+p1_questions = """The owner answered `follow`. Where the answer is to follow the draft, hand in nothing. Where it is not to follow it, and the owner's words to you say what to change, change the draft as they say; where they say nothing of it, ask the owner in `p1_words` what to change, and hand in no draft."""
 p1_words = """The owner wrote to you about the draft: answer, and change the draft where the owner asks."""
 
 [kinds]

@@ -159,13 +159,9 @@ fn version(flow: &Compiled, work: &mut Work, run: RunId, cell: &CellId, engine: 
 /// as asked with the work ([`Work::asked_at_finish`]), so that it reads as it was asked whatever the flow says later.
 pub(crate) fn of_tests(flow: &Compiled, work: &mut Work, run: RunId, written: &[BlockId]) {
     for (test, words) in &flow.question_words {
-        // Every test with words is a test of an answer the flow declares, which names its question.
-        let Some(test) = flow.flow.tests().get(test) else {
-            continue;
-        };
-        let Some(answer) = &test.answer else {
-            continue;
-        };
+        let test = (flow.flow.tests().get(test)).expect("the compiler gives words only to a test the flow declares");
+        let answer = (test.answer.as_ref())
+            .expect("the compiler gives words only to a test of an answer, which names its question and its cell");
         if !test.reads.iter().any(|block| written.contains(block)) {
             continue;
         }

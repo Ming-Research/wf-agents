@@ -37,7 +37,7 @@ export type TestKind = 'all' | 'any' | 'none' | 'noneStanding' | 'anyContent' | 
 /// options.
 export interface TestQuestion {
   name: string;
-  askedBy: string;
+  askedIn: string;
   option: number;
   ask: string;
   options: { does: string; follows: string }[];
@@ -328,11 +328,11 @@ export type What =
   | { kind: 'answerNamesValue'; test: string }
   | { kind: 'answerNamesNoQuestion'; test: string }
   | { kind: 'questionOfAnotherKind'; test: string }
-  | { kind: 'noAskingCell'; test: string; cell: string }
+  | { kind: 'noCellToAskIn'; test: string; cell: string }
   | { kind: 'noSuchOption'; test: string; option: number }
   | { kind: 'questionUnworded'; test: string }
   | { kind: 'tooFewOptions'; test: string; options: number }
-  | { kind: 'notWrittenByAsker'; test: string; block: string; cell: string }
+  | { kind: 'notWrittenByCellAskedIn'; test: string; block: string; cell: string }
   | { kind: 'answerReadsOutside'; test: string; block: string }
   | { kind: 'questionNamedTwice'; test: string; question: string; also: string }
   | { kind: 'protectedQuestion'; test: string; question: string }

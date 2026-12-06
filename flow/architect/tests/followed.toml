@@ -2,15 +2,16 @@
 # engine asks it in P1's questions, in the words below, as each run that writes a draft finishes, so that no slip of an
 # agent's in its name, its options or what it recommends leaves the policy unchanged. It does not wait for the answer,
 # so that K1 keeps the items by the policy in force until the owner answers; and it recommends the option the test
-# looks for, so that the answer "Follow" runs no cell, and "Do not follow" runs P1 to change the draft. While the test
-# does not hold, P2 is passed and holds back nothing after it.
+# looks for, so that the answer "Follow" runs no cell, and "Do not follow" runs P1, which changes the draft as the
+# owner's words say, or asks the owner what to change. While the test does not hold, P2 is passed and holds back nothing
+# after it.
 says = "The owner said to follow the latest draft of the policy"
 kind = "answered"
 reads = ["policy_draft"]
 
 [question]
 name = "follow"
-asked_by = "P1"
+asked_in = "P1"
 option = 1
 ask = "Is the architect to keep this project's items by the new draft of its policy, in place of the policy in force?"
 
@@ -20,4 +21,4 @@ follows = "the draft becomes the policy, and the architect keeps the items by it
 
 [[question.options]]
 does = "Do not follow"
-follows = "the policy in force stays. The architect changes the draft as your words to it say, and you are asked again."
+follows = "the policy in force stays; tell the architect what to change, and its next draft is put to you."

@@ -119,17 +119,21 @@ most fifty lines. The owner is asked whether the work is to follow each draft yo
 not to, or writes to you, change the draft as the owner says.
 ```
 
-Its `[do]`: for `policy_change`, "Draft the policy anew for what it asks."; for `p1_questions`, "The owner answered:
-where the answer to `follow` is not to follow the draft, change it as the owner's words say; where it is to follow,
-hand in nothing.", which says what to do for either answer, since a draft handed in again, even unchanged, is a new
-version the engine asks about anew, which would undo the answer to follow it; for `p1_words`, "The owner wrote to you
-about the draft: answer, and change the draft where the owner asks."
+Its `[do]`: for `policy_change`, "Draft the policy anew for what it asks."; for `p1_questions`, "The owner answered
+`follow`. Where the answer is to follow the draft, hand in nothing. Where it is not to follow it, and the owner's words
+to you say what to change, change the draft as they say; where they say nothing of it, ask the owner in `p1_words`
+what to change, and hand in no draft.", which says what to do for each answer: a draft handed in again, even unchanged,
+is a new version the engine asks about anew, which would undo the answer to follow it, and after "Do not follow" with
+no words of what to change, a draft handed in unchanged would only be asked about again. The owner's words then run P1,
+which changes the draft, and the engine asks about the new one. For `p1_words`, "The owner wrote to you about the
+draft: answer, and change the draft where the owner asks."
 
 **P2 The policy takes effect** (engine). Run by a new `policy_draft` where the question `follow` on that draft is
 answered "Follow". That is its condition, a named test of the kind `answered`, `tests/followed.toml`, which holds only
 where the latest version of the question, asked after the latest `policy_draft`, is answered with its first option. The
 test also gives the question's words, which the engine asks it in: what it asks, and the options "Follow" and "Do not
-follow", in that order. While the test does not hold, P2 is passed and holds back nothing after it: K1 runs while there
+follow", in that order, the second saying that the policy in force stays and that the owner tells the architect what to
+change. While the test does not hold, P2 is passed and holds back nothing after it: K1 runs while there
 is no draft, while the owner has not answered, and after "Do not follow" once P1 has run for the answer; a precondition
 would hold K1 as well. The answer "Follow" runs no other cell, and P2 runs once a round of K1 under way has ended.
 Its act, `adopt`, writes that draft, as it is, as the new `policy`, saying which answer of the owner's it follows

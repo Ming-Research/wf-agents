@@ -15,7 +15,7 @@ reads = ["proposal"]
 
 [question]
 name = "go"
-asked_by = "draft"
+asked_in = "draft"
 option = 1
 ask = "Is the work to take this proposal as its rules?"
 

@@ -577,15 +577,15 @@ pub struct TestFile {
 }
 
 /// The question a test of an answer reads, as its file writes it: the question's name, the cell in whose questions it
-/// is asked, the option, counted from one, that the owner's answer takes, and the words the engine asks it in: what it
-/// asks, `ask`, and its options, each what the work does by it and what follows from it. The engine asks it, never the
-/// cell's agent (design document `data-and-context`, 34). The option is read as any whole number, and the words as
-/// written or not, so that an option that is none of the question's and words left out are faults of the definition,
-/// not of its shape.
+/// is asked (`asked_in`), the option, counted from one, that the owner's answer takes, and the words the engine asks it
+/// in: what it asks, `ask`, and its options, each what the work does by it and what follows from it. The engine asks
+/// it, never the cell's agent (design document `data-and-context`, 34). The option is read as any whole number, and the
+/// words as written or not, so that an option that is none of the question's and words left out are faults of the
+/// definition, not of its shape.
 #[derive(Clone, Debug, Deserialize)]
 pub struct QuestionFile {
     pub name: String,
-    pub asked_by: String,
+    pub asked_in: String,
     pub option: i64,
     pub ask: Option<String>,
     pub options: Option<Vec<agents::AskOption>>,

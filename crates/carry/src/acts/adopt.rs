@@ -220,7 +220,7 @@ why = " Why: {why}"
             closing = "latest"
         "#;
         let followed = "says = \"The owner said to follow the latest proposal\"\nkind = \"answered\"\n\
-                        reads = [\"proposal\"]\nquestion = { name = \"follow\", asked_by = \"draft\", option = 1, \
+                        reads = [\"proposal\"]\nquestion = { name = \"follow\", asked_in = \"draft\", option = 1, \
                         ask = \"Is the work to follow this draft?\", options = [{ does = \"follow\", follows = \
                         \"the draft becomes the rules\" }, { does = \"do not follow\", follows = \
                         \"the draft is written again\" }] }\n";

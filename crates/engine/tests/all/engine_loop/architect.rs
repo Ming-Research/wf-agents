@@ -12,6 +12,7 @@ use std::path::Path;
 
 use decide::{Cell, Condition, Decision, TestName};
 use engine::Question;
+use engine::spoken::To;
 
 use super::questions::asked;
 use super::*;
@@ -304,6 +305,35 @@ fn a_draft_handed_in_again_is_asked_about_anew_and_the_answer_to_follow_the_one_
         !w.work.records.started.iter().any(|s| s.cell.as_str() == "P2"),
         "P2 never ran"
     );
+}
+
+// "Do not follow" with no words of what to change runs P1, which asks the owner in its words what to change and hands
+// in no draft: nothing is asked anew, and nothing else runs. The owner's words then run P1, which answers them and
+// hands in a new draft, which the engine asks about anew. Fails where a bare "Do not follow" leaves the owner waiting
+// to be asked again while nothing is pending, or where P1's words to the owner are taken for a draft.
+#[test]
+fn do_not_follow_without_words_has_p1_ask_what_to_change_and_the_owner_s_words_bring_a_draft_asked_about_anew() {
+    let mut w = drafted();
+    let first = w.version("follow");
+    let (draft, cell, ..) = round(&answers(&mut w, 2));
+    assert_eq!(cell, "P1");
+    let asks_back = Came::works(vec!["p1_questions".into()], vec![handed("p1_words", None)]);
+    assert_eq!(w.returns(draft, asks_back), [], "P1's words to the owner run no cell");
+    assert_eq!(w.version("follow"), first, "nothing is asked anew");
+    assert_eq!(follows(&w).len(), 1);
+    let said = w.on(Event::Said {
+        to: To::Cell("P1".into()),
+        words: "Put the red items first.".to_string(),
+    });
+    let (draft, cell, ..) = round(&said);
+    assert_eq!(cell, "P1", "the owner's words run P1");
+    let came = Came::works(
+        vec!["p1_words".into()],
+        vec![handed("policy_draft", None), handed("p1_words", None)],
+    );
+    assert_eq!(w.returns(draft, came), [], "the new draft is not answered yet");
+    assert_ne!(w.version("follow"), first, "the new draft is asked about anew");
+    assert_eq!(follows(&w).len(), 2);
 }
 
 // A work let on runs S1, then L1, which asks for a policy; P1 drafts one, the engine asks the owner whether to follow

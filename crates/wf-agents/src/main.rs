@@ -1668,21 +1668,22 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::QuestionOfAnotherKind { test } => {
             format!("the test {test} names a question, which only a test of the kind answered reads")
         }
-        F::NoAskingCell { test, cell } => {
-            format!("the test {test} names a question of {cell}, which is no cell of the order that asks the owner")
-        }
+        F::NoCellToAskIn { test, cell } => format!(
+            "the test {test} has its question asked in {cell}, which is no cell of the order with questions of its own"
+        ),
         F::NoSuchOption { test, option } => {
             format!("the test {test} looks for option {option}, which is none of its question's, counted from one")
         }
         F::QuestionUnworded { test } => format!(
-            "the test {test} looks for an answer and gives no words of its question: it has no ask, or no options"
+            "the test {test} looks for an answer and leaves a word of its question out: its ask, its options, or an \
+             option's does or follows is missing or empty"
         ),
         F::TooFewOptions { test, options } => {
             format!("the test {test} gives its question {options} options, and a question is a choice of two or more")
         }
-        F::NotWrittenByAsker { test, block, cell } => format!(
-            "the test {test} reads {block}, which {cell}, whose question it names, does not write: the answer that \
-             asks for a change would run a cell that could not make it"
+        F::NotWrittenByCellAskedIn { test, block, cell } => format!(
+            "the test {test} reads {block}, which {cell}, the cell its question is asked in, does not write: the \
+             answer that asks for a change would run a cell that could not make it"
         ),
         F::AnswerReadsOutside { test, block } => format!(
             "the test {test} reads {block}, which a person or a source outside the work writes: no run finishes having \

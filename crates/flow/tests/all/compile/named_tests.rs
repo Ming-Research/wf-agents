@@ -356,7 +356,8 @@ fn a_test_without_a_writer_before_or_after_its_cell_is_not_written_before_it() {
 /// words the engine asks it in.
 macro_rules! go {
     () => {
-        "question = { name = \"go\", asked_by = \"answer\", option = 1, ask = \"Is the work to go on with the reply?\", \
+        "question = { name = \"go\", asked_in = \"answer\", option = 1, \
+         ask = \"Is the work to go on with the reply?\", \
          options = [{ does = \"Go on\", follows = \"the work goes on.\" }, \
          { does = \"Stop\", follows = \"the work stops.\" }] }\n"
     };
@@ -417,16 +418,16 @@ fn a_test_of_an_answer_names_the_question_the_cell_it_is_asked_in_the_option_and
 }
 
 #[test]
-fn a_test_of_an_answer_naming_no_cell_of_the_order_or_one_that_asks_the_owner_nothing_is_refused() {
+fn a_test_of_an_answer_whose_question_is_asked_in_no_cell_of_the_order_with_questions_of_its_own_is_refused() {
     for cell in ["nobody", "judge"] {
-        let named = FOLLOWED.replace("asked_by = \"answer\"", &format!("asked_by = \"{cell}\""));
-        let what = NoAskingCell {
+        let named = FOLLOWED.replace("asked_in = \"answer\"", &format!("asked_in = \"{cell}\""));
+        let what = NoCellToAskIn {
             test: "followed".to_string(),
             cell: cell.to_string(),
         };
         assert_eq!(
             followed_faults(&named),
-            [at("tests/followed.toml", "question.asked_by", what)],
+            [at("tests/followed.toml", "question.asked_in", what)],
             "{cell}"
         );
     }
@@ -473,9 +474,9 @@ fn a_test_of_an_answer_names_a_question_with_a_name_and_an_option_counted_from_o
 }
 
 // The engine asks the question of a test of an answer in the words the test gives, so a test that leaves out what it
-// asks or its options is refused, and so is one of fewer than two options, a question being a choice, and one that
-// looks for an option beyond those it gives. Fails where a test of an answer compiles without the words the engine
-// asks its question in.
+// asks or its options, or writes either or a part of an option empty, is refused, and so is one of fewer than two
+// options, a question being a choice, said once even of none, and one that looks for an option beyond those it gives.
+// Fails where a test of an answer compiles without the words the engine asks its question in.
 #[test]
 fn a_test_of_an_answer_gives_what_its_question_asks_and_two_options_or_more_one_of_which_it_looks_for() {
     let test = || "followed".to_string();
@@ -491,7 +492,36 @@ fn a_test_of_an_answer_gives_what_its_question_asks_and_two_options_or_more_one_
     let no_options = FOLLOWED.replace(&format!(", {options}"), "");
     assert_eq!(
         followed_faults(&no_options),
-        [at("tests/followed.toml", "question.options", unworded)]
+        [at("tests/followed.toml", "question.options", unworded.clone())]
+    );
+    // Words written and empty are words left out, of what it asks and of each part of an option alike.
+    let blank_ask = FOLLOWED.replace("ask = \"Is the work to go on with the reply?\"", "ask = \" \"");
+    assert_eq!(
+        followed_faults(&blank_ask),
+        [at("tests/followed.toml", "question.ask", unworded.clone())]
+    );
+    let blank_option = FOLLOWED
+        .replace("does = \"Go on\"", "does = \"\"")
+        .replace("follows = \"the work stops.\"", "follows = \"  \"");
+    assert_eq!(
+        followed_faults(&blank_option),
+        [
+            at("tests/followed.toml", "question.options[0].does", unworded.clone()),
+            at("tests/followed.toml", "question.options[1].follows", unworded),
+        ]
+    );
+    // No option at all is said once: the option looked for is none of them, which that says already.
+    let empty = FOLLOWED.replace(options, "options = []");
+    assert_eq!(
+        followed_faults(&empty),
+        [at(
+            "tests/followed.toml",
+            "question.options",
+            TooFewOptions {
+                test: test(),
+                options: 0
+            }
+        )]
     );
     let one = FOLLOWED.replace(", { does = \"Stop\", follows = \"the work stops.\" }", "");
     assert_eq!(
@@ -527,7 +557,7 @@ fn a_test_of_an_answer_gives_what_its_question_asks_and_two_options_or_more_one_
 fn a_test_of_an_answer_reads_only_blocks_the_cell_it_is_asked_in_writes_and_no_person_or_source_outside() {
     let test = || "followed".to_string();
     let read = FOLLOWED.replace("reads = [\"reply\"]", "reads = [\"reply\", \"plan\", \"comments\"]");
-    let not_the_askers = NotWrittenByAsker {
+    let not_the_askers = NotWrittenByCellAskedIn {
         test: test(),
         block: "plan".to_string(),
         cell: "answer".to_string(),
@@ -651,7 +681,7 @@ fn only_a_test_of_an_answer_names_a_question() {
         answer_asks(),
         "tests/may_merge.toml",
         "is = \"red\"",
-        "is = \"red\"\nquestion = { name = \"go\", asked_by = \"answer\", option = 1 }",
+        "is = \"red\"\nquestion = { name = \"go\", asked_in = \"answer\", option = 1 }",
     );
     let what = QuestionOfAnotherKind {
         test: "may_merge".to_string(),

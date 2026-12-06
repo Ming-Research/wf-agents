@@ -19,7 +19,7 @@ reads = ["proposal"]
 
 [question]
 name = "go"
-asked_by = "draft"
+asked_in = "draft"
 option = 1
 ask = "Is the work to take this proposal as its rules?"
 
@@ -32,12 +32,13 @@ does = "Draft it anew"
 follows = "the drafting cell changes it."
 "#;
 
-/// A drafting cell that a change the owner asks for runs, writing a proposal, with questions and words of its own; and
-/// an engine's cell that takes the proposal as the rules where the test `followed` holds, its condition.
+/// A drafting cell that a change the owner asks for runs, writing a proposal, with questions and words of its own; a
+/// polishing cell that the owner's notes run, which writes the proposal as well and asks nothing; and an engine's cell
+/// that takes the proposal as the rules where the test `followed` holds, its condition.
 fn drafting() -> Compiled {
     let flow = r#"
         name = "drafting"
-        order = ["draft", "take"]
+        order = ["draft", "polish", "take"]
         [limits]
         runs = 3
         returns = 2
@@ -57,6 +58,18 @@ fn drafting() -> Compiled {
         draft_questions = "all"
         draft_words = "all"
     "#;
+    let polish = r#"
+        title = "Polish"
+        kind = "agent"
+        effort = "high"
+        line = "main"
+        task = "Polish the proposal as the notes say."
+        watches = ["notes"]
+        outputs = ["proposal"]
+
+        [kinds]
+        notes = "latest"
+    "#;
     let take = r#"
         title = "Take"
         kind = "engine"
@@ -68,6 +81,7 @@ fn drafting() -> Compiled {
     let mut files = test_support::texts(&[
         ("lines/main.toml", ""),
         ("blocks/change.toml", "from = \"owner\"\n"),
+        ("blocks/notes.toml", "from = \"owner\"\n"),
         ("blocks/proposal.toml", ""),
         ("blocks/rules.toml", "shown = true\n"),
         ("tests/followed.toml", FOLLOWED),
@@ -75,7 +89,7 @@ fn drafting() -> Compiled {
     files.extend(own("draft"));
     let source = Source {
         flow: flow.to_string(),
-        cells: [("draft", draft), ("take", take)]
+        cells: [("draft", draft), ("polish", polish), ("take", take)]
             .iter()
             .map(|(id, text)| (id.to_string(), text.to_string()))
             .collect(),
@@ -176,4 +190,31 @@ fn another_answer_runs_the_cell_it_is_asked_in_and_each_version_written_is_asked
     assert_eq!(w.work.asked_at_finish.len(), 2, "each version is kept as asked");
     let (_, cell, ..) = round(&w.answers("go", second, 1));
     assert_eq!(cell, "take");
+}
+
+// A run of a cell other than the one the question is asked in that writes a block the test reads is a new version as
+// well: the engine asks anew, in the questions of the cell the test names, with that run, and the taking cell is passed
+// until the owner answers the new version. Fails where only the runs of the cell the question is asked in are asked
+// about.
+#[test]
+fn a_run_of_another_cell_writing_what_the_test_reads_has_the_engine_ask_anew_in_the_cell_the_test_names() {
+    let mut w = proposed();
+    let first = w.version("go");
+    let (polish, cell, ..) = round(&w.on(wrote("notes", Outsider::Person, true, None)));
+    assert_eq!(cell, "polish");
+    assert_eq!(
+        w.returns(polish, hands_in(&[("proposal", None)])),
+        [],
+        "the taking cell is passed: the polished proposal is not answered"
+    );
+    let asked = w.work.records.questions.last().expect("asked anew").clone();
+    assert_eq!(
+        (asked.name.as_str(), asked.cell.as_str(), asked.run, asked.engine),
+        ("go", "draft", polish, true)
+    );
+    assert_eq!(w.work.asked_at_finish.get(&asked.at), Some(&go()));
+    let second = w.version("go");
+    assert!(second > first, "{first} {second}");
+    let (_, cell, ..) = round(&w.answers("go", second, 1));
+    assert_eq!(cell, "take", "the answer to the new version runs the taking cell");
 }

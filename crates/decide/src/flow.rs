@@ -102,13 +102,14 @@ pub struct Test {
     pub answer: Option<Answer>,
 }
 
-/// The answer a test of an answer looks for ([`TestKind::Answered`]): to which question of which cell, taking which
-/// option.
+/// The answer a test of an answer looks for ([`TestKind::Answered`]): to which question, asked in which cell's
+/// questions, taking which option.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
     /// The question's name.
     pub question: String,
-    /// The cell that asks it.
+    /// The cell in whose questions it is asked: the engine asks it there, as a run that wrote a block the test reads
+    /// finishes, and an answer that takes another option runs that cell.
     pub cell: CellId,
     /// The cell's own questions: the block the owner's answers to its questions are versions of.
     pub questions: BlockId,
@@ -141,10 +142,10 @@ pub enum TestKind {
     /// Every block read holds anything, as [`TestKind::AnyContent`] says. It looks for no value.
     AllContent,
     /// The owner answered the question the test names ([`Test::answer`]) with the option it names: the question's
-    /// latest version stands, was asked by the cell the test names after the latest version of every block the test
-    /// reads, and its last answer takes that option. So the owner took the option on what those blocks are now: a new
-    /// version of one of them, or the question asked anew, keeps it from holding until the owner answers again. A
-    /// block it reads never written keeps it from holding. It looks for no value.
+    /// latest version stands, was asked in the questions of the cell the test names after the latest version of every
+    /// block the test reads, and its last answer takes that option. So the owner took the option on what those blocks
+    /// are now: a new version of one of them, or the question asked anew, keeps it from holding until the owner answers
+    /// again. A block it reads never written keeps it from holding. It looks for no value.
     Answered,
 }
 

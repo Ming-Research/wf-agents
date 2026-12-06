@@ -51,15 +51,15 @@ export function flowsCounted(n: number): string {
 }
 
 /// A named test by its attributes, as its file writes them: a test of content or of an answer has no `is`, and only a
-/// test of an answer has a `question`, its keys in a table, what it asks in quotes and each option by what it does.
+/// test of an answer has a `question`, its keys in a table, what it asks in quotes and each option a table of its keys.
 export function readsWords(test: Test): string {
   const is = test.is === null ? '' : `, is ${test.is}`;
   const q = test.question;
-  const options = q === undefined ? '' : listed(q.options.map((o) => o.does));
+  const options = q === undefined ? '' : listed(q.options.map((o) => `{does ${o.does}, follows ${o.follows}}`));
   const question =
     q === undefined
       ? ''
-      : `, question {name ${q.name}, asked_by ${q.askedBy}, option ${q.option}, ask "${q.ask}", options ${options}}`;
+      : `, question {name ${q.name}, asked_in ${q.askedIn}, option ${q.option}, ask "${q.ask}", options ${options}}`;
   return `kind ${snake(test.kind)}, reads ${listed(test.reads)}${is}${question}`;
 }
 
@@ -280,16 +280,16 @@ export function faultWords(fault: Fault): string {
       return `The test ${w.test} looks for an answer and names no question: it has no question, or one with no name.`;
     case 'questionOfAnotherKind':
       return `The test ${w.test} names a question, which only a test of the kind answered reads.`;
-    case 'noAskingCell':
-      return `The test ${w.test} names a question of ${w.cell}, which is no cell of the order that asks the owner.`;
+    case 'noCellToAskIn':
+      return `The test ${w.test} has its question asked in ${w.cell}, which is no cell of the order with questions of its own.`;
     case 'noSuchOption':
       return `The test ${w.test} looks for option ${w.option}, which is none of its question's, counted from one.`;
     case 'questionUnworded':
-      return `The test ${w.test} looks for an answer and gives no words of its question: it has no ask, or no options.`;
+      return `The test ${w.test} looks for an answer and leaves a word of its question out: its ask, its options, or an option's does or follows is missing or empty.`;
     case 'tooFewOptions':
       return `The test ${w.test} gives its question ${w.options} options, and a question is a choice of two or more.`;
-    case 'notWrittenByAsker':
-      return `The test ${w.test} reads ${w.block}, which ${w.cell}, whose question it names, does not write: the answer that asks for a change would run a cell that could not make it.`;
+    case 'notWrittenByCellAskedIn':
+      return `The test ${w.test} reads ${w.block}, which ${w.cell}, the cell its question is asked in, does not write: the answer that asks for a change would run a cell that could not make it.`;
     case 'answerReadsOutside':
       return `The test ${w.test} reads ${w.block}, which a person or a source outside the work writes: no run finishes having written it, so its question would not be asked.`;
     case 'questionNamedTwice':

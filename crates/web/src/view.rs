@@ -199,7 +199,7 @@ pub struct Test {
 #[serde(rename_all = "camelCase")]
 pub struct TestQuestion {
     pub name: String,
-    pub asked_by: String,
+    pub asked_in: String,
     pub option: u64,
     pub ask: String,
     pub options: Vec<WayPage>,
@@ -914,8 +914,9 @@ pub enum What {
     QuestionOfAnotherKind {
         test: String,
     },
-    /// A test of an answer names a question of this cell, which is no cell of the order that asks the owner.
-    NoAskingCell {
+    /// A test of an answer has its question asked in this cell, which is no cell of the order with questions of its
+    /// own.
+    NoCellToAskIn {
         test: String,
         cell: String,
     },
@@ -924,7 +925,7 @@ pub enum What {
         test: String,
         option: i64,
     },
-    /// A test of an answer gives no words of its question: no `ask`, or no `options`.
+    /// A test of an answer gives no words, or empty words, where its question needs them.
     QuestionUnworded {
         test: String,
     },
@@ -933,8 +934,8 @@ pub enum What {
         test: String,
         options: usize,
     },
-    /// A test of an answer reads a block that the cell whose question it names does not write.
-    NotWrittenByAsker {
+    /// A test of an answer reads a block that the cell its question is asked in does not write.
+    NotWrittenByCellAskedIn {
         test: String,
         block: String,
         cell: String,
@@ -1178,11 +1179,12 @@ impl Test {
             },
             reads: names(&test.reads),
             is: test.is.clone(),
-            question: (test.answer.as_ref())
-                .zip(compiled.question_words.get(name))
-                .map(|(answer, words)| TestQuestion {
+            question: (test.answer.as_ref()).map(|answer| {
+                let words = (compiled.question_words.get(name))
+                    .expect("the compiler refuses a test of an answer that gives no words of its question");
+                TestQuestion {
                     name: answer.question.clone(),
-                    asked_by: answer.cell.to_string(),
+                    asked_in: answer.cell.to_string(),
                     option: answer.option,
                     ask: words.ask.clone(),
                     options: (words.options.iter())
@@ -1191,7 +1193,8 @@ impl Test {
                             follows: option.follows.clone(),
                         })
                         .collect(),
-                }),
+                }
+            }),
         }
     }
 }
@@ -1315,11 +1318,11 @@ impl What {
             F::AnswerNamesValue { test } => What::AnswerNamesValue { test },
             F::AnswerNamesNoQuestion { test } => What::AnswerNamesNoQuestion { test },
             F::QuestionOfAnotherKind { test } => What::QuestionOfAnotherKind { test },
-            F::NoAskingCell { test, cell } => What::NoAskingCell { test, cell },
+            F::NoCellToAskIn { test, cell } => What::NoCellToAskIn { test, cell },
             F::NoSuchOption { test, option } => What::NoSuchOption { test, option },
             F::QuestionUnworded { test } => What::QuestionUnworded { test },
             F::TooFewOptions { test, options } => What::TooFewOptions { test, options },
-            F::NotWrittenByAsker { test, block, cell } => What::NotWrittenByAsker { test, block, cell },
+            F::NotWrittenByCellAskedIn { test, block, cell } => What::NotWrittenByCellAskedIn { test, block, cell },
             F::AnswerReadsOutside { test, block } => What::AnswerReadsOutside { test, block },
             F::QuestionNamedTwice { test, question, also } => What::QuestionNamedTwice { test, question, also },
             F::ProtectedQuestion { test, question } => What::ProtectedQuestion { test, question },

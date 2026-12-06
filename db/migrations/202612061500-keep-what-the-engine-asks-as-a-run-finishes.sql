@@ -4,7 +4,7 @@
 CREATE TABLE asked_at_finish (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
-    question TEXT NOT NULL,
+    question TEXT NOT NULL, -- Hidden from agents.
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, at) REFERENCES questions (work, at)
 );

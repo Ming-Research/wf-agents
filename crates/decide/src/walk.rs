@@ -1303,9 +1303,9 @@ impl<'a> Walk<'a> {
 
     /// The blocks that keep a test of an answer from holding: none where the owner answered the question it names,
     /// asked about the latest version of each block it reads, with its option ([`questions::followed`]); where the
-    /// question asks about them and has no such answer, the asking cell's questions, an answer of the owner's being a
-    /// version of them; and where it does not ask about them, the blocks it reads, of which that cell writes a new
-    /// version with the question asked anew. A test of an answer that names none, which the compiler refuses, is kept
+    /// question asks about them and has no such answer, the questions of the cell it is asked in, an answer of the
+    /// owner's being a version of them; and where it does not ask about them, the blocks it reads, a new version of
+    /// which is asked about anew. A test of an answer that names none, which the compiler refuses, is kept
     /// from holding by the blocks it reads.
     fn unanswered(&self, test: &'a Test) -> Vec<&'a BlockId> {
         let reads = || -> Vec<&'a BlockId> { test.reads.iter().collect() };

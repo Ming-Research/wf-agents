@@ -743,20 +743,21 @@ pub enum FaultKind {
     AnswerNamesNoQuestion { test: String },
     /// A declared test that is not of an answer names a question, which only a test of an answer reads.
     QuestionOfAnotherKind { test: String },
-    /// A declared test of an answer names a question of this cell, which is no cell of the order that asks the owner:
-    /// it has no file, or no block of the source of answers among its outputs.
-    NoAskingCell { test: String, cell: String },
+    /// A declared test of an answer has its question asked in this cell, which is no cell of the order with questions
+    /// of its own: it has no file, or no block of the source of answers among its outputs.
+    NoCellToAskIn { test: String, cell: String },
     /// A declared test of an answer looks for this option, which is none of its question's: options are counted from
     /// one, up to as many as the question gives.
     NoSuchOption { test: String, option: i64 },
-    /// A declared test of an answer gives no words of its question: no `ask`, or no `options`. The engine asks the
-    /// question in those words, and could not ask it without them.
+    /// A declared test of an answer gives no words, or empty words, where its question needs them: no `ask` or an
+    /// empty one, no `options`, or an option whose `does` or `follows` is empty. The engine asks the question in those
+    /// words, and could not ask it without them.
     QuestionUnworded { test: String },
     /// A declared test of an answer gives its question this many options, fewer than two: a question is a choice.
     TooFewOptions { test: String, options: usize },
-    /// A declared test of an answer reads this block, which the cell whose question it names does not write: an answer
-    /// that asks for a change runs that cell, which could not make it.
-    NotWrittenByAsker { test: String, block: String, cell: String },
+    /// A declared test of an answer reads this block, which the cell its question is asked in does not write: an
+    /// answer that asks for a change runs that cell, which could not make it.
+    NotWrittenByCellAskedIn { test: String, block: String, cell: String },
     /// A declared test of an answer reads this block, which a person or a source outside the work writes: no run
     /// finishes having written such a version, so its question would not be asked of it, and the test would not hold.
     AnswerReadsOutside { test: String, block: String },
@@ -2041,10 +2042,11 @@ impl<'a> Definition<'a> {
     }
 
     /// The faults of the question a declared test reads, each with its field. A test of an answer names a question by a
-    /// name that no test before it names and that is not the name of the engine's question of a protected change, of
-    /// a cell of the order that asks the owner; it gives the question's words, at least two options, and looks for one
-    /// of them, counted from one; and that cell writes each block it reads, and no person or source outside the work
-    /// does, so that a run of that cell can change what the answer is about. A test of any other kind names none.
+    /// name that no test before it names and that is not the name of the engine's question of a protected change, to
+    /// be asked in a cell of the order with questions of its own; it gives the question's words, none of them empty,
+    /// at least two options, and looks for one of them, counted from one; and that cell writes each block it reads,
+    /// and no person or source outside the work does, so that a run of that cell can change what the answer is about.
+    /// A test of any other kind names none.
     fn check_question(&self, test: &str, declared: &TestFile) -> Vec<(String, FaultKind)> {
         let named = || test.to_string();
         let Some(question) = &declared.question else {
@@ -2087,15 +2089,15 @@ impl<'a> Definition<'a> {
             };
             at("question.name", what);
         }
-        let asks = self.questions_of(&question.asked_by).is_some();
+        let asks = self.questions_of(&question.asked_in).is_some();
         if !asks {
-            let what = FaultKind::NoAskingCell {
+            let what = FaultKind::NoCellToAskIn {
                 test: named(),
-                cell: question.asked_by.clone(),
+                cell: question.asked_in.clone(),
             };
-            at("question.asked_by", what);
+            at("question.asked_in", what);
         }
-        if question.ask.is_none() {
+        if (question.ask.as_deref()).is_none_or(|ask| ask.trim().is_empty()) {
             at("question.ask", FaultKind::QuestionUnworded { test: named() });
         }
         match &question.options {
@@ -2109,9 +2111,18 @@ impl<'a> Definition<'a> {
             }
             Some(_) => {}
         }
-        // A question that gives no options has a fault of its own, and its option is then held only to be counted from
-        // one.
-        let beyond = (question.options.as_ref()).is_some_and(|options| question.option > options.len() as i64);
+        for (i, option) in question.options.iter().flatten().enumerate() {
+            for (key, words) in [("does", &option.does), ("follows", &option.follows)] {
+                if words.trim().is_empty() {
+                    let field = format!("question.options[{i}].{key}");
+                    at(field.as_str(), FaultKind::QuestionUnworded { test: named() });
+                }
+            }
+        }
+        // The option is held to the question's options only where they make a choice: of fewer than two, or none, that
+        // fault alone is said, and the option is held only to be counted from one.
+        let choice = (question.options.as_ref()).filter(|options| options.len() >= 2);
+        let beyond = choice.is_some_and(|options| question.option > options.len() as i64);
         if question.option < 1 || beyond {
             let what = FaultKind::NoSuchOption {
                 test: named(),
@@ -2136,11 +2147,11 @@ impl<'a> Definition<'a> {
                     block: block.clone(),
                 };
                 at(field.as_str(), what);
-            } else if asks && !self.writes(&question.asked_by, block) {
-                let what = FaultKind::NotWrittenByAsker {
+            } else if asks && !self.writes(&question.asked_in, block) {
+                let what = FaultKind::NotWrittenByCellAskedIn {
                     test: named(),
                     block: block.clone(),
-                    cell: question.asked_by.clone(),
+                    cell: question.asked_in.clone(),
                 };
                 at(field.as_str(), what);
             }
@@ -2163,16 +2174,16 @@ impl<'a> Definition<'a> {
     }
 
     /// What a test of an answer looks for, as the deciding code reads it ([`decide::Answer`]): the question, the cell
-    /// that asks it with the block of its questions, and the option. None where the cell asks nothing or the option is
-    /// not positive, which [`Self::check_question`] refuses before a definition compiles.
+    /// it is asked in with the block of that cell's questions, and the option. None where that cell has no questions of
+    /// its own or the option is not positive, which [`Self::check_question`] refuses before a definition compiles.
     fn answer(&self, question: &QuestionFile) -> Option<Answer> {
-        let questions = self.questions_of(&question.asked_by)?;
+        let questions = self.questions_of(&question.asked_in)?;
         // default: an option that is no positive whole number gives no answer to look for, and a definition that names
         // one does not compile ([`Self::check_question`]).
         let option = u64::try_from(question.option).ok().filter(|option| *option > 0)?;
         Some(Answer {
             question: question.name.clone(),
-            cell: CellId(question.asked_by.clone()),
+            cell: CellId(question.asked_in.clone()),
             questions: BlockId(questions.to_string()),
             option,
         })
@@ -3159,10 +3170,10 @@ impl<'a> Definition<'a> {
             };
             found.push((field.to_string(), what));
         }
-        // A test of an answer reads the asking cell's questions as well: a cell would wait before itself for the
-        // owner's answer to its own question, and could not run to take it.
+        // A test of an answer reads the questions of the cell its question is asked in as well: that cell would wait
+        // before itself for the owner's answer, and could not run to take it.
         let asks = (declared_test.question.as_ref()).filter(|_| declared_test.kind == TestKind::Answered);
-        if let Some(questions) = asks.and_then(|question| self.questions_of(&question.asked_by))
+        if let Some(questions) = asks.and_then(|question| self.questions_of(&question.asked_in))
             && file.outputs.iter().any(|output| output == questions)
         {
             let what = FaultKind::TestOnOwnOutput {

@@ -28,10 +28,11 @@ describe('the words of the page', () => {
       { does: 'Go on', follows: 'the work goes on.' },
       { does: 'Stop', follows: 'the work stops.' },
     ];
-    const question = { name: 'go', askedBy: 'P1', option: 1, ask: 'Is the work to go on?', options };
+    const question = { name: 'go', askedIn: 'P1', option: 1, ask: 'Is the work to go on?', options };
     const answered = { ...test('t', '', 'answered', ['draft'], null), question };
     expect(readsWords(answered)).toBe(
-      'kind answered, reads [draft], question {name go, asked_by P1, option 1, ask "Is the work to go on?", options [Go on, Stop]}',
+      'kind answered, reads [draft], question {name go, asked_in P1, option 1, ask "Is the work to go on?", options ' +
+        '[{does Go on, follows the work goes on.}, {does Stop, follows the work stops.}]}',
     );
   });
 
@@ -136,14 +137,16 @@ describe('the words of the page', () => {
       faultWords({ file: 'tests/t.toml', field: 'is', what: { kind: 'contentTestNamesValue', test: 't' } }),
     ).toBe('The test t looks for content, and names a value to look for, which it does not read.');
     expect(
-      faultWords({ file: 'tests/t.toml', field: 'question.asked_by', what: { kind: 'noAskingCell', test: 't', cell: 'K1' } }),
-    ).toBe('The test t names a question of K1, which is no cell of the order that asks the owner.');
+      faultWords({ file: 'tests/t.toml', field: 'question.asked_in', what: { kind: 'noCellToAskIn', test: 't', cell: 'K1' } }),
+    ).toBe('The test t has its question asked in K1, which is no cell of the order with questions of its own.');
     expect(
       faultWords({ file: 'tests/t.toml', field: 'question.option', what: { kind: 'noSuchOption', test: 't', option: 0 } }),
     ).toBe("The test t looks for option 0, which is none of its question's, counted from one.");
     expect(
       faultWords({ file: 'tests/t.toml', field: 'question.ask', what: { kind: 'questionUnworded', test: 't' } }),
-    ).toBe('The test t looks for an answer and gives no words of its question: it has no ask, or no options.');
+    ).toBe(
+      "The test t looks for an answer and leaves a word of its question out: its ask, its options, or an option's does or follows is missing or empty.",
+    );
     const twice = { kind: 'questionNamedTwice', test: 't', question: 'go', also: 's' } as const;
     expect(faultWords({ file: 'tests/t.toml', field: 'question.name', what: twice })).toBe(
       'The test t names the question go, which the test s names as well.',
