@@ -54,7 +54,7 @@ pub enum Of {
 impl Of {
     /// Whether the part is the project's own text, given as the project wrote it: no setting it names is given a value,
     /// since what the project writes is no text of the flow's.
-    fn the_projects(self) -> bool {
+    fn the_projects_own(self) -> bool {
         matches!(self, Of::Project | Of::EntryKind)
     }
 }
@@ -384,14 +384,14 @@ fn entries(
         text: as_written(&fill(&session.heading, &[("path", &dir), ("text", "")])),
         places: true,
     };
-    let mut paths = under(&dir)?;
+    let mut paths = under(dir.as_str())?;
     paths.retain(|path| path.ends_with(".md"));
     paths.sort();
     paths.dedup();
     let mut pieces = Vec::new();
     for path in &paths {
         // default: a file listed that is gone as it is read is no file of the tree to give.
-        let Some(text) = read(path)? else { continue };
+        let Some(text) = read(path.as_str())? else { continue };
         if !pieces.is_empty() {
             pieces.push(Piece::Text {
                 text: "\n\n".to_string(),
@@ -577,7 +577,7 @@ pub fn check(parts: &[Part], settings: &Settings, fills: impl Fn(&str) -> bool) 
                     said(format!("{}: the engine fills no place `{{{name}}}`", text.source));
                 }
             }
-            if part.of.the_projects() {
+            if part.of.the_projects_own() {
                 continue;
             }
             // default: `named_in(..).err().unwrap_or_default()` takes the names with no value from the `Err`, and none
@@ -744,7 +744,7 @@ pub fn prompt(
                 },
             }
         }
-        if !part.of.the_projects() {
+        if !part.of.the_projects_own() {
             match settings.named_in(&text) {
                 Ok(named) => text = named,
                 Err(lacking) => {
