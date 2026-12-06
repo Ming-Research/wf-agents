@@ -15,6 +15,7 @@ mod continuing;
 mod delivering;
 mod dependencies;
 mod detours;
+mod entries;
 mod events;
 mod faults;
 mod following;

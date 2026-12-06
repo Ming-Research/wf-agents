@@ -1323,18 +1323,23 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 /// written by the engine's driver as a call of `run_tests` of the work ends, from what the work's runs of the project's
 /// CI said of how long its tests took, `test_runs`, written by it as each of those calls ends, what the call asked
 /// for and gave, and `fork_runs`, written by it as each call of `fork` ends, the same; and `words`, written by the engine's loop as the owner speaks to a cell, the
-/// cell's own words.
-const SOURCES: [&str; 14] = [
+/// cell's own words. The records of entries the engine's driver keeps for a project's architect: `happened`, what in
+/// the project needs the architect; `talks`, written as the owner says a message in the talk of one of the project's
+/// items; and `architects`, what the architects of other projects said to it.
+const SOURCES: [&str; 17] = [
     "answer",
+    "architects",
     "asked",
     "dependencies",
     "expected_files",
     "handed_in",
+    "happened",
     "head",
     "main",
     "session",
     "start",
     "fork_runs",
+    "talks",
     "test_runs",
     "test_times",
     "tree",

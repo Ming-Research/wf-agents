@@ -286,6 +286,7 @@ fn an_unknown_key_in_any_table_of_the_declaration_is_named_once() {
 // `deny_unknown_fields` cannot see into).
 const EXPECTED_FLOW: &[&str] = &[
     "../agents/rules/rules.toml:  (0 lines name it)",
+    "../data/architects.toml: writes (0 lines name it)",
     "../data/asked.toml: writes (0 lines name it)",
     "../data/dependencies.toml: writes (0 lines name it)",
     "../data/expected_files.toml: writes (0 lines name it)",
@@ -313,6 +314,7 @@ const EXPECTED_FLOW: &[&str] = &[
     "../data/of_a_cell/words.toml: writes (0 lines name it)",
     "../data/session.toml: writes (0 lines name it)",
     "../data/start.toml: writes (0 lines name it)",
+    "../data/talks.toml: writes (0 lines name it)",
     "../data/test_runs.toml: writes (0 lines name it)",
     "../data/test_times.toml: writes (0 lines name it)",
     "blocks/plan/deep_needed.toml: with_nothing_but (0 lines name it)",

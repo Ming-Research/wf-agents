@@ -33,7 +33,9 @@
 //! What another source outside the works says of a project, such as the head of the project's main branch, the driver
 //! is told ([`Driver::outside`]), and writes into the block of that source of each work of that project's items that
 //! has not ended, where the block does not say it already. An item belongs to one project, and may depend on an item
-//! of another: the block of [`DEPENDENCIES`] waits for it as for any other.
+//! of another: the block of [`DEPENDENCIES`] waits for it as for any other. What is told a project's architect, such as
+//! the owner's words in the talk of one of its items, the driver adds as an entry of a record, beside those before it,
+//! to the work of the project's root ([`entries`]).
 //!
 //! The driver is also the scheduler: it alone sees every work, and so it works out what holds back every work at once
 //! and gives each work's loop that room ([`Room`]). There is no pause of the installation: a work is paused by its own
@@ -117,6 +119,8 @@ pub mod budget;
 pub mod cache;
 
 pub mod changes;
+
+pub mod entries;
 
 pub mod history;
 
@@ -217,12 +221,15 @@ pub const MAIN: &str = "main";
 /// `writes` (what [`flow::Has::texts`] holds): the `between` and the two values of [`DEPENDENCIES`], the `text` of
 /// [`START`], of [`MAIN`] and of [`engine::handed_in::HANDED_IN`], the words of [`SESSION`], the two values and
 /// `between` of [`engine::asked::ASKED`], the words of the datum of the tests' times and of the calls of `run_tests`
-/// and of `fork`, and those of the datum of the changed files of the project's expected values.
+/// and of `fork`, and those of the datum of the changed files of the project's expected values; and the `text` of an
+/// entry of the owner's words in the talks of a project's items and of what other projects' architects said
+/// ([`entries::TALKS`], [`entries::ARCHITECTS`]). An entry of [`entries::HAPPENED`] is written whole by whoever adds
+/// it, and has no text here.
 pub fn texts() -> BTreeMap<String, Vec<String>> {
     use engine::asked::{ANSWERED, ASKED, WAITING as UNANSWERED};
     use engine::handed_in::HANDED_IN;
     let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
-    let sources: [(&str, Vec<String>); 10] = [
+    let sources: [(&str, Vec<String>); 12] = [
         (DEPENDENCIES, keys(&[MERGED, WAITING, BETWEEN])),
         (START, keys(&[TEXT])),
         (MAIN, keys(&[TEXT])),
@@ -233,6 +240,8 @@ pub fn texts() -> BTreeMap<String, Vec<String>> {
         (timed::TEST_RUNS, keys(&timed::RUNS_WORDS)),
         (timed::FORK_RUNS, keys(&timed::FORK_RUNS_WORDS)),
         (EXPECTED_FILES, keys(&EXPECTED_WORDS)),
+        (entries::TALKS, keys(&entries::TALKS_WORDS)),
+        (entries::ARCHITECTS, keys(&entries::ARCHITECTS_WORDS)),
     ];
     sources
         .into_iter()
@@ -862,6 +871,18 @@ enum Standing {
     Ended(End),
     /// Its records cannot be those of a work: nothing is decided on them, and the driver writes it nothing.
     AtFault,
+}
+
+/// How what a source outside the works says is written into the block of that source of a work
+/// ([`Driver::write_outside`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Said {
+    /// As what the source says now, a change of the block's meaning: a block that says it already is written nothing.
+    Now,
+    /// As an entry of a record, beside those before it ([`Driver::append`]): it is written though the block says the
+    /// same already, as two things that happened may be told in the same words, and only into a block that is a record
+    /// of entries.
+    Entry,
 }
 
 /// Why a step of a work did not go through.
@@ -2318,8 +2339,15 @@ impl Driver {
             Some(held) => self.gate_of(work).and(held),
             None => self.gate_of(work),
         };
+        // The owner's message in an item's talk is told to the architect of the item's project as an entry, written in
+        // one scope of the store with the message, so that a stop keeps both or neither ([`entries`]).
+        let talked = self.talked(work, &event);
+        let scoped = talked.is_some();
+        if scoped && let Err(fault) = self.store.open_scope() {
+            return Err(self.stop(Fault::Store(fault), false));
+        }
         let Some(held) = self.works.get_mut(&work) else {
-            return Err(Failed::NoSuchWork(work));
+            return Err(self.unscoped(scoped, Failed::NoSuchWork(work)));
         };
         let was = held.standing;
         let item = held.head.item;
@@ -2334,12 +2362,23 @@ impl Driver {
             acted,
         ) {
             Ok((effects, _)) => todos.extend(effects.into_iter().map(|effect| held.todo(effect))),
-            Err(StepFailed::Refused(refused)) => return Err(Failed::refused(&held.flow, refused)),
+            Err(StepFailed::Refused(refused)) => {
+                let refused = Failed::refused(&held.flow, refused);
+                return Err(self.unscoped(scoped, refused));
+            }
             // The store did not take the work as the engine held it, and nothing of what happened was kept: the work
             // is as the store keeps it, and what was asked is refused. Whoever asked pauses the work
             // ([`Driver::pause_unsaved`]), as it does for a refusal.
-            Err(StepFailed::Unsaved(fault)) => return Err(Failed::Unsaved(fault)),
-            Err(StepFailed::Store(fault)) => return Err(self.stop(Fault::Store(fault), false)),
+            Err(StepFailed::Unsaved(fault)) => return Err(self.unscoped(scoped, Failed::Unsaved(fault))),
+            Err(StepFailed::Store(fault)) => {
+                let stopped = self.stop(Fault::Store(fault), false);
+                return Err(self.unscoped(scoped, stopped));
+            }
+        }
+        if let Some(talk) = &talked
+            && let Err(fault) = self.talks_entry(now, talk, &mut todos)
+        {
+            return Err(self.stop(fault, false));
         }
         if moves_mains {
             match self.store.mains() {
@@ -3679,7 +3718,33 @@ impl Driver {
             self.unreadable_main.remove(project);
         }
         let mut todos = Vec::new();
-        let (mut failed, mut written) = (None, false);
+        let said = |_: &flow::Block| content.to_string();
+        match self.write_outside(now, (project, source), Said::Now, &said, &mut todos) {
+            Ok(_) => self.filled(now, todos),
+            // What was written before the fault is kept; being said again, it is written nowhere twice.
+            Err((fault, written)) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), written);
+                Err(fault)
+            }
+        }
+    }
+
+    /// Writes what a source outside the works says of the project of this name into the block of that source of each
+    /// work of an item of that project that has not ended and whose flow has one, as `said` says, at the time the
+    /// caller's clock gives: each block is written what `content` makes of its definition. Adds what is to be done to
+    /// `todos`. What a work refuses pauses it, and nothing else: the works after it are written as they were. Gives
+    /// whether a work was written. Where the store fails, nothing more is written, and it gives the fault and whether a
+    /// work was written before it.
+    fn write_outside(
+        &mut self,
+        now: Time,
+        (project, source): (&str, &str),
+        said: Said,
+        content: &dyn Fn(&flow::Block) -> String,
+        todos: &mut Vec<Todo>,
+    ) -> Result<bool, (store::Fault, bool)> {
+        let mut written = false;
         let holding = self.holding();
         let gates: BTreeMap<WorkNumber, Hold> =
             (self.works.keys()).map(|n| (*n, self.hold_with(*n, holding))).collect();
@@ -3698,21 +3763,28 @@ impl Driver {
                 continue;
             }
             let ours = (held.flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(source));
-            let Some((block, _)) = ours else {
+            let Some((block, declared)) = ours else {
                 continue;
             };
             let block = block.clone();
-            let versions = decide::versions(&held.work.records);
-            let current = versions.get(&block).and_then(|versions| versions.last());
-            let says = current.and_then(|version| held.work.contents.get(&(block.clone(), version.at)));
-            if says.map(String::as_str) == Some(content) {
+            // An entry is written only into a record of entries.
+            if said == Said::Entry && !held.flow.flow.adds_entries(&block) {
                 continue;
+            }
+            let text = content(declared);
+            if said == Said::Now {
+                let versions = decide::versions(&held.work.records);
+                let current = versions.get(&block).and_then(|versions| versions.last());
+                let says = current.and_then(|version| held.work.contents.get(&(block.clone(), version.at)));
+                if says == Some(&text) {
+                    continue;
+                }
             }
             let from = Source::OutsideWrite { block: block.clone() };
             let event = Event::Wrote {
                 block,
                 by: Outsider::Outside,
-                content: content.to_string(),
+                content: text,
                 matters: true,
                 value: None,
             };
@@ -3751,20 +3823,10 @@ impl Driver {
                     written = true;
                     todos.extend(more);
                 }
-                Err(fault) => {
-                    failed = Some(Fault::Store(fault));
-                    break;
-                }
+                Err(fault) => return Err((fault, written)),
             }
         }
-        match failed {
-            // What was written before the fault is kept; being said again, it is written nowhere twice.
-            Some(fault) => {
-                self.stop(fault.clone(), written);
-                Err(fault)
-            }
-            None => self.filled(now, todos),
-        }
+        Ok(written)
     }
 
     /// Pauses the work that refused what a carrier gave of what it carried out, as the engine, saying from where it

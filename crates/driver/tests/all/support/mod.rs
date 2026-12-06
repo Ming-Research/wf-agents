@@ -2373,6 +2373,30 @@ impl H {
         todos
     }
 
+    /// The outside source tells the project of this name one entry of its record, which the driver must take, and gives
+    /// what is to be done.
+    pub fn append(&mut self, project: &str, source: &str, content: &str) -> Vec<Todo> {
+        let now = self.now();
+        let todos = (self.dm().append(now, project, source, content)).expect("the driver takes the entry");
+        self.given(&todos);
+        if self.checking {
+            self.check();
+        }
+        todos
+    }
+
+    /// The architect of the project `from` says these words to the architect of the project of this name, which the
+    /// driver must take, and gives what is to be done.
+    pub fn tell(&mut self, project: &str, from: &str, words: &str) -> Vec<Todo> {
+        let now = self.now();
+        let todos = (self.dm().tell(now, project, from, words)).expect("the driver takes what is said");
+        self.given(&todos);
+        if self.checking {
+            self.check();
+        }
+        todos
+    }
+
     /// The driver is told the time, which the harness's clock takes on to, and what a check of the outside of the
     /// agents' rounds found, where one was taken under the account in use; gives what is to be done.
     pub fn tick(&mut self, at: Time, found: Option<Found>) -> Vec<Todo> {

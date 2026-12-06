@@ -146,7 +146,8 @@ change touches, and pause, let on or move them as the policy now says."
 
 The owner's words in an item's talk reach K1 with the item whole, given by the engine with the entry, so that K1 reads
 the item before it answers. On 2026-12-06, in the talk of #721, the architect answered the owner without reading the
-item, answered wrongly, and the owner had to tell it to look.
+item, answered wrongly, and the owner had to tell it to look. The owner's words reach K1's next round and stop no round
+under way, as no entry of `happened`, `talks` or `architects` does: their files beside the flows say no `interrupts`.
 
 ### The data
 
@@ -314,7 +315,8 @@ when the engine does.
 
 ### What the engine changes
 
-1. The data `happened`, `talks` (with the item whole) and `architects`, written for each project.
+1. An entry of `happened` written for each thing in the project that needs the architect, and the item given whole
+   with an entry of `talks` as the round is given.
 2. The tools `look` and `act`, carried out in the loop as `fork` is; the summary and plan code they share with the page
    moved below `service`, or given to the loop through an interface (principle dependencies-one-way).
 3. Talks and remarks readable by the architect's line of the item's project.
