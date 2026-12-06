@@ -69,9 +69,10 @@ impl service::Views for Asked {
     }
 }
 
-/// What the host of the trial's project says where the views of `look` read it, and each read the acts asked of it,
-/// by what was read and of which project, in order; and what it says of closing a pull request, which it closes once,
-/// as GitHub does, an open one closed and one closed already left as it is.
+/// What the host of the trial's project says where the views of `look` read it, and each read and close the acts asked
+/// of it, by what was asked and of which project, in order; and what it says of closing a pull request, which it closes
+/// once, as GitHub does, an open one closed and one closed already left as it is. Every ask to close is kept, a second
+/// one of the same pull request as finding it closed, so that a test sees a pull request asked to close twice.
 pub(super) struct HostAsked {
     pulls: PullsSaid,
     branches: BranchesSaid,
@@ -80,6 +81,8 @@ pub(super) struct HostAsked {
     closing: Option<PullClosedSaid>,
     /// Each pull request it closed, once, with the words said on it, in order.
     closed: Mutex<Vec<(u64, String)>>,
+    /// Each pull request it was asked to close and found closed already, in order, once for each such ask.
+    found_closed: Mutex<Vec<u64>>,
 }
 
 impl HostAsked {
@@ -90,6 +93,7 @@ impl HostAsked {
             asked: Mutex::new(Vec::new()),
             closing: None,
             closed: Mutex::new(Vec::new()),
+            found_closed: Mutex::new(Vec::new()),
         }
     }
 
@@ -108,6 +112,18 @@ impl HostAsked {
     /// Each pull request it closed, with the words said on it, in order.
     pub(super) fn closed(&self) -> Vec<(u64, String)> {
         self.closed.lock().expect("the closes").clone()
+    }
+
+    /// Each pull request it was asked to close and found closed already, once for each such ask, in order.
+    pub(super) fn found_closed(&self) -> Vec<u64> {
+        self.found_closed.lock().expect("the closes found").clone()
+    }
+
+    /// How many times it was asked to close a pull request of this project, whatever it said.
+    pub(super) fn asked_to_close(&self, project: &str) -> usize {
+        (self.asked().iter())
+            .filter(|(what, of)| *what == "close" && of == project)
+            .count()
     }
 }
 
@@ -165,8 +181,9 @@ impl Rounds for Hosting {
             None => Ok(PullClosed::NoPulls),
             Some(Ok(PullClosed::Closed)) => {
                 let mut closed = self.host.closed.lock().expect("the closes");
-                if !closed.iter().any(|(pull, _)| *pull == number) {
-                    closed.push((number, said));
+                match closed.iter().any(|(pull, _)| *pull == number) {
+                    true => self.host.found_closed.lock().expect("the closes found").push(number),
+                    false => closed.push((number, said)),
                 }
                 Ok(PullClosed::Closed)
             }

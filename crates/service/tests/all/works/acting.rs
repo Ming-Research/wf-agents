@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use decide::HaltId;
 use driver::NewItem;
-use service::{Act, PullClosed, Script, Scripted};
+use service::{Act, Message, PullClosed, Script, Scripted};
 use store::{ItemNumber, WorkNumber};
 use work::{Ask, Halt, Time, Work};
 
@@ -273,8 +273,16 @@ async fn a_request_whose_new_acts_cannot_be_read_says_each_fault_and_makes_nothi
     assert_eq!(works(&trial), before, "nothing was added");
 }
 
+/// The project of the work's item.
+fn project_of(trial: &Trial, work: WorkNumber) -> String {
+    (trial.service.driver().work(work))
+        .and_then(|kept| kept.item.project.clone())
+        .expect("the item has a project")
+}
+
 // A batch that closes a pull request is answered once the host said what came of it: the result says what the batch
-// made, then that the pull request is closed, and the host closed it once, with the act's comment said on it.
+// made, then that the pull request is closed, and the host was asked once, of the work's project, and closed it, with
+// the act's comment said on it. Fails where the host is asked to close it twice, which the host would answer alike.
 #[tokio::test(start_paused = true)]
 async fn a_batch_that_closes_a_pull_request_is_answered_with_what_the_host_did() {
     let batch = concat!(
@@ -288,6 +296,8 @@ async fn a_batch_that_closes_a_pull_request_is_answered_with_what_the_host_did()
     assert_eq!(results, ["Every act was made.\nPR12 is closed."]);
     let said = "The project's architect closed this pull request: The new greeting replaces it.";
     assert_eq!(host.closed(), [(12, said.to_string())]);
+    assert_eq!(host.found_closed(), Vec::<u64>::new(), "the host was asked again");
+    assert_eq!(host.asked_to_close(&project_of(&trial, work)), 1);
 }
 
 // The host's refusal to close is said in the result with the host's words, the batch being made: nothing says the pull
@@ -307,12 +317,15 @@ async fn a_close_the_host_refuses_is_said_with_why() {
         )]
     );
     assert_eq!(host.closed(), Vec::<(u64, String)>::new());
+    assert_eq!(host.asked_to_close(&project_of(&trial, work)), 1);
 }
 
-// A stop after the batch is kept and before its pull request is closed keeps the batch and closes the pull request
-// once: started again, the engine gives the call again, does not make its batch again, and asks the host, which finds
-// the pull request closed where the process before had closed it as it stopped; the call is answered. Fails where the
-// item is added twice, the pull request is closed twice, or the call is never answered.
+// A stop after the host closed a batch's pull request and before the loop took what the host said keeps the batch and
+// answers its call once: started again, the engine gives the call again, does not make its batch again, and asks the
+// host again, which finds the pull request closed where the process before had closed it; the call is answered with
+// that. The process before is stopped once the host's answer has come to its loop, so that the case is the same
+// whatever order the runtime runs its tasks in. Fails where the item is added twice, the host is asked again by the
+// process that closed it or more than once after the start, or the call is never answered.
 #[tokio::test(start_paused = true)]
 async fn a_close_cut_off_by_a_stop_is_made_once_and_the_call_answered_after_the_start() {
     let batch = concat!(
@@ -322,25 +335,26 @@ async fn a_close_cut_off_by_a_stop_is_made_once_and_the_call_answered_after_the_
     let host = Arc::new(HostAsked::closing(Ok(PullClosed::Closed)));
     let mut trial = trial_closing(script_asking(&act(batch)), host.clone());
     let work = root(&mut trial);
+    let project = project_of(&trial, work);
     let before = works(&trial);
-    // Taken until the batch is kept, its call waiting for the host: the task that asks the host runs only once the
-    // trial waits again, so the host has closed nothing yet.
+    // Taken until the host has said what came of the close, which is held back from the loop, as from a process that
+    // stops before it takes it.
     loop {
-        let waiting = trial.service.driver().pull_closings().expect("the closes are read");
-        if !waiting.is_empty() {
-            break;
-        }
         if trial.owners_call(work).is_some() {
             trial.let_go_on(work);
             continue;
         }
-        trial.step().await.expect("something comes before the batch is kept");
+        let message = (trial.next_message().await).expect("the host says what came of the close");
+        if matches!(message, Message::PullsClosed { .. }) {
+            break;
+        }
+        trial.taken(message);
     }
-    assert_eq!(
-        host.closed(),
-        Vec::<(u64, String)>::new(),
-        "the host closed before the stop"
-    );
+    let said = "The project's architect closed this pull request: The greeting is done another way.";
+    assert_eq!(host.closed(), [(12, said.to_string())]);
+    assert_eq!(host.asked_to_close(&project), 1);
+    let waiting = trial.service.driver().pull_closings().expect("the closes are read");
+    assert_eq!(waiting.len(), 1, "the batch waits for the host as the process stops");
     trial.restart_and_lift();
     let results = until_acted(&mut trial, work, 1).await;
     let added = ItemNumber(before as u64 + 1);
@@ -349,7 +363,17 @@ async fn a_close_cut_off_by_a_stop_is_made_once_and_the_call_answered_after_the_
         [format!("Every act was made.\n`a` is {added}.\nPR12 is closed.")]
     );
     assert_eq!(works(&trial), before + 1, "the batch's item is added once");
-    assert_eq!(host.closed().len(), 1, "the pull request is closed once");
+    assert_eq!(
+        host.closed(),
+        [(12, said.to_string())],
+        "the pull request is closed once"
+    );
+    assert_eq!(
+        host.found_closed(),
+        [12],
+        "the host is asked once after the start, and finds it closed"
+    );
+    assert_eq!(host.asked_to_close(&project), 2);
     assert!(
         trial
             .service

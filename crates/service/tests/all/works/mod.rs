@@ -516,10 +516,20 @@ impl Trial {
     /// Takes the next thing that comes, once it comes, and checks what must always hold; says what it was, or none
     /// where nothing more comes.
     pub async fn step(&mut self) -> Option<Event> {
+        let message = self.next_message().await?;
+        Some(self.taken(message))
+    }
+
+    /// The next thing that comes, once it comes, not yet taken by the loop; none where nothing more comes.
+    pub async fn next_message(&mut self) -> Option<Message> {
         // An hour of the paused clock passes at once where nothing is under way.
-        let message = tokio::time::timeout(Duration::from_secs(3600), self.inbox.recv())
+        tokio::time::timeout(Duration::from_secs(3600), self.inbox.recv())
             .await
-            .ok()??;
+            .ok()?
+    }
+
+    /// The loop takes what came, as [`Trial::step`] takes it, and what must always hold is checked; says what it was.
+    pub fn taken(&mut self, message: Message) -> Event {
         let (work, event) = match message {
             Message::Happened { work, event } => (work, event),
             // The time a wait was for has come: the loop takes it as it comes, and nothing more is said of it.
@@ -535,11 +545,11 @@ impl Trial {
                 self.service.take(message).expect("the loop takes it");
                 self.steps += 1;
                 self.check();
-                return Some(Event::Look);
+                return Event::Look;
             }
             _ => panic!("only the carriers and the timers send to the loop in these tests"),
         };
-        Some(self.happened(work, event))
+        self.happened(work, event)
     }
 
     /// The loop takes what a carrier said happened to the work, the unit it answers counted as answered, and what must
