@@ -601,7 +601,7 @@ fn course(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
 }
 
 /// What a change of the item did, as the course says it.
-fn changed(said: &Said<'_>, what: &ItemChanged) -> String {
+pub(super) fn changed(said: &Said<'_>, what: &ItemChanged) -> String {
     let item = |item: &u64| store::ItemNumber(*item).to_string();
     match what {
         ItemChanged::Title { title } => said.text("course_title", &[("title", title)]),

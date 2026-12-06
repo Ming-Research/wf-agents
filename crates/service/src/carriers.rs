@@ -664,7 +664,7 @@ pub const LOOK: &str = "look";
 /// `dependencies-one-way`).
 ///
 /// It is called inside the loop, between two things it takes, and returns at once: it reads the driver and nothing
-/// outside it, and changes nothing.
+/// outside it, the observations among it, which the driver reads on its store's own connection, and changes nothing.
 pub trait Views: Send + Sync {
     /// The call's result: the views `input` asks for, worked out from `driver` at `now`, in the words of the tool's
     /// file, for the work that asks, `asking`, whose item is of the project `project`, none where it is of none. What

@@ -57,6 +57,31 @@ pub struct Items {
     pub waits: Vec<InstallationWait>,
 }
 
+/// What waits on the owner in one project, from the one list the page counts (principle one-count-of-what-waits): each
+/// wait of the works of the project's items, by item in the order of their numbers and, within a work, in the order it
+/// waits for them; and what the whole installation waits on the owner for, which is of no project and stands beside
+/// every project's. The Console counts a project's by the same rule, the waits of the project's works
+/// (`client/src/console/index.tsx`, `waitingCount`), and the bar adds the installation's to every work's.
+pub struct OwnerWaits<'a> {
+    pub works: Vec<(&'a Item, &'a Wait)>,
+    pub installation: &'a [InstallationWait],
+}
+
+/// What waits on the owner in the project, from these items and what the whole installation waits on the owner for
+/// ([`OwnerWaits`]); of the items of no project where `project` is none.
+pub fn waiting_on_owner<'a>(
+    items: &'a [Item],
+    installation: &'a [InstallationWait],
+    project: Option<&str>,
+) -> OwnerWaits<'a> {
+    let mut works: Vec<(&Item, &Wait)> = (items.iter())
+        .filter(|item| item.project.as_deref() == project)
+        .flat_map(|item| item.work.waits.iter().map(move |wait| (item, wait)))
+        .collect();
+    works.sort_by_key(|(item, _)| item.number);
+    OwnerWaits { works, installation }
+}
+
 /// One thing the whole installation waits on the owner for: a [`Wait`] that belongs to no work, and since when it has.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

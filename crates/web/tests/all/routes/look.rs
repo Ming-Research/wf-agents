@@ -14,21 +14,21 @@ use crate::routes::{START, home_flow, levels, project_slots, trial_dir, trial_ha
 const S: u64 = 1000;
 
 /// The file of the tool as the engine reads it beside the repository's flows.
-fn tool() -> flow::agents::Tool {
+pub(super) fn tool() -> flow::agents::Tool {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
     let mut beside = flow::agents::read(&root).expect("the files beside the flows read");
     beside.tools.remove("look").expect("the tool `look` has a file")
 }
 
 /// The views in the words of the tool's file, its bounds changed by `bound`.
-fn looking(bound: impl FnOnce(&mut flow::agents::ViewBounds)) -> Looking {
+pub(super) fn looking(bound: impl FnOnce(&mut flow::agents::ViewBounds)) -> Looking {
     let mut tool = tool();
     bound(tool.bounds.as_mut().expect("the file gives bounds"));
     Looking::new(tool, levels()).expect("the views are made")
 }
 
 /// The model the rounds of the tests ran on.
-fn opus() -> work::RanOn {
+pub(super) fn opus() -> work::RanOn {
     work::RanOn {
         program: "claude".to_string(),
         level: "2".to_string(),
@@ -40,7 +40,7 @@ fn opus() -> work::RanOn {
 }
 
 /// A driver over a new store, with the trial flow, its card showing the request, and the flow of what only delivers.
-fn opened() -> (tempfile::TempDir, driver::Driver) {
+pub(super) fn opened() -> (tempfile::TempDir, driver::Driver) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
     let mut source = flow::read(&trial_dir().join("flow")).unwrap();
@@ -68,7 +68,7 @@ fn opened() -> (tempfile::TempDir, driver::Driver) {
 }
 
 /// A root of the project's tree, as the owner adds one, that only delivers.
-fn home(driver: &mut driver::Driver, project: &str) -> ItemNumber {
+pub(super) fn home(driver: &mut driver::Driver, project: &str) -> ItemNumber {
     let new = driver::NewItem {
         title: format!("Deliver {project}"),
         level: "2".to_string(),
@@ -82,7 +82,7 @@ fn home(driver: &mut driver::Driver, project: &str) -> ItemNumber {
 }
 
 /// An item of the trial flow with this request, added by the owner under these items and depending on those.
-fn add(
+pub(super) fn add(
     driver: &mut driver::Driver,
     (title, project, request): (&str, &str, &str),
     under: &[ItemNumber],
@@ -107,12 +107,12 @@ fn add(
 }
 
 /// The driver takes what happened to the work at this time.
-fn happened(driver: &mut driver::Driver, at: u64, work: WorkNumber, event: engine::Event) {
+pub(super) fn happened(driver: &mut driver::Driver, at: u64, work: WorkNumber, event: engine::Event) {
     driver.happened(work::Time(at), work, event).unwrap();
 }
 
 /// The work is let on, and its plan's round hands in the plan.
-fn planned(driver: &mut driver::Driver, at: u64, work: WorkNumber) {
+pub(super) fn planned(driver: &mut driver::Driver, at: u64, work: WorkNumber) {
     happened(driver, at, work, engine::Event::Resumed);
     let run = (driver.pending().into_iter())
         .find_map(|todo| match todo.effect {
@@ -145,19 +145,19 @@ fn planned(driver: &mut driver::Driver, at: u64, work: WorkNumber) {
 }
 
 /// What the views give at this time, asked by a work of an item of this project.
-fn look(driver: &driver::Driver, looking: &Looking, at: u64, project: &str, input: &str) -> String {
+pub(super) fn look(driver: &driver::Driver, looking: &Looking, at: u64, project: &str, input: &str) -> String {
     looking.look(driver, work::Time(at), (WorkNumber(1), Some(project)), input)
 }
 
 /// What a result gives under the heading of its first view.
-fn first_view(result: &str) -> &str {
+pub(super) fn first_view(result: &str) -> &str {
     let (_, after) = result.split_once("\n## ").expect("a view is given");
     let (_, view) = after.split_once('\n').expect("the view has a heading");
     view
 }
 
 /// The view a note that says what is cut asks for the rest by, as a request of one view.
-fn asked_in(text: &str) -> Option<String> {
+pub(super) fn asked_in(text: &str) -> Option<String> {
     let (_, after) = text.rsplit_once("ask `")?;
     let (ask, _) = after.split_once('`')?;
     Some(format!("[{ask}]"))
