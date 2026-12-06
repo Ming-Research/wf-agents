@@ -2270,6 +2270,133 @@ mod tests {
         );
     }
 
+    /// Every flow the repository defines, each compiled as `wf-agents run` compiles it, with the directories they are
+    /// in, in the order of their names.
+    fn every_flow() -> (Vec<PathBuf>, Vec<Compiled>) {
+        let mut dirs: Vec<PathBuf> = (std::fs::read_dir(flows()).expect("the flows are listed"))
+            .map(|entry| entry.expect("an entry of the flows").path())
+            .filter(|dir| dir.join(flow::FLOW_FILE).is_file())
+            .collect();
+        dirs.sort();
+        let compiled = (dirs.iter())
+            .map(|dir| {
+                let source = flow::read(dir).expect("the flow is read");
+                flow::compile(&source, &has(dir)).unwrap_or_else(|faults| panic!("{}: {faults:?}", dir.display()))
+            })
+            .collect();
+        (dirs, compiled)
+    }
+
+    // The real carriers carry every flow the repository defines, the architect's among them: as the engine starts with
+    // the sample's settings on a project whose main holds this repository's declaration, nothing is wrong with any flow
+    // for the acts (`carry::faults`: the choice of each act's cell, what the act `adopt` needs of its cell, and what a
+    // flow whose work follows main needs) or with the texts its agents are sent, and no project is held. The tests that
+    // start the program with every flow give it a script, with which the start does not ask the carriers' check. Fails
+    // where a flow the repository defines would keep the real engine from starting.
+    #[test]
+    fn the_real_carriers_carry_every_flow_the_repository_defines() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let settings = settings(dir.path());
+        let (dirs, compiled) = every_flow();
+        let cells = || compiled.iter().flat_map(|flow| flow.cells.iter());
+        assert!(
+            cells().any(|cell| cell.follows_main) && cells().any(|cell| cell.act.as_deref() == Some("adopt")),
+            "a flow whose work follows main and a cell of the act adopt are among those checked"
+        );
+        let beside = beside(&dirs, &compiled).expect("the files beside the flows");
+        for flow in &compiled {
+            let faults = carry::faults(flow, &beside.acts.check.values);
+            assert_eq!(faults, Vec::<String>::new(), "{}", flow.name);
+        }
+        let started = start(&settings, &beside, &compiled);
+        assert_eq!(
+            (started.faults, started.held),
+            (Vec::<String>::new(), Vec::<String>::new())
+        );
+    }
+
+    // Each line of every flow the repository defines has its form of return and its system prompt made as a round of it
+    // is begun, from the files beside the flows, this repository's declaration and its own files: the architect's line
+    // as every other. Its form holds the tools its flow names and exactly the blocks its cells write; its prompt holds
+    // the sets of rules its cells are given and the files of each kind of the design tree's entries its file names,
+    // every place filled. The flow crate's own tests make these of the engineer's flow alone. Fails where a line of a
+    // flow the repository defines cannot be given its form or its prompt, or is given one without what its definition
+    // names.
+    #[test]
+    fn each_line_of_every_flow_the_repository_defines_has_its_form_and_its_system_prompt_made() {
+        use flow::system::Of;
+        let (dirs, compiled) = every_flow();
+        let beside = beside(&dirs, &compiled).expect("the files beside the flows");
+        let settings = carry::Settings::read(SAMPLE, &crate::programs()).expect("the sample reads");
+        let declaration = flow::agents::Declaration::read(&declaration(), flow::agents::DECLARATION, &beside)
+            .expect("the repository's declaration reads");
+        let filling = carry::system::filling(&settings, &beside, &declaration);
+        // The project's files are this repository's own, read from its checkout as a work's worktree is read.
+        let checkout = flows().join("..");
+        let read =
+            |path: &str| (std::fs::read_to_string(checkout.join(path)).map(Some)).map_err(|e| format!("{path}: {e}"));
+        let under = |dir: &str| flow::system::project_files_under(Some(checkout.as_path()), dir);
+        let fill = |name: &str| match name {
+            "your_line" => Some("What your line may do in the worktree.".to_string()),
+            "store" => Some(filling.store.clone()),
+            "named_checks" => filling.named_checks.clone(),
+            "measure" => filling.measure.clone(),
+            _ => None,
+        };
+        let sorted = |mut names: Vec<String>| {
+            names.sort();
+            names
+        };
+        let members = |object: &serde_json::Value| match object {
+            serde_json::Value::Object(members) => sorted(members.keys().cloned().collect()),
+            _ => Vec::new(),
+        };
+        let mut made: Vec<(String, String)> = Vec::new();
+        for flow in &compiled {
+            let tools = sorted(flow::form::tools(flow).iter().map(|tool| tool.to_string()).collect());
+            for (line, defined) in &flow.lines {
+                let at = format!("the flow {}, its line {line}", flow.name);
+                let form = flow::form::form(flow, &beside, line).unwrap_or_else(|why| panic!("{at}: {why}"));
+                let form: serde_json::Value = serde_json::from_str(&form).expect("the form is JSON");
+                let blocks = sorted(flow::form::blocks(flow, line).iter().map(|b| b.to_string()).collect());
+                let outputs = &form["properties"]["outcome"]["properties"]["outputs"]["properties"];
+                assert_eq!(members(outputs), blocks, "{at}");
+                assert_eq!(members(&form["properties"]["tools"]["properties"]), tools, "{at}");
+                let of_line =
+                    |c: &&flow::CellSpec| c.kind == flow::Kind::Agent && c.line.as_deref() == Some(line.as_str());
+                let cell = (flow.cells.iter()).find(of_line).expect("an agent cell is on the line");
+                let parts = flow::system::parts(&beside, Some(&declaration), flow, cell, read, under)
+                    .unwrap_or_else(|wrong| panic!("{at}: {wrong:?}"));
+                let named = |of: Of| -> Vec<String> {
+                    (parts.iter())
+                        .filter(|part| part.of == of)
+                        .map(|part| part.name.clone())
+                        .collect()
+                };
+                assert_eq!(named(Of::Rules), cell.system, "{at}");
+                assert_eq!(named(Of::EntryKind), defined.entry_kinds, "{at}");
+                for part in parts.iter().filter(|part| part.of == Of::EntryKind) {
+                    assert!(!part.pieces.is_empty(), "{at}: the files of {} are given", part.name);
+                }
+                flow::system::prompt(&parts, &filling.named, fill).unwrap_or_else(|wrong| panic!("{at}: {wrong:?}"));
+                made.push((flow.name.clone(), line.clone()));
+            }
+        }
+        let architect = (compiled.iter())
+            .find(|flow| flow.name == "architect")
+            .expect("the repository defines the architect's flow");
+        for line in architect.lines.keys() {
+            assert!(
+                made.contains(&(architect.name.clone(), line.clone())),
+                "{line}: {made:?}"
+            );
+        }
+        assert!(
+            architect.lines.values().any(|line| !line.entry_kinds.is_empty()),
+            "the architect's line takes kinds of the design tree's entries whole"
+        );
+    }
+
     // The page reads a change of the file as the engine reads the file, and runs with the settings the engine read.
     #[test]
     fn the_page_reads_the_settings_as_the_engine_reads_them() {
