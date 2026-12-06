@@ -533,6 +533,22 @@ fn what_fills_a_place_is_not_filled_again_and_what_opens_no_place_is_kept() {
     );
 }
 
+// What fills a place of a text is read back from the text filled: before a piece sent as written, and at the end. A
+// text not made of the words, a place the words do not have, and a place right after another give none. Fails where a
+// value is read past the words that follow it, or read from a text the words did not make.
+#[test]
+fn what_fills_a_place_is_read_back_from_the_text_filled_and_none_where_the_text_is_not_so_made() {
+    let text = "The owner wrote message {message} in the talk of {item}.";
+    let filled = agents::fill(text, &[("message", "4"), ("item", "#721")]);
+    assert_eq!(agents::filled_place(text, &filled, "item"), Some("#721"));
+    assert_eq!(agents::filled_place(text, &filled, "message"), Some("4"));
+    assert_eq!(agents::filled_place("{item}", "#9", "item"), Some("#9"));
+    assert_eq!(agents::filled_place(text, &filled, "work"), None);
+    assert_eq!(agents::filled_place(text, "The owner wrote a message.", "item"), None);
+    assert_eq!(agents::filled_place(text, &format!("{filled} More."), "item"), None);
+    assert_eq!(agents::filled_place("{message}{item}", "4#721", "item"), None);
+}
+
 // What every agent may do is a closed list of words that name no program: a word it does not know, a word twice, a
 // key it does not know, and a refused entry with a slot other than the agents' program are each refused, said with the
 // path of the file. Reference: the file's own vocabulary (`Ability`). Milliseconds.
