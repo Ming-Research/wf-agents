@@ -2,7 +2,7 @@
 //! (`kept = false`) is kept as answered, with when, and with no text of what it came to; a call of any other tool keeps
 //! its result whole, as before; a result kept before is read back as it was; a call made again is kept with the place
 //! its new answer was taken; and a call whose result brought in what the records hold nowhere else keeps it, whatever
-//! its tool.
+//! its tool, so that what is to be done for the work as the store keeps it gives the round given that result.
 
 use super::*;
 
@@ -136,4 +136,40 @@ fn a_call_whose_result_brought_in_what_the_records_do_not_hold_keeps_it_whatever
     let kept = dump(&db.path)["results"].clone();
     store.save(work, &d.work).expect("the work is saved again");
     assert_eq!(dump(&db.path)["results"], kept);
+}
+
+// What is to be done for a work as the store keeps it reads whether the store holds the text of each result a round is
+// given, not what the tool's file says of keeping results: the round given a result that brought in what the records do
+// not hold is to be done as the work in memory has it, while one given a result the store keeps no text of waits for
+// its call to be made again. Fails where a result kept is read as lost, which would read the host again after a stop.
+#[test]
+fn what_is_to_be_done_as_the_store_keeps_a_work_reads_whether_it_holds_each_result_a_round_is_given() {
+    for brought in [true, false] {
+        let mut d = Driver::new();
+        d.wrote("request", Outsider::Person, None);
+        let effects = d.end(Came::asks(vec![tool("query")]));
+        let call = (effects.iter())
+            .find_map(|e| match e {
+                Effect::Halt { halt, .. } => Some(*halt),
+                _ => None,
+            })
+            .expect("the call is made");
+        let result = "what the call came to".to_string();
+        d.take(match brought {
+            true => Event::Brought { halt: call, result },
+            false => Event::Done { halt: call, result },
+        });
+        let db = Db::new();
+        let mut store = db.open().not_keeping_results_of(reads());
+        let work = first_work(&mut store);
+        store.save(work, &d.work).expect("the work is saved");
+        let loaded = db.open().load(work).expect("the work loads");
+        let round = (pending(&d.flow, &d.work).into_iter())
+            .find(|e| matches!(e, Effect::Round { .. }))
+            .expect("a round is given the result");
+        let to_do = pending(&d.flow, &loaded);
+        assert_eq!(to_do.contains(&round), brought, "brought: {brought}, {to_do:?}");
+        let made_again = (to_do.iter()).any(|e| matches!(e, Effect::Halt { halt, .. } if *halt == call));
+        assert_eq!(made_again, !brought, "brought: {brought}, {to_do:?}");
+    }
 }
