@@ -462,9 +462,9 @@ impl Reader<'_> {
             }
             "close_pull" => {
                 let pull = self.number(name, name, true, faults);
-                // default: a pull request closed with no reason of its own is closed for the batch's.
                 let why = self
                     .optional_text("why", faults)
+                    // default: a pull request closed with no reason of its own is closed for the batch's.
                     .unwrap_or_else(|| self.why.to_string());
                 if let Some(pull) = pull {
                     let said = self.said("comment", &[("why", &why)]);
