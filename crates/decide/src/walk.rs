@@ -2039,3 +2039,362 @@ pub(crate) fn rule(
         }
     }
 }
+
+#[cfg(test)]
+mod scratch {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    use super::*;
+    use crate::flow::{Outsiders, Test};
+    use crate::records::{Returned, Round, Written as PersonWrote};
+    use crate::view::view;
+
+    const CELLS: usize = 10;
+
+    fn flow() -> Flow {
+        let mut cells = Vec::new();
+        for i in 0..CELLS {
+            let mut c = Cell::new(&format!("c{i}"));
+            let input = if i == 0 {
+                "request".to_string()
+            } else {
+                format!("b{}", i - 1)
+            };
+            c.runs_on = vec![input.as_str().into()];
+            c.outputs = vec![format!("b{i}").as_str().into()];
+            cells.push(c);
+        }
+        let mut merge = Cell::new("merge");
+        merge.runs_on = vec!["go".into()];
+        merge.requires = vec!["go".into()];
+        cells.push(merge);
+        let mut tests = BTreeMap::new();
+        tests.insert(
+            TestName::from("go"),
+            Test {
+                kind: TestKind::All,
+                reads: vec!["go".into()],
+                is: Some("yes".to_string()),
+            },
+        );
+        let mut outsiders = BTreeMap::new();
+        for block in ["request", "go"] {
+            outsiders.insert(
+                BlockId::from(block),
+                Outsiders {
+                    people: true,
+                    ..Outsiders::default()
+                },
+            );
+        }
+        Flow::new(cells, tests, outsiders).expect("a flow")
+    }
+
+    struct Built {
+        records: Records,
+        at: u64,
+        runs: u64,
+        /// The latest version of the request and of each cell's block.
+        latest: Vec<Option<Seq>>,
+        /// The version of its input each cell consumed.
+        consumed: Vec<Option<Seq>>,
+    }
+
+    impl Built {
+        fn new() -> Self {
+            Built {
+                records: Records::default(),
+                at: 0,
+                runs: 0,
+                latest: vec![None; CELLS + 1],
+                consumed: vec![None; CELLS],
+            }
+        }
+
+        fn tick(&mut self) -> Seq {
+            self.at += 1;
+            Seq(self.at)
+        }
+
+        fn request(&mut self) {
+            let at = self.tick();
+            self.records.written.push(PersonWrote {
+                block: "request".into(),
+                by: Outsider::Person,
+                matters: true,
+                value: None,
+                empty: false,
+                said_to: None,
+                at,
+            });
+            self.latest[0] = Some(at);
+        }
+
+        fn once_round(&mut self) {
+            self.request();
+            for i in 0..CELLS {
+                let input: BlockId = if i == 0 {
+                    "request".into()
+                } else {
+                    format!("b{}", i - 1).as_str().into()
+                };
+                let output: BlockId = format!("b{i}").as_str().into();
+                self.runs += 1;
+                let run = RunId(self.runs);
+                let at = self.tick();
+                let mut basis = BTreeMap::new();
+                basis.insert(input.clone(), self.latest[i]);
+                basis.insert(output.clone(), self.latest[i + 1]);
+                self.records.started.push(Started {
+                    run,
+                    cell: format!("c{i}").as_str().into(),
+                    at,
+                    because: vec![Cause::Changed {
+                        block: input.clone(),
+                        was: self.consumed[i],
+                        worked: self.consumed[i],
+                        behind: false,
+                    }],
+                    basis,
+                });
+                let at = self.tick();
+                self.records.rounds.push(Round { run, at });
+                let at = self.tick();
+                self.records.returned.push(Returned {
+                    run,
+                    at,
+                    calls_line: None,
+                });
+                let at = self.tick();
+                self.records.finished.push(Finished {
+                    run,
+                    at,
+                    writes: vec![Write {
+                        block: output,
+                        meaning_unchanged: false,
+                        value: None,
+                        empty: false,
+                    }],
+                    dealt_with: Some(vec![input]),
+                    waits_for: None,
+                });
+                self.consumed[i] = self.latest[i];
+                self.latest[i + 1] = Some(at);
+            }
+        }
+    }
+
+    /// (B) of the research note: maps by run, by cell and by block, built in one pass over the records.
+    struct Maps<'a> {
+        cell_of: BTreeMap<RunId, &'a CellId>,
+        open: BTreeSet<RunId>,
+        rounds: BTreeMap<RunId, (usize, usize)>,
+        versions: BTreeMap<&'a BlockId, Vec<(Seq, Option<RunId>)>>,
+        consumed: BTreeMap<(&'a CellId, &'a BlockId), Seq>,
+        finished_of: BTreeMap<&'a CellId, Vec<RunId>>,
+    }
+
+    fn maps(records: &Records) -> Maps<'_> {
+        let mut m = Maps {
+            cell_of: BTreeMap::new(),
+            open: BTreeSet::new(),
+            rounds: BTreeMap::new(),
+            versions: BTreeMap::new(),
+            consumed: BTreeMap::new(),
+            finished_of: BTreeMap::new(),
+        };
+        let mut started: BTreeMap<RunId, &Started> = BTreeMap::new();
+        for s in &records.started {
+            m.cell_of.insert(s.run, &s.cell);
+            m.open.insert(s.run);
+            started.insert(s.run, s);
+        }
+        for r in &records.rounds {
+            m.rounds.entry(r.run).or_default().0 += 1;
+        }
+        for r in &records.returned {
+            m.rounds.entry(r.run).or_default().1 += 1;
+        }
+        for a in &records.abandoned {
+            m.open.remove(&a.run);
+        }
+        let mut put_in: BTreeMap<(RunId, &BlockId), Seq> = BTreeMap::new();
+        for p in &records.put_in {
+            let told = put_in.entry((p.run, &p.block)).or_insert(p.version);
+            *told = (*told).max(p.version);
+        }
+        for w in &records.written {
+            m.versions.entry(&w.block).or_default().push((w.at, None));
+        }
+        for f in &records.finished {
+            m.open.remove(&f.run);
+            let Some(&s) = started.get(&f.run) else {
+                continue;
+            };
+            m.finished_of.entry(&s.cell).or_default().push(f.run);
+            for w in &f.writes {
+                m.versions.entry(&w.block).or_default().push((f.at, Some(f.run)));
+            }
+            let dealt: Vec<&BlockId> = match &f.dealt_with {
+                Some(named) => named.iter().collect(),
+                None => s.basis.keys().collect(),
+            };
+            for block in dealt {
+                let began = s.basis.get(block).copied().flatten();
+                let told = began.max(put_in.get(&(f.run, block)).copied());
+                if let Some(told) = told {
+                    let had = m.consumed.entry((&s.cell, block)).or_insert(told);
+                    *had = (*had).max(told);
+                }
+            }
+        }
+        for versions in m.versions.values_mut() {
+            versions.sort_by_key(|(at, _)| *at);
+        }
+        m
+    }
+
+    /// (C) of the research note: the reads one walk over the cells makes on the maps: the first cell a block is new
+    /// to, none where a run is open or nothing is new.
+    fn narrow<'a>(flow: &'a Flow, m: &Maps<'_>) -> Option<&'a CellId> {
+        if let Some(run) = m.open.iter().next() {
+            black_box(m.rounds.get(run));
+            return None;
+        }
+        for cell in flow.cells() {
+            black_box(m.finished_of.get(&cell.id).and_then(|runs| runs.last()));
+            for block in cell.requires.iter().filter_map(|key| match key {
+                Condition::Test(name) => flow.tests().get(name),
+                Condition::Is { .. } => None,
+            }) {
+                for read in &block.reads {
+                    black_box(m.versions.get(read).and_then(|v| v.last()));
+                }
+            }
+            for block in &cell.runs_on {
+                let was = m.consumed.get(&(&cell.id, block)).copied();
+                let versions = m.versions.get(block).map_or(&[][..], Vec::as_slice);
+                let new = (versions.iter().rev())
+                    .take_while(|(at, _)| Some(*at) > was)
+                    .any(|(_, by)| by.and_then(|run| m.cell_of.get(&run)).is_none_or(|of| **of != cell.id));
+                if new {
+                    return Some(&cell.id);
+                }
+            }
+        }
+        None
+    }
+
+    fn median(reps: usize, mut f: impl FnMut()) -> f64 {
+        let mut times: Vec<u128> = (0..reps)
+            .map(|_| {
+                let began = Instant::now();
+                f();
+                began.elapsed().as_nanos()
+            })
+            .collect();
+        times.sort_unstable();
+        times[times.len() / 2] as f64 / 1000.0
+    }
+
+    #[test]
+    fn times_of_one_decision_as_the_records_grow() {
+        let flow = flow();
+        let mut lines = vec![
+            "entries state reps | decide_in check read_runs read_versions decide_on | told view clone before | B:maps \
+             C:narrow (microseconds, medians)"
+                .to_string(),
+        ];
+        let mut built = Built::new();
+        for target in [1_000u64, 4_000, 16_000, 64_000] {
+            while built.at + 41 <= target {
+                built.once_round();
+            }
+            for state in ["rests", "new"] {
+                let mut records = built.records.clone();
+                if state == "new" {
+                    let mut with = Built {
+                        records,
+                        at: built.at,
+                        runs: built.runs,
+                        latest: built.latest.clone(),
+                        consumed: built.consumed.clone(),
+                    };
+                    with.request();
+                    records = with.records;
+                }
+                let entries = records.entry_places().count();
+                let decision = decide_in(&flow, &records, Room::FREE);
+                let expected: Option<CellId> = match (&decision, state) {
+                    (Decision::Wait { at, .. }, "rests") if at.as_str() == "merge" => None,
+                    (Decision::Run { cell, .. }, "new") if cell.as_str() == "c0" => Some(cell.clone()),
+                    other => panic!("the built work decides {other:?}"),
+                };
+                let m = maps(&records);
+                assert_eq!(narrow(&flow, &m).cloned(), expected, "the stand-in names another cell");
+                // One decision first, to choose how often each is repeated and what is left out where one takes seconds.
+                let probe = median(1, || {
+                    black_box(decide_in(&flow, black_box(&records), Room::FREE));
+                });
+                let reps = if probe < 50_000.0 {
+                    5
+                } else if probe < 1_000_000.0 {
+                    3
+                } else {
+                    1
+                };
+                let whole = median(reps, || {
+                    black_box(decide_in(&flow, black_box(&records), Room::FREE));
+                });
+                let parts = probe < 3_000_000.0;
+                let part = |f: &mut dyn FnMut()| {
+                    if parts {
+                        format!("{:.0}", median(reps, f))
+                    } else {
+                        "-".to_string()
+                    }
+                };
+                let always = |f: &mut dyn FnMut()| format!("{:.0}", median(reps, f));
+                let checked = always(&mut || {
+                    black_box(check(black_box(&records)).is_ok());
+                });
+                let runs = read_runs(&records);
+                let read_runs_time = always(&mut || {
+                    black_box(read_runs(black_box(&records)).len());
+                });
+                let read_versions_time = always(&mut || {
+                    black_box(read_versions(black_box(&records), &runs, Some(&flow)).len());
+                });
+                let walk = Walk::new(&flow, &records);
+                let walked = always(&mut || {
+                    black_box(decide_on(black_box(&walk), Room::FREE));
+                });
+                let last_run = RunId(built.runs);
+                let told_time = part(&mut || {
+                    black_box(told(&flow, black_box(&records), last_run).is_some());
+                });
+                let view_time = part(&mut || {
+                    black_box(view(&flow, black_box(&records)).cells.len());
+                });
+                let clone_time = always(&mut || {
+                    black_box(black_box(&records).clone().started.len());
+                });
+                let before_time = always(&mut || {
+                    black_box(black_box(&records).before(Seq(built.at)).started.len());
+                });
+                let b = median(reps.max(3), || {
+                    black_box(maps(black_box(&records)).cell_of.len());
+                });
+                let c = median(101, || {
+                    black_box(narrow(&flow, black_box(&m)));
+                });
+                lines.push(format!(
+                    "{entries} {state} {reps} | {whole:.0} {checked} {read_runs_time} {read_versions_time} {walked} | \
+                     {told_time} {view_time} {clone_time} {before_time} | {b:.0} {c:.2}"
+                ));
+            }
+        }
+        panic!("\n{}\n", lines.join("\n"));
+    }
+}
