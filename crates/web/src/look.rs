@@ -324,7 +324,10 @@ impl Said<'_> {
 
     /// An item as a view writes it: its number and title, with its project where it is not the asking work's.
     fn named(&self, item: u64, title: &str, project: Option<&str>) -> String {
-        let named = self.text("named", &[("item", &format!("#{item}")), ("title", title)]);
+        let named = self.text(
+            "named",
+            &[("item", &store::ItemNumber(item).to_string()), ("title", title)],
+        );
         if self.own(project) {
             return named;
         }
@@ -340,7 +343,10 @@ impl Said<'_> {
             Some(kept) => self.named(item, &kept.item.title, kept.item.project.as_deref()),
             None => {
                 let unknown = self.text("unknown", &[]);
-                self.text("named", &[("item", &format!("#{item}")), ("title", &unknown)])
+                self.text(
+                    "named",
+                    &[("item", &store::ItemNumber(item).to_string()), ("title", &unknown)],
+                )
             }
         }
     }
@@ -349,7 +355,11 @@ impl Said<'_> {
     fn items(&self, items: &[u64]) -> String {
         match items {
             [] => self.text("none", &[]),
-            _ => (items.iter().map(|item| format!("#{item}")).collect::<Vec<_>>()).join(", "),
+            _ => (items
+                .iter()
+                .map(|item| store::ItemNumber(*item).to_string())
+                .collect::<Vec<_>>())
+            .join(", "),
         }
     }
 

@@ -62,7 +62,7 @@ pub(super) fn view(driver: &Driver, levels: &Levels, said: &Said<'_>, under: Opt
         }
         Some(item) => match tree::under(&listed, item) {
             None => {
-                let why = said.text("no_item", &[("item", &format!("#{item}"))]);
+                let why = said.text("no_item", &[("item", &store::ItemNumber(item).to_string())]);
                 return said.text("refused", &[("why", &why)]);
             }
             Some(node) => {

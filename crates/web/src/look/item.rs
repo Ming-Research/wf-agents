@@ -76,7 +76,7 @@ pub(super) fn view(
     room: usize,
 ) -> String {
     let Some(kept) = driver.works().find(|kept| kept.item.number.0 == item) else {
-        let why = said.text("no_item", &[("item", &format!("#{item}"))]);
+        let why = said.text("no_item", &[("item", &store::ItemNumber(item).to_string())]);
         return said.text("refused", &[("why", &why)]);
     };
     let parts = parts(driver, levels, said, kept);
@@ -242,10 +242,7 @@ fn head(said: &Said<'_>, kept: Kept<'_>) -> Part {
     };
     // default: an item added before items had projects is said to be of none.
     let project = (item.project.clone()).unwrap_or_else(|| said.text("no_project", &[]));
-    let named = said.text(
-        "named",
-        &[("item", &format!("#{}", item.number.0)), ("title", &item.title)],
-    );
+    let named = said.text("named", &[("item", &item.number.to_string()), ("title", &item.title)]);
     let mut text = said.text(
         "head",
         &[
@@ -605,7 +602,7 @@ fn course(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
 
 /// What a change of the item did, as the course says it.
 fn changed(said: &Said<'_>, what: &ItemChanged) -> String {
-    let item = |item: &u64| format!("#{item}");
+    let item = |item: &u64| store::ItemNumber(*item).to_string();
     match what {
         ItemChanged::Title { title } => said.text("course_title", &[("title", title)]),
         ItemChanged::Level { level } => said.text("course_level", &[("level", level)]),

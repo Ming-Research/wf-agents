@@ -73,7 +73,7 @@ fn home(driver: &mut driver::Driver, project: &str) -> ItemNumber {
         title: format!("Deliver {project}"),
         level: "2".to_string(),
         project: project.to_string(),
-        flow: "deliver".to_string(),
+        flow: "home".to_string(),
         why: Some("The root of the project's items.".to_string()),
         root: true,
         ..driver::NewItem::default()
@@ -353,7 +353,7 @@ fn a_request_past_ten_views_or_past_its_bytes_names_what_it_did_not_run() {
     let request: String = (1..=200).map(|n| format!("Line {n:03} of a long request.\n")).collect();
     let (a, _) = add(&mut driver, ("Write the greeting", "trial", &request), &[trial], &[]);
     let looking_all = looking(|_| {});
-    let twelve = format!("[{}]", vec![r#"{"items": 0}"#; 12].join(", "));
+    let twelve = format!("[{}]", [r#"{"items": 0}"#; 12].join(", "));
     let result = look(&driver, &looking_all, START, "trial", &twelve);
     assert_eq!(result.matches("\n## ").count(), 10, "{result}");
     let view = named(r#"{"items": 0}"#);

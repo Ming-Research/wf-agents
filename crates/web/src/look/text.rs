@@ -17,7 +17,7 @@ pub(super) fn view(
     room: usize,
 ) -> String {
     let Some(kept) = driver.works().find(|kept| kept.item.number.0 == item) else {
-        let why = said.text("no_item", &[("item", &format!("#{item}"))]);
+        let why = said.text("no_item", &[("item", &store::ItemNumber(item).to_string())]);
         return said.text("refused", &[("why", &why)]);
     };
     let work = kept.work;
