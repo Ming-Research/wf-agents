@@ -57,6 +57,14 @@ describe('a batch of acts, as a round asked for it', () => {
     // number.
     const later = batchOf(1, JSON.stringify({ why: 'w', acts: [{ why: 'x', pause: 'a' }] }));
     expect(later?.acts).toEqual([{ act: 'pause', names: 'a', item: null, keys: [], own: 'x' }]);
+    // What an act says is its own words where it gives no reason of its own; an act the page does not know is read by
+    // its first key and shown, not passed over.
+    const acts = [{ talk: '#43', after: 2, text: 'It waits.' }, { later: '#5' }];
+    const said = batchOf(2, JSON.stringify({ why: 'w', acts }));
+    expect(said?.acts).toEqual([
+      { act: 'talk', names: '#43', item: 43, keys: ['after'], own: 'It waits.' },
+      { act: 'later', names: '#5', item: 5, keys: [], own: null },
+    ]);
   });
 
   it('reads nothing as a batch where the call was given none, which the engine answers itself', () => {

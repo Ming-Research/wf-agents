@@ -21,7 +21,11 @@
 // takes it, saying it follows the item; and under it Agents, the messages of the owner and the work's cells: the
 // owner's and the replies, what the owner said from the window standing under them until a read of the work brings
 // it, and a box to write one to a line of the work's flow, picked above it among those on which the engine has a cell
-// to give the words to, which a passage selected in the body can be quoted into and which names that cell. As the
+// to give the words to, which a passage selected in the body can be quoted into and which names that cell; and last,
+// Changes, the item's record of changes, folded at first. Where the card names parts the page shows of every work
+// (`card.ts`), each stands where the card puts it among the sections: what the work does now, its rounds, and the talk,
+// which then stands there and not under the body (`CardParts.tsx`). A section of a datum with earlier versions says who
+// wrote the version shown and when, and shows the earlier ones a press away. As the
 // window opens an item with something new and nothing that waits on the owner, each section that holds nothing new
 // starts folded (`shutAtFirst`). Under the work's state line, each other stop of the work, in the same look:
 // one sentence of why and the buttons that end it, from the engine's list, and a fault or a stall, which no one waits

@@ -45,7 +45,9 @@ export const namesPart = (card: readonly string[], part: CardPart): boolean => c
 /// object that names its act by one of the keys `ACT_KEYS`, with the item it reaches as its value.
 export const ACT_TOOL = 'act';
 
-/// The keys that name an act in a batch of the tool `act`, as its file lists them.
+/// The keys that name an act in a batch of the tool `act`, as the design of the architect lists the acts
+/// (`docs/the-architect-in-the-flow.md`). An act named by a key not among them is read by its first key, so that an act
+/// the tool takes later is shown by its name and not passed over.
 const ACT_KEYS = [
   'add',
   'change',
@@ -57,12 +59,16 @@ const ACT_KEYS = [
   'remark',
   'answer_split',
   'talk',
+  'tell',
+  'observe',
+  'observations',
+  'close_pull',
 ] as const;
 
 /// One act of a batch as the round asked for it: its name; what it names, as written (an item as `#721`, the name an
 /// earlier add gave its item, or the title of the item an add makes); the number of the item it names, where it names
-/// one by its number; and the other keys it was given, by their names, with the words of its own a pause or an add
-/// keeps beside the batch's reason.
+/// one by its number; and the other keys it was given, by their names, with the words of its own: what a pause or an
+/// add keeps beside the batch's reason, or else what it says, as in a talk or to another project's architect.
 export interface AskedAct {
   act: string;
   names: string;
@@ -98,19 +104,22 @@ export function batchOf(halt: number, input: string): AskedBatch | null {
   if (typeof why !== 'string' || !Array.isArray(acts)) return null;
   const asked = acts.flatMap((act): AskedAct[] => {
     if (typeof act !== 'object' || act === null) return [];
-    const keys = Object.keys(act as Record<string, unknown>);
-    const named = keys.find((k) => (ACT_KEYS as readonly string[]).includes(k));
+    const fields = act as Record<string, unknown>;
+    const keys = Object.keys(fields);
+    // default: an act named by no key the page knows is named by its first key.
+    const named = keys.find((k) => (ACT_KEYS as readonly string[]).includes(k)) ?? keys.at(0);
     if (named === undefined) return [];
-    const value = (act as Record<string, unknown>)[named];
+    const value = fields[named];
     const names = typeof value === 'string' ? value : JSON.stringify(value);
-    const own = (act as Record<string, unknown>).why;
+    const own = typeof fields.why === 'string' ? fields.why : typeof fields.text === 'string' ? fields.text : null;
+    const ownKey = typeof fields.why === 'string' ? 'why' : own === null ? null : 'text';
     return [
       {
         act: named,
         names,
         item: named === 'add' ? null : numberIn(names),
-        keys: keys.filter((k) => k !== named && k !== 'why'),
-        own: typeof own === 'string' ? own : null,
+        keys: keys.filter((k) => k !== named && k !== ownKey),
+        own,
       },
     ];
   });
