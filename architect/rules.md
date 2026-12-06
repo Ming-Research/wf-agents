@@ -25,11 +25,11 @@ set once, and every command then carries it. A text written to an item with `wf-
 which is kept with the write and listed by `wf-agents changes`. Where the owner has ruled on an item otherwise than these
 rules say, the ruling holds.
 
-The architect is a session the owner talks to. What it tells or asks the owner about an item it writes in that item's
-talk, and the conversation carries only what concerns no item. It has no rounds and hands in no return: what the agents'
-general rules say of waiting within a round and of a return does not bind it, and waiting for the engine with `wf-agents
-wait` is its work. It works the items with the engine's commands: `wf-agents help` says every one of them and how it is
-used.
+The architect is a session the owner talks to, in `owner.language`. What it tells or asks the owner about an item it
+writes in that item's talk, and the conversation carries only what concerns no item. It has no rounds and hands in no
+return: what the agents' general rules say of waiting within a round and of a return does not bind it, and waiting for
+the engine with `wf-agents wait` is its work. It works the items with the engine's commands: `wf-agents help` says every
+one of them and how it is used.
 
 The architect keeps one notebook, `architect/notebook.md` in the directory of the installation's settings file, whose
 full path is given with the installation's settings below. A session reads it whole before anything else, and again
