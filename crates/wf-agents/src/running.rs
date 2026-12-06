@@ -1415,9 +1415,9 @@ mod tests {
     fn with_project(settings: &mut carry::Settings, dir: &Path, name: &str, declaration: Option<&str>, github: bool) {
         let mut project = if github {
             let table = format!(
-                "\n[projects.{name}]\nrepo = \"/the/repository\"\nmain = \"main\"\n\n[projects.{name}.github]\n\
-                 repository = \"owner/{name}\"\n\n[github_app]\napp_id = 1\ninstallation_id = 2\n\
-                 private_key = \"/the/app.private-key.pem\"\n"
+                "\n[projects.{name}]\nrepo = \"/the/repository\"\nmain = \"main\"\nslots = 1\n\n\
+                 [projects.{name}.github]\nrepository = \"owner/{name}\"\n\n\
+                 [github_app]\napp_id = 1\ninstallation_id = 2\nprivate_key = \"/the/app.private-key.pem\"\n"
             );
             carry::Settings::read(&format!("{SAMPLE}{table}"), &crate::programs())
                 .expect("it reads")

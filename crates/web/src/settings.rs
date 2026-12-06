@@ -1068,9 +1068,9 @@ fn changed(install: &Install, change: &SettingsChange) -> Result<(Saved, Vec<(St
             let Some(project) = slots_of(path) else {
                 continue;
             };
-            // default: slots that do not fit in `usize` are no change that takes effect at once.
             if let Some(number) = at(read, path)
                 .and_then(JsonValue::as_u64)
+                // default: slots that do not fit in `usize` are no change that takes effect at once.
                 .and_then(|n| usize::try_from(n).ok())
             {
                 slots.push((project.to_string(), number));
