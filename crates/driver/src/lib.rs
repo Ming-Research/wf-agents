@@ -876,7 +876,7 @@ enum Standing {
 /// How what a source outside the works says is written into the block of that source of a work
 /// ([`Driver::write_outside`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Said {
+enum Writing {
     /// As what the source says now, a change of the block's meaning: a block that says it already is written nothing.
     Now,
     /// As an entry of a record, beside those before it ([`Driver::append`]): it is written though the block says the
@@ -3719,7 +3719,7 @@ impl Driver {
         }
         let mut todos = Vec::new();
         let said = |_: &flow::Block| content.to_string();
-        match self.write_outside(now, (project, source), Said::Now, &said, &mut todos) {
+        match self.write_outside(now, (project, source), Writing::Now, &said, &mut todos) {
             Ok(_) => self.filled(now, todos),
             // What was written before the fault is kept; being said again, it is written nowhere twice.
             Err((fault, written)) => {
@@ -3740,7 +3740,7 @@ impl Driver {
         &mut self,
         now: Time,
         (project, source): (&str, &str),
-        said: Said,
+        writing: Writing,
         content: &dyn Fn(&flow::Block) -> String,
         todos: &mut Vec<Todo>,
     ) -> Result<bool, (store::Fault, bool)> {
@@ -3768,11 +3768,11 @@ impl Driver {
             };
             let block = block.clone();
             // An entry is written only into a record of entries.
-            if said == Said::Entry && !held.flow.flow.adds_entries(&block) {
+            if writing == Writing::Entry && !held.flow.flow.adds_entries(&block) {
                 continue;
             }
             let text = content(declared);
-            if said == Said::Now {
+            if writing == Writing::Now {
                 let versions = decide::versions(&held.work.records);
                 let current = versions.get(&block).and_then(|versions| versions.last());
                 let says = current.and_then(|version| held.work.contents.get(&(block.clone(), version.at)));

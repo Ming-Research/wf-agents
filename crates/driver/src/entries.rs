@@ -16,7 +16,7 @@ use store::{ItemNumber, WorkNumber};
 use work::Time;
 use work::talk::Who;
 
-use crate::{Driver, Failed, Fault, Said, TEXT, Todo};
+use crate::{Driver, Failed, Fault, TEXT, Todo, Writing};
 
 /// The source of the record of what in a project needs its architect, one entry for each thing that happened.
 pub const HAPPENED: &str = "happened";
@@ -139,7 +139,7 @@ impl Driver {
         said: &dyn Fn(&flow::Block) -> String,
         todos: &mut Vec<Todo>,
     ) -> Result<(), Fault> {
-        match self.write_outside(now, at, Said::Entry, said, todos) {
+        match self.write_outside(now, at, Writing::Entry, said, todos) {
             Ok(_) => self.store.commit_scope().map_err(Fault::Store),
             Err((fault, _)) => match self.store.roll_back_scope() {
                 Ok(()) => Err(Fault::Store(fault)),
