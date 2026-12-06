@@ -644,6 +644,11 @@ pub trait Storage {
     /// Nothing but those is read.
     fn engine_observations(&self) -> Result<Vec<Observation>, Fault>;
 
+    /// The observations a selection gives, as [`Observations::list`] gives them, read on the store's own connection: what
+    /// the engine's loop reads of them for a view an agent asks for, which sees what a scope of the store that is open
+    /// wrote, where a connection of its own would not.
+    fn observations(&self, selection: &Selection) -> Result<Listing, Fault>;
+
     /// Every number the slots of a project were set to, in the order they were kept, those kept while every project
     /// shared one number with no project; none in a store that never kept one.
     fn slots_set(&self) -> Result<Vec<SlotsRecord>, Fault>;
@@ -1307,6 +1312,10 @@ impl Storage for Store {
 
     fn engine_observations(&self) -> Result<Vec<Observation>, Fault> {
         Observations::read_kept(&self.db, true, &crate::Selection::everything()).map(|listing| listing.shown)
+    }
+
+    fn observations(&self, selection: &Selection) -> Result<Listing, Fault> {
+        Observations::read_kept(&self.db, false, selection)
     }
 
     fn slots_set(&self) -> Result<Vec<SlotsRecord>, Fault> {
