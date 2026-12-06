@@ -644,10 +644,14 @@ pub struct StepSlower {
 /// grouped by the commit of main they stood on, and the commits ordered by when they were made; a step's value in a
 /// group is the median of what it took in the group's runs, and a run that took no such step on that machine has no
 /// value there, never none seconds. A step on a machine is slower from a group where every group from it on, at least
-/// [`STEP_RUN_OF`] of them, is past the line of the groups before it ([`crate::history::line`]): the earliest such group,
-/// taken back over the groups right before it that are past that line too, which began the run. It is found the same
-/// whenever the runs are looked at, however long the step has been slower. A step is not judged where fewer than
-/// [`HISTORY_SAMPLES`] groups are before the run, and the line it is given is that of those groups. A run that stood on
+/// [`STEP_RUN_OF`] of them, is past the line of the groups before it: the larger of the line of the groups' values and
+/// of the line of every run of those groups ([`crate::history::line`] of each), since the runs of a commit swing far
+/// more than their median, and a median that stays within what single runs of the history reached is no slower step.
+/// The earliest such group is taken back over the groups right before it that are past that line too, which began the
+/// run. It is found the same whenever the runs are looked at, however long the step has been slower. Where every group
+/// is one run, the two lines are one. A step is not judged where fewer than [`HISTORY_SAMPLES`] groups are before the
+/// run, and the line it is given is the larger of the two lines of those groups, which may stand under the line the run
+/// was found past, drawn from more groups. A run that stood on
 /// no known commit of main, and a step with no machine, are not judged. A project's runs are judged over the newest
 /// [`STEP_HISTORY`] commits of main they stood on. Each reading comes with the project of its work, or of the nightly
 /// workflow that made it, since the steps of one project's runs say nothing of another's. Where `only` is a reading,
@@ -736,18 +740,35 @@ pub fn steps_slower<'a>(
         for at in (0..values.len()).rev() {
             least_from[at] = least_from[at + 1].min(values[at]);
         }
-        // The groups before the one looked at, as the line is drawn from them.
+        // The groups before the one looked at, as the line is drawn from them: their medians, and every run of them,
+        // since a run swings far more than the median of a commit's runs, and a median past the line of the medians
+        // alone may stand where single runs of the history went before.
+        let runs_of = |groups: &[(&Commit, &Group)]| -> Vec<f64> {
+            (groups.iter())
+                .flat_map(|(_, (_, took))| took.iter().copied())
+                .collect()
+        };
         let mut before = Counted::new(&values);
+        let mut before_runs = Counted::new(&runs_of(&ordered));
         values[..HISTORY_SAMPLES].iter().for_each(|value| before.add(*value));
+        runs_of(&ordered[..HISTORY_SAMPLES])
+            .into_iter()
+            .for_each(|run| before_runs.add(run));
         let mut start = None;
         for at in HISTORY_SAMPLES..=values.len() - STEP_RUN_OF {
             // default: groups before the first one looked at are not empty, so that they have a line.
-            let line = line_of_sorted(&before).unwrap_or(f64::INFINITY);
+            let of_medians = line_of_sorted(&before).unwrap_or(f64::INFINITY);
+            // default: every group has a run, so that the groups before the first one looked at have runs and a line.
+            let of_runs = line_of_sorted(&before_runs).unwrap_or(f64::INFINITY);
+            let line = of_medians.max(of_runs);
             if least_from[at] > line {
                 start = Some((at, line));
                 break;
             }
             before.add(values[at]);
+            runs_of(&ordered[at..=at])
+                .into_iter()
+                .for_each(|run| before_runs.add(run));
         }
         let Some((at, past)) = start else {
             continue;
@@ -758,7 +779,11 @@ pub fn steps_slower<'a>(
             run -= 1;
         }
         // The groups before the run are the history the step is slower than: fewer than a line needs, and it is not judged.
-        let Some(line) = line(&values[..run]).filter(|_| run >= HISTORY_SAMPLES) else {
+        let Some(line) = line(&values[..run])
+            .zip(line(&runs_of(&ordered[..run])))
+            .map(|(medians, runs)| medians.max(runs))
+            .filter(|_| run >= HISTORY_SAMPLES)
+        else {
             continue;
         };
         let at = run;
@@ -846,9 +871,10 @@ impl Sorted for Counted {
 
 /// What the engine says to the architect of a step that became slower, as the title and the text of an observation, in
 /// the words of the flow: the text for a commit a work merged where `merged` says one, else the other. Seconds are given
-/// to a tenth.
+/// to the millisecond, so that a median before, a median since and a line that differ by a few hundredths of a second
+/// are not all one figure.
 pub fn say_slower(words: &ObservedWords, slower: &StepSlower, merged: Option<WorkNumber>) -> (String, String) {
-    let seconds = |millis: f64| format!("{:.1}", millis / 1000.0);
+    let seconds = |millis: f64| format!("{:.3}", millis / 1000.0);
     let (before, after, line) = (seconds(slower.before), seconds(slower.after), seconds(slower.line));
     // default: the text for a commit that no work the engine holds merged is the one that does not say a work.
     let work = merged.map(|work| work.to_string()).unwrap_or_default();
@@ -2028,7 +2054,10 @@ mod tests {
         };
         let (title, text) = say_slower(&words, one, Some(WorkNumber(900)));
         assert_eq!(title, "Slower: compiling (rust)");
-        assert_eq!(text, format!("m carry 1.0 4.0 {:.1} c025 by W900", one.line / 1000.0));
+        assert_eq!(
+            text,
+            format!("m carry 1.001 4.001 {:.3} c025 by W900", one.line / 1000.0)
+        );
         // Where no work this engine holds merged the commit, the other words are said, with no work in them.
         let (_, unowned) = say_slower(&words, one, None);
         assert_eq!(unowned, "c025 by none");

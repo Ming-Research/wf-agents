@@ -428,7 +428,12 @@ JUnit), and it is compared with the same step of the same project on the same ma
 the same crate or file. The runs are grouped by the commit of main they stood on, in the order the commits were made; a
 step is slower from the earliest group from which every group, two at least, is past the line of the history of the
 groups before it (decision `a-line-comes-from-the-history-of-its-kind`), and it is said with the merge that made that
-commit, however long the step has been slower when the runs are looked at. A step with fewer than 19 groups before that
+commit, however long the step has been slower when the runs are looked at. The line is the larger of two: the line of the
+groups' medians, and the line of every run of those groups, since the runs of one commit swing far more than their
+median (the format step ran from 25 to 2,897 ms on the engine's own records, and the median of its commits stood
+within a few hundredths of a second of each other), so that a median that stays where single runs of the history went is
+not a slower step (`research/step-line-on-runs-measured.md`). Where each group is one run, as a nightly reading is, the
+two lines are one. A step with fewer than 19 groups before that
 commit is not judged, and the groups are those of the newest 200 commits of main a project's runs stood on, so that what a
 judgment costs does not grow with the runs kept (`research/fast-step-bases-measured.md`). The engine says it once, in
 an observation for the architect; it holds no work for it, since what a request costs follows what the work changed
