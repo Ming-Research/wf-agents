@@ -1,6 +1,8 @@
 //! When a line of a work begins a new session: the driver records it with why, from the work's records and the
 //! installation's policy, and the work goes on where it stood: a new session runs no cell, and the next round of the
-//! line is filled in it with all its cell's data.
+//! line is filled in it with all its cell's data. A line that is not compacted begins one at the installation's number,
+//! and where a cell of the line watches the datum `session`, the driver writes it with the new session, which runs
+//! that cell first.
 
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
@@ -84,6 +86,10 @@ fn flow() -> Compiled {
 
 /// The account the owner took in a test of keeping sessions warm, which a session is kept warm only under.
 const ACCOUNT: &str = "work";
+
+/// The installation's number of every level in the tests' policy, in tokens: where the agents' program compacts a
+/// line's session, and where a line that is not compacted begins a new one.
+const COMPACT_AT: u64 = 500;
 
 /// Two lines: the engineer's, which `load` begins and `build` goes on in, and the review's, which `look` begins and
 /// `review` goes on in.
@@ -250,14 +256,15 @@ fn as_recorded(_: &str, model: &str) -> String {
     model.to_string()
 }
 
-/// The policy where every round runs with the program `claude` on this model, a history of one value giving a line,
-/// and no session kept warm.
+/// The policy where every round runs with the program `claude` on this model, the installation's number of every level
+/// being [`COMPACT_AT`], a history of one value giving a line, and no session kept warm.
 fn policy(model: &str) -> Policy {
     let model = model.to_string();
     Policy {
         samples: 1,
         program: "claude".to_string(),
         model_of: Box::new(|_, model| model.to_string()),
+        compact_at: Box::new(|_, _| Some(COMPACT_AT)),
         model: Box::new(move |_, _| Some(model.clone())),
         changed: None,
         warm: None,
@@ -608,9 +615,9 @@ fn a_line_goes_on_in_its_first_session_while_nothing_ends_it() {
     assert_eq!(s.engineer(build, 1), (0, false), "in the session the load began");
 }
 
-// However much context a round of a line ends with, the line goes on in its session: the agents' program compacts it
-// at the installation's number, which every round's command line gives it, and no size of a session has the engine
-// begin a new one (decision `a-session-is-compacted-at-the-installations-number`).
+// However much context a round of a line whose file says nothing of it ends with, the line goes on in its session: the
+// agents' program compacts it at the installation's number, which every round's command line gives it, and no size of
+// a session has the engine begin a new one (decision `a-session-is-compacted-at-the-installations-number`).
 #[test]
 fn a_round_ending_with_more_context_than_the_installations_number_has_its_line_go_on_in_its_session() {
     let mut s = S::new();
@@ -624,6 +631,225 @@ fn a_round_ending_with_more_context_than_the_installations_number_has_its_line_g
     assert_eq!(cell, "review", "the engineer's line handed in; the review goes on");
     assert_ne!(review, build);
     assert_eq!(runs(&s, "load"), 1);
+}
+
+/// The flow [`flow`] whose engineer's line is not compacted but begins a new session at the installation's number
+/// (`anew_at_limit`), and whose `load` watches the datum `session` as the repository's `flow/data/session.toml` defines
+/// it, which the driver writes as it begins a new session of the line. Its build runs whatever the owner says.
+fn at_limit() -> Compiled {
+    let flow = r#"
+        name = "sessions"
+        order = ["load", "build", "review", "merge"]
+        data = ["session"]
+        [limits]
+        runs = 3
+        returns = 2
+        calls = 3
+    "#;
+    let parts = [
+        ("lines/engineer.toml", "anew_at_limit = true\n"),
+        ("lines/review.toml", ""),
+        (
+            "../data/session.toml",
+            include_str!("../../../../../flow/data/session.toml"),
+        ),
+        ("blocks/request.toml", "from = \"owner\"\n"),
+        ("blocks/context.toml", ""),
+        ("blocks/code.toml", ""),
+        ("blocks/verdict.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+    ];
+    let cell = |line: &str, watches: &str, outputs: &str| {
+        // Each datum it watches given as it last worked from it and as it is now.
+        let kinds: Vec<String> = (watches.split('"').skip(1).step_by(2))
+            .map(|datum| format!("{datum} = \"last_and_latest\""))
+            .collect();
+        format!(
+            "title = \"A cell\"\nkind = \"agent\"\nline = \"{line}\"\neffort = \"low\"\ntask = \"Do it.\"\nwatches = {watches}\noutputs = {outputs}\nkinds = {{ {} }}\n",
+            kinds.join(", ")
+        )
+    };
+    let merge =
+        "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"verdict\"]\noutputs = [\"merged\"]\n";
+    let source = flow::Source {
+        flow: flow.to_string(),
+        cells: [
+            ("load", cell("engineer", r#"["request", "session"]"#, r#"["context"]"#)),
+            ("build", cell("engineer", r#"["request", "context"]"#, r#"["code"]"#)),
+            ("review", cell("review", r#"["code"]"#, r#"["verdict"]"#)),
+            ("merge", merge.to_string()),
+        ]
+        .into_iter()
+        .map(|(id, text)| (id.to_string(), text))
+        .collect(),
+        files: beside_with(&parts),
+    };
+    // The engine's words of the datum, as every flow is compiled against them: the repository's file gives each.
+    let has = Has {
+        sources: [driver::SESSION.to_string()].into(),
+        texts: driver::texts(),
+        acts: ["merge".to_string()].into(),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).unwrap_or_else(|faults| panic!("the flow compiles: {}", test_support::short(&faults)))
+}
+
+/// What the work's datum `session` says, each version in the order written.
+fn session_said(s: &S) -> Vec<String> {
+    let work = s.kept();
+    (work.records.written.iter())
+        .filter(|written| written.block.0 == driver::SESSION)
+        .map(|written| work.contents[&(written.block.clone(), written.at)].clone())
+        .collect()
+}
+
+/// What the datum `session` says of a new session begun for this reason, in the words of the repository's file.
+fn new_session(why: &str) -> String {
+    format!("This session is new, and holds nothing of what earlier sessions read: {why}.")
+}
+
+// A line whose file says `anew_at_limit` is not compacted: once the context its session last told reaches the
+// installation's number, as its run ends, the line begins a new session, recorded with the context and the number, and
+// the datum `session` is written in the same step with why; the load, which watches it, runs in the new session before
+// the work goes on to the review, though the walk had the review next. The line's first session, which the request
+// began, wrote no `session`. Runs in memory in milliseconds; fails where the size of a session begins none, where the
+// datum is not written, or where the review runs first.
+#[test]
+fn a_line_that_is_not_compacted_begins_a_new_session_at_the_installations_number_and_its_loading_cell_runs_in_it_first()
+{
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    s.hands_in(100, true);
+    assert!(session_said(&s).is_empty(), "the first session writes none");
+    let (build, cell) = s.round();
+    assert_eq!(cell, "build");
+    s.hands_in(COMPACT_AT, true);
+    let limit = Why::Limit {
+        context: COMPACT_AT,
+        limit: COMPACT_AT,
+    };
+    assert_eq!(s.sessions(), [("engineer".to_string(), limit)]);
+    let words = new_session("the session before it reached 500 tokens of context, the limit of 500");
+    assert_eq!(session_said(&s), [words]);
+    let (load, cell) = s.round();
+    assert_eq!(cell, "load", "the load runs before the review");
+    assert_ne!(load, build);
+    assert_eq!(s.engineer(load, 1), (1, true), "the load begins the new session");
+}
+
+// The limit waits while a cell of the line is owed the results of the calls its run asked for: the cell, entered
+// again for them, goes on in the session that holds what it asked, and the line begins a new session once that run has
+// ended. Fails where the limit ends the session of a cell that waits on its calls.
+#[test]
+fn a_line_that_is_not_compacted_goes_on_in_its_session_while_a_cell_of_it_waits_for_its_calls() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    s.hands_in(100, true);
+    s.asks(COMPACT_AT + 100);
+    assert!(
+        s.sessions().is_empty(),
+        "the build waits on its call: {:?}",
+        s.sessions()
+    );
+    let call = s.kept().records.halted.last().expect("the build's call").halt;
+    s.on(Event::Done {
+        halt: call,
+        result: "the request".to_string(),
+    });
+    let (again, cell) = s.round();
+    assert_eq!(cell, "build");
+    assert_eq!(s.engineer(again, 1), (0, false), "it goes on in the session that asked");
+    s.hands_in(COMPACT_AT + 200, true);
+    let limit = Why::Limit {
+        context: COMPACT_AT + 200,
+        limit: COMPACT_AT,
+    };
+    assert_eq!(s.sessions(), [("engineer".to_string(), limit)]);
+    assert_eq!(s.round().1, "load");
+}
+
+// A session its loading cell alone filled to the installation's number is gone on in: a new session for that size
+// would run the load again, which would fill it again, without end. The next cell of the line goes on in it, and once
+// that cell's run ends the line begins a new session. Fails where the load's own round ends its session.
+#[test]
+fn a_session_its_loading_cell_alone_filled_to_the_installations_number_is_gone_on_in() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    s.hands_in(COMPACT_AT + 100, true);
+    assert!(s.sessions().is_empty(), "the load ended the line's last round");
+    let (build, cell) = s.round();
+    assert_eq!(cell, "build");
+    assert_eq!(s.engineer(build, 1), (0, false));
+    s.hands_in(COMPACT_AT + 150, true);
+    assert_eq!(s.sessions().len(), 1);
+    assert_eq!(s.round().1, "load");
+    s.hands_in(COMPACT_AT + 100, true);
+    assert_eq!(
+        s.sessions().len(),
+        1,
+        "the load filled the new session alone: {:?}",
+        s.sessions()
+    );
+    assert_eq!(runs(&s, "load"), 2);
+}
+
+// A new session for another reason is told as well: the engine opens with another model while the build waits on its
+// call, the line begins a new session, and the datum says why, in the same step, so that the load runs in the new
+// session before the build is given its call's result. Kept with the session, the datum is not written again as the
+// engine opens once more (principle `effects-known-as-done`). Fails where only the limit writes the datum, or where an
+// opening writes it twice.
+#[test]
+fn a_new_session_of_a_line_for_another_model_is_told_once_and_its_loading_cell_runs_in_it_first() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    s.hands_in(100, true);
+    s.asks(100);
+    reopened(&mut s, policy("sonnet"));
+    s.model = "sonnet".to_string();
+    let was = Why::Model {
+        was: "opus".to_string(),
+    };
+    assert_eq!(s.sessions(), [("engineer".to_string(), was)]);
+    let words = new_session("the rounds now run on another model than opus, which the session before it ran on");
+    assert_eq!(session_said(&s), [words.clone()]);
+    let (load, cell) = s.round();
+    assert_eq!(cell, "load");
+    assert_eq!(s.engineer(load, 1), (1, true));
+    reopened(&mut s, policy("sonnet"));
+    assert_eq!(s.sessions().len(), 1);
+    assert_eq!(session_said(&s), [words]);
+}
+
+// A round the service's safety check flagged is tried again in a new session, which the datum tells of, so that the
+// load runs in it before the build's round is given again. Fails where a failed round's new session writes nothing.
+#[test]
+fn a_new_session_of_a_line_after_a_flagged_round_is_told_and_its_loading_cell_runs_in_it_first() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    s.hands_in(100, true);
+    let (build, _) = s.round();
+    s.fails(decide::run::Failure::Flagged, 100);
+    assert_eq!(s.sessions(), [("engineer".to_string(), Why::Flagged)]);
+    let words = new_session("the service's safety check flagged the last round, which is tried again in this session");
+    assert_eq!(session_said(&s), [words]);
+    assert_eq!(s.round().1, "load");
+    s.hands_in(100, true);
+    assert_eq!(s.round().0, build, "the build's round is given again");
+}
+
+// A session the agents' program began again under its id, as it had lost it, and one it compacted, within a round,
+// write no `session`: the round that found its session lost is given everything from the top, and a compacted session
+// holds a summary of what it read. Fails where the program's own sessions write the datum.
+#[test]
+fn a_session_the_program_began_again_or_compacted_within_a_round_is_not_told() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    s.hands_in(100, true);
+    s.began();
+    for why in [Why::Lost, Why::Compacted] {
+        s.on(Event::Anew {
+            line: "engineer".to_string(),
+            why,
+        });
+    }
+    s.hands_in(100, true);
+    assert_eq!(s.sessions().len(), 2);
+    assert!(session_said(&s).is_empty(), "{:?}", session_said(&s));
+    assert_eq!(s.round().1, "review");
 }
 
 // A new session of a line runs no cell: the work goes on at the cell whose turn it is, which begins the new session,
@@ -1276,6 +1502,7 @@ fn a_model_the_service_does_not_have_pauses_every_work_whose_rounds_run_on_it() 
         samples: 1,
         program: "claude".to_string(),
         model_of: Box::new(|_, model| model.to_string()),
+        compact_at: Box::new(|_, _| None),
         changed: None,
         warm: None,
         model: Box::new(|item, _| {

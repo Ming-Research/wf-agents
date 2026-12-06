@@ -284,9 +284,11 @@ fn an_outline_kept_before_a_part_was_added_reads_with_that_part_absent() {
     let bare: Outline = serde_json::from_str(r#"{"name": "engineer", "cells": []}"#).expect("it reads");
     assert!(bare.lines.is_empty() && bare.earlier_ids.is_empty() && bare.own.is_empty() && bare.card.is_empty());
     assert!(bare.from.is_empty() && !bare.root);
-    // A line kept with its name alone reads with whether its agents only read not known.
+    // A line kept with its name alone reads with whether its agents only read not known, and as compacted: no line
+    // said otherwise before lines could.
     let line: OutlinedLine = serde_json::from_str(r#"{"name": "engineer"}"#).expect("it reads");
     assert_eq!(line.reads_only, None);
+    assert!(!line.anew_at_limit);
 }
 
 // The card is kept as the names the flow writes, a datum by its name and a part by its mark and word, so that the card

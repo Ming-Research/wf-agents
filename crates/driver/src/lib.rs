@@ -27,7 +27,8 @@
 //!
 //! As a line of a work begins a new session, the driver records it, and the line goes on in it; when a line begins one
 //! is the installation's [`Policy`], worked out of the work's records, and of what the carriers say a new session of the
-//! line would begin with, after each thing that happens and before the walk (module [`sessions`]).
+//! line would begin with, after each thing that happens and before the walk (module [`sessions`]). Where a cell of the
+//! line is given the block of [`SESSION`], the driver writes it in the same step, saying why.
 //!
 //! What another source outside the works says of a project, such as the head of the project's main branch, the driver
 //! is told ([`Driver::outside`]), and writes into the block of that source of each work of that project's items that
@@ -180,7 +181,7 @@ pub use budget::Budget;
 pub use changes::{Asked, Children, Crowded, Node, NotMade, NotMain, Orphan, Planned, Unchangeable, parentless};
 pub use engine::{BETWEEN, TEXT};
 pub use history::HISTORY_SAMPLES;
-pub use sessions::{Policy, Warm};
+pub use sessions::{Policy, SESSION, SESSION_WORDS, Warm};
 pub use store::Detour;
 pub use usage::{LOOK_AFTER_MS, Said, Usage, Usages, Window};
 
@@ -214,17 +215,18 @@ pub const MAIN: &str = "main";
 
 /// The texts the engine fills for the blocks of each source it writes, which a block of that source gives in its
 /// `writes` (what [`flow::Has::texts`] holds): the `between` and the two values of [`DEPENDENCIES`], the `text` of
-/// [`START`], of [`MAIN`] and of [`engine::handed_in::HANDED_IN`], the two values and `between` of
-/// [`engine::asked::ASKED`], the words of the datum of the tests' times and of the calls of `run_tests` and of `fork`, and those of
-/// the datum of the changed files of the project's expected values.
+/// [`START`], of [`MAIN`] and of [`engine::handed_in::HANDED_IN`], the words of [`SESSION`], the two values and
+/// `between` of [`engine::asked::ASKED`], the words of the datum of the tests' times and of the calls of `run_tests`
+/// and of `fork`, and those of the datum of the changed files of the project's expected values.
 pub fn texts() -> BTreeMap<String, Vec<String>> {
     use engine::asked::{ANSWERED, ASKED, WAITING as UNANSWERED};
     use engine::handed_in::HANDED_IN;
     let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
-    let sources: [(&str, Vec<String>); 9] = [
+    let sources: [(&str, Vec<String>); 10] = [
         (DEPENDENCIES, keys(&[MERGED, WAITING, BETWEEN])),
         (START, keys(&[TEXT])),
         (MAIN, keys(&[TEXT])),
+        (SESSION, keys(&SESSION_WORDS)),
         (ASKED, keys(&[ANSWERED, UNANSWERED, BETWEEN])),
         (HANDED_IN, keys(&[TEXT])),
         (timed::TEST_TIMES, keys(&timed::WORDS)),
@@ -265,16 +267,24 @@ pub fn cell_texts() -> BTreeMap<String, Vec<String>> {
 /// What is wrong with the flow for the words the engine says to the owner, each in words with the file that says them:
 /// the words beside the flows ([`flow::waits_file`]) give every reason the engine says to the owner, every reason it
 /// pauses a work with, every cause it gives for a work that refuses what happens to it, and every text of the
-/// observation it adds for a work that had ended or is being stopped; and a block of [`START`] is no choice, what
-/// begins a work being written with no value. The texts it writes into the blocks of a flow are checked as the flow is
-/// compiled ([`texts`], [`cell_texts`]). A flow with any of these is not run.
+/// observation it adds for a work that had ended or is being stopped; and a block of [`START`] or of [`SESSION`] is no
+/// choice, what begins a work or a session being written with no value. The texts it writes into the blocks of a flow
+/// are checked as the flow is compiled ([`texts`], [`cell_texts`]). A flow with any of these is not run.
 pub fn faults(flow: &Compiled) -> Vec<String> {
     let mut faults = Vec::new();
-    // What begins a work is written with no value, so that a block of it that is a choice would refuse every start.
+    // What begins a work, and what tells that a session begins, is written with no value, so that a block of it that is
+    // a choice would refuse every start, or every step of a work as its line begins a new session.
     for (name, block) in &flow.blocks {
         if block.writers.outside.as_deref() == Some(START) && block.values.is_some() {
             faults.push(format!(
                 "the flow {}, {}: the block {name} (from {START}) is a choice: what begins a work is written with no value",
+                flow.name, block.file
+            ));
+        }
+        if block.writers.outside.as_deref() == Some(SESSION) && block.values.is_some() {
+            faults.push(format!(
+                "the flow {}, {}: the block {name} (from {SESSION}) is a choice: what tells that a session begins is \
+                 written with no value",
                 flow.name, block.file
             ));
         }
@@ -3655,13 +3665,13 @@ impl Driver {
     /// branch, at the time the caller's clock gives: it is written into the block of that source of each work of an
     /// item of that project that has not ended, where the block does not say it already, as a change of its meaning;
     /// and gives what is to be done. A work of another project's item, or of an item of none, is written nothing, nor
-    /// is a work whose flow has no block of the source; [`DEPENDENCIES`] and [`START`], the driver's own sources, are
-    /// written by the driver alone. Fails only where the driver is stopped, or stops on it.
+    /// is a work whose flow has no block of the source; [`DEPENDENCIES`], [`START`] and [`SESSION`], the driver's own
+    /// sources, are written by the driver alone. Fails only where the driver is stopped, or stops on it.
     pub fn outside(&mut self, now: Time, project: &str, source: &str, content: &str) -> Result<Vec<Todo>, Fault> {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
-        if source == DEPENDENCIES || source == START {
+        if source == DEPENDENCIES || source == START || source == SESSION {
             return Ok(Vec::new());
         }
         // A head said is a head read: what it could not be is over.
@@ -5619,6 +5629,7 @@ mod tests {
             samples: 2,
             program: "claude".to_string(),
             model_of: Box::new(|_, model| model.to_string()),
+            compact_at: Box::new(|_, _| None),
             model: Box::new(|_, _| Some("opus".to_string())),
             changed: None,
             warm: None,
@@ -5881,6 +5892,7 @@ mod tests {
             samples: 2,
             program: "claude".to_string(),
             model_of: Box::new(|_, model| model.to_string()),
+            compact_at: Box::new(|_, _| None),
             model: Box::new(|_, _| Some("opus".to_string())),
             changed: None,
             warm: None,
@@ -5929,6 +5941,7 @@ mod tests {
             samples: 2,
             program: "claude".to_string(),
             model_of: Box::new(|_, model| model.to_string()),
+            compact_at: Box::new(|_, _| None),
             model: Box::new(|_, _| Some("opus".to_string())),
             changed: None,
             warm: None,

@@ -183,6 +183,8 @@ pub struct Line {
     pub tests_only: bool,
     /// Its work follows main's head and has no branch of its own.
     pub follows_main: bool,
+    /// Its session is not compacted: the engine begins a new one once its context reaches the installation's number.
+    pub anew_at_limit: bool,
     /// How many levels above its item's its rounds run at.
     pub levels_above: u32,
     /// Its `rules`, as written.
@@ -850,6 +852,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
                     reads_only: line.reads_only,
                     tests_only: line.tests_only,
                     follows_main: line.follows_main,
+                    anew_at_limit: line.anew_at_limit,
                     levels_above: line.levels_above,
                     rules: line.rules.clone(),
                 };

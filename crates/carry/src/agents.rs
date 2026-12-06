@@ -709,6 +709,7 @@ impl Inner {
         // program running unseen.
         process::stop_left(&group, &place.dir).await?;
         let line = (round.cell.line.as_deref()).ok_or_else(|| format!("the cell {} names no line", round.cell.id))?;
+        let anew_at_limit = flow.lines.get(line).is_some_and(|l| l.anew_at_limit);
         // A round given again after the process of the engine that gave it ended while a try of it ran goes on from
         // that try, where its program said it began, reached the service or printed its result: what the try kept of
         // its stream says what came of it. It is read before anything that can end the round here, so that what the try
@@ -970,7 +971,7 @@ impl Inner {
                         permissions: &permissions,
                         hooks: &cli::hooks(&compacted, &words, &calls),
                         dir: &own_files(&base, &n.to_string()),
-                        compact_at: self.settings.compact_at(&on.level)?,
+                        compact_at: self.compact_at(anew_at_limit, &on.level)?,
                         session: id.as_deref(),
                         begin,
                         message: told,
@@ -1322,6 +1323,20 @@ impl Inner {
             .current_dir(dir);
         command.envs(lines.iter().cloned());
         command
+    }
+
+    /// The context at which the program in use is told to compact a session of a line, for a round, a keep-warm ping or
+    /// a fork of it at this level: the installation's number of the level; or, of a line whose file says
+    /// `anew_at_limit`, the most the program takes, so that the program compacts the session no sooner than its model's
+    /// window makes it, and the engine begins a new session of the line at the installation's number instead (decision
+    /// `a-session-is-compacted-at-the-installations-number`). A round, a ping and a fork of one session are given the
+    /// same, so that none of them compacts what another goes on in.
+    fn compact_at(&self, anew_at_limit: bool, level: &str) -> Result<u64, String> {
+        if anew_at_limit {
+            let (_, most) = self.programs.in_use().compact_range();
+            return Ok(most);
+        }
+        self.settings.compact_at(level)
     }
 
     /// The id the program in use knows the session of this number of the line by: where the engine names sessions, the
@@ -1906,8 +1921,18 @@ impl Inner {
         // A work that waits is on the version installed, whose flow places its cells.
         let line_of = |cell: &CellId| (flow.cells.iter().find(|c| c.id == *cell)).and_then(|c| c.line.clone());
         let reads_only = flow.lines.get(line).is_some_and(|l| l.reads_only);
+        let anew_at_limit = flow.lines.get(line).is_some_and(|l| l.anew_at_limit);
         let made = self
-            .session_line(&line_of, reads_only, work, ping.work, line, ping.session, of)
+            .session_line(
+                &line_of,
+                reads_only,
+                anew_at_limit,
+                work,
+                ping.work,
+                line,
+                ping.session,
+                of,
+            )
             .map_err(|no| match no {
                 NoLine::Round => failed(fill(&said.no_round, &[("line", line)])),
                 NoLine::System(why) => failed(fill(&said.no_system, &[("why", &why)])),
@@ -1951,7 +1976,7 @@ impl Inner {
             permissions: &permissions,
             hooks: &cli::hooks(&compacted, &words, &calls_at),
             dir: &own_files(&base, "ping"),
-            compact_at: self.settings.compact_at(&on.level).map_err(failed)?,
+            compact_at: self.compact_at(anew_at_limit, &on.level).map_err(failed)?,
             session: id.as_deref(),
             begin: Begin::Resume,
             message: &said.message,
@@ -2069,6 +2094,9 @@ struct SessionLine {
     system: String,
     form: String,
     permissions: Permissions,
+    /// The line's session is not compacted, as the version of the flow the work is on says (`anew_at_limit`): the
+    /// program is given the most it takes as where it compacts it ([`Inner::compact_at`]).
+    anew_at_limit: bool,
 }
 
 /// Why a session's command line cannot be made: no round of it ran, or what it began with was not kept, with why.
@@ -2079,12 +2107,14 @@ enum NoLine {
 
 impl Inner {
     /// The command line of the session of this number of the line in the work, as [`SessionLine`] says: the line of
-    /// each run's cell as `line_of` tells it, of the version the work is on, and whether the line's agents only read.
+    /// each run's cell as `line_of` tells it, of the version the work is on, whether the line's agents only read, and
+    /// whether its session is not compacted.
     #[allow(clippy::too_many_arguments)]
     fn session_line(
         &self,
         line_of: &dyn Fn(&CellId) -> Option<String>,
         reads_only: bool,
+        anew_at_limit: bool,
         work: &Work,
         number: WorkNumber,
         line: &str,
@@ -2130,6 +2160,7 @@ impl Inner {
                 &std::env::temp_dir(),
                 &refused,
             ),
+            anew_at_limit,
         })
     }
 
@@ -2160,9 +2191,19 @@ impl Inner {
             .find(|l| l.name == line)
             .and_then(|l| l.reads_only)
             .ok_or("The version of the flow the work is on does not say whether the line's agents only read.")?;
+        let anew_at_limit = (outline.lines.iter()).any(|l| l.name == line && l.anew_at_limit);
         let of_session = work::sessions::number_at(work, &line, work::sessions::start(work, fork.run, fork.round));
         let made = self
-            .session_line(&line_of, reads_only, work, fork.work, &line, of_session, of)
+            .session_line(
+                &line_of,
+                reads_only,
+                anew_at_limit,
+                work,
+                fork.work,
+                &line,
+                of_session,
+                of,
+            )
             .map_err(|no| match no {
                 NoLine::Round => "No round of the session ran.".to_string(),
                 NoLine::System(why) => format!("What the session began with was not kept: {why}."),
@@ -2465,7 +2506,7 @@ impl Inner {
             permissions: &made.permissions,
             hooks: &cli::hooks(&compacted, &words, &calls_at),
             dir: &at("files"),
-            compact_at: self.settings.compact_at(&made.on.level)?,
+            compact_at: self.compact_at(made.anew_at_limit, &made.on.level)?,
             session: made.id.as_deref(),
             begin: Begin::Resume,
             message: "",

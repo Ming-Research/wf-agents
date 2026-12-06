@@ -130,6 +130,10 @@ pub struct OutlinedLine {
     /// Whether its agents only read, as its file says.
     #[serde(default)]
     pub reads_only: Option<bool>,
+    /// Whether its session is not compacted, the engine beginning a new one at the installation's number, as its file
+    /// says. A version kept before lines said so has it for no line: no line then said it.
+    #[serde(default)]
+    pub anew_at_limit: bool,
 }
 
 /// A group of a version's blocks.
@@ -195,6 +199,7 @@ impl Outline {
                 .map(|(name, line)| OutlinedLine {
                     name: name.clone(),
                     reads_only: Some(line.reads_only),
+                    anew_at_limit: line.anew_at_limit,
                 })
                 .collect(),
             groups: (flow.groups.iter())

@@ -513,7 +513,9 @@ pub struct Program {
     /// The context at which the program compacts a line's session, in tokens, by the level's name: a round is given the
     /// number of the level it runs at, since each level's model has a context window of its own. No line drawn from the
     /// line's history lowers it, and the engine begins no new session for a session's size (decision
-    /// `a-session-is-compacted-at-the-installations-number`). Each within the range the program takes.
+    /// `a-session-is-compacted-at-the-installations-number`), but for a line whose file says `anew_at_limit`: the
+    /// engine begins a new session of that line at this number, and its rounds give the program the most it takes.
+    /// Each within the range the program takes.
     pub compact_at: BTreeMap<String, u64>,
     /// How long after a session's last call a line that waits has it sent a keep-warm ping, in minutes: before the
     /// program's prompt cache lets it go, time for the ping and a few tries again a minute apart. How many keep-warm
@@ -1265,6 +1267,13 @@ impl Settings {
         })
     }
 
+    /// The context at which the program in use compacts the session of a round of this cell, for an item at this level,
+    /// as its table gives it for the level the round runs at; or why there is none, in words.
+    fn compact_at_of(&self, item_level: Option<&str>, cell: &CellSpec) -> Result<u64, String> {
+        let level = self.levels()?.of_round(item_level, cell.levels_above)?.level;
+        self.compact_at(&level)
+    }
+
     /// The level a round of this cell, for an item at this level, runs at, and the model of that level of the program
     /// in use; or why it cannot run, in words.
     fn model_of(&self, item_level: Option<&str>, cell: &CellSpec) -> Result<(String, String), String> {
@@ -1282,13 +1291,15 @@ impl Settings {
     }
 
     /// When a line begins a new session, where the program or the model its session's rounds ran on is not the one
-    /// its rounds run on now; the model a try ran on, as its program among those registered names it; and how its
-    /// sessions are kept warm while it waits, as long as the program in use keeps a session in its prompt cache, in the
-    /// shape its service prices tokens in. A session past the installation's context is compacted by the agents'
-    /// program, not replaced, so the number is no part of the policy. Whether a new session would begin with another
-    /// system prompt or form is what the agents that keep the sessions say (`carry::Agents`): none here.
+    /// its rounds run on now, or where the session of a line that is not compacted reached the number of the level its
+    /// rounds run at; the model a try ran on, as its program among those registered names it; and how its sessions are
+    /// kept warm while it waits, as long as the program in use keeps a session in its prompt cache, in the shape its
+    /// service prices tokens in. The session of any other line past the installation's context is compacted by the
+    /// agents' program, not replaced. Whether a new session would begin with another system prompt or form is what the
+    /// agents that keep the sessions say (`carry::Agents`): none here.
     pub fn policy(&self, programs: &Programs) -> Policy {
         let settings = self.clone();
+        let numbers = self.clone();
         let in_use = programs.in_use();
         let warm = in_use.cache_ms().map(|life_ms| {
             let shape = shape(in_use.price_shape());
@@ -1312,6 +1323,13 @@ impl Settings {
                     // handles none by not running it.
                     .ok()
                     .map(|(_, model)| model)
+            }),
+            compact_at: Box::new(move |item, cell| {
+                numbers
+                    .compact_at_of(item.level.as_deref(), cell)
+                    // default: the number of a cell that cannot run is none, as the field's doc says, and its round
+                    // says why it cannot run as it fails.
+                    .ok()
             }),
             changed: None,
             warm,

@@ -1490,6 +1490,7 @@ fn a_model() -> driver::Policy {
         samples: 2,
         program: "claude".to_string(),
         model_of: Box::new(|_, model| model.to_string()),
+        compact_at: Box::new(|_, _| None),
         model: Box::new(|_, _| Some("opus".to_string())),
         changed: None,
         warm: None,

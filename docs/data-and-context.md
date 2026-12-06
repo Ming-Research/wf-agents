@@ -44,7 +44,9 @@ the owner's pauses, when a work is at its end.
    Entering a cell means this: each round is one entering.
 
 7. Nothing else runs a cell (principle a-cell-knows-only-its-data). The engine knows nothing of sessions either: a
-   session that is reopened runs no cell, and changes only what the next round in it is filled with (15).
+   session that is reopened runs no cell, and changes only what the next round in it is filled with (15). Where a cell
+   of the line is given the datum `session`, the engine writes that datum as it begins the new session, saying why,
+   and the datum runs the cell, as any datum does (decision a-session-is-compacted-at-the-installations-number).
 
 8. When the round ends, the versions of what it says it has dealt with are consumed, and are old to this cell from then
    on; what it did not deal with stays new, and the cell is entered again for it. A round that fails or is given up

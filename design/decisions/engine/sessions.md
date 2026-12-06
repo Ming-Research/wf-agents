@@ -9,13 +9,14 @@ No line's session is forked from another line's, or from a session of another wo
 - rejected: the owner proposed keeping a session that holds the whole tree, and forking it to pick the entries for each work that starts on the same tree; the owner rejected it, because a larger project's tree would overflow that session, and the research would lose the reading R0 leaves in its own.
 
 ### decision a-session-is-compacted-at-the-installations-number
-Each round's command line gives the agents' program the installation's `agents.programs.<name>.compact_at` of the round's level as the context to compact at; no session starts anew for its size.
+Rounds give the program `compact_at` of their level to compact at; a line saying `anew_at_limit` gives the most the program takes, and at `compact_at` begins a new session and writes `session`.
 - replaced: A limit lowered to a level worked out from the history of the line's own sessions was on main; the owner changed it, because judging by history is for watching the system's health, and the limit is the owner's number.
 - rejected: an agent proposed starting a line's session anew earlier, since each call of a round reads its whole context from the cache; the owner rejected it, because a large session is normal, and how the program calls its tools within a round is not the system's concern.
 - replaced: The engine starting a new session for a session past its size was on main; the owner changed it, because the line then went back to its loading cell and through many cells again, while a compacted session goes on in its own cell.
 - rejected: an agent proposed keeping the number in the agents' program's own settings file; the owner rejected it, because there the engine could not see the number and the page could not show it.
 - replaced: The number named `sessions.context_limit` was on main; the owner changed it, because the name no longer said that it is where the program compacts the session.
 - replaced: One number for every level of a program was on main; the owner changed it, because the models' windows differ, Codex's `gpt-6.2-astra` and `gpt-6-luna` holding 272,000 tokens, and the number the page shows should be the one in force.
+- rejected: an agent proposed compacting the architect's session as every line's is, and K1 reading the project again after a new session; the owner rejected it, because the reading would be hidden in K1's task, off the chart, and the line should not be compacted without end but go through L1 anew.
 
 ### decision the-projects-files-as-the-work-has-them
 A session's system prompt is made as it starts, from the project's files as they are in the work's worktree, never through a link, and kept with the session; the program reads none of them itself.

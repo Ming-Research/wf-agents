@@ -857,6 +857,7 @@ impl Rounds for Warm {
             samples: 19,
             program: "claude".to_string(),
             model_of: Box::new(|_, model| model.to_string()),
+            compact_at: Box::new(|_, _| None),
             model: Box::new(|_, _| Some(MODEL.to_string())),
             changed: None,
             warm: Some(driver::Warm {

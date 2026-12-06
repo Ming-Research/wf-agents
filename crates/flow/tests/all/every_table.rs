@@ -311,6 +311,7 @@ const EXPECTED_FLOW: &[&str] = &[
     "../data/of_a_cell/questions.toml: shape.items.anyOf.1.properties.withdrawn (0 lines name it)",
     "../data/of_a_cell/questions.toml: writes (0 lines name it)",
     "../data/of_a_cell/words.toml: writes (0 lines name it)",
+    "../data/session.toml: writes (0 lines name it)",
     "../data/start.toml: writes (0 lines name it)",
     "../data/test_runs.toml: writes (0 lines name it)",
     "../data/test_times.toml: writes (0 lines name it)",

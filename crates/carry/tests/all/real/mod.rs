@@ -384,6 +384,9 @@ pub enum On {
     /// The flow here with the look at whether the work merges between the build and the check, which writes what it
     /// finds in `mergeable_found`.
     Looking,
+    /// The trial flow with the engineer's line not compacted: it begins a new session at the installation's number
+    /// (`anew_at_limit`).
+    AnewAtLimit,
 }
 
 /// What the fake was given in one call.
@@ -492,7 +495,7 @@ pub fn beside() -> flow::agents::Agents {
 /// The flow, compiled with what the real carriers have, its build, where it has one, asking for `query`.
 fn compiled(on: On) -> Compiled {
     let dir = match on {
-        On::Trial | On::Testing | On::Entries | On::Head | On::Expected => {
+        On::Trial | On::Testing | On::Entries | On::Head | On::Expected | On::AnewAtLimit => {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow")
         }
         On::Acts | On::Looking => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow"),
@@ -527,6 +530,16 @@ fn compiled(on: On) -> Compiled {
             "title = \"Look\"\nkind = \"engine\"\nact = \"mergeable\"\nwatches = [\"code\", \"main\"]\noutputs = [\"mergeable_found\"]\n"
                 .to_string(),
         );
+    }
+    if let On::AnewAtLimit = on {
+        let line = "lines/engineer.toml";
+        assert!(
+            source.files.contains_key(line),
+            "the trial flow has the engineer's line"
+        );
+        source
+            .files
+            .insert(line.to_string(), "anew_at_limit = true\n".to_string());
     }
     if let On::Testing = on {
         let line = "lines/engineer.toml";
