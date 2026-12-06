@@ -2491,6 +2491,38 @@ impl H {
         self.on(work, Event::Resumed)
     }
 
+    /// The work's call of the tool `act` has the driver make this batch, for this reason, which the driver must take,
+    /// the call's result being what came of the batch as `{:?}` writes it; gives what came of it, and checks what must
+    /// hold. Each work the batch let on is let on for the checks.
+    pub fn act_batch(
+        &mut self,
+        work: WorkNumber,
+        call: HaltId,
+        why: &str,
+        acts: Vec<driver::batch::BatchAct>,
+    ) -> driver::batch::Batched {
+        let now = self.now();
+        let paused_before = self.works_paused();
+        let result = |batched: &driver::batch::Batched| format!("{batched:?}");
+        match self.dm().act_batch(now, (work, call), why, acts, result) {
+            Ok((batched, todos)) => {
+                let paused_after = self.works_paused();
+                self.let_on.extend(paused_before.difference(&paused_after).copied());
+                let done = Event::Done {
+                    halt: call,
+                    result: format!("{batched:?}"),
+                };
+                self.answered(work, &done);
+                self.given(&todos);
+                if self.checking {
+                    self.check();
+                }
+                batched
+            }
+            Err(other) => panic!("the call of the batch was refused: {other:?}"),
+        }
+    }
+
     /// The owner adds an account of this name, which the driver must take.
     pub fn add_account(&mut self, name: &str) {
         let now = self.now();

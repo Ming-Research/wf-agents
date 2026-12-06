@@ -19,7 +19,8 @@
 //! cancelled item ([`Driver::change`], module [`changes`]). A change of an item is kept as a record of the item's own, a
 //! cancel and a reopen as the work's; a change of what an item depends on writes the work's block of [`DEPENDENCIES`]
 //! anew, as an add does, and a work that has started waits where it stands for the items it depends on that have not
-//! ended.
+//! ended. A project's architect makes its acts on the project's items in batches, each the call of a tool, all of a
+//! batch or none, kept with the call's result ([`batch`]).
 //!
 //! The driver writes the block of a flow whose source is [`START`] as the owner starts the work: as the work, added
 //! paused, is first let on with nothing of it started, or, reopened, is first let on since, so that the cell it runs,
@@ -113,6 +114,8 @@ pub mod accounts;
 pub mod along;
 
 pub mod attention;
+
+pub mod batch;
 
 pub mod budget;
 
@@ -1081,6 +1084,13 @@ pub enum Fault {
         version: String,
         works: Vec<WorkNumber>,
         why: Box<Misread>,
+    },
+    /// The store gave an item a batch of acts added, and its work, these numbers, where the driver, which numbers them
+    /// as the store does, one past the last it holds, had them as `asked`: the store holds items or works the driver
+    /// does not. Nothing of the batch was kept.
+    Numbered {
+        asked: (ItemNumber, WorkNumber),
+        kept: (ItemNumber, WorkNumber),
     },
 }
 
@@ -4953,39 +4963,43 @@ impl Driver {
     /// say whether they have all merged or were cancelled, and which it waits for, in the words its definition gives
     /// (`writes`); none where the flow has no such block, or the block says so already.
     fn block(&self, flow: &Compiled, depends_on: &[ItemNumber], work: &Work) -> Option<Event> {
-        let (block, declared) =
-            (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(DEPENDENCIES))?;
-        let says = |name: &str| declared.writes.must(name);
-        let waited: Vec<String> = (self.waited_for(depends_on).into_iter())
-            .map(|on| on.to_string())
-            .collect();
-        let (value, content) = if waited.is_empty() {
-            (MERGED, says(MERGED).to_string())
-        } else {
-            (
-                WAITING,
-                fill(says(WAITING), &[("items", &waited.join(says(engine::BETWEEN)))]),
-            )
-        };
-        let versions = decide::versions(&work.records);
-        let current = versions.get(block).and_then(|versions| versions.last());
-        let says = current.map(|version| {
-            (
-                version.value.as_deref(),
-                work.contents.get(&(block.clone(), version.at)),
-            )
-        });
-        if says == Some((Some(value), Some(&content))) {
-            return None;
-        }
-        Some(Event::Wrote {
-            block: block.clone(),
-            by: Outsider::Outside,
-            content,
-            matters: true,
-            value: Some(value.to_string()),
-        })
+        block_waiting(flow, &self.waited_for(depends_on), work)
     }
+}
+
+/// The write of the flow's [`DEPENDENCIES`] block, for a work that waits for these items, that makes it say whether it
+/// waits for any and for which ([`Driver::block`]), in the words its definition gives; none where the flow has no such
+/// block, or the block says so already.
+fn block_waiting(flow: &Compiled, waited: &[ItemNumber], work: &Work) -> Option<Event> {
+    let (block, declared) = (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(DEPENDENCIES))?;
+    let says = |name: &str| declared.writes.must(name);
+    let waited: Vec<String> = waited.iter().map(|on| on.to_string()).collect();
+    let (value, content) = if waited.is_empty() {
+        (MERGED, says(MERGED).to_string())
+    } else {
+        (
+            WAITING,
+            fill(says(WAITING), &[("items", &waited.join(says(engine::BETWEEN)))]),
+        )
+    };
+    let versions = decide::versions(&work.records);
+    let current = versions.get(block).and_then(|versions| versions.last());
+    let says = current.map(|version| {
+        (
+            version.value.as_deref(),
+            work.contents.get(&(block.clone(), version.at)),
+        )
+    });
+    if says == Some((Some(value), Some(&content))) {
+        return None;
+    }
+    Some(Event::Wrote {
+        block: block.clone(),
+        by: Outsider::Outside,
+        content,
+        matters: true,
+        value: Some(value.to_string()),
+    })
 }
 
 impl Held {

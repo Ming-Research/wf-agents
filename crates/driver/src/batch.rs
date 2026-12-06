@@ -1,0 +1,1152 @@
+//! The batch of the tool `act` ([`ACT`]): the acts by which a project's architect keeps the project's items, asked for
+//! in one call of the tool and made all of them or none ([`Driver::act_batch`]).
+//!
+//! Each act works on copies of what the driver holds, as [`Driver::change`] does: an item an add makes, a change of an
+//! item, and what happens to a work an act reaches, each judged against what the acts before it leave. Every act that
+//! is refused is said with why, and the acts after it are still judged, so that every refusal is said at once. Where no
+//! act is refused, what the whole batch leaves is judged as what one act leaves is (an item left with no parent, a main
+//! dependency going round, an item left with more open children than the most), and the items it leaves past the
+//! warning are said. A batch with a refusal changes nothing, and the call is given the refusals as its result.
+//!
+//! A batch that is made is kept in one scope of the store with the call's result: the items its adds make, the changes
+//! of items, the works its acts reached and the work that asked, which holds the call and its result. So a call is
+//! answered exactly when what it made is kept, and a call that was not answered as the engine stopped made nothing; the
+//! batch is carried out again once the call is given again, and nothing is done twice (principle
+//! `effects-known-as-done`). Only once it is kept are the copies made what the driver holds; then what follows from
+//! them is given, as after a change: the blocks of what the items wait for written, and the free slots given away. No
+//! act begins a round itself: what can begin then begins in the engine's order.
+//!
+//! The acts of a batch share one reason, which is kept as the reason of each act that keeps one: a change of an item, a
+//! cancel, a reopen, an end outside the engine, a text written, a letting on and a follow. A pause keeps its own words
+//! on what it waits for, and so does an add, which adds its item paused, the batch's reason standing where it gives
+//! none. Each act is kept as made by the architect of the project, with the run and the call that asked for it
+//! ([`Actor::Architect`]).
+//!
+//! An act reaches only the project's own items: the items of the project of the work that asks, which is the work of
+//! the project's root, an item on a flow whose items stand at a root. On an item that stands at a root on such a flow
+//! it only says something in the item's talk and changes which items the item depends on, which adds or removes the
+//! items under it; any other act there is refused. Another project's item is only depended on by an item of the
+//! project's own, and is never drawn under it. No item is added on a flow whose items stand at a root, and a work the
+//! engine paused is let on by the owner alone. Of the questions to the owner, the one answered is the one in which a
+//! cell asks how its work is to be split, as the cell's file names it (`split_question`); no other is answered here.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use decide::{BlockId, End, HaltId, Outsider, Pauser, Room};
+use engine::{Effect, Event, Hold, Refused};
+use flow::Compiled;
+use store::{Change, Continues, Dependents, First, Item, ItemChange, ItemNumber, Storage, WorkHead, WorkNumber};
+use work::{Acted, Actor, Ask, Halt, Taken, Time, Work};
+
+use crate::changes::{self, Asked, Crowded, NotMade, Planned};
+use crate::versions::{self, On};
+use crate::{
+    ADDED_UNDER, Driver, Failed, Fault, FirstWrite, Held, Placing, Policy, Standing, Todo, next_revision, sessions,
+};
+
+/// The tool by which a project's architect keeps the project's items: a call of it is one batch of acts.
+pub const ACT: &str = "act";
+
+/// An item an act of a batch names: one the driver holds, or the one an earlier add of the batch makes, by its place
+/// among the batch's adds, the first being 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Named {
+    Item(ItemNumber),
+    Added(usize),
+}
+
+/// An item an act of a batch adds, of the project of the architect that asks, paused.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Adding {
+    pub title: String,
+    /// The name of the level it is given, which whoever asks has checked against the installation's levels.
+    pub level: String,
+    /// The name of the flow its work runs on.
+    pub flow: String,
+    /// The items it stands under: each comes to depend on it as it is added. At least one.
+    pub under: Vec<Named>,
+    pub tags: Vec<String>,
+    /// What its work starts from, where it is not the head of main.
+    pub continues: Option<Continues>,
+    /// What people write for it as it is added, in order.
+    pub writes: Vec<FirstWrite>,
+    /// The words of its pause; the batch's reason where none is given.
+    pub why: Option<String>,
+    /// The items its pause waits for, to merge or be cancelled.
+    pub waits_for: Vec<Named>,
+    /// Whether the owner follows it from the start.
+    pub follow: bool,
+}
+
+/// A change of an item an act of a batch asks for: one of the item itself, or its cancel, reopen or end as merged
+/// outside the engine by a pull request of this number.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Changing {
+    Title(String),
+    /// A level by its name, which whoever asks has checked against the installation's levels.
+    Level(String),
+    Tagged(String),
+    Untagged(String),
+    DependsOn(Named),
+    NoLongerDependsOn(Named),
+    /// The item's dependency on this one is made that one's main one: that one is drawn under the item.
+    Main(Named),
+    Continues(Option<Continues>),
+    Cancel,
+    Reopen,
+    MergedOutside(u64),
+}
+
+/// One act of a batch, on the item it names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BatchAct {
+    Add(Adding),
+    Change {
+        item: Named,
+        change: Changing,
+    },
+    /// Writes this text in a block people write.
+    Write {
+        item: Named,
+        block: BlockId,
+        content: String,
+    },
+    /// Pauses the item's work, with the pause's own words, waiting for these items where any is named.
+    Pause {
+        item: Named,
+        why: String,
+        waits_for: Vec<Named>,
+    },
+    Resume {
+        item: Named,
+    },
+    Follow {
+        item: Named,
+    },
+    /// Remarks on this version of a question, by its number among the versions of its cell's questions.
+    Remark {
+        item: Named,
+        question: String,
+        version: u64,
+        text: String,
+    },
+    /// Answers this version of the question in which a cell asks how its work is to be split, taking this option,
+    /// counted from one.
+    AnswerSplit {
+        item: Named,
+        question: String,
+        version: u64,
+        option: u64,
+    },
+    /// Says this in the item's talk, as the architect, as having read it up to the message numbered `after`.
+    Talk {
+        item: Named,
+        after: u64,
+        text: String,
+    },
+}
+
+/// What an act of a batch may not reach.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OutOfReach {
+    /// The work that asks is no project's root: its item is of no project, or not on a flow whose items stand at a
+    /// root. Every act of the batch is refused.
+    NotARoot,
+    /// The item is of another project than the architect's, or of none.
+    OtherProject(ItemNumber),
+    /// The item stands at a root, on a flow whose items do: of the acts on it, only a message in its talk and a change
+    /// of the items it depends on are taken.
+    OnRoot(ItemNumber),
+    /// The item would be added on this flow, whose items stand at a root.
+    RootFlow(String),
+    /// The item, of another project, would be drawn under the architect's item.
+    MainOfOther(ItemNumber),
+    /// The item's work was paused by the engine, which the owner alone lets on.
+    HeldByEngine(ItemNumber),
+    /// No cell of the item's flow asks how its work is to be split in a question of this name.
+    NotSplit(String),
+    /// The act names the item of the add at this place among the batch's adds, and the batch has no such add before
+    /// the act.
+    NoSuchAdd(usize),
+    /// The act names the item of the add at this place among the batch's adds, which was refused.
+    AddRefused(usize),
+}
+
+/// Why an act of a batch, or the batch as a whole, was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BatchRefused {
+    OutOfReach(OutOfReach),
+    /// What the driver refuses of the act as it refuses the same act asked on its own, or what it refuses of what the
+    /// whole batch leaves.
+    Failed(Failed),
+}
+
+/// A refusal: of the act at this place in the batch, the first being 0, or, with none, of what the whole batch leaves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub at: Option<usize>,
+    pub why: BatchRefused,
+}
+
+/// What came of a batch: made where nothing was refused, and nothing of it made otherwise.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Batched {
+    /// The number each add of the batch gave its item, in the order of the adds; of a batch refused, the number it
+    /// would have given, which no item has.
+    pub added: Vec<ItemNumber>,
+    /// Each refusal, in the order of the acts, then that of what the whole batch leaves.
+    pub refused: Vec<Refusal>,
+    /// Each item the batch left with more open children than the warning, of a batch made.
+    pub crowded: Vec<Crowded>,
+}
+
+impl Batched {
+    /// Whether the batch was made.
+    pub fn made(&self) -> bool {
+        self.refused.is_empty()
+    }
+}
+
+/// An item an add of the batch makes: what the store adds of it, the items it stands under, and its work as the acts
+/// leave it.
+struct New {
+    first: First,
+    flow: String,
+    under: Vec<ItemNumber>,
+    held: Held,
+}
+
+/// A step of what the batch leaves of the items, in the order the acts made them, by which what the whole batch leaves
+/// is judged.
+enum Leave {
+    /// An item added, standing under these items.
+    Add { item: Item, under: Vec<ItemNumber> },
+    /// A change of an item.
+    Change(ItemNumber, ItemChange),
+    /// How the item's work has ended now: none where it was reopened.
+    Ended(ItemNumber, Option<End>),
+}
+
+/// What the acts of a batch make, worked out on copies of what the driver holds before anything is kept.
+#[derive(Default)]
+struct Copies {
+    /// How many acts of the batch so far are adds, those refused among them.
+    adds: usize,
+    /// Each work an act reached, as the acts leave it.
+    works: BTreeMap<WorkNumber, Held>,
+    /// Each item the adds make, in the order of the adds.
+    added: Vec<New>,
+    /// Each change of an item that changes it, in the order the acts made them.
+    changes: Vec<(ItemNumber, ItemChange)>,
+    /// The items as changes of them are judged, as the acts so far leave them; none before an act changed one.
+    planned: Option<BTreeMap<ItemNumber, Planned>>,
+    leaves: Vec<Leave>,
+    effects: Vec<Todo>,
+    /// The works whose items' dependencies the acts change, and those reopened.
+    dependencies: BTreeSet<WorkNumber>,
+    /// The items cancelled, ended outside the engine or reopened.
+    touched: BTreeSet<ItemNumber>,
+    /// Whether a work was let on.
+    resumed: bool,
+}
+
+impl Copies {
+    /// The item an add of the batch made, where one did.
+    fn new_of(&self, item: ItemNumber) -> Option<&New> {
+        self.added.iter().find(|new| new.held.head.item == item)
+    }
+}
+
+/// The acts of one batch as they are made on the copies: the driver as it stands, the project's and root's the batch
+/// reaches, the batch's reason and maker, the time, and the numbers the store gives the next item and work.
+struct OnCopies<'d> {
+    driver: &'d Driver,
+    project: String,
+    now: Time,
+    why: &'d str,
+    by: &'d Actor,
+    next: (ItemNumber, WorkNumber),
+}
+
+impl Driver {
+    /// Whether a return of the work asked for another call of [`ACT`] before this one: the calls of one return are made
+    /// together, after the round's last return, and a return holds one batch, so a second is refused.
+    pub fn batch_asked_before(&self, work: WorkNumber, call: HaltId) -> bool {
+        let Some(held) = self.works.get(&work) else {
+            return false;
+        };
+        let records = &held.work.records;
+        let Some(this) = records.halted.iter().find(|halted| halted.halt == call) else {
+            return false;
+        };
+        // The calls of the return that asked for this one were made after that return was kept, and before this one.
+        let returned = (records.returned.iter())
+            .filter(|returned| returned.run == this.run && returned.at < this.at)
+            .map(|returned| returned.at)
+            .max();
+        (records.halted.iter())
+            .filter(|halted| halted.run == this.run && halted.at < this.at && Some(halted.at) > returned)
+            .any(|halted| {
+                matches!(held.work.halts.get(&halted.halt), Some(Halt::Asked(Ask::Tool { name, .. })) if name == ACT)
+            })
+    }
+
+    /// Makes a batch of acts the work `asking`, the work of its project's root, asked for by its call `call` of the
+    /// tool [`ACT`], all of them or none, for one reason, `why`, and answers the call with what `result` says of what
+    /// came of it; gives what came of it, with what is to be done. A batch that is refused changes nothing, and its
+    /// refusals are the call's result. A batch that is made is kept with the call's result in one scope of the store,
+    /// before anything follows from it; the store failing then stops the driver, nothing of the batch being kept.
+    ///
+    /// Refused itself, nothing being kept, where the work does not wait for the call: it has no such call, or the call
+    /// has its result.
+    pub fn act_batch(
+        &mut self,
+        now: Time,
+        (asking, call): (WorkNumber, HaltId),
+        why: &str,
+        acts: Vec<BatchAct>,
+        result: impl FnOnce(&Batched) -> String,
+    ) -> Result<(Batched, Vec<Todo>), Failed> {
+        self.going()?;
+        let held = self.works.get(&asking).ok_or(Failed::NoSuchWork(asking))?;
+        let records = &held.work.records;
+        let Some(run) = (records.halted.iter())
+            .find(|halted| halted.halt == call)
+            .map(|halted| halted.run)
+        else {
+            return Err(Failed::refused(&held.flow, Refused::NoSuchHalt(call)));
+        };
+        if records.done.iter().any(|done| done.halt == call) {
+            return Err(Failed::refused(&held.flow, Refused::AlreadyDone(call)));
+        }
+        let rooted = held.on.outline().is_some_and(|outline| outline.root);
+        let project = (held.item.project.clone()).filter(|_| rooted);
+        let next = self.next_numbers();
+        let adds = acts.iter().filter(|act| matches!(act, BatchAct::Add(_))).count() as u64;
+        let mut batched = Batched {
+            added: (0..adds).map(|k| ItemNumber(next.0.0 + k)).collect(),
+            ..Batched::default()
+        };
+        let Some(project) = project else {
+            batched.refused.push(Refusal {
+                at: None,
+                why: BatchRefused::OutOfReach(OutOfReach::NotARoot),
+            });
+            return self.refuse_batch(now, (asking, call), batched, result);
+        };
+        let by = Actor::Architect {
+            project: project.clone(),
+            work: asking.0,
+            run,
+            call,
+        };
+        let on = OnCopies {
+            driver: self,
+            project,
+            now,
+            why,
+            by: &by,
+            next,
+        };
+        let mut copies = Copies::default();
+        for (at, act) in acts.into_iter().enumerate() {
+            if let Err(refused) = on.act(act, &mut copies) {
+                batched.refused.push(Refusal {
+                    at: Some(at),
+                    why: refused,
+                });
+            }
+        }
+        if batched.made() {
+            match on.what_it_leaves(&copies.leaves) {
+                Ok(crowded) => batched.crowded = crowded,
+                Err(failed) => batched.refused.push(Refusal {
+                    at: None,
+                    why: BatchRefused::Failed(failed),
+                }),
+            }
+        }
+        if !batched.made() {
+            return self.refuse_batch(now, (asking, call), batched, result);
+        }
+        // The call has its result as the last thing the batch does to the work that asked, in the room the engine
+        // leaves a work a thing happened to.
+        let done = Event::Done {
+            halt: call,
+            result: result(&batched),
+        };
+        let (room, gate) = (self.room(Some(asking), true, now), self.gate_of(asking));
+        let policy = self.policy.as_ref();
+        let held = (copies.works)
+            .entry(asking)
+            .or_insert_with(|| self.works[&asking].clone());
+        let mut effects = Vec::new();
+        for event in block_now(self, copies.planned.as_ref(), held).into_iter().chain([done]) {
+            let did = on_copy(held, policy, now, event, (room, gate.clone()), None)
+                .map_err(|refused| Failed::refused(&held.flow, refused))?;
+            effects.extend(did);
+        }
+        let todos: Vec<Todo> = effects.into_iter().map(|effect| held.todo(effect)).collect();
+        copies.effects.extend(todos);
+        let todos = self.keep_batch(now, (why, &by), copies)?;
+        Ok((batched, todos))
+    }
+
+    /// The numbers the store gives the next item added and its work: one past the last of each the driver holds, as the
+    /// store numbers them.
+    fn next_numbers(&self) -> (ItemNumber, WorkNumber) {
+        // default: with no item held, the store numbers the first item 1.
+        let item = self.of_item.keys().next_back().map_or(1, |last| last.0 + 1);
+        // default: with no work held, the store numbers the first work 1.
+        let work = self.works.keys().next_back().map_or(1, |last| last.0 + 1);
+        (ItemNumber(item), WorkNumber(work))
+    }
+
+    /// Answers the call of a batch that was refused, with what `result` says of its refusals: nothing of the batch is
+    /// made, and the call's result is kept as any is.
+    fn refuse_batch(
+        &mut self,
+        now: Time,
+        (asking, call): (WorkNumber, HaltId),
+        batched: Batched,
+        result: impl FnOnce(&Batched) -> String,
+    ) -> Result<(Batched, Vec<Todo>), Failed> {
+        let done = Event::Done {
+            halt: call,
+            result: result(&batched),
+        };
+        let todos = self.happened(now, asking, done)?;
+        Ok((batched, todos))
+    }
+
+    /// Keeps what a batch made, in one scope of the store, then makes the copies what the driver holds, and gives what
+    /// follows, as after a change: the items added stand under their items, the changes of items are made, the blocks
+    /// of what the works wait for are written where they say otherwise, and the free slots are given away. Where the
+    /// store does not keep it the driver stops, nothing of the batch being kept.
+    fn keep_batch(&mut self, now: Time, (why, by): (&str, &Actor), copies: Copies) -> Result<Vec<Todo>, Failed> {
+        let Copies {
+            works,
+            added,
+            changes,
+            effects,
+            mut dependencies,
+            touched,
+            resumed,
+            ..
+        } = copies;
+        // A work let on while every work was paused may be the first to need the account a check found well.
+        let first_to_go_on = resumed && self.no_work_goes_on();
+        let made = Made {
+            added: &added,
+            changes: &changes,
+            works: &works,
+        };
+        if let Err(fault) = write_batch(self.store.as_mut(), now, (why, by), &made) {
+            return Err(self.stop(fault, false));
+        }
+        // Kept: what is held is made what was kept.
+        for (number, held) in works {
+            self.works.insert(number, held);
+        }
+        for new in added {
+            let (item, work) = (new.held.head.item, new.held.head.number);
+            for parent in &new.under {
+                let Some(of_parent) = self.of_item.get(parent).copied() else {
+                    continue;
+                };
+                dependencies.insert(of_parent);
+                if let Some(held) = self.works.get_mut(&of_parent) {
+                    held.item.changed(Change {
+                        at: now,
+                        what: ItemChange::DependsOn(item),
+                        why: Some(ADDED_UNDER.to_string()),
+                        by: Some(by.clone()),
+                    });
+                    held.revision = next_revision();
+                }
+            }
+            self.works.insert(work, new.held);
+            self.of_item.insert(item, work);
+        }
+        for (item, change) in changes {
+            let Some(work) = self.of_item.get(&item).copied() else {
+                continue;
+            };
+            if matches!(change, ItemChange::DependsOn(_) | ItemChange::NoLongerDependsOn(_)) {
+                dependencies.insert(work);
+            }
+            if let Some(held) = self.works.get_mut(&work) {
+                held.item.changed(Change {
+                    at: now,
+                    what: change,
+                    why: Some(why.to_string()),
+                    by: Some(by.clone()),
+                });
+                // A level can give the line's rounds another model, which its session is not kept warm for.
+                held.warm_again(self.policy.as_ref());
+                held.revision = next_revision();
+            }
+        }
+        // The main dependencies as the store keeps them after the batch, which may have moved some.
+        match self.store.mains() {
+            Ok(mains) => self.mains = mains,
+            Err(fault) => return Err(self.stop(Fault::Store(fault), true)),
+        }
+        if let Err(fault) = self.keep_times(now) {
+            return Err(self.stop(fault, true));
+        }
+        if first_to_go_on
+            && !self.no_work_goes_on()
+            && let Err(fault) = self.move_if_due(now)
+        {
+            return Err(self.stop(fault, true));
+        }
+        self.followed_dependencies(now, (&dependencies, &touched), effects)
+    }
+}
+
+/// What a batch made that the store keeps: the items its adds make, in the order of the adds; the changes of items, in
+/// the order made; and the works its acts reached, the work that asked among them.
+struct Made<'a> {
+    added: &'a [New],
+    changes: &'a [(ItemNumber, ItemChange)],
+    works: &'a BTreeMap<WorkNumber, Held>,
+}
+
+/// Keeps what a batch made in one scope of the store: each item added, with its work and the items it stands under, in
+/// the order of the adds; then the changes of items, in the order made, with the works the acts reached and the work
+/// that asked. All of it is kept, or, where a write fails or the store numbers an item otherwise than the driver did,
+/// none of it.
+fn write_batch(store: &mut dyn Storage, now: Time, (why, by): (&str, &Actor), made: &Made<'_>) -> Result<(), Fault> {
+    fn writes(store: &mut dyn Storage, now: Time, (why, by): (&str, &Actor), made: &Made<'_>) -> Result<(), Fault> {
+        for new in made.added {
+            let dependents = Dependents {
+                items: &new.under,
+                why: Some(ADDED_UNDER),
+                by: Some(by),
+            };
+            let kept = (store.add(&new.first, &new.flow, now, &new.held.work, dependents)).map_err(Fault::Store)?;
+            let asked = (new.held.head.item, new.held.head.number);
+            if kept != asked {
+                return Err(Fault::Numbered { asked, kept });
+            }
+        }
+        let saved: Vec<(WorkNumber, &Work)> = (made.works.iter())
+            .map(|(number, held)| (*number, &held.work))
+            .collect();
+        (store.change(now, Some(why), made.changes, &saved, Some(by))).map_err(Fault::Store)
+    }
+    store.open_scope().map_err(Fault::Store)?;
+    match writes(store, now, (why, by), made) {
+        Ok(()) => store.commit_scope().map_err(Fault::Store),
+        Err(fault) => {
+            store.roll_back_scope().map_err(Fault::Store)?;
+            Err(fault)
+        }
+    }
+}
+
+/// The write of the work's block of what it waits for, as the batch so far leaves what its item depends on and how each
+/// of those has ended, where the block says otherwise ([`Driver::block`]); none of a work that has ended, whose block
+/// is written no more. With `planned` none, no act of the batch changed an item, and the block is as the driver holds
+/// it.
+fn block_now(driver: &Driver, planned: Option<&BTreeMap<ItemNumber, Planned>>, held: &Held) -> Option<Event> {
+    if held.standing != Standing::Going {
+        return None;
+    }
+    let Some(planned) = planned else {
+        return driver.wanted(held);
+    };
+    // default: an item no act of the batch has judged depends on what the driver holds it to.
+    let depends_on = (planned.get(&held.item.number)).map_or(&held.item.depends_on, |item| &item.item.depends_on);
+    // An item the batch has not ended is waited for, and one that has no work yet as well.
+    let waited: Vec<ItemNumber> = (depends_on.iter().copied())
+        .filter(|on| planned.get(on).is_none_or(|item| item.ended.is_none()))
+        .collect();
+    crate::block_waiting(&held.flow, &waited, &held.work)
+}
+
+/// Takes one thing that happened to a copy of a work, in the room given it and with the gate of the waits every work
+/// shares, with what follows from it for the sessions of its lines, keeping who did it; gives what is to be done for
+/// it. As [`crate::step`] takes it, the copy being kept by none until the whole batch is. Where it is refused, the copy
+/// may be left part changed, so a caller takes it on a copy of its own.
+fn on_copy(
+    held: &mut Held,
+    policy: Option<&Policy>,
+    now: Time,
+    event: Event,
+    (room, gate): (Room, Hold),
+    acted: Option<&Acted>,
+) -> Result<Vec<Effect>, Refused> {
+    let before = held.work.tick();
+    let taken = Taken {
+        at: now,
+        launch: held.launch,
+    };
+    let effects = match held.on.end() {
+        Some(end) => {
+            let let_go = &held.flow.waits.paused.let_go;
+            engine::handle_ended(end, let_go, &mut held.work, taken, event)?
+        }
+        None => {
+            let (number, item) = (held.head.number, &held.item);
+            let then = |flow: &Compiled, work: &Work| {
+                let mut events = sessions::follow(flow, number, work, item, policy);
+                events.extend(crate::start(flow, work));
+                events
+            };
+            engine::handle_then(&held.flow, &mut held.work, taken, event, room, gate, &then)?
+        }
+    };
+    if held.work.tick() != before {
+        crate::stamp(&mut held.work, before, acted);
+    }
+    held.update(policy)?;
+    Ok(effects)
+}
+
+impl OnCopies<'_> {
+    /// Makes one act of a batch on the copies, as the acts before it left them, or says why it is refused, the copies
+    /// then left as they were.
+    fn act(&self, act: BatchAct, copies: &mut Copies) -> Result<(), BatchRefused> {
+        let acted = Acted::by(self.by.clone());
+        let with_why = Acted {
+            by: self.by.clone(),
+            why: Some(self.why.to_string()),
+        };
+        let adds = copies.adds;
+        match act {
+            BatchAct::Add(adding) => {
+                copies.adds += 1;
+                self.add(adds, adding, &acted, copies)
+            }
+            BatchAct::Change { item, change } => {
+                let item = self.named(copies, adds, item)?;
+                self.own(copies, item)?;
+                let asked = match change {
+                    Changing::Title(title) => Asked::Item(ItemChange::Title(title)),
+                    Changing::Level(level) => Asked::Item(ItemChange::Level(level)),
+                    Changing::Tagged(tag) => Asked::Item(ItemChange::Tagged(tag)),
+                    Changing::Untagged(tag) => Asked::Item(ItemChange::Untagged(tag)),
+                    Changing::DependsOn(on) => Asked::Item(ItemChange::DependsOn(self.named(copies, adds, on)?)),
+                    Changing::NoLongerDependsOn(on) => {
+                        Asked::Item(ItemChange::NoLongerDependsOn(self.named(copies, adds, on)?))
+                    }
+                    Changing::Main(on) => {
+                        let on = self.named(copies, adds, on)?;
+                        // Another project's item is drawn under no item of this one.
+                        if self
+                            .project_of(copies, on)
+                            .is_some_and(|of| of != Some(self.project.as_str()))
+                        {
+                            return Err(BatchRefused::OutOfReach(OutOfReach::MainOfOther(on)));
+                        }
+                        Asked::Item(ItemChange::Main(on))
+                    }
+                    Changing::Continues(continues) => Asked::Item(ItemChange::Continues(continues)),
+                    Changing::Cancel => Asked::Cancel,
+                    Changing::Reopen => Asked::Reopen,
+                    Changing::MergedOutside(pull) => Asked::MergedOutside(pull),
+                };
+                let of_dependencies = matches!(
+                    asked,
+                    Asked::Item(ItemChange::DependsOn(_) | ItemChange::NoLongerDependsOn(_) | ItemChange::Main(_))
+                );
+                if !of_dependencies && self.at_root(copies, item) {
+                    return Err(BatchRefused::OutOfReach(OutOfReach::OnRoot(item)));
+                }
+                self.change(item, asked, &acted, copies)
+            }
+            BatchAct::Write { item, block, content } => {
+                let item = self.reached(copies, adds, item)?;
+                let wrote = Event::Wrote {
+                    block,
+                    by: Outsider::Person,
+                    content,
+                    matters: true,
+                    value: None,
+                };
+                self.happened(item, wrote, &with_why, copies)
+            }
+            BatchAct::Pause { item, why, waits_for } => {
+                let item = self.reached(copies, adds, item)?;
+                let mut waits: Vec<u64> = Vec::with_capacity(waits_for.len());
+                for on in waits_for {
+                    let on = self.named(copies, adds, on)?;
+                    if on == item {
+                        return Err(BatchRefused::Failed(Failed::WaitsForItself(item)));
+                    }
+                    self.known(copies, on)?;
+                    waits.push(on.0);
+                }
+                waits.sort_unstable();
+                waits.dedup();
+                let paused = Event::Paused {
+                    by: Pauser::Person,
+                    why: Some(why),
+                    waits_for: waits,
+                    batch: None,
+                };
+                self.happened(item, paused, &acted, copies)
+            }
+            BatchAct::Resume { item } => {
+                let item = self.reached(copies, adds, item)?;
+                let by_engine = (self.held_of(copies, item))
+                    .and_then(|held| decide::pause(&held.work.records))
+                    .is_some_and(|pause| pause.by == Pauser::Engine);
+                if by_engine {
+                    return Err(BatchRefused::OutOfReach(OutOfReach::HeldByEngine(item)));
+                }
+                self.happened(item, Event::Resumed, &with_why, copies)?;
+                copies.resumed = true;
+                Ok(())
+            }
+            BatchAct::Follow { item } => {
+                let item = self.reached(copies, adds, item)?;
+                let followed = Event::Followed {
+                    added: false,
+                    why: Some(self.why.to_string()),
+                };
+                self.happened(item, followed, &acted, copies)
+            }
+            BatchAct::Remark {
+                item,
+                question,
+                version,
+                text,
+            } => {
+                let item = self.reached(copies, adds, item)?;
+                let remarked = Event::Remarked {
+                    question,
+                    version,
+                    text,
+                };
+                self.happened(item, remarked, &acted, copies)
+            }
+            BatchAct::AnswerSplit {
+                item,
+                question,
+                version,
+                option,
+            } => {
+                let item = self.reached(copies, adds, item)?;
+                // The question is told apart by the name the cell's file gives it, and by nothing in the code.
+                let splits = (self.held_of(copies, item)).is_some_and(|held| {
+                    (held.flow.cells.iter()).any(|cell| cell.split_question.as_deref() == Some(question.as_str()))
+                });
+                if !splits {
+                    return Err(BatchRefused::OutOfReach(OutOfReach::NotSplit(question)));
+                }
+                let answer = Event::Answer {
+                    question,
+                    version,
+                    option,
+                };
+                self.happened(item, answer, &acted, copies)
+            }
+            BatchAct::Talk { item, after, text } => {
+                let item = self.named(copies, adds, item)?;
+                self.own(copies, item)?;
+                let talked = Event::Talked {
+                    who: work::talk::Who::Architect,
+                    after,
+                    text,
+                };
+                self.happened(item, talked, &acted, copies)
+            }
+        }
+    }
+
+    /// The item an act names, `adds` adds of the batch being before it: one the driver holds, as the act gives it, or
+    /// the one an earlier add made, which is refused where that add was.
+    fn named(&self, copies: &Copies, adds: usize, named: Named) -> Result<ItemNumber, BatchRefused> {
+        match named {
+            Named::Item(item) => Ok(item),
+            Named::Added(k) if k >= adds => Err(BatchRefused::OutOfReach(OutOfReach::NoSuchAdd(k))),
+            Named::Added(k) => {
+                let item = ItemNumber(self.next.0.0 + k as u64);
+                match copies.new_of(item) {
+                    Some(_) => Ok(item),
+                    None => Err(BatchRefused::OutOfReach(OutOfReach::AddRefused(k))),
+                }
+            }
+        }
+    }
+
+    /// The project of the item, none of one of no project; none at all where there is no such item.
+    fn project_of<'c>(&'c self, copies: &'c Copies, item: ItemNumber) -> Option<Option<&'c str>> {
+        if let Some(new) = copies.new_of(item) {
+            return Some(new.first.project.as_deref());
+        }
+        let work = self.driver.of_item.get(&item)?;
+        let held = self.driver.works.get(work)?;
+        Some(held.item.project.as_deref())
+    }
+
+    /// Refused where there is no such item.
+    fn known(&self, copies: &Copies, item: ItemNumber) -> Result<(), BatchRefused> {
+        match self.project_of(copies, item) {
+            Some(_) => Ok(()),
+            None => Err(BatchRefused::Failed(Failed::NoSuchItem(item))),
+        }
+    }
+
+    /// Refused where there is no such item, or it is of another project or of none.
+    fn own(&self, copies: &Copies, item: ItemNumber) -> Result<(), BatchRefused> {
+        match self.project_of(copies, item) {
+            None => Err(BatchRefused::Failed(Failed::NoSuchItem(item))),
+            Some(Some(project)) if project == self.project => Ok(()),
+            Some(_) => Err(BatchRefused::OutOfReach(OutOfReach::OtherProject(item))),
+        }
+    }
+
+    /// Whether the item stands at a root on a flow whose items do, as the version its work is on says: an item the
+    /// batch adds never does.
+    fn at_root(&self, copies: &Copies, item: ItemNumber) -> bool {
+        copies.new_of(item).is_none()
+            && (self.driver.of_item.get(&item))
+                .and_then(|work| self.driver.works.get(work))
+                .is_some_and(|held| held.on.outline().is_some_and(|outline| outline.root))
+    }
+
+    /// The item an act on it names, which the act reaches: of the project's, and not standing at a root.
+    fn reached(&self, copies: &Copies, adds: usize, named: Named) -> Result<ItemNumber, BatchRefused> {
+        let item = self.named(copies, adds, named)?;
+        self.own(copies, item)?;
+        if self.at_root(copies, item) {
+            return Err(BatchRefused::OutOfReach(OutOfReach::OnRoot(item)));
+        }
+        Ok(item)
+    }
+
+    /// The item's work as the acts so far leave it.
+    fn held_of<'c>(&'c self, copies: &'c Copies, item: ItemNumber) -> Option<&'c Held> {
+        if let Some(new) = copies.new_of(item) {
+            return Some(&new.held);
+        }
+        let work = self.driver.of_item.get(&item)?;
+        copies.works.get(work).or_else(|| self.driver.works.get(work))
+    }
+
+    /// The items as changes of them are judged, as the acts so far leave them.
+    fn planned(&self, copies: &Copies) -> BTreeMap<ItemNumber, Planned> {
+        // default: before any act changed an item, the items are judged as the driver holds them.
+        copies.planned.clone().unwrap_or_else(|| self.driver.planned())
+    }
+
+    /// Takes one thing that happened to the item's work, on a copy of it, as the acts so far leave it: in a room that
+    /// gives no slot, so that what may begin begins once the batch is kept, in the engine's order. Refused, the copies
+    /// are left as they were.
+    fn happened(&self, item: ItemNumber, event: Event, acted: &Acted, copies: &mut Copies) -> Result<(), BatchRefused> {
+        let driver = self.driver;
+        let (room, held) = match copies.added.iter_mut().find(|new| new.held.head.item == item) {
+            Some(new) => (
+                Room {
+                    slot: false,
+                    turn: None,
+                },
+                &mut new.held,
+            ),
+            None => {
+                let work = *(driver.of_item.get(&item)).ok_or(BatchRefused::Failed(Failed::NoSuchItem(item)))?;
+                let room = driver.room(Some(work), false, self.now);
+                (
+                    room,
+                    copies.works.entry(work).or_insert_with(|| driver.works[&work].clone()),
+                )
+            }
+        };
+        let gate = driver.gate_of(held.head.number);
+        let mut trial = held.clone();
+        // A work reopened is put on the version installed as it is reopened, from the one it ended on.
+        if matches!(event, Event::Reopened { .. })
+            && !trial.on.installed()
+            && let Some(installed) = driver.flows.get(&trial.head.flow)
+        {
+            let from = match &trial.on {
+                On::Earlier { outline, .. } => Some(outline.clone()),
+                On::Installed { .. } | On::NotKept { .. } => None,
+            };
+            let taken = Taken {
+                at: self.now,
+                launch: trial.launch,
+            };
+            versions::put_on(&mut trial.work, taken, from.as_deref(), installed);
+            trial.passed.extend(from);
+            trial.on = installed.on();
+        }
+        // The block of what the work waits for says first what the batch so far leaves its item to wait for, so that
+        // the thing that happens is taken as the work will stand once the batch is kept.
+        let mut effects = Vec::new();
+        let block = block_now(driver, copies.planned.as_ref(), &trial);
+        for (event, acted) in block
+            .map(|block| (block, None))
+            .into_iter()
+            .chain([(event, Some(acted))])
+        {
+            let did = on_copy(
+                &mut trial,
+                driver.policy.as_ref(),
+                self.now,
+                event,
+                (room, gate.clone()),
+                acted,
+            )
+            .map_err(|refused| BatchRefused::Failed(Failed::refused(&trial.flow, refused)))?;
+            effects.extend(did);
+        }
+        *held = trial;
+        let todos: Vec<Todo> = effects.into_iter().map(|effect| held.todo(effect)).collect();
+        copies.effects.extend(todos);
+        Ok(())
+    }
+
+    /// Makes one change of an item, judged against what the acts so far leave: a change of the item itself is kept as
+    /// the item's, and a cancel, an end outside the engine or a reopen happens to its work, for the batch's reason. A
+    /// change that leaves the item as it is makes nothing.
+    fn change(&self, item: ItemNumber, asked: Asked, acted: &Acted, copies: &mut Copies) -> Result<(), BatchRefused> {
+        let mut planned = self.planned(copies);
+        let changed = changes::take(&mut planned, item, &asked).map_err(|why| {
+            BatchRefused::Failed(Failed::NotChanged {
+                asked: 1,
+                refused: vec![NotMade { at: 0, item, why }],
+            })
+        })?;
+        if !changed {
+            return Ok(());
+        }
+        // The item's work: the one the driver holds, or the one an add of the batch makes.
+        let work = match copies.new_of(item) {
+            Some(new) => new.held.head.number,
+            None => *(self.driver.of_item.get(&item)).ok_or(BatchRefused::Failed(Failed::NoSuchItem(item)))?,
+        };
+        let why = Some(self.why.to_string());
+        let (event, end) = match asked {
+            Asked::Item(change) => {
+                if matches!(change, ItemChange::DependsOn(_) | ItemChange::NoLongerDependsOn(_)) {
+                    copies.dependencies.insert(work);
+                }
+                copies.leaves.push(Leave::Change(item, change.clone()));
+                copies.changes.push((item, change));
+                copies.planned = Some(planned);
+                return Ok(());
+            }
+            Asked::Cancel => (Event::Cancelled { why }, Some(End::Cancelled)),
+            Asked::MergedOutside(pull) => (Event::MergedOutside { pull, why }, Some(End::MergedOutside)),
+            Asked::Reopen => (
+                Event::Reopened {
+                    why: self.why.to_string(),
+                },
+                None,
+            ),
+        };
+        self.happened(item, event, acted, copies)?;
+        copies.leaves.push(Leave::Ended(item, end));
+        copies.touched.insert(item);
+        copies.dependencies.insert(work);
+        copies.planned = Some(planned);
+        Ok(())
+    }
+
+    /// Makes an add of the batch, the `k`th, counted from 0: the item, of the project's, with its work as its first
+    /// entries leave it, paused, as the driver adds an item on its own ([`Driver::add`]); each item it stands under
+    /// comes to depend on it, judged as a change of that item to would be. Refused as an item added on its own is, and
+    /// where it would be added on a flow whose items stand at a root or under an item of another project.
+    fn add(&self, k: usize, adding: Adding, acted: &Acted, copies: &mut Copies) -> Result<(), BatchRefused> {
+        let failed = BatchRefused::Failed;
+        let driver = self.driver;
+        let item = ItemNumber(self.next.0.0 + k as u64);
+        let work = WorkNumber(self.next.1.0 + k as u64);
+        let mut under = Vec::with_capacity(adding.under.len());
+        for parent in &adding.under {
+            let parent = self.named(copies, k, *parent)?;
+            self.own(copies, parent)?;
+            under.push(parent);
+        }
+        let mut waits: Vec<u64> = Vec::with_capacity(adding.waits_for.len());
+        for on in &adding.waits_for {
+            let on = self.named(copies, k, *on)?;
+            self.known(copies, on)?;
+            waits.push(on.0);
+        }
+        if adding.title.trim().is_empty() {
+            return Err(failed(Failed::BlankTitle));
+        }
+        if let Some(tag) = adding.tags.iter().find(|tag| changes::tag_fault(tag).is_some()) {
+            return Err(failed(Failed::BadTag(tag.clone())));
+        }
+        let Some(installed) = driver.flows.get(&adding.flow) else {
+            return Err(failed(Failed::NoSuchFlow(adding.flow)));
+        };
+        let flow = installed.flow.clone();
+        if flow.root {
+            return Err(BatchRefused::OutOfReach(OutOfReach::RootFlow(adding.flow)));
+        }
+        if let Some(continues) = &adding.continues {
+            if changes::continues_fault(continues).is_some() {
+                return Err(failed(Failed::BadContinues(continues.clone())));
+            }
+            if !changes::starts(&flow) {
+                return Err(failed(Failed::NoStart(adding.flow)));
+            }
+        }
+        if under.is_empty() {
+            return Err(failed(Failed::NoPlace(Placing::Nowhere)));
+        }
+        under.sort();
+        under.dedup();
+        waits.sort_unstable();
+        waits.dedup();
+        let mut tags = adding.tags;
+        tags.sort();
+        tags.dedup();
+        let mut kept = Work::default();
+        kept.added_on(installed.version.clone());
+        // The pause it is added with, the follow and the texts written for it are kept with who did them; the block of
+        // what it waits for is the engine's.
+        let pause = Event::Paused {
+            by: Pauser::Person,
+            // default: an add that gives no words of its pause is paused for the batch's reason.
+            why: Some(adding.why.unwrap_or_else(|| self.why.to_string())),
+            waits_for: waits,
+            batch: None,
+        };
+        let mut first = vec![(pause, true)];
+        if adding.follow {
+            first.push((Event::Followed { added: true, why: None }, true));
+        }
+        first.extend(driver.block(&flow, &[], &kept).into_iter().map(|event| (event, false)));
+        first.extend(adding.writes.into_iter().map(|write| {
+            let wrote = Event::Wrote {
+                block: write.block,
+                by: Outsider::Person,
+                content: write.content,
+                matters: true,
+                value: write.value,
+            };
+            (wrote, true)
+        }));
+        // Nothing of it begins: it is added paused, and looked at in a room that gives no slot.
+        let room = Room {
+            slot: false,
+            turn: None,
+        };
+        let gate = driver.holding();
+        let mut effects = Vec::new();
+        for (event, by_person) in first.into_iter().chain([(Event::Look, false)]) {
+            let before = kept.tick();
+            let did = engine::handle_held(&flow, &mut kept, driver.taken_at(self.now), event, room, gate)
+                .map_err(|refused| failed(Failed::refused(&flow, refused)))?;
+            effects.extend(did);
+            if by_person {
+                crate::stamp(&mut kept, before, Some(acted));
+            }
+        }
+        let first = First {
+            title: adding.title,
+            level: Some(adding.level),
+            project: Some(self.project.clone()),
+            depends_on: Vec::new(),
+            tags,
+            continues: adding.continues,
+        };
+        let head = WorkHead {
+            number: work,
+            item,
+            flow: adding.flow.clone(),
+            added: self.now,
+        };
+        let held = Held::new(
+            head,
+            Item::new(item, self.now, first.clone(), Vec::new()),
+            flow.clone(),
+            installed.on(),
+            Vec::new(),
+            kept,
+            (driver.policy.as_ref(), Some(driver.launched.id)),
+        )
+        .map_err(|refused| failed(Failed::refused(&flow, refused)))?;
+        // Each item it stands under comes to depend on it, as a change of that item to would be judged.
+        let mut planned = self.planned(copies);
+        planned.insert(
+            item,
+            Planned {
+                item: held.item.clone(),
+                merging: false,
+                merge_under_way: false,
+                merge_may_have_landed: false,
+                ended: None,
+                letting_go: false,
+                placed: false,
+                starts: changes::starts(&flow),
+                main_dependent: None,
+            },
+        );
+        for parent in &under {
+            let depends = Asked::Item(ItemChange::DependsOn(item));
+            changes::take(&mut planned, *parent, &depends).map_err(|why| {
+                failed(Failed::NotChanged {
+                    asked: 1,
+                    refused: vec![NotMade {
+                        at: 0,
+                        item: *parent,
+                        why,
+                    }],
+                })
+            })?;
+        }
+        let todos: Vec<Todo> = effects.into_iter().map(|effect| held.todo(effect)).collect();
+        copies.planned = Some(planned);
+        copies.effects.extend(todos);
+        copies.leaves.push(Leave::Add {
+            item: held.item.clone(),
+            under: under.clone(),
+        });
+        copies.added.push(New {
+            first,
+            flow: adding.flow,
+            under,
+            held,
+        });
+        Ok(())
+    }
+
+    /// What the whole batch leaves of the items, judged as what one act leaves is ([`Driver::change`]): each item it
+    /// leaves with more open children than the warning, or why it is refused.
+    fn what_it_leaves(&self, leaves: &[Leave]) -> Result<Vec<Crowded>, Failed> {
+        let change = |what: ItemChange, why: &str| Change {
+            at: self.now,
+            what,
+            why: Some(why.to_string()),
+            by: Some(self.by.clone()),
+        };
+        self.driver
+            .held_to_what_it_leaves((None, false), |items, ended, chosen| {
+                let place = |items: &[Item], number: ItemNumber| items.iter().position(|item| item.number == number);
+                for leave in leaves {
+                    match leave {
+                        Leave::Add { item, under } => {
+                            items.push(item.clone());
+                            ended.insert(item.number, None);
+                            for parent in under {
+                                if let Some(at) = place(items.as_slice(), *parent) {
+                                    items[at].changed(change(ItemChange::DependsOn(item.number), ADDED_UNDER));
+                                }
+                            }
+                        }
+                        Leave::Change(item, what) => {
+                            if let ItemChange::Main(on) = what {
+                                chosen.push((*on, *item));
+                            }
+                            if let Some(at) = place(items.as_slice(), *item) {
+                                items[at].changed(change(what.clone(), self.why));
+                            }
+                        }
+                        Leave::Ended(item, end) => {
+                            ended.insert(*item, *end);
+                        }
+                    }
+                }
+            })
+    }
+}

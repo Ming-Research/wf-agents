@@ -6,6 +6,7 @@
 
 use crate::support;
 
+mod acting;
 mod adding;
 mod attention;
 mod batches;
