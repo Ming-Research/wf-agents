@@ -251,6 +251,8 @@ struct Forks {
     views: Option<Arc<dyn service::Views>>,
     /// The host the acts ask for the views of `look` that read it, where a cell's views read one.
     host: Option<Arc<looking::HostAsked>>,
+    /// The tools whose results the trial's store does not keep, as their files say; none where this is empty.
+    not_kept: BTreeSet<String>,
 }
 
 /// What the agents' carrier does with the forks it is asked beside answering them, and with those the engine ended on.
@@ -773,7 +775,7 @@ fn open(
     (pings, outside, forks): (Option<&Pings>, Option<&Arc<dyn service::Outside>>, &Forks),
     halts: &flow::agents::Halts,
 ) -> (Service, Inbox) {
-    let store = Store::open(path).expect("the store opens");
+    let store = (Store::open(path).expect("the store opens")).not_keeping_results_of(forks.not_kept.clone());
     let recording = Arc::new(Recording {
         scripted: Scripted::new(script.clone()),
         handed: handed.clone(),

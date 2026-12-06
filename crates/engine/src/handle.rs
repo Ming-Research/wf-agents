@@ -88,7 +88,7 @@ pub fn handle_then(
         _ => None,
     };
     let result_of = match &event {
-        Event::Done { halt, .. } => Some(*halt),
+        Event::Done { halt, .. } | Event::Brought { halt, .. } => Some(*halt),
         _ => None,
     };
     let from = work.tick();
@@ -429,6 +429,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::Talked { .. }
         | Event::Resumed
         | Event::Done { .. }
+        | Event::Brought { .. }
         | Event::Ran { .. }
         | Event::Filled { .. }
         | Event::Measured { .. }
@@ -924,6 +925,11 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             let at = work.tick();
             work.records.done.push(Done { halt, at });
             work.results.insert(halt, result);
+        }
+        // Taken as the same result would be, and marked as one whose text the work's records keep.
+        Event::Brought { halt, result } => {
+            take_kept(end, let_go, work, Event::Done { halt, result })?;
+            work.brought.insert(halt);
         }
         Event::Ran { run, attempt, on } => {
             let number = began(work, run);

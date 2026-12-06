@@ -1049,9 +1049,9 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
 }
 
 /// Keeps what the given work has that the store does not hold yet, but the text of a result of a call of a tool that
-/// `not_kept` names, which the work holds in memory alone (crate `work`, module `made_again`); or, where what the store
-/// holds is not where the given work begins, keeps nothing and says where. Everything is checked before anything is
-/// written.
+/// `not_kept` names that brought in nothing the records hold nowhere else, which the work holds in memory alone (crate
+/// `work`, module `made_again`); or, where what the store holds is not where the given work begins, keeps nothing and
+/// says where. Everything is checked before anything is written.
 pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work, not_kept: &BTreeSet<String>) -> Result<(), Fault> {
     let w = work.0;
     // What the store holds is read as the given work was, through the readings of its moves, so that like is compared
@@ -1840,9 +1840,11 @@ fn gained<'a, K: Ord, V: PartialEq>(
     Ok(given.iter().filter(|(k, _)| !held.contains_key(k)).collect())
 }
 
-/// Whether the call is of a tool whose results are not kept: one of the names in `not_kept`.
+/// Whether the call is of a tool whose results are not kept, one of the names in `not_kept`, and its result brought in
+/// nothing the records hold nowhere else (`Work::brought`).
 fn of_tool_not_kept(work: &Work, call: HaltId, not_kept: &BTreeSet<String>) -> bool {
-    matches!(work.halts.get(&call), Some(Halt::Asked(Ask::Tool { name, .. })) if not_kept.contains(name))
+    !work.brought.contains(&call)
+        && matches!(work.halts.get(&call), Some(Halt::Asked(Ask::Tool { name, .. })) if not_kept.contains(name))
 }
 
 fn round_entry(&(run, round): &(RunId, usize)) -> Entry {
