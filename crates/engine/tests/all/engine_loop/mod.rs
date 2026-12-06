@@ -4,6 +4,7 @@
 //! the module of what it tests.
 
 mod abandoning;
+mod architect;
 mod calls;
 mod cancelling;
 mod changing_nothing;

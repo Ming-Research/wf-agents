@@ -1,7 +1,7 @@
 //! Which cells end a work: an engine's cell whose act's file beside the flows says the act ends one (`ends_work =
 //! true`), and no other, so that a flow none of whose acts says so has a work that never ends by a run. The flows of
 //! the repository end as they did while every work ended at its last cell: at the merge, the conclusion and the
-//! delivery.
+//! delivery. The architect's flow, whose work stays for as long as its project, ends at no cell.
 
 use std::path::Path;
 
@@ -100,4 +100,32 @@ fn the_flows_of_the_repository_end_at_their_merge_conclusion_and_delivery_as_bef
         assert_eq!(last.id.as_str(), end, "{} ends at its last cell", flow.name);
         assert!(!flow.root, "{} stands at no root", flow.name);
     }
+}
+
+// The architect's work, the work of a project's root item, ends at no cell: neither of its acts, `place` and `adopt`,
+// says in its file that it ends a work, so the work ends only by a cancel. Its items stand at a root. Fails where any
+// cell of it would end the work, or where its items would need an item over them.
+#[test]
+fn the_architects_work_ends_at_no_cell_and_its_items_stand_at_a_root() {
+    let architect = repository(
+        "architect",
+        Has {
+            sources: names(&[
+                "answer",
+                "architects",
+                "happened",
+                "main",
+                "session",
+                "start",
+                "talks",
+                "tree",
+                "words",
+            ]),
+            acts: names(&["place", "adopt"]),
+            tools: names(&["act", "look", "query", "version"]),
+            ..Default::default()
+        },
+    );
+    assert_eq!(ending(&architect), Vec::<&str>::new());
+    assert!(architect.root);
 }
