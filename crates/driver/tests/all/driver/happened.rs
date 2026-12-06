@@ -4,8 +4,6 @@
 //! opening the driver again adds one for each thing the opening itself caused, and none for what stood before. A batch
 //! of the architect's acts (the tool `act`) is such a call, made by the architect.
 
-use rusqlite::{Connection, params};
-
 use driver::batch::{Adding, BatchAct, Changing, Named};
 use driver::entries::HAPPENED;
 use driver::{Asked, NewItem};
@@ -574,47 +572,47 @@ fn the_architects_own_batch_tells_it_what_followed_from_its_acts() {
     assert_eq!(told(&h, ours), wanted, "a later call tells it again");
 }
 
-/// Makes the records of the work faulty behind the driver's back: an entry at the place of its first, the pause.
-fn fault_behind_the_back(h: &mut H, work: WorkNumber, cell: &str) {
-    let conn = Connection::open(&h.db.path).expect("the database opens");
-    let changed = conn
-        .execute(
-            "INSERT INTO let_go (work, at, cell) VALUES (?1, 1, ?2)",
-            params![work.0, cell],
-        )
-        .expect("an entry is added behind the driver's back");
-    assert_eq!(changed, 1);
-    h.faulty.insert(work);
+/// What the record of what happened of the work says, each entry in order, as this driver holds it.
+fn told_by(driver: &Driver, work: WorkNumber) -> Vec<String> {
+    let kept = driver.work(work).expect("the work is there");
+    let versions = decide::versions(&kept.work.records);
+    (versions.get(&HAPPENED.into()).into_iter().flatten())
+        .map(|v| {
+            (kept.work.contents.get(&(HAPPENED.into(), v.at)))
+                .cloned()
+                .expect("each version has its text")
+        })
+        .collect()
 }
 
-// The records of a work of the project are made faulty behind the driver's back, and the driver opens again: it holds
-// the work at fault as it opens, which the opening itself caused, and the architect is told so once, by the opening.
-// The engine then adds the observation that says what it refused: the architect is told of it at the next call that
-// keeps something, once. Fails where what the opening caused is taken as what stood before and never told, where the
-// observation the engine added is not told, or where either is told twice.
+// A work of the project that a round of runs, whose records the engine cannot hold as it starts: the store gives its
+// rounds no times, as no store that checks what it keeps gives them. The opening holds the work at fault, which the
+// opening itself caused, and the architect is told so once, by the opening. The engine then adds the observation that
+// says what it refused: the architect is told of it at the next call that keeps something, once. A work whose records
+// went wrong before the stop is no such case: its records grew only through the engine, which told it as it happened.
+// Fails where what the opening caused is taken as what stood before and never told, where the observation the engine
+// added is not told, or where either is told twice.
 #[test]
 fn what_the_opening_causes_and_an_observation_of_the_engine_are_told() {
     let mut h = harness(SLOTS);
     let (top, ours, _) = architect(&mut h);
     let (a, wa) = h.add(under(top, "a", "plain"));
+    h.let_on(wa);
     let before = told(&h, ours);
-    fault_behind_the_back(&mut h, wa, "write");
-    h.restart();
+    let now = h.now();
+    let (opened, _) = open_on_flows(&h.db, Plan::Untimed { work: wa }, h.flows.clone(), now);
+    let (mut driver, _) = opened.expect("the driver opens, though the records of one work cannot be held");
+    let decision = driver.view(wa).expect("the work is there").decision;
+    assert!(matches!(decision, Decision::Fault(_)), "{decision:?}");
     let mut wanted = before;
     wanted.push(format!("{a} \"a\" is stuck: its records cannot be read as a work's."));
-    assert_eq!(told(&h, ours), wanted);
-    let now = h.now();
-    let noted = (h.dm().note_unreadable(now, PROJECT)).expect("the observation is added");
-    assert!(noted, "no observation of the work at fault was added");
-    h.outside("main", "Main is at 2.");
-    let after = told(&h, ours);
-    assert_eq!(after.len(), wanted.len() + 1, "{after:?}");
-    assert!(
-        after[wanted.len()].starts_with("The engine added the observation O1: "),
-        "{after:?}"
-    );
-    h.outside("main", "Main is at 3.");
-    assert_eq!(told(&h, ours), after, "told once");
+    assert_eq!(told_by(&driver, ours), wanted);
+    assert_eq!(driver.note_unreadable(now, PROJECT), Ok(true));
+    (driver.outside(now, PROJECT, "main", "Main is at 2.")).expect("the driver takes what the outside says");
+    wanted.push("The engine added the observation O1: A work the engine could not hold".to_string());
+    assert_eq!(told_by(&driver, ours), wanted);
+    (driver.outside(now, PROJECT, "main", "Main is at 3.")).expect("the driver takes what the outside says");
+    assert_eq!(told_by(&driver, ours), wanted, "told once");
 }
 
 /// What the engine read of a nightly workflow of the project: its run of this number failed on main, at this time.

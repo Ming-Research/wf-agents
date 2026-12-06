@@ -401,6 +401,12 @@ impl OfWork {
         }
     }
 
+    /// Whether the work's records cannot be a work's, so that nothing is decided of it: it is none of the items the
+    /// architect could start, as letting it on decides nothing.
+    fn at_fault(&self) -> bool {
+        self.stuck == Some(true)
+    }
+
     /// Takes how the work stood before the driver opened as not known, the opening having moved it onto the flow
     /// installed or found its records to be no work's: as going on and not stuck. It is worked out again at the next
     /// call, its revision being nought, which no work is given, as revisions are counted from one.
@@ -730,8 +736,11 @@ impl Driver {
                     if !waits.is_empty() && waits.iter().all(ended) {
                         watched.pauses_over.insert((one.item, *at));
                     }
-                    could_start |=
-                        !one.root && !one.engine_held && waits.iter().all(ended) && one.depends_on.iter().all(ended);
+                    could_start |= !one.root
+                        && !one.engine_held
+                        && !one.at_fault()
+                        && waits.iter().all(ended)
+                        && one.depends_on.iter().all(ended);
                 }
                 Some((Pauser::Engine, at, _)) => {
                     watched.held.insert((one.item, *at));
@@ -1145,8 +1154,8 @@ impl Driver {
     }
 
     /// The items of the project that could start now, in the order of their numbers: each paused by a person alone, no
-    /// pause of the engine's holding it beneath, every item it depends on and every item its pause waits for having
-    /// merged or been cancelled. The project's architect is none of them.
+    /// pause of the engine's holding it beneath, its records a work's, every item it depends on and every item its
+    /// pause waits for having merged or been cancelled. The project's architect is none of them.
     fn could_start(&self, project: &str) -> Vec<ItemNumber> {
         // default: a project no work watches has no architect, whose works would be left out.
         let architect = self.watching().remove(project).unwrap_or_default();
@@ -1154,7 +1163,7 @@ impl Driver {
         let ended = |item: &ItemNumber| of_item(item).is_some_and(|other| other.end.is_some());
         let mut could: Vec<ItemNumber> = (self.of_works.iter())
             .filter(|(number, of)| of.project.as_deref() == Some(project) && !architect.contains(*number))
-            .filter(|(_, of)| of.end.is_none() && !of.root && !of.engine_held)
+            .filter(|(_, of)| of.end.is_none() && !of.root && !of.engine_held && !of.at_fault())
             .filter(|(_, of)| match &of.pause {
                 Some((Pauser::Person, _, waits)) => waits.iter().all(ended) && of.depends_on.iter().all(ended),
                 _ => false,
