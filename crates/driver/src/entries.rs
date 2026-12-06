@@ -16,7 +16,7 @@ use store::{ItemNumber, WorkNumber};
 use work::Time;
 use work::talk::Who;
 
-use crate::{Driver, Failed, Fault, TEXT, Todo, Writing};
+use crate::{Driver, Failed, Fault, Standing, TEXT, Todo, Writing};
 
 /// The source of the record of what in a project needs its architect, one entry for each thing that happened.
 pub const HAPPENED: &str = "happened";
@@ -67,6 +67,23 @@ impl Driver {
     pub fn tell(&mut self, now: Time, project: &str, from: &str, words: &str) -> Result<Vec<Todo>, Fault> {
         let said = |block: &flow::Block| fill(block.writes.must(TEXT), &[("project", from), ("words", words)]);
         self.add_entry(now, (project, ARCHITECTS), &said)
+    }
+
+    /// Each work of the project of this name that has not ended and keeps the record of the source, with the entry
+    /// that record is written for what `said` makes of its definition: where [`Driver::append`] writes an entry.
+    pub(crate) fn keeping(
+        &self,
+        project: &str,
+        source: &str,
+        said: &dyn Fn(&flow::Block) -> String,
+    ) -> Vec<(WorkNumber, decide::BlockId, String)> {
+        (self.works.iter())
+            .filter(|(_, held)| held.standing == Standing::Going && held.item.project.as_deref() == Some(project))
+            .filter_map(|(number, held)| {
+                let (block, declared) = record_of(&held.flow, source)?;
+                Some((*number, block.clone(), said(declared)))
+            })
+            .collect()
     }
 
     /// Of what happened to a work, the owner's message in its item's talk, where the item is of a project: what the
@@ -159,4 +176,10 @@ impl Driver {
             },
         }
     }
+}
+
+/// The flow's block that is the record of entries of the source, with its definition, where it has one.
+fn record_of<'f>(flow: &'f flow::Compiled, source: &str) -> Option<(&'f decide::BlockId, &'f flow::Block)> {
+    (flow.blocks.iter())
+        .find(|(block, declared)| declared.writers.outside.as_deref() == Some(source) && flow.flow.adds_entries(block))
 }

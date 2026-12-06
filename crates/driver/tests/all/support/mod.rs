@@ -2505,7 +2505,8 @@ impl H {
 
     /// The work's call of the tool `act` has the driver make this batch, for this reason, which the driver must take,
     /// the call's result being what came of the batch as `{:?}` writes it; gives what came of it, and checks what must
-    /// hold. Each work the batch let on is let on for the checks.
+    /// hold. Each work the batch let on is let on for the checks. A batch that closes pull requests leaves its call
+    /// unanswered, as it waits for the host.
     pub fn act_batch(
         &mut self,
         work: WorkNumber,
@@ -2520,11 +2521,13 @@ impl H {
             Ok((batched, todos)) => {
                 let paused_after = self.works_paused();
                 self.let_on.extend(paused_before.difference(&paused_after).copied());
-                let done = Event::Done {
-                    halt: call,
-                    result: format!("{batched:?}"),
-                };
-                self.answered(work, &done);
+                if !batched.closing {
+                    let done = Event::Done {
+                        halt: call,
+                        result: format!("{batched:?}"),
+                    };
+                    self.answered(work, &done);
+                }
                 self.given(&todos);
                 if self.checking {
                     self.check();
