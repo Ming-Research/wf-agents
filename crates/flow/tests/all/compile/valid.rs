@@ -75,6 +75,7 @@ fn a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_
         line: line.map(str::to_string),
         reads_only: false,
         tests_only: false,
+        follows_main: false,
         task: None,
         task_file: None,
         act: None,

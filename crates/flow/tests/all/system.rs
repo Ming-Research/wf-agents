@@ -164,10 +164,7 @@ fn a_lines_system_prompt_holds_the_parts_session_toml_names_in_its_order() {
     // files, their values beside them.
     let sent = sent(&parts, &agents);
     assert!(sent.starts_with("# `AGENTS.md`\n\nThe text of AGENTS.md.\n\n# `design/constitution.md`"));
-    assert!(
-        sent.contains("worktree of the work's own branch. YOUR LINE Never switch"),
-        "{sent}"
-    );
+    assert!(sent.contains("You work in the current directory. YOUR LINE"), "{sent}");
     assert!(
         sent.contains("`agents.subagents.most` (the value of agents.subagents.most)"),
         "{sent}"

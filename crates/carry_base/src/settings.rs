@@ -1793,6 +1793,7 @@ mod tests {
             line: Some("deep_research".to_string()),
             reads_only: false,
             tests_only: false,
+            follows_main: false,
             task: Some("Research.".to_string()),
             task_file: None,
             act: None,

@@ -120,6 +120,8 @@ fn what_the_engine_says_to_every_agent_is_read_from_its_files_beside_the_flows()
 
     let line = raw("your_line.toml");
     for (said, key) in [
+        (&read.your_line.branch, "branch"),
+        (&read.your_line.follows_main, "follows_main"),
         (&read.your_line.reads_only, "reads_only"),
         (&read.your_line.tests_only, "tests_only"),
         (&read.your_line.expected, "expected"),

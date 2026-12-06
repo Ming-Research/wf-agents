@@ -89,25 +89,45 @@ pub use program::Permissions;
 
 /// What the agent is told of its permissions in its system prompt, which no rule says by itself.
 pub trait Told {
-    /// What the agent is told its line may do in the worktree, in one line of the system prompt, in the words beside
-    /// the flows (`agents/your_line.toml`): that it changes no file there, or that it commits there and, of a line that
-    /// changes only the project's tests, the paths of those, `tests`; and the paths the project protects, to a line
-    /// that only reads as well, which judges a change of them, and to one that commits, what the project has a work say
-    /// of a change there; and, to one that commits, the paths of the project's expected values, `expected`.
-    fn told(&self, words: &YourLine, protected: &Protected, tests: Option<&[String]>, expected: &[String]) -> String;
+    /// What the agent is told of the current directory and of what its line may do there, in one line of the system
+    /// prompt, in the words beside the flows (`agents/your_line.toml`): first what the directory is, the worktree of
+    /// the work's own branch, or, of a line that `follows_main`, main's latest commit on no branch; then that it changes
+    /// no file there, or that it commits there and, of a line that changes only the project's tests, the paths of
+    /// those, `tests`; and the paths the project protects, to a line that only reads as well, which judges a change of
+    /// them, but not to one that follows main, which judges none, and to one that commits, what the project has a work
+    /// say of a change there; and, to one that commits, the paths of the project's expected values, `expected`.
+    fn told(
+        &self,
+        words: &YourLine,
+        follows_main: bool,
+        protected: &Protected,
+        tests: Option<&[String]>,
+        expected: &[String],
+    ) -> String;
 }
 
 impl Told for Permissions {
-    fn told(&self, words: &YourLine, protected: &Protected, tests: Option<&[String]>, expected: &[String]) -> String {
+    fn told(
+        &self,
+        words: &YourLine,
+        follows_main: bool,
+        protected: &Protected,
+        tests: Option<&[String]>,
+        expected: &[String],
+    ) -> String {
         let paths = &protected.paths;
+        let mut out = match follows_main {
+            true => words.follows_main.clone(),
+            false => words.branch.clone(),
+        };
         if self.reads_only {
-            let mut out = words.reads_only.clone();
-            if !paths.is_empty() {
+            out.push_str(&words.reads_only);
+            if !paths.is_empty() && !follows_main {
                 out.push_str(&words.protected_read.replace("{paths}", &listed(paths, &words.and)));
             }
             return out;
         }
-        let mut out = words.writes.clone();
+        out.push_str(&words.writes);
         if let Some(tests) = tests {
             out.push_str(&words.tests_only.replace("{paths}", &listed(tests, &words.or)));
         }

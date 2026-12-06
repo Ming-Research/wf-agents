@@ -200,6 +200,8 @@ pub fn made(
                     let line = &agents.your_line;
                     let source = agents.source(&format!("{AGENTS_DIR}/{YOUR_LINE_FILE}"));
                     for text in [
+                        &line.branch,
+                        &line.follows_main,
                         &line.reads_only,
                         &line.writes,
                         &line.or,

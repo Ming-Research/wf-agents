@@ -299,6 +299,10 @@ pub struct LineFile {
     /// leaves it out.
     #[serde(default)]
     pub tests_only: bool,
+    /// The line's work follows the head of main and has no branch of its own: its agents are told that the directory
+    /// they work in holds main's latest commit. A line whose work has a branch leaves it out.
+    #[serde(default)]
+    pub follows_main: bool,
     /// How many levels above its item's the line's rounds run at, none above the highest level the installation lets
     /// one round run at; none where it is left out.
     #[serde(default)]

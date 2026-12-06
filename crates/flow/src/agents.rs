@@ -56,8 +56,8 @@ pub const PROGRAM_SLOT: &str = "{agents.commands}";
 /// The file, in `agents/`, of what every agent may do, in words that name no program.
 pub const ALLOWED_FILE: &str = "allowed.toml";
 
-/// The file, in `agents/`, of what the place `{your_line}` in the engine's words says: what the line may do in the
-/// worktree.
+/// The file, in `agents/`, of what the place `{your_line}` in the engine's words says: what the current directory is
+/// and what the line may do in it.
 pub const YOUR_LINE_FILE: &str = "your_line.toml";
 
 /// The texts the engine fills of a tool, by the tool: its file holds each of these and no other, since the engine says
@@ -1720,10 +1720,15 @@ impl OfTheReturn {
     }
 }
 
-/// [`YOUR_LINE_FILE`]: what the place `{your_line}` in the engine's words says the line may do in the worktree, as its
-/// file says whether it only reads or changes only the project's tests.
+/// [`YOUR_LINE_FILE`]: what the place `{your_line}` in the engine's words says the current directory is and what the
+/// line may do in it, as its file says whether it follows main, only reads or changes only the project's tests. Each
+/// part after the first begins with a space.
 #[derive(Clone, Debug, Deserialize)]
 pub struct YourLine {
+    /// First, of a line whose work has a branch of its own: the directory is the worktree of that branch.
+    pub branch: String,
+    /// First, of a line that follows main, whose work has no branch: the directory holds main's latest commit.
+    pub follows_main: String,
     /// Of a line that only reads.
     pub reads_only: String,
     /// Of a line that writes.
@@ -1738,7 +1743,8 @@ pub struct YourLine {
     /// After `protected`, for each of those paths whose declaration has a work say more of a change there
     /// ([`Protected::say`]), in the order of the paths: `{path}` the path, between backticks, and `{say}` what to say.
     pub say: String,
-    /// Of a line that only reads, where the project protects paths, after `reads_only`: `{paths}` as in `protected`.
+    /// Of a line that only reads and does not follow main, where the project protects paths, after `reads_only`:
+    /// `{paths}` as in `protected`. A line that follows main judges no change, so it is not told the paths.
     pub protected_read: String,
     /// Of a line that writes, where the project declares expected values, last: `{paths}` those paths, as in
     /// `protected`.

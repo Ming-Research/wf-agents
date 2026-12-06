@@ -223,7 +223,8 @@ and a cited passage supports the claim.
 given (on this branch), and nothing of the flow around it (principle an-agent-knows-only-its-task): what a block is,
 that each message gives a task and is answered by one return, what a message holds, and to work from what is new. Its
 last line says what the current directory is, by the line (`flow/agents/your_line.toml`): the worktree of the work's
-own branch, or, for the architect, the latest commit of main as each message arrives, on no branch.
+own branch, or, for the architect, whose line says `follows_main`, the latest commit of main as of the message that gave
+the task, on no branch.
 
 ### The tools
 

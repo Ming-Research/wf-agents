@@ -330,6 +330,7 @@ impl Of {
                 let tests = cell.tests_only.then(|| tests_only::paths(&self.declaration));
                 let your_line = permissions.told(
                     &self.beside.your_line,
+                    cell.follows_main,
                     &self.declaration.protected,
                     tests,
                     self.declaration.expected(),

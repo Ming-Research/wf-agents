@@ -105,7 +105,13 @@ fn of(line: &str) -> String {
         std::path::Path::new("/x/T"),
         &[],
     );
-    let your_line = permissions.told(&beside.your_line, protected, tests, declaration.expected());
+    let your_line = permissions.told(
+        &beside.your_line,
+        cell.follows_main,
+        protected,
+        tests,
+        declaration.expected(),
+    );
     let filling = filling(&settings, &beside, &declaration);
     of_line(&beside, &declaration, &filling, &flow, cell, &your_line, project).expect("it is made")
 }
@@ -135,9 +141,9 @@ fn a_lines_system_prompt_holds_its_parts_in_their_order_with_the_settings_they_n
     assert!(engineer.starts_with(order[0]), "{engineer}");
     assert!(
         engineer.contains(
-            "worktree of the work's own branch. Make your changes there and commit them there. The project's expected \
-             values are `crates/carry/tests/fixtures/` and `crates/flow/tests/project/`. The project protects \
-             `AGENTS.md`, "
+            "You work in the current directory. It is the worktree of the work's own branch: never switch to another \
+             branch. Make your changes there and commit them there. The project's expected values are \
+             `crates/carry/tests/fixtures/` and `crates/flow/tests/project/`. The project protects `AGENTS.md`, "
         ),
         "{engineer}"
     );
@@ -181,7 +187,13 @@ fn a_lines_system_prompt_holds_its_parts_in_their_order_with_the_settings_they_n
         "{engineer}"
     );
     let reviewer = of("code_reviewer");
-    assert!(reviewer.contains("You only read it, and change no file."), "{reviewer}");
+    assert!(
+        reviewer.contains(
+            "You work in the current directory. It is the worktree of the work's own branch: never switch to another \
+             branch. You only read it, and change no file. The project protects `AGENTS.md`, "
+        ),
+        "{reviewer}"
+    );
     assert!(!reviewer.contains("Make your changes there"), "{reviewer}");
 }
 
@@ -436,6 +448,51 @@ impl Line {
     fn changed(&self, session: Uuid) -> bool {
         changed(&self.dir.path().join("data"), session, |what| self.now(what))
     }
+}
+
+// A round of a line begins its session with what its line says of the current directory: to a line whose work has a
+// branch of its own, the worktree of that branch, then what the line may do there and the paths the project protects;
+// to a line that follows main, main's latest commit on no branch, and, as it only reads main and judges no change, not
+// the paths the project protects. Fails where the round's system prompt is made without the line's `follows_main`.
+#[test]
+fn a_session_of_a_line_that_follows_main_is_told_the_directory_holds_main_and_not_the_protected_paths() {
+    let line = Line::new();
+    let directory = |cell: &CellSpec| {
+        let permissions = Permissions::of(
+            cell.reads_only,
+            &[],
+            std::path::Path::new("/x/W"),
+            std::path::Path::new("/x/T"),
+            &[],
+        );
+        let made = line
+            .of
+            .begins_with(&line.flow, cell, &permissions, &line.worktree(), Begun::System);
+        let prompt = made.expect("it is made");
+        let said = prompt
+            .lines()
+            .find(|l| l.starts_with("You work in the current directory."));
+        said.expect("the prompt says where the agent works").to_string()
+    };
+    let reviewer = cell(&line.flow, "code_reviewer");
+    assert!(reviewer.reads_only && !reviewer.follows_main);
+    let branch = directory(reviewer);
+    assert!(
+        branch.starts_with(
+            "You work in the current directory. It is the worktree of the work's own branch: never switch to another \
+             branch. You only read it, and change no file. The project protects `AGENTS.md`, "
+        ),
+        "{branch}"
+    );
+    let follows = CellSpec {
+        follows_main: true,
+        ..reviewer.clone()
+    };
+    assert_eq!(
+        directory(&follows),
+        "You work in the current directory. It holds the latest commit of main as of the message that gave you this \
+         task, and is on no branch. You only read it, and change no file."
+    );
 }
 
 // A session is given otherwise than a new one would begin with now where the system prompt or the form it began with,

@@ -11,9 +11,9 @@
 //! session only as a new one (principle one-form-of-return-for-a-session). So a line begins a new session at its next
 //! round where its session began with another system prompt or form than a new one would begin with now, or where a
 //! new one cannot be made ([`changed`]). A file of the project is never read through a symbolic link ([`read_within`]).
-//! The engine fills four places of the texts ([`Filling`]): `{your_line}`, what the line may do in the worktree
-//! ([`Permissions::told`](crate::permissions::Permissions::told)); `{store}`, what the engine's records
-//! hold, as [`crate::store`] gives it; `{named_checks}`, the checks an agent may name to
+//! The engine fills four places of the texts ([`Filling`]): `{your_line}`, what the current directory is and what the
+//! line may do in it ([`Permissions::told`](crate::permissions::Permissions::told)); `{store}`, what the engine's
+//! records hold, as [`crate::store`] gives it; `{named_checks}`, the checks an agent may name to
 //! `run_tests`, in the words its file gives for how the installation runs the project's CI; and `{measure}`, what that
 //! tool says of naming measurements, where the project declares a workflow that times them. Each setting the texts name, but in a file of the project, is given with
 //! its value beside it: the project's from its declaration, and the installation's that `agents/installation.toml`

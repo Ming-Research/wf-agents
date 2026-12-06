@@ -1,20 +1,21 @@
 # What the place `{your_line}` in `how_you_work_here.md` says: what the current directory is and what the line may do in
-# it, which no rule says by itself. First, what the directory is: `branch` where the work has a branch of its own,
-# `follows_main` where the line's work follows main and has no branch (the architect's). Then, a line that only reads
-# (`reads_only` in its file) is told `reads_only`; a line that writes is told `writes`; a line that changes only the
-# project's tests (`tests_only` in its file) is told `tests_only` after `writes`, `{paths}` the paths of its tests
-# (`[tests]` of the declaration), each between backticks, joined by commas and the last by `or`; and, where the project
-# protects paths (`[protected]` of the declaration), `protected` after that, `{paths}` those paths, each between
-# backticks, joined by commas and the last by `and`, and after it, for each of those paths whose declaration has a work
-# say more of a change there (`[protected.say]`), `say`, in the order of the paths, `{path}` the path, between
-# backticks, and `{say}` what to say; a line that only reads is told `protected_read` after `reads_only`, with the same
-# paths, so that whoever judges the change knows which of its files are the owner's. A line that writes is told
-# `expected` before `protected`, where the project declares expected values (`[tests] expected` of the declaration),
-# `{paths}` those paths, each between backticks, joined by commas and the last by `and`.
+# it, which no rule says by itself. Its parts come in this order, and each part after the first begins with a space, so
+# that each reads as a sentence of its own. First, what the directory is: `branch` where the line's work has a branch of
+# its own, and `follows_main` where the line follows main (`follows_main` in its file) and its work has no branch. Then
+# a line that only reads (`reads_only` in its file) is told `reads_only`, and after it, where the project protects
+# paths (`[protected]` of the declaration), `protected_read`, `{paths}` those paths, each between backticks, joined by
+# commas and the last by `and`, so that whoever judges the change knows which of its files are the owner's; a line that
+# follows main only reads main and judges no change, so it is not told `protected_read`. A line that writes is told
+# `writes`; then, where the line changes only the project's tests (`tests_only` in its file), `tests_only`, `{paths}`
+# the paths of its tests (`[tests]` of the declaration), each between backticks, joined by commas and the last by `or`;
+# then, where the project declares expected values (`[tests] expected` of the declaration), `expected`, `{paths}` those
+# paths, joined as in `protected_read`; then, where the project protects paths, `protected`, `{paths}` those paths,
+# joined the same way, and after it, for each of those paths whose declaration has a work say more of a change there
+# (`[protected.say]`), `say`, in the order of the paths, `{path}` the path, between backticks, and `{say}` what to say.
 branch = "It is the worktree of the work's own branch: never switch to another branch."
-follows_main = "It holds the latest commit of main as each message reaches you, and is on no branch."
-reads_only = "You only read it, and change no file."
-writes = "Make your changes there and commit them there."
+follows_main = "It holds the latest commit of main as of the message that gave you this task, and is on no branch."
+reads_only = " You only read it, and change no file."
+writes = " Make your changes there and commit them there."
 or = " or "
 tests_only = " Change only the project's tests, the files that {paths} match. If a test must go into another file, say so in what you hand in."
 expected = " The project's expected values are {paths}."

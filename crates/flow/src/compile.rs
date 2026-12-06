@@ -131,6 +131,8 @@ pub struct Line {
     pub reads_only: bool,
     /// Its agents change only the project's tests.
     pub tests_only: bool,
+    /// Its work follows main's head and has no branch of its own.
+    pub follows_main: bool,
     /// How many levels above its item's its rounds run at.
     pub levels_above: u32,
     /// Its `rules`, as written.
@@ -219,6 +221,9 @@ pub struct CellSpec {
     pub reads_only: bool,
     /// The agents of the cell's line change only the project's tests, as the line says; an engine cell's do not.
     pub tests_only: bool,
+    /// The work of the cell's line follows main's head and has no branch of its own, as the line says; an engine cell
+    /// is on no line, and does not.
+    pub follows_main: bool,
     /// What an agent cell's agent is told to do; an engine cell has none.
     pub task: Option<String>,
     /// The file the task is written in, from the flow's directory, where it is not written in place.
@@ -759,6 +764,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
                     file: parsed.places.file("lines", name),
                     reads_only: line.reads_only,
                     tests_only: line.tests_only,
+                    follows_main: line.follows_main,
                     levels_above: line.levels_above,
                     rules: line.rules.clone(),
                 };
@@ -1971,6 +1977,8 @@ impl<'a> Definition<'a> {
                 .is_some_and(|line| self.flow.lines.get(line).is_some_and(|l| l.reads_only)),
             tests_only: (file.line.as_ref())
                 .is_some_and(|line| self.flow.lines.get(line).is_some_and(|l| l.tests_only)),
+            follows_main: (file.line.as_ref())
+                .is_some_and(|line| self.flow.lines.get(line).is_some_and(|l| l.follows_main)),
             task: match &file.task {
                 Some(Task::Text(text)) => Some(text.clone()),
                 Some(Task::File(_)) => self.tasks.get(id).cloned(),
