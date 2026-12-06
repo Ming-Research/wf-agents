@@ -171,22 +171,26 @@ if libc.renameat2(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2])
 
 # Removes from main's directory DIR what main's own job does not make, saying what, so that a new work's copy does not
 # start with what another work's tests and requests kept: in `target`, each directory that is not one cargo builds a
-# profile in (which holds `.fingerprint`), such as what tests keep in `tmp`, nextest's records of the tests that ran and
-# those of the fast checks; and in the page's `node_modules`, each directory named with a dot but npm's `.bin`, which is
-# a tool's cache, as Vite's and Vitest's `.vite`. Main's job makes none of these, but a directory it took from a work
-# holds them. An empty one holds nothing a copy could take, and is left.
+# profile in (which holds `.fingerprint`), such as nextest's records of the tests that ran and those of the fast checks,
+# and what tests keep in `tmp`; and in the page's `node_modules`, each directory named with a dot but npm's `.bin`, which
+# is a tool's cache, as Vite's and Vitest's `.vite`. Main's job makes none of these, but a directory it took from a work
+# holds them. An empty one holds nothing a copy could take, and is left. `target/tmp` is emptied and stays, and is made
+# where it is missing: cargo makes it only when it compiles a test or bench program, not in every build, and tests that
+# put files in it (`CARGO_TARGET_TMPDIR`) rely on it being there, as cargo says it is, in every copy of main's.
 prune() {
     local dir=$1 kept removed=()
     for kept in "$dir"/target/* "$dir"/target/.[!.]* "$dir"/client/node_modules/.[!.]*; do
         [ -d "$kept" ] && [ ! -L "$kept" ] || continue
         case $kept in
+        "$dir"/target/tmp) ;;
         "$dir"/target/*) [ ! -d "$kept/.fingerprint" ] || continue ;;
         "$dir"/client/node_modules/.bin) continue ;;
         esac
         [ -n "$(ls -A "$kept")" ] || continue
-        rm -rf "$kept"
+        if [ "$kept" = "$dir/target/tmp" ]; then find "$kept" -mindepth 1 -delete; else rm -rf "$kept"; fi
         removed+=("${kept#"$dir"/}")
     done
+    mkdir -p "$dir/target/tmp"
     [ ${#removed[@]} -eq 0 ] || echo "Removed from main's directory what main's job does not make: ${removed[*]}"
 }
 

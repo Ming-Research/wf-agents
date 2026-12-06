@@ -3166,6 +3166,11 @@ cd "$dir" && exec "$@"
         checked
     }
 
+    /// Whether a path is a directory with nothing in it.
+    fn empty_dir(path: &Path) -> bool {
+        std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none())
+    }
+
     /// Files of main's build: a library; the page's packages and npm's `.bin`; and a record of cargo's.
     const MAINS: [&str; 4] = [
         "target/ci/deps/libdependency-1.rlib",
@@ -3181,10 +3186,11 @@ cd "$dir" && exec "$@"
     // the two are exchanged, and main's old directory stands where the work's stood, until the work's directories are
     // removed as merged. Nothing is written: each file of both keeps its inode, its content and its time. What main's job
     // does not make is removed from it and said, so that a new work, copied from it, does not take it: what tests keep in
-    // `target/tmp`, nextest's records, those of the fast checks, and Vitest's cache in `node_modules`. A run that finds
-    // main at the tree already, as the daily one and a run sent again, says so and takes nothing, and still removes what
-    // main's job does not make, as a job stopped after the exchange leaves it; an empty directory, as cargo makes
-    // `target/tmp` in every build, is left.
+    // `target/tmp`, nextest's records, those of the fast checks, and Vitest's cache in `node_modules`. `target/tmp`
+    // itself stays, and is made where it is missing: cargo makes it only when it compiles a test program, and the tests
+    // that put files in it (`CARGO_TARGET_TMPDIR`) find it there in every copy of main's. A run that finds main at the
+    // tree already, as the daily one and a run sent again, says so and takes nothing, and still removes what main's job
+    // does not make, as a job stopped after the exchange leaves it; an empty directory is left.
     #[test]
     fn a_merged_works_directory_becomes_mains_without_a_file_written() {
         let machine = Machine::new();
@@ -3223,7 +3229,14 @@ cd "$dir" && exec "$@"
         assert_eq!(read(&main.join(".git/HEAD")).trim(), merge);
         assert_eq!(seen(&main, WORKS), works, "the work's build was written");
         for (dir, _) in kept {
-            assert!(!main.join(dir).exists(), "main keeps {dir}");
+            if dir == "target/tmp" {
+                assert!(
+                    empty_dir(&main.join(dir)),
+                    "main's {dir} is not an empty directory: {said}"
+                );
+            } else {
+                assert!(!main.join(dir).exists(), "main keeps {dir}");
+            }
             assert!(removed(&said).contains(dir), "{dir} is not said removed: {said}");
         }
         assert!(
@@ -3247,7 +3260,14 @@ cd "$dir" && exec "$@"
         assert_eq!(read(&new.join(WORKS)), "the work's");
         assert_eq!(read(&new.join(MAINS[1])), "main's");
         for (dir, _) in kept {
-            assert!(!new.join(dir).exists(), "the new work has {dir}");
+            if dir == "target/tmp" {
+                assert!(
+                    empty_dir(&new.join(dir)),
+                    "the new work's {dir} is not an empty directory"
+                );
+            } else {
+                assert!(!new.join(dir).exists(), "the new work has {dir}");
+            }
         }
         machine.run("new", &["release", "test"]);
 
@@ -3255,7 +3275,7 @@ cd "$dir" && exec "$@"
         let long_ago = SystemTime::now() - Duration::from_secs(1000);
         machine.put(&main, "target/stray/left", "", long_ago);
         machine.put(&main, "client/node_modules/.cache/left", "", long_ago);
-        create_dir_all(main.join("target/tmp")).unwrap();
+        std::fs::remove_dir_all(main.join("target/tmp")).unwrap();
         let said = machine.run("main", &["take", "main", "test", &merge]);
         assert!(
             said.contains(&format!("Main's directory is at {tree} already")),
@@ -3267,7 +3287,7 @@ cd "$dir" && exec "$@"
             "{said}"
         );
         assert!(
-            main.join("target/tmp").is_dir() && !removed(&said).contains("target/tmp"),
+            empty_dir(&main.join("target/tmp")) && !removed(&said).contains("target/tmp"),
             "{said}"
         );
         assert_eq!(read(&main.join(WORKS)), "the work's");
