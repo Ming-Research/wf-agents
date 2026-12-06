@@ -272,7 +272,7 @@ export function Who({ by }: { by: ChangeDone['by'] }) {
       href={hashOf({ view: 'work', work: run.work, run: run.run })}
       title={ACTOR_WORDS.run(workName(run.work), run.run)}
     >
-      {ACTOR_WORDS.architect}
+      {ACTOR_WORDS.projectArchitect}
     </a>
   );
 }

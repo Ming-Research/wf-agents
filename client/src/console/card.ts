@@ -37,9 +37,6 @@ export function cardEntries(card: readonly string[]): CardEntry[] {
 /// The data the card names, in its order: what the window draws as the body's sections.
 export const dataOf = (card: readonly string[]): string[] => card.filter((name) => !name.startsWith(PART_MARK));
 
-/// Whether the card names a part.
-export const namesPart = (card: readonly string[], part: CardPart): boolean => card.includes(`${PART_MARK}${part}`);
-
 /// The tool by which a project's architect changes the project's items, as the engine names it
 /// (`flow/agents/tools/act.toml`): a call of it is one batch of acts, `{"why": "...", "acts": [...]}`, each act an
 /// object that names its act by one of the keys `ACT_KEYS`, with the item it reaches as its value.
@@ -247,13 +244,6 @@ export function changesDone(item: Pick<Item, 'added'>, history: ItemHistory, ste
     out.push({ key: `step ${step.at}`, time: step.time, by, what, why: why === '' ? null : why });
   }
   return out.sort((a, b) => b.time - a.time);
-}
-
-/// The architect's run that did a thing, where an architect did it: the work of its project's root and the run.
-export function architectRun(by: Actor | null): { project: string; work: number; run: number } | null {
-  if (by === null || typeof by === 'string' || !('Architect' in by)) return null;
-  const { project, work, run } = by.Architect;
-  return { project, work, run };
 }
 
 /// How many of a list are shown at first, the rest a press away: what grows for as long as a work runs is shown by its

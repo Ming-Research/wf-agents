@@ -219,8 +219,8 @@ describe("the window of another item, whose record of changes the engine keeps",
     await act(async () => head.click());
     const rows = [...changes.querySelectorAll<HTMLElement>('.cw-change')];
     expect(rows.map((r) => words(r.querySelector('.status-line > :first-child')))).toEqual([
-      ACTOR_WORDS.architect,
-      ACTOR_WORDS.architect,
+      ACTOR_WORDS.projectArchitect,
+      ACTOR_WORDS.projectArchitect,
       ACTOR_WORDS.owner,
       ACTOR_WORDS.owner,
     ]);

@@ -617,7 +617,7 @@ export const VERSION_WORDS = {
 export const ACTOR_WORDS = {
   owner: 'You',
   session: 'Session',
-  architect: 'Architect',
+  projectArchitect: 'Architect',
   run: (work: string, run: number): string => `Open the run ${run} of ${work} that made it`,
   unknown: 'Who did it was not kept',
 } as const;

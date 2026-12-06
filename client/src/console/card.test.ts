@@ -8,7 +8,6 @@ import {
   cardEntries,
   changesDone,
   dataOf,
-  namesPart,
   nowDoing,
   runsDone,
   versionsShown,
@@ -33,7 +32,6 @@ describe('the card of a flow, as the item window reads it', () => {
       { kind: 'datum', block: 'background' },
       { kind: 'datum', block: 'plan_owner' },
     ]);
-    expect([namesPart(ARCHITECT_CARD, 'talk'), namesPart(['background'], 'talk')]).toEqual([true, false]);
   });
 });
 
