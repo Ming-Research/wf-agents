@@ -1830,7 +1830,7 @@ impl H {
         }
     }
 
-    /// How many of these todos begin a round of an agent's cell, which takes a slot: one never given before.
+    /// How many of these todos begin a round of a cell that takes a slot ([`takes_slot`]): one never given before.
     fn beginning(&self, todos: &[Todo]) -> BTreeMap<Option<String>, usize> {
         let mut begun = BTreeMap::new();
         for todo in todos {
@@ -1841,7 +1841,7 @@ impl H {
                 continue;
             }
             if let Some(kept) = self.d().work(todo.work)
-                && !engine_cell(kept.flow, cell.as_str())
+                && takes_slot(kept.flow, cell.as_str())
             {
                 *begun.entry(kept.item.project.clone()).or_default() += 1;
             }
@@ -2135,9 +2135,9 @@ impl H {
             sorted(&outstanding),
             "what is pending is not what was given and not yet answered"
         );
-        // The rounds of agents given out and not yet answered, a round to be stopped among them until it has ended,
-        // counted from what was given and not by the driver's own count; a work at fault takes none, as nothing more is
-        // decided of it.
+        // The rounds of cells that take a slot given out and not yet answered ([`takes_slot`]), a round to be stopped
+        // among them until it has ended, counted from what was given and not by the driver's own count; a work at fault
+        // takes none, as nothing more is decided of it.
         let mut taking: BTreeMap<Option<String>, usize> = BTreeMap::new();
         for todo in &self.outstanding {
             let Some(kept) = d.work(todo.work) else {
@@ -2151,7 +2151,7 @@ impl H {
                 _ => None,
             };
             let at_fault = matches!(decide::decide(&kept.flow.flow, &kept.work.records), Decision::Fault(_));
-            if cell.is_some_and(|cell| !engine_cell(kept.flow, cell.as_str())) && !at_fault {
+            if cell.is_some_and(|cell| takes_slot(kept.flow, cell.as_str())) && !at_fault {
                 *taking.entry(kept.item.project.clone()).or_default() += 1;
             }
         }
@@ -2781,6 +2781,13 @@ pub fn end_at(flow: &Compiled, work: &Work) -> Option<Seq> {
 /// Whether the cell is the engine's own.
 pub fn engine_cell(flow: &Compiled, cell: &str) -> bool {
     (flow.cells.iter()).any(|spec| spec.id.as_str() == cell && spec.kind == Kind::Engine)
+}
+
+/// Whether a round of the cell takes a slot of its work's project, by the rule the driver counts slots by
+/// (`decide::taking_slot`): an agent's cell that does not say `takes_slot = false`; a cell the flow no longer has takes
+/// one, for nothing says that it does not.
+pub fn takes_slot(flow: &Compiled, cell: &str) -> bool {
+    (flow.flow.place(&cell.into())).is_none_or(|i| flow.flow.cells()[i].slot)
 }
 
 /// What a round of this cell hands in when it does what the flow asks: each of the cell's outputs but the opinions,

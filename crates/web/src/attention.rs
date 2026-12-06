@@ -907,7 +907,7 @@ pub(crate) fn gather(
     }
     // The items that stand at a root with no parent of their own project, in one line: an item on a flow whose items
     // stand at a root, as a project's root is, stands there rightly and is none of them.
-    let nodes: Vec<(u64, Option<&str>, &[u64], bool, bool)> = (items.iter())
+    let nodes: Vec<driver::Node<'_, u64, Option<&str>>> = (items.iter())
         .map(|item| {
             let ended = matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. });
             (

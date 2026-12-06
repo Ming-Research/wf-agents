@@ -271,6 +271,11 @@ pub struct Orphan {
 /// How each item's work has ended, none for one that has not.
 pub type Ends = BTreeMap<ItemNumber, Option<End>>;
 
+/// An item as the one definition of an item at a root reads it ([`parentless`]): its number, its project, the items it
+/// depends on, whether it has ended, and whether it is on a flow whose items stand at a root (`root = true` in its
+/// `flow.toml`), each of numbers and projects of any kind.
+pub type Node<'a, N, P> = (N, P, &'a [N], bool, bool);
+
 /// The items that have no parent, of items each given as its number, its project, the items it depends on, whether it
 /// has ended, and whether it is on a flow whose items stand at a root (`root = true` in its `flow.toml`). The parents
 /// of an item are the items of its own project that depend on it: an item that only items of other projects depend on
@@ -278,7 +283,7 @@ pub type Ends = BTreeMap<ItemNumber, Option<End>>;
 /// none that has not ended depends on it, and one that has ended while none does. An item on a flow whose items stand
 /// at a root stands there rightly, and is none of these. The one definition of an item that stands at a root with no
 /// parent, which the act that leaves one ([`new_orphans`]) and the owner's `wait` share.
-pub fn parentless<N: Copy + Ord, P: Copy + PartialEq>(items: &[(N, P, &[N], bool, bool)]) -> BTreeSet<N> {
+pub fn parentless<N: Copy + Ord, P: Copy + PartialEq>(items: &[Node<'_, N, P>]) -> BTreeSet<N> {
     let project: BTreeMap<N, P> = items.iter().map(|(number, project, ..)| (*number, *project)).collect();
     // The items some item of their project depends on, and those some item of their project that has not ended depends
     // on.
@@ -301,7 +306,7 @@ pub fn parentless<N: Copy + Ord, P: Copy + PartialEq>(items: &[(N, P, &[N], bool
 /// The items that have no parent ([`parentless`]), by how each item's work has ended, an item `ends` does not hold
 /// having not ended, and by the items on a flow whose items stand at a root, `rooted`.
 pub fn orphaned(items: &[Item], ends: &Ends, rooted: &BTreeSet<ItemNumber>) -> BTreeSet<ItemNumber> {
-    let nodes: Vec<(ItemNumber, Option<&str>, &[ItemNumber], bool, bool)> = (items.iter())
+    let nodes: Vec<Node<'_, ItemNumber, Option<&str>>> = (items.iter())
         .map(|item| {
             let ended = ends.get(&item.number).is_some_and(Option::is_some);
             let at_root = rooted.contains(&item.number);

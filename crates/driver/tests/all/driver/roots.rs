@@ -166,14 +166,16 @@ fn an_item_that_delivers_is_left_a_parent_like_any_and_one_at_a_root_already_is_
 }
 
 // What is wrong with an act is said at once: a main dependency that goes round and an item left at a root are both named.
+// The item left at a root is on a flow whose items do not stand at one: an item of such a flow stands there rightly.
 #[test]
 fn an_act_that_makes_a_main_dependency_go_round_and_leaves_an_item_at_a_root_is_refused_for_both() {
     let mut h = H::new();
     let x = leaf(&mut h, "x");
     let (z, _) = h.add(new_item("z", &[], "short"));
     let (y, _) = h.add(new_item("y", &[x, z], "short"));
-    let v = leaf(&mut h, "v");
+    let (v, _) = h.add(new_item("v", &[], "short"));
     let (w, _) = h.add(new_item("w", &[v], "short"));
+    lose_home(&mut h, v);
     let asked = vec![
         (z, Asked::Item(ItemChange::DependsOn(x))),
         (w, Asked::Item(ItemChange::NoLongerDependsOn(v))),

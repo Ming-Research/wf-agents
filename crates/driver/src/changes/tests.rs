@@ -961,7 +961,7 @@ fn an_item_that_has_not_ended_needs_a_parent_that_has_not_ended_and_one_that_has
 // Fails where it depends on the type of the numbers.
 #[test]
 fn the_items_at_a_root_are_found_of_any_numbers_and_an_item_nothing_has_is_one() {
-    let items: [(u8, &str, &[u8], bool, bool); 3] = [
+    let items: [Node<'_, u8, &str>; 3] = [
         (1, "p", &[], false, false),
         (2, "p", &[1], false, false),
         (3, "p", &[], true, false),
@@ -976,7 +976,7 @@ fn the_items_at_a_root_are_found_of_any_numbers_and_an_item_nothing_has_is_one()
 #[test]
 fn only_an_item_of_its_own_project_is_a_parent_of_an_item() {
     // 1 and 2 are of project "f" and 3 of "w", which depends on both; 2 depends on 1.
-    let items: [(u8, &str, &[u8], bool, bool); 4] = [
+    let items: [Node<'_, u8, &str>; 4] = [
         (1, "f", &[], false, false),
         (2, "f", &[1], false, false),
         (3, "w", &[1, 2], false, false),
@@ -985,7 +985,7 @@ fn only_an_item_of_its_own_project_is_a_parent_of_an_item() {
     // 2 has only 3, of another project, over it: it stands at a root of "f". 1 has 2, of its own. 3 has 4.
     assert_eq!(parentless(&items), BTreeSet::from([2, 4]));
     // The same where every item has ended: one that has ended needs a parent of its own project all the same.
-    let ended: [(u8, &str, &[u8], bool, bool); 4] = [
+    let ended: [Node<'_, u8, &str>; 4] = [
         (1, "f", &[], true, false),
         (2, "f", &[1], true, false),
         (3, "w", &[1, 2], true, false),
@@ -993,8 +993,7 @@ fn only_an_item_of_its_own_project_is_a_parent_of_an_item() {
     ];
     assert_eq!(parentless(&ended), BTreeSet::from([2, 4]));
     // Items kept with no project are of one project, as any other.
-    let unnamed: [(u8, Option<&str>, &[u8], bool, bool); 2] =
-        [(1, None, &[], false, false), (2, None, &[1], false, false)];
+    let unnamed: [Node<'_, u8, Option<&str>>; 2] = [(1, None, &[], false, false), (2, None, &[1], false, false)];
     assert_eq!(parentless(&unnamed), BTreeSet::from([2]));
 }
 
@@ -1120,7 +1119,7 @@ fn the_item_an_act_adds_is_named_as_none_and_one_added_as_a_root_is_left_alone()
 #[test]
 fn an_item_on_a_flow_whose_items_stand_at_a_root_is_none_of_the_items_at_a_root_with_no_parent() {
     // 1 is on such a flow, and 2 and 3 are not; nothing depends on 1 or 3, and 3 depends on 2.
-    let items: [(u8, &str, &[u8], bool, bool); 3] = [
+    let items: [Node<'_, u8, &str>; 3] = [
         (1, "p", &[], false, true),
         (2, "p", &[], false, false),
         (3, "p", &[2], false, false),
