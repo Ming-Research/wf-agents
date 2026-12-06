@@ -1,6 +1,6 @@
 # Scheduling
 
-What lets works go on and what holds them back: each work's own pause, which Pause all and the engine's pause at start write for many works together, the slots their agents' rounds take, and the turn of a project to check and merge.
+What lets works go on and what holds them back: each work's own pause, which Pause all and the engine's pause at start write for many works together, the slots of its project their agents' rounds take, and the turn of a project to check and merge.
 
 ### decision a-work-is-added-paused
 An item and its one work are added in one transaction, with the work paused, and the work starts nothing until the owner lets it go on.
@@ -13,8 +13,9 @@ Pause all and the engine's pause at start pause each work going on, as one batch
 - rejected: an agent proposed letting one work through the pause of everything as a third mechanism, with its own record, button and command; the owner rejected it, because a mechanism added for one case is too much when letting one work on by hand does it.
 
 ### decision slots-in-the-scheduler
-The engine starts an agent's round only when a slot is free, and otherwise the work's walk says that the work waits for a slot; what carries out the rounds sets no limit of its own.
+The engine starts an agent's round only when a slot of the work's project is free, and otherwise its walk says it waits for a slot; what carries out the rounds sets no limit of its own.
 - replaced: Each step of a work counting the free slots by itself was on main; the owner changed it, because two steps that count at the same time see the same free slot, and either use more than the slots or hold each other back.
+- replaced: One number of slots for every project was on main; the owner changed it, because the projects then competed for the slots, and with a number for each project none waits for another's.
 
 ### decision one-work-checks-and-merges-at-a-time
 The works of a project take turns at the cells that say they take it: a work holds the turn from its round of one while its walk stays at them, and the next is the work that came to want it first.

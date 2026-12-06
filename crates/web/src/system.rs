@@ -9,7 +9,7 @@
 //! time went to by (the owner, the items its item depends on, a slot, the turn to check and merge, a pause), how often
 //! and how long over the span and in each week; how long the calls and rounds that waited for a run of the project's CI
 //! took, and how long its jobs waited for a runner; and how many works held a slot and how many ran, against how many
-//! slots there were. A work that ended is read from what it kept as it ended, one going on from the flow it runs on,
+//! slots of every project together there were. A work that ended is read from what it kept as it ended, one going on from the flow it runs on,
 //! with what holds every work at once. No threshold is applied: what is past its own line is for the judgments to say.
 //!
 //! `GET /api/v1/system/under-way` gives, apart from it and light to read, what the calls of each agent's round under way
@@ -688,7 +688,7 @@ pub struct CiWaited {
 }
 
 /// How many works held a slot and how many ran, over a stretch of time: the average, in thousandths of a work, weighted
-/// by time, and the most at once; against the slots there were.
+/// by time, and the most at once; against the slots of every project together there were.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Occupancy {
@@ -696,7 +696,8 @@ pub struct Occupancy {
     pub taking_peak: usize,
     pub running_avg: u64,
     pub running_peak: usize,
-    /// The most slots there were in the stretch, as the engine kept them; none where it kept none in the stretch.
+    /// The most slots of every project together there were in the stretch, as the engine kept them, a number kept while
+    /// every project shared one being that number; none where it kept none in the stretch.
     pub slots: Option<usize>,
     /// Whether the engine kept the slots from before the stretch began: where it did not, `slots` is what is known of it.
     pub recorded: bool,

@@ -21,10 +21,11 @@
 //!   merged or were cancelled, and its text names those still waited for; the block of a work that has ended was not
 //!   written after it ended; no work began a run while its block said it waited, where its flow holds it for them, nor
 //!   merged while an item it depends on had not ended; and a work never let on has started no run;
-//! - no call begins a round that takes a slot and leaves more such rounds under way than the driver has slots, so more
-//!   are under way only where the slots were made fewer under them; the driver says how many it has and how many are
-//!   taken; no work waits for a slot while one is free; and the driver counts the works that stand paused in a batch,
-//!   by who pressed it, as the store's records give them.
+//! - no call begins a round that takes a slot of a project and leaves more such rounds of the project's works under way
+//!   than the project has slots, so more are under way only where its slots were made fewer under them; the driver
+//!   says how many each project has and how many of each are taken; no work waits for a slot while one of its project
+//!   is free; and the driver counts the works that stand paused in a batch, by who pressed it, as the store's records
+//!   give them.
 //!
 //! When the driver says it stopped, the harness checks that what it says was kept is what the store holds.
 
@@ -836,18 +837,18 @@ pub fn open_with_plan(db: &Db, plan: Plan, now: Time) -> (Opened, Arc<Mutex<Call
 }
 
 /// Opens a driver on the file with these flows, through the store of the tests failing as the plan says from its first
-/// call, with as many slots as the tests that do not count them never fill ([`SLOTS`]).
+/// call, with as many slots of the tests' project as the tests that do not count them never fill ([`SLOTS`]).
 pub fn open_on_flows(db: &Db, plan: Plan, flows: Vec<Compiled>, now: Time) -> (Opened, Arc<Mutex<Calls>>) {
-    open_on_slots(db, plan, flows, SLOTS, now)
+    open_on_slots(db, plan, flows, slots_of(SLOTS), now)
 }
 
-/// Opens a driver on the file with these flows and this many slots, through the store of the tests failing as the plan
-/// says from its first call.
+/// Opens a driver on the file with these flows and the slots of each project, through the store of the tests failing as
+/// the plan says from its first call.
 pub fn open_on_slots(
     db: &Db,
     plan: Plan,
     flows: Vec<Compiled>,
-    slots: usize,
+    slots: BTreeMap<String, usize>,
     now: Time,
 ) -> (Opened, Arc<Mutex<Calls>>) {
     open_with_policy(db, plan, flows, slots, None, driver::ToolWords::default(), now)
@@ -859,7 +860,7 @@ pub fn open_with_policy(
     db: &Db,
     plan: Plan,
     flows: Vec<Compiled>,
-    slots: usize,
+    slots: BTreeMap<String, usize>,
     policy: Option<driver::Policy>,
     tools: driver::ToolWords,
     now: Time,
@@ -887,6 +888,12 @@ pub fn open_with_policy(
 
 /// The slots of the driver in the tests that do not count them: more than any of them has works.
 pub const SLOTS: usize = 1000;
+
+/// The slots of the tests' project, [`PROJECT`], this many, and of no other: the slots a test that names one number
+/// gives the driver.
+pub fn slots_of(slots: usize) -> BTreeMap<String, usize> {
+    [(PROJECT.to_string(), slots)].into()
+}
 
 /// Everything the driver shows of itself, and everything the file holds: what a refusal must leave as it was.
 #[derive(Debug, PartialEq)]
@@ -978,10 +985,10 @@ pub struct H {
     pub faulty: BTreeSet<WorkNumber>,
     /// The flows the driver is opened with, each time.
     pub flows: Vec<Compiled>,
-    /// The slots the driver is opened with, each time, and was last given.
-    pub slots: usize,
-    /// How many rounds that take a slot the driver's last call began.
-    pub begun: usize,
+    /// The slots of each project the driver is opened with, each time, and was last given.
+    pub slots: BTreeMap<String, usize>,
+    /// How many rounds that take a slot the driver's last call began, by the project of the work of each.
+    pub begun: BTreeMap<Option<String>, usize>,
     /// What makes the policy of the lines' sessions the driver is opened with, each time; none for no policy.
     pub policy: Option<fn() -> driver::Policy>,
     /// The tool `run_tests` the driver is opened with, by which a result of it is given, each time; none for a result
@@ -1057,14 +1064,30 @@ impl H {
         Self::with_slots(flows, SLOTS)
     }
 
-    /// The driver opened on an empty store, with these flows and this many slots: it has nothing to do.
+    /// The driver opened on an empty store, with these flows and this many slots of the tests' project: it has nothing to
+    /// do.
     pub fn with_slots(flows: Vec<Compiled>, slots: usize) -> Self {
         Self::with_policy(flows, slots, None)
     }
 
-    /// The driver opened on an empty store, with these flows, this many slots and the policy this makes, each time it
-    /// is opened: it has nothing to do.
-    pub fn with_policy(mut flows: Vec<Compiled>, slots: usize, policy: Option<fn() -> driver::Policy>) -> Self {
+    /// The driver opened on an empty store, with these flows and the slots of each project: it has nothing to do.
+    pub fn with_slots_of(flows: Vec<Compiled>, slots: BTreeMap<String, usize>) -> Self {
+        Self::with_project_slots(flows, slots, None)
+    }
+
+    /// The driver opened on an empty store, with these flows, this many slots of the tests' project and the policy this
+    /// makes, each time it is opened: it has nothing to do.
+    pub fn with_policy(flows: Vec<Compiled>, slots: usize, policy: Option<fn() -> driver::Policy>) -> Self {
+        Self::with_project_slots(flows, slots_of(slots), policy)
+    }
+
+    /// The driver opened on an empty store, with these flows, the slots of each project and the policy this makes, each
+    /// time it is opened: it has nothing to do.
+    pub fn with_project_slots(
+        mut flows: Vec<Compiled>,
+        slots: BTreeMap<String, usize>,
+        policy: Option<fn() -> driver::Policy>,
+    ) -> Self {
         // The flow of the item every other stands under, where a test brings none.
         if !flows.iter().any(|flow| flow.name == "deliver") {
             flows.push(deliver());
@@ -1075,7 +1098,7 @@ impl H {
             &db,
             Plan::Never,
             flows.clone(),
-            slots,
+            slots.clone(),
             made,
             driver::ToolWords::default(),
             Time(START),
@@ -1099,7 +1122,7 @@ impl H {
             faulty: BTreeSet::new(),
             flows,
             slots,
-            begun: 0,
+            begun: BTreeMap::new(),
             policy,
             tests_tool: None,
             fork_tool: None,
@@ -1406,12 +1429,18 @@ impl H {
         .expect("the retired pause is kept");
     }
 
-    /// The owner sets the slots, which the driver must take; and gives what is to be done. The driver is opened with
-    /// them from then on, as what the owner set them in keeps them.
+    /// The owner sets the slots of the tests' project, which the driver must take; and gives what is to be done. The
+    /// driver is opened with them from then on, as what the owner set them in keeps them.
     pub fn set_slots(&mut self, slots: usize) -> Vec<Todo> {
+        self.set_slots_of(PROJECT, slots)
+    }
+
+    /// The owner sets the slots of this project, which the driver must take; and gives what is to be done. The driver is
+    /// opened with them from then on, as what the owner set them in keeps them.
+    pub fn set_slots_of(&mut self, project: &str, slots: usize) -> Vec<Todo> {
         let now = self.now();
-        self.slots = slots;
-        match self.dm().set_slots(now, slots) {
+        self.slots.insert(project.to_string(), slots);
+        match self.dm().set_slots(now, project, slots) {
             Ok(todos) => {
                 self.given(&todos);
                 if self.checking {
@@ -1495,7 +1524,7 @@ impl H {
             &self.db,
             Plan::Never,
             self.flows.clone(),
-            self.slots,
+            self.slots.clone(),
             policy,
             driver::ToolWords {
                 tests: self.tests_tool.clone(),
@@ -1554,7 +1583,7 @@ impl H {
             &self.db,
             Plan::Never,
             self.flows.clone(),
-            self.slots,
+            self.slots.clone(),
             policy,
             driver::ToolWords {
                 tests: self.tests_tool.clone(),
@@ -1759,16 +1788,22 @@ impl H {
     }
 
     /// How many of these todos begin a round of an agent's cell, which takes a slot: one never given before.
-    fn beginning(&self, todos: &[Todo]) -> usize {
-        (todos.iter())
-            .filter(|todo| match &todo.effect {
-                Effect::Round { cell, .. } => {
-                    !self.ever.contains(&self.once(todo))
-                        && (self.d().work(todo.work)).is_some_and(|kept| !engine_cell(kept.flow, cell.as_str()))
-                }
-                _ => false,
-            })
-            .count()
+    fn beginning(&self, todos: &[Todo]) -> BTreeMap<Option<String>, usize> {
+        let mut begun = BTreeMap::new();
+        for todo in todos {
+            let Effect::Round { cell, .. } = &todo.effect else {
+                continue;
+            };
+            if self.ever.contains(&self.once(todo)) {
+                continue;
+            }
+            if let Some(kept) = self.d().work(todo.work)
+                && !engine_cell(kept.flow, cell.as_str())
+            {
+                *begun.entry(kept.item.project.clone()).or_default() += 1;
+            }
+        }
+        begun
     }
 
     /// Takes what the driver gave to be done. A round or a call is given once; a stop replaces the round it stops, and
@@ -2060,46 +2095,49 @@ impl H {
         // The rounds of agents given out and not yet answered, a round to be stopped among them until it has ended,
         // counted from what was given and not by the driver's own count; a work at fault takes none, as nothing more is
         // decided of it.
-        let taking = (self.outstanding.iter())
-            .filter(|todo| {
-                let Some(kept) = d.work(todo.work) else {
-                    return false;
-                };
-                let cell = match &todo.effect {
-                    Effect::Round { cell, .. } => Some(cell.clone()),
-                    Effect::Stop { run } => (kept.work.records.started.iter())
-                        .find(|s| s.run == *run)
-                        .map(|s| s.cell.clone()),
-                    _ => None,
-                };
-                let at_fault = matches!(decide::decide(&kept.flow.flow, &kept.work.records), Decision::Fault(_));
-                cell.is_some_and(|cell| !engine_cell(kept.flow, cell.as_str())) && !at_fault
-            })
-            .count();
+        let mut taking: BTreeMap<Option<String>, usize> = BTreeMap::new();
+        for todo in &self.outstanding {
+            let Some(kept) = d.work(todo.work) else {
+                continue;
+            };
+            let cell = match &todo.effect {
+                Effect::Round { cell, .. } => Some(cell.clone()),
+                Effect::Stop { run } => (kept.work.records.started.iter())
+                    .find(|s| s.run == *run)
+                    .map(|s| s.cell.clone()),
+                _ => None,
+            };
+            let at_fault = matches!(decide::decide(&kept.flow.flow, &kept.work.records), Decision::Fault(_));
+            if cell.is_some_and(|cell| !engine_cell(kept.flow, cell.as_str())) && !at_fault {
+                *taking.entry(kept.item.project.clone()).or_default() += 1;
+            }
+        }
         let slots = d.slots();
-        assert_eq!(slots.taken, taking, "the driver says {} slots are taken", slots.taken);
-        assert_eq!(
-            slots.slots, self.slots,
-            "the driver has other slots than it was last given"
-        );
-        // More are under way than there are slots only where the slots were made fewer under them, and then no round
-        // that takes one begins until fewer are under way.
-        assert!(
-            taking <= self.slots || self.begun == 0,
-            "{taking} rounds take a slot, of {} slots, {} of them begun by the last call",
-            self.slots,
-            self.begun
-        );
-        if taking < self.slots {
-            for kept in d.works() {
-                assert_ne!(
-                    d.held(kept.head.number),
-                    Some(Holder::Slot),
-                    "work {} waits for a slot while {} of {} are taken",
-                    kept.head.number.0,
-                    taking,
-                    self.slots
-                );
+        let given: BTreeMap<String, usize> = (slots.iter())
+            .map(|(project, slots)| (project.clone(), slots.slots))
+            .collect();
+        assert_eq!(given, self.slots, "the driver has other slots than it was last given");
+        for (project, &number) in &self.slots {
+            let of = Some(project.clone());
+            let taken = taking.get(&of).copied().unwrap_or(0);
+            let said = slots[project].taken;
+            assert_eq!(said, taken, "the driver says {said} slots of {project} are taken");
+            // More are under way than the project has slots only where its slots were made fewer under them, and then
+            // no round of the project's that takes one begins until fewer are under way.
+            let begun = self.begun.get(&of).copied().unwrap_or(0);
+            assert!(
+                taken <= number || begun == 0,
+                "{taken} rounds take a slot of {project}, of {number} slots, {begun} of them begun by the last call"
+            );
+            if taken < number {
+                for kept in d.works().filter(|kept| kept.item.project == of) {
+                    assert_ne!(
+                        d.held(kept.head.number),
+                        Some(Holder::Slot),
+                        "work {} waits for a slot while {taken} of {number} of {project} are taken",
+                        kept.head.number.0,
+                    );
+                }
             }
         }
     }

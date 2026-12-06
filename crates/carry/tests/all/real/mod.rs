@@ -1228,6 +1228,7 @@ fn project(repo: &Path) -> Project {
     Project {
         repo: repo.to_path_buf(),
         main: "main".to_string(),
+        slots: 2,
         allowed_config: Vec::new(),
         github: None,
         commits: Default::default(),
@@ -1330,7 +1331,6 @@ impl Real {
                     })
                     .into(),
                 highest_level: None,
-                slots: 2,
                 env: Vec::new(),
                 subagents: Default::default(),
                 work_budget_usd: budget,

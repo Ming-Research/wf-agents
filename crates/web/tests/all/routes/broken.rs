@@ -236,7 +236,7 @@ fn kept(path: &Path) {
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
         vec![flow, crate::routes::deliver_flow()],
-        2,
+        crate::routes::project_slots(2),
         None,
         driver::ToolWords::default(),
         at(0),
@@ -394,7 +394,7 @@ impl Rounds for Hosting {
 /// What `GET /api/v1/pulls` says, with no read of the items before it, through the store as it is or the other.
 async fn pulls_of(unreadable: bool) -> Value {
     let (store, dir) = store_of(unreadable);
-    let mut carriers = Scripted::new(trial_script()).carriers();
+    let mut carriers = Scripted::new(trial_script()).carriers(&crate::routes::projects());
     carriers.acts = Arc::new(Hosting {
         acts: carriers.acts.clone(),
     });
@@ -439,7 +439,7 @@ async fn a_broken_work_is_worked_out_once_until_what_it_is_made_from_changes() {
     let store = Unreadable {
         store: Store::open(&path).unwrap(),
     };
-    let carriers = Scripted::new(trial_script()).carriers();
+    let carriers = Scripted::new(trial_script()).carriers(&crate::routes::projects());
     let (running, cache, _) = running_kept(
         Box::new(store),
         dir,

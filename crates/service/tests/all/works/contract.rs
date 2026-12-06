@@ -125,7 +125,7 @@ async fn a_carrier_that_answers_a_round_twice_for_a_work_that_ended_adds_an_obse
         tools: Arc::new(Scripted::new(Default::default())),
         outside: Arc::new(Scripted::new(Default::default())),
         host: None,
-        slots: crate::works::SLOTS,
+        slots: crate::works::slots(),
         engine_project: Scripted::ENGINE_PROJECT.to_string(),
         children: None,
         tokens: Arc::new(service::KeptTokens::new()),

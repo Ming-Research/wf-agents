@@ -8,7 +8,7 @@ fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
     let engine = Engine::start(&place);
     assert_eq!(
         plain(&engine.says(&["list"])),
-        "Works go on; 0 of 2 slots taken.\nNo items.\n"
+        "Works go on; slots taken: script 0 of 2.\nNo items.\n"
     );
     // The item stands under a home, which is #1, so that it is #2 and its work W2.
     let home = engine.home();
@@ -31,7 +31,7 @@ fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "Works go on; 0 of 2 slots taken.\nscript: 2 not ended (1 waiting for items, 1 not started).\n{}\n#2 (project script) \"Greet the user\" at level 1, \
+            "Works go on; slots taken: script 0 of 2.\nscript: 2 not ended (1 waiting for items, 1 not started).\n{}\n#2 (project script) \"Greet the user\" at level 1, \
              W2 on trial: not started, paused at plan\n",
             home_waits(2)
         )
@@ -72,7 +72,7 @@ fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "Works go on; 0 of 2 slots taken.\nscript: 1 not ended (1 not started).\n{}\nAnd 1 item that ended, merged or cancelled: \
+            "Works go on; slots taken: script 0 of 2.\nscript: 1 not ended (1 not started).\n{}\nAnd 1 item that ended, merged or cancelled: \
              wf-agents list --all\n",
             home_left(2)
         )
@@ -115,7 +115,7 @@ fn an_item_is_added_at_the_level_it_is_given_and_one_the_engine_lacks_is_refused
     // The refused item is not added: the home, #1, is all there is.
     assert_eq!(
         plain(&engine.says(&["list"])),
-        "Works go on; 0 of 2 slots taken.\nscript: 1 not ended (1 not started).\n#1 (project script) \"Home\" at level 1, W1 on deliver: \
+        "Works go on; slots taken: script 0 of 2.\nscript: 1 not ended (1 not started).\n#1 (project script) \"Home\" at level 1, W1 on deliver: \
          not started, paused at V1: The home of an item a test adds.\n"
     );
     engine.says(&add("1"));
@@ -124,7 +124,7 @@ fn an_item_is_added_at_the_level_it_is_given_and_one_the_engine_lacks_is_refused
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "Works go on; 0 of 2 slots taken.\nscript: 2 not ended (1 waiting for items, 1 not started).\n{}\n#2 (project script) \"Greet the user\" at level 1, W2 on trial: not started, paused at merge\n",
+            "Works go on; slots taken: script 0 of 2.\nscript: 2 not ended (1 waiting for items, 1 not started).\n{}\n#2 (project script) \"Greet the user\" at level 1, W2 on trial: not started, paused at merge\n",
             home_waits(2)
         )
     );
@@ -262,7 +262,7 @@ fn an_item_is_added_where_it_stands_and_a_change_that_leaves_an_item_at_a_root_i
     assert!(works.contains("flow trial has a cell of an agent's"), "{works}");
     assert_eq!(
         plain(&engine.says(&["list"])),
-        "Works go on; 0 of 2 slots taken.\nNo items.\n"
+        "Works go on; slots taken: script 0 of 2.\nNo items.\n"
     );
 
     // The first item stands under #1, the second under #3, which waits for it, and depends on the first.
@@ -335,7 +335,7 @@ fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_stays_so_
     assert!(shown.contains("\nFollowed: yes, and nothing is new.\n"), "{shown}");
     assert_eq!(
         plain(&engine.says(&["list", "--followed"])),
-        "Works go on; 0 of 2 slots taken.\nscript: 1 not ended (1 not started).\n#2 (project script) \"Greet the user\" at level 1, \
+        "Works go on; slots taken: script 0 of 2.\nscript: 1 not ended (1 not started).\n#2 (project script) \"Greet the user\" at level 1, \
          W2 on trial, followed: not started, paused at plan\n"
     );
     // A clear up to a place the work has not reached is refused, and nothing is cleared.
@@ -360,7 +360,7 @@ fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_stays_so_
     assert!(engine.says(&["show", "2"]).contains("\nFollowed: no.\n"));
     assert_eq!(
         plain(&engine.says(&["list", "--followed"])),
-        "Works go on; 0 of 2 slots taken.\nNo item that is followed.\n"
+        "Works go on; slots taken: script 0 of 2.\nNo item that is followed.\n"
     );
     assert_eq!(engine.says(&["follow", "2"]), "The item of work W2 is followed.\n");
     assert!(
@@ -379,7 +379,7 @@ fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_stays_so_
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "Works go on; 0 of 2 slots taken.\nscript: 1 not ended (1 not started).\n{}\nAnd 1 item that ended, merged or cancelled: \
+            "Works go on; slots taken: script 0 of 2.\nscript: 1 not ended (1 not started).\n{}\nAnd 1 item that ended, merged or cancelled: \
              wf-agents list --all\n",
             home_left(2)
         )

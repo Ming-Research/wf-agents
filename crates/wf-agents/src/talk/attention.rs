@@ -247,17 +247,18 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
         ),
         Line::Slots {
             since,
+            project,
             slots,
             free,
             items,
         } => {
             let items = match *items {
-                1 => "1 item could".to_string(),
-                n => format!("{n} items could"),
+                1 => "1 item of it could".to_string(),
+                n => format!("{n} items of it could"),
             };
             return format!(
-                "{free} of {slots} slots are free while {items} be let on, the first of them for {} \
-                 (`wf-agents candidates` lists them).",
+                "{free} of {slots} slots of the project {project} are free while {items} be let on, the first of them \
+                 for {} (`wf-agents candidates` lists them).",
                 duration(now.saturating_sub(*since))
             );
         }
@@ -1043,14 +1044,15 @@ mod tests {
         );
         let slots = Line::Slots {
             since: hour,
+            project: "wf".to_string(),
             slots: 16,
             free: 11,
             items: 121,
         };
         assert_eq!(
             heed(&slots, 2 * hour),
-            "11 of 16 slots are free while 121 items could be let on, the first of them for 1h 00m (`wf-agents \
-             candidates` lists them)."
+            "11 of 16 slots of the project wf are free while 121 items of it could be let on, the first of them for \
+             1h 00m (`wf-agents candidates` lists them)."
         );
         let root = Line::Roots {
             since: hour,

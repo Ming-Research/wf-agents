@@ -60,7 +60,7 @@ fn refusal(item: &str, children: usize) -> (StatusCode, Value) {
 async fn an_add_a_change_and_a_cancel_answer_with_their_warnings_and_are_refused_past_the_most() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let mut carriers = Scripted::new(trial_script()).carriers();
+    let mut carriers = Scripted::new(trial_script()).carriers(&crate::routes::projects());
     carriers.children = Some(service::Children { warn: 1, most: 2 });
     let running = running_carried(Box::new(store), dir, carriers);
     let router = &running.router;

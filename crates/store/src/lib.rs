@@ -281,9 +281,12 @@ pub struct StopRecord {
     pub at: Time,
 }
 
-/// The slots were set to this number at this time: what the store keeps of it, every one in order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The slots of a project were set to this number at this time: what the store keeps of it, every one in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SlotsRecord {
+    /// The project whose slots they are; none for a record kept while every project shared one number of slots, which
+    /// is then the number of every project together.
+    pub project: Option<String>,
     pub slots: usize,
     pub at: Time,
 }
@@ -638,10 +641,11 @@ pub trait Storage {
     /// Nothing but those is read.
     fn engine_observations(&self) -> Result<Vec<Observation>, Fault>;
 
-    /// Every number the slots were set to, in the order they were kept; none in a store that never kept one.
+    /// Every number the slots of a project were set to, in the order they were kept, those kept while every project
+    /// shared one number with no project; none in a store that never kept one.
     fn slots_set(&self) -> Result<Vec<SlotsRecord>, Fault>;
 
-    /// Keeps that the slots were set to this number at this time.
+    /// Keeps that the slots of the record's project were set to this number at this time.
     fn keep_slots(&mut self, record: &SlotsRecord) -> Result<(), Fault>;
 
     /// Keeps that the engine runs on the store from this time, with the program, the settings text and the flow versions
@@ -1281,12 +1285,22 @@ impl Storage for Store {
     }
 
     fn slots_set(&self) -> Result<Vec<SlotsRecord>, Fault> {
-        let mut query = cached(&self.db, "SELECT slots, time FROM slots_set ORDER BY n")?;
-        let rows = query.query_map([], |row| Ok((row.get::<_, usize>(0)?, row.get::<_, u64>(1)?)))?;
+        let mut query = cached(&self.db, "SELECT project, slots, time FROM slots_set ORDER BY n")?;
+        let rows = query.query_map([], |row| {
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, usize>(1)?,
+                row.get::<_, u64>(2)?,
+            ))
+        })?;
         let mut records = Vec::new();
         for row in rows {
-            let (slots, time) = row?;
-            records.push(SlotsRecord { slots, at: Time(time) });
+            let (project, slots, time) = row?;
+            records.push(SlotsRecord {
+                project,
+                slots,
+                at: Time(time),
+            });
         }
         Ok(records)
     }
@@ -1295,8 +1309,8 @@ impl Storage for Store {
         self.write(|db| {
             execute(
                 db,
-                "INSERT INTO slots_set (slots, time) VALUES (?1, ?2)",
-                rusqlite::params![record.slots, record.at.0],
+                "INSERT INTO slots_set (project, slots, time) VALUES (?1, ?2, ?3)",
+                rusqlite::params![record.project, record.slots, record.at.0],
             )?;
             Ok(())
         })

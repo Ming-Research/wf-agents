@@ -298,6 +298,11 @@ pub struct Project {
     pub repo: PathBuf,
     /// The name of the main branch.
     pub main: String,
+    /// How many agents' rounds of the project's works run at once: a work takes a slot of its own project, and a slot
+    /// of the project that comes free goes to the project's works that wait for one, so that no project's works wait
+    /// for another's. There is no default: left out, it is 0, which is refused with words that name the project.
+    #[serde(default)]
+    pub slots: usize,
     /// The keys of the repository's own configuration that could make git run a program and that the acts are to let
     /// be, each a whole key or a beginning followed by `*`: `filter.lfs.*` for a repository that needs Git LFS.
     #[serde(default)]
@@ -377,8 +382,6 @@ pub struct Agents {
     /// item's level goes no higher. It is no lower than `items.highest_level`, so that a round of an item at its
     /// highest level can run at it; with none, the top level.
     pub highest_level: Option<String>,
-    /// How many agents' rounds run at once.
-    pub slots: usize,
     /// The names of the variables of the engine's environment the program is given beside those it is always given
     /// (`PATH`, `USER`, `LANG` and `LC_*`, `TMPDIR`, `TERM`, `SHELL`; its `HOME` is the engine's own, empty). The
     /// carrier's own variables, `HOME` and the ones `gh` takes a login from among them, are refused, and so is a
@@ -777,6 +780,11 @@ const COMPACT_AT_BY_LEVEL: &str = "agents.programs.{name}.compact_at: each level
      own, so the context at which a session is compacted is given for each level: write a table \
      [agents.programs.{name}.compact_at] with each level's number, by the level's name, as install.sample.toml shows.";
 
+/// What the settings are told where they name `agents.slots`, the one number of slots every project once shared.
+const ONE_SLOTS: &str = "agents.slots: the slots are no longer shared by every project: each project has its own, \
+     so that no project's works wait for another's. Take agents.slots out of [agents], and write slots in each table \
+     [projects.<name>], at least 1, as install.sample.toml shows.";
+
 /// What the settings are told where they name `agents.owner_language`, where the owner's language once was.
 const OWNER_LANGUAGE: &str = "agents.owner_language: the owner's language is the owner's, not the agents': take it \
      out of [agents] and write it as language in a table [owner], as install.sample.toml shows.";
@@ -872,6 +880,9 @@ fn retired(table: Option<&toml::Table>, programs: &Registry) -> (Vec<String>, Ve
     }
     if has(agents, "owner_language") {
         told.of("agents.owner_language", OWNER_LANGUAGE);
+    }
+    if has(agents, "slots") {
+        told.of("agents.slots", ONE_SLOTS);
     }
     if has(agents, "config_dir") {
         // The directory was the program's that ran every round then, as no other program was.
@@ -1036,9 +1047,6 @@ impl Settings {
     fn wrong(&self, programs: &Registry) -> Vec<String> {
         let mut wrong = Vec::new();
         wrong.extend(self.agents.wrong(programs));
-        if self.agents.slots == 0 {
-            wrong.push("agents.slots: at least one round must be able to run".to_string());
-        }
         if self
             .agents
             .work_budget_usd
@@ -1070,6 +1078,12 @@ impl Settings {
             }
             if project.main.is_empty() {
                 wrong.push(format!("projects.{name}.main: the main branch has a name"));
+            }
+            if project.slots == 0 {
+                wrong.push(format!(
+                    "projects.{name}.slots: missing or 0. Each project has its own slots, how many agents' rounds of \
+                     its works run at once: write slots in [projects.{name}], at least 1, as install.sample.toml shows."
+                ));
             }
             if let Some(github) = &project.github {
                 wrong.extend(github.wrong(name));
@@ -1327,6 +1341,13 @@ impl Settings {
         self.projects.get(name)
     }
 
+    /// The slots of each project, by the project's name: how many agents' rounds of its works run at once.
+    pub fn slots(&self) -> BTreeMap<String, usize> {
+        (self.projects.iter())
+            .map(|(name, project)| (name.clone(), project.slots))
+            .collect()
+    }
+
     /// The most a work may spend, where the installation gives a work a budget: that budget and what each letting-on
     /// of a work the engine paused for it allows beyond it, in millionths of a dollar ([`Budget::bar`]).
     pub fn budget(&self) -> Option<Budget> {
@@ -1345,6 +1366,9 @@ mod tests {
     use super::*;
 
     const SAMPLE: &str = include_str!("../../carry/install.sample.toml");
+
+    /// The line of the sample's `[agents]` that names the program in use: a key of `[agents]` is written after it.
+    const PROGRAM: &str = "program = \"claude\"";
 
     /// The programs the engine's binary registers: Claude's command line.
     fn programs() -> Registry {
@@ -1473,7 +1497,7 @@ mod tests {
         assert_eq!(settings.projects["example"].main, "main");
         assert_eq!(settings.agents.program, "claude");
         assert_eq!(settings.program().command, "claude");
-        assert_eq!(settings.agents.slots, 2);
+        assert_eq!(settings.slots(), BTreeMap::from([("example".to_string(), 2)]));
         let budget = settings.budget().expect("a budget");
         assert_eq!((budget.work, budget.let_on), (5_000_000, 2_000_000));
         assert!(settings.agents.env.is_empty());
@@ -2018,7 +2042,7 @@ mod tests {
         let refused = Settings::read(&above, &programs()).expect_err("refused");
         assert!(refused.contains("is above \"3\""), "{refused}");
         // The one model of every round, as settings had it before levels, is refused with what replaces it.
-        let before = SAMPLE.replace("slots = 2", "slots = 2\nmodel = \"claude-haiku-5-5\"");
+        let before = SAMPLE.replace(PROGRAM, &format!("{PROGRAM}\nmodel = \"claude-haiku-5-5\""));
         let refused = Settings::read(&before, &programs()).expect_err("refused");
         assert!(refused.starts_with("agents.model: "), "{refused}");
         for key in ["[agents.levels.<name>]", "[items]", "default_level"] {
@@ -2045,14 +2069,18 @@ mod tests {
     // Fails where the reader stops at the first unknown key, or where the values are checked only of a file with none.
     #[test]
     fn every_unknown_key_of_the_file_is_said_at_once_with_the_faults_of_its_values() {
-        let text = format!("stray = 1\n{}", SAMPLE.replace("slots = 2", "slots = 0\nbogus = 3"));
+        let text = format!(
+            "stray = 1\n{}",
+            (SAMPLE.replace(PROGRAM, &format!("{PROGRAM}\nbogus = 3"))).replace("slots = 2", "slots = 0")
+        );
         let reading = Settings::reading(&text, &programs());
         assert_eq!(
             reading.faults,
             [
                 "stray: unknown field `stray`",
                 "agents.bogus: unknown field `bogus`",
-                "agents.slots: at least one round must be able to run"
+                "projects.example.slots: missing or 0. Each project has its own slots, how many agents' rounds of its \
+                 works run at once: write slots in [projects.example], at least 1, as install.sample.toml shows."
             ]
         );
         assert!(reading.settings.is_some(), "the settings are read beside their faults");
@@ -2068,8 +2096,8 @@ mod tests {
         let old = format!(
             "{}\n[sessions]\ncache_minutes = 60\nkeep_warm = true\nwarm_while_paused = true\n",
             SAMPLE.replace(
-                "slots = 2",
-                "slots = 2\nmodel = \"claude-haiku-5-5\"\nowner_language = \"Chinese\""
+                PROGRAM,
+                &format!("{PROGRAM}\nmodel = \"claude-haiku-5-5\"\nowner_language = \"Chinese\"")
             )
         );
         let reading = Settings::reading(&old, &programs());
@@ -2091,8 +2119,8 @@ mod tests {
     // unsaid. Fails where either is dropped.
     #[test]
     fn a_retired_key_and_a_missing_table_are_both_said() {
-        let text =
-            (SAMPLE.replace("slots = 2", "slots = 2\nmodel = \"claude-haiku-5-5\"")).replace("[items]", "[itemz]");
+        let text = (SAMPLE.replace(PROGRAM, &format!("{PROGRAM}\nmodel = \"claude-haiku-5-5\"")))
+            .replace("[items]", "[itemz]");
         let reading = Settings::reading(&text, &programs());
         assert!(reading.settings.is_none());
         assert!(reading.faults[0].starts_with("agents.model: "), "{:?}", reading.faults);
@@ -2157,7 +2185,7 @@ mod tests {
 
     #[test]
     fn an_unknown_key_is_refused() {
-        let text = SAMPLE.replace("slots = 2", "slots = 2\nslot = 3");
+        let text = SAMPLE.replace(PROGRAM, &format!("{PROGRAM}\nslot = 3"));
         let refused = Settings::read(&text, &programs()).expect_err("an unknown key is refused");
         assert!(refused.contains("slot"), "{refused}");
     }
@@ -2199,12 +2227,9 @@ mod tests {
     fn what_wf_agents_gives_is_not_a_setting() {
         let at = |from: &str, line: &str| SAMPLE.replacen(from, &format!("{from}\n{line}"), 1);
         for (key, text) in [
-            ("args", at("slots = 2", "args = [\"--strict-mcp-config\"]")),
-            ("setting_sources", at("slots = 2", "setting_sources = \"user\"")),
-            (
-                "permissions",
-                at("slots = 2", "permissions = { locks = [\"uv lock\"] }"),
-            ),
+            ("args", at(PROGRAM, "args = [\"--strict-mcp-config\"]")),
+            ("setting_sources", at(PROGRAM, "setting_sources = \"user\"")),
+            ("permissions", at(PROGRAM, "permissions = { locks = [\"uv lock\"] }")),
             ("history", format!("{SAMPLE}\n[history]\nsamples = 19\n")),
             ("query", format!("{SAMPLE}\n[query]\nopen = true\n")),
         ] {
@@ -2402,13 +2427,59 @@ mod tests {
         assert_eq!(refused.lines().count(), 2, "{refused}");
     }
 
+    // The one number of slots every project once shared, `agents.slots`, is refused by its key, with words that say to
+    // set the slots of each project instead; it is never read as each project's number. Fails where the old key is
+    // taken, or refused only as a key the settings do not know. Microseconds.
+    #[test]
+    fn the_slots_every_project_once_shared_are_refused_with_words_that_say_to_set_each_projects() {
+        let old = SAMPLE.replace(PROGRAM, &format!("{PROGRAM}\nslots = 4"));
+        let refused = Settings::read(&old, &programs()).expect_err("refused");
+        assert_eq!(refused.lines().count(), 1, "{refused}");
+        assert!(
+            refused.starts_with("agents.slots: the slots are no longer shared by every project"),
+            "{refused}"
+        );
+        assert!(
+            refused.contains("write slots in each table [projects.<name>]"),
+            "{refused}"
+        );
+        assert!(!refused.contains("unknown field"), "{refused}");
+    }
+
+    // Each project has its own slots, as its table writes them; a project whose table writes none, or 0, is refused with
+    // words that name it, every such project at once, and its slots are never taken to be a number of another's. Fails
+    // where a project's missing slots are read as a default, or one project's fault hides another's. Microseconds.
+    #[test]
+    fn each_project_has_its_own_slots_and_one_with_none_is_refused_by_its_name() {
+        let settings = Settings::read(&two_projects(), &programs()).expect("it reads");
+        assert_eq!(
+            settings.slots(),
+            BTreeMap::from([("example".to_string(), 2), ("other".to_string(), 1)])
+        );
+        let none = (two_projects().replace("slots = 1\n", "")).replace("slots = 2", "slots = 0");
+        let refused = Settings::read(&none, &programs()).expect_err("refused");
+        assert_eq!(refused.lines().count(), 2, "{refused}");
+        for name in ["example", "other"] {
+            assert!(
+                refused.contains(&format!(
+                    "projects.{name}.slots: missing or 0. Each project has its own slots"
+                )),
+                "{name}: {refused}"
+            );
+            assert!(
+                refused.contains(&format!("write slots in [projects.{name}], at least 1")),
+                "{name}: {refused}"
+            );
+        }
+    }
+
     // A setting's value is what an agent is given beside its key: a text as it is, any other value as JSON writes it;
     // a key the settings do not have, a value left out and a table left out have none.
     #[test]
     fn a_settings_value_is_given_as_an_agent_is_told_it() {
         let settings = Settings::read(SAMPLE, &programs()).unwrap();
         assert_eq!(settings.value("owner.language").as_deref(), Some("Chinese"));
-        assert_eq!(settings.value("agents.slots").as_deref(), Some("2"));
+        assert_eq!(settings.value("projects.example.slots").as_deref(), Some("2"));
         assert_eq!(
             settings.value("agents.programs.claude.models.2").as_deref(),
             Some("claude-sonnet-5-5")
@@ -2418,7 +2489,8 @@ mod tests {
             "github.repository",
             "agents.config_dir",
             "owner.voice",
-            "agents.slots.more",
+            "agents.slots",
+            "projects.example.slots.more",
         ] {
             assert_eq!(settings.value(none), None, "{none}");
         }
@@ -2431,7 +2503,7 @@ mod tests {
 
     /// The sample with a second project, `other`, in a repository of its own on GitHub.
     fn two_projects() -> String {
-        let other = "[projects.other]\nrepo = \"/path/to/the/other\"\nmain = \"trunk\"\n\n\
+        let other = "[projects.other]\nrepo = \"/path/to/the/other\"\nmain = \"trunk\"\nslots = 1\n\n\
                      [projects.other.github]\nrepository = \"owner/other\"\nrunners = [\"github\", \"14900k\"]\n";
         format!("{SAMPLE}{}\n{other}", app())
     }
@@ -2601,7 +2673,7 @@ mod tests {
             "{other}"
         );
         // The project is any of the installation's: a second one is named as well.
-        let two = format!("{SAMPLE}\n[projects.other]\nrepo = \"/path/to/the/other\"\nmain = \"main\"\n");
+        let two = format!("{SAMPLE}\n[projects.other]\nrepo = \"/path/to/the/other\"\nmain = \"main\"\nslots = 1\n");
         let both = two.replace(project, "project = \"other\"\n");
         assert_ne!(both, two, "the sample names it");
         assert_eq!(
@@ -2618,7 +2690,7 @@ mod tests {
         let at = |from: &str, line: &str| SAMPLE.replacen(from, &format!("{from}\n{line}"), 1);
         let easy = "desc = \"Easy work: small and clear, with little to work out\"";
         for (key, text, place) in [
-            ("agents.command", at("slots = 2", "command = \"claude\""), "command in"),
+            ("agents.command", at(PROGRAM, "command = \"claude\""), "command in"),
             (
                 "agents.levels.1.model",
                 at(easy, "model = \"claude-haiku-5-5\""),

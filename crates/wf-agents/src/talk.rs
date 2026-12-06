@@ -31,7 +31,7 @@ use hyper_util::rt::TokioIo;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use web::observations::{NewObservation, ObservationChangeAsked};
-use web::works::{Act, ChangeAsked, Engine, NewItem, Refusal};
+use web::works::{Act, ChangeAsked, Engine, NewItem, ProjectSlots, Refusal};
 
 use said::utc;
 
@@ -341,8 +341,20 @@ fn running(engine: &Engine) -> String {
     }
 }
 
-/// The engine as a whole, in a line: whether it is stopping, how many works are paused together and by whom, and its
-/// slots.
+/// The slots of each project, how many are taken of how many, in the order of the projects' names:
+/// `slots taken: firn 1 of 2, wf 0 of 3`.
+fn slots_said(slots: &[ProjectSlots]) -> String {
+    if slots.is_empty() {
+        return "no project has slots".to_string();
+    }
+    let each: Vec<String> = (slots.iter())
+        .map(|slots| format!("{} {} of {}", slots.project, slots.taken, slots.slots))
+        .collect();
+    format!("slots taken: {}", each.join(", "))
+}
+
+/// The engine as a whole, in a line: whether it is stopping, how many works are paused together and by whom, and the
+/// slots of each project.
 fn standing(engine: &Engine) -> String {
     if let Some(stop) = engine.stopping {
         let how = if stop.at_once {
@@ -351,8 +363,8 @@ fn standing(engine: &Engine) -> String {
             "once what is under way has ended"
         };
         return format!(
-            "The engine is stopping {how}: no round begins; {} of {} slots taken.",
-            engine.taken, engine.slots
+            "The engine is stopping {how}: no round begins; {}.",
+            slots_said(&engine.slots)
         );
     }
     let held = &engine.paused_together;
@@ -371,7 +383,7 @@ fn standing(engine: &Engine) -> String {
             }
         ),
     };
-    format!("{paused}; {} of {} slots taken.", engine.taken, engine.slots)
+    format!("{paused}; {}.", slots_said(&engine.slots))
 }
 
 /// The most items `list` gives in one answer, the most pull requests `pulls` gives in one, and the most entries of a part
@@ -434,7 +446,7 @@ mod tests {
     // not read as none, or the line then names a program or says nothing.
     #[test]
     fn the_program_the_engine_runs_is_said_and_an_engine_that_does_not_say_it_is_said_not_to() {
-        let answer = r#"{"slots":3,"taken":1,"going":0,"pausedTogether":{"byOwner":0,"byEngine":0,"since":null},"keepWarm":true}"#;
+        let answer = r#"{"slots":[{"project":"wf","slots":3,"taken":1}],"going":0,"pausedTogether":{"byOwner":0,"byEngine":0,"since":null},"keepWarm":true}"#;
         let old: Engine = serde_json::from_str(answer).expect("an old engine's answer is read");
         assert_eq!(old.running, None);
         assert_eq!(running(&old), "The engine does not say which program it runs.");
@@ -472,15 +484,18 @@ mod tests {
              2h 00m ago: it is paused still, and only `wf-agents resume 5` lets it on."
         );
         let none = Candidates {
-            slots: 3,
-            taken: 1,
+            slots: vec![ProjectSlots {
+                project: "wf".to_string(),
+                slots: 3,
+                taken: 1,
+            }],
             total: 0,
             waiting: 2,
             rows: Vec::new(),
         };
         assert_eq!(
             candidates_said(&none),
-            "1 of 3 slots taken; 0 items could be let on now.\n2 paused items are not among them: their pauses wait \
+            "slots taken: wf 1 of 3; 0 items could be let on now.\n2 paused items are not among them: their pauses wait \
              for items that have neither merged nor been cancelled (`wf-agents list` says which)."
         );
     }
@@ -508,8 +523,7 @@ mod tests {
         said.push(("list", list(&items(listed), &Listing::default(), 0)));
 
         let candidates = Candidates {
-            slots: 3,
-            taken: 1,
+            slots: Vec::new(),
             total: 2,
             waiting: 0,
             rows: (1..=2)

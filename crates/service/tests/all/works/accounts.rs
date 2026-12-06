@@ -29,7 +29,7 @@ fn holding(records: &[(&str, AccountAct)]) -> (tempfile::TempDir, Store) {
 
 /// The scripted carriers, the tokens kept by these.
 fn keeping(tokens: &Arc<KeptTokens>) -> Carriers {
-    let mut carriers = Scripted::new(Default::default()).carriers();
+    let mut carriers = Scripted::new(Default::default()).carriers(&crate::works::projects());
     let kept: Arc<dyn Tokens> = tokens.clone();
     carriers.tokens = kept;
     carriers

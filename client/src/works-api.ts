@@ -36,7 +36,7 @@
 // - `POST /api/v1/works/{work}/acts`: what the owner does to a work (`Act`); answers with no content, words said with
 //   the cell the engine gave them to (`Said`), a cancel that left an item with more open children than the warning
 //   with what it says of each as `warnings`, or with why it was refused (`Refusal`) and a status of 4xx.
-// - `GET  /api/v1/engine`: the engine as a whole, its slots and the works paused together (`Engine`).
+// - `GET  /api/v1/engine`: the engine as a whole, the slots of each project and the works paused together (`Engine`).
 // - `POST /api/v1/engine/acts`: what the owner does to the engine as a whole (`EngineAct`); answers as an act on a work.
 // - `GET  /api/v1/changes`: a stream of server-sent events, one each time something happened (`Changed`), on which a
 //   page reads again what it shows.
@@ -181,8 +181,8 @@ export type Waited =
   | { kind: 'limit'; runs: number; by: string }
   /// The cell's last runs, this many in a row, each asked for calls and dealt with nothing.
   | { kind: 'calls'; runs: number }
-  /// A free slot: as many rounds of agents are under way as the engine has slots, and it gives the next that comes free
-  /// in its order.
+  /// A free slot of its project: as many rounds of agents of the project's works are under way as the project has slots,
+  /// and the engine gives it the next that comes free in its order.
   | { kind: 'slot' }
   /// The wait every work shares: the cell's agent's round does not begin until it is over.
   | { kind: 'agents'; outage: Outage }
@@ -1167,11 +1167,11 @@ export interface NewItem {
   root?: boolean;
 }
 
-/// The engine as a whole: its slots, how many works go on, the works that stand paused together, and whether it keeps
-/// waiting sessions warm.
+/// The engine as a whole: the slots of each project, how many works go on, the works that stand paused together, and
+/// whether it keeps waiting sessions warm.
 export interface Engine {
-  slots: number;
-  taken: number;
+  /// The slots of each project, in the order of the projects' names.
+  slots: ProjectSlots[];
   /// How many works are going on: not ended, and not paused, so that Pause all has something to pause.
   going: number;
   /// The works that stand paused in a batch, which Start all lets on.
@@ -1181,6 +1181,14 @@ export interface Engine {
   /// The stop the engine was asked for on the command line, while it stands: no round of any work begins, and the engine
   /// ends once what is under way has, or at once.
   stopping?: Stopping | null;
+}
+
+/// The slots of a project: how many rounds of agents of its works may go on at once, and how many are under way, more
+/// than there are where its slots were made fewer while they were under way.
+export interface ProjectSlots {
+  project: string;
+  slots: number;
+  taken: number;
 }
 
 /// A stop of the engine that stands: since when it was asked for, and whether at once.

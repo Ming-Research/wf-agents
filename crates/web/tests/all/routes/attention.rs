@@ -287,7 +287,7 @@ async fn a_round_waiting_for_a_runner_and_a_turn_held_while_another_waits_are_gi
     assert_ne!(long, text, "the script's merge takes half a second");
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let mut carriers = Scripted::new(service::Script::read(&long).unwrap()).carriers();
+    let mut carriers = Scripted::new(service::Script::read(&long).unwrap()).carriers(&crate::routes::projects());
     let began = tokio::time::Instant::now();
     carriers.acts = Arc::new(Queueing {
         acts: carriers.acts.clone(),
@@ -417,7 +417,7 @@ async fn a_measurement_waiting_for_its_machine_is_given_once_it_has_waited_the_s
     script.tools.get_mut("ci").unwrap().ms = Some(3 * 3_600_000);
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let mut carriers = Scripted::new(script).carriers();
+    let mut carriers = Scripted::new(script).carriers(&crate::routes::projects());
     let began = tokio::time::Instant::now();
     carriers.tools = Arc::new(Measuring {
         tools: carriers.tools.clone(),
@@ -821,7 +821,7 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
         vec![flow, deliver_flow()],
-        2,
+        crate::routes::project_slots(2),
         None,
         driver::ToolWords::default(),
         work::Time(START),
@@ -879,7 +879,7 @@ fn cross_project_root(dir: &Path) -> Store {
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
         vec![flow, deliver_flow()],
-        2,
+        crate::routes::project_slots(2),
         None,
         driver::ToolWords::default(),
         work::Time(START),

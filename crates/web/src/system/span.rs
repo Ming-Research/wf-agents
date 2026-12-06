@@ -473,17 +473,50 @@ fn ci_tally<'p>(parts: impl Iterator<Item = &'p Part>, window: (u64, u64)) -> Ta
     tally
 }
 
-/// How many slots there were in the window at most, and whether the engine kept them from before it began.
+/// How many slots of every project together there were in the window at most, and whether the engine kept them from
+/// before it began.
 fn slots_in(history: &[store::SlotsRecord], window: (u64, u64)) -> (Option<usize>, bool) {
+    let steps = together(history);
     let mut most = None;
-    for (i, record) in history.iter().enumerate() {
+    for (i, &(at, slots)) in steps.iter().enumerate() {
         // default: the last record of the slots runs on with no end.
-        let until = history.get(i + 1).map_or(u64::MAX, |next| next.at.0);
-        if record.at.0 < window.1 && until > window.0 {
-            most = most.max(Some(record.slots));
+        let until = steps.get(i + 1).map_or(u64::MAX, |next| next.0);
+        if at < window.1 && until > window.0 {
+            most = most.max(Some(slots));
         }
     }
-    (most, history.first().is_some_and(|first| first.at.0 <= window.0))
+    (most, steps.first().is_some_and(|first| first.0 <= window.0))
+}
+
+/// The slots of every project together from each time the engine kept a change of them, in order, one for each time. A
+/// record of no project, kept while every project shared one number, is that number, the slots of every project
+/// together; from the first record of a project on, the latest of each project are added up. The records kept at one
+/// time, as the engine keeps every project's as it starts, are read together.
+fn together(history: &[store::SlotsRecord]) -> Vec<(u64, usize)> {
+    let mut shared: Option<usize> = None;
+    let mut each: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut steps: Vec<(u64, usize)> = Vec::new();
+    for record in history {
+        match record.project.as_deref() {
+            None => {
+                shared = Some(record.slots);
+                each.clear();
+            }
+            Some(project) => {
+                shared = None;
+                each.insert(project, record.slots);
+            }
+        }
+        let slots = match shared {
+            Some(slots) => slots,
+            None => each.values().sum(),
+        };
+        match steps.last_mut() {
+            Some(last) if last.0 == record.at.0 => last.1 = slots,
+            _ => steps.push((record.at.0, slots)),
+        }
+    }
+    steps
 }
 
 /// How many stretches there were at each time, from stretches each from a time to its end (none while under way, which is
@@ -685,8 +718,13 @@ mod tests {
         let unknown = part(None, None, None);
         let parts = [first, second, unknown];
         let history = [
-            store::SlotsRecord { slots: 4, at: Time(0) },
             store::SlotsRecord {
+                project: Some("wf".to_string()),
+                slots: 4,
+                at: Time(0),
+            },
+            store::SlotsRecord {
+                project: Some("wf".to_string()),
                 slots: 6,
                 at: Time(70_000),
             },
@@ -785,7 +823,11 @@ mod tests {
     // start counts the ends first so that nothing is counted twice, and no slots kept is none, not a number.
     #[test]
     fn the_slots_there_were_and_how_many_ran_at_once_are_read_from_what_was_kept_and_from_each_stretch() {
-        let kept = |slots: usize, at: u64| store::SlotsRecord { slots, at: Time(at) };
+        let kept = |slots: usize, at: u64| store::SlotsRecord {
+            project: Some("wf".to_string()),
+            slots,
+            at: Time(at),
+        };
         assert_eq!(slots_in(&[], (0, 100)), (None, false));
         assert_eq!(
             slots_in(&[kept(4, 30)], (0, 100)),
@@ -826,5 +868,38 @@ mod tests {
             (0, 0),
             "nothing begins at the time the others end"
         );
+    }
+
+    // Reference: the migration that kept the project of each row of the slots (db/migrations/
+    // 202612061200-keep-the-slots-of-each-project.sql): a row kept while every project shared one number names no
+    // project, and is that number, of every project together. From the projects' rows on, the latest of each project are
+    // added up, those kept at one time read together. Fails where the old row is read as one project's, is lost, or the
+    // rows a start keeps at one time are read one by one.
+    #[test]
+    fn a_row_every_project_shared_is_the_slots_of_every_project_and_the_projects_rows_are_added_up() {
+        let kept = |project: Option<&str>, slots: usize, at: u64| store::SlotsRecord {
+            project: project.map(str::to_string),
+            slots,
+            at: Time(at),
+        };
+        let history = [
+            kept(None, 4, 0),
+            kept(Some("firn"), 3, 100),
+            kept(Some("wf"), 2, 100),
+            kept(Some("wf"), 5, 200),
+        ];
+        assert_eq!(
+            slots_in(&history, (0, 50)),
+            (Some(4), true),
+            "the number every project shared"
+        );
+        assert_eq!(
+            slots_in(&history, (100, 150)),
+            (Some(5), true),
+            "the projects' rows of one time read together: never 3 alone"
+        );
+        assert_eq!(slots_in(&history, (250, 300)), (Some(8), true));
+        assert_eq!(slots_in(&history, (0, 300)), (Some(8), true));
+        assert_eq!(together(&history), [(0, 4), (100, 5), (200, 8)]);
     }
 }

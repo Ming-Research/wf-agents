@@ -219,7 +219,7 @@ fn reopened(s: &mut S, policy: Policy) -> Vec<Todo> {
     let (mut driver, mut todos) = Driver::open(
         Box::new(s.db.open()),
         vec![s.flow.clone(), deliver()],
-        SLOTS,
+        slots_of(SLOTS),
         Some(policy),
         driver::ToolWords::default(),
         now,
@@ -315,7 +315,7 @@ impl S {
         let (mut driver, _) = Driver::open(
             Box::new(db.open()),
             vec![flow.clone(), deliver()],
-            SLOTS,
+            slots_of(SLOTS),
             Some(policy),
             driver::ToolWords::default(),
             Time(START),
@@ -1461,7 +1461,7 @@ fn opened_again(s: &mut S, policy: Policy) {
     let (driver, _) = Driver::open(
         Box::new(s.db.open()),
         vec![s.flow.clone(), deliver()],
-        SLOTS,
+        slots_of(SLOTS),
         Some(policy),
         driver::ToolWords::default(),
         Time(s.clock),

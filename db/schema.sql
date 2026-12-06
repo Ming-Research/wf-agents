@@ -512,14 +512,16 @@ CREATE TABLE accounts (
     CHECK ((what = 'Added') = (kind IS NOT NULL))
 );
 
--- The slots, which bound how many rounds of agents go on at once, were set to this number at `time`, as the engine
--- started with them or the owner changed them, `n` counting from one: the latest row says how many there are, and a
--- time before the first has none recorded. It is the installation's, not a work's, and it is the engine's own state
--- and no setting, so that a change takes effect at once.
+-- The slots of `project`, which bound how many rounds of agents of its works go on at once, were set to this number at
+-- `time`, as the engine started with them or the owner changed them, `n` counting from one: the latest row of a project
+-- says how many it has, and a time before its first has none recorded. A row with no `project` (NULL) was kept while
+-- every project shared one number of slots, and says that number, of every project together, until the rows of the
+-- projects that follow it.
 CREATE TABLE slots_set (
     n INTEGER PRIMARY KEY,
     slots INTEGER NOT NULL,
-    time INTEGER NOT NULL
+    time INTEGER NOT NULL,
+    project TEXT
 );
 
 -- The text of the installation's settings (`install.toml`) as the engine read it as it started, once for each text, by

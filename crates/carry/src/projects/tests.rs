@@ -463,6 +463,7 @@ fn a_project_hosted_by_its_own_repository_that_names_nightly_workflows_is_refuse
     let own = Project {
         repo: PathBuf::from("."),
         main: "main".to_string(),
+        slots: 1,
         allowed_config: Vec::new(),
         github: None,
         commits: flow::agents::Commits::default(),

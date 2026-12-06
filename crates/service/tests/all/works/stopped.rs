@@ -312,7 +312,7 @@ fn opened_on(dir: &tempfile::TempDir, rigs: &Rigs) -> Result<(Service, Inbox), s
         refuse: rigs.refuse.clone(),
         untimed: rigs.untimed.clone(),
     };
-    let carriers = Scripted::new(crate::works::trial_script()).carriers();
+    let carriers = Scripted::new(crate::works::trial_script()).carriers(&crate::works::projects());
     let clock = Arc::new(TokioClock::new(START));
     Service::open(
         Box::new(store),
@@ -424,7 +424,7 @@ async fn what_a_wait_says_of_a_machine_reaches_the_driver_and_the_turn_that_ende
 async fn the_time_is_asked_of_the_loop_and_is_its_clocks() {
     let dir = tempfile::tempdir().expect("a directory for the store");
     let store = Store::open(dir.path().join("store.sqlite")).expect("the store opens");
-    let carriers = Scripted::new(crate::works::trial_script()).carriers();
+    let carriers = Scripted::new(crate::works::trial_script()).carriers(&crate::works::projects());
     let clock = Arc::new(TokioClock::new(START));
     let (mut service, mut inbox) = Service::open(
         Box::new(store),

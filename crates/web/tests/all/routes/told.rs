@@ -94,7 +94,7 @@ fn keeping_all(
 ) -> Running {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let mut carriers = Scripted::new(trial_script()).carriers();
+    let mut carriers = Scripted::new(trial_script()).carriers(&crate::routes::projects());
     carriers.agents = Arc::new(Keeping {
         agents: carriers.agents.clone(),
         kept,
@@ -272,7 +272,7 @@ impl Rounds for Waiting {
 async fn what_a_round_was_told_is_read_off_the_loop_and_only_for_a_round_there_is() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let mut carriers = Scripted::new(trial_script()).carriers();
+    let mut carriers = Scripted::new(trial_script()).carriers(&crate::routes::projects());
     let (calls, barrier) = (Arc::new(AtomicUsize::new(0)), Arc::new(Barrier::new(2)));
     carriers.agents = Arc::new(Waiting {
         agents: carriers.agents.clone(),
@@ -472,7 +472,7 @@ async fn what_a_rounds_agent_does_is_sent_as_it_comes_to_the_page_following_it_a
     ]));
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let mut carriers = Scripted::new(trial_script()).carriers();
+    let mut carriers = Scripted::new(trial_script()).carriers(&crate::routes::projects());
     carriers.agents = Arc::new(Following {
         agents: carriers.agents.clone(),
         done: done.clone(),
@@ -602,7 +602,7 @@ async fn what_a_round_kept_that_its_carrier_cannot_read_is_said_by_every_route_t
     let fails = Arc::new(AtomicBool::new(false));
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let mut carriers = Scripted::new(trial_script()).carriers();
+    let mut carriers = Scripted::new(trial_script()).carriers(&crate::routes::projects());
     carriers.agents = Arc::new(Unreadable {
         agents: carriers.agents.clone(),
         fails: fails.clone(),

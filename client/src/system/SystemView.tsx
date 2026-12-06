@@ -1,12 +1,13 @@
 // The System view: how the whole system stands, in parts, each for what the owner does with it. Now says whether the
-// owner needs to step in: the engine, its slots, the wait every work shares, the copies of the database, the works by
-// where they stand, and the rounds under way, each with what its calls have come to so far against the lines it is
+// owner needs to step in: the engine, the slots of each project, the wait every work shares, the copies of the
+// database, the works by where they stand, and the rounds under way, each with what its calls have come to so far against the lines it is
 // judged by, read again as the engine says it changed. Produced says what got done, Waited what the works stopped for and
 // for how long, how long CI took them and how many slots they held, Spent where the money and the time went, by project
 // too, Gone wrong what was wasted or failed, and Load how the engine itself ran, each over the span the owner picks in
 // the view's line, as links: the week under way, the four weeks to its end, or all time. Each part sums up first, in numbers that
 // stand alone, over every project; a number that counts a list unfolds it under the numbers. Each thing is said once:
-// the engine's pause and its slots in Now, and the rounds under way in their list, not among the numbers of the works.
+// the engine's pause and each project's slots in Now, and the rounds under way in their list, not among the numbers of
+// the works.
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -252,8 +253,24 @@ function NowPart({ items, engine, copies, copiesFailed, system, going }: {
                 ? `${engine.going} ${engine.going === 1 ? 'work goes' : 'works go'} on`
                 : `${engine.going} ${engine.going === 1 ? 'work goes' : 'works go'} on, ${engine.pausedTogether.byOwner + engine.pausedTogether.byEngine} paused together${engine.pausedTogether.byEngine > 0 ? `, ${engine.pausedTogether.byEngine} of them by the engine as it started again` : ''}${engine.pausedTogether.since === null ? '' : `, the earliest batch since ${clock(engine.pausedTogether.since)}`}: none of those begins a round but to answer a note`}
         </dd>
-        <dt title="Rounds of agents under way, of how many may be at once: agents.slots">Slots</dt>
-        <dd>{engine === null ? 'not given' : `${engine.taken} taken of ${engine.slots}`}</dd>
+        {/* Each project's slots, which bound its works alone: how many are taken of how many, and how many are free. */}
+        {engine === null || engine.slots.length === 0 ? (
+          <>
+            <dt title="Rounds of agents under way of each project's works, of how many may be at once: projects.<name>.slots">
+              Slots
+            </dt>
+            <dd>{engine === null ? 'not given' : 'no project has slots'}</dd>
+          </>
+        ) : (
+          engine.slots.map((s) => (
+            <Fragment key={s.project}>
+              <dt title={`Rounds of agents under way of the works of ${s.project}, of how many may be at once: projects.${s.project}.slots`}>
+                Slots of {s.project}
+              </dt>
+              <dd>{`${s.taken} taken of ${s.slots}, ${Math.max(s.slots - s.taken, 0)} free`}</dd>
+            </Fragment>
+          ))
+        )}
         <dt>The wait every work shares</dt>
         <dd className={shared === null ? undefined : 'failed'}>{shared === null ? 'none' : <Coded text={shared} />}</dd>
         {/* A project whose main fails a test or a check on its head, which its works wait on, and no change of theirs mends; and

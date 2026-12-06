@@ -21,16 +21,17 @@
 //! The owner changes on the page what is tuned while works go on: the language the agents write in for the owner, the
 //! model of each level, the context at which the agents' program compacts a session of each level, what a model's
 //! tokens cost for a program that reports no cost, the highest level an item may be at, the highest level one round
-//! may run at, and how many rounds run at once. The rest only the file
+//! may run at, and how many rounds of each project's works run at once, its slots. The rest only the file
 //! changes. The accounts the agents' program runs under are no key of the file: they are the engine's own state, which
 //! takes a change at once. A value is checked here only for its kind; what the engine refuses of it, the engine's own
 //! reading of the file refuses. A change is written into the file with its comments and its layout kept, only where the
 //! file it makes reads as settings, holds each value as asked, and has not changed since the page read it; where the
 //! directory the file is in keeps it in git, the change is committed there, saying what changed, and nothing is written
 //! onto a file whose changes are not committed. The engine reads the file as it starts, and runs with what it read
-//! until it starts again, but for the slots: once a change of them is written, the engine takes them at once, as the
-//! file then gives them. Each key the engine runs at another value than the file gives, as the engine reads the file,
-//! is shown with that value beside it, the slots with those the engine holds now.
+//! until it starts again, but for the slots of each project: once a change of a project's slots is written, the engine
+//! takes them at once, as the file then gives them. Each key the engine runs at another value than the file gives, as
+//! the engine reads the file, is shown with that value beside it, the slots of each project with those the engine holds
+//! now.
 //!
 //! The settings hold no secret: a token is given to the engine in a variable of its environment, which the file names.
 //! An account's token is taken in once, as it is added, and kept outside the engine; no answer of these routes holds
@@ -356,12 +357,12 @@ pub struct AccountDone {
 }
 
 /// The keys the page may change, by their tables and themselves joined by dots: of each agents' program, the model of
-/// any level, where a session of the level is compacted, and what a model's tokens cost.
+/// any level, where a session of the level is compacted, and what a model's tokens cost; and the slots of each project.
 fn change_of(path: &[String]) -> Option<Change> {
     let parts: Vec<&str> = path.iter().map(String::as_str).collect();
     match parts.as_slice() {
         ["owner", "language"] | ["agents", "programs", _, "models", _] => Some(Change::Name),
-        ["agents", "slots"] | ["agents", "programs", _, "compact_at", _] => Some(Change::Count),
+        [PROJECTS, _, SLOTS] | ["agents", "programs", _, "compact_at", _] => Some(Change::Count),
         ["items", "highest_level"] | ["agents", "highest_level"] => Some(Change::Level),
         ["agents", "program"] => Some(Change::Program),
         ["agents", "programs", _, "prices", _, "input" | "cached" | "output"] => Some(Change::Price),
@@ -381,8 +382,16 @@ fn named_under(doc: &DocumentMut, table: &str) -> Vec<String> {
 /// One writer of the file at a time: two changes at once would each be made on the text the other replaces.
 static WRITING: Mutex<()> = Mutex::new(());
 
-/// The key of the slots, by its table and itself: of the keys the page changes, the one the engine takes at once.
-const SLOTS: [&str; 2] = ["agents", "slots"];
+/// The key of a project's slots in the project's table: of the keys the page changes, the one the engine takes at once.
+const SLOTS: &str = "slots";
+
+/// The project whose slots a key is, by its tables and itself; none where it is no project's slots.
+fn slots_of(path: &[String]) -> Option<&str> {
+    match path {
+        [projects, project, slots] if projects == PROJECTS && slots == SLOTS => Some(project.as_str()),
+        _ => None,
+    }
+}
 
 /// What the routes of the file reach: the file, and the engine's loop, which takes the slots at once.
 #[derive(Clone)]
@@ -417,17 +426,22 @@ pub fn router(install: Install, handle: service::Handle) -> Router {
         .merge(accounts)
 }
 
-/// The file as it writes the settings, beside what the engine runs with, the slots as it holds them now.
+/// The file as it writes the settings, beside what the engine runs with, the slots of each project as it holds them now.
 async fn page(State(at): State<Installed>) -> Response {
-    let slots = match at.handle.read(|driver| driver.slots().slots).await {
+    let read = at.handle.read(|driver| {
+        (driver.slots().into_iter())
+            .map(|(project, slots)| (project, slots.slots))
+            .collect::<BTreeMap<String, usize>>()
+    });
+    let slots = match read.await {
         Ok(slots) => slots,
         Err(refusal) => return refused(&refusal),
     };
-    off_the_loop(move || shown(&at.install, slots)).await
+    off_the_loop(move || shown(&at.install, &slots)).await
 }
 
-/// Writes the owner's change into the file; where it sets the slots, the engine then takes them as the file gives
-/// them. Where the engine cannot take them, the file stays as written, and the answer says so.
+/// Writes the owner's change into the file; where it sets the slots of a project, the engine then takes them as the file
+/// gives them. Where the engine cannot take them, the file stays as written, and the answer says so.
 async fn save(State(at): State<Installed>, body: Bytes) -> Response {
     let change: SettingsChange = match serde_json::from_slice(&body) {
         Ok(change) => change,
@@ -439,18 +453,18 @@ async fn save(State(at): State<Installed>, body: Bytes) -> Response {
         Ok(made) => made,
         Err(Refused(status, why)) => return fail(status, why),
     };
-    if let Some(slots) = slots
-        && let Err(refusal) = at.handle.set_slots(slots).await
-    {
-        let committed = if saved.committed { " and committed" } else { "" };
-        return fail(
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!(
-                "{} was written{committed}, but the engine did not take the slots: {refusal}. It takes them as it \
-                 starts again.",
-                saved.said
-            ),
-        );
+    for (project, slots) in slots {
+        if let Err(refusal) = at.handle.set_slots(&project, slots).await {
+            let committed = if saved.committed { " and committed" } else { "" };
+            return fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!(
+                    "{} was written{committed}, but the engine did not take the slots of {project}: {refusal}. It \
+                     takes them as it starts again.",
+                    saved.said
+                ),
+            );
+        }
     }
     Json(saved).into_response()
 }
@@ -652,30 +666,38 @@ fn digest(text: &str) -> String {
     format!("{:016x}{:016x}", first.finish(), second.finish())
 }
 
-/// The file as it writes the settings, and what the engine runs with beside it, holding these slots; or why it cannot
-/// be shown.
-pub fn page_of(install: &Install, slots: usize) -> Result<SettingsPage, String> {
+/// The file as it writes the settings, and what the engine runs with beside it, holding these slots of each project; or
+/// why it cannot be shown.
+pub fn page_of(install: &Install, slots: &BTreeMap<String, usize>) -> Result<SettingsPage, String> {
     shown(install, slots).map_err(|Refused(_, why)| why)
 }
 
-/// The settings the engine runs with now: those it read as it started, but for the slots, which it takes at once as the
-/// page changes them, and holds as these.
-fn running(install: &Install, slots: usize) -> JsonValue {
+/// The settings the engine runs with now: those it read as it started, but for the slots of each project, which it
+/// takes at once as the page changes them, and holds as these.
+fn running(install: &Install, slots: &BTreeMap<String, usize>) -> JsonValue {
     let mut running = install.running.clone();
-    let [table, key] = SLOTS;
-    if let Some(all) = running.as_object_mut() {
-        let table = all
-            .entry(table)
-            .or_insert_with(|| JsonValue::Object(Default::default()));
-        if let Some(table) = table.as_object_mut() {
-            table.insert(key.to_string(), JsonValue::from(slots));
+    for (project, &number) in slots {
+        let table = (running.as_object_mut())
+            .map(|all| {
+                all.entry(PROJECTS)
+                    .or_insert_with(|| JsonValue::Object(Default::default()))
+            })
+            .and_then(JsonValue::as_object_mut)
+            .map(|projects| {
+                projects
+                    .entry(project.clone())
+                    .or_insert_with(|| JsonValue::Object(Default::default()))
+            })
+            .and_then(JsonValue::as_object_mut);
+        if let Some(table) = table {
+            table.insert(SLOTS.to_string(), JsonValue::from(number));
         }
     }
     running
 }
 
-/// The file as it writes the settings, and what the engine runs with beside it, holding these slots.
-fn shown(install: &Install, slots: usize) -> Result<SettingsPage, Refused> {
+/// The file as it writes the settings, and what the engine runs with beside it, holding these slots of each project.
+fn shown(install: &Install, slots: &BTreeMap<String, usize>) -> Result<SettingsPage, Refused> {
     let text = text_of(&install.file)?;
     let doc: DocumentMut = text.parse().map_err(|e| {
         Refused(
@@ -1011,9 +1033,10 @@ fn kept(install: &Install) -> Result<Option<Kept>, String> {
     }))
 }
 
-/// Writes the owner's change into the file and commits it, saying what changed, with the slots the engine is to take at
-/// once: where the change sets them and the file was written, as the file then gives them. Or says why it is refused.
-fn changed(install: &Install, change: &SettingsChange) -> Result<(Saved, Option<usize>), Refused> {
+/// Writes the owner's change into the file and commits it, saying what changed, with the slots of each project the
+/// engine is to take at once: of each project whose slots the change sets, where the file was written, as the file then
+/// gives them. Or says why it is refused.
+fn changed(install: &Install, change: &SettingsChange) -> Result<(Saved, Vec<(String, usize)>), Refused> {
     let refused = |why: String| Refused(StatusCode::UNPROCESSABLE_ENTITY, why);
     // default: a poisoned lock over `()` only orders the writers, so it is taken over.
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
@@ -1039,10 +1062,21 @@ fn changed(install: &Install, change: &SettingsChange) -> Result<(Saved, Option<
         &sets,
         "The owner changed the settings on the page",
     )?;
-    let slots = (read.filter(|_| sets.iter().any(|(path, _)| *path == SLOTS)))
-        .and_then(|read| at(&read, &SLOTS.map(String::from)).and_then(JsonValue::as_u64))
-        // default: slots that do not fit in `usize` are no change that takes effect at once.
-        .and_then(|slots| usize::try_from(slots).ok());
+    let mut slots = Vec::new();
+    if let Some(read) = &read {
+        for (path, _) in &sets {
+            let Some(project) = slots_of(path) else {
+                continue;
+            };
+            // default: slots that do not fit in `usize` are no change that takes effect at once.
+            if let Some(number) = at(read, path)
+                .and_then(JsonValue::as_u64)
+                .and_then(|n| usize::try_from(n).ok())
+            {
+                slots.push((project.to_string(), number));
+            }
+        }
+    }
     Ok((saved, slots))
 }
 

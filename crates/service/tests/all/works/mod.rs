@@ -152,6 +152,16 @@ pub const START: Time = Time(1_794_268_800_000);
 /// The slots of the loops of the tests that do not count them: more than any of them has works.
 pub const SLOTS: usize = 1000;
 
+/// The slots of the project of the tests' items, `trial`, in the loops of the tests that do not count them: [`SLOTS`].
+pub fn slots() -> std::collections::BTreeMap<String, usize> {
+    [("trial".to_string(), SLOTS)].into()
+}
+
+/// The projects of the tests' items: `trial`, which the scripted carriers give their slots.
+pub fn projects() -> service::Projects {
+    service::Projects::one("trial")
+}
+
 /// The directory of the trial flow, `flow`, and its script, `script.toml`.
 pub fn trial_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/trial")
@@ -772,7 +782,7 @@ fn open(
         tools: recording.clone(),
         outside: (outside.cloned()).unwrap_or_else(|| Arc::new(recording.scripted.clone())),
         host: Some(Arc::new(recording.scripted.clone())),
-        slots: SLOTS,
+        slots: slots(),
         engine_project: Scripted::ENGINE_PROJECT.to_string(),
         children: None,
         tokens: Arc::new(service::KeptTokens::new()),

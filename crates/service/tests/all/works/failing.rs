@@ -316,7 +316,7 @@ async fn a_round_that_ends_with_its_work_to_wait_is_taken_and_no_round_begins_af
         tools: Arc::new(scripted.clone()),
         outside: Arc::new(scripted.clone()),
         host: Some(Arc::new(scripted)),
-        slots: crate::works::SLOTS,
+        slots: crate::works::slots(),
         engine_project: Scripted::ENGINE_PROJECT.to_string(),
         children: None,
         tokens: Arc::new(service::KeptTokens::new()),

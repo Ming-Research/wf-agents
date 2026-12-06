@@ -24,7 +24,7 @@ fn kept(path: &Path) {
     let (mut driver, _) = driver::Driver::open(
         Box::new(store),
         vec![flow, crate::routes::deliver_flow()],
-        2,
+        crate::routes::project_slots(2),
         None,
         driver::ToolWords::default(),
         at(0),
@@ -124,7 +124,7 @@ async fn the_page_of_a_work_that_ended_reads_the_version_it_ended_on_and_of_one_
         "title = \"Review\"",
         "title = \"Judge the build\"",
     );
-    let carriers = Scripted::new(trial_script()).carriers();
+    let carriers = Scripted::new(trial_script()).carriers(&crate::routes::projects());
     let running = running_flow(Box::new(Store::open(&path).unwrap()), dir, carriers, &source);
     let router = &running.router;
 

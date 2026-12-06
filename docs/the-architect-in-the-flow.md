@@ -289,10 +289,9 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, 
 
 ### Slots
 
-Each project has its own number of slots, set by the owner in the installation's settings; there are no slots shared by
-every project, so the projects do not compete. Within a project the architect sets the order: when one of the
-project's slots comes free, K1 lets on the next item by the rules' section 9, and the rest stay paused. A deliver item
-takes no slot.
+Each project has its own number of slots (decision slots-in-the-scheduler). Within a project the architect sets the
+order: when one of the project's slots comes free, K1 lets on the next item by the rules' section 9, and the rest stay
+paused.
 
 ### What grows for as long as the architect runs
 
@@ -323,15 +322,14 @@ when the engine does.
 3. The data `happened`, `talks` (with the item whole) and `architects`, written for each project.
 4. The tools `look` and `act`, carried out in the loop as `fork` is; the summary and plan code they share with the page
    moved below `service`, or given to the loop through an interface (principle dependencies-one-way).
-5. Slots for each project in the settings, in place of the slots shared by every project.
-6. P2's act: write a draft as the policy.
-7. The working directory that follows main, with no branch, and `follows_main` in `your_line.toml`.
-8. Tool results kept only for tools that bring in what the store does not hold.
-9. Talks and remarks readable by the architect's line of the item's project, and given in bounds: the open questions
+5. P2's act: write a draft as the policy.
+6. The working directory that follows main, with no branch, and `follows_main` in `your_line.toml`.
+7. Tool results kept only for tools that bring in what the store does not hold.
+8. Talks and remarks readable by the architect's line of the item's project, and given in bounds: the open questions
    and those answered since the cell last ran; the latest twenty talk messages.
-10. The architect's rules as a line's rules in `flow/agents/rules/`, where what they say of the roots changes: the few
-    things the project delivers are deliver items under the project's root.
-11. The engineer's question that asks how to split a work named `split` in D1, a change of `flow/` that the owner
+9. The architect's rules as a line's rules in `flow/agents/rules/`, where what they say of the roots changes: the few
+   things the project delivers are deliver items under the project's root.
+10. The engineer's question that asks how to split a work named `split` in D1, a change of `flow/` that the owner
     approves when it is made.
 
 ## Part 2. The page
@@ -367,11 +365,6 @@ of the project's tree, its card saying the architect's state in a few words and 
 - The item's record of changes, which the engine keeps and the page does not show yet, is shown, each change with who
   made it and why, so that the owner reads the architect's changes where they happened.
 - The architect's remark on a question stays where it is.
-
-### The settings
-
-The Settings view gives each project's number of slots beside the project, where the one number for every project stood
-before.
 
 ### Counts, and the Flow and Works views
 
@@ -415,7 +408,6 @@ The architect is built in the owner's session, beside a test installation, and t
 - a-talk-message-is-given-within-a-bound: the talk part of `item` keeps its bound.
 - a-tools-result-is-kept-whole-and-given-cut: only the results of tools that bring in what the store does not hold are
   kept.
-- slots-in-the-scheduler: slots are counted for each project.
 - no-flow-of-the-engine-plans-the-work: replaced by an architect flow for each project.
 - one-architect-for-each-project: each project's architect is the work of the project's root item.
 - an-item-needs-a-parent: a root is an item on the flow `architect`, one for each project for now.

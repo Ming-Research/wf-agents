@@ -77,7 +77,7 @@ impl Rounds for Pulling {
 async fn hosted(trial: Said, other: Said) -> Running {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let mut carriers = Scripted::new(trial_script()).carriers();
+    let mut carriers = Scripted::new(trial_script()).carriers(&crate::routes::projects());
     carriers.acts = Arc::new(Hosts {
         acts: carriers.acts.clone(),
         trial,

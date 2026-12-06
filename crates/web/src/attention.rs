@@ -12,7 +12,8 @@
 //! [`Times::turn`] while other works wait for it; a round or call that has waited for a runner longer than
 //! [`Times::queued`]; a measurement that has waited for its turn on its machine longer than [`Times::machine`], read
 //! from the same summary the page draws the wait from, so that it is never one the page counts as waiting on the owner;
-//! slots free while items could be let on, as `wf-agents candidates` counts them; the items that are no deliverable and
+//! slots of a project free while items of the project could be let on, as `wf-agents candidates` counts them, a line for
+//! each such project; the items that are no deliverable and
 //! stand at a root, with no parent of their own project ([`driver::parentless`]), those that ended among them, in one
 //! line that holds at most [`ROOTS`] of them and says how many more there are; and a work the owner paused without
 //! saying why; and what the owner waits on the architect for: from the talks between the two ([`Talks`]), an item whose
@@ -211,9 +212,11 @@ pub enum Line {
     },
     /// The owner paused the work, at this time, and said no reason.
     Unexplained { of: Of, since: u64, now: Now },
-    /// Of so many slots, so many are free, while so many items could be let on, the first of them since this time.
+    /// Of so many slots of the project, so many are free, while so many items of the project could be let on, the first
+    /// of them since this time.
     Slots {
         since: u64,
+        project: String,
         slots: u64,
         free: u64,
         items: usize,
@@ -457,7 +460,7 @@ impl Line {
             Line::Ahead { of, .. } => (9, of.work, ""),
             Line::PauseOver { of, .. } => (10, of.work, ""),
             Line::Unexplained { of, .. } => (11, of.work, ""),
-            Line::Slots { .. } => (12, 0, ""),
+            Line::Slots { project, .. } => (12, 0, project.as_str()),
             Line::Roots { .. } => (13, 0, ""),
             Line::Idle { of, .. } => (14, of.work, ""),
             Line::Ended { of, .. } => (15, of.work, ""),
@@ -962,19 +965,28 @@ pub(crate) fn gather(
         };
         things.push(thing(line, 3, came, holder));
     }
-    let slots = driver.slots();
-    let free = slots.slots.saturating_sub(slots.taken);
+    // Each project's free slots against the items of that project that could be let on: a slot of one project is no
+    // room for another's items.
     let candidates = crate::plan::could_be_let_on(driver);
-    if free > 0 && !candidates.is_empty() {
-        let ready = (candidates.iter())
+    for slots in crate::works::ProjectSlots::of(driver) {
+        let free = slots.free();
+        let ours: Vec<u64> = (candidates.iter())
+            .filter(|(_, project)| project.as_deref() == Some(slots.project.as_str()))
+            .map(|(item, _)| *item)
+            .collect();
+        if free == 0 || ours.is_empty() {
+            continue;
+        }
+        let ready = (ours.iter())
             .map(|item| ready_since(driver, *item, &by_item, &ended))
             .collect::<Result<Vec<Time>, Failed>>()?;
         if let (Some(first), Some(last)) = (ready.iter().min(), ready.iter().max()) {
             let line = Line::Slots {
                 since: first.0,
-                slots: slots.slots as u64,
-                free: free as u64,
-                items: candidates.len(),
+                project: slots.project.clone(),
+                slots: slots.slots,
+                free,
+                items: ours.len(),
             };
             things.push(thing(line, 6, *last, 0));
         }

@@ -100,7 +100,7 @@ async fn sampled_on() -> (Router, Running, service::Handle, PathBuf) {
     let (running, _, handle) = running_kept(
         Box::new(store),
         dir,
-        Scripted::new(trial_script()).carriers(),
+        Scripted::new(trial_script()).carriers(&crate::routes::projects()),
         &trial_flow(),
         levels(),
         web::items_cache::BOUND_MS,

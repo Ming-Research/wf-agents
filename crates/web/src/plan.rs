@@ -11,7 +11,7 @@ use decide::{Decision, End, Pauser, Writer};
 use driver::{Driver, Kept};
 use serde::{Deserialize, Serialize};
 
-use crate::works::ItemChanged;
+use crate::works::{ItemChanged, ProjectSlots};
 
 /// The most candidates an answer lists; how many more there are is counted.
 pub const CANDIDATES: usize = 10;
@@ -95,10 +95,12 @@ struct Plan {
     waits: BTreeMap<u64, Vec<u64>>,
 }
 
-/// The items that could be let on now, by their numbers, as [`Candidates`] counts them.
-pub(crate) fn could_be_let_on(driver: &Driver) -> Vec<u64> {
+/// The items that could be let on now, by their numbers, each with its project, as [`Candidates`] counts them.
+pub(crate) fn could_be_let_on(driver: &Driver) -> Vec<(u64, Option<String>)> {
     let plan = Plan::of(driver);
-    plan.paused_free().0.into_iter().map(|row| row.item).collect()
+    (plan.paused_free().0.into_iter())
+        .map(|row| (row.item, row.project.clone()))
+        .collect()
 }
 
 impl Plan {
@@ -185,9 +187,8 @@ impl Plan {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Candidates {
-    /// How many rounds of agents may go on at once, and how many are under way.
-    pub slots: u64,
-    pub taken: u64,
+    /// How many rounds of agents of each project's works may go on at once, and how many are under way.
+    pub slots: Vec<ProjectSlots>,
     /// Every candidate there is, listed or not.
     pub total: usize,
     /// How many more paused items, every item they depend on merged or cancelled, are none yet: their pause waits for
@@ -228,10 +229,8 @@ impl Candidates {
             })
             .collect();
         found.sort_by_key(|c| (std::cmp::Reverse(c.waited_by), c.row.item));
-        let slots = driver.slots();
         Candidates {
-            slots: slots.slots as u64,
-            taken: slots.taken as u64,
+            slots: ProjectSlots::of(driver),
             total: found.len(),
             waiting: waiting.len(),
             rows: found.into_iter().take(CANDIDATES).collect(),

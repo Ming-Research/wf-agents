@@ -370,7 +370,7 @@ fn the_plan_is_read_by_what_changed_the_candidates_a_search_a_walk_and_the_text_
     engine.add(&add("Lone", "request=Please."));
     assert_eq!(
         engine.says(&["candidates"]),
-        "0 of 2 slots taken; 2 items could be let on now, those more items wait for first:\n  #2 (project script) \
+        "slots taken: script 0 of 2; 2 items could be let on now, those more items wait for first:\n  #2 (project script) \
          \"Base\" at level 1, paused; 3 open items wait for it; let on, it begins: wf-agents resume 2\n  #6 (project \
          script) \"Lone\" at level 1, paused; 1 open item waits for it; let on, it begins: wf-agents resume 6\n"
     );

@@ -1,15 +1,35 @@
 //! The driver as the scheduler: a work is added paused and goes on once the owner lets it on; no more rounds of
-//! agents go on at once than there are slots, a work whose round ends keeping its slot for its next round, and a slot
-//! that comes free going to the works that wait for one in the engine's order; the slots the owner sets take effect at
-//! once, those added given away as they are and none begun while more are under way than the slots allow; and the
-//! owner's Pause all, a pause of each work going on kept in the store, holds back what the work's own pause would until
-//! it is let on, Start all letting on every work of a batch.
+//! agents of a project's works go on at once than the project has slots, a work taking a slot of its own project and
+//! no project's works waiting for another's, a work whose round ends keeping its slot for its next round, and a slot of
+//! a project that comes free going to the project's works that wait for one in the engine's order; a deliver item
+//! takes none; the slots the owner sets of a project take effect at once, those added given away as they are and none
+//! begun while more are under way than the project's slots allow; and the owner's Pause all, a pause of each work going
+//! on kept in the store, holds back what the work's own pause would until it is let on, Start all letting on every work
+//! of a batch.
+
+use std::collections::BTreeMap;
 
 use decide::Holder;
-use driver::{Asked, NewItem};
+use driver::{Asked, NewItem, Slots};
 use store::Storage;
 
 use super::*;
+
+/// A second project, beside the tests' own ([`PROJECT`]).
+const OTHER: &str = "other";
+
+/// The slots of the tests' project, as the driver says them.
+fn slots(h: &H) -> Slots {
+    h.d().slots()[PROJECT]
+}
+
+/// The item, of this project.
+fn of_project(project: &str, item: NewItem) -> NewItem {
+    NewItem {
+        project: project.to_string(),
+        ..item
+    }
+}
 
 /// A work waits at the writer for a slot.
 fn waits_for_a_slot() -> Decision {
@@ -71,11 +91,11 @@ fn no_more_rounds_of_agents_go_on_than_there_are_slots_and_the_others_wait_for_o
     );
     assert_eq!(h.decision(works[2]), waits_for_a_slot());
     assert_eq!(h.d().held(works[2]), Some(Holder::Slot));
-    assert_eq!(h.d().slots(), driver::Slots { slots: 2, taken: 2 });
+    assert_eq!(slots(&h), Slots { slots: 2, taken: 2 });
     // The first writer's round rests at a call: its slot goes to the third work.
     asks_a_tool(&mut h, works[0]);
     assert_eq!(h.round(works[2]).1, "write");
-    assert_eq!(h.d().slots().taken, 2);
+    assert_eq!(slots(&h).taken, 2);
 }
 
 #[test]
@@ -145,23 +165,24 @@ fn slots_added_go_at_once_to_the_works_that_wait_for_one_in_the_engines_order() 
     assert_eq!(rounds(&h.set_slots(2)), [(three, "write".to_string(), 1)]);
     assert_eq!(h.decision(two), waits_for_a_slot());
     assert_eq!(rounds(&h.set_slots(3)), [(two, "write".to_string(), 1)]);
-    assert_eq!(h.d().slots(), driver::Slots { slots: 3, taken: 3 });
+    assert_eq!(slots(&h), Slots { slots: 3, taken: 3 });
     // Set as they stand, they change nothing, and the store is not asked.
     h.arm(Plan::Never);
     assert_eq!(h.set_slots(3), []);
     assert_eq!(h.ops(), []);
 }
 
-// The slots are kept as the driver is opened with them and each time the owner sets them, and again as they stand no
-// more than the engine's own store is asked: what the rounds taken are read against, and what no step reads. A driver
-// opened with the slots the store last kept keeps none more; one opened with others, as the owner changed them while it
-// was stopped, keeps those. Fails where the slots are kept more than once as they stand, not at all where they are set,
-// or not at an opening.
+// The slots of each project are kept as the driver is opened with them and each time the owner sets them, and again as
+// they stand no more than the engine's own store is asked: what the rounds taken are read against, and what no step
+// reads. A driver opened with the slots the store last kept of a project keeps none more of it; one opened with others,
+// as the owner changed them while it was stopped, keeps those. Fails where the slots are kept more than once as they
+// stand, not at all where they are set, or not at an opening.
 #[test]
 fn the_slots_are_kept_as_the_driver_opens_with_them_and_each_time_they_are_set_and_not_again_as_they_stand() {
     let mut h = H::with_slots(flows(), 2);
     let kept = |h: &H| -> Vec<(usize, u64)> {
         (h.d().slots_history().iter())
+            .inspect(|record| assert_eq!(record.project.as_deref(), Some(PROJECT)))
             .map(|record| (record.slots, record.at.0))
             .collect()
     };
@@ -186,7 +207,7 @@ fn the_slots_are_kept_as_the_driver_opens_with_them_and_each_time_they_are_set_a
     // Opened again with the slots last kept, it keeps none more; with others, it keeps them.
     h.restart();
     assert_eq!(kept(&h), set);
-    h.slots = 3;
+    h.slots.insert(PROJECT.to_string(), 3);
     h.restart();
     assert_eq!(
         kept(&h).iter().map(|k| k.0).collect::<Vec<_>>(),
@@ -205,7 +226,7 @@ fn no_work_waits_for_a_slot_while_one_is_free_which_is_what_a_wait_for_a_slot_is
     let (_, one) = h.add_let_on(new_item("one", &[], "plain"));
     let (_, two) = h.add_let_on(new_item("two", &[], "plain"));
     // The one slot is taken by the first work's round: the second would run its writer, and does not.
-    assert_eq!(h.d().slots(), driver::Slots { slots: 1, taken: 1 });
+    assert_eq!(slots(&h), Slots { slots: 1, taken: 1 });
     assert_eq!(h.d().held(two), Some(Holder::Slot));
     let kept = h.d().work(two).expect("the work is there");
     let would = decide::decide_in(&kept.flow.flow, &kept.work.records, decide::Room::FREE);
@@ -333,11 +354,11 @@ fn with_fewer_slots_no_round_under_way_is_stopped_and_none_begins_until_fewer_ar
     assert_eq!(h.decision(d), waits_for_a_slot());
     // Three rounds go on under one slot: none is stopped, and the driver says three are taken of one.
     assert_eq!(h.set_slots(1), []);
-    assert_eq!(h.d().slots(), driver::Slots { slots: 1, taken: 3 });
+    assert_eq!(slots(&h), Slots { slots: 1, taken: 3 });
     assert_eq!(rounds(&h.d().pending()).len(), 3);
     // One rests at a call and two go on: nothing begins.
     let call = asks_a_tool(&mut h, a);
-    assert_eq!(h.d().slots().taken, 2);
+    assert_eq!(slots(&h).taken, 2);
     assert_eq!(h.decision(d), waits_for_a_slot());
     // What one of those two hands in is sent back, and its next round waits while the other goes on, as does the first
     // work's once its tool is done: a work whose round ends keeps its slot only where the others leave one free.
@@ -348,9 +369,88 @@ fn with_fewer_slots_no_round_under_way_is_stopped_and_none_begins_until_fewer_ar
     // The last round under way rests at a call: the one slot goes to the first work, in the engine's order.
     asks_a_tool(&mut h, c);
     assert_eq!(h.round(a).1, "write");
-    assert_eq!(h.d().slots(), driver::Slots { slots: 1, taken: 1 });
+    assert_eq!(slots(&h), Slots { slots: 1, taken: 1 });
     assert_eq!(h.d().held(b), Some(Holder::Slot));
     assert_eq!(h.decision(d), waits_for_a_slot());
+}
+
+// Reference: the design `the-architect-in-the-flow`, "Slots", and decision slots-in-the-scheduler: each project has its
+// own number of slots, and the projects do not compete. A work takes a slot of its own project: with the tests' project's
+// one slot taken, its next work waits for one, and a work of another project takes a slot of its own at once. Fails
+// where the projects share one count of slots, or a work takes a slot of a project not its own.
+#[test]
+fn a_work_takes_a_slot_of_its_own_project_and_one_projects_works_full_does_not_hold_anothers() {
+    let mut h = H::with_slots_of(
+        flows(),
+        BTreeMap::from([(PROJECT.to_string(), 1), (OTHER.to_string(), 1)]),
+    );
+    let (_, one) = h.add_let_on(new_item("one", &[], "plain"));
+    let (_, two) = h.add_let_on(new_item("two", &[], "plain"));
+    assert_eq!(h.round(one).1, "write");
+    assert_eq!(h.decision(two), waits_for_a_slot());
+    assert_eq!(h.d().held(two), Some(Holder::Slot));
+    // The tests' project's one slot is taken: a work of the other project takes the other's, at once.
+    let (_, other) = h.add_let_on(of_project(OTHER, new_item("other", &[], "plain")));
+    assert_eq!(h.round(other).1, "write");
+    assert_eq!(h.d().held(other), None);
+    assert_eq!(
+        h.d().slots(),
+        BTreeMap::from([
+            (OTHER.to_string(), Slots { slots: 1, taken: 1 }),
+            (PROJECT.to_string(), Slots { slots: 1, taken: 1 }),
+        ])
+    );
+    assert_eq!(h.decision(two), waits_for_a_slot());
+}
+
+// A slot of a project that comes free goes to the project's own work that waits for one, though a work of another
+// project, which waits for a slot of its own project, comes before it in the engine's order; and slots the owner adds
+// to a project go to that project's waiting work alone. Fails where a freed slot goes to the first waiting work of any
+// project, or slots added to one project let another's work begin.
+#[test]
+fn a_slot_of_a_project_that_comes_free_goes_to_its_own_waiting_work_and_none_of_anothers() {
+    let mut h = H::with_slots_of(
+        flows(),
+        BTreeMap::from([(PROJECT.to_string(), 1), (OTHER.to_string(), 1)]),
+    );
+    let (_, one) = h.add_let_on(new_item("one", &[], "plain"));
+    let (_, other) = h.add_let_on(of_project(OTHER, new_item("other", &[], "plain")));
+    let (_, other_waits) = h.add_let_on(of_project(OTHER, new_item("other waits", &[], "plain")));
+    let (_, two) = h.add_let_on(new_item("two", &[], "plain"));
+    assert_eq!(h.round(other).1, "write");
+    assert!(
+        other_waits < two,
+        "the other project's waiting work comes first by number"
+    );
+    assert_eq!(h.d().held(other_waits), Some(Holder::Slot));
+    assert_eq!(h.d().held(two), Some(Holder::Slot));
+    // The tests' project's work rests at a call: its slot goes to the project's own waiting work.
+    asks_a_tool(&mut h, one);
+    assert_eq!(h.round(two).1, "write");
+    assert_eq!(h.d().held(other_waits), Some(Holder::Slot));
+    // A slot added to the other project goes to its waiting work at once, and to none of the tests' project's.
+    let (_, three) = h.add_let_on(new_item("three", &[], "plain"));
+    assert_eq!(h.d().held(three), Some(Holder::Slot));
+    assert_eq!(
+        rounds(&h.set_slots_of(OTHER, 2)),
+        [(other_waits, "write".to_string(), 1)]
+    );
+    assert_eq!(h.d().held(three), Some(Holder::Slot));
+    assert_eq!(slots(&h), Slots { slots: 1, taken: 1 });
+}
+
+// Reference: the design `the-architect-in-the-flow`, "Slots": a deliver item takes no slot. With the project's one slot
+// taken, a deliver item made of no item is delivered as soon as it is let on, its one cell an act of the engine's, and
+// the slots taken stay as they were. Fails where the deliver item waits for a slot, or is counted as taking one.
+#[test]
+fn a_deliver_item_takes_no_slot_of_its_project() {
+    let mut h = H::with_slots(flows(), 1);
+    let (_, one) = h.add_let_on(new_item("one", &[], "plain"));
+    assert_eq!(h.round(one).1, "write");
+    assert_eq!(slots(&h), Slots { slots: 1, taken: 1 });
+    let (_, delivered) = h.add(new_item("delivered", &[], "deliver"));
+    assert_eq!(rounds(&h.let_on(delivered)), [(delivered, "V1".to_string(), 1)]);
+    assert_eq!(slots(&h), Slots { slots: 1, taken: 1 });
 }
 
 /// A flow whose first cell is the engine's own act, which takes no slot: it makes the place the writer, an agent,

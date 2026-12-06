@@ -21,8 +21,8 @@ OUT = HERE / "AGENTS.md"
 # The architect's own files, in the order they are given.
 OWN = [HERE / "rules.md", HERE / "notes.md"]
 # The settings an architect works by, as prefixes of their names; a project's are added as its own.
-SETTINGS = ["owner.", "agents.slots", "agents.work_budget_usd", "agents.levels.", "items."]
-PROJECT_SETTINGS = ["main", "github.repository"]
+SETTINGS = ["owner.", "agents.work_budget_usd", "agents.levels.", "items."]
+PROJECT_SETTINGS = ["main", "slots", "github.repository"]
 # The rules of the design tree, which the engine gives every agent as words of its own (`agents/session.toml`).
 TREE_RULES = "flow/agents/tree_rules.md"
 # The design tree's format, which names the directory of the principles within the tree (`agents/tree.toml`).

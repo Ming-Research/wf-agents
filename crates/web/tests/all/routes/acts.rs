@@ -431,7 +431,7 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
     let (running, _, _) = running_compiled(
         Box::new(store),
         dir,
-        Scripted::new(script).carriers(),
+        Scripted::new(script).carriers(&crate::routes::projects()),
         flow,
         crate::routes::levels(),
         web::items_cache::BOUND_MS,
@@ -602,7 +602,7 @@ async fn a_reply_to_later_words_is_unread_and_the_owners_words_read_the_reply_be
     let (running, _, _) = running_compiled(
         Box::new(store),
         dir,
-        Scripted::new(script).carriers(),
+        Scripted::new(script).carriers(&crate::routes::projects()),
         flow,
         crate::routes::levels(),
         web::items_cache::BOUND_MS,

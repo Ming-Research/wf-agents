@@ -106,7 +106,7 @@ async fn a_start_refused_and_given_again_after_the_item_is_corrected_is_given_th
     let dir = tempfile::tempdir().expect("a directory for the store");
     let store = Store::open(dir.path().join("store.sqlite")).expect("the store opens");
     let starting = Arc::new(Starting::default());
-    let mut carriers: Carriers = Scripted::new(trial_script()).carriers();
+    let mut carriers: Carriers = Scripted::new(trial_script()).carriers(&crate::works::projects());
     carriers.acts = starting.clone();
     let clock: Arc<dyn service::Clock> = Arc::new(TokioClock::new(START));
     let (mut service, mut inbox) = Service::open(

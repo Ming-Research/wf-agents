@@ -58,14 +58,14 @@ fn each_launch_is_kept_with_its_program_its_settings_text_once_and_its_flow_vers
     let mut store = db.open();
     flow_version(&mut store, "engineer", "e1");
     flow_version(&mut store, "deliver", "d1");
-    let text = "[agents]\nslots = 6\n";
+    let text = "[projects.wf]\nslots = 6\n";
     let first = launch(1, Some(text), &[("engineer", "e1"), ("deliver", "d1")]);
     assert_eq!(store.keep_launch(&first), Ok(LaunchId(1)));
     assert_eq!(
         store.keep_launch(&launch(2, Some(text), &[("deliver", "d1")])),
         Ok(LaunchId(2))
     );
-    let changed = "[agents]\nslots = 16\n";
+    let changed = "[projects.wf]\nslots = 16\n";
     assert_eq!(store.keep_launch(&launch(3, Some(changed), &[])), Ok(LaunchId(3)));
     assert_eq!(store.keep_launch(&launch(4, None, &[])), Ok(LaunchId(4)));
     drop(store);

@@ -19,8 +19,8 @@
 //! - [`DoingPage`], [`Done`]: what the agent of a round did, as its carrier keeps it as it comes.
 //! - [`ChangesPage`], [`DiffPage`]: what a work changed, as git in its project's repository says.
 //! - [`Act`], [`NewItem`]: what the owner does on the pages.
-//! - [`Engine`], [`EngineAct`]: the engine as a whole, its slots, the works paused together and whether the sessions of
-//!   works that wait are kept warm, and what the owner does to it.
+//! - [`Engine`], [`EngineAct`]: the engine as a whole, the slots of each project ([`ProjectSlots`]), the works paused
+//!   together and whether the sessions of works that wait are kept warm, and what the owner does to it.
 //!
 //! A work whose records name what it does not hold, which the engine never writes, is not shown as something it is
 //! not: making its view gives [`Broken`], saying what is missing.
@@ -841,8 +841,8 @@ pub enum Waited {
     /// The cell's last runs, this many in a row, each asked for calls and dealt with nothing, and it would be entered
     /// again for their results: the owner lets it go on or cancels the work.
     Calls { runs: u32 },
-    /// A free slot: as many rounds of agents are under way as the engine has slots, and the engine gives it the first
-    /// that comes free, in its order.
+    /// A free slot of its project: as many rounds of agents of the project's works are under way as the project has
+    /// slots, and the engine gives it the first that comes free, in its order.
     Slot {},
     /// The wait every work shares: the cell's agent's round does not begin until it is over.
     Agents { outage: Outage },
@@ -2391,17 +2391,16 @@ pub struct NewItem {
     pub root: bool,
 }
 
-/// The engine as a whole: the program it runs, its slots, the works paused together, and the stop it was asked for.
+/// The engine as a whole: the program it runs, the slots of each project, the works paused together, and the stop it
+/// was asked for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Engine {
     /// The launch of the engine that answers: none where an engine too old to say answers.
     #[serde(default)]
     pub running: Option<Running>,
-    /// How many rounds of agents may go on at once.
-    pub slots: u64,
-    /// How many are under way; more than there are slots where the slots were fewer when the engine started again.
-    pub taken: u64,
+    /// The slots of each project, in the order of the projects' names.
+    pub slots: Vec<ProjectSlots>,
     /// How many works are going on: not ended, and not paused, so that Pause all has something to pause.
     pub going: u64,
     /// The works that stand paused in a batch, which Start all lets on.
@@ -2413,6 +2412,34 @@ pub struct Engine {
     /// is under way has, or at once.
     #[serde(default)]
     pub stopping: Option<Stopping>,
+}
+
+/// The slots of a project: how many rounds of agents of its works may go on at once, and how many are under way, more
+/// than there are slots where the slots were fewer when the engine started again or were made fewer since.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectSlots {
+    pub project: String,
+    pub slots: u64,
+    pub taken: u64,
+}
+
+impl ProjectSlots {
+    /// The slots of each project as the driver holds them, in the order of the projects' names.
+    pub fn of(driver: &Driver) -> Vec<ProjectSlots> {
+        (driver.slots().into_iter())
+            .map(|(project, slots)| ProjectSlots {
+                project,
+                slots: slots.slots as u64,
+                taken: slots.taken as u64,
+            })
+            .collect()
+    }
+
+    /// How many of the project's slots are free: none where as many are taken as there are, or more.
+    pub fn free(&self) -> u64 {
+        self.slots.saturating_sub(self.taken)
+    }
 }
 
 /// The launch of the engine that answers: the program it runs, as the program says its version and the commit it was
@@ -4105,15 +4132,13 @@ impl PausedTogether {
 impl Engine {
     /// The engine as the driver holds it.
     pub fn of(driver: &Driver) -> Engine {
-        let slots = driver.slots();
         let launched = driver.launched();
         Engine {
             running: Some(Running {
                 program: launched.program.clone(),
                 since: launched.at.0,
             }),
-            slots: slots.slots as u64,
-            taken: slots.taken as u64,
+            slots: ProjectSlots::of(driver),
             going: driver.works_going_on() as u64,
             paused_together: PausedTogether::of(driver.paused_together()),
             keep_warm: driver.keeping_warm(),
@@ -6604,7 +6629,7 @@ pub(crate) mod tests {
         let (mut driver, _) = Driver::open(
             Box::new(store),
             vec![flow, only_delivers()],
-            2,
+            [("small".to_string(), 2)].into(),
             None,
             driver::ToolWords::default(),
             Time(1000),

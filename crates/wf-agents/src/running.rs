@@ -195,7 +195,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         };
         // The projects an item may be added to: the settings'; a script's one, named as its file is.
         let projects = match &with {
-            Read::Script(_) => scripted,
+            Read::Script(_) => scripted.clone(),
             Read::Settings(settings, ..) => Projects::new(settings.projects.keys().cloned()),
         };
         // The checkout of the project whose repository holds the flows, for what the page shows an agent is sent,
@@ -219,7 +219,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         // The settings as the page shows them, beside those the engine runs with; a script has none.
         let mut install: Option<web::settings::Install> = None;
         let (carriers, watches): (Carriers, Vec<carry::ProjectWatch>) = match with {
-            Read::Script(script) => (Scripted::new(script).carriers(), Vec::new()),
+            Read::Script(script) => (Scripted::new(script).carriers(&scripted), Vec::new()),
             Read::Settings(settings, beside, _) => {
                 if let Some(file) = settings_file {
                     match installed(file, &settings) {
@@ -1445,7 +1445,7 @@ mod tests {
         repository(&lacking, None);
         let text = SAMPLE.replace("/path/to/the/repository", &example.display().to_string());
         let text = format!(
-            "{}\n[projects.lacking]\nrepo = \"{}\"\nmain = \"main\"\n",
+            "{}\n[projects.lacking]\nrepo = \"{}\"\nmain = \"main\"\nslots = 1\n",
             edit(text),
             lacking.display()
         );
@@ -1580,7 +1580,7 @@ mod tests {
         assert!(
             read.faults
                 .iter()
-                .any(|fault| fault.contains("agents.slots: at least one round")),
+                .any(|fault| fault.contains("projects.example.slots: missing or 0")),
             "{:?}",
             read.faults
         );
@@ -1590,7 +1590,7 @@ mod tests {
         assert!(read.ready().is_none(), "the engine does not start with a fault");
         let checked = checking(&data, &Flows::Directories(dirs), &file, None);
         let said = checked.wrong.join("\n");
-        assert!(said.contains("agents.slots: at least one round"), "{said}");
+        assert!(said.contains("projects.example.slots: missing or 0"), "{said}");
         assert!(said.contains("projects.lacking: held"), "{said}");
         assert!(
             said.contains("agents: the data directory holds no installation id"),
@@ -2240,7 +2240,7 @@ mod tests {
         let settings = carry::Settings::read(sample, &crate::programs()).expect("the sample reads");
         let install = installed(PathBuf::from("install.toml"), &settings).expect("it is made");
         assert_eq!((install.read)(sample), Ok(install.running.clone()));
-        assert_eq!(install.running["agents"]["slots"], 2);
+        assert_eq!(install.running["projects"]["example"]["slots"], 2);
         assert_eq!(
             install.running["agents"]["subagents"]["most"], 3,
             "a key left out at its default"
@@ -2281,11 +2281,11 @@ mod tests {
                 })
                 .collect()
         };
-        let page = web::settings::page_of(&install, settings.agents.slots).expect("it is shown");
+        let page = web::settings::page_of(&install, &settings.slots()).expect("it is shown");
         assert_eq!(page.unreadable, None);
         assert_eq!(differ(&page), Vec::<String>::new());
         std::fs::write(&file, sample.replace("slots = 2", "slots = 3")).unwrap();
-        let page = web::settings::page_of(&install, settings.agents.slots).expect("it is shown");
-        assert_eq!(differ(&page), ["agents.slots runs with 2"]);
+        let page = web::settings::page_of(&install, &settings.slots()).expect("it is shown");
+        assert_eq!(differ(&page), ["projects.example.slots runs with 2"]);
     }
 }

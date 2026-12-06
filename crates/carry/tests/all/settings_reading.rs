@@ -102,8 +102,8 @@ fn a_key_beside_a_retired_key_in_the_same_table_is_named_as_well_as_the_notice()
 // The same for a retired key and a stray key under `[agents]`, a table the settings do have.
 #[test]
 fn a_key_beside_a_retired_key_in_a_table_the_settings_have_is_named_as_well() {
-    let more = "slots = 2\nmodel = \"claude-haiku-5-5\"\nstray_key = 1";
-    let text = SAMPLE.replace("slots = 2", more);
+    let more = "program = \"claude\"\nmodel = \"claude-haiku-5-5\"\nstray_key = 1";
+    let text = SAMPLE.replace("program = \"claude\"", more);
     let faults = faults_of(&text);
     assert!(says(&faults, "agents.model: "), "{faults:?}");
     assert!(
@@ -128,7 +128,7 @@ fn a_value_fault_and_an_unknown_key_are_said_together() {
     let slots = SAMPLE.replace("slots = 2", "slots = 0");
     let faults = faults_of(&format!("stray_top = 1\n{slots}"));
     assert!(says(&faults, "stray_top: "), "{faults:?}");
-    assert!(says(&faults, "agents.slots: "), "{faults:?}");
+    assert!(says(&faults, "projects.example.slots: "), "{faults:?}");
 }
 
 // Who every commit of the works is by has no default: settings with no `[commits]`, or with its name or its email
@@ -231,8 +231,8 @@ fn a_commits_identity_the_settings_take_is_one_git_writes_as_it_is() {
 // round's commits as the engine's environment says.
 #[test]
 fn gits_variables_of_who_makes_a_commit_are_refused_in_agents_env() {
-    let at = "slots = 2\n";
-    assert!(SAMPLE.contains(at), "the sample writes the slots");
+    let at = "program = \"claude\"\n";
+    assert!(SAMPLE.contains(at), "the sample names the program in use");
     for variable in [
         "GIT_AUTHOR_NAME",
         "GIT_AUTHOR_EMAIL",

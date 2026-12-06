@@ -1,4 +1,4 @@
-//! `GET /api/v1/engine` and `POST /api/v1/engine/acts`: the engine's slots, the works paused together, by the owner's
+//! `GET /api/v1/engine` and `POST /api/v1/engine/acts`: the slots of each project, the works paused together, by the owner's
 //! Pause all or by the engine as it starts with works going on, which Start all lets on, and whether the sessions of
 //! works that wait are kept warm, which the owner switches; and a work that waits for a slot says so.
 
@@ -34,16 +34,24 @@ pub(crate) async fn add_let_on(router: &axum::Router, title: &str, work: u64) {
     );
 }
 
+// The engine says the slots of each project, each with how many are taken: a work let on takes one of its own project's,
+// and none of another's. Fails where the slots are said as one number for every project, or a work's round is counted
+// against a project not its own.
 #[tokio::test(start_paused = true)]
-async fn the_engine_says_its_slots_and_how_many_works_go_on_and_stand_paused_together() {
+async fn the_engine_says_the_slots_of_each_project_and_how_many_works_go_on_and_stand_paused_together() {
     let running = running();
     let router = &running.router;
+    let slots = |trial: u64| {
+        json!([
+            { "project": "other", "slots": 2, "taken": 0 },
+            { "project": "trial", "slots": 2, "taken": trial },
+        ])
+    };
     assert_eq!(
         get_json(router, "/api/v1/engine").await,
         json!({
             "running": { "program": "test", "since": START },
-            "slots": 2,
-            "taken": 0,
+            "slots": slots(0),
             "going": 0,
             "pausedTogether": { "byOwner": 0, "byEngine": 0, "since": null },
             "keepWarm": true,
@@ -52,14 +60,18 @@ async fn the_engine_says_its_slots_and_how_many_works_go_on_and_stand_paused_tog
     );
     assert_eq!(add_item(router, &item("First")).await.0, StatusCode::OK);
     let engine = get_json(router, "/api/v1/engine").await;
-    assert_eq!(engine["taken"], 0, "a work added paused takes no slot: {engine}");
+    assert_eq!(engine["slots"], slots(0), "a work added paused takes no slot: {engine}");
     assert_eq!(engine["going"], 0, "a work added paused is not going on: {engine}");
     assert_eq!(
         post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await,
         (StatusCode::NO_CONTENT, Value::Null)
     );
     let engine = get_json(router, "/api/v1/engine").await;
-    assert_eq!(engine["taken"], 1, "a work let on goes on: {engine}");
+    assert_eq!(
+        engine["slots"],
+        slots(1),
+        "a work let on goes on, in a slot of its project: {engine}"
+    );
     assert_eq!(engine["going"], 1, "{engine}");
     assert_eq!(
         get_json(router, "/api/v1/works/2").await["summary"]["now"]["kind"],
@@ -210,7 +222,7 @@ async fn started_on_a_work_going_on_the_engine_pauses_it_and_says_so_until_the_o
         let (mut driver, _) = driver::Driver::open(
             Box::new(store),
             vec![flow, crate::routes::deliver_flow()],
-            2,
+            crate::routes::project_slots(2),
             None,
             driver::ToolWords::default(),
             work::Time(START),

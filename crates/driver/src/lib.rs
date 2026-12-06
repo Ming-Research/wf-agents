@@ -39,16 +39,20 @@
 //! pause alone. Pause all, and the driver itself as it opens on works going on, pause each work going on by its own pause,
 //! all written in one batch the store keeps, so that after a stop nothing begins a round that the owner has not let on
 //! since they could see how things stand ([`Driver::open`]), and Start all lets on the works whose latest pause is one
-//! of a batch's ([`Driver::start_all`]). The slots bound how many rounds of cells that take one go on at once: a work is given a slot
-//! where fewer are taken by the other works than there are; a work whose round ends keeps the slot it held for its next
-//! round, if it begins one at once, as its session is then warm; and a slot that comes free otherwise is given to the
-//! works that wait for one in the engine's order, those that have begun a round before those that have not, each in the
-//! order of their numbers, so that what was begun is carried on before something new begins. No work waits for a slot
-//! while one is free: each call gives away what came free before it returns. The driver opens with its slots and is
-//! given them again whenever the owner changes them ([`Driver::set_slots`]): slots added go at once to the works that
-//! wait for one, in the engine's order; with fewer, no round under way is stopped, and none begins until fewer are
-//! under way than there are slots. A work is added paused, and goes on once the owner lets it on, so that whoever
-//! plans orders what runs.
+//! of a batch's ([`Driver::start_all`]). Each project has slots of its own, which bound how many rounds of cells that
+//! take one its works have under way at once; no project's works wait for another's slots. A work is given a slot of
+//! its own project where fewer are taken by the project's other works than the project has; a work whose round ends
+//! keeps the slot it held for its next round, if it begins one at once, as its session is then warm; and a slot of a
+//! project that comes free otherwise is given to the project's works that wait for one in the engine's order, those
+//! that have begun a round before those that have not, each in the order of their numbers, so that what was begun is
+//! carried on before something new begins. A work of a project the slots do not name, or of no project, is bounded by
+//! no slots: its round is begun, and its carrier refuses it, saying its project is none the installation carries out,
+//! which pauses it with that reason rather than leaving it to wait for a slot that never comes. No work waits for a
+//! slot while one of its project is free: each call gives away what came free before it returns. The driver opens with
+//! each project's slots and is given a project's again whenever the owner changes them ([`Driver::set_slots`]): slots
+//! added go at once to the project's works that wait for one, in the engine's order; with fewer, no round under way is
+//! stopped, and none of the project's begins until fewer are under way than it has slots. A work is added paused, and
+//! goes on once the owner lets it on, so that whoever plans orders what runs.
 //!
 //! The works of a project take turns to check and merge, one at a time ([`turn`]). Whose turn it is in a project is
 //! worked out from the records of its works: the work that holds the turn, which it does from a round of a cell that
@@ -491,11 +495,12 @@ pub struct Driver {
     /// The main dependency of each item some item depends on, as the store keeps them, read again after each write
     /// that can change them: the store keeps the rule, the driver only reads it.
     mains: Mains,
-    /// How many rounds of cells that take a slot may go on at once, as the driver opened with them or was last given
-    /// them ([`Driver::set_slots`]).
-    slots: usize,
-    /// Every number the slots were set to, as the store keeps them: each as the driver opened with it or was given it.
-    /// What the rounds under way took is read against it ([`Driver::slots_history`]); it decides no step.
+    /// How many rounds of cells that take a slot the works of each project may have under way at once, by the project's
+    /// name, as the driver opened with them or was last given them ([`Driver::set_slots`]).
+    slots: BTreeMap<String, usize>,
+    /// Every number the slots of a project were set to, as the store keeps them: each as the driver opened with it or
+    /// was given it, those kept while every project shared one number among them. What the rounds under way took is
+    /// read against it ([`Driver::slots_history`]); it decides no step.
     slots_set: Vec<store::SlotsRecord>,
     /// What the engine read of the nightly workflows of the projects on main, as the store keeps it, and the workflows
     /// each project declares now: what says whether main is red on one, or what the engine cannot say of it
@@ -702,14 +707,14 @@ pub struct Wake {
     pub look_at_host: bool,
 }
 
-/// The slots, as they stand.
+/// The slots of a project, as they stand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Slots {
-    /// How many rounds of cells that take a slot may go on at once.
+    /// How many rounds of cells that take a slot the project's works may have under way at once.
     pub slots: usize,
-    /// How many such rounds are under way: one for each work that has one, a round being stopped among them until it
-    /// has ended. More may be under way than there are slots, where the slots were made fewer while they were under
-    /// way, or were fewer when the engine started again.
+    /// How many such rounds of the project's works are under way: one for each work that has one, a round being stopped
+    /// among them until it has ended. More may be under way than there are slots, where the slots were made fewer while
+    /// they were under way, or were fewer when the engine started again.
     pub taken: usize,
 }
 
@@ -1114,7 +1119,7 @@ pub struct ToolWords {
 }
 
 impl Driver {
-    /// Opens the driver on a store, with the flows the works run on, this many slots, the policy of when a line
+    /// Opens the driver on a store, with the flows the works run on, the slots of each project, the policy of when a line
     /// begins a new session and the words of the tools `run_tests` and `fork`, by which a result of them is given, and
     /// gives everything that is to
     /// be done: what was to be done before and is not known as done, and what follows from looking at every work now,
@@ -1130,7 +1135,7 @@ impl Driver {
     pub fn open(
         mut store: Box<dyn Storage + Send>,
         flows: Vec<Compiled>,
-        slots: usize,
+        slots: BTreeMap<String, usize>,
         policy: Option<Policy>,
         tools: ToolWords,
         now: Time,
@@ -1187,13 +1192,21 @@ impl Driver {
             store.keep_stop(&over).map_err(Fault::Store)?;
             stops.push(over);
         }
-        // The slots this driver opens with are kept where they are not the latest kept: the engine started with them, or
-        // the owner changed them while it was stopped.
+        // The slots of each project this driver opens with are kept where they are not the latest kept of the project:
+        // the engine started with them, or the owner changed them while it was stopped. A record kept while every
+        // project shared one number is no project's, so a project's first slots are kept after it.
         let mut slots_set = store.slots_set().map_err(Fault::Store)?;
-        if slots_set.last().is_none_or(|last| last.slots != slots) {
-            let record = store::SlotsRecord { slots, at: now };
-            store.keep_slots(&record).map_err(Fault::Store)?;
-            slots_set.push(record);
+        for (project, &number) in &slots {
+            let latest = (slots_set.iter().rev()).find(|record| record.project.as_deref() == Some(project.as_str()));
+            if latest.is_none_or(|latest| latest.slots != number) {
+                let record = store::SlotsRecord {
+                    project: Some(project.clone()),
+                    slots: number,
+                    at: now,
+                };
+                store.keep_slots(&record).map_err(Fault::Store)?;
+                slots_set.push(record);
+            }
         }
         let nightly = nightly::Nightly::new(store.nightly_reads().map_err(Fault::Store)?);
         let main_readings = store.main_readings(timed::STEP_HISTORY).map_err(Fault::Store)?;
@@ -1570,7 +1583,11 @@ impl Driver {
                 stamp(&mut work, before, Some(&acted));
             }
         }
-        let room = self.room(None, true, now);
+        // A slot of the item's project is free for it where fewer of its works take one than it has.
+        let room = Room {
+            slot: self.slot_free(&self.taking(), Some(new.project.as_str()), None),
+            turn: None,
+        };
         effects.extend(
             handle_held(&flow, &mut work, self.taken_at(now), Event::Look, room, gate)
                 .map_err(|refused| Failed::refused(&flow, refused))?,
@@ -2631,27 +2648,33 @@ impl Driver {
         }
     }
 
-    /// Sets how many rounds of cells that take a slot may go on at once, at the time the caller's clock gives, and gives
-    /// what is to be done: with more, the slots free now go to the works that wait for one, in the engine's order; with
-    /// fewer, no round under way is stopped, and none begins until fewer are under way than there are slots. The store
-    /// keeps each number the slots are set to, with when, which no step reads: whoever sets them keeps them, so that
-    /// the driver is opened with them again. Setting them as they stand changes nothing.
-    pub fn set_slots(&mut self, now: Time, slots: usize) -> Result<Vec<Todo>, Failed> {
+    /// Sets how many rounds of cells that take a slot the works of the project may have under way at once, at the time
+    /// the caller's clock gives, and gives what is to be done: with more, the project's slots free now go to its works
+    /// that wait for one, in the engine's order; with fewer, no round under way is stopped, and none of the project's
+    /// begins until fewer are under way than it has slots. The slots of every other project stay as they are. The store
+    /// keeps each number a project's slots are set to, with when, which no step reads: whoever sets them keeps them, so
+    /// that the driver is opened with them again. Setting them as they stand changes nothing.
+    pub fn set_slots(&mut self, now: Time, project: &str, slots: usize) -> Result<Vec<Todo>, Failed> {
         self.going()?;
-        if slots == self.slots {
+        if self.slots.get(project) == Some(&slots) {
             return Ok(Vec::new());
         }
-        let record = store::SlotsRecord { slots, at: now };
+        let record = store::SlotsRecord {
+            project: Some(project.to_string()),
+            slots,
+            at: now,
+        };
         if let Err(fault) = self.store.keep_slots(&record) {
             return Err(self.stop(Fault::Store(fault), false));
         }
         self.slots_set.push(record);
-        self.slots = slots;
+        self.slots.insert(project.to_string(), slots);
         self.filled_after(now, Vec::new())
     }
 
-    /// Every number the slots were set to, in order, with when: what the slots in use at a time were, where the engine
-    /// kept them then. None before the first, which the engine that kept them made as it started.
+    /// Every number the slots of a project were set to, in order, with when, those kept while every project shared one
+    /// number among them: what the slots in use at a time were, where the engine kept them then. None before the first,
+    /// which the engine that kept them made as it started.
     pub fn slots_history(&self) -> &[store::SlotsRecord] {
         &self.slots_set
     }
@@ -4313,12 +4336,15 @@ impl Driver {
         }
     }
 
-    /// The slots, as they stand.
-    pub fn slots(&self) -> Slots {
-        Slots {
-            slots: self.slots,
-            taken: self.taken(None),
-        }
+    /// The slots of each project the driver has slots of, by the project's name, as they stand.
+    pub fn slots(&self) -> BTreeMap<String, Slots> {
+        let taking = self.taking();
+        (self.slots.iter())
+            .map(|(project, &slots)| {
+                let taken = self.taken_of(&taking, Some(project.as_str()), None);
+                (project.clone(), Slots { slots, taken })
+            })
+            .collect()
     }
 
     /// Every stretch the retired pause of everything held, in order ([`Span`]).
@@ -4430,9 +4456,25 @@ impl Driver {
         }
     }
 
-    /// How many works have a round under way that takes a slot ([`Driver::taking`]), but this one.
-    fn taken(&self, but: Option<WorkNumber>) -> usize {
-        taken_among(&self.taking(), but)
+    /// Of the works in `taking`, which have a round under way that takes a slot ([`Driver::taking`]), how many are of
+    /// the project, but this one.
+    fn taken_of(&self, taking: &BTreeSet<WorkNumber>, project: Option<&str>, but: Option<WorkNumber>) -> usize {
+        (taking.iter())
+            .filter(|work| Some(**work) != but)
+            .filter(|work| (self.works.get(work)).is_some_and(|held| held.item.project.as_deref() == project))
+            .count()
+    }
+
+    /// Whether a slot of the project is free for a round of a work, `but` this work, the works in `taking` having a
+    /// round under way that takes one: fewer of them are of the project than the project has slots. A project the
+    /// slots do not name, and an item of no project, are bounded by no slots: such a work's round is begun, and its
+    /// carrier refuses it, saying its project is none the installation carries out, which pauses the work with that
+    /// reason, where a wait for a slot that never comes would say nothing.
+    fn slot_free(&self, taking: &BTreeSet<WorkNumber>, project: Option<&str>, but: Option<WorkNumber>) -> bool {
+        match project.and_then(|project| self.slots.get(project)) {
+            Some(&slots) => self.taken_of(taking, project, but) < slots,
+            None => true,
+        }
     }
 
     /// The works that have a round under way that takes a slot. A work at fault takes none: nothing more is decided of
@@ -4448,16 +4490,17 @@ impl Driver {
             .collect()
     }
 
-    /// The room the engine leaves a work: where `slot` says a slot may be given at all, whether fewer are taken by the
-    /// other works than there are.
+    /// The room the engine leaves a work: where `slot` says a slot may be given at all, whether a slot of the work's
+    /// project is free for it ([`Driver::slot_free`]).
     /// And what keeps the work from the turn to check and merge, which no work given is not asking for. What the
     /// work is given is decided on records that may be a thing ahead of how the work stands as the driver holds it,
     /// the thing being taken at `now`: a work that stands neither holding nor wanting the turn is then one that this
     /// thing brings to a cell that takes it, and wants it from `now`.
     fn room(&self, work: Option<WorkNumber>, slot: bool, now: Time) -> Room {
         let held = work.and_then(|work| self.works.get(&work));
+        let project = held.and_then(|held| held.item.project.as_deref());
         Room {
-            slot: slot && self.taken(work) < self.slots,
+            slot: slot && self.slot_free(&self.taking(), project, work),
             turn: held.and_then(|held| {
                 let whose = self.turn_in(held.item.project.as_deref());
                 turn::standing_of(whose, held.head.number, held.turned.now(), Some(now))
@@ -4484,12 +4527,13 @@ impl Driver {
             .collect()
     }
 
-    /// The room the engine leaves a work ([`Driver::room`], a slot given where one is free), as what holds every work
-    /// at once says.
+    /// The room the engine leaves a work ([`Driver::room`], a slot given where one of its project is free), as what
+    /// holds every work at once says.
     pub fn room_at(&self, work: WorkNumber, at_once: &AtOnce) -> Room {
         let held = self.works.get(&work);
+        let project = held.and_then(|held| held.item.project.as_deref());
         Room {
-            slot: taken_among(&at_once.taking, Some(work)) < self.slots,
+            slot: self.slot_free(&at_once.taking, project, Some(work)),
             turn: held.and_then(|held| {
                 let whose = at_once.turn_of(held.item.project.as_deref());
                 turn::standing_of(whose, work, held.turned.now(), None)
@@ -4584,19 +4628,22 @@ impl Driver {
         Ok(todos)
     }
 
-    /// Gives each free slot to the first work in the engine's order that waits for one, and gives what is to be done:
-    /// the works that have begun a round before those that have not, each in the order of their numbers, and before
-    /// them all the work whose round met the agents' wait first, where the wait lets one round go first. A work given
+    /// Gives each free slot of a project to the first of the project's works in the engine's order that waits for one,
+    /// and gives what is to be done: the works that have begun a round before those that have not, each in the order of
+    /// their numbers, and before them all the work whose round met the agents' wait first, where the wait lets one round
+    /// go first. A work whose project has no slot free is passed over, whatever another project has free. A work given
     /// a slot is looked at; each is looked at once, so that one that turns out to begin no round does not take the
     /// turn of the others.
     fn fill(&mut self, now: Time) -> Result<Vec<Todo>, Fault> {
         let mut todos = Vec::new();
         let mut looked = BTreeSet::new();
         let first = first_turns(self.agents_wait().as_ref(), None);
-        while self.taken(None) < self.slots {
+        loop {
             let waiting = self.room(None, false, now);
+            let taking = self.taking();
             let next = (self.works.values())
                 .filter(|held| held.standing == Standing::Going && !looked.contains(&held.head.number))
+                .filter(|held| self.slot_free(&taking, held.item.project.as_deref(), None))
                 .filter(|held| engine::held(&held.flow, &held.work, waiting) == Some(Holder::Slot))
                 .min_by_key(|held| {
                     let number = held.head.number;
@@ -5211,11 +5258,6 @@ fn start(flow: &Compiled, work: &Work) -> Option<Event> {
     })
 }
 
-/// How many of the works that take a slot are works but this one.
-fn taken_among(taking: &BTreeSet<WorkNumber>, but: Option<WorkNumber>) -> usize {
-    taking.iter().filter(|work| Some(**work) != but).count()
-}
-
 /// Which rounds may begin, as the agents' wait and the acts' wait say: each holds its own rounds while it holds.
 fn gate_of_waits(agents: Option<&Outage>, host: Option<&Outage>) -> Gate {
     let agents = match agents {
@@ -5391,7 +5433,7 @@ mod tests {
         let (mut driver, _) = Driver::open(
             Box::new(store),
             vec![flow(), deliver()],
-            1,
+            [("small".to_string(), 1)].into(),
             None,
             ToolWords::default(),
             now,
@@ -5563,7 +5605,7 @@ mod tests {
         let (mut driver, _) = Driver::open(
             Box::new(store),
             vec![flow(), deliver()],
-            10,
+            [("small".to_string(), 10)].into(),
             Some(policy),
             ToolWords::default(),
             now,
@@ -5626,7 +5668,7 @@ mod tests {
         let (mut driver, _) = Driver::open(
             Box::new(store),
             vec![flow(), deliver()],
-            10,
+            [("small".to_string(), 10)].into(),
             None,
             ToolWords::default(),
             now,
@@ -5702,7 +5744,7 @@ mod tests {
         let (mut driver, _) = Driver::open(
             Box::new(store),
             vec![waiting(), deliver()],
-            10,
+            [("small".to_string(), 10)].into(),
             None,
             ToolWords::default(),
             now,
@@ -5821,7 +5863,7 @@ mod tests {
         let (mut driver, _) = Driver::open(
             Box::new(store),
             vec![flow(), deliver()],
-            10,
+            [("small".to_string(), 10)].into(),
             Some(policy),
             ToolWords::default(),
             now,
@@ -5869,7 +5911,7 @@ mod tests {
         let (mut driver, _) = Driver::open(
             Box::new(store),
             vec![flow(), deliver()],
-            10,
+            [("small".to_string(), 10)].into(),
             Some(policy),
             ToolWords::default(),
             now,
@@ -5924,7 +5966,7 @@ mod tests {
         let (mut driver, _) = Driver::open(
             Box::new(store),
             vec![flow(), deliver()],
-            1,
+            [("small".to_string(), 1)].into(),
             None,
             ToolWords::default(),
             now,

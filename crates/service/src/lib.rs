@@ -36,9 +36,9 @@
 //! out, none where none is, which no agent's call runs under (decision no-default-credential). What the agents' service
 //! says of an account's usage, a carrier says under the account its call was handed out with, and the driver keeps it;
 //! as the owner opens the accounts, a look is taken under each whose usage was last heard of long enough ago, with the
-//! check of the outside, off the loop (crate `driver`, module `usage`). How many rounds of agents go on at once is what
-//! the carriers say as the loop opens ([`Carriers::slots`]), and then what the owner last set ([`Handle::set_slots`]),
-//! which the driver takes at once; it gives no more.
+//! check of the outside, off the loop (crate `driver`, module `usage`). How many rounds of agents of each project's works
+//! go on at once is what the carriers say of the project as the loop opens ([`Carriers::slots`]), and then what the
+//! owner last set of it ([`Handle::set_slots`]), which the driver takes at once; it gives no more.
 //!
 //! - `carriers`: the interfaces, what each is given, and how it says what came of it.
 //! - `clock`: the clock, read by the loop alone.
@@ -247,8 +247,9 @@ pub enum Message {
         moving: bool,
         reply: oneshot::Sender<Result<(), Refusal>>,
     },
-    /// The owner sets how many rounds of agents may go on at once.
+    /// The owner sets how many rounds of agents of the project's works may go on at once.
     Slots {
+        project: String,
         slots: usize,
         reply: oneshot::Sender<Result<(), Refusal>>,
     },
@@ -533,7 +534,7 @@ impl Service {
         let (mut driver, todos) = Driver::open(
             store,
             flows,
-            carriers.slots,
+            carriers.slots.clone(),
             policy,
             driver::ToolWords {
                 tests: carriers.tests_tool.clone(),
@@ -1151,9 +1152,9 @@ impl Service {
                     }
                 }
             }
-            Message::Slots { slots, reply } => {
+            Message::Slots { project, slots, reply } => {
                 let now = self.now()?;
-                match self.driver.set_slots(now, slots) {
+                match self.driver.set_slots(now, &project, slots) {
                     Ok(todos) => {
                         // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Ok(()));
@@ -2177,13 +2178,15 @@ impl Handle {
         answer.await.map_err(|_| Refusal::Gone)?
     }
 
-    /// Sets how many rounds of agents may go on at once, which the engine takes at once: the slots added go to the works
-    /// that wait for one, and with fewer no round under way is stopped. The engine keeps them only while it runs:
-    /// whoever sets them keeps them where it reads them as it starts again.
-    pub async fn set_slots(&self, slots: usize) -> Result<(), Refusal> {
+    /// Sets how many rounds of agents of the project's works may go on at once, which the engine takes at once: the
+    /// slots added go to the project's works that wait for one, and with fewer no round under way is stopped. The slots
+    /// of every other project stay as they are. The engine keeps them only while it runs: whoever sets them keeps them
+    /// where it reads them as it starts again.
+    pub async fn set_slots(&self, project: &str, slots: usize) -> Result<(), Refusal> {
         let (reply, answer) = oneshot::channel();
+        let project = project.to_string();
         (self.to)
-            .send(Message::Slots { slots, reply })
+            .send(Message::Slots { project, slots, reply })
             .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }
@@ -3152,7 +3155,7 @@ mod tests {
                 ..Has::default()
             };
             let trial = flow::compile(&source, &has).expect("the trial flow compiles");
-            let carriers = Scripted::new(Script::default()).carriers();
+            let carriers = Scripted::new(Script::default()).carriers(&Projects::one("trial"));
             let clock = Arc::new(TokioClock::new(Time(1_800_000_000_000)));
             let source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver"))
                 .expect("the deliver flow is read");

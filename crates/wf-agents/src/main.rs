@@ -309,9 +309,9 @@ enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Says how many works are paused together and how many slots are taken, how many items of each project are in each
-    /// state, and lists the items that have not ended, each with what its work does now, at most a hundred from the first
-    /// given, and how many that ended it leaves out. A line gives the first line of each text it holds, cut to 240
+    /// Says how many works are paused together and how many slots of each project are taken, how many items of each
+    /// project are in each state, and lists the items that have not ended, each with what its work does now, at most a
+    /// hundred from the first given, and how many that ended it leaves out. A line gives the first line of each text it holds, cut to 240
     /// characters, and says where more is: `wf-agents show` of the work.
     List {
         /// Only the items that carry this tag.
@@ -725,8 +725,8 @@ enum Command {
     /// worked out; a project's red main, the works paused together and the wait every work shares; and what holds work
     /// back with no one asked: a project's turn to check and merge held by a work whose round or call has been under
     /// way longer than `wait.turn_minutes` while others wait for it, a round or call that has waited for a runner
-    /// longer than `wait.queued_minutes`, slots free while items could be let on, an item that stands at a root of its
-    /// project and is no deliverable, a work the owner paused with no reason, and one whose pause waited for items
+    /// longer than `wait.queued_minutes`, slots of a project free while items of it could be let on, an item that
+    /// stands at a root of its project and is no deliverable, a work the owner paused with no reason, and one whose pause waited for items
     /// (`wf-agents pause --waits-for`) each of which has merged or been cancelled; and an item whose talk holds words of the owner's that
     /// the architect has not answered (`wf-agents talks`), and a work with questions the owner may answer whose latest
     /// version has no remark of the architect's (`wf-agents remark`). A work that ended, and one that came to wait for

@@ -351,7 +351,7 @@ fn carry_keeping(
         });
         of.insert(name, Ok(agents::Of::new(&settings, project, beside, declaration, main)));
     }
-    let slots = settings.agents.slots;
+    let slots = settings.slots();
     let children = Some(settings.items.children());
     let engine_project = settings.engine.project.clone();
     let outside = outside::Check::of(&settings, &beside, tokens.clone(), &data, program)?;

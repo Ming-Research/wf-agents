@@ -22,7 +22,6 @@ const PATH: &str = "/api/v1/settings";
 /// after the engine started.
 const FILE: &str = r#"[agents]
 command = "claude"
-slots = 1
 
 [projects.wf-agents]
 repo = "/repos/wf-agents"
@@ -73,7 +72,10 @@ fn serving() -> (Router, tempfile::TempDir) {
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
     let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
     let clock = Arc::new(TokioClock::new(work::Time(START)));
-    let carriers = Scripted::new(trial_script()).carriers();
+    // The engine holds the slots of no project here, so that each project's tables are shown as the file and the
+    // engine's reading of it give them, with no slots beside them.
+    let mut carriers = Scripted::new(trial_script()).carriers(&crate::routes::projects());
+    carriers.slots = BTreeMap::new();
     let (service, inbox) = Service::open(
         Box::new(store),
         vec![flow],

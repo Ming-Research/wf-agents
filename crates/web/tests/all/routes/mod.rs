@@ -332,7 +332,7 @@ pub fn running_placing() -> Running {
     running_flow(
         Box::new(store),
         dir,
-        Scripted::new(trial_script()).carriers(),
+        Scripted::new(trial_script()).carriers(&projects()),
         &placing_flow(),
     )
 }
@@ -368,7 +368,7 @@ pub fn running_scripted(
     dir: tempfile::TempDir,
     script: service::Script,
 ) -> Running {
-    running_carried(store, dir, Scripted::new(script).carriers())
+    running_carried(store, dir, Scripted::new(script).carriers(&projects()))
 }
 
 /// Starts the engine's loop on the trial flow with these carriers over this store, kept in this directory, and serves
@@ -501,6 +501,13 @@ pub fn times() -> web::attention::Times {
 /// The projects an item is added to: `trial`, and `other`.
 pub fn projects() -> service::Projects {
     service::Projects::new(["trial".to_string(), "other".to_string()])
+}
+
+/// This many slots of each of the projects an item is added to ([`projects`]), as a driver of the tests is opened with.
+pub fn project_slots(slots: usize) -> std::collections::BTreeMap<String, usize> {
+    (projects().names().iter())
+        .map(|project| (project.clone(), slots))
+        .collect()
 }
 
 /// The answer to a POST of this JSON, made as the owner's page makes it: its status, and its body as JSON, or null where it

@@ -12,7 +12,7 @@ fn open_with(db: &Db, flows: Vec<flow::Compiled>) -> Opened {
     Driver::open(
         Box::new(store),
         flows,
-        SLOTS,
+        slots_of(SLOTS),
         None,
         driver::ToolWords::default(),
         Time(START),
@@ -244,7 +244,7 @@ fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_w
         let opened = Driver::open(
             Box::new(store),
             [flows(), vec![deliver()]].concat(),
-            SLOTS,
+            slots_of(SLOTS),
             None,
             driver::ToolWords::default(),
             Time(h.clock),
@@ -255,7 +255,7 @@ fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_w
         let (driver, todos) = Driver::open(
             Box::new(store),
             [flows(), vec![deliver()]].concat(),
-            SLOTS,
+            slots_of(SLOTS),
             None,
             driver::ToolWords::default(),
             Time(h.clock),

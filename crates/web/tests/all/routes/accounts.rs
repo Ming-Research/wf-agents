@@ -165,7 +165,7 @@ fn serving_holding(tokens: Arc<KeptTokens>, records: &[AccountRecord]) -> (Route
     for record in records {
         store.keep_account(record).unwrap();
     }
-    let mut carriers = Scripted::new(trial_script()).carriers();
+    let mut carriers = Scripted::new(trial_script()).carriers(&crate::routes::projects());
     let kept: Arc<dyn Tokens> = tokens;
     let by_token = Arc::new(ByToken::default());
     let outside: Arc<dyn Outside> = by_token.clone();
