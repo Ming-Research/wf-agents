@@ -4,8 +4,8 @@ Each project gets an architect that runs in the engine, as a flow of its own, an
 cells' inputs and outputs. It takes the place of the architect session that now runs beside the engine. This is the
 design: part 1 is the flow and how the architect and the engine deal with each other, part 2 is the owner's page. The
 owner settled part 1 cell by cell; part 2 the assistant designed by common sense, as the owner asked, for the owner to
-tune as he uses it. Both parts are built, but for what "What the engine changes" lists at the end of part 1; "The order
-of building" says which steps are left. The work that builds a part writes the decisions it makes true.
+tune as he uses it. Both parts are built; "The order of building" says which steps are left. The work that builds a
+part writes the decisions it makes true.
 
 The owner's assistant stays outside the engine (decision the-assistant-works-outside-the-engine): the owner and the
 assistant think designs through, build what the owner tunes by sight, and mend the system when it is down. Keeping the
@@ -431,7 +431,7 @@ The architect is built in the owner's session, beside a test installation, and t
 ## The order of building
 
 1. The flow's files: the flow `architect`, its cells, data and line, the rule sets, the tools. Built.
-2. The engine's changes listed in part 1.
+2. The engine's changes part 1 asks for. Built.
 3. The test installation, and the cases above.
 4. The page. Built, for the owner to tune as he uses it.
 5. The real installation: each project's root added over its deliver items, its architect let on with a policy the

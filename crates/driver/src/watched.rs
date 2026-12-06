@@ -333,6 +333,10 @@ pub(crate) struct OfWork {
     /// Whether the item stands at a root of the tree, on a flow that says so: the owner lets such an item on, as he
     /// lets on a project's root, and it is none of the items the architect could start.
     root: bool,
+    /// Whether a pause of the engine's holds the work, beneath a later pause of a person's where there is one
+    /// ([`decide::engine_hold`]): the owner alone lets such a work on, and it is none of the items the architect could
+    /// start.
+    engine_held: bool,
     /// What whether main of the project is red is read from, of the work.
     main: MainKey,
     /// How many rounds of the work ended, as its records say: where more did than before, those that ended since are
@@ -390,6 +394,7 @@ impl OfWork {
             observed: held.work.observed.len(),
             depends_on: held.item.depends_on.clone(),
             root: held.flow.root,
+            engine_held: decide::engine_hold(records).is_some(),
             main: main_key(held),
             rounds_ended: records.returned.len(),
             past: Vec::new(),
@@ -725,7 +730,8 @@ impl Driver {
                     if !waits.is_empty() && waits.iter().all(ended) {
                         watched.pauses_over.insert((one.item, *at));
                     }
-                    could_start |= !one.root && waits.iter().all(ended) && one.depends_on.iter().all(ended);
+                    could_start |=
+                        !one.root && !one.engine_held && waits.iter().all(ended) && one.depends_on.iter().all(ended);
                 }
                 Some((Pauser::Engine, at, _)) => {
                     watched.held.insert((one.item, *at));
@@ -1138,9 +1144,9 @@ impl Driver {
         (who, why.unwrap_or_default())
     }
 
-    /// The items of the project that could start now, in the order of their numbers: each paused by a person alone,
-    /// every item it depends on and every item its pause waits for having merged or been cancelled. The project's
-    /// architect is none of them.
+    /// The items of the project that could start now, in the order of their numbers: each paused by a person alone, no
+    /// pause of the engine's holding it beneath, every item it depends on and every item its pause waits for having
+    /// merged or been cancelled. The project's architect is none of them.
     fn could_start(&self, project: &str) -> Vec<ItemNumber> {
         // default: a project no work watches has no architect, whose works would be left out.
         let architect = self.watching().remove(project).unwrap_or_default();
@@ -1148,7 +1154,7 @@ impl Driver {
         let ended = |item: &ItemNumber| of_item(item).is_some_and(|other| other.end.is_some());
         let mut could: Vec<ItemNumber> = (self.of_works.iter())
             .filter(|(number, of)| of.project.as_deref() == Some(project) && !architect.contains(*number))
-            .filter(|(_, of)| of.end.is_none() && !of.root)
+            .filter(|(_, of)| of.end.is_none() && !of.root && !of.engine_held)
             .filter(|(_, of)| match &of.pause {
                 Some((Pauser::Person, _, waits)) => waits.iter().all(ended) && of.depends_on.iter().all(ended),
                 _ => false,
