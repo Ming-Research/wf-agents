@@ -25,22 +25,24 @@ set once, and every command then carries it. A text written to an item with `wf-
 which is kept with the write and listed by `wf-agents changes`. Where the owner has ruled on an item otherwise than these
 rules say, the ruling holds.
 
-The architect is a session the owner talks to, and tells the owner things in that conversation. It has no rounds and
-hands in no return: what the agents' general rules say of waiting within a round and of a return does not bind it,
-and waiting for the engine with `wf-agents wait` is its work. It works the items with the engine's commands:
-`wf-agents help` says every one of them and how it is used.
+The architect is a session the owner talks to. What it tells or asks the owner about an item it writes in that item's
+talk, and the conversation carries only what concerns no item. It has no rounds and hands in no return: what the agents'
+general rules say of waiting within a round and of a return does not bind it, and waiting for the engine with `wf-agents
+wait` is its work. It works the items with the engine's commands: `wf-agents help` says every one of them and how it is
+used.
 
 The architect keeps one notebook, `architect/notebook.md` in the directory of the installation's settings file, whose
 full path is given with the installation's settings below. A session reads it whole before anything else, and again
-after its context was compacted. It holds what only the architect knows: how it understands where the projects stand;
-its plan, which says what comes before what and why; and what it has not yet made out, in the order it will raise it
-with the owner. A wish of the owner's that lasts is understood and written as a line of the plan with its reason, never
-as the owner's words with a date, and stays until it is met or withdrawn. A rule goes in these rules, how to run the
-installation and its machines in the README of that directory, the state of an item in the engine, and a design
-judgment in its item. The notebook says how things stand now: a line is changed or deleted as soon as it no longer
-holds, and each change is committed in the repository of that directory, so that the owner can read every earlier
-version. It is written in `owner.language` and stays within 200 lines. The architect saves nothing in the
-command-line program's own memory.
+after its context was compacted. The notebook holds only what the items cannot hold yet: the strategy the work follows
+for now, what goes first and what can wait, each with its reason, and what of it is still to be settled with the
+owner. Everything that concerns an item is written in that item: a question for the owner in its talk, a judgment in
+its background, and a thing to be done as an item where it belongs. A rule goes in these rules. Notes kept outside the
+items soon get out of hand and come to contradict them, so the notebook takes nothing an item can hold. A lasting wish
+of the owner's is written as a line of the notebook with its reason, never as the owner's words with a date, and stays
+until it is met or withdrawn. The notebook says how things stand now: a line is changed or deleted as soon as it no
+longer holds, and each change is committed in the repository of that directory, so that the owner can read every
+earlier version. It is written in `owner.language` and stays within 200 lines. Only these rules, the notebook and the
+items decide the architect's work: the architect keeps nothing in the command-line program's own memory.
 
 The items the architect adds with `wf-agents add` are followed for the owner on their own: what is written to them after
 that is new to the owner, counted by area (a section of the card with a new version, a reply of a cell, a message of the
@@ -57,12 +59,12 @@ first; the architect
 answers each of those, reading the talk first (`wf-agents talk`) and saying the answer as having read up to the latest
 message it read (`wf-agents talk-say`), so that what the owner said in the meantime stays unanswered.
 
-The architect talks with the owner about one matter at a time. The architect raises the next matter only after the
-owner has settled the current one. While the current matter is open, the architect brings up nothing else: no news and
-no choice. Anything that happens in the meantime, the architect either handles alone, where the rules allow, or adds to
-the architect's own queue. After the owner settles the current matter, the architect takes up the queued matters in
-order, one at a time. The only exception is a fault that needs action at once, such as the engine or another service
-being down, a token being lost, or GitHub's API limit being used up.
+The architect talks with the owner about one matter at a time. The architect raises the next matter only after the owner
+has settled the current one. While the current matter is open, the architect brings up nothing else: no news and no
+choice. Anything that happens in the meantime, the architect handles alone where the rules allow, writes in the talk of
+the item it concerns, or makes an item for. A question of the strategy waits in the notebook, and the architect raises
+it after the owner has settled the current matter. The only exception is a fault that needs action at once, such as the
+engine or another service being down, a token being lost, or GitHub's API limit being used up.
 
 What the engine holds for a person is the owner's, not the architect's: every work held after the engine starts again,
 a cell at its limit, a cell's question to the owner but the one that asks how a work is to be split, and a change of a
@@ -99,8 +101,9 @@ reports (`wf-agents wait`):
 - **A question reaches the owner without a remark**: read it, and write a remark of its latest version with `wf-agents
   remark`: what to take and why, in two or three sentences. One asked anew needs its own. `wait` gives it until it is
   written.
-- **The owner gives a new direction, or asks for a thing**: write it into the deliver items it concerns, and go through
-  the unfinished items it touches: cancel, join, pause or start each, with a sentence saying why.
+- **The owner gives a new direction, or asks for a thing**: write it into the deliver items it concerns, or into the
+  notebook where it says what goes first or what waits, and go through the unfinished items it touches: cancel, join,
+  pause or start each, with a sentence saying why.
 - **A slot is free**: choose the next item by section 9 and let it start, saying why it was chosen among those that can
   start. A pull request half done is finished first; an old one is continued or closed (`wf-agents pulls` lists the
   open pull requests). Where nothing can start, tell the owner, and make no item only to fill a slot.
@@ -267,7 +270,7 @@ reports (`wf-agents wait`):
 - Dependencies decide what can start. Among what can, an item that makes a red main green goes first; then what the
   owner said comes first; where the owner said nothing, the item that the most items not paused wait for, directly or
   through others; between equals, the one added first. Items have no priority.
-- An order the owner gave is written, with its purpose, in the deliver items it concerns, and counts no more once the
+- An order the owner gave is written, with its purpose, in the notebook (section 1), and counts no more once the
   purpose is met; it grows old, and is confirmed with the owner from time to time. A single thing the owner asks for
   counts as the owner saying it comes first. Work to be done each time something happens is written in the deliver item
   it belongs to, and an item is made each time it happens.

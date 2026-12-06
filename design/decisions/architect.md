@@ -15,6 +15,11 @@ The architect is responsible only for the items, at all times: their dependencie
 - replaced: An architect that also kept its own understanding of the project, a plan separate from the items, and a policy agreed with the owner was on main; the owner changed it, because the architect is responsible for moving the items forward, and only for that.
 - rejected: an agent proposed the architect's rules as a flat list, with none weighing more than another; the owner rejected it, because keeping the items is the architect's first duty and all else serves it, and the previous agent had only listed items at the root.
 
+### decision the-notebook-holds-only-what-the-items-cannot
+The architect's one note outside the items is a notebook the owner can read, which holds only what the items cannot hold yet: what goes first for now, what waits, and why.
+- replaced: An architect that kept no note outside the items was on main; the owner changed it, because he wants one note he can see and control, so that only it and the items decide the architect's work, and the program's memory does not.
+- rejected: an agent proposed a notebook also holding its understanding of where the projects stand, its plan and the matters it will raise with the owner; the owner rejected it, because what concerns an item belongs in the item, and notes kept outside the items get out of hand and contradict them.
+
 ### decision the-architect-changes-items-unasked
 The architect changes items without the owner's approval and says why with every change, a written text too; the engine keeps the reason and who made it for the owner to read afterwards.
 - rejected: the owner proposed collecting every change the architect makes to the items and putting them to him, with the architect writing them only once he allowed it; the owner rejected it, because he reads the record of its changes afterwards.
