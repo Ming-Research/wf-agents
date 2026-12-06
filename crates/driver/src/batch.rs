@@ -16,6 +16,13 @@
 //! them is given, as after a change: the blocks of what the items wait for written, and the free slots given away. No
 //! act begins a round itself: what can begin then begins in the engine's order.
 //!
+//! Where a project is watched, the call of the batch opens a scope of the store as it begins and commits it as it ends,
+//! as every call of the driver that keeps something does ([`crate::watched`]), and the batch's own scope stands within
+//! it: the batch, what follows from it and the entries of what happened it causes are kept together or not at all. The
+//! call is the architect's, so its own project is told nothing of the batch, and what its architect watches is worked
+//! out again with the batch in it; another project is told what the batch caused there, such as an item it depends on
+//! cancelled.
+//!
 //! The acts of a batch share one reason, which is kept as the reason of each act that keeps one: a change of an item, a
 //! cancel, a reopen, an end outside the engine, a text written, a letting on and a follow. A pause keeps its own words
 //! on what it waits for, and so does an add, which adds its item paused, the batch's reason standing where it gives
@@ -299,6 +306,10 @@ impl Driver {
     ///
     /// Refused itself, nothing being kept, where the work does not wait for the call: it has no such call, or the call
     /// has its result.
+    ///
+    /// The call is the architect's, as each act is, and opens a scope of the store as it begins and commits it as it
+    /// ends ([`Driver::open_watch`]), so that the batch, the call's result, what follows from them and the entries of
+    /// what happened they cause are kept together or not at all; its own project is told nothing of the batch.
     pub fn act_batch(
         &mut self,
         now: Time,
@@ -307,38 +318,63 @@ impl Driver {
         acts: Vec<BatchAct>,
         result: impl FnOnce(&Batched) -> String,
     ) -> Result<(Batched, Vec<Todo>), Failed> {
+        let architect = self.architect_asking(asking, call);
+        let scoped = self.open_watch_by(architect.as_ref().map(|(_, by)| by))?;
+        let done = self.act_batch_in_scope(now, (asking, call), architect, why, acts, result);
+        self.close_watch(scoped, done)
+    }
+
+    /// The architect that makes the batch the work asks for by this call, with the name of its project: the architect
+    /// of the work's project, where the work has the call and its item stands at a root, on a flow whose items do; none
+    /// otherwise.
+    fn architect_asking(&self, asking: WorkNumber, call: HaltId) -> Option<(String, Actor)> {
+        let held = self.works.get(&asking)?;
+        let run = (held.work.records.halted.iter())
+            .find(|halted| halted.halt == call)?
+            .run;
+        let rooted = held.on.outline().is_some_and(|outline| outline.root);
+        let project = (held.item.project.clone()).filter(|_| rooted)?;
+        let by = Actor::Architect {
+            project: project.clone(),
+            work: asking.0,
+            run,
+            call,
+        };
+        Some((project, by))
+    }
+
+    /// [`Driver::act_batch`], within the scope of the store its call opened, made by `architect`, the architect of the
+    /// project and its name, where the work that asks is a project's root.
+    fn act_batch_in_scope(
+        &mut self,
+        now: Time,
+        (asking, call): (WorkNumber, HaltId),
+        architect: Option<(String, Actor)>,
+        why: &str,
+        acts: Vec<BatchAct>,
+        result: impl FnOnce(&Batched) -> String,
+    ) -> Result<(Batched, Vec<Todo>), Failed> {
         self.going()?;
         let held = self.works.get(&asking).ok_or(Failed::NoSuchWork(asking))?;
         let records = &held.work.records;
-        let Some(run) = (records.halted.iter())
-            .find(|halted| halted.halt == call)
-            .map(|halted| halted.run)
-        else {
+        if !records.halted.iter().any(|halted| halted.halt == call) {
             return Err(Failed::refused(&held.flow, Refused::NoSuchHalt(call)));
-        };
+        }
         if records.done.iter().any(|done| done.halt == call) {
             return Err(Failed::refused(&held.flow, Refused::AlreadyDone(call)));
         }
-        let rooted = held.on.outline().is_some_and(|outline| outline.root);
-        let project = (held.item.project.clone()).filter(|_| rooted);
         let next = self.next_numbers();
         let adds = acts.iter().filter(|act| matches!(act, BatchAct::Add(_))).count() as u64;
         let mut batched = Batched {
             added: (0..adds).map(|k| ItemNumber(next.0.0 + k)).collect(),
             ..Batched::default()
         };
-        let Some(project) = project else {
+        let Some((project, by)) = architect else {
             batched.refused.push(Refusal {
                 at: None,
                 why: BatchRefused::OutOfReach(OutOfReach::NotARoot),
             });
             return self.refuse_batch(now, (asking, call), batched, result);
-        };
-        let by = Actor::Architect {
-            project: project.clone(),
-            work: asking.0,
-            run,
-            call,
         };
         let on = OnCopies {
             driver: self,
@@ -403,7 +439,7 @@ impl Driver {
     }
 
     /// Answers the call of a batch that was refused, with what `result` says of its refusals: nothing of the batch is
-    /// made, and the call's result is kept as any is.
+    /// made, and the call's result is kept as any is, within the scope of the store the batch's call opened.
     fn refuse_batch(
         &mut self,
         now: Time,
@@ -415,7 +451,7 @@ impl Driver {
             halt: call,
             result: result(&batched),
         };
-        let todos = self.happened(now, asking, done)?;
+        let todos = self.happened_by_in_scope(now, asking, None, done)?;
         Ok((batched, todos))
     }
 

@@ -1,9 +1,13 @@
 //! What happened in a project, told to its architect ([`driver::watched`]): each call of the driver that keeps
 //! something adds to the record of what happened of the project's root one entry for each thing its architect watches
 //! that came to be, in the same scope of the store as what caused it, and none for what the architect did itself;
-//! opening the driver again adds none.
+//! opening the driver again adds none. A batch of the architect's acts (the tool `act`) is such a call, made by the
+//! architect.
 
+use driver::batch::{Adding, BatchAct, Changing, Named};
+use driver::entries::HAPPENED;
 use driver::{Asked, NewItem};
+use flow::{Source, compile};
 use store::Storage;
 use work::{Actor, Question, Way, Work};
 
@@ -302,4 +306,241 @@ fn opening_the_driver_again_tells_the_architect_nothing() {
     assert_eq!(told(&h, ours), before);
     h.outside("main", "Main is at 2.");
     assert_eq!(told(&h, ours), before, "nothing came to be since");
+}
+
+/// The flow of a project's architect that keeps the items by the tool `act`: its items stand at a root, it keeps the
+/// record of what happened, as the repository's file of it defines it, and its one cell, an agent's, runs as the work
+/// is first let on, and may ask for calls.
+fn acting_keeper() -> flow::Compiled {
+    let flow = r#"
+        name = "keeper"
+        root = true
+        order = ["keep"]
+        data = ["happened"]
+        [limits]
+        runs = 3
+        returns = 8
+        calls = 8
+    "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/notes.toml", ""),
+        START_BLOCK,
+        (
+            "../data/happened.toml",
+            include_str!("../../../../../flow/data/happened.toml"),
+        ),
+    ];
+    let keep = r#"
+        title = "Keep"
+        kind = "agent"
+        effort = "high"
+        line = "main"
+        task = "Keep the project's items."
+        watches = ["start", "happened"]
+        reads = ["notes"]
+        outputs = ["notes"]
+
+        [kinds]
+        start = "last_and_latest"
+        happened = { latest_entries = 20 }
+        notes = "latest"
+    "#;
+    let source = Source {
+        flow: flow.to_string(),
+        cells: test_support::texts(&[("keep", keep)]),
+        files: beside_with(&parts),
+    };
+    let mut has = has();
+    has.sources.insert(HAPPENED.to_string());
+    has.texts = driver::texts();
+    compile(&source, &has).expect("the flow of the architect that acts compiles")
+}
+
+/// The architect's round asks for a batch of the tool `act`: its call.
+fn asks_a_batch(h: &mut H, root: WorkNumber) -> HaltId {
+    let ask = engine::Ask::Tool {
+        name: driver::batch::ACT.to_string(),
+        input: "{\"why\": \"the test's\", \"acts\": []}".to_string(),
+    };
+    h.returns(root, Came::asks(vec![ask]));
+    let halted = &h.d().work(root).expect("the root").work.records.halted;
+    halted.last().expect("the round asked for a call").halt
+}
+
+/// An add of a batch: an item of this title on the flow `plain`, under this item.
+fn adding(title: &str, under: ItemNumber) -> BatchAct {
+    BatchAct::Add(Adding {
+        title: title.to_string(),
+        level: "1".to_string(),
+        flow: "plain".to_string(),
+        under: vec![Named::Item(under)],
+        ..Adding::default()
+    })
+}
+
+/// The cancel of an item, as an act of a batch.
+fn cancelling(item: ItemNumber) -> BatchAct {
+    BatchAct::Change {
+        item: Named::Item(item),
+        change: Changing::Cancel,
+    }
+}
+
+/// The words of the entry that tells the architect of a project that an item of another project, which an item of its
+/// own depends on, was cancelled by the architect of that project, as the repository's file of the record gives them.
+fn cancelled_elsewhere(item: ItemNumber, title: &str, other: ItemNumber, other_title: &str, why: &str) -> String {
+    format!(
+        "{other} \"{other_title}\" of the project {PROJECT}, which {item} \"{title}\" depends on, was cancelled by the \
+         architect of {PROJECT}. Why: {why}"
+    )
+}
+
+/// Two projects, each with its architect on the flow that acts, as [`two_projects`] makes them.
+struct TwoProjects {
+    /// The root of the tests' project.
+    top: ItemNumber,
+    /// The work of that root, the project's architect.
+    ours: WorkNumber,
+    /// The work of the root of the project `two`, that project's architect.
+    theirs: WorkNumber,
+    /// The item `x` of the tests' project, with its work.
+    x: (ItemNumber, WorkNumber),
+    /// The item `y` of the project `two`, which depends on `x`.
+    y: ItemNumber,
+    /// The call of the tool `act` the round of the tests' project's architect asked for.
+    call: HaltId,
+}
+
+/// The tests' project and the project `two`, each with its root on the flow that acts, and the items `x` of the
+/// first and `y` of the second, which depends on `x`, each under its project's root, all added by the owner; the
+/// architect of the tests' project let on, its round asking for a batch.
+fn two_projects(h: &mut H) -> TwoProjects {
+    let (top, ours) = h.add(root(PROJECT));
+    let (two, theirs) = h.add(root("two"));
+    let x = h.add(under(top, "x", "plain"));
+    let (y, _) = h.add(NewItem {
+        project: "two".to_string(),
+        depends_on: vec![x.0],
+        ..under(two, "y", "plain")
+    });
+    h.let_on(ours);
+    let call = asks_a_batch(h, ours);
+    TwoProjects {
+        top,
+        ours,
+        theirs,
+        x,
+        y,
+        call,
+    }
+}
+
+// The architect of a project makes a batch on the project's own items, adding one and cancelling one the owner added:
+// the architect is told nothing of it, as the batch is made or at a later call of the driver, which works out what the
+// architect watches from the batch on. Fails where the architect is told of its own batch, then or later.
+#[test]
+fn the_architects_own_batch_tells_it_nothing_then_or_later() {
+    let mut h = H::with(vec![acting_keeper(), plain()]);
+    let (top, ours) = h.add(root(PROJECT));
+    let (a, wa) = h.add(under(top, "a", "plain"));
+    h.let_on(ours);
+    let call = asks_a_batch(&mut h, ours);
+    let before = told(&h, ours);
+    let acts = vec![adding("b", top), cancelling(a)];
+    let batched = h.act_batch(ours, call, "It is not needed now.", acts);
+    assert!(batched.made(), "{batched:?}");
+    let cancelled = h.d().work(wa).expect("the work is there").work.records.cancels.clone();
+    assert_eq!(cancelled.len(), 1, "the batch cancelled the item");
+    assert_eq!(told(&h, ours), before, "the architect is told of its own batch");
+    h.outside("main", "Main is at 2.");
+    assert_eq!(
+        told(&h, ours),
+        before,
+        "a later call tells the architect of its own batch"
+    );
+}
+
+// The architect of a project cancels in a batch an item that an item of another project depends on: the architect of
+// that other project is told once, naming both items, the architect that cancelled it and the first words of why; the
+// architect that made the batch is told nothing. Fails where the other project is not told, is told twice, or the
+// batch's own project is told.
+#[test]
+fn a_batch_tells_another_projects_architect_of_an_item_it_depends_on_cancelled() {
+    let mut h = H::with(vec![acting_keeper(), plain()]);
+    let two = two_projects(&mut h);
+    let ours_before = told(&h, two.ours);
+    assert_eq!(told(&h, two.theirs), Vec::<String>::new());
+    let why = "The greeting is done another way.";
+    let batched = h.act_batch(two.ours, two.call, why, vec![cancelling(two.x.0)]);
+    assert!(batched.made(), "{batched:?}");
+    let elsewhere = cancelled_elsewhere(two.y, "y", two.x.0, "x", why);
+    assert_eq!(told(&h, two.theirs), [elsewhere.clone()]);
+    assert_eq!(
+        told(&h, two.ours),
+        ours_before,
+        "the architect is told of its own batch"
+    );
+    h.outside("main", "Main is at 2.");
+    assert_eq!(told(&h, two.theirs), [elsewhere], "told once");
+}
+
+// A stop in the batch's write, or after it but before the call that made it ends, keeps neither the batch, nor the
+// call's result, nor the entry it causes in another project: the store fails at the batch's change, its add written;
+// the process stops right after the add; or the store fails at every save after the batch's write. The driver says it
+// kept nothing; opened again, it tells nothing, the call is given again, and the batch made anew is told once. Fails
+// where the batch, its result or its entry is kept without the others, or the driver says otherwise of what it kept.
+#[test]
+fn a_stop_in_a_batchs_call_keeps_neither_the_batch_nor_its_entries() {
+    let cuts = [
+        (
+            Plan::Fail {
+                op: Some(Op::Change),
+                n: 1,
+                on: false,
+            },
+            vec![Op::Add, Op::Change],
+        ),
+        (Plan::DieAfter { n: 1 }, vec![Op::Add]),
+        (
+            Plan::Fail {
+                op: Some(Op::Save),
+                n: 1,
+                on: true,
+            },
+            vec![Op::Add, Op::Change, Op::Save],
+        ),
+    ];
+    let why = "The greeting is done another way.";
+    for (plan, ops) in cuts {
+        let mut h = H::with(vec![acting_keeper(), plain()]);
+        let two = two_projects(&mut h);
+        let acts = || vec![adding("b", two.top), cancelling(two.x.0)];
+        let works = h.reader.works().expect("the works are read").len();
+        h.arm(plan);
+        let now = h.now();
+        let done = (h.dm()).act_batch(now, (two.ours, two.call), why, acts(), |batched| format!("{batched:?}"));
+        assert!(
+            matches!(done, Err(Failed::Stopped { kept: false, .. })),
+            "the driver did not stop having kept nothing: {plan:?} {done:?}"
+        );
+        assert_eq!(h.ops(), ops, "the cut is not where the test puts it: {plan:?}");
+        let x = h.reader.load(two.x.1).expect("the work loads");
+        assert_eq!(x.records.cancels, Vec::new(), "the cancel is kept: {plan:?}");
+        let heads = h.reader.works().expect("the works are read");
+        assert_eq!(heads.len(), works, "the add is kept: {plan:?}");
+        let ours = h.reader.load(two.ours).expect("the work loads");
+        assert_eq!(ours.results.get(&two.call), None, "the call's result is kept: {plan:?}");
+        let theirs = h.reader.load(two.theirs).expect("the work loads");
+        let written = (theirs.records.written.iter())
+            .filter(|w| w.block.as_str() == HAPPENED)
+            .count();
+        assert_eq!(written, 0, "the entry is kept: {plan:?}");
+        h.restart();
+        assert_eq!(told(&h, two.theirs), Vec::<String>::new(), "opened again: {plan:?}");
+        let batched = h.act_batch(two.ours, two.call, why, acts());
+        assert!(batched.made(), "{plan:?} {batched:?}");
+        let elsewhere = cancelled_elsewhere(two.y, "y", two.x.0, "x", why);
+        assert_eq!(told(&h, two.theirs), [elsewhere], "{plan:?}");
+    }
 }
