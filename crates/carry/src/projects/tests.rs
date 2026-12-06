@@ -418,6 +418,7 @@ impl Rounds for Hosted {
                 number: 7,
                 title,
                 url: "https://host.example/pull/7".to_string(),
+                branch: "greet".to_string(),
                 draft: false,
                 updated: 0,
             }]))

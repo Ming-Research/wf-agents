@@ -113,6 +113,14 @@ pub trait Rounds: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
+    /// The branches on the host of this project's repository but main and those the engine pushes a call's commit to
+    /// for a while, each with the work it is the branch of, as the carrier that keeps the repository asks the host;
+    /// none, as by default, where the host keeps no branches apart from the local repository; or why the host could not
+    /// say. It is called off the loop.
+    fn branches(&self, _project: &str) -> Pin<Box<dyn Future<Output = BranchesSaid> + Send + '_>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// When a line begins a new session, for rounds carried out in sessions: what they run on, and whether a new session
     /// of a line would begin with another system prompt or form of return than its session began with. None, as by
     /// default, for rounds carried out in no session, whose lines the loop begins no session for itself.
@@ -602,6 +610,8 @@ pub struct OpenPull {
     pub number: u64,
     pub title: String,
     pub url: String,
+    /// The branch its head is on.
+    pub branch: String,
     /// Whether it is a draft, which is not yet for anyone to review or merge.
     pub draft: bool,
     /// When the host last updated it, in milliseconds since 1970.
@@ -611,6 +621,30 @@ pub struct OpenPull {
 /// What the host of a project's repository says of its open pull requests: them, none where the host has no pull
 /// requests, as the local repository, or why it could not say.
 pub type PullsSaid = Result<Option<Vec<OpenPull>>, String>;
+
+/// A branch on the host of a project's repository: its name, the commit it is at, and the work it is the branch of,
+/// where its name is one the installation gives a work's branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostBranch {
+    pub name: String,
+    /// The whole name of the commit.
+    pub commit: String,
+    pub work: Option<WorkNumber>,
+}
+
+/// What the host of a project's repository says of its branches but main and those the engine pushes a call's commit
+/// to for a while: them, in the order of their names; none where the host keeps no branches apart from the local
+/// repository, as the local repository; or why it could not say.
+pub type BranchesSaid = Result<Option<Vec<HostBranch>>, String>;
+
+/// What the host of a project's repository said for the views of one call of [`LOOK`], read once off the loop before
+/// they are worked out: its open pull requests and its branches. It is given to the views of that call alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostRead {
+    pub project: String,
+    pub pulls: PullsSaid,
+    pub branches: BranchesSaid,
+}
 
 /// Each file a work changed, as [`Diffstat`] counts them, in the order of their paths; the commit where its branch left
 /// main and the head they are between.

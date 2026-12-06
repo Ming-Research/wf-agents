@@ -427,6 +427,28 @@ fn a_works_branch_is_named_by_a_number_and_an_installations_tag_of_any_installat
     }
 }
 
+// A branch is a work's of this installation where its name is the one the installation gives the work's branch: its
+// number, then the installation's tag. Another installation's work's branch, and any other name, is no work's of this
+// one. Fails where a branch of another installation is taken for this one's work of the same number.
+#[test]
+fn a_branch_is_the_work_whose_number_and_installations_tag_its_name_holds() {
+    let tag = "0a1b2c3d";
+    assert_eq!(
+        work_of(&place(Path::new("/data"), tag, WorkNumber(226)).branch, tag),
+        Some(WorkNumber(226))
+    );
+    for name in [
+        "work-226-ffffffff",
+        "work--0a1b2c3d",
+        "work-x-0a1b2c3d",
+        "work-2260a1b2c3d",
+        "main",
+        "",
+    ] {
+        assert_eq!(work_of(name, tag), None, "{name}");
+    }
+}
+
 // Every git command of the engine's is made by `build`, through the entry of `crate::programs`: started by its path,
 // so that the standard library starts it with `posix_spawn`, not `fork`, given the settings of `SAFE` before its own
 // arguments, and given of the engine's environment only what is kept, with what the command is given beside. It builds

@@ -51,6 +51,9 @@ pub(crate) struct Fake {
     /// The commits it leaves out of its answer of the pull requests commits came in by, as a host that does not say
     /// each commit it is asked of.
     pulls_left_out: Mutex<Vec<String>>,
+    /// The branches it keeps apart from the local repository, each by its name with its commit, where it is given any;
+    /// with none given it keeps none, as the local repository.
+    branches: Mutex<Option<Vec<(String, String)>>>,
 }
 
 /// What the stop a host was given told it of the head of main.
@@ -123,7 +126,14 @@ impl Fake {
             pulling: Mutex::new(None),
             pulls_held: None,
             pulls_left_out: Mutex::new(Vec::new()),
+            branches: Mutex::new(None),
         }
+    }
+
+    /// Keeps these branches apart from the local repository, each by its name with its commit.
+    pub(crate) fn branches_are(&self, branches: &[(&str, &str)]) {
+        let branches = (branches.iter()).map(|(name, commit)| (name.to_string(), commit.to_string()));
+        *lock(&self.branches) = Some(branches.collect());
     }
 
     /// Holds each answer of the pull requests commits of main came in by until `until` lets it go, as a host that is slow.
@@ -303,6 +313,10 @@ impl Host for Fake {
 
     async fn open_pulls(&self) -> Result<Option<Vec<OpenPull>>, String> {
         Ok(None)
+    }
+
+    async fn branches(&self) -> Result<Option<Vec<(String, String)>>, String> {
+        Ok(lock(&self.branches).clone())
     }
 
     async fn main_pulls(&self, commits: &[String]) -> Result<Option<BTreeMap<String, Vec<u64>>>, String> {
