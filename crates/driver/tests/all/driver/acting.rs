@@ -1071,3 +1071,52 @@ fn close_pull_is_refused_for_a_works_own_pull_request_and_for_one_closed_twice()
     assert!(!batched.closing);
     assert_eq!(h.d().pull_closings().expect("the closes are read"), Vec::new());
 }
+
+// A pull request that an item of the project that has not ended continues is that item's work's, which the engine
+// closes as the work ends: closing it is refused, naming the item, though no work has opened it as its own. Once a
+// change earlier in a batch cancels the item, the pull request is the architect's to close, and the batch waits for the
+// host. Fails where what an item continues is not looked at, or is looked at for an item that has ended.
+#[test]
+fn close_pull_is_refused_for_a_pull_request_an_item_not_ended_continues() {
+    let mut h = H::with(vec![plain(), deliver(), keeper(), splitting(), placing()]);
+    let (root, keeper) = root(&mut h);
+    let (continuing, _) = h.add(NewItem {
+        under: vec![root],
+        continues: Some(store::Continues::Pull(7)),
+        ..new_item("Finish the greeting", &[], "placing")
+    });
+    let closing = BatchAct::ClosePull {
+        pull: 7,
+        said: "Closed.".to_string(),
+    };
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, call, "Close the old one.", vec![closing.clone()]);
+    assert_eq!(
+        refusals(&batched),
+        [out(
+            0,
+            OutOfReach::PullOfWork {
+                pull: 7,
+                item: continuing
+            }
+        )]
+    );
+    assert!(!batched.closing);
+    assert_eq!(h.d().pull_closings().expect("the closes are read"), Vec::new());
+    let call = asks(&mut h, keeper);
+    let cancel = BatchAct::Change {
+        item: Named::Item(continuing),
+        change: Changing::Cancel,
+    };
+    let batched = h.act_batch(keeper, call, "The greeting is done another way.", vec![cancel, closing]);
+    assert!(batched.made() && batched.closing, "{batched:?}");
+    let waiting = h.d().pull_closings().expect("the closes are read");
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(
+        waiting[0].closes,
+        [PullClose {
+            pull: 7,
+            said: "Closed.".to_string(),
+        }]
+    );
+}
