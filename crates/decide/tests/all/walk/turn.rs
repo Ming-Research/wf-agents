@@ -298,6 +298,107 @@ fn a_round_that_failed_and_paused_the_work_lets_go_of_the_turn_and_comes_to_it_a
     assert_eq!(stands(&w), (true, false), "the round tried again is under way");
 }
 
+/// The plan, then an act of the engine's own that looks at whether the work merges as main or the plan moves (it takes
+/// no slot, takes no turn and runs before the check), the check that takes the turn, and the merge that takes it too.
+/// The plan and the look are done, the check to begin.
+fn looked() -> World {
+    let mut look = cell("look", &["plan", "main"], &["found"]);
+    look.slot = false;
+    let mut check = cell("check", &["plan"], &["verdict"]);
+    check.turn = true;
+    let mut land = cell("land", &["verdict"], &["landed"]);
+    land.turn = true;
+    let mut w = World::new(vec![cell("plan", &["request", "found"], &["plan"]), look, check, land]);
+    w.person_writes("main");
+    w.person_writes("request");
+    w.run("plan", &[("plan", Matters)]);
+    w.run("look", &[]);
+    w
+}
+
+/// The check has passed and main has moved since the look: the look is to run before the merge.
+fn passed_and_main_moved() -> World {
+    let mut w = looked();
+    w.start("check");
+    w.finish("check", &[("verdict", Matters)]);
+    w.person_writes("main");
+    assert!(matches!(w.decide(), Decision::Run { cell, .. } if cell.as_str() == "look"));
+    w
+}
+
+// Main moves while a check runs, and the look, which comes before the check in the flow, has to run again before the
+// merge. Fails where the hold ends as the walk stands at the look: the next work then takes the turn, and the check
+// that passed is done again.
+#[test]
+fn a_check_that_passed_keeps_the_turn_through_an_act_of_the_engines_own_that_runs_before_its_merge() {
+    let mut w = passed_and_main_moved();
+    assert_eq!(
+        stands(&w),
+        (true, false),
+        "the look is next, in the same hold, and wants no turn"
+    );
+    w.start("look");
+    assert_eq!(stands(&w), (true, false), "its round is under way");
+    w.finish("look", &[]);
+    assert!(matches!(w.decide(), Decision::Run { cell, .. } if cell.as_str() == "land"));
+    assert_eq!(stands(&w), (true, true), "the merge is next, in the same hold");
+    w.start("land");
+    assert_eq!(stands(&w), (true, false));
+}
+
+#[test]
+fn an_act_that_waits_for_the_engine_to_try_it_again_keeps_the_turn() {
+    let mut w = passed_and_main_moved();
+    w.start("look");
+    let wait = w.calls("look", None);
+    assert!(matches!(w.decide(), Decision::Wait { at, .. } if at.as_str() == "look"));
+    assert_eq!(stands(&w), (true, false));
+    w.done(wait);
+    assert_eq!(stands(&w), (true, false), "the round is to be tried again");
+}
+
+// What the look finds sends the work back to the plan, which a slot's agent makes: that is the work that cannot merge,
+// and it lets go of the turn.
+#[test]
+fn a_work_that_the_act_finds_not_mergeable_lets_go_of_the_turn() {
+    let mut w = passed_and_main_moved();
+    w.start("look");
+    w.finish("look", &[("found", Matters)]);
+    assert!(matches!(w.decide(), Decision::Run { cell, .. } if cell.as_str() == "plan"));
+    assert_eq!(stands(&w), (false, false));
+}
+
+// A stop of the engine, or a restart, leaves the work at the act with no round begun, and the pause of the engine at
+// start is written in a batch: the turn stays with the work, as it does at the check or the merge. A pause of the work
+// alone lets go, as it does there.
+#[test]
+fn a_batch_pause_while_the_work_stands_at_the_act_keeps_the_turn_and_a_pause_of_its_own_lets_go() {
+    let mut w = passed_and_main_moved();
+    w.pause_in_batch(1);
+    assert_eq!(
+        stands(&w),
+        (true, false),
+        "the engine's pause at start holds it at the look"
+    );
+    w.resume();
+    assert_eq!(stands(&w), (true, false));
+    w.pause();
+    assert_eq!(stands(&w), (false, false), "a pause of its own lets go");
+}
+
+// A work that lets go of the turn and later comes to the act takes no turn back from it: only a round of a cell that
+// takes the turn begins a hold, which the driver sees.
+#[test]
+fn an_act_of_the_engines_own_is_no_cell_a_work_comes_to_for_the_turn() {
+    let mut w = looked();
+    w.start("check");
+    w.finish("check", &[("verdict", Matters)]);
+    w.person_writes("request");
+    w.run("plan", &[("plan", Matters)]);
+    assert!(matches!(w.decide(), Decision::Run { cell, .. } if cell.as_str() == "look"));
+    assert!(!comes_to_turn(&w.flow, &w.records), "an act takes no turn");
+}
+
 #[test]
 fn a_cell_the_flow_no_longer_has_takes_no_turn() {
     let mut w = planned();

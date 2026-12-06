@@ -1,9 +1,9 @@
 //! The turn of a project to check and merge, as the driver gives it to the works: of the works of a project due at a
 //! cell that takes the turn only one begins, the one whose walk came to want it first (the lower number where at the
-//! same moment), and it keeps the turn through the cells that take it, the waits the engine makes for its run among
-//! them, until its walk stands elsewhere or its own pause lets it go; a work that let go takes the turn back only once
-//! it is given to it again; the others wait, a paused one passed over and keeping its place; and the turn is the same
-//! after a restart, being worked out from the works' records alone.
+//! same moment), and it keeps the turn through the cells that take it and the engine's own acts, the waits the engine
+//! makes for its run among them, until its walk stands elsewhere or its own pause lets it go; a work that let go takes
+//! the turn back only once it is given to it again; the others wait, a paused one passed over and keeping its place;
+//! and the turn is the same after a restart, being worked out from the works' records alone.
 
 use std::collections::BTreeSet;
 
@@ -548,6 +548,43 @@ fn pause_all_keeps_the_work_that_holds_the_turn_its_turn() {
     // Let on, the holder goes on to its merge and the other work does not begin its check.
     assert_eq!(begun(&h.start_all()), [(a, "land".to_string(), 1)]);
     assert_eq!(kept_from(&h, b), Some(a));
+}
+
+// Main moves while a check runs, and the act of the engine's own before the check (the look at whether the work merges)
+// is to run again before the merge. The work that has the turn keeps it through the act, though another work has
+// wanted it since before, and merges. Fails where the hold ends as the walk stands at the act: the other work then
+// begins its check, and the check that passed is done again after its merge.
+#[test]
+fn a_work_whose_check_passed_keeps_the_turn_through_the_act_that_main_moving_calls_for_before_its_merge() {
+    let mut h = H::with_slots(vec![turning_built(true, "Check main.", false, true)], 8);
+    let (_, a) = h.add_let_on(new_item("a", &[], "turning"));
+    let (_, b) = h.add_let_on(new_item("b", &[], "turning"));
+    assert_eq!(
+        begun(&h.outside("main", "Main is at 1.")),
+        [(a, "write".to_string(), 1), (b, "write".to_string(), 1)]
+    );
+    assert_eq!(finishes(&mut h, a, "text"), [(a, "check".to_string(), 1)]);
+    assert_eq!(finishes(&mut h, b, "text"), [], "the second work waits for the turn");
+    // Main moves as the first work's check runs: the act of each work is to run again, and the second work, which
+    // waits at the check, runs it at once and goes back to wait.
+    assert_eq!(
+        begun(&h.outside("main", "Main is at 2.")),
+        [(b, "write".to_string(), 1)]
+    );
+    assert_eq!(begun(&h.hands_in(b, &[])), []);
+    let wanted = h.decision(b);
+    assert!(
+        matches!(wanted, Decision::Wait { ref on, .. } if matches!(on[..], [Waited::Turn(_)])),
+        "{wanted:?}"
+    );
+    // The check passes. The act is to run before the merge, and the turn stays with the work that checked.
+    assert_eq!(finishes(&mut h, a, "verdict"), [(a, "write".to_string(), 1)]);
+    assert_eq!(kept_from(&h, b), Some(a));
+    assert_eq!(h.decision(b), wanted, "the second work still waits for the same turn");
+    // The act finds nothing, and the merge follows in the same hold.
+    assert_eq!(begun(&h.hands_in(a, &[])), [(a, "land".to_string(), 1)]);
+    assert_eq!(kept_from(&h, b), Some(a));
+    assert_eq!(finishes(&mut h, a, "merged"), [(b, "check".to_string(), 1)]);
 }
 
 // A work let on alone while the holder stands paused in a batch waits for the turn, and begins its check once the

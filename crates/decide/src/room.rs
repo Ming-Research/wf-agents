@@ -88,15 +88,24 @@ fn takes_turn(flow: &Flow, cell: &CellId) -> bool {
     flow.place(cell).is_some_and(|i| flow.cells()[i].turn)
 }
 
+/// Whether a hold of the turn goes on at the cell of this id: it takes the turn, or it is an act of the engine's own,
+/// which takes no slot and runs as soon as it may. A cell the flow no longer has is neither.
+fn within_turn(flow: &Flow, cell: &CellId) -> bool {
+    flow.place(cell)
+        .is_some_and(|i| flow.cells()[i].turn || !flow.cells()[i].slot)
+}
+
 /// Whether the work's walk stands where a hold of its project's turn goes on: it has not ended, and its latest round is
-/// of a cell that takes the turn, and either that round is under way, or it has ended and the work's walk stands at a
-/// cell that takes the turn, to begin a round of it (a run to start, or a run at rest to go on) or waiting there only for
-/// what the engine does for the run (the wait before a round that failed in passing is tried again, a tool's call), with
-/// no pause of its own having held it since the round ended. So a check, the check again where main moved, a round that
-/// failed and is tried again, and the merge that follows a check that passed are one hold; the work lets go as its walk
-/// stands anywhere else (it was sent back, waits for main, for an answer or for the owner's word, has ended), and as its
-/// own pause, the owner's or the engine's after rounds that failed, holds it once its round under way has ended. A pause
-/// set and lifted while the round was under way does not end it.
+/// of a cell that takes the turn or of an act of the engine's own, and either that round is under way, or it has ended
+/// and the work's walk stands at such a cell, to begin a round of it (a run to start, or a run at rest to go on) or
+/// waiting there only for what the engine does for the run (the wait before a round that failed in passing is tried
+/// again, a tool's call), with no pause of its own having held it since the round ended. So a check, the check again
+/// where main moved, a round that failed and is tried again, the look at whether the work merges that main's move
+/// before the merge calls for, and the merge that follows a check that passed are one hold; the work lets go as its
+/// walk stands anywhere else (it was sent back, waits for main, for an answer or for the owner's word, has ended), and
+/// as its own pause, the owner's or the engine's after rounds that failed, holds it once its round under way has ended.
+/// A pause set and lifted while the round was under way does not end it. A hold begins only with a round of a cell that
+/// takes the turn, which the caller sees: an act of the engine's own continues one and never begins one.
 ///
 /// A pause written in a batch (Pause all, or the engine's pause of the works going on as it starts) is no pause of the
 /// work's own here: it holds no other work up, and a stop of every work, or a restart, must not give the turn to another
@@ -114,7 +123,7 @@ pub fn keeps_turn(flow: &Flow, records: &Records) -> bool {
     let Some(started) = records.started.iter().find(|s| s.run == latest.run) else {
         return false;
     };
-    if !takes_turn(flow, &started.cell) || records.stopped().is_some() {
+    if !within_turn(flow, &started.cell) || records.stopped().is_some() {
         return false;
     }
     let last = &flow.cells()[flow.cells().len() - 1].id;
@@ -147,9 +156,11 @@ pub fn keeps_turn(flow: &Flow, records: &Records) -> bool {
     }
     match decide(flow, records) {
         // Held back by a pause only of a batch, for any other has been read above.
-        Decision::Run { cell, .. } | Decision::GoOn { cell, .. } | Decision::Paused { cell } => takes_turn(flow, &cell),
+        Decision::Run { cell, .. } | Decision::GoOn { cell, .. } | Decision::Paused { cell } => {
+            within_turn(flow, &cell)
+        }
         Decision::Wait { at, on } => {
-            takes_turn(flow, &at)
+            within_turn(flow, &at)
                 && !on.is_empty()
                 && (on.iter()).all(|waited| matches!(waited, Waited::Halt { on: None, .. }))
         }

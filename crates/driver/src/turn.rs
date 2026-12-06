@@ -3,7 +3,8 @@
 //!
 //! The deciding code says, of one work's records as they are, whether its walk stands where a hold of the turn goes on
 //! and whether it comes to a cell that takes the turn ([`decide::keeps_turn`], [`decide::comes_to_turn`]). A work holds
-//! the turn from the moment a round of such a cell of it began, for as long as its walk keeps it at every moment after;
+//! the turn from the moment a round of such a cell of it began, for as long as its walk keeps it at every moment after,
+//! at such cells or at an act of the engine's own;
 //! once it lets go, it holds the turn again only from its next round of such a cell, which begins only where the turn
 //! is given to it, so that no two works of a project hold the turn at once. A work that comes to such a cell and does
 //! not hold the turn wants it. The driver alone sees every work, so it alone says whose turn it is in a project: the
