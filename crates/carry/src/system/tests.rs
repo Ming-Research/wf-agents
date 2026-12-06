@@ -518,8 +518,8 @@ fn a_session_of_a_line_that_follows_main_is_told_the_directory_holds_main_and_no
     };
     assert_eq!(
         directory(&follows),
-        "You work in the current directory. It holds the latest commit of main as of the message that gave you this \
-         task, and is on no branch. You only read it, and change no file."
+        "You work in the current directory. It holds the head of main as the engine knew it when it sent the message \
+         that began what you are working on now, and is on no branch. You only read it, and change no file."
     );
 }
 

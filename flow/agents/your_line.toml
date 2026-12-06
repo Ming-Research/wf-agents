@@ -13,7 +13,7 @@
 # joined the same way, and after it, for each of those paths whose declaration has a work say more of a change there
 # (`[protected.say]`), `say`, in the order of the paths, `{path}` the path, between backticks, and `{say}` what to say.
 branch = "It is the worktree of the work's own branch: never switch to another branch."
-follows_main = "It holds the latest commit of main as of the message that gave you this task, and is on no branch."
+follows_main = "It holds the head of main as the engine knew it when it sent the message that began what you are working on now, and is on no branch."
 reads_only = " You only read it, and change no file."
 writes = " Make your changes there and commit them there."
 or = " or "

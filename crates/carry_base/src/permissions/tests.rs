@@ -113,7 +113,7 @@ fn an_agent_is_told_what_its_line_may_do() {
 
 // An agent is told first what the current directory is, as its line says: to a line whose work has a branch of its
 // own, that it is the worktree of that branch, before what the line may do there, whether it writes or only reads; and
-// to a line that follows main, that it holds main's latest commit on no branch. A line that only reads is told the
+// to a line that follows main, that it holds main's head on no branch. A line that only reads is told the
 // paths the project protects after that it changes no file, as it judges a change of them; a line that follows main
 // reads main and judges no change, and is not told them. Each part reads as a sentence of its own.
 #[test]
@@ -131,8 +131,8 @@ fn an_agent_is_told_first_what_the_current_directory_is() {
     );
     assert_eq!(
         of(true).told(&words(), true, &protected, None, &[]),
-        "It holds the latest commit of main as of the message that gave you this task, and is on no branch. You only \
-         read it, and change no file."
+        "It holds the head of main as the engine knew it when it sent the message that began what you are working on \
+         now, and is on no branch. You only read it, and change no file."
     );
 }
 
