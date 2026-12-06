@@ -801,3 +801,183 @@ fn two_installs_in_a_row_keep_only_the_program_the_second_replaced() {
         "new"
     );
 }
+
+// Probe of #725, taken out once run: how a copy of the system's sleep is started and ends on the machine of CI.
+#[test]
+fn probe_725_how_the_copied_sleep_runs() {
+    use std::fmt::Write as _;
+    use std::io::Read as _;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::{Child, ExitStatus, Stdio};
+    use std::time::{Duration, Instant};
+
+    // A copy of /bin/sleep in a directory of its own, and the command that starts it in the way named.
+    fn place(way: &str) -> (tempfile::TempDir, PathBuf, Command) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = if way == "sleep-file" { "sleep" } else { "wf-agents" };
+        let program = dir.path().join(file);
+        std::fs::copy("/bin/sleep", &program).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut command = if way == "symlink" {
+            let link = dir.path().join("sleep");
+            std::os::unix::fs::symlink("wf-agents", &link).unwrap();
+            Command::new(link)
+        } else {
+            Command::new(&program)
+        };
+        if way == "arg0" {
+            command.arg0("sleep");
+        }
+        command.stderr(Stdio::piped());
+        (dir, program, command)
+    }
+    fn said(child: &mut Child) -> String {
+        let mut text = String::new();
+        let _ = child.stderr.take().map(|mut e| e.read_to_string(&mut text));
+        text
+    }
+    fn ended(status: ExitStatus) -> String {
+        format!("code {:?} signal {:?}", status.code(), status.signal())
+    }
+
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "runner {:?}, systemd unit: {}",
+        std::env::var_os("RUNNER_NAME"),
+        std::env::var_os("INVOCATION_ID").is_some()
+    );
+    let _ = writeln!(
+        out,
+        "/bin/sleep: link {:?}, canonical {:?}",
+        std::fs::read_link("/bin/sleep"),
+        std::fs::canonicalize("/bin/sleep")
+    );
+    let version = Command::new("/bin/sleep").arg("--version").output().unwrap();
+    let _ = writeln!(
+        out,
+        "/bin/sleep --version: {} {:?} {:?}",
+        ended(version.status),
+        String::from_utf8_lossy(&version.stdout),
+        String::from_utf8_lossy(&version.stderr)
+    );
+    let bytes = std::fs::read("/bin/sleep").unwrap();
+    let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+    let _ = writeln!(
+        out,
+        "/bin/sleep: {} bytes, names ld-linux-x86-64.so.2 {}, names ld-musl {}, holds 'unknown program' {}",
+        bytes.len(),
+        has(b"ld-linux-x86-64.so.2"),
+        has(b"ld-musl"),
+        has(b"unknown program")
+    );
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    for line in status.lines().filter(|l| {
+        ["NoNewPrivs", "Seccomp:", "Cpus_allowed_list"]
+            .iter()
+            .any(|k| l.starts_with(k))
+    }) {
+        let _ = writeln!(out, "self {line}");
+    }
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    let fields: Vec<&str> = stat
+        .rsplit_once(") ")
+        .map(|(_, rest)| rest.split(' ').collect())
+        .unwrap_or_default();
+    let _ = writeln!(
+        out,
+        "self nice {:?}, cgroup {:?}, loadavg {:?}",
+        fields.get(16),
+        std::fs::read_to_string("/proc/self/cgroup"),
+        std::fs::read_to_string("/proc/loadavg")
+    );
+
+    // How each way of starting the copy ends with no swap: up to 20 starts, each waited for at most 300 ms.
+    for way in ["plain", "arg0", "sleep-file", "symlink"] {
+        let mut lives = Vec::new();
+        let mut last = String::new();
+        for _ in 0..20 {
+            let (_dir, _program, mut command) = place(way);
+            let mut child = command.arg("30").spawn().unwrap();
+            let began = Instant::now();
+            let mut status = None;
+            while began.elapsed() < Duration::from_millis(300) {
+                if let Some(s) = child.try_wait().unwrap() {
+                    status = Some(s);
+                    break;
+                }
+                std::thread::sleep(Duration::from_micros(50));
+            }
+            match status {
+                Some(s) => {
+                    lives.push(began.elapsed().as_micros());
+                    last = format!("{} {:?}", ended(s), said(&mut child));
+                }
+                None => {
+                    let _ = child.kill();
+                    let s = child.wait().unwrap();
+                    last = format!("running at 300 ms; after the kill {} {:?}", ended(s), said(&mut child));
+                    break;
+                }
+            }
+        }
+        lives.sort();
+        let _ = writeln!(out, "{way}: ended by itself after (us, sorted) {lives:?}; last: {last}");
+    }
+
+    // The test as it stands on main, 20 times: when the swap and the look come after the start, and how it ended.
+    let mut looks = Vec::new();
+    for _ in 0..20 {
+        let (dir, program, mut command) = place("arg0");
+        let mut child = command.arg("30").spawn().unwrap();
+        let began = Instant::now();
+        let done = swap(&program, &new_program(dir.path()), "aaaa");
+        let swapped = began.elapsed().as_micros();
+        let alive = child.try_wait().unwrap().is_none();
+        let looked = began.elapsed().as_micros();
+        let _ = child.kill();
+        let s = child.wait().unwrap();
+        looks.push(format!(
+            "swap {swapped} us, look {looked} us, alive {alive}, {}, swap ok {}",
+            ended(s),
+            done.is_ok()
+        ));
+    }
+    let _ = writeln!(out, "the test on main:\n  {}", looks.join("\n  "));
+
+    // The copy named sleep, swapped while it runs.
+    for _ in 0..3 {
+        let (dir, program, mut command) = place("sleep-file");
+        let mut child = command.arg("30").spawn().unwrap();
+        let done = swap(&program, &new_program(dir.path()), "aaaa");
+        let alive = child.try_wait().unwrap().is_none();
+        std::thread::sleep(Duration::from_millis(200));
+        let later = child.try_wait().unwrap().is_none();
+        let _ = child.kill();
+        let s = child.wait().unwrap();
+        let _ = writeln!(
+            out,
+            "named sleep, swapped: swap ok {}, alive {alive}, alive 200 ms later {later}, {}, file now {:?}",
+            done.is_ok(),
+            ended(s),
+            std::fs::read_to_string(&program).ok()
+        );
+    }
+
+    // `sleep 0` in each way: how it ends and how long it takes.
+    for way in ["arg0", "sleep-file"] {
+        let mut took = Vec::new();
+        let mut last = String::new();
+        for _ in 0..10 {
+            let (_dir, _program, mut command) = place(way);
+            let began = Instant::now();
+            let run = command.arg("0").output().unwrap();
+            took.push(began.elapsed().as_micros());
+            last = format!("{} {:?}", ended(run.status), String::from_utf8_lossy(&run.stderr));
+        }
+        took.sort();
+        let _ = writeln!(out, "{way} sleep 0: took (us, sorted) {took:?}; last: {last}");
+    }
+    eprintln!("{out}");
+    panic!("probe of #725:\n{out}");
+}
