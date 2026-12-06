@@ -27,11 +27,11 @@ words = '''
   A view of one item gives at most 32 KB, a tree or a text 48 KB, what happened 24 KB, the others 16 KB, and one
   request 96 KB: a view past that is not run, and is named. What is cut says how much is left and the view to ask for
   the rest.'''
-# The result is worked out from the engine's own records, so the engine keeps none of it: the records keep that the call
-# was answered and when, and the round given the result holds it in its message; a call whose result a stop of the
-# engine lost is made again before a round is given it, and is worked out again then, at the moment it says. `pulls`
-# alone reads what the records do not hold, the host of the project, which the engine reads for the call as it is made,
-# and again where it is made again: the round's message holds what was given.
+# A result worked out from the engine's own records alone is not kept: the records keep that the call was answered and
+# when, and the round given the result holds it in its message; a call whose result a stop of the engine lost is made
+# again before a round is given it, and is worked out again then, at the moment it says. A call whose views read the
+# project's host, as `pulls` does, brings in what the records do not hold: the engine keeps its result, as a kept tool's
+# is, so that a round given it after a stop is given the same and the host is not read again for it.
 kept = false
 
 # How much a request gives: `views` and `total` for the whole request; `item`, `items`, `text`, `recent`, `startable`,

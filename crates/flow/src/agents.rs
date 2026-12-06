@@ -2342,7 +2342,9 @@ pub struct Tool {
     /// Whether the engine keeps the text of each result of the tool in the work's records (`kept`): a tool that brings
     /// in what the store does not hold, as a run of the tests, keeps it; one whose result the engine works out from its
     /// own records, as a query of them, says `kept = false`, and the records keep only that the call was answered and
-    /// when, the round given the result holding it in its message. A file that says nothing keeps it.
+    /// when, the round given the result holding it in its message; but a call of it whose result brought in what the
+    /// store does not hold, as a view of the project's host, is kept all the same, as the engine says of that call. A
+    /// file that says nothing keeps it.
     #[serde(default = "kept")]
     pub kept: bool,
     /// The shape of a request of it.

@@ -1,7 +1,8 @@
 //! What the store keeps of a call's result, as the tool's file says: a call of a tool whose results are not kept
 //! (`kept = false`) is kept as answered, with when, and with no text of what it came to; a call of any other tool keeps
-//! its result whole, as before; a result kept before is read back as it was; and a call made again is kept with the
-//! place its new answer was taken.
+//! its result whole, as before; a result kept before is read back as it was; a call made again is kept with the place
+//! its new answer was taken; and a call whose result brought in what the records hold nowhere else keeps it, whatever
+//! its tool.
 
 use super::*;
 
@@ -94,4 +95,45 @@ fn a_call_made_again_is_kept_at_the_place_its_answer_was_taken_and_its_result_is
     assert_eq!(loaded.made_again, made);
     assert_eq!(loaded.time_of(made[0].at), again.work.time_of(made[0].at));
     assert_eq!(loaded.results.get(&query), None);
+}
+
+// A call of a tool whose results are not kept, whose result brought in what the records hold nowhere else, keeps its
+// result whole and is read back with it, the mark held in memory alone; a call of the same tool answered from the
+// records keeps none; saved again, the work adds nothing. Fails where the result of a call that brought it in is
+// dropped, which a stop of the engine would then have to read anew.
+#[test]
+fn a_call_whose_result_brought_in_what_the_records_do_not_hold_keeps_it_whatever_its_tool() {
+    let mut d = Driver::new();
+    d.wrote("request", Outsider::Person, None);
+    let effects = d.end(Came::asks(vec![tool("query"), tool("query")]));
+    let calls: Vec<HaltId> = (effects.iter())
+        .filter_map(|e| match e {
+            Effect::Halt { halt, .. } => Some(*halt),
+            _ => None,
+        })
+        .collect();
+    let brought = "what the host said".to_string();
+    d.take(Event::Brought {
+        halt: calls[0],
+        result: brought.clone(),
+    });
+    d.take(Event::Done {
+        halt: calls[1],
+        result: "rows".to_string(),
+    });
+    let db = Db::new();
+    let mut store = db.open().not_keeping_results_of(reads());
+    let work = first_work(&mut store);
+    store.save(work, &d.work).expect("the work is saved");
+    let loaded = db.open().load(work).expect("the work loads");
+    assert_eq!(
+        loaded.records.done, d.work.records.done,
+        "both calls are kept as answered"
+    );
+    assert_eq!(loaded.results.get(&calls[0]), Some(&brought));
+    assert_eq!(loaded.results.get(&calls[1]), None);
+    assert!(loaded.brought.is_empty(), "the mark is held in memory alone");
+    let kept = dump(&db.path)["results"].clone();
+    store.save(work, &d.work).expect("the work is saved again");
+    assert_eq!(dump(&db.path)["results"], kept);
 }

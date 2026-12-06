@@ -8,7 +8,7 @@
 #[macro_use]
 extern crate test_support;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use decide::run::{Failure, Limit, Unmet};
 use decide::{BlockId, CellId, HaltId, Hindrance, Records, RunId, Seq, Who};
@@ -66,6 +66,10 @@ pub struct Work {
     /// Each call that had its result and was made again, because the work did not hold its result, in order (module
     /// [`made_again`]).
     pub made_again: Vec<MadeAgain>,
+    /// The calls whose results brought in what the records hold nowhere else, as a read of the project's host does: the
+    /// records keep their text, whatever the files of their tools say of keeping results. Held in memory from the
+    /// answer on, until the text is kept; a work read from the store again holds the text itself, and none of these.
+    pub brought: BTreeSet<HaltId>,
     /// What each round that ended took, by its run and its number in the run, the first being one.
     pub spent: BTreeMap<(RunId, usize), Spent>,
     /// When each thing that happened was taken, in order: the first place given to its entries, and the time.
@@ -201,6 +205,7 @@ impl Work {
             halts,
             results,
             made_again,
+            brought,
             spent,
             moments,
             sessions,
@@ -235,6 +240,7 @@ impl Work {
             halts: halts.clone(),
             results: results.clone(),
             made_again: made_again.clone(),
+            brought: brought.clone(),
             spent: spent.clone(),
             moments: moments.clone(),
             sessions: sessions.clone(),

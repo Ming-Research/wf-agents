@@ -1,9 +1,11 @@
 //! A cell reads views of the items by the tool `look`, which the loop answers itself through what works out the views
 //! (`service::Views`), since only the loop holds the driver they are worked out from. Views that read the host of the
-//! asking work's project are worked out once the loop read the host off the loop, once for the call. The views here are
-//! the test's, which say what they were asked; the page's are tested with the page's code (crate `web`,
+//! asking work's project are worked out once the loop read the host off the loop, once for the call, and their result
+//! is kept, as it brought in what the records do not hold; a result worked out from the records alone is not. The
+//! views here are the test's, which say what they were asked; the page's are tested with the page's code (crate `web`,
 //! `routes::look`).
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -13,7 +15,7 @@ use service::{
     Act, BranchesSaid, HostBranch, HostRead, OpenPull, PullsSaid, Release, ReleaseReply, Round, RoundReply, Rounds,
     Script, Scripted,
 };
-use store::WorkNumber;
+use store::{Storage, Store, WorkNumber};
 use work::{Ask, Halt, Time, Work};
 
 use super::Recording;
@@ -121,6 +123,14 @@ impl Rounds for Hosting {
     }
 }
 
+/// The call of the tool `look` the work made, where it made one, and its result where it has one.
+fn look_made(work: &Work) -> Option<(HaltId, Option<String>)> {
+    let call = (work.halts.iter()).find_map(|(call, what)| {
+        matches!(what, Halt::Asked(Ask::Tool { name, .. }) if name == service::LOOK).then_some(*call)
+    })?;
+    Some((call, work.results.get(&call).cloned()))
+}
+
 /// The call of the tool `look` the work made, and its result where it has one.
 fn look_call(work: &Work) -> (HaltId, Option<String>) {
     let call = (work.halts.iter())
@@ -225,4 +235,93 @@ async fn a_call_of_look_whose_views_read_the_host_reads_it_once_for_the_asking_p
         branches,
     };
     assert_eq!(calls[0].4, Some(read));
+}
+
+/// What a trial whose store keeps no result of `look`, as its file says, shows of a call of `look` made by this request
+/// as the engine stops once the call has its result and starts again: the call and its result before the stop, whether
+/// the store kept that result, the work's result for the call once the work has ended, whether the call was made again,
+/// and what the views and the host were asked.
+struct Stopped {
+    call: HaltId,
+    first: String,
+    kept: Option<String>,
+    last: Option<String>,
+    made_again: bool,
+    views: Vec<Call>,
+    host: Vec<(&'static str, String)>,
+}
+
+/// The work asks `look` by this request; the engine stops once the call has its result, and starts again; the work goes
+/// on to its end.
+async fn stopped_after_the_answer(request: &str) -> Stopped {
+    let views = Arc::new(Asked::default());
+    let host = Arc::new(HostAsked::new(Ok(Some(Vec::new())), Ok(Some(Vec::new()))));
+    let forks = Forks {
+        views: Some(views.clone()),
+        host: Some(host.clone()),
+        not_kept: BTreeSet::from([service::LOOK.to_string()]),
+        ..Forks::default()
+    };
+    let mut trial = Trial::opened_by(script_asking(request), (None, None), Scripted::halts(), forks);
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.act(work, Act::Resume { why: None }).unwrap();
+    let (call, first) = loop {
+        if let Some((call, Some(result))) = look_made(&trial.work(work)) {
+            break (call, result);
+        }
+        if trial.owners_call(work).is_some() {
+            trial.let_go_on(work);
+            continue;
+        }
+        trial
+            .step()
+            .await
+            .expect("something comes before the call has its result");
+    };
+    let kept = (Store::open(&trial.path).expect("the store opens"))
+        .load(work)
+        .expect("the work loads")
+        .results
+        .get(&call)
+        .cloned();
+    trial.restart_and_lift();
+    trial.drive(work).await;
+    let ended = trial.work(work);
+    Stopped {
+        call,
+        first,
+        kept,
+        last: ended.results.get(&call).cloned(),
+        made_again: ended.made_again.iter().any(|made| made.halt == call),
+        views: views.calls.lock().expect("the calls").clone(),
+        host: host.asked(),
+    }
+}
+
+// Keeps: a call of `look` whose views read the host brought in what the records do not hold, and its result is kept
+// though the tool's file says its results are not; after a stop the round is given the same result, with no new read of
+// the host and no new working out of the views. A call whose views read only the records is not kept: after a stop it
+// is made again, the views worked out anew. Fails where a call that read the host is read again after a stop, or a call
+// worked out from the records is kept.
+#[tokio::test(start_paused = true)]
+async fn a_call_of_look_that_read_the_host_is_kept_and_given_again_after_a_stop_and_one_that_did_not_is_made_again() {
+    let read = stopped_after_the_answer(r#"[{"pulls": 0}]"#).await;
+    assert_eq!(read.kept.as_ref(), Some(&read.first), "the store keeps the result");
+    assert_eq!(read.last.as_ref(), Some(&read.first), "the same result after the stop");
+    assert!(!read.made_again, "the call {:?} is not made again", read.call);
+    assert_eq!(read.views.len(), 1, "the views are worked out once");
+    assert_eq!(read.host.len(), 2, "the host is read once: {:?}", read.host);
+    let worked_out = stopped_after_the_answer(r#"[{"items": 0}]"#).await;
+    assert_eq!(
+        worked_out.kept, None,
+        "the store keeps no result worked out from the records"
+    );
+    assert!(
+        worked_out.made_again,
+        "the call {:?} is made again after the stop",
+        worked_out.call
+    );
+    assert_eq!(worked_out.views.len(), 2, "the views are worked out again");
+    assert!(worked_out.last.is_some(), "the call has its result again");
+    assert!(worked_out.host.is_empty(), "no host is read: {:?}", worked_out.host);
 }

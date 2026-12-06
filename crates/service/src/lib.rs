@@ -293,7 +293,7 @@ pub enum Message {
     /// The time of the engine's wait, this halt of this work, has come.
     Due { work: WorkNumber, halt: HaltId },
     /// The host of the project of the work that made this call of the tool [`LOOK`] was read for its views, which the
-    /// loop works out now, as `input` asks.
+    /// loop works out now, as `input` asks: their result brought in what the engine's records do not hold, and is kept.
     HostRead {
         work: WorkNumber,
         call: HaltId,
@@ -876,7 +876,9 @@ impl Service {
                     let now = self.now()?;
                     let project = (self.driver.work(work)).and_then(|kept| kept.item.project.clone());
                     let result = views.look(&self.driver, now, (work, project.as_deref()), &input, Some(&read));
-                    let todos = self.give_event(now, work, Event::Done { halt: call, result })?;
+                    // What the host said is held by no record of the engine's: the result is kept, so that a round
+                    // given it after a stop is given the same, and the host is not read again for it.
+                    let todos = self.give_event(now, work, Event::Brought { halt: call, result })?;
                     self.hand(now, todos)?;
                 }
             }
@@ -1955,7 +1957,8 @@ impl Service {
     /// views it asks for, worked out from the driver as it stands at `now` ([`Views::look`]). Views that read the host
     /// of that project are worked out once the host was read, in a task of its own that reads it once for the call,
     /// its open pull requests and its branches side by side, and says what it read to the loop
-    /// ([`Message::HostRead`]); the call has its result then.
+    /// ([`Message::HostRead`]); the call has its result then, which is kept, as it brought in what the records do not
+    /// hold, where a result worked out from the records alone is not.
     fn views(&self, now: Time, asking: (WorkNumber, Option<&str>), call: HaltId, input: &str) -> Option<Event> {
         // default: the caller names the tool only where the carriers have what works out its views.
         let views = self.carriers.views.as_ref()?;
