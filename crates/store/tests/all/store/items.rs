@@ -284,6 +284,28 @@ fn a_work_number_is_read_back_as_it_is_written_and_no_other_text_is_one() {
     }
 }
 
+// An item's number is read back as it is written, and no other text is one.
+#[test]
+fn an_item_number_is_read_back_as_it_is_written_and_no_other_text_is_one() {
+    for number in [ItemNumber(1), ItemNumber(721), ItemNumber(u64::MAX)] {
+        assert_eq!(ItemNumber::from_written(&number.to_string()), Some(number));
+    }
+    for other in [
+        "",
+        "#",
+        "721",
+        "W721",
+        "#+721",
+        "#-1",
+        "#7 21",
+        "#721 ",
+        "##721",
+        "#18446744073709551616",
+    ] {
+        assert_eq!(ItemNumber::from_written(other), None, "{other:?}");
+    }
+}
+
 #[test]
 fn an_item_is_added_continuing_a_branch_or_a_pull_request_and_read_back_with_it_as_it_was_added() {
     let mut store = Store::in_memory().expect("the store opens");
