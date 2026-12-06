@@ -857,3 +857,6 @@ impl Words<'_> {
         lines.join("; ")
     }
 }
+
+#[cfg(test)]
+mod tests;
