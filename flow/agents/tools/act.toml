@@ -13,12 +13,12 @@ words = '''
   tools run: `{"why": "...", "acts": [...]}`. Name an item as "#721", or by the `as` an earlier `add` gave it. Each act
   is an object that names one act:
   - `{"add": "title", "as": "a", "level": "2", "flow": "engineer", "under": ["#721"], "write": {"background": "..."},
-    "tags": [...], "continues": {"branch": "..."} or {"pull": n}, "why": "...", "waits_for": [...]}`: adds the item,
-    paused; `why` is what its pause waits for.
+    "tags": [...], "continues": {"branch": "..."} or {"pull": n}, "until": "...", "waits_for": [...]}`: adds the item,
+    paused; `until` says what its pause waits for.
   - `{"change": "#n", ...}` with any of `title`, `level`, `write`, `tags`, `untags`, `depends_on`,
     `no_longer_depends_on`, `main` (an item it depends on, to be drawn under it), `continues` (`{}` for nothing) and
     `merged_outside` (the pull request that merged it).
-  - `{"pause": "#n", "why": "...", "waits_for": [...]}`, `{"resume": "#n"}`, `{"cancel": "#n"}`, `{"reopen": "#n"}`,
+  - `{"pause": "#n", "until": "...", "waits_for": [...]}`, `{"resume": "#n"}`, `{"cancel": "#n"}`, `{"reopen": "#n"}`,
     `{"follow": "#n"}`.
   - `{"remark": "#n", "question": "...", "version": n, "text": "..."}`; `{"answer_split": "#n", "question": "...",
     "version": n, "option": n}` answers only the question in which a cell asks how its work is split.
@@ -28,7 +28,7 @@ words = '''
     fault of the flow or the engine.
   - `{"observations": ["O12"], "take_into": "#n"}` or `{"observations": ["O12"], "delete": true}`: of observations no
     item has taken in.
-  - `{"close_pull": 12, "why": "..."}`: closes the pull request, saying why on it.
+  - `{"close_pull": 12, "comment": "..."}`: closes the pull request, saying `comment` on it, or else the batch's `why`.
   The result gives the number each `as` got, and what the host did of each `close_pull`; or every refusal, nothing
   being done. One batch a return.'''
 
@@ -41,7 +41,7 @@ words = '''
 # closes pull requests, once the host said what came of each, one line each, `{pull}` its number: `pull_closed`,
 # `pull_merged`, `pull_none` (the host has none of that number), `no_pulls` (the host keeps no pull requests),
 # `pull_failed` (`{why}` what the host said), or `pull_unknown` where the host said nothing of it. `comment` is what is
-# said on a pull request as it is closed, `{why}` the act's reason, or else the batch's.
+# said on a pull request as it is closed, `{comment}` the act's `comment`, or else the batch's `why`.
 # Of a batch refused: `refused` first, then each refusal: `at` of an act, `{n}` the act counted from one, `{act}` its
 # name and `{why}` why; `whole` of what the whole batch leaves. `unreadable` where the request is no batch, `{error}`
 # what the reading said; `second` where the return asked for a batch before it.
@@ -105,7 +105,7 @@ taken_in = "O{observation} is taken in by {item} already"
 cancelled = "{item} is cancelled, and an observation it took in would be lost with it"
 pull_twice = "an earlier act closes PR{pull} already"
 observation_twice = "an earlier act changes O{observation} already"
-comment = "The project's architect closed this pull request: {why}"
+comment = "The project's architect closed this pull request: {comment}"
 pull_closed = "PR{pull} is closed."
 pull_merged = "PR{pull} merged, and was not closed."
 pull_none = "Your project's host has no PR{pull}, and nothing was closed."
@@ -113,8 +113,9 @@ no_pulls = "Your project's host keeps no pull requests, so PR{pull} was not clos
 pull_failed = "PR{pull} was not closed: the host said: {why}"
 pull_unknown = "Whether PR{pull} is closed is not known: the host said nothing of it."
 
-# One request: the batch's reason, and its acts, each an object that names one act by its key, with the keys that act
-# takes.
+# One request: the batch's reason, `why`, and its acts, each an object that names one act by its key, with the keys that
+# act takes. No key of an act is named `why`: what a pause waits for is its `until`, and what is said on a pull request
+# as it is closed is its `comment`, so that each name has one meaning.
 [request]
 type = "object"
 required = ["why", "acts"]
@@ -157,13 +158,14 @@ depends_on = { type = "array", items = { type = "string" } }
 no_longer_depends_on = { type = "array", items = { type = "string" } }
 main = { type = "string" }
 merged_outside = { type = "integer" }
-why = { type = "string" }
+until = { type = "string" }
 waits_for = { type = "array", items = { type = "string" } }
 question = { type = "string" }
 version = { type = "integer" }
 option = { type = "integer" }
 after = { type = "integer" }
 text = { type = "string" }
+comment = { type = "string" }
 engine = { type = "boolean" }
 take_into = { type = "string" }
 delete = { type = "boolean" }

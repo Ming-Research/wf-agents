@@ -287,17 +287,19 @@ view is made only for what the engine works out or what `query` cannot read, nev
 The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, `follow`, `remark`, `answer_split`,
 `talk`, `observe`, `observations`, `tell`, `close_pull`.
 
-- `add` gives a title, level, flow, the item it goes under, background, tags and what it continues, and may pause it
-  with a reason and the items it waits for; an item is added paused, and a deliver item is let on by a `resume` in the
-  same batch. `change` changes the title, background, level, tags, dependencies, the main dependency, what it continues,
-  or ends it as merged outside the engine by a pull request. `resume` keeps a reason. `remark` names the question and
-  its version; `talk` names the item and the latest message read; `answer_split` answers only the engineer's question
-  named `split`; `close_pull` closes a pull request with a reason, which GitHub can undo.
+- `add` gives a title, level, flow, the item it goes under, background, tags and what it continues, and may say what
+  its pause waits for (`until`) and the items it waits for; an item is added paused, and a deliver item is let on by a
+  `resume` in the same batch. `change` changes the title, background, level, tags, dependencies, the main dependency,
+  what it continues, or ends it as merged outside the engine by a pull request. `resume` keeps a reason. `remark` names
+  the question and its version; `talk` names the item and the latest message read; `answer_split` answers only the
+  engineer's question named `split`; `close_pull` closes a pull request with a comment, which GitHub can undo.
 - An `add` may carry a label (`"as": "a"`); later acts of the batch name the new item by it, and the result says which
   number each label got.
-- The acts of a batch share one reason, which is kept as the reason of each act that keeps one; a pause also has its own
-  words on what it waits for. A batch is all done or none, and every refusal is said at once, with the engine's
-  warnings, such as an item with more open children than `items.children_warn`.
+- The acts of a batch share one reason, `why`, which is kept as the reason of each act that keeps one; a pause also has
+  its own words on what it waits for, `until`, and a pull request closed has the words said on it, `comment`, or else
+  the batch's reason. No key of an act is named `why`, so that each name has one meaning (principle
+  one-name-one-meaning). A batch is all done or none, and every refusal is said at once, with the engine's warnings,
+  such as an item with more open children than `items.children_warn`.
 - The loop carries a batch out in one step, as it does `fork`, and keeps the batch and its result under the call that
   asked for it, in the same store transaction as its changes, so that a call given again after a stop gets the same
   result and nothing is done twice (principle effects-known-as-done). A batch that closes pull requests is kept in that

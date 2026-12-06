@@ -6,8 +6,10 @@
 //! An item is named as the owner's page writes it, `#721`, or by the name an earlier add of the same batch gave its
 //! item (`"as": "a"`), and an observation as `O12`. A level and a title are checked against the installation's levels
 //! here, as a request of the page is before it reaches the loop; what the driver refuses it says in its own refusals.
-//! The words said on a pull request as it is closed are made here, of the tool's text and the act's reason, and the
-//! result of a batch that closes pull requests ends with what the host said of each ([`closed`]).
+//! The words said on a pull request as it is closed are made here, of the tool's text and the act's `comment`, or else
+//! the batch's reason, and the result of a batch that closes pull requests ends with what the host said of each
+//! ([`closed`]). No key of an act is named `why`, which is the batch's reason alone: what a pause waits for is its
+//! `until`, and what is said on a pull request is its `comment`.
 
 use std::collections::BTreeMap;
 
@@ -33,7 +35,7 @@ const ACTS: [(&str, &[&str]); 14] = [
             "write",
             "tags",
             "continues",
-            "why",
+            "until",
             "waits_for",
         ],
     ),
@@ -52,7 +54,7 @@ const ACTS: [(&str, &[&str]); 14] = [
             "merged_outside",
         ],
     ),
-    ("pause", &["why", "waits_for"]),
+    ("pause", &["until", "waits_for"]),
     ("resume", &[]),
     ("cancel", &[]),
     ("reopen", &[]),
@@ -63,7 +65,7 @@ const ACTS: [(&str, &[&str]); 14] = [
     ("tell", &["text"]),
     ("observe", &["text", "tags", "engine"]),
     ("observations", &["take_into", "delete"]),
-    ("close_pull", &["why"]),
+    ("close_pull", &["comment"]),
 ];
 
 /// The tool `act`'s words, and the levels a level and a title asked for are checked against: what the loop answers a
@@ -203,7 +205,7 @@ struct Reader<'a> {
     act: &'a Map<String, Value>,
     /// The names the adds before it gave their items.
     labels: &'a BTreeMap<String, usize>,
-    /// The batch's reason, which a pull request closed with no reason of its own is closed for.
+    /// The batch's reason, which is said on a pull request closed with no comment of its own.
     why: &'a str,
     /// The engine's project, which an observation of a fault of the flow or the engine is of.
     engine: &'a str,
@@ -305,7 +307,7 @@ impl Reader<'_> {
                     tags: self.texts("tags", faults),
                     continues: self.continues(faults).flatten(),
                     writes,
-                    why: self.optional_text("why", faults),
+                    why: self.optional_text("until", faults),
                     waits_for: self.items("waits_for", faults),
                     // The items the architect adds are followed for the owner, as the architect's rules say.
                     follow: true,
@@ -366,7 +368,7 @@ impl Reader<'_> {
                 let Some(item) = self.item(name, faults) else {
                     return acts;
                 };
-                let why = self.required_text(name, "why", faults);
+                let why = self.required_text(name, "until", faults);
                 let waits_for = self.items("waits_for", faults);
                 if let Some(why) = why {
                     acts.push(BatchAct::Pause { item, why, waits_for });
@@ -462,12 +464,12 @@ impl Reader<'_> {
             }
             "close_pull" => {
                 let pull = self.number(name, name, true, faults);
-                let why = self
-                    .optional_text("why", faults)
-                    // default: a pull request closed with no reason of its own is closed for the batch's.
+                let comment = self
+                    .optional_text("comment", faults)
+                    // default: a pull request closed with no comment of its own is closed for the batch's reason.
                     .unwrap_or_else(|| self.why.to_string());
                 if let Some(pull) = pull {
-                    let said = self.said("comment", &[("why", &why)]);
+                    let said = self.said("comment", &[("comment", &comment)]);
                     acts.push(BatchAct::ClosePull { pull, said });
                 }
             }

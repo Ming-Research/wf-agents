@@ -204,7 +204,7 @@ async fn a_second_batch_in_one_return_is_refused_and_makes_nothing() {
 async fn a_request_that_cannot_be_read_says_each_fault_and_makes_nothing() {
     let batch = concat!(
         r##"{"why": "Tidy.", "acts": [{"add": "Greet the user", "flow": "trial", "under": ["#1"]}, "##,
-        r##"{"pause": "b", "why": "Wait."}, {"resume": "#1", "follow": "#1"}, {"talk": "#1", "text": "Hello."}]}"##,
+        r##"{"pause": "b", "until": "Wait."}, {"resume": "#1", "follow": "#1"}, {"talk": "#1", "text": "Hello."}]}"##,
     );
     let mut trial = trial(script_asking(&act(batch)), None);
     let work = root(&mut trial);
@@ -226,7 +226,7 @@ async fn a_request_that_cannot_be_read_says_each_fault_and_makes_nothing() {
 async fn a_batch_the_driver_refuses_says_every_refusal_in_the_tools_words() {
     let batch = concat!(
         r##"{"why": "Tidy.", "acts": [{"change": "#2", "title": "Say goodbye politely"}, "##,
-        r##"{"pause": "#1", "why": "Wait."}]}"##,
+        r##"{"pause": "#1", "until": "Wait."}]}"##,
     );
     let mut trial = trial(script_asking(&act(batch)), None);
     let work = root(&mut trial);
@@ -274,12 +274,12 @@ async fn a_request_whose_new_acts_cannot_be_read_says_each_fault_and_makes_nothi
 }
 
 // A batch that closes a pull request is answered once the host said what came of it: the result says what the batch
-// made, then that the pull request is closed, and the host closed it once, with the act's reason said on it.
+// made, then that the pull request is closed, and the host closed it once, with the act's comment said on it.
 #[tokio::test(start_paused = true)]
 async fn a_batch_that_closes_a_pull_request_is_answered_with_what_the_host_did() {
     let batch = concat!(
         r##"{"why": "The greeting is done another way.", "acts": "##,
-        r##"[{"close_pull": 12, "why": "The new greeting replaces it."}]}"##,
+        r##"[{"close_pull": 12, "comment": "The new greeting replaces it."}]}"##,
     );
     let host = Arc::new(HostAsked::closing(Ok(PullClosed::Closed)));
     let mut trial = trial_closing(script_asking(&act(batch)), host.clone());
