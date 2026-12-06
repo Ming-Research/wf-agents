@@ -892,91 +892,103 @@ fn probe_725_how_the_copied_sleep_runs() {
         std::fs::read_to_string("/proc/loadavg")
     );
 
-    // How each way of starting the copy ends with no swap: up to 20 starts, each waited for at most 300 ms.
-    for way in ["plain", "arg0", "sleep-file", "symlink"] {
-        let mut lives = Vec::new();
-        let mut last = String::new();
-        for _ in 0..20 {
-            let (_dir, _program, mut command) = place(way);
-            let mut child = command.arg("30").spawn().unwrap();
-            let began = Instant::now();
-            let mut status = None;
-            while began.elapsed() < Duration::from_millis(300) {
-                if let Some(s) = child.try_wait().unwrap() {
-                    status = Some(s);
-                    break;
-                }
-                std::thread::sleep(Duration::from_micros(50));
-            }
-            match status {
-                Some(s) => {
-                    lives.push(began.elapsed().as_micros());
-                    last = format!("{} {:?}", ended(s), said(&mut child));
-                }
-                None => {
-                    let _ = child.kill();
-                    let s = child.wait().unwrap();
-                    last = format!("running at 300 ms; after the kill {} {:?}", ended(s), said(&mut child));
-                    break;
-                }
-            }
-        }
-        lives.sort();
-        let _ = writeln!(out, "{way}: ended by itself after (us, sorted) {lives:?}; last: {last}");
-    }
-
-    // The test as it stands on main, 20 times: when the swap and the look come after the start, and how it ended.
-    let mut looks = Vec::new();
-    for _ in 0..20 {
-        let (dir, program, mut command) = place("arg0");
-        let mut child = command.arg("30").spawn().unwrap();
-        let began = Instant::now();
-        let done = swap(&program, &new_program(dir.path()), "aaaa");
-        let swapped = began.elapsed().as_micros();
-        let alive = child.try_wait().unwrap().is_none();
-        let looked = began.elapsed().as_micros();
-        let _ = child.kill();
-        let s = child.wait().unwrap();
-        looks.push(format!(
-            "swap {swapped} us, look {looked} us, alive {alive}, {}, swap ok {}",
-            ended(s),
-            done.is_ok()
-        ));
-    }
-    let _ = writeln!(out, "the test on main:\n  {}", looks.join("\n  "));
-
-    // The copy named sleep, swapped while it runs.
-    for _ in 0..3 {
+    // The copy named sleep, swapped at once: what it says, and what its own program is after the swap.
+    for _ in 0..5 {
         let (dir, program, mut command) = place("sleep-file");
         let mut child = command.arg("30").spawn().unwrap();
         let done = swap(&program, &new_program(dir.path()), "aaaa");
-        let alive = child.try_wait().unwrap().is_none();
+        let exe = std::fs::read_link(format!("/proc/{}/exe", child.id()));
         std::thread::sleep(Duration::from_millis(200));
         let later = child.try_wait().unwrap().is_none();
         let _ = child.kill();
         let s = child.wait().unwrap();
         let _ = writeln!(
             out,
-            "named sleep, swapped: swap ok {}, alive {alive}, alive 200 ms later {later}, {}, file now {:?}",
+            "named sleep, swapped at once: swap ok {}, exe after the swap {exe:?}, alive 200 ms later {later}, {}, said {:?}",
             done.is_ok(),
             ended(s),
-            std::fs::read_to_string(&program).ok()
+            said(&mut child)
         );
     }
 
-    // `sleep 0` in each way: how it ends and how long it takes.
-    for way in ["arg0", "sleep-file"] {
+    // The copy named sleep, swapped once it has run 50 ms.
+    for _ in 0..3 {
+        let (dir, program, mut command) = place("sleep-file");
+        let mut child = command.arg("30").spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        let done = swap(&program, &new_program(dir.path()), "aaaa");
+        let exe = std::fs::read_link(format!("/proc/{}/exe", child.id()));
+        std::thread::sleep(Duration::from_millis(200));
+        let later = child.try_wait().unwrap().is_none();
+        let _ = child.kill();
+        let s = child.wait().unwrap();
+        let _ = writeln!(
+            out,
+            "named sleep, swapped after 50 ms: swap ok {}, exe after the swap {exe:?}, alive 200 ms later {later}, {}, said {:?}",
+            done.is_ok(),
+            ended(s),
+            said(&mut child)
+        );
+    }
+
+    // A copy of bash named wf-agents that says it runs, waits for a line and ends with 0, swapped once it said so.
+    let _ = writeln!(
+        out,
+        "/bin/bash: link {:?}, canonical {:?}, {} bytes",
+        std::fs::read_link("/bin/bash"),
+        std::fs::canonicalize("/bin/bash"),
+        std::fs::metadata("/bin/bash").map(|m| m.len()).unwrap_or(0)
+    );
+    let version = Command::new("/bin/bash").arg("--version").output().unwrap();
+    let _ = writeln!(
+        out,
+        "/bin/bash --version: {:?}",
+        String::from_utf8_lossy(&version.stdout).lines().next()
+    );
+    for source in ["/bin/sleep", "/bin/bash"] {
         let mut took = Vec::new();
-        let mut last = String::new();
-        for _ in 0..10 {
-            let (_dir, _program, mut command) = place(way);
+        for _ in 0..5 {
+            let dir = tempfile::tempdir().unwrap();
             let began = Instant::now();
-            let run = command.arg("0").output().unwrap();
+            std::fs::copy(source, dir.path().join("wf-agents")).unwrap();
             took.push(began.elapsed().as_micros());
-            last = format!("{} {:?}", ended(run.status), String::from_utf8_lossy(&run.stderr));
         }
         took.sort();
-        let _ = writeln!(out, "{way} sleep 0: took (us, sorted) {took:?}; last: {last}");
+        let _ = writeln!(out, "copy of {source}: took (us, sorted) {took:?}");
+    }
+    for _ in 0..20 {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("wf-agents");
+        std::fs::copy("/bin/bash", &program).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let began = Instant::now();
+        let mut child = Command::new(&program)
+            .args(["-c", "echo running; read -r line; exit 0"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut stdout, &mut line).unwrap();
+        let ready = began.elapsed().as_micros();
+        let done = swap(&program, &new_program(dir.path()), "aaaa");
+        let alive = child.try_wait().unwrap().is_none();
+        let exe = std::fs::read_link(format!("/proc/{}/exe", child.id()));
+        {
+            let mut stdin = child.stdin.take().unwrap();
+            std::io::Write::write_all(&mut stdin, b"end\n").unwrap();
+        }
+        let s = child.wait().unwrap();
+        let total = began.elapsed().as_micros();
+        let _ = writeln!(
+            out,
+            "bash: said {line:?} after {ready} us, ended after {total} us, swap ok {}, alive {alive}, exe {exe:?}, {}, stderr {:?}",
+            done.is_ok(),
+            ended(s),
+            said(&mut child)
+        );
     }
     eprintln!("{out}");
     panic!("probe of #725:\n{out}");
