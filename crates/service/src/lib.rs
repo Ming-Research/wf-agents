@@ -143,6 +143,12 @@ pub struct Service {
     adding: Arc<tokio::sync::Mutex<()>>,
     /// The usage limit of each account that stands, as last told to whoever listens: told again once it changed.
     limits: BTreeMap<String, driver::Limit>,
+    /// Each project whose main is red or could not be read, and since when, as last told to whoever listens: told again
+    /// once it changed.
+    mains: Mains,
+    /// Whether the watch of a project's main said something since whoever listens was last told: what it read may
+    /// change which mains could not be read.
+    main_looked: bool,
     /// The calls of the tool `fork` that were handed out in this process, by work and call: a fork under way, with the
     /// way to cut it where the call is withdrawn, or one that answered. A call handed out before a stop is in none.
     forking: Arc<Mutex<BTreeMap<(WorkNumber, HaltId), Forking>>>,
@@ -434,6 +440,17 @@ pub struct Acted {
     pub said: Option<u64>,
 }
 
+/// Each project whose main is red, with since when, and each whose main could not be read, with since when: what the
+/// System view's Now part says of the mains, which whoever listens is told of where it changed.
+type Mains = (Vec<(String, u64)>, Vec<(String, u64)>);
+
+/// The mains the driver says are red or could not be read now ([`Mains`]).
+fn mains_of(driver: &Driver) -> Mains {
+    let red = (driver.red_main().into_iter()).map(|red| (red.project, red.since.0));
+    let unreadable = (driver.unreadable_main().into_iter()).map(|main| (main.project, main.since.0));
+    (red.collect(), unreadable.collect())
+}
+
 /// Something happened: these works grew, an item was added where `items`, the copies of the database changed where
 /// `copies`, the accounts, their usage or their usage limits changed where `accounts`, and what an agent's round under
 /// way has come to changed where `going`, and what the engine read of a project's nightly workflows changed where
@@ -451,6 +468,9 @@ pub struct Changed {
     pub going: bool,
     /// What the engine read of a project's nightly workflows on main changed: a reading differed from the one before.
     pub nightly: bool,
+    /// Which projects' mains are red or could not be read, or since when, changed from what the last notice that said
+    /// so was told.
+    pub main: bool,
 }
 
 impl Changed {
@@ -865,10 +885,12 @@ impl Service {
             Message::MainUnreadable { project, why } => {
                 let now = self.now()?;
                 self.driver.main_unreadable(now, &project, &why);
+                self.main_looked = true;
             }
             Message::MainLine { project, read } => {
                 let now = self.now()?;
                 self.driver.main_line(now, &project, read);
+                self.main_looked = true;
             }
             Message::Due { work, halt } => {
                 // A wait withdrawn with its run has its result already, and the timer that went on is told nothing.
@@ -1024,6 +1046,7 @@ impl Service {
                         observations: false,
                         going,
                         nightly: false,
+                        main: false,
                     });
                 }
                 // A work that begins to wait for the turn on a machine, or stops, changes the stretches measurements hold
@@ -1042,6 +1065,7 @@ impl Service {
                             observations: true,
                             going: false,
                             nightly: false,
+                            main: false,
                         });
                     }
                 }
@@ -1114,6 +1138,7 @@ impl Service {
                             observations: std::mem::take(&mut self.observed),
                             going: false,
                             nightly: false,
+                            main: false,
                         });
                         return Ok(());
                     }
@@ -1150,6 +1175,7 @@ impl Service {
                             observations: false,
                             going: false,
                             nightly: false,
+                            main: false,
                         });
                         return Ok(());
                     }
@@ -1181,6 +1207,7 @@ impl Service {
                             observations: false,
                             going: false,
                             nightly: false,
+                            main: false,
                         });
                         return Ok(());
                     }
@@ -1214,6 +1241,7 @@ impl Service {
                             observations: false,
                             going: false,
                             nightly: false,
+                            main: false,
                         });
                     }
                     Err(failed) => {
@@ -1280,6 +1308,7 @@ impl Service {
                             observations: false,
                             going: false,
                             nightly: false,
+                            main: false,
                         });
                     }
                     Err(failed) => {
@@ -2254,9 +2283,16 @@ impl Service {
             accounts |= limits != self.limits;
             self.limits = limits;
         }
+        // A work's records say whether a main is red, and the watch of main whether one could be read.
+        let mut main = false;
+        if !works.is_empty() || answered || engine || std::mem::take(&mut self.main_looked) {
+            let mains = mains_of(&self.driver);
+            main = mains != self.mains;
+            self.mains = mains;
+        }
         let observations = std::mem::take(&mut self.observed);
         let items = items || std::mem::take(&mut self.acted);
-        if !works.is_empty() || items || accounts || engine || observations {
+        if !works.is_empty() || items || accounts || engine || observations || main {
             // default: nobody may be listening.
             let _ = self.changed.send(Changed {
                 works,
@@ -2266,6 +2302,7 @@ impl Service {
                 observations,
                 going: false,
                 nightly: false,
+                main,
             });
         }
     }
@@ -2281,6 +2318,7 @@ impl Service {
             observations: false,
             going: false,
             nightly: true,
+            main: false,
         });
     }
 
@@ -2295,6 +2333,7 @@ impl Service {
             observations: false,
             going: false,
             nightly: false,
+            main: false,
         });
     }
 }
@@ -2341,6 +2380,7 @@ impl Handle {
             observations: false,
             going: false,
             nightly: false,
+            main: false,
         });
     }
 
@@ -2356,6 +2396,7 @@ impl Handle {
             observations: false,
             going: false,
             nightly: false,
+            main: false,
         });
     }
 
@@ -2371,6 +2412,7 @@ impl Handle {
             observations: true,
             going: false,
             nightly: false,
+            main: false,
         });
     }
 
@@ -3141,6 +3183,8 @@ fn fork_of(
         ended,
         accounts: driver.accounts().clone(),
         limits: driver.limits(),
+        mains: mains_of(&driver),
+        main_looked: false,
         began,
         cut,
     }))

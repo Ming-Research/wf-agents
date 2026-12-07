@@ -96,14 +96,14 @@ function byProject(spent: Spent, projects: number | null): System['byProject'] {
     .sort((a, b) => b.spent.usdMicros - a.spent.usdMicros);
 }
 
-/// How the system went over these weeks, worked out from the works' fixtures, its spending split between as many
-/// projects as `projects` asks for.
 /// The span with what the engine works out of its long lists as wholes ([`wholeOf`]), as a test that changes a list of
 /// a made-up span gives it.
 export function withWhole(span: Omit<System, 'whole'>): System {
   return { ...span, whole: wholeOf(span) };
 }
 
+/// How the system went over these weeks, worked out from the works' fixtures, its spending split between as many
+/// projects as `projects` asks for.
 export function fixtureSystem(starts: number[], projects: number | null = null): System {
   const now = Date.now();
   const from = starts[0] ?? null;
@@ -210,6 +210,7 @@ export function fixtureSystem(starts: number[], projects: number | null = null):
           },
         ]
       : [],
+    leftBehind: [],
     past: [],
     underWay: [],
     waited: {

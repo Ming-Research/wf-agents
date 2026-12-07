@@ -250,6 +250,9 @@ export interface System {
   failed: FailedRound[];
   /// What ended in the span past the line of its history, the latest first.
   past: Past[];
+  /// The tries of the span whose program left processes running in its group as it ended, which were stopped, the
+  /// latest first: the view draws none of them, and counts them in `whole`.
+  leftBehind: LeftBehind[];
   /// The rounds and the calls of tools under way now, the oldest first, each with how long it has taken so far against
   /// its line.
   underWay: UnderWay[];
@@ -282,6 +285,14 @@ export interface System {
   /// What the view shows of the long lists above as wholes, worked out by the engine from them before it cut each to
   /// its first `LISTED` rows.
   whole: Whole;
+}
+
+/// A try whose program left processes running in its group as it ended: of which work and item, when, and how many.
+export interface LeftBehind {
+  work: number;
+  item: number;
+  at: number;
+  processes: number;
 }
 
 /// How many rows of each long list of the span the engine gives: the first, in the list's order, which is all the view

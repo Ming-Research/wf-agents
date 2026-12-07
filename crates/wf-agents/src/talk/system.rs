@@ -372,12 +372,9 @@ fn outside_said(system: &System, limit: usize, more: &dyn Fn(usize) -> String) -
     lines
 }
 
-/// How the system ran over the last `days`: what its rounds took, what ended past the lines of its history, the latest
-/// first, and what is under way against its own, the oldest first, each agent's round with what its calls have come to
-/// so far as `going` says it, at most `limit` of each, with how many more there are and how to see them.
-/// What is said of the rest of a list of the span that has `total` rows, of which the engine gave `listed`, the first
-/// [`LISTED`] at most, and `limit` are said: how many more there are, how to see those the engine gave, and how many it
-/// did not give; none where none is left.
+/// What is said of the rest of a list of the span that has `total` rows, of which the engine gave `listed`, its first
+/// [`LISTED`] at most, the latest first, and `limit` are said: how many more there are, and how to see those the engine
+/// gave; the earliest it did not give it counts alone, and no `--days` reaches them, the span ending now.
 fn rest_said(total: usize, listed: usize, limit: usize, days: u64) -> Option<String> {
     let shown = listed.min(limit);
     let left = total.max(listed).saturating_sub(shown);
@@ -395,12 +392,15 @@ fn rest_said(total: usize, listed: usize, limit: usize, days: u64) -> Option<Str
     let unlisted = total.saturating_sub(listed);
     if unlisted > 0 {
         said.push_str(&format!(
-            ", {unlisted} of them past the first {LISTED} the engine lists: fewer --days reach them"
+            ", the earliest {unlisted} of them past the latest {LISTED} the engine lists, and counted alone"
         ));
     }
     Some(said)
 }
 
+/// How the system ran over the last `days`: what its rounds took, what ended past the lines of its history, the latest
+/// first, and what is under way against its own, the oldest first, each agent's round with what its calls have come to
+/// so far as `going` says it, at most `limit` of each, with how many more there are and how to see them.
 fn system_said(system: &System, going: &[Going], days: u64, limit: usize) -> String {
     let mut lines = vec![format!(
         "Over the last {days} {}: {}.",
@@ -980,20 +980,20 @@ mod tests {
         );
     }
 
-    // A list the engine cut to its first `LISTED` rows says how many it did not give, and that fewer days reach them;
-    // a list it gave whole says how to see the rest as before. Fails where a cut list reads as whole.
+    // A list the engine cut to its latest `LISTED` rows says how many of the earliest it did not give, which it counts
+    // alone; a list it gave whole says how to see the rest as before. Fails where a cut list reads as whole.
     #[test]
     fn a_list_the_engine_cut_says_how_many_of_its_rows_it_did_not_give() {
         assert_eq!(
             rest_said(300, LISTED, 10, 7).as_deref(),
             Some(
-                "  And 290 more: wf-agents system --days 7 --limit 50, 250 of them past the first 50 the engine lists: \
-                 fewer --days reach them"
+                "  And 290 more: wf-agents system --days 7 --limit 50, the earliest 250 of them past the latest 50 the \
+                 engine lists, and counted alone"
             )
         );
         assert_eq!(
             rest_said(300, LISTED, 60, 7).as_deref(),
-            Some("  And 250 more, 250 of them past the first 50 the engine lists: fewer --days reach them")
+            Some("  And 250 more, the earliest 250 of them past the latest 50 the engine lists, and counted alone")
         );
         assert_eq!(
             rest_said(12, 12, 10, 7).as_deref(),

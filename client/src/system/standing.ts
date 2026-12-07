@@ -218,8 +218,7 @@ export function wholeOf(s: Omit<System, 'whole'>): Whole {
       failed: s.failed.length,
       byWork: s.byWork.length,
       past: s.past.length,
-      // The page reads no list of what was left behind, and a made-up span holds none.
-      leftBehind: 0,
+      leftBehind: s.leftBehind.length,
       sentBackItems: byItem.length,
     },
     mergedAverage: mergeAverages(s.merged),

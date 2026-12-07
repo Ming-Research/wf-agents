@@ -153,7 +153,8 @@ pub struct System {
     #[serde(default)]
     pub load: crate::load::Load,
     /// What the page shows of the long lists above as wholes, worked out from them before each is cut to its first
-    /// [`LISTED`].
+    /// [`LISTED`]. An engine from before the lists were cut gives none, and the lists whole.
+    #[serde(default)]
     pub whole: Whole,
 }
 

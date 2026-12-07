@@ -638,6 +638,41 @@ describe('the System view', () => {
     expect(s.asked.length).toBe(read + 1);
   });
 
+  // A main that turned red, could not be read or came right is said by the engine's notice, `main`, and read at once,
+  // within the minute the span is otherwise read once in, with no work changed. Fails where the Now part says a main a
+  // minute late.
+  it('reads the span at once where the engine says a main turned red or could not be read', async () => {
+    const s = sources();
+    draw(<SystemView period="week" />, s);
+    await settle();
+    const read = s.asked.length;
+    act(() => s.changed({ works: [], items: false, copies: false, accounts: false, observations: false, main: true }));
+    await settle();
+    expect(s.asked.length).toBe(read + 1);
+  });
+
+  // The engine gives the first rows of a long list with how many it has, and what the view shows of it whole: the
+  // tiles and the rest each list holds read the counts, not the rows. Fails where the view counts the rows it was given.
+  it('counts what the engine counted, not the rows it gave', async () => {
+    const s = sources();
+    s.system.loadSystem = async (weeks) => {
+      const span = fixtureSystem(weeks);
+      const counts = { ...span.whole.counts, merged: 300, added: 781, sentBack: 954, failed: 832 };
+      return { ...span, whole: { ...span.whole, counts } };
+    };
+    const { container } = draw(<SystemView period="week" />, s);
+    await settle();
+    const tile = (part_: string, label: string) =>
+      [...part(container, part_).querySelectorAll('.tile')]
+        .find((t) => t.querySelector('.label')?.textContent === label)
+        // The count itself, before what the tile says beside it.
+        ?.querySelector('.tile-value')?.firstChild?.textContent;
+    expect(tile('Produced', 'Works merged')).toBe('300');
+    expect(tile('Produced', 'Items added')).toBe('781');
+    expect(tile('Gone wrong', 'Rounds sent back')).toBe('954');
+    expect(tile('Gone wrong', 'Rounds failed')).toBe('832');
+  });
+
   it('says no rest of a round, and nothing of a stop, while no stop stands', async () => {
     const s = sources();
     const { container } = draw(<SystemView period="week" />, s);

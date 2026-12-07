@@ -138,8 +138,9 @@ export function SystemView({ period, active = true }: { period: Period; active?:
   useEffect(() => write(CHOICE_KEYS.systemPeriod, period), [period]);
   // The span is read again at most once a minute as changes come (paced.ts); at once as the view is shown again, the page
   // is seen again or the stream of changes opens again, at a week's start, and where what the Now part says may have
-  // changed: a nightly workflow was read, a stop stands or ends, or a round began or ended. While the view or the page
-  // is hidden it reads nothing, and reads once as both are shown where something changed meanwhile.
+  // changed: a nightly workflow was read, a main turned red or could not be read or came right, a stop stands or ends,
+  // or a round began or ended. While the view or the page is hidden it reads nothing, and reads once as both are shown
+  // where something changed meanwhile.
   const spanPaced = usePaced(span.read, SPAN_EVERY_MS, active);
   useOnChange(
     // default: an engine read that says no stop has none.
@@ -168,11 +169,13 @@ export function SystemView({ period, active = true }: { period: Period; active?:
   }, [engine, copies, spanPaced]);
   useChanges((changed) => {
     if (changed.copies) copies.read();
+    // What the Now part says of the nightly workflows and the mains is read at once.
+    const now = changed.nightly === true || changed.main === true;
     if (changed.items || changed.works.length > 0) {
       engine.read();
-      if (changed.nightly === true) spanPaced.runNow();
+      if (now) spanPaced.runNow();
       else spanPaced.ask();
-    } else if (changed.nightly === true) {
+    } else if (now) {
       spanPaced.runNow();
     }
   }, readAll);

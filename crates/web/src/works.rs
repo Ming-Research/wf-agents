@@ -2788,7 +2788,8 @@ pub fn warnings(crowded: &[service::Crowded]) -> Vec<String> {
 /// changed where `observations`. What an agent's round under way has come to so far changed where `going`: no work's
 /// records hold it, and a notice that holds it alone names no work and sets no other flag, so that the page's parts that
 /// read a work, the items or the engine have nothing to read for it; only `GET /api/v1/system/under-way` shows it. What the
-/// engine read of a project's nightly workflows changed where `nightly`.
+/// engine read of a project's nightly workflows changed where `nightly`, and which projects' mains are red or could not be
+/// read where `main`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Changed {
@@ -2802,6 +2803,9 @@ pub struct Changed {
     /// What the engine read of a project's nightly workflows changed. Left out where it did not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nightly: bool,
+    /// Which projects' mains are red or could not be read, or since when, changed. Left out where it did not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub main: bool,
 }
 
 /// Why something asked of the interface was refused, in words.
@@ -4979,6 +4983,7 @@ impl Changed {
             observations: changed.observations,
             going: changed.going,
             nightly: changed.nightly,
+            main: changed.main,
         }
     }
 }
