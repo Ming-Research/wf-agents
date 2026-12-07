@@ -48,3 +48,7 @@ The bar of a work that never ends reads what ran and what the engine held back f
 ### decision a-part-of-a-works-history-reads-its-own-runs-from-the-tally
 A part of a work's history, and one run, read their own runs' rounds, calls, tries, fills and sessions from where the driver keeps them, and number a version by halving its block's versions.
 - replaced: Reading every round, call, try and fill of the work for each part and each run, and counting a round's session and numbering a version over the whole work, was on main; the owner changed it, because these are read at each change, and the work of a project's root never ends.
+
+### decision a-page-reads-the-versions-of-the-blocks-it-shows-alone
+A page of a block's versions, of a cell's words or of one run reads the versions of the blocks it shows alone, not those of every block of the work.
+- replaced: Reading the versions of every block of the work through a walk of its flow for each such page was on main; the owner changed it, because these pages are read at each change, and the blocks of a work that never ends grow for as long as it runs.

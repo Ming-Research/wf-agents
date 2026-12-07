@@ -4191,10 +4191,10 @@ impl VersionsPart {
         let Some(kept) = driver.work(number) else {
             return Ok(None);
         };
-        // The versions of every block of the work, as the walk of its flow reads them.
-        let blocks = (driver.versions_of(number))
-            .ok_or_else(|| Broken(format!("the driver shows {number} and has no versions of it")))?;
         let block = BlockId::from(block);
+        // The versions of the block alone, as the walk of the work's flow reads them.
+        let blocks = (driver.versions_in(number, std::slice::from_ref(&block)))
+            .ok_or_else(|| Broken(format!("the driver shows {number} and has no versions of it")))?;
         if !blocks.contains_key(&block) && !kept.flow.blocks.contains_key(&block) {
             return Ok(None);
         }
@@ -4288,8 +4288,8 @@ impl WordsPart {
         if !driver::news::words_of(&kept).contains(&block) {
             return Ok(None);
         }
-        // The versions of every block of the work, as the walk of its flow reads them.
-        let blocks = (driver.versions_of(number))
+        // The versions of the words block alone, as the walk of the work's flow reads them.
+        let blocks = (driver.versions_in(number, std::slice::from_ref(&block)))
             .ok_or_else(|| Broken(format!("the driver shows {number} and has no versions of it")))?;
         WordsPart::in_work(kept, &blocks, &block, before, count).map(Some)
     }
@@ -4388,12 +4388,26 @@ impl RunPage {
         let Some(kept) = driver.work(number) else {
             return Ok(None);
         };
-        let blocks = (driver.versions_of(number))
+        let tally = (driver.tally(number))
+            .ok_or_else(|| Broken(format!("the driver shows {number} and has no tally of it")))?;
+        // The versions of the blocks the run can have written alone: those its finish wrote, and those whose versions
+        // are answers to questions, which the run that asked writes.
+        let finished = (tally.detail().finished.get(&RunId(run))).map(|&i| &kept.work.records.finished[i]);
+        let mut wrote: Vec<BlockId> = (finished.into_iter())
+            .flat_map(|finished| finished.writes.iter().map(|write| write.block.clone()))
+            .collect();
+        wrote.extend(
+            (kept.on.outline().into_iter())
+                .flat_map(|outline| outline.from.iter())
+                .filter(|(_, source)| source.as_str() == flow::ANSWER)
+                .map(|(block, _)| block.clone()),
+        );
+        wrote.sort();
+        wrote.dedup();
+        let blocks = (driver.versions_in(number, &wrote))
             .ok_or_else(|| Broken(format!("the driver shows {number} and has no versions of it")))?;
         let judged = driver.judged(Some(number), now);
         let misses = |runs: &[(RunId, usize)]| driver.misses_of(number, runs);
-        let tally = (driver.tally(number))
-            .ok_or_else(|| Broken(format!("the driver shows {number} and has no tally of it")))?;
         RunPage::in_work(kept, tally, &blocks, RunId(run), &misses, &judged)
     }
 
@@ -9562,6 +9576,28 @@ pub(crate) mod tests {
     // of the oldest each page gives, the pages give every version that holds something once, each page saying how many
     // come before it, and a page before the first version gives none. Fails where a page holds a version that holds
     // nothing, grows with the block, or where a version is lost, read twice or counted wrong.
+    // The versions of some blocks read alone are what the reading of every block gives of them, by the flow and with no
+    // flow alike, on a work whose blocks the owner, runs and the outside wrote. Fails where a page that reads its blocks
+    // alone shows another version, meaning or ruling than the work's whole view.
+    #[test]
+    fn a_blocks_versions_read_alone_are_what_the_reading_of_every_block_gives() {
+        let flow = asking();
+        let work = spoken_work(10);
+        let whole = decide::ruled_versions(&flow.flow, &work.records);
+        let blocks: Vec<BlockId> = whole.keys().cloned().collect();
+        assert!(blocks.len() > 1, "{blocks:?}");
+        for block in &blocks {
+            let alone = decide::ruled_versions_in(&flow.flow, &work.records, std::slice::from_ref(block));
+            assert_eq!(alone.get(block), whole.get(block), "{block}");
+        }
+        let none = BlockId::from("no_such_block");
+        assert!(decide::ruled_versions_in(&flow.flow, &work.records, std::slice::from_ref(&none)).is_empty());
+        assert_eq!(
+            decide::versions_in(&work.records, &blocks),
+            decide::versions(&work.records)
+        );
+    }
+
     #[test]
     fn a_blocks_versions_are_read_a_page_at_a_time_back_to_the_first() {
         let flow = asking();

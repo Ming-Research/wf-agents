@@ -48,7 +48,8 @@ pub use records::{
 pub use room::{Holder, Room, TurnWait, begun, comes_to_turn, keeps_turn, taking_slot};
 pub use view::{
     CellView, InputView, OpenRun, Seen, VersionView, View, Writer, latest_version, latest_written, ruled_versions,
-    seen_by, version_count, version_number, version_places, version_view, versions, view, view_in,
+    ruled_versions_in, seen_by, version_count, version_number, version_places, version_view, versions, versions_in,
+    view, view_in,
 };
 pub use walk::{
     Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, calls_line, decide,
