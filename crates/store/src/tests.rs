@@ -240,9 +240,10 @@ fn a_part_by_places_reads_by_a_search_of_an_index() {
         let searched = |(step, _): &(String, bool)| {
             step.starts_with("SEARCH ")
                 || step.contains("LIST SUBQUERY")
-                || step.starts_with("COMPOUND QUERY")
-                || step.starts_with("LEFT-MOST SUBQUERY")
-                || step.starts_with("UNION ")
+                // The runs of the rounds that began, and of those that ended, at the places, put together.
+                || step == "MERGE (UNION)"
+                || step == "LEFT"
+                || step == "RIGHT"
                 // A sort of the rows after the first terms of the order, which the index gives: those of one entry.
                 || step.starts_with("USE TEMP B-TREE FOR LAST")
                 || step.starts_with("USE TEMP B-TREE FOR RIGHT PART")
