@@ -111,7 +111,7 @@ fn calls_of(work: &Work, tool: &str) -> Vec<(HaltId, Option<String>)> {
         .filter(
             |halted| matches!(work.halts.get(&halted.halt), Some(Halt::Asked(Ask::Tool { name, .. })) if name == tool),
         )
-        .map(|halted| (halted.halt, work.results.get(&halted.halt).cloned()))
+        .map(|halted| (halted.halt, work.results.get(&halted.halt).map(|r| r.to_string())))
         .collect()
 }
 

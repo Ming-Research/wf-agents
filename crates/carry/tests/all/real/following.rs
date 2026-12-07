@@ -55,7 +55,7 @@ async fn a_new_run_of_a_work_that_follows_main_begins_in_its_directory_moved_to_
     let worktree = place.dir.display().to_string();
     let words = beside().acts.place.text;
     let said = flow::agents::fill(&words, &[("worktree", &worktree), ("commit", &first), ("main", "main")]);
-    assert_eq!(kept.contents[&(block, placed[0].at)], said);
+    assert_eq!(*kept.contents[&(block, placed[0].at)], *said);
     // Main moves by a file of the design tree, and the watch says its new head.
     std::fs::write(real.repo.join("design/later.md"), "Later.\n").expect("the file is written");
     git_in(&real.repo, &["add", "design/later.md"]);
@@ -97,7 +97,7 @@ async fn a_head_of_main_the_directory_cannot_be_moved_to_fails_the_round_before_
     real.until(|real| real.failures == 1).await;
     let run = real.run_of(work, "plan");
     let kept = real.work(work);
-    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(run, 1)) else {
+    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(run, 1)).map(|b| &**b) else {
         panic!("the plan's round did not fail: {:?}", kept.back);
     };
     assert_eq!(*failure, Failure::Other);

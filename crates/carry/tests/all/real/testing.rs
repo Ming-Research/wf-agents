@@ -205,7 +205,7 @@ async fn a_round_of_a_line_of_tests_whose_head_the_work_does_not_keep_fails_befo
     real.until(|real| real.failures == 1 || started(real)).await;
     assert!(!started(&real), "its program was started");
     let kept = real.work(work);
-    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(run, round)) else {
+    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(run, round)).map(|b| &**b) else {
         panic!("the round did not fail: {:?}\n{}", kept.back, real.standing());
     };
     assert_eq!(*failure, Failure::Other);
@@ -264,7 +264,7 @@ async fn a_round_of_a_line_of_tests_whose_branch_cannot_be_read_as_it_ends_fails
     real.until(|real| real.failures == 1).await;
     let kept = real.work(work);
     let build = real.run_of(work, "build");
-    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(build, 1)) else {
+    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(build, 1)).map(|b| &**b) else {
         panic!("the build's round did not fail: {:?}", kept.back);
     };
     assert_eq!(*failure, Failure::Other);

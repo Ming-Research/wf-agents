@@ -401,7 +401,7 @@ fn latest_main<'a>(member: &Member<'a>) -> Option<&'a str> {
     let (_, text) = (member.work.contents)
         .range((block.clone(), Seq(0))..=(block.clone(), Seq(u64::MAX)))
         .next_back()?;
-    Some(text.as_str())
+    Some(&text[..])
 }
 
 /// When the red that goes on now began, from the spans of time in which a test failed, each from its first failure to
@@ -880,7 +880,7 @@ mod tests {
 
     fn says(work: &mut Work, at: u64, text: &str) {
         work.contents
-            .insert((BlockId(MAIN_BLOCK.to_string()), Seq(at)), text.to_string());
+            .insert((BlockId(MAIN_BLOCK.to_string()), Seq(at)), text.into());
     }
 
     fn red_of(members: &[Member<'_>]) -> Option<Red> {

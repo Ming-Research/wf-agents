@@ -49,7 +49,7 @@ fn a_query_whose_result_a_stop_lost_before_the_next_round_is_made_again_and_its_
         vec![round_effect(again, "write", 1, Given::Results(vec![call]))]
     );
     assert_eq!(
-        w.work.results.get(&call).map(String::as_str),
+        w.work.results.get(&call).map(|r| &**r),
         Some("the rows as they are now")
     );
     assert_eq!(w.work.records.done.iter().filter(|d| d.halt == call).count(), 1);

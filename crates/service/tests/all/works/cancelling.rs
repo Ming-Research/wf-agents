@@ -41,7 +41,7 @@ async fn cancelling_at_the_owners_call_withdraws_it() {
     trial.until_the_owners_call(work).await;
     trial.act(work, Act::Cancel { why: None }).unwrap();
     assert_eq!(trial.decision(work), Decision::Ended(End::Cancelled));
-    assert_eq!(trial.work(work).results[&HaltId(2)], Scripted::halts().withdrawn);
+    assert_eq!(*trial.work(work).results[&HaltId(2)], *Scripted::halts().withdrawn);
     assert_eq!(
         trial.step().await,
         Some(Event::Released),
@@ -66,7 +66,7 @@ async fn cancelling_at_a_tool_withdraws_it() {
     trial.act(work, Act::Cancel { why: None }).unwrap();
     assert_eq!(trial.decision(work), Decision::Ended(End::Cancelled));
     trial.step().await.unwrap();
-    assert_eq!(trial.work(work).results[&HaltId(4)], Scripted::halts().withdrawn);
+    assert_eq!(*trial.work(work).results[&HaltId(4)], *Scripted::halts().withdrawn);
     assert_eq!(
         trial.step().await,
         Some(Event::Released),
@@ -109,5 +109,5 @@ async fn the_owners_call_withdrawn_has_the_result_the_carriers_words_give_it() {
     trial.act(work, Act::Resume { why: None }).unwrap();
     trial.until_the_owners_call(work).await;
     trial.act(work, Act::Cancel { why: None }).unwrap();
-    assert_eq!(trial.work(work).results[&HaltId(2)], halts.withdrawn);
+    assert_eq!(*trial.work(work).results[&HaltId(2)], *halts.withdrawn);
 }

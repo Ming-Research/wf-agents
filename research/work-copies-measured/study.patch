@@ -1,0 +1,680 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index a254fe859..9d998619c 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -11,7 +11,8 @@ publish = false
+ repository = "https://github.com/Ming-Research/wf-agents"
+ 
+ [workspace.lints.rust]
+-unsafe_code = "forbid"
++# On the branch of the study of a work's copies alone, the allocator that counts what a copy asks for is let in.
++unsafe_code = "deny"
+ 
+ [workspace.lints.clippy]
+ all = { level = "warn", priority = -1 }
+@@ -66,3 +67,17 @@ strip = "symbols"
+ 
+ [profile.ci.package."*"]
+ opt-level = 3
++
++# For the study of a work's copies (research/work-copies-measured.md), on its branch alone: the crates a copy of a work
++# runs in built as the release profile builds them.
++[profile.ci.package.work]
++opt-level = 3
++debug-assertions = false
++overflow-checks = false
++codegen-units = 16
++
++[profile.ci.package.decide]
++opt-level = 3
++debug-assertions = false
++overflow-checks = false
++codegen-units = 16
+diff --git a/crates/service/tests/all/works/acting.rs b/crates/service/tests/all/works/acting.rs
+index 575095d5c..3b9b67d6c 100644
+--- a/crates/service/tests/all/works/acting.rs
++++ b/crates/service/tests/all/works/acting.rs
+@@ -384,3 +384,42 @@ async fn a_close_cut_off_by_a_stop_is_made_once_and_the_call_answered_after_the_
+         "the batch waits once its call is answered"
+     );
+ }
++
++// The root of a project on the keeper's flow, whose build calls `look` and then `act` with a batch that adds an item:
++// each thing the loop took until the batch's result is in, with the copies of a work it made and what it handed out,
++// for the study of a round sharing the work (research/work-copies-measured.md), on its branch alone.
++#[tokio::test(start_paused = true)]
++async fn the_copies_of_a_work_as_its_calls_and_a_batch_are_made() {
++    use super::copies_counted::{Counted, table};
++    let batch = concat!(
++        r##"{"why": "The greeting comes first.", "acts": "##,
++        r##"[{"add": "Greet the user", "as": "a", "flow": "trial", "under": ["#1"]}]}"##,
++    );
++    let look = "{ tool = \"look\", input = '[{\"items\": 0}]' }";
++    let mut trial = trial(
++        script_asking(&format!("{look}, {}", act(batch))),
++        Some(Arc::new(Counting::default())),
++    );
++    let before = work::copies::copies();
++    let work = root(&mut trial);
++    let mut rows = vec![Counted {
++        what: "the root added and let on".to_string(),
++        copies: work::copies::copies() - before,
++        handed: 0,
++    }];
++    for _ in 0..200 {
++        let acted = calls_of(&trial.work(work), "act");
++        if acted.first().is_some_and(|(_, result)| result.is_some()) {
++            break;
++        }
++        if trial.owners_call(work).is_some() {
++            trial.let_go_on(work);
++            continue;
++        }
++        let Some(row) = trial.counted_step().await else {
++            break;
++        };
++        rows.push(row);
++    }
++    panic!("{}", table(&rows));
++}
+diff --git a/crates/service/tests/all/works/copies_counted.rs b/crates/service/tests/all/works/copies_counted.rs
+new file mode 100644
+index 000000000..e4de94ca4
+--- /dev/null
++++ b/crates/service/tests/all/works/copies_counted.rs
+@@ -0,0 +1,140 @@
++//! How many copies of a work the loop makes as it takes each thing, beside what it hands out then: for the study of a
++//! round sharing the work (`research/work-copies-measured.md`). Each test ends in a failure whose words are the counts,
++//! which is how a CI run gives them back. On the study's branch alone, in no commit of main.
++
++use engine::Event;
++use service::Act;
++use work::copies::copies;
++
++use crate::works::Trial;
++
++/// What the loop did as it took one thing: the thing, the copies of a work it made, and how many rounds, calls and
++/// lettings go it handed out.
++pub(super) struct Counted {
++    pub(super) what: String,
++    pub(super) copies: usize,
++    pub(super) handed: usize,
++}
++
++impl Trial {
++    /// How many rounds, calls and lettings go the loop handed out so far.
++    pub(super) fn handed_count(&self) -> usize {
++        self.handed.lock().expect("what was handed out").len()
++    }
++
++    /// Takes the next thing as [`Trial::step`] does, counting the copies of a work the loop made as it took it and what
++    /// it handed out then; none where nothing more comes.
++    pub(super) async fn counted_step(&mut self) -> Option<Counted> {
++        let message = self.next_message().await?;
++        let (before, handed) = (copies(), self.handed_count());
++        let event = self.taken(message);
++        Some(Counted {
++            what: name(&event),
++            copies: copies() - before,
++            handed: self.handed_count() - handed,
++        })
++    }
++}
++
++/// The name of what happened, without what it holds.
++pub(super) fn name(event: &Event) -> String {
++    let shown = format!("{event:?}");
++    shown
++        .split(|c: char| !c.is_alphanumeric())
++        .next()
++        .unwrap_or_default()
++        .to_string()
++}
++
++/// The table of what was counted, a line each.
++pub(super) fn table(rows: &[Counted]) -> String {
++    let mut said = String::from("what the loop took | copies | rounds, calls, lettings go handed out\n");
++    for row in rows {
++        said.push_str(&format!("{} | {} | {}\n", row.what, row.copies, row.handed));
++    }
++    said
++}
++
++// The trial's work let on, run until its plan's run calls the owner at its limit, and its line's session pinged twice
++// while it waits: each thing the loop took, with the copies of the work it made and what it handed out.
++#[tokio::test(start_paused = true)]
++async fn the_copies_of_a_work_as_its_rounds_are_handed_out_and_its_session_pinged() {
++    let mut trial = Trial::warm();
++    let (_, work) = trial.add("Greet the user", &[]);
++    let (before, handed) = (copies(), trial.handed_count());
++    trial.act(work, Act::Resume { why: None }).expect("the work is let on");
++    let mut rows = vec![Counted {
++        what: "the owner lets the work on".to_string(),
++        copies: copies() - before,
++        handed: trial.handed_count() - handed,
++    }];
++    let mut pings = 0;
++    for _ in 0..200 {
++        let pinged = trial.pinged().len();
++        let Some(mut row) = trial.counted_step().await else {
++            break;
++        };
++        if trial.pinged().len() > pinged {
++            row.what = format!("{}, and a ping handed out", row.what);
++            pings += 1;
++        }
++        rows.push(row);
++        if pings == 2 {
++            break;
++        }
++    }
++    panic!("{}", table(&rows));
++}
++
++// The trial's work let on and taken to its end, the owner's calls answered as they come, as `Trial::drive` takes it: the
++// copies of a work the loop made in all, against the rounds, the calls and the lettings go it handed out, each kind
++// counted, with each thing taken whose copies differ from what it handed out.
++#[tokio::test(start_paused = true)]
++async fn the_copies_of_a_work_taken_to_its_end_against_what_was_handed_out() {
++    use decide::Decision;
++
++    use crate::works::Unit;
++
++    let mut trial = Trial::open();
++    let (_, work) = trial.add("Greet the user", &[]);
++    let (before, handed) = (copies(), trial.handed_count());
++    trial.act(work, Act::Resume { why: None }).expect("the work is let on");
++    let mut differ = vec![Counted {
++        what: "the owner lets the work on".to_string(),
++        copies: copies() - before,
++        handed: trial.handed_count() - handed,
++    }];
++    for _ in 0..1_000 {
++        if matches!(trial.decision(work), Decision::Ended(_)) {
++            break;
++        }
++        if trial.owners_call(work).is_some() {
++            let (copied, handed) = (copies(), trial.handed_count());
++            trial.let_go_on(work);
++            differ.push(Counted {
++                what: "the owner lets a run go on".to_string(),
++                copies: copies() - copied,
++                handed: trial.handed_count() - handed,
++            });
++            continue;
++        }
++        let Some(row) = trial.counted_step().await else {
++            break;
++        };
++        differ.push(row);
++    }
++    let ended = trial.decision(work);
++    let total: usize = differ.iter().map(|row| row.copies).sum();
++    let steps = differ.len();
++    differ.retain(|row| row.copies != row.handed);
++    let units = trial.handed.lock().expect("what was handed out").clone();
++    let of = |kind: fn(&Unit) -> bool| units.iter().filter(|unit| kind(unit)).count();
++    let rounds = of(|unit| matches!(unit, Unit::Round(..)));
++    let calls = of(|unit| matches!(unit, Unit::Call(..)));
++    let releases = of(|unit| matches!(unit, Unit::Release(..)));
++    panic!(
++        "the work at {ended:?} after {steps} things taken: {total} copies of a work; {rounds} rounds, {calls} calls and \
++         {releases} lettings go handed out\nthe things taken whose copies differ from what they handed out:\n{}",
++        table(&differ)
++    );
++}
+diff --git a/crates/service/tests/all/works/forking.rs b/crates/service/tests/all/works/forking.rs
+index 2947dd451..6b7313c39 100644
+--- a/crates/service/tests/all/works/forking.rs
++++ b/crates/service/tests/all/works/forking.rs
+@@ -533,3 +533,24 @@ async fn forks_the_engine_ended_on_are_recorded_for_a_work_that_ended_and_for_on
+     said.sort();
+     assert_eq!(lefts, said);
+ }
++
++// A fork asked of the work's first run once the work waits for the owner, nothing else of it under way: the copies of
++// the work the loop made for it, for the study of a round sharing the work (research/work-copies-measured.md), on its
++// branch alone.
++#[tokio::test(start_paused = true)]
++async fn the_copies_of_a_work_as_a_fork_is_asked() {
++    let mut trial = Trial::warm();
++    let (_, work) = trial.add("Greet the user", &[]);
++    trial.act(work, Act::Resume { why: None }).unwrap();
++    let run = trial.first_run(work).await;
++    trial.until_the_owners_call(work).await;
++    trial.will_answer(Ok(answered(took())));
++    let before = work::copies::copies();
++    let asked = trial.fork(work, run, "Which words can be read two ways?").await;
++    let fork = work::copies::copies() - before;
++    assert!(matches!(asked, Ok(Some(Ok(_)))), "{asked:?}");
++    let before = work::copies::copies();
++    let event = trial.until_forked().await;
++    let after = work::copies::copies() - before;
++    panic!("a fork asked: {fork} copies of the work; then until its end ({event:?}): {after}");
++}
+diff --git a/crates/service/tests/all/works/mod.rs b/crates/service/tests/all/works/mod.rs
+index f5b7ba9cf..5b2db043f 100644
+--- a/crates/service/tests/all/works/mod.rs
++++ b/crates/service/tests/all/works/mod.rs
+@@ -14,6 +14,7 @@ mod asking_forks;
+ mod cancelling;
+ mod continuing;
+ mod contract;
++mod copies_counted;
+ mod dependencies;
+ mod failing;
+ mod figures;
+diff --git a/crates/work/src/copies.rs b/crates/work/src/copies.rs
+new file mode 100644
+index 000000000..7d88fb36d
+--- /dev/null
++++ b/crates/work/src/copies.rs
+@@ -0,0 +1,24 @@
++//! The copies of a work made in this process, counted: a field of [`crate::Work`] that each copy of a work copies, so
++//! that a test reads how many copies a step, a round, a ping, a call or a fork makes. For the study of a round sharing
++//! the work (`research/work-copies-measured.md`); in no commit of main.
++
++use std::sync::atomic::{AtomicUsize, Ordering};
++
++/// How many copies of a work this process made.
++static COPIES: AtomicUsize = AtomicUsize::new(0);
++
++/// The mark each work holds, whose copy counts one copy of the work.
++#[derive(Debug, Default, PartialEq, Eq)]
++pub struct Copies;
++
++impl Clone for Copies {
++    fn clone(&self) -> Self {
++        COPIES.fetch_add(1, Ordering::Relaxed);
++        Copies
++    }
++}
++
++/// How many copies of a work this process made so far.
++pub fn copies() -> usize {
++    COPIES.load(Ordering::Relaxed)
++}
+diff --git a/crates/work/src/lib.rs b/crates/work/src/lib.rs
+index 55cb42b74..59a3f0453 100644
+--- a/crates/work/src/lib.rs
++++ b/crates/work/src/lib.rs
+@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
+ 
+ pub mod began_on;
+ pub mod conversation;
++pub mod copies;
+ pub mod filled;
+ pub mod flows;
+ pub mod gave;
+@@ -46,6 +47,8 @@ pub use timed::{Reading, Short, ShortHow, ShortOfTime, Source, Timed};
+ /// Everything kept of one work.
+ #[derive(Clone, Debug, Default, PartialEq, Eq)]
+ pub struct Work {
++    /// The mark whose copy counts a copy of the work ([`copies`]).
++    pub copies: copies::Copies,
+     /// What the deciding code reads.
+     pub records: Records,
+     /// The content of each version of each block; the version is named by the place of the entry that wrote it.
+@@ -211,6 +214,7 @@ impl Work {
+     /// it is carried over; the work's own records are not copied, for they are not the ones asked for.
+     pub fn on_records(&self, records: Records) -> Work {
+         let Work {
++            copies,
+             records: _,
+             contents,
+             given,
+@@ -247,6 +251,7 @@ impl Work {
+             acted,
+         } = self;
+         Work {
++            copies: copies.clone(),
+             records,
+             contents: contents.clone(),
+             given: given.clone(),
+diff --git a/crates/work/tests/all/copies_measured.rs b/crates/work/tests/all/copies_measured.rs
+new file mode 100644
+index 000000000..d8bb6b72b
+--- /dev/null
++++ b/crates/work/tests/all/copies_measured.rs
+@@ -0,0 +1,331 @@
++//! What a copy of a work costs, in time and in bytes, for works of 1,000, 10,000 and 100,000 entries of their records,
++//! made as the largest work of the owner's store is made, against what sharing it costs: for the study of a round
++//! sharing the work (`research/work-copies-measured.md`). It is put into the tests of the crate `work` on the study's
++//! branch, which builds the crates `work` and `decide` as the release profile builds them, and ends in a failure whose
++//! words are the numbers, which is how a CI run gives them back. It is in no commit of main.
++
++#![allow(
++    unsafe_code,
++    reason = "the allocator that counts what a copy asks for, on the study's branch alone"
++)]
++
++use std::alloc::{GlobalAlloc, Layout, System};
++use std::collections::BTreeMap;
++use std::sync::Arc;
++use std::sync::atomic::{AtomicUsize, Ordering};
++use std::time::Instant;
++
++use decide::{
++    BlockId, CellId, Done, Finished, HaltId, Halted, Outsider, Returned, Round, RunId, Seq, Started, Write, Written,
++};
++use work::{Ask, Back, Given, Halt, Handed, Measured, Measures, Moment, Pinged, Ran, RanOn, Spent, Time, Took, Work};
++
++/// The bytes this process asked the allocator for, and how many times.
++static BYTES: AtomicUsize = AtomicUsize::new(0);
++static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
++
++/// The system's allocator, counting what is asked of it.
++struct Counting;
++
++unsafe impl GlobalAlloc for Counting {
++    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++        BYTES.fetch_add(layout.size(), Ordering::Relaxed);
++        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
++        unsafe { System.alloc(layout) }
++    }
++
++    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
++        unsafe { System.dealloc(ptr, layout) }
++    }
++
++    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
++        BYTES.fetch_add(new_size.saturating_sub(layout.size()), Ordering::Relaxed);
++        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
++        unsafe { System.realloc(ptr, layout, new_size) }
++    }
++}
++
++#[global_allocator]
++static ALLOCATOR: Counting = Counting;
++
++/// A text of this many bytes.
++fn text(bytes: usize, seed: usize) -> String {
++    let mut text = format!("{seed} ");
++    while text.len() < bytes {
++        text.push_str("the work's text, as a round writes it; ");
++    }
++    text.truncate(bytes);
++    text
++}
++
++/// A work of about `entries` entries of its records, made round by round as the largest work of the owner's store
++/// (#672 on 2026-12-07): for each round, a start, the round, a try and its measures, its spend and what came back of it
++/// (a return that hands in a text of 3,062 bytes), what it was given, its finish writing a text of 2,427 bytes and
++/// dealing with the block that ran it; six rounds in ten a call made, its result (3,085 bytes) and its done; a version
++/// written from outside, and a second in three rounds of ten (2,427 bytes each); a keep-warm ping in one round of
++/// eight; and a moment for each entry of the records. About 6.5 entries of the records a round, as there.
++fn work_of(entries: usize) -> Work {
++    let mut work = Work::default();
++    let mut place = 0u64;
++    let mut next = |work: &mut Work| {
++        place += 1;
++        work.moments.push(Moment {
++            from: Seq(place),
++            at: Time(1_800_000_000_000 + 1_000 * place),
++            launch: None,
++        });
++        Seq(place)
++    };
++    let (request, notes) = (BlockId::from("request"), BlockId::from("notes"));
++    let rounds = entries * 10 / 65;
++    for k in 0..rounds {
++        let run = RunId(k as u64 + 1);
++        let at = next(&mut work);
++        work.records.started.push(Started {
++            run,
++            cell: CellId::from("K1"),
++            at,
++            because: Vec::new(),
++            basis: BTreeMap::from([
++                (request.clone(), Some(Seq(at.0.saturating_sub(2)))),
++                (notes.clone(), None),
++            ]),
++        });
++        let at = next(&mut work);
++        work.records.rounds.push(Round { run, at });
++        work.ran.push(Ran {
++            at,
++            run,
++            round: 1,
++            attempt: 1,
++            on: RanOn {
++                program: "claude".to_string(),
++                level: "2".to_string(),
++                model: "opus".to_string(),
++                effort: None,
++                directory: None,
++                account: None,
++            },
++        });
++        work.measured.push(Measured {
++            at,
++            run,
++            round: 1,
++            attempt: 1,
++            measures: Measures {
++                model_calls: 3,
++                added: 2_000,
++                first_context: Some(40_000),
++                given: 8_000,
++                received: true,
++                ..Measures::default()
++            },
++        });
++        if k % 10 < 6 {
++            let halt = HaltId(k as u64 + 1);
++            let at = next(&mut work);
++            work.records.halted.push(Halted {
++                halt,
++                run,
++                on: None,
++                at,
++            });
++            work.halts.insert(
++                halt,
++                Halt::Asked(Ask::Tool {
++                    name: "look".to_string(),
++                    input: text(200, k),
++                }),
++            );
++            let at = next(&mut work);
++            work.records.done.push(Done { halt, at });
++            work.results.insert(halt, text(3_085, k));
++        }
++        let at = next(&mut work);
++        work.records.returned.push(Returned {
++            run,
++            at,
++            calls_line: None,
++        });
++        work.spent.insert(
++            (run, 1),
++            Spent {
++                took: Took {
++                    usd_micros: 50_000,
++                    uncached_tokens: 1_000,
++                    cached_tokens: 40_000,
++                    output_tokens: 2_000,
++                    ..Took::NOTHING
++                },
++                context_tokens: Some(42_000),
++                ..Spent::NOTHING
++            },
++        );
++        work.back.insert(
++            (run, 1),
++            Back::Returned {
++                dealt_with: vec![request.clone()],
++                handed: vec![Handed {
++                    block: notes.clone(),
++                    content: text(3_062, k),
++                    matters: true,
++                    value: None,
++                }],
++                asks: Vec::new(),
++                found: Vec::new(),
++                said: Default::default(),
++                engine: Vec::new(),
++                waits_for: None,
++                read: Vec::new(),
++                seen: Vec::new(),
++                protected: Default::default(),
++                expected: Default::default(),
++            },
++        );
++        work.given.insert((run, 1), Given::Task);
++        let at = next(&mut work);
++        work.records.finished.push(Finished {
++            run,
++            at,
++            writes: vec![Write {
++                block: notes.clone(),
++                meaning_unchanged: false,
++                value: None,
++                empty: false,
++            }],
++            dealt_with: Some(vec![request.clone()]),
++            waits_for: None,
++        });
++        work.contents.insert((notes.clone(), at), text(2_427, k));
++        for _ in 0..(1 + usize::from(k % 10 < 3)) {
++            let at = next(&mut work);
++            work.records.written.push(Written {
++                block: request.clone(),
++                by: Outsider::Outside,
++                matters: true,
++                value: None,
++                empty: false,
++                said_to: None,
++                at,
++            });
++            work.contents.insert((request.clone(), at), text(2_427, k + 1));
++        }
++        if k % 8 == 0 {
++            let at = next(&mut work);
++            work.pinged.push(Pinged {
++                at,
++                line: "keeper".to_string(),
++                session: 0,
++                spent: Spent::NOTHING,
++                failed: None,
++            });
++        }
++    }
++    work
++}
++
++/// How many entries the work's records hold.
++fn entries_of(work: &Work) -> usize {
++    let r = &work.records;
++    r.started.len()
++        + r.rounds.len()
++        + r.returned.len()
++        + r.halted.len()
++        + r.done.len()
++        + r.finished.len()
++        + r.written.len()
++}
++
++/// The median of these times, in milliseconds.
++fn median(mut times: Vec<f64>) -> f64 {
++    times.sort_by(f64::total_cmp);
++    times[times.len() / 2]
++}
++
++/// What copying with `copy` costs: the median time of `repeats` copies, and of dropping them, in milliseconds; and the
++/// bytes and the allocations one copy asks for.
++fn cost<T>(repeats: usize, copy: impl Fn() -> T) -> (f64, f64, usize, usize) {
++    let (bytes, allocations) = (BYTES.load(Ordering::Relaxed), ALLOCATIONS.load(Ordering::Relaxed));
++    let first = copy();
++    let bytes = BYTES.load(Ordering::Relaxed) - bytes;
++    let allocations = ALLOCATIONS.load(Ordering::Relaxed) - allocations;
++    drop(first);
++    let (mut copies, mut drops) = (Vec::new(), Vec::new());
++    for _ in 0..repeats {
++        let began = Instant::now();
++        let copied = copy();
++        copies.push(began.elapsed().as_secs_f64() * 1_000.0);
++        let began = Instant::now();
++        drop(copied);
++        drops.push(began.elapsed().as_secs_f64() * 1_000.0);
++    }
++    (median(copies), median(drops), bytes, allocations)
++}
++
++#[test]
++fn what_a_copy_of_a_work_costs_against_sharing_it() {
++    let mut said = String::from(
++        "entries | rounds | copy ms | drop ms | MB | allocations | records ms (MB) | contents ms (MB) | back ms (MB) | \
++         results ms (MB) | the rest ms (MB) | texts shared: contents, back, results ms (MB) | Arc ns\n",
++    );
++    for (entries, repeats) in [(1_000, 21), (10_000, 11), (100_000, 5)] {
++        let work = work_of(entries);
++        let (copy, dropped, bytes, allocations) = cost(repeats, || work.clone());
++        let mb = |bytes: usize| bytes as f64 / 1_048_576.0;
++        let part = |(ms, _, bytes, _): (f64, f64, usize, usize)| format!("{ms:.3} ({:.1})", mb(bytes));
++        let records = part(cost(repeats, || work.records.clone()));
++        let contents = part(cost(repeats, || work.contents.clone()));
++        let back = part(cost(repeats, || work.back.clone()));
++        let results = part(cost(repeats, || work.results.clone()));
++        // The rest that this work holds: its moments, tries, measures, spends, what its rounds were given, its calls
++        // and its pings.
++        let rest = part(cost(repeats, || {
++            (
++                work.moments.clone(),
++                work.ran.clone(),
++                work.measured.clone(),
++                work.spent.clone(),
++                work.given.clone(),
++                work.halts.clone(),
++                work.pinged.clone(),
++            )
++        }));
++        // The same maps with their texts shared: each version's content, each return and each result held once, behind
++        // a pointer a copy only counts.
++        let contents_shared: BTreeMap<(BlockId, Seq), Arc<str>> = (work.contents.iter())
++            .map(|(key, text)| (key.clone(), Arc::from(text.as_str())))
++            .collect();
++        let back_shared: BTreeMap<(RunId, usize), Arc<Back>> = (work.back.iter())
++            .map(|(key, back)| (*key, Arc::new(back.clone())))
++            .collect();
++        let results_shared: BTreeMap<HaltId, Arc<str>> = (work.results.iter())
++            .map(|(key, text)| (*key, Arc::from(text.as_str())))
++            .collect();
++        let texts_shared = part(cost(repeats, || {
++            (contents_shared.clone(), back_shared.clone(), results_shared.clone())
++        }));
++        let shared = Arc::new(work.clone());
++        let began = Instant::now();
++        for _ in 0..1_000_000 {
++            std::hint::black_box(Arc::clone(std::hint::black_box(&shared)));
++        }
++        let arc_ns = began.elapsed().as_secs_f64() * 1_000.0;
++        writeln_of(
++            &mut said,
++            format!(
++                "{} | {} | {copy:.3} | {dropped:.3} | {:.1} | {allocations} | {records} | {contents} | {back} | {results} | \
++                 {rest} | {texts_shared} | {arc_ns:.1}",
++                entries_of(&work),
++                work.records.rounds.len(),
++                mb(bytes),
++            ),
++        );
++    }
++    panic!("{said}");
++}
++
++/// Adds a line to what is said.
++fn writeln_of(said: &mut String, line: String) {
++    said.push_str(&line);
++    said.push('\n');
++}
+diff --git a/crates/work/tests/all/main.rs b/crates/work/tests/all/main.rs
+index 7cb54285c..45df69d95 100644
+--- a/crates/work/tests/all/main.rs
++++ b/crates/work/tests/all/main.rs
+@@ -5,4 +5,5 @@
+ #[macro_use]
+ extern crate test_support;
+ 
++mod copies_measured;
+ mod launches;

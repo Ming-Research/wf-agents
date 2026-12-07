@@ -176,7 +176,7 @@ pub fn held_waits(work: &Work, now: Time) -> Vec<(Time, Time, Went)> {
             failure: Failure::Held,
             hindrance: Some(hindrance),
             ..
-        } = back
+        } = &**back
         else {
             continue;
         };
@@ -336,7 +336,7 @@ fn since_reading(
             failure: Failure::Held,
             hindrance: Some(hindrance),
             ..
-        }) = work.back.get(&(run, number))
+        }) = work.back.get(&(run, number)).map(|back| &**back)
         else {
             continue;
         };
@@ -2318,8 +2318,8 @@ mod tests {
             hindrance: Some(Hindrance { obstacle, retry: None }),
         };
         work.back = BTreeMap::from([
-            ((RunId(2), 1), held_back(Obstacle::NoRunner)),
-            ((RunId(3), 1), held_back(Obstacle::Network)),
+            ((RunId(2), 1), std::sync::Arc::new(held_back(Obstacle::NoRunner))),
+            ((RunId(3), 1), std::sync::Arc::new(held_back(Obstacle::Network))),
         ])
         .into();
         work.moments = [
@@ -2794,7 +2794,8 @@ mod tests {
                         obstacle: Obstacle::NoRunner,
                         retry: None,
                     }),
-                },
+                }
+                .into(),
             );
             if day + 1 < days {
                 let again = at(&mut work, start + 24 * hour - hour);

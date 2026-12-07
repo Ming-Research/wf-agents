@@ -33,6 +33,7 @@ import {
   fixtureVersion,
   fixtureWork,
 } from './fixtures';
+import { runPageOf } from './pages';
 import { type Source, SourceContext } from './source';
 import { WorkScreen } from './WorkView';
 
@@ -42,6 +43,7 @@ const source: Source = {
   loadProjects: async () => fixtureProjects(),
   loadWork: async (n) => fixtureWork(n),
   loadVersion: async (n, block, number) => fixtureVersion(n, block, number),
+  loadRun: async (n, run) => runPageOf(fixtureWork(n), run),
   loadRound: async (n, run, round) => fixtureRound(n, run, round),
   loadTold: async (n, run, round) => fixtureTold(n, run, round),
   loadDoing: async (n, run, round) => fixtureDoing(n, run, round),

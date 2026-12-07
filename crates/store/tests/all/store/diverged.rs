@@ -154,7 +154,7 @@ fn changes() -> Vec<Change> {
             let ((block, at), content) = (w.contents.iter_mut())
                 .find(|((_, at), _)| *at == latest)
                 .expect("a content");
-            content.push_str(", changed");
+            *content = format!("{content}, changed").into();
             let entry = Entry::Version {
                 block: block.clone(),
                 at: *at,
@@ -172,10 +172,10 @@ fn changes() -> Vec<Change> {
         },
         |w| {
             let (run, round) = change_last(&mut w.back, |back| {
-                *back = match back {
+                *back = std::sync::Arc::new(match &**back {
                     Back::Asked(_) => Back::HandedIn(vec![]),
                     Back::HandedIn(_) | Back::Failed { .. } | Back::Returned { .. } => Back::Asked(vec![]),
-                }
+                })
             });
             ("back", Entry::Round { run, round })
         },
@@ -184,7 +184,7 @@ fn changes() -> Vec<Change> {
             ("halts", Entry::Halt(call))
         },
         |w| {
-            let call = change_last(&mut w.results, |result| result.push_str(", changed"));
+            let call = change_last(&mut w.results, |result| *result = format!("{result}, changed").into());
             ("results", Entry::Halt(call))
         },
         |w| {

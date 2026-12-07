@@ -1142,7 +1142,7 @@ pub fn runs(work: &Work, called: &str, texts: &Texts, tool: Option<&Tool>) -> Ve
         .map(|(i, (call, input))| {
             // default: the engine writes a call's `done` and its result in one step (`Event::Done`), and a result may
             // be empty, which is a result; the missing words of the report are refused by `texts.must`.
-            let result = work.results.get(&call).map(String::as_str).unwrap_or_default();
+            let result = work.results.get(&call).map(|r| &**r).unwrap_or_default();
             let result = match tool {
                 None => result.trim_end().to_string(),
                 Some(tool) => {
@@ -1878,7 +1878,7 @@ mod tests {
                 halt: HaltId(call),
                 at: Seq(n as u64 + 1),
             });
-            work.results.insert(HaltId(call), result.to_string());
+            work.results.insert(HaltId(call), result.into());
         }
         let texts = Texts(vec![
             ("call".to_string(), "#{n} {request}: {result}".to_string()),
@@ -1920,7 +1920,7 @@ mod tests {
                 halt: HaltId(call),
                 at: Seq(n as u64 + 10),
             });
-            work.results.insert(HaltId(call), result.to_string());
+            work.results.insert(HaltId(call), result.into());
         }
         assert_eq!(
             runs(&work, FORK, &texts, None),

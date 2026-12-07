@@ -44,7 +44,7 @@ fn done(real: &mut Real, name: &str, what: AccountAct) {
 
 /// Why the work's first round that failed failed, and of what kind; none where none has.
 fn failed(real: &Real, work: store::WorkNumber) -> Option<(String, Failure)> {
-    (real.work(work).back.values()).find_map(|back| match back {
+    (real.work(work).back.values()).find_map(|back| match &**back {
         Back::Failed { why, failure, .. } => Some((why.clone(), *failure)),
         _ => None,
     })

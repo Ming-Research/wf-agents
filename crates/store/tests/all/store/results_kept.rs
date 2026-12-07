@@ -130,7 +130,7 @@ fn a_call_whose_result_brought_in_what_the_records_do_not_hold_keeps_it_whatever
         loaded.records.done, d.work.records.done,
         "both calls are kept as answered"
     );
-    assert_eq!(loaded.results.get(&calls[0]), Some(&brought));
+    assert_eq!(loaded.results.get(&calls[0]).map(|r| &**r), Some(brought.as_str()));
     assert_eq!(loaded.results.get(&calls[1]), None);
     assert!(loaded.brought.is_empty(), "the mark is held in memory alone");
     let kept = dump(&db.path)["results"].clone();

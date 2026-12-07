@@ -174,6 +174,7 @@ impl Records {
     pub(crate) fn with_index<T>(&self, read: impl FnOnce(&Index, &Checked<'_>, u64) -> T) -> T {
         let taken = self.index.slot().take();
         let (kept, caught) = brought_up(taken, self);
+        super::count_entries(caught);
         let checked = Checked {
             kept: &kept.checked,
             records: self,
@@ -190,6 +191,12 @@ impl Records {
             // default: a run no round of which began has begun and ended none.
             (index.runs.runs.get(&run)).map_or((0, 0), |at| (at.rounds.len(), at.returns.len()))
         })
+    }
+
+    /// The runs that started and have neither finished nor been abandoned, in the order of their names, as the index
+    /// kept of the records finds them.
+    pub fn open_runs(&self) -> Vec<RunId> {
+        self.with_index(|index, _, _| index.runs.open.clone())
     }
 
     /// Whether the run started and has neither finished nor been abandoned.

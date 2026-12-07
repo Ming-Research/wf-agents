@@ -1136,7 +1136,12 @@ impl Driver {
                     Some(started.cell.to_string())
                 });
                 let said = observed.and_then(|(observing, observed)| {
-                    match observing.work.back.get(&(observed.run, observed.round)) {
+                    match observing
+                        .work
+                        .back
+                        .get(&(observed.run, observed.round))
+                        .map(|back| &**back)
+                    {
                         Some(work::Back::Returned { said, .. }) => {
                             let text = said.observations.get(observed.n.checked_sub(1)?)?;
                             Some(first_words(text))

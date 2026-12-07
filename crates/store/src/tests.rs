@@ -158,7 +158,7 @@ fn call(work: &mut Work, n: u64) {
     let input = format!("the call {n}");
     let name = "search".to_string();
     work.halts.insert(halt, Halt::Asked(Ask::Tool { name, input }));
-    work.results.insert(halt, format!("the result of {n}"));
+    work.results.insert(halt, format!("the result of {n}").into());
     work.records.written.push(Written {
         block: "request".into(),
         by: Outsider::Person,
@@ -169,7 +169,7 @@ fn call(work: &mut Work, n: u64) {
         at: Seq(at + 1),
     });
     work.contents
-        .insert(("request".into(), Seq(at + 1)), format!("the request, {n}"));
+        .insert(("request".into(), Seq(at + 1)), format!("the request, {n}").into());
 }
 
 /// The steps SQLite ran for the reads, run since each was last taken out: each is taken out, which counts them.

@@ -2879,7 +2879,7 @@ pub fn dependencies_text(flow: &Compiled, work: &Work) -> Option<String> {
     let block = dependencies_block(flow)?;
     let versions = decide::versions(&work.records);
     let at = versions.get(block)?.last()?.at;
-    work.contents.get(&(block.clone(), at)).cloned()
+    work.contents.get(&(block.clone(), at)).map(|c| c.to_string())
 }
 
 /// The items a dependencies block's text names, by their numbers.
@@ -3099,7 +3099,7 @@ pub fn block(name: &str) -> BlockId {
 /// the engine paused it after the round began, as for its failure or its going over the budget, and no letting on came
 /// after the round's beginning.
 pub fn failure_paused(work: &Work, run: RunId, number: usize) -> bool {
-    if number == 0 || !matches!(work.back.get(&(run, number)), Some(Back::Failed { .. })) {
+    if number == 0 || !matches!(work.back.get(&(run, number)).map(|b| &**b), Some(Back::Failed { .. })) {
         return false;
     }
     let r = &work.records;

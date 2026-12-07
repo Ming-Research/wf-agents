@@ -222,7 +222,7 @@ fn written(blocks: &[(&str, &str)]) -> Work {
             empty: false,
             at,
         });
-        work.contents.insert(((*block).into(), at), (*content).to_string());
+        work.contents.insert(((*block).into(), at), (*content).into());
     }
     work
 }
@@ -798,7 +798,7 @@ fn merging(head: &str) -> Round {
         empty: false,
         at,
     });
-    kept.contents.insert(("head".into(), at), head.to_string());
+    kept.contents.insert(("head".into(), at), head.to_string().into());
     Round {
         work: WORK,
         flow: flow.clone(),
@@ -904,7 +904,7 @@ fn merging_checked(checked: &str) -> Round {
         waits_for: None,
     });
     let said = fill(&words.first, &[("commit", checked)]);
-    kept.contents.insert(("passed".into(), at), said);
+    kept.contents.insert(("passed".into(), at), said.into());
     round.kept = Arc::new(kept);
     round
 }
@@ -1154,7 +1154,8 @@ fn after_failures(mut round: Round, failures: usize) -> Round {
                     failure: decide::run::Failure::Passing,
                     resets: None,
                     hindrance: None,
-                },
+                }
+                .into(),
             );
         }
     }

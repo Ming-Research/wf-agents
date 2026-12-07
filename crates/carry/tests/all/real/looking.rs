@@ -16,7 +16,7 @@ fn found(real: &Real, work: WorkNumber) -> Vec<(String, bool)> {
     (versions.into_iter())
         .map(|v| {
             (
-                kept.contents[&(block.clone(), v.at)].clone(),
+                kept.contents[&(block.clone(), v.at)].to_string(),
                 matches!(v.by, Writer::Run(_)),
             )
         })

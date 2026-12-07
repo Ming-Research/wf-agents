@@ -98,7 +98,7 @@ import {
   type WorkPage,
 } from '../works-api';
 import { CallsTook, type Got, Loaded, Parts, Strip, useNow, useWanted } from '../works/marks';
-import { type HistoryRow, placeSteps, sessionsBegun, standingRun } from '../works/placing';
+import { type HistoryRow, placeSteps, standingRun } from '../works/placing';
 import { type Reader, readerOf, useSource } from '../works/source';
 import { StepTab } from '../works/StepPanel';
 import { UsageTab } from '../works/Usage';
@@ -606,16 +606,13 @@ function ItemView({
   const work = item.work;
   const read = pageIn(page);
   const send = (what: Act) => act(work.number, what);
-  // What Step and Usage read of the work: the rows of its history and the sessions each run began, and its contents,
-  // each read once.
+  // What Step and Usage read of the work: the rows of its history, and its contents, each read once.
   const source = useSource();
   const reader = useMemo(() => readerOf(source, work.number), [source, work.number]);
   const rows = useMemo(() => (read === null ? [] : placeSteps(read)), [read]);
   // The data the card of the version the work runs on names, each as the window draws it now (`cardData`); an item not
   // read yet has none.
   const data = useMemo(() => (read === null ? [] : cardData(read)), [read]);
-  // default: an item not read yet has no steps, so no session begun.
-  const sessions = useMemo(() => sessionsBegun(read?.steps ?? []), [read]);
   const standing = read === null ? null : standingRun(read);
   // The run the owner opened from the rounds on the Item tab, by its row's key, which Step shows until the page
   // chooses another row.
@@ -1702,8 +1699,10 @@ function ItemView({
           <Progress w={work} />
         </ItemLine>
         <WorkLine w={work} page={read} />
-        {/* default: a work with no batch is in none. */}
-        {!ended(work) && <Acts paused={work.paused === 'owner' || (work.batch ?? null) !== null} act={send} />}
+        {!ended(work) && (
+          // default: a work with no batch is in none.
+          <Acts work={work.number} paused={work.paused === 'owner' || (work.batch ?? null) !== null} act={send} />
+        )}
         <StopCards work={work} act={send} />
         <div className="drawer-body">
           <div className="cw-tabs">
@@ -1719,7 +1718,7 @@ function ItemView({
             read === null ? (
               <WorkNotRead page={page} />
             ) : (
-              <StepTab page={read} row={stepRow} sessions={sessions} reader={reader} shown={open} />
+              <StepTab page={read} row={stepRow} reader={reader} shown={open} />
             )
           ) : tab === 'usage' ? (
             read === null ? <WorkNotRead page={page} /> : <UsageTab page={read} />
@@ -1959,11 +1958,17 @@ function WorkLine({ w, page }: { w: Summary; page: WorkPage | null }) {
 
 /// What the owner does to a work that goes on: start it or pause it, with one switch, named the owner's own pause, whose
 /// pressed choice says whether that pause holds it, the engine's being let on from its card alone; cancel it, once they
-/// confirm and say why. While one is under way, none takes effect.
-function Acts({ paused, act }: { paused: boolean; act: (what: Act) => Promise<unknown> }) {
+/// confirm and say why. While one is under way, none takes effect. Why it is cancelled is kept as it is typed, by the
+/// work, until the cancel is sent (principle typed-words-are-kept).
+function Acts({ work, paused, act }: { work: number; paused: boolean; act: (what: Act) => Promise<unknown> }) {
   const { waiting, refused, send } = useSending(act);
   const [asking, setAsking] = useState(false);
-  const [why, setWhy] = useState('');
+  const key = cancelKey(work);
+  const [why, setWhy] = useState(() => readDraft(key));
+  const say = (text: string) => {
+    setWhy(text);
+    writeDraft(key, text);
+  };
   return (
     <div className="acts cw-acts">
       {/* Going on and paused exclude each other, so they are one switch that shows which the work is in: pressing the
@@ -1994,7 +1999,10 @@ function Acts({ paused, act }: { paused: boolean; act: (what: Act) => Promise<un
           ready={why.trim() !== ''}
           onAnswer={(yes) => {
             setAsking(false);
-            if (yes) void send({ kind: 'cancel', why: why.trim() });
+            if (!yes) return;
+            void send({ kind: 'cancel', why: why.trim() }).then((done) => {
+              if (done !== null) say('');
+            });
           }}
         >
           <p>{CANCEL_DOES}.</p>
@@ -2003,7 +2011,7 @@ function Acts({ paused, act }: { paused: boolean; act: (what: Act) => Promise<un
             aria-label="Why it is cancelled"
             placeholder={CANCEL_WHY}
             value={why}
-            onChange={(e) => setWhy(e.target.value)}
+            onChange={(e) => say(e.target.value)}
           />
         </Confirm>
       )}
@@ -2091,6 +2099,9 @@ function WaitButton({ wait, waiting, send }: { wait: Wait; waiting: boolean; sen
 
 /// Where a draft of a message is kept, so that it is not lost when the panel shows another item.
 const draftKey = (work: number, block: string) => `wf-agents.console-message.${work}.${block}`;
+
+/// Where why a work is to be cancelled is kept while it is typed.
+const cancelKey = (work: number) => `wf-agents.console-cancel.${work}`;
 
 function readDraft(key: string): string {
   try {

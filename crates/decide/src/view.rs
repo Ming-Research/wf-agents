@@ -289,6 +289,12 @@ pub fn latest_version(records: &Records, block: &BlockId, before: Option<Seq>) -
     latest
 }
 
+/// The place of the block's latest version a person or the outside wrote, where one did, as the index kept of the records
+/// finds it: of a block no run writes, its latest version.
+pub fn latest_written(records: &Records, block: &BlockId) -> Option<Seq> {
+    records.with_index(|index, _, _| index.latest_written(block))
+}
+
 /// How many versions the block has, as [`versions`] counts them, read through the index of the records with no reading
 /// of the versions.
 pub fn version_count(records: &Records, block: &BlockId) -> usize {

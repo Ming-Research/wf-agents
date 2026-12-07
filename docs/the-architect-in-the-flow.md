@@ -400,7 +400,10 @@ is given are in the data's table above; the page's are in part 2.
   numbers its rows in.
 - The run guard's history: what each round of the work adds to the history of the lines, and what the work spent in
   all, is worked out once as the round comes back and kept, not read again from every round at each step (decision
-  a-rounds-history-is-worked-out-once-as-it-ends). What is kept grows by a few entries for each round, in memory, for as
+  a-rounds-history-is-worked-out-once-as-it-ends). So is what it tells its line's session: each step reads from it, as
+  it reads the work before the walk, whether a line begins a new session, what its session was begun on and last
+  held, the round a line tries again, and whether the round that ended missed its session's cache; the page reads the
+  misses of a part of the history from it too. What is kept grows by a few entries for each round, in memory, for as
   long as the engine's process runs; the store keeps none of it.
 - Tool results: a tool's result is kept whole only where it brings in what the store does not hold (`run_tests`,
   `fork`), as decision a-tools-result-is-kept-whole-and-given-cut says. What the engine works out from its own records
@@ -409,6 +412,11 @@ is given are in the data's table above; the page's are in part 2.
   root's work does not grow in memory for as long as it lives; the page reads it from the message of the round it was
   given in. The result of `act` is kept: it says what its batch made, or every refusal, as they stood when the
   batch was made, which no later reading of the records gives, and a call whose result was not kept would be made again.
+- A copy of the work: each round, call, ping, release and fork the engine hands out is given a copy of the work, which
+  it holds while it runs. Each text of the work (the content of a version, what a round handed back, the result of a
+  call) is held once and shared by the copies, so a copy copies no text. The records and the rest of the work are
+  still copied, in proportion to the work's entries. `research/work-copies-measured.md` gives the numbers before and
+  after, and why this way was taken.
 - How fast the store grows for an architect is measured on the test installation before the real one.
 - The flow's limits count within one run or one row of runs, never over the work's life: a return sent back three times
   in a run, a cell's runs in a row that only ask for calls, and three of K1's runs in a row that each ask P1 for a

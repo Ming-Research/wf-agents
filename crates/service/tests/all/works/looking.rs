@@ -198,7 +198,7 @@ fn look_made(work: &Work) -> Option<(HaltId, Option<String>)> {
     let call = (work.halts.iter()).find_map(|(call, what)| {
         matches!(what, Halt::Asked(Ask::Tool { name, .. }) if name == service::LOOK).then_some(*call)
     })?;
-    Some((call, work.results.get(&call).cloned()))
+    Some((call, work.results.get(&call).map(|r| r.to_string())))
 }
 
 /// The call of the tool `look` the work made, and its result where it has one.
@@ -208,7 +208,7 @@ fn look_call(work: &Work) -> (HaltId, Option<String>) {
             matches!(what, Halt::Asked(Ask::Tool { name, .. }) if name == service::LOOK).then_some(*call)
         })
         .expect("the work asked for the tool look");
-    (call, work.results.get(&call).cloned())
+    (call, work.results.get(&call).map(|r| r.to_string()))
 }
 
 // Reads: a cell's call of `look` is answered by the loop through the views, at once and once, with the request as the
@@ -353,7 +353,7 @@ async fn stopped_after_the_answer(request: &str) -> Stopped {
         .expect("the work loads")
         .results
         .get(&call)
-        .cloned();
+        .map(|r| r.to_string());
     trial.restart_and_lift();
     trial.drive(work).await;
     let ended = trial.work(work);
@@ -361,7 +361,7 @@ async fn stopped_after_the_answer(request: &str) -> Stopped {
         call,
         first,
         kept,
-        last: ended.results.get(&call).cloned(),
+        last: ended.results.get(&call).map(|r| r.to_string()),
         made_again: ended.made_again.iter().any(|made| made.halt == call),
         views: views.calls.lock().expect("the calls").clone(),
         host: host.asked(),

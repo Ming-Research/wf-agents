@@ -99,7 +99,7 @@ async fn at_its_limit() -> (Trial, store::WorkNumber, HaltId) {
 async fn a_run_at_its_limit_is_let_go_on_with_the_engines_own_result() {
     let (mut trial, work, call) = at_its_limit().await;
     trial.act(work, Act::GoOn { halt: call }).unwrap();
-    assert_eq!(trial.work(work).results[&call], GO_ON);
+    assert_eq!(*trial.work(work).results[&call], *GO_ON);
     // Let go on, its next round begins.
     assert!(matches!(trial.decision(work), Decision::Busy { .. }));
 }
@@ -148,7 +148,7 @@ async fn a_run_let_go_on_is_not_let_go_on_a_second_time_and_a_call_there_is_none
         Err(Refusal::NotAtItsLimit(nowhere))
     );
     assert_eq!(trial.work(work).records.done.len(), done);
-    assert_eq!(trial.work(work).results[&call], GO_ON);
+    assert_eq!(*trial.work(work).results[&call], *GO_ON);
 }
 
 /// The trial's script with the review objecting to each of the first three builds: the build goes round twice, and the

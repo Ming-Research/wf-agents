@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { type Heard, REOPEN_MS, type Stream, listen } from './changes';
+import { type Heard, REOPEN_MS, type Stream, listen, listenShared } from './changes';
 
 /// A stand-in for the browser's `EventSource`: the test opens it, sends on it, cuts it or gives it up.
 class Fake implements Stream {
@@ -136,5 +136,41 @@ describe('the stream of changes', () => {
     const again = opened();
     again.stop();
     expect(again.streams[0].closed).toBe(true);
+  });
+
+  // An install starts the engine again, which cuts the stream: each time the page's one stream opens, the first time
+  // too, the page checks that the engine serves the page it runs, each check its listeners name once, however many
+  // name it. Fails where an opening is not checked, and so a page left open across an install reads answers its code
+  // does not know, or where a listener's check is dropped or run twice.
+  it('checks the page the engine serves each time the shared stream opens, the first time too, each check once', () => {
+    const streams: Fake[] = [];
+    vi.stubGlobal(
+      'EventSource',
+      class extends Fake {
+        constructor() {
+          super();
+          streams.push(this);
+        }
+      },
+    );
+    const check = vi.fn(() => Promise.resolve(false));
+    const other = vi.fn(() => Promise.resolve(false));
+    const stops = [
+      listenShared(() => undefined, check),
+      listenShared(() => undefined, check),
+      listenShared(() => undefined, other),
+    ];
+    try {
+      expect(streams).toHaveLength(1);
+      streams[0].open();
+      expect([check.mock.calls.length, other.mock.calls.length]).toEqual([1, 1]);
+      streams[0].cut(false);
+      expect([check.mock.calls.length, other.mock.calls.length]).toEqual([1, 1]);
+      streams[0].open();
+      expect([check.mock.calls.length, other.mock.calls.length]).toEqual([2, 2]);
+    } finally {
+      stops.forEach((stop) => stop());
+      vi.unstubAllGlobals();
+    }
   });
 });

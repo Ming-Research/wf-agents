@@ -12,7 +12,8 @@ import { mocksShown } from './mock-data';
 import { Button, Switch } from './parts';
 import type { Engine as EngineState, EngineAct, Items } from './works-api';
 import { useStreamLost } from './changes';
-import { clock } from './works/words';
+import { useStillOld } from './served';
+import { SERVED_WORDS, clock } from './works/words';
 import { useChanges, useItems, useReading, useSource } from './works/source';
 
 /// The sum of these numbers.
@@ -50,6 +51,11 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
   // Why the engine refused the act the owner sent last, or why it could not be sent; none once another is sent.
   const [refused, setRefused] = useState<string | null>(null);
   const lost = useStreamLost();
+  // A tab that runs a page older than the engine's, which it could not bring by itself, says so beside how the engine
+  // stands (principle nothing-passes-for-normal).
+  const old = useStillOld()
+    ? <span className="failed small" title={SERVED_WORDS.why}>{SERVED_WORDS.old}</span>
+    : null;
   // How many works go on and how many stand paused together, by who pressed; with the mocks, made-up ones.
   // default: no items read yet counts no works, and the line says `Reading` or `Offline` in its place.
   const everyone = items?.items.length ?? 0;
@@ -100,6 +106,7 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
           <span className={failed === null && !lost ? 'engine-dot engine-dot-paused' : 'engine-dot engine-dot-off'} />
           <span className="engine-words">{failed === null && !lost ? 'Reading' : 'Offline'}</span>
         </span>
+        {old}
       </div>
     );
   }
@@ -134,6 +141,7 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
         <span className={`engine-dot engine-dot-${dot}`} />
         <span className="engine-words">{words}</span>
       </span>
+      {old}
       {(mocks || real !== null) && (
         <>
           {going > 0 && (
