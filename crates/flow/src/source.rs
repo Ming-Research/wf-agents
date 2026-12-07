@@ -280,10 +280,6 @@ pub struct FlowFile {
 /// card names it by [`CardPart::MARK`] and a word, and names no other part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CardPart {
-    /// What the work does now: the round under way and what it deals with, or what the work waits for.
-    Now,
-    /// The rounds the work ran, each with what it did.
-    Rounds,
     /// What the work did: its runs that did something, newest first, each with what woke it and what it did.
     Did,
     /// The item's talk between the owner and the architect.
@@ -292,7 +288,13 @@ pub enum CardPart {
 
 impl CardPart {
     /// Every part, in the order of their names.
-    pub const ALL: [CardPart; 4] = [CardPart::Now, CardPart::Rounds, CardPart::Did, CardPart::Talk];
+    pub const ALL: [CardPart; 2] = [CardPart::Did, CardPart::Talk];
+
+    /// The names of the parts a card could name before that the page shows no more: what the work does now (`@now`),
+    /// whose round and state the window's head says, and every round it ran (`@rounds`), which what it did took the
+    /// place of. An outline kept while a card named one reads it as naming nothing, so that the work it was kept for
+    /// still reads (principle the-past-as-it-ran); a flow that names one now is refused, as any name of no part is.
+    pub const RETIRED: [&str; 2] = ["@now", "@rounds"];
 
     /// What a name on the card begins with where it names a part: one that begins with it is read as a part, never as
     /// a datum.
@@ -301,8 +303,6 @@ impl CardPart {
     /// The part's name, as the card writes it.
     pub fn name(self) -> &'static str {
         match self {
-            CardPart::Now => "@now",
-            CardPart::Rounds => "@rounds",
             CardPart::Did => "@did",
             CardPart::Talk => "@talk",
         }

@@ -344,6 +344,26 @@ fn an_outline_keeps_a_section_of_its_card_as_its_table() {
     );
 }
 
+// A card kept while it could name what the work does now and every round it ran, parts the page shows no more, reads
+// each of those names as naming nothing, and the rest as it was kept, so that the work it was kept for still reads;
+// what the work did is a part. Fails where a kept outline that names a part shown no more is refused, or the name is
+// read as a datum.
+#[test]
+fn an_outline_kept_while_its_card_named_parts_shown_no_more_reads_them_as_naming_nothing() {
+    let kept = r#"{"name": "architect", "cells": [], "card": ["@now", "@rounds", "policy", "@did", "@talk"]}"#;
+    let outline: Outline = serde_json::from_str(kept).expect("an outline that names a part shown no more reads");
+    assert_eq!(
+        outline.card,
+        [
+            CardEntry::Datum(BlockId::from("policy")),
+            CardEntry::Part(CardPart::Did),
+            CardEntry::Part(CardPart::Talk)
+        ]
+    );
+    assert_eq!(CardPart::named("@now"), None);
+    assert_eq!(CardPart::named("@rounds"), None);
+}
+
 // A version kept before its cells said whether a finished run of them ends a work ran as the engine then read every
 // flow: its last cell ended the work. It is read so still, whatever its last cell is (principle the-past-as-it-ran). A
 // version kept since says it of each cell, and is read by what it says: by the cell it marks, wherever that stands, and
