@@ -65,7 +65,7 @@ impl Part {
     /// What the work of this number adds: each cell's id, and whether an act of the engine's own carries it out, as the
     /// flow installed of its flow's name says, read through `reading` for a work on an earlier version, and none for a
     /// work on no version kept, whose cells no flow tells; its rounds that are history being `samples`, as the run
-    /// guard takes them ([`crate::history::samples`]).
+    /// guard takes them ([`crate::history::Tally::samples`]).
     pub fn of(
         number: WorkNumber,
         compiled: Option<&Compiled>,

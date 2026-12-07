@@ -859,15 +859,15 @@ struct Held {
     /// Whether no cell of the work will write what it waits for, as the walk decides ([`Decision::Stalled`]): worked
     /// out with how it stands, and read by what the architect of its project watches ([`watched`]).
     stalled: bool,
-    /// The work's rounds that are history, which later rounds of every work on its flow are judged by. Worked out
-    /// again each time the work grows.
-    samples: Vec<history::Sample>,
+    /// What the work's rounds come to, each worked out once as it comes back: its rounds that are history, which later
+    /// rounds of every work on its flow are judged by; its rounds that came back, which the line a round of an engine
+    /// act is stopped at is drawn from ([`history::act_line`]); and what it spent and how long its rounds took in all,
+    /// which the works of its flow are judged by. Caught up each time the work grows, and started over where its records
+    /// are read again ([`history::Tally`]).
+    tally: history::Tally,
     /// The work's rows of runs that each asked for calls and dealt with nothing, which the limit of calls of every work
     /// on its flow is drawn from ([`history::calls_line`]). Worked out again each time the work grows.
     streaks: Vec<history::Streaked>,
-    /// The work's rounds that came back, with how long each took, which the line a round of an engine act is stopped at
-    /// is drawn from ([`history::act_line`]). Worked out again each time the work grows.
-    act_rounds: Vec<history::ActRound>,
     /// How the work stands as to the turn of its project to check and merge. Worked out again each time the work grows.
     turned: Turned,
     /// The work's rounds as the waits every work shares read them, on the version it is on ([`outage::Rounds`]). Worked
@@ -3106,7 +3106,7 @@ impl Driver {
     pub fn history(&self, flow: &str) -> Vec<history::Sample> {
         (self.works.values())
             .filter(|held| held.head.flow == flow)
-            .flat_map(|held| held.samples.iter().cloned())
+            .flat_map(|held| held.tally.samples().iter().cloned())
             .collect()
     }
 
@@ -3183,8 +3183,8 @@ impl Driver {
         // What the flow's other works have come to in all, which a work is judged by as each of its rounds ends.
         let others: Vec<(f64, f64)> = (self.works.iter())
             .filter(|(number, other)| **number != work && other.head.flow == held.head.flow)
-            .filter(|(_, other)| !history::has_unpriced(&other.work))
-            .map(|(_, other)| history::totals(&other.work))
+            .filter(|(_, other)| !other.tally.unpriced())
+            .map(|(_, other)| other.tally.totals())
             .filter(|(spent, _)| *spent > 0.0)
             .collect();
         let spent: Vec<f64> = others.iter().map(|(spent, _)| *spent).collect();
@@ -3209,7 +3209,7 @@ impl Driver {
         let (policy, held) = (self.policy.as_ref()?, self.works.get(&work)?);
         let rounds: Vec<&history::ActRound> = (self.works.values())
             .filter(|other| other.head.flow == held.head.flow)
-            .flat_map(|other| other.act_rounds.iter())
+            .flat_map(|other| other.tally.act_rounds().iter())
             .collect();
         history::act_line(&rounds, cell, policy.samples)
     }
@@ -5116,9 +5116,8 @@ impl Held {
             work,
             standing: Standing::Going,
             stalled: false,
-            samples: Vec::new(),
+            tally: history::Tally::default(),
             streaks: Vec::new(),
-            act_rounds: Vec::new(),
             turned: Turned::default(),
             rounds: outage::Rounds::default(),
             warm: Vec::new(),
@@ -5136,6 +5135,8 @@ impl Held {
     fn hold_at_fault(&mut self, kept: Work, policy: Option<&Policy>) {
         self.stored = kept.results.keys().copied().collect();
         self.work = kept;
+        self.tally = history::Tally::default();
+        self.tally_up(policy);
         self.standing = Standing::AtFault;
         self.stalled = false;
         self.turned.clear();
@@ -5178,22 +5179,47 @@ impl Held {
             compiled,
             self.on.reading(),
             &self.work,
-            &self.samples,
+            self.tally.samples(),
             model_of,
         )
     }
 
-    /// Works out again how the work stands, its rounds that are history, its rounds as the waits every work shares
-    /// read them, the sessions it keeps warm and what it adds to the judgments of its flow, as it grew, and gives it a
-    /// new revision: how it stands by its end alone where no flow decides it now.
+    /// Catches the tally of the work's rounds up with its records ([`history::Tally`]): each round's line as the
+    /// version the work is on tells it, its cell as it is on the flow installed, through the renumberings since for a
+    /// work on an earlier version, and none for a work on no version kept, whose rounds are history of the flow's alone;
+    /// its model by the name the policy gives it. The policy is set only as the driver opens, so the names it gives do
+    /// not change under a tally.
+    fn tally_up(&mut self, policy: Option<&Policy>) {
+        let (flow, on, work) = (&*self.flow, &self.on, &self.work);
+        let version = match on {
+            On::Installed { version, .. } | On::Earlier { version, .. } => Some(version.as_str()),
+            On::NotKept { .. } => None,
+        };
+        let by = (version, work.readings.len());
+        let now = |cell: &CellId| cell_now(flow, on, cell);
+        match on {
+            On::Installed { .. } => {
+                let line_of = |cell: &CellId| (flow.cells.iter()).find(|c| c.id == *cell).and_then(|c| c.line.clone());
+                self.tally.catch_up(by, work, &line_of, &now, model_of(policy));
+            }
+            On::Earlier { outline, .. } => {
+                let line_of = |cell: &CellId| outline.cell(cell).and_then(|c| c.line.clone());
+                self.tally.catch_up(by, work, &line_of, &now, model_of(policy));
+            }
+            On::NotKept { .. } => self.tally.catch_up(by, work, &|_| None, &|_| None, model_of(policy)),
+        }
+    }
+
+    /// Works out again how the work stands, its rounds as the waits every work shares read them, the sessions it keeps
+    /// warm and what it adds to the judgments of its flow, and catches up the tally of its rounds, as it grew, and gives
+    /// it a new revision: how it stands by its end alone where no flow decides it now.
     fn update(&mut self, policy: Option<&Policy>) -> Result<(), Refused> {
         (self.standing, self.stalled) = match self.on.end() {
             Some(end) => (Standing::Ended(end), false),
             None => standing_of(&self.flow, &self.work),
         };
-        self.samples = samples_of(&self.flow, &self.on, &self.work, model_of(policy));
+        self.tally_up(policy);
         self.streaks = history::streaks_read(&self.work, &|cell| cell_now(&self.flow, &self.on, cell));
-        self.act_rounds = history::act_rounds_read(&self.work, &|cell| cell_now(&self.flow, &self.on, cell));
         self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work)?;
         if self.on.installed() {
             self.turned
@@ -5212,7 +5238,8 @@ impl Held {
     fn warm_again(&mut self, policy: Option<&Policy>) {
         self.warm = match policy {
             Some(policy) if self.standing == Standing::Going => {
-                warm::of_records(&self.flow, self.head.number, &self.work, &self.item, policy)
+                let spent = self.tally.totals().0;
+                warm::of_records(&self.flow, self.head.number, &self.work, &self.item, policy, spent)
             }
             _ => Vec::new(),
         };
@@ -5391,6 +5418,7 @@ fn reload(store: &mut dyn Storage, held: &mut Held, policy: Option<&Policy>) -> 
     kept.read_through(&held.work.readings);
     held.stored = kept.results.keys().copied().collect();
     held.work = kept;
+    held.tally = history::Tally::default();
     held.update(policy).map_err(StepFailed::Refused)?;
     Ok(())
 }
@@ -5641,9 +5669,6 @@ fn wake_of(outage: &Outage, looked: Option<(Time, bool)>) -> Option<(Time, bool)
     }
 }
 
-/// The rounds of the work that are history ([`history::samples`]), as the version it is on tells each round's line, and
-/// each round's cell as it is on the flow installed: through the renumberings since, for a work on an earlier version,
-/// and none, for a work on no version kept, whose rounds are history of the flow's alone.
 /// The model a try ran on, by the name its program gives the model, as the policy says ([`Policy::model_of`]); without
 /// a policy, by the name the try recorded.
 fn model_of(policy: Option<&Policy>) -> prices::ModelOf<'_> {
@@ -5669,17 +5694,6 @@ fn cell_now(flow: &Compiled, on: &On, cell: &CellId) -> Option<CellId> {
             flow.flow.place(&now).map(|_| now)
         }
         On::NotKept { .. } => None,
-    }
-}
-
-fn samples_of(flow: &Compiled, on: &On, work: &Work, model_of: prices::ModelOf<'_>) -> Vec<history::Sample> {
-    match on {
-        On::Installed { .. } => history::samples(flow, work, model_of),
-        On::Earlier { outline, .. } => {
-            let line_of = |cell: &CellId| outline.cell(cell).and_then(|c| c.line.clone());
-            history::samples_read(work, &line_of, &|cell| cell_now(flow, on, cell), model_of)
-        }
-        On::NotKept { .. } => history::samples_read(work, &|_| None, &|_| None, model_of),
     }
 }
 

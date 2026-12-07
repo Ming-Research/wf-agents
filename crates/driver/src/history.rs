@@ -11,6 +11,12 @@
 //! nothing is usual and only a history of nothing at all gives no line; and with fewer there too, it is not judged. A
 //! round that went past the lines of a signal that stops a round, stopped or let run, never enters the history: what
 //! nothing explained never becomes the measure of what is usual, which it would raise for good.
+//!
+//! What a work adds to the history is worked out once for each round, as the round comes back, and kept with the work
+//! for as long as the driver holds it ([`Tally`]): a step of a work reads the entries it added, not the work's whole
+//! history.
+
+use std::collections::BTreeMap;
 
 use decide::run::Failure;
 use decide::{CellId, RunId};
@@ -169,17 +175,13 @@ pub struct Sample {
     pub before: Option<u64>,
 }
 
-/// The rounds of a work that are history: those that ended and whose carrier said what their calls came to, at least
-/// one, but for those the run guard stopped; each one's model by the name `model_of` gives it.
-pub fn samples(flow: &Compiled, work: &Work, model_of: ModelOf<'_>) -> Vec<Sample> {
-    let line_of = |cell: &CellId| (flow.cells.iter()).find(|c| c.id == *cell).and_then(|c| c.line.clone());
-    samples_read(work, &line_of, &|cell| Some(cell.clone()), model_of)
-}
-
-/// The rounds of a work that are history ([`samples`]), the line of each round's cell as `line_of` tells it, of the
-/// version the work ran on, its cell as `now` reads it on the flow installed, and its model by the name `model_of`
-/// gives it.
-pub fn samples_read(
+/// The rounds of a work that are history, read from the whole of its records: those that ended and whose carrier said
+/// what their calls came to, at least one, but for those the run guard stopped; the line of each round's cell as
+/// `line_of` tells it, of the version the work ran on, its cell as `now` reads it on the flow installed, and its model by
+/// the name `model_of` gives it. The driver reads them from its [`Tally`] of the work, which works each round out once;
+/// this reading of the whole is what the tests hold the tally to.
+#[cfg(test)]
+pub(crate) fn samples_read(
     work: &Work,
     line_of: &dyn Fn(&CellId) -> Option<String>,
     now: &dyn Fn(&CellId) -> Option<CellId>,
@@ -242,6 +244,437 @@ pub fn samples_read(
     out
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many entries the tallies read on this thread ([`Tally::catch_up`]): of the starts, the rounds, the returns,
+    /// the tries and the pings as they catch up, of the measures and the tries of a round as it is worked out, and of
+    /// the contexts of a session looked at for the prompt before a round. What a test of what one more round costs reads.
+    static TALLY_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts entries a tally read ([`TALLY_READ`]).
+#[cfg(test)]
+fn count_read(entries: usize) {
+    TALLY_READ.with(|read| read.set(read.get() + entries));
+}
+
+/// Counts nothing outside the tests.
+#[cfg(not(test))]
+fn count_read(_: usize) {}
+
+/// How far a list was read: how many of its entries, and the place of the last of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ListRead {
+    len: usize,
+    last: Option<decide::Seq>,
+}
+
+impl ListRead {
+    /// The list read to its end as it is now.
+    fn of<T>(list: &[T], at: impl Fn(&T) -> decide::Seq) -> ListRead {
+        ListRead {
+            len: list.len(),
+            last: list.last().map(at),
+        }
+    }
+
+    /// Whether the list goes on from where it was read: it is no shorter, and its entry at the last position read is
+    /// still at the same place. An entry changed before that position, keeping its place, is not seen here.
+    fn goes_on<T>(&self, list: &[T], at: impl Fn(&T) -> decide::Seq) -> bool {
+        match self.len.checked_sub(1) {
+            None => true,
+            Some(last) => list.get(last).map(at) == self.last,
+        }
+    }
+}
+
+/// How far each list a tally reads was read.
+#[derive(Clone, Debug, Default)]
+struct ListsRead {
+    moments: ListRead,
+    started: ListRead,
+    rounds: ListRead,
+    returned: ListRead,
+    ran: ListRead,
+    measured: ListRead,
+    sessions: ListRead,
+    pinged: ListRead,
+    forked: ListRead,
+}
+
+/// What the rounds of a line's session of one number worked out so far, and its pings read so far, say of the context
+/// the session held: what a later round of the session reads of the context it held before it ([`last_prompt_by`]).
+/// Each list is kept in the order of its places, whatever order the work's lists hold them in, so that a search by
+/// halving finds what came before a place.
+#[derive(Clone, Debug, Default)]
+struct SessionContexts {
+    /// Where the earliest of its rounds that put its message into the session began ([`work::sessions::wrote_into`]):
+    /// a round that began after it does not begin the session.
+    first_writer: Option<decide::Seq>,
+    /// Of its rounds that told the context they ended with: where each came back, that context, and where it began, in
+    /// the order of where they came back and then of the context.
+    rounds: Vec<(decide::Seq, u64, decide::Seq)>,
+    /// Of its pings that told the context they ended with: where each was recorded, and that context, in that order.
+    pings: Vec<(decide::Seq, u64)>,
+}
+
+/// What the rounds of one work come to, as far as its records were read ([`Tally::catch_up`]): its rounds that are
+/// history ([`Sample`]), its rounds that came back of an act ([`ActRound`]), what it spent in all and how long its rounds
+/// took in all ([`totals`]), and whether a cost of it is not known. A round is worked out once, when both its beginning
+/// and its return have been read: the engine records the round's spend and what came back of it with its return, and its
+/// tries and measures while it is under way, so nothing later changes what it comes to. So one more round reads one
+/// more round, whatever the work's history.
+///
+/// What a later entry could change of a round worked out starts the tally over, from the first entry, which gives what
+/// the reading of the whole gives: another version of the flow the work is on or another reading of its records, a list
+/// that no longer goes on from its last entry read, an entry placed at or before one read before, and a round that came
+/// back after a round that began after it and was worked out before. None of them happens to the records the engine
+/// writes, whose entries each take the next place, of which one round is under way at a time.
+///
+/// Two changes it does not see: an entry changed before the last one read of its list, keeping its place, and a spend,
+/// measures or what came back of a round changed after the round was worked out. No path of the engine makes either:
+/// it only adds entries; a reading renames entries before a place, and comes with another count of readings; and what
+/// the driver drops from memory is the text of results ([`work::Work::given_for_good`]), which the tally does not read.
+#[derive(Clone, Debug, Default)]
+pub struct Tally {
+    /// What it was read by: the version of its flow the work was on, none where none was kept, and how many readings
+    /// the work's records were read through.
+    by: Option<(Option<String>, usize)>,
+    /// How far each list was read.
+    read: ListsRead,
+    /// The latest place of the entries read.
+    latest: Option<decide::Seq>,
+    /// The cell of each run, by its first start.
+    cells: BTreeMap<RunId, CellId>,
+    /// Where each round of each run began, in order, with the round's position in the list of rounds.
+    began: BTreeMap<RunId, Vec<(usize, decide::Seq)>>,
+    /// Where each round of each run came back, in order.
+    returns: BTreeMap<RunId, Vec<decide::Seq>>,
+    /// The position of the latest try of each round, by its run and number, in the list of tries.
+    tries: BTreeMap<(RunId, usize), usize>,
+    /// The position of the latest measures of each round, by its run and number, in the list of measures.
+    measures: BTreeMap<(RunId, usize), usize>,
+    /// The places of each line's sessions with an id of their own, in the order of their places.
+    own: BTreeMap<String, Vec<decide::Seq>>,
+    /// What each line's session of each number held, as its rounds and pings told it.
+    contexts: BTreeMap<(String, u32), SessionContexts>,
+    /// The position in the list of rounds of the latest round worked out.
+    worked: Option<usize>,
+    samples: Vec<Sample>,
+    act_rounds: Vec<ActRound>,
+    /// What the work spent in all, in millionths of a dollar.
+    spent: u64,
+    /// How long its rounds took in all, in milliseconds.
+    ms: u64,
+    /// Whether a cost of it is not known.
+    unpriced: bool,
+}
+
+impl Tally {
+    /// Reads the entries the work added since the tally was last caught up, and works out each round that has both
+    /// begun and come back since: `by` is the version of its flow the work is on, none where none was kept, and how many
+    /// readings its records were read through; the line of each round's cell is as `line_of` tells it, of the version
+    /// the work is on, its cell as `now` reads it on the flow installed, and its model by the name `model_of` gives it.
+    /// What a later entry could change of what it worked out starts it over ([`Tally`]).
+    pub fn catch_up(
+        &mut self,
+        by: (Option<&str>, usize),
+        work: &Work,
+        line_of: &dyn Fn(&CellId) -> Option<String>,
+        now: &dyn Fn(&CellId) -> Option<CellId>,
+        model_of: ModelOf<'_>,
+    ) {
+        let by = (by.0.map(str::to_string), by.1);
+        if self.by.as_ref() != Some(&by) || !self.goes_on(work) {
+            *self = Tally::default();
+        }
+        if !self.read(work, line_of, now, model_of) {
+            *self = Tally::default();
+            let anew = self.read(work, line_of, now, model_of);
+            debug_assert!(
+                anew,
+                "a tally read from the first entry has nothing read before to be out of order with"
+            );
+        }
+        self.by = Some(by);
+    }
+
+    /// The work's rounds that are history, in the order of the list of rounds.
+    pub fn samples(&self) -> &[Sample] {
+        &self.samples
+    }
+
+    /// The work's rounds that came back, of an act or not, in the order of the list of rounds ([`act_line`]).
+    pub fn act_rounds(&self) -> &[ActRound] {
+        &self.act_rounds
+    }
+
+    /// What the work has spent in all, in millionths of a dollar, and how long its rounds have taken in all, in
+    /// milliseconds ([`totals`]).
+    pub fn totals(&self) -> (f64, f64) {
+        (self.spent as f64, self.ms as f64)
+    }
+
+    /// Whether a call of the work, a round, a keep-warm ping or a fork, has a cost that is not known: what
+    /// [`Tally::totals`] gives of it is then no more than what is known of it.
+    pub fn unpriced(&self) -> bool {
+        self.unpriced
+    }
+
+    /// Whether each list the tally read goes on from where it was read.
+    fn goes_on(&self, work: &Work) -> bool {
+        let (m, r) = (&self.read, &work.records);
+        m.moments.goes_on(&work.moments, |e| e.from)
+            && m.started.goes_on(&r.started, |e| e.at)
+            && m.rounds.goes_on(&r.rounds, |e| e.at)
+            && m.returned.goes_on(&r.returned, |e| e.at)
+            && m.ran.goes_on(&work.ran, |e| e.at)
+            && m.measured.goes_on(&work.measured, |e| e.at)
+            && m.sessions.goes_on(&work.sessions, |e| e.at)
+            && m.pinged.goes_on(&work.pinged, |e| e.at)
+            && m.forked.goes_on(&work.forked, |e| e.at)
+    }
+
+    /// Reads the entries after those read and works out the rounds they complete; false where an entry is placed at or
+    /// before one read before, or a round completed began before one worked out before, the tally being then half read
+    /// and to be started over. A tally read from the first entry has read nothing before, and is never refused so.
+    fn read(
+        &mut self,
+        work: &Work,
+        line_of: &dyn Fn(&CellId) -> Option<String>,
+        now: &dyn Fn(&CellId) -> Option<CellId>,
+        model_of: ModelOf<'_>,
+    ) -> bool {
+        let (m, r) = (&self.read, &work.records);
+        let moments = &work.moments[m.moments.len..];
+        let started = &r.started[m.started.len..];
+        let rounds = &r.rounds[m.rounds.len..];
+        let returned = &r.returned[m.returned.len..];
+        let ran = &work.ran[m.ran.len..];
+        let measured = &work.measured[m.measured.len..];
+        let sessions = &work.sessions[m.sessions.len..];
+        let pinged = &work.pinged[m.pinged.len..];
+        let forked = &work.forked[m.forked.len..];
+        let places: Vec<decide::Seq> = (moments.iter().map(|e| e.from))
+            .chain(started.iter().map(|e| e.at))
+            .chain(rounds.iter().map(|e| e.at))
+            .chain(returned.iter().map(|e| e.at))
+            .chain(ran.iter().map(|e| e.at))
+            .chain(measured.iter().map(|e| e.at))
+            .chain(sessions.iter().map(|e| e.at))
+            .chain(pinged.iter().map(|e| e.at))
+            .chain(forked.iter().map(|e| e.at))
+            .collect();
+        if let Some(latest) = self.latest
+            && places.iter().any(|at| *at <= latest)
+        {
+            return false;
+        }
+        count_read(started.len() + rounds.len() + returned.len() + ran.len() + pinged.len());
+        // The rounds that have both begun and come back now and had not before: each by its position in the list of
+        // rounds, its run and its number in the run.
+        let mut complete: Vec<(usize, RunId, usize)> = Vec::new();
+        let first = m.rounds.len;
+        for (i, round) in rounds.iter().enumerate() {
+            let began = self.began.entry(round.run).or_default();
+            began.push((first + i, round.at));
+            let number = began.len();
+            if self.returns.get(&round.run).is_some_and(|ends| ends.len() >= number) {
+                complete.push((first + i, round.run, number));
+            }
+        }
+        for ended in returned {
+            let ends = self.returns.entry(ended.run).or_default();
+            ends.push(ended.at);
+            let number = ends.len();
+            // The engine records a round's spend with its return.
+            if let Some(spent) = work.spent.get(&(ended.run, number)) {
+                self.spent += spent.took.usd_micros;
+                self.unpriced |= spent.took.unpriced;
+            }
+            if let Some(&(i, _)) = self.began.get(&ended.run).and_then(|began| began.get(number - 1)) {
+                complete.push((i, ended.run, number));
+            }
+        }
+        complete.sort_unstable();
+        if let (Some(worked), Some(&(i, ..))) = (self.worked, complete.first())
+            && i < worked
+        {
+            return false;
+        }
+        for s in started {
+            self.cells.entry(s.run).or_insert_with(|| s.cell.clone());
+        }
+        let first = m.ran.len;
+        for (j, t) in ran.iter().enumerate() {
+            self.tries.insert((t.run, t.round), first + j);
+        }
+        let first = m.measured.len;
+        for (j, t) in measured.iter().enumerate() {
+            self.measures.insert((t.run, t.round), first + j);
+        }
+        for s in sessions.iter().filter(|s| s.why.own_id()) {
+            let own = self.own.entry(s.line.clone()).or_default();
+            own.insert(own.partition_point(|at| *at <= s.at), s.at);
+        }
+        for ping in pinged {
+            self.spent += ping.spent.took.usd_micros;
+            self.unpriced |= ping.spent.took.unpriced;
+            if let Some(context) = ping.spent.context_tokens {
+                let pings = &mut self
+                    .contexts
+                    .entry((ping.line.clone(), ping.session))
+                    .or_default()
+                    .pings;
+                pings.insert(
+                    pings.partition_point(|was| *was <= (ping.at, context)),
+                    (ping.at, context),
+                );
+            }
+        }
+        for fork in forked {
+            self.spent += fork.took.usd_micros;
+            self.unpriced |= fork.took.unpriced;
+        }
+        for (i, run, number) in complete {
+            self.work_out(work, (i, run, number), line_of, now, model_of);
+        }
+        self.read = ListsRead {
+            moments: ListRead::of(&work.moments, |e| e.from),
+            started: ListRead::of(&r.started, |e| e.at),
+            rounds: ListRead::of(&r.rounds, |e| e.at),
+            returned: ListRead::of(&r.returned, |e| e.at),
+            ran: ListRead::of(&work.ran, |e| e.at),
+            measured: ListRead::of(&work.measured, |e| e.at),
+            sessions: ListRead::of(&work.sessions, |e| e.at),
+            pinged: ListRead::of(&work.pinged, |e| e.at),
+            forked: ListRead::of(&work.forked, |e| e.at),
+        };
+        self.latest = self.latest.max(places.into_iter().max());
+        true
+    }
+
+    /// Works out the round of this position in the list of rounds, run and number, which has begun and come back: how
+    /// long it took, what it adds to the history, and what it tells its line's session.
+    fn work_out(
+        &mut self,
+        work: &Work,
+        (i, run, number): (usize, RunId, usize),
+        line_of: &dyn Fn(&CellId) -> Option<String>,
+        now: &dyn Fn(&CellId) -> Option<CellId>,
+        model_of: ModelOf<'_>,
+    ) {
+        let key = (run, number);
+        let (Some(&(_, began)), Some(&ended)) = (
+            self.began.get(&run).and_then(|began| began.get(number - 1)),
+            self.returns.get(&run).and_then(|ends| ends.get(number - 1)),
+        ) else {
+            // default: a round is worked out only once both are read, as `read` gives it.
+            return;
+        };
+        self.worked = Some(i);
+        let (from, to) = (work.time_of(began), work.time_of(ended));
+        let ms = from.zip(to).map(|(from, to)| to.0.saturating_sub(from.0));
+        if let Some(ms) = ms {
+            self.ms += ms;
+        }
+        let back = work.back.get(&key);
+        let cell = self.cells.get(&run).cloned();
+        // A round dropped with its run has nothing kept of what came back, and a failed one is no measure either.
+        if !matches!(back, None | Some(Back::Failed { .. }))
+            && let (Some(cell), Some(ms)) = (&cell, ms)
+        {
+            self.act_rounds.push(ActRound { cell: now(cell), ms });
+        }
+        let Some(cell) = cell else {
+            // default: a round of a run that never started has no cell, so no line and no session it tells.
+            return;
+        };
+        let line = line_of(&cell);
+        let guarded = matches!(
+            back,
+            Some(Back::Failed {
+                failure: Failure::Guarded,
+                ..
+            })
+        );
+        // Its measures and its try are read by their positions, one entry each.
+        let measures = (self.measures.get(&key)).map(|&j| {
+            count_read(1);
+            &work.measured[j].measures
+        });
+        if let (Some(spent), Some(measures)) = (work.spent.get(&key), measures)
+            // A round past the lines of a signal that stops a round, stopped or let run, is no measure of what is usual.
+            && !(guarded || measures.crossed || measures.model_calls == 0)
+        {
+            let model = (self.tries.get(&key)).map(|&j| {
+                count_read(1);
+                model_of(&work.ran[j].on.program, &work.ran[j].on.model)
+            });
+            let before = line.as_deref().and_then(|line| self.before(line, began));
+            self.samples.push(Sample {
+                at: ended,
+                ended: to,
+                cell: now(&cell),
+                line: line.clone(),
+                measures: measures.clone(),
+                spent: *spent,
+                model,
+                ms,
+                before,
+            });
+        }
+        let Some(line) = line else {
+            // default: a round of a cell on no line runs in no session.
+            return;
+        };
+        let session = self.number_at(&line, began);
+        let spent = work.spent.get(&key);
+        // Whether it put its message into its session, as `work::sessions::wrote_into` says, of a round that came back
+        // with a spend or with what came back of it.
+        let wrote = (spent.is_some() || back.is_some())
+            && (spent.is_some_and(|s| s.took.uncached_tokens + s.took.cached_tokens + s.took.output_tokens > 0)
+                || measures.is_some_and(|measures| measures.received));
+        let contexts = self.contexts.entry((line, session)).or_default();
+        if wrote && contexts.first_writer.is_none_or(|first| began < first) {
+            contexts.first_writer = Some(began);
+        }
+        if let Some(context) = spent.and_then(|s| s.context_tokens) {
+            let at = (contexts.rounds).partition_point(|&(was, held, _)| (was, held) <= (ended, context));
+            contexts.rounds.insert(at, (ended, context, began));
+        }
+    }
+
+    /// Which of the line's sessions a round that began at this place runs in, as [`work::sessions::number_at`] counts
+    /// it.
+    fn number_at(&self, line: &str, at: decide::Seq) -> u32 {
+        // default: a line with no session of an id of its own runs in its first, the nought.
+        let own = self.own.get(line).map_or(0, |own| own.partition_point(|s| *s < at));
+        // default: the u32 clamp only meets a count of sessions beyond four billion, which cannot happen.
+        u32::try_from(own).unwrap_or(u32::MAX)
+    }
+
+    /// The prompt the line's session had last before a round of it that began at this place, as [`last_prompt_by`]
+    /// reads it: none where the round begins its session, no earlier round of it having put its message into it, or
+    /// where nothing before it in the session tells its context.
+    fn before(&self, line: &str, at: decide::Seq) -> Option<u64> {
+        let contexts = self.contexts.get(&(line.to_string(), self.number_at(line, at)))?;
+        if contexts.first_writer.is_none_or(|first| first >= at) {
+            return None;
+        }
+        // The latest round that came back before it began, and began before it: the rounds of a work come back in the
+        // order they began, so this is the last that came back before it, read alone.
+        let ended_before = contexts.rounds.partition_point(|(ended, ..)| *ended < at);
+        let round = (contexts.rounds[..ended_before].iter().rev())
+            .inspect(|_| count_read(1))
+            .find(|(.., began)| *began < at)
+            .map(|&(ended, context, _)| (ended, context));
+        let pinged_before = contexts.pings.partition_point(|(pinged, _)| *pinged < at);
+        let ping = contexts.pings[..pinged_before].last().copied();
+        round.max(ping).map(|(_, context)| context)
+    }
+}
+
 /// A row of runs of a cell that each asked for calls and dealt with nothing, ended by a run that was not such a run:
 /// one value of the history of the limit of such rows ([`calls_line`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -278,9 +711,11 @@ pub struct ActRound {
 }
 
 /// The rounds of a work that came back, each with how long it took as the work's moments tell, and its cell as `now`
-/// reads it on the flow installed. A round that failed or was dropped with its run, as one stopped at the line, is no
-/// measure of what is usual.
-pub fn act_rounds_read(work: &Work, now: &dyn Fn(&CellId) -> Option<CellId>) -> Vec<ActRound> {
+/// reads it on the flow installed, read from the whole of its records. A round that failed or was dropped with its run,
+/// as one stopped at the line, is no measure of what is usual. The driver reads them from its [`Tally`] of the work;
+/// this reading of the whole is what the tests hold the tally to.
+#[cfg(test)]
+pub(crate) fn act_rounds_read(work: &Work, now: &dyn Fn(&CellId) -> Option<CellId>) -> Vec<ActRound> {
     let r = &work.records;
     // How many rounds of each run began so far, which is the number of the round being read.
     let mut counted: std::collections::BTreeMap<RunId, usize> = std::collections::BTreeMap::new();
@@ -437,16 +872,19 @@ impl Lines {
     }
 }
 
-/// Whether any call of the work, a round, a keep-warm ping or a fork, has a cost that is not known: what [`totals`]
-/// gives of the work is then no more than what is known of it.
-pub fn has_unpriced(work: &Work) -> bool {
+/// Whether any call of the work, a round, a keep-warm ping or a fork, has a cost that is not known, read from the whole
+/// of its records: what [`totals`] gives of the work is then no more than what is known of it. The driver reads it from
+/// its [`Tally`] of the work; this reading of the whole is what the tests hold the tally to.
+#[cfg(test)]
+pub(crate) fn has_unpriced(work: &Work) -> bool {
     work.spent.values().any(|s| s.took.unpriced)
         || (work.spent_beside_rounds().iter()).any(|call| call.spent.took.unpriced)
 }
 
-/// What a work has spent in all, in millionths of a dollar, its keep-warm pings and its forks with its rounds, and how long its rounds
-/// have taken in all, in milliseconds, as its records say. A call whose cost is not known counts as what is known of
-/// it ([`has_unpriced`]).
+/// What a work has spent in all, in millionths of a dollar, its keep-warm pings and its forks with its rounds, and how
+/// long its rounds have taken in all, in milliseconds, as its records say, read from the whole of them. A call whose
+/// cost is not known counts as what is known of it. The driver reads them from its [`Tally`] of a work it holds
+/// ([`Tally::totals`]).
 pub fn totals(work: &Work) -> (f64, f64) {
     let beside: u64 = (work.spent_beside_rounds().iter())
         .map(|call| call.spent.took.usd_micros)
@@ -1025,5 +1463,369 @@ mod tests {
         // A cell with too few rounds of its own is judged by the flow's.
         let build = Lines::of(&history, &CellId::from("build"), "opus", 3);
         assert_eq!(build.added.expect("the flow's line").scope, Scope::Flow);
+    }
+
+    /// The line of each cell of the works the tally's tests build: `plan` and `build` run on the line `engineer`,
+    /// `review` on `reviewer`, and `merge`, an act of the engine, on none.
+    fn line_of_cell(cell: &CellId) -> Option<String> {
+        match cell.as_str() {
+            "plan" | "build" => Some("engineer".to_string()),
+            "review" => Some("reviewer".to_string()),
+            _ => None,
+        }
+    }
+
+    /// The model a try ran on, by the name it recorded.
+    fn as_named(_: &str, model: &str) -> String {
+        model.to_string()
+    }
+
+    /// A work built one entry at a time, each at the next place and its own moment, a second after the one before.
+    #[derive(Default)]
+    struct Grown {
+        work: Work,
+        place: u64,
+    }
+
+    impl Grown {
+        /// The next place, with a moment of its own.
+        fn next(&mut self) -> decide::Seq {
+            self.place += 1;
+            self.work.moments.push(work::Moment {
+                from: decide::Seq(self.place),
+                at: work::Time(1_000 * self.place),
+                launch: None,
+            });
+            decide::Seq(self.place)
+        }
+
+        fn start(&mut self, run: u64, cell: &str) {
+            let at = self.next();
+            self.work.records.started.push(decide::Started {
+                run: RunId(run),
+                cell: CellId::from(cell),
+                at,
+                because: Vec::new(),
+                basis: Default::default(),
+            });
+        }
+
+        /// A round of the run begins, its try on the model, with these measures where it was measured.
+        fn round(&mut self, run: u64, model: &str, measures: Option<Measures>) {
+            let at = self.next();
+            let run = RunId(run);
+            self.work.records.rounds.push(decide::Round { run, at });
+            let number = self.work.records.rounds.iter().filter(|r| r.run == run).count();
+            let at = self.next();
+            self.work.ran.push(work::Ran {
+                at,
+                run,
+                round: number,
+                attempt: 1,
+                on: work::RanOn {
+                    program: "claude".to_string(),
+                    level: "2".to_string(),
+                    model: model.to_string(),
+                    effort: None,
+                    directory: None,
+                    account: None,
+                },
+            });
+            if let Some(measures) = measures {
+                let at = self.next();
+                self.work.measured.push(work::Measured {
+                    at,
+                    run,
+                    round: number,
+                    attempt: 1,
+                    measures,
+                });
+            }
+        }
+
+        /// The run's latest round comes back, having spent this, with what came back of it, as the engine records them
+        /// together.
+        fn back(&mut self, run: u64, spent: Option<Spent>, back: Option<Back>) {
+            let at = self.next();
+            let run = RunId(run);
+            self.work.records.returned.push(decide::Returned {
+                run,
+                at,
+                calls_line: None,
+            });
+            let number = self.work.records.returned.iter().filter(|r| r.run == run).count();
+            if let Some(spent) = spent {
+                self.work.spent.insert((run, number), spent);
+            }
+            if let Some(back) = back {
+                self.work.back.insert((run, number), back);
+            }
+        }
+
+        fn session(&mut self, line: &str, why: work::Why) {
+            let at = self.next();
+            self.work.sessions.push(work::Session {
+                at,
+                line: line.to_string(),
+                why,
+            });
+        }
+
+        fn ping(&mut self, line: &str, session: u32, spent: Spent) {
+            let at = self.next();
+            self.work.pinged.push(work::Pinged {
+                at,
+                line: line.to_string(),
+                session,
+                spent,
+                failed: None,
+            });
+        }
+
+        fn fork(&mut self, run: u64, usd_micros: u64) {
+            let at = self.next();
+            self.work.forked.push(work::Forked {
+                at,
+                run: RunId(run),
+                round: 1,
+                took: Took {
+                    usd_micros,
+                    ..Took::NOTHING
+                },
+            });
+        }
+    }
+
+    /// Measures of a round that made `calls` calls, its context growing by `added`, its first prompt `first`.
+    fn measures(calls: u32, added: u64, first: u64) -> Measures {
+        Measures {
+            model_calls: calls,
+            added,
+            first_context: Some(first),
+            given: 40,
+            received: true,
+            ..Measures::default()
+        }
+    }
+
+    /// What a round spent: `usd` millionths of a dollar, ending with a context of `context` tokens.
+    fn spent_of(usd: u64, context: Option<u64>) -> Spent {
+        Spent {
+            took: Took {
+                usd_micros: usd,
+                uncached_tokens: 100,
+                ..Took::NOTHING
+            },
+            context_tokens: context,
+            ..Spent::NOTHING
+        }
+    }
+
+    /// Catches the tally up with the work on the version of the flow named `version`, cells read as `now` reads them,
+    /// and holds it to the reading of the whole.
+    fn agrees(tally: &mut Tally, work: &Work, version: &str, now: &dyn Fn(&CellId) -> Option<CellId>, what: &str) {
+        tally.catch_up(
+            (Some(version), work.readings.len()),
+            work,
+            &line_of_cell,
+            now,
+            &as_named,
+        );
+        let samples = samples_read(work, &line_of_cell, now, &as_named);
+        assert_eq!(tally.samples(), samples.as_slice(), "the samples, {what}");
+        assert_eq!(
+            tally.act_rounds(),
+            act_rounds_read(work, now).as_slice(),
+            "the act rounds, {what}"
+        );
+        assert_eq!(tally.totals(), totals(work), "the totals, {what}");
+        assert_eq!(
+            tally.unpriced(),
+            has_unpriced(work),
+            "whether a cost is not known, {what}"
+        );
+    }
+
+    /// One step of a work the tests build: what it adds to the work.
+    type Step = Box<dyn Fn(&mut Grown)>;
+
+    /// A work of two lines, built entry by entry as the engine records it: rounds that are history, one failed, one the
+    /// run guard stopped, one dropped with its run, one of an act, sessions begun again under an id of their own and
+    /// not, pings, a fork and a cost not known.
+    fn grown_steps() -> Vec<Step> {
+        let failed = || Back::Failed {
+            why: "the host did not answer".to_string(),
+            failure: Failure::Passing,
+            resets: None,
+            hindrance: None,
+        };
+        let guarded = || Back::Failed {
+            why: "its context grew past its lines".to_string(),
+            failure: Failure::Guarded,
+            resets: None,
+            hindrance: None,
+        };
+        vec![
+            Box::new(|g: &mut Grown| g.start(1, "plan")),
+            Box::new(|g: &mut Grown| g.round(1, "opus", Some(measures(3, 500, 2_000)))),
+            Box::new(|g: &mut Grown| g.back(1, Some(spent_of(10_000, Some(2_500))), Some(back_of(true)))),
+            Box::new(|g: &mut Grown| g.round(1, "opus", Some(measures(2, 300, 2_600)))),
+            Box::new(move |g: &mut Grown| g.back(1, Some(spent_of(8_000, Some(2_900))), Some(failed()))),
+            Box::new(|g: &mut Grown| g.round(1, "sonnet", Some(measures(4, 700, 3_000)))),
+            Box::new(|g: &mut Grown| g.back(1, Some(spent_of(9_000, Some(3_700))), Some(back_of(true)))),
+            Box::new(|g: &mut Grown| g.start(2, "review")),
+            Box::new(|g: &mut Grown| g.round(2, "opus", Some(measures(5, 900, 1_500)))),
+            Box::new(|g: &mut Grown| g.ping("engineer", 0, spent_of(500, Some(3_800)))),
+            Box::new(move |g: &mut Grown| g.back(2, Some(spent_of(20_000, Some(2_400))), Some(guarded()))),
+            Box::new(|g: &mut Grown| g.session("engineer", work::Why::Lost)),
+            Box::new(|g: &mut Grown| g.start(3, "build")),
+            Box::new(|g: &mut Grown| g.round(3, "opus", Some(measures(6, 1_200, 4_000)))),
+            Box::new(|g: &mut Grown| g.back(3, Some(spent_of(30_000, Some(5_200))), Some(back_of(true)))),
+            Box::new(|g: &mut Grown| g.session("engineer", work::Why::Guarded)),
+            Box::new(|g: &mut Grown| g.start(4, "build")),
+            Box::new(|g: &mut Grown| g.round(4, "opus", Some(measures(2, 200, 1_000)))),
+            Box::new(|g: &mut Grown| g.back(4, Some(spent_of(5_000, Some(1_200))), Some(back_of(true)))),
+            Box::new(|g: &mut Grown| g.round(4, "opus", None)),
+            // Dropped with its run: what it took is kept, nothing of what came back.
+            Box::new(|g: &mut Grown| g.back(4, Some(spent_of(1_000, None)), None)),
+            Box::new(|g: &mut Grown| g.start(5, "merge")),
+            Box::new(|g: &mut Grown| g.round(5, "none", None)),
+            Box::new(|g: &mut Grown| g.back(5, Some(Spent::NOTHING), Some(back_of(true)))),
+            Box::new(|g: &mut Grown| g.fork(3, 700)),
+            Box::new(|g: &mut Grown| g.start(6, "plan")),
+            Box::new(|g: &mut Grown| g.round(6, "opus", Some(measures(3, 400, 1_300)))),
+            Box::new(|g: &mut Grown| g.back(6, Some(Spent::not_known()), Some(back_of(true)))),
+            Box::new(|g: &mut Grown| g.ping("engineer", 1, spent_of(400, Some(1_700)))),
+            Box::new(|g: &mut Grown| g.round(6, "opus", Some(measures(3, 400, 1_900)))),
+            Box::new(|g: &mut Grown| g.back(6, Some(spent_of(6_000, Some(2_300))), Some(back_of(true)))),
+        ]
+    }
+
+    // A tally caught up after each entry the engine records gives what reading the whole records gives then: fails
+    // where a round is worked out with something it lacks, or a later round is told the wrong context before it.
+    #[test]
+    fn the_tally_caught_up_after_each_entry_is_the_reading_of_the_whole() {
+        let now = |cell: &CellId| Some(cell.clone());
+        let mut grown = Grown::default();
+        let mut tally = Tally::default();
+        for (n, step) in grown_steps().iter().enumerate() {
+            step(&mut grown);
+            agrees(&mut tally, &grown.work, "1", &now, &format!("after step {n}"));
+        }
+        assert!(
+            tally.samples().iter().filter_map(|s| s.before).count() >= 3,
+            "rounds that went on in their session are told the context before them: {:?}",
+            tally.samples()
+        );
+        assert!(tally.unpriced(), "a round whose cost is not known");
+        // On another version a cell the flow installed lacks is the flow's alone: the tally starts over.
+        let renamed = |cell: &CellId| (cell.as_str() != "plan").then(|| cell.clone());
+        agrees(&mut tally, &grown.work, "2", &renamed, "on another version");
+        // The records read through a reading that renames a cell before a place: the tally starts over.
+        let reading = decide::Reading {
+            cells: BTreeMap::from([(CellId::from("plan"), CellId::from("review"))]),
+            blocks: BTreeMap::new(),
+        };
+        grown.work.read(decide::Seq(grown.place + 1), reading);
+        assert_eq!(grown.work.readings.len(), 1, "a reading that renames is kept");
+        agrees(&mut tally, &grown.work, "2", &renamed, "read through a reading");
+    }
+
+    // Records the engine does not write, and records the walk holds at fault, are read as the reading of the whole reads
+    // them: an entry placed before one read, a round of a run that never started, a return with no round, a round
+    // that came back after a round that began after it, and a list read anew.
+    #[test]
+    fn the_tally_of_records_out_of_order_or_at_fault_is_the_reading_of_the_whole() {
+        let now = |cell: &CellId| Some(cell.clone());
+        let mut grown = Grown::default();
+        let mut tally = Tally::default();
+        let mut check = |grown: &Grown, what: &str| agrees(&mut tally, &grown.work, "1", &now, what);
+        grown.start(1, "plan");
+        grown.round(1, "opus", Some(measures(3, 500, 2_000)));
+        grown.back(1, Some(spent_of(10_000, Some(2_500))), Some(back_of(true)));
+        check(&grown, "one round");
+        // A session of the line placed before the round read: the round now begins no session.
+        grown.work.sessions.insert(
+            0,
+            work::Session {
+                at: decide::Seq(1),
+                line: "engineer".to_string(),
+                why: work::Why::Guarded,
+            },
+        );
+        check(&grown, "a session placed before");
+        // Two sessions added at once, the later of them first in the list, then a round of the line.
+        let earlier = grown.next();
+        let later = grown.next();
+        for (at, why) in [(later, work::Why::Flagged), (earlier, work::Why::Guarded)] {
+            grown.work.sessions.push(work::Session {
+                at,
+                line: "engineer".to_string(),
+                why,
+            });
+        }
+        grown.ping("engineer", 2, spent_of(10, Some(2_700)));
+        grown.round(1, "opus", Some(measures(3, 500, 2_000)));
+        grown.back(1, Some(spent_of(10_000, Some(2_900))), Some(back_of(true)));
+        grown.round(1, "opus", Some(measures(3, 500, 2_000)));
+        grown.back(1, Some(spent_of(10_000, Some(3_100))), Some(back_of(true)));
+        check(&grown, "sessions out of order in one step");
+        // A round of a run that never started, and a return of a run with no round.
+        grown.round(9, "opus", Some(measures(3, 500, 2_000)));
+        grown.back(9, Some(spent_of(1_000, Some(900))), Some(back_of(true)));
+        grown.back(8, Some(spent_of(2_000, Some(900))), Some(back_of(true)));
+        check(&grown, "at fault");
+        grown.round(8, "opus", Some(measures(3, 500, 2_000)));
+        check(&grown, "a round after its return");
+        // Two rounds under way at once, the later coming back first.
+        grown.start(2, "build");
+        grown.round(2, "opus", Some(measures(3, 500, 2_600)));
+        grown.start(3, "plan");
+        grown.round(3, "opus", Some(measures(3, 500, 2_700)));
+        grown.back(3, Some(spent_of(3_000, Some(3_100))), Some(back_of(true)));
+        check(&grown, "the later round back");
+        grown.back(2, Some(spent_of(4_000, Some(3_200))), Some(back_of(true)));
+        check(&grown, "the earlier round back after it");
+        // A list read anew, shorter than read, and one whose last entry read is now at another place.
+        grown.work.ran.truncate(2);
+        check(&grown, "a list shorter than read");
+        if let Some(last) = grown.work.records.rounds.last_mut() {
+            last.at = decide::Seq(last.at.0 + 100);
+        }
+        check(&grown, "a list whose last entry read moved");
+    }
+
+    // One more round reads the entries it adds and no others, however many rounds came before: fails where catching
+    // up reads the starts, rounds, returns, tries or pings of the work again.
+    #[test]
+    fn one_more_round_reads_as_many_entries_on_a_long_history_as_on_a_short_one() {
+        let read_for_one_more = |rounds: u64| {
+            let mut grown = Grown::default();
+            let mut tally = Tally::default();
+            let now = |cell: &CellId| Some(cell.clone());
+            let round = |grown: &mut Grown, run: u64| {
+                grown.start(run, "build");
+                grown.round(run, "opus", Some(measures(3, 500, 2_000)));
+                grown.back(run, Some(spent_of(1_000, Some(2_500))), Some(back_of(true)));
+            };
+            for run in 1..=rounds {
+                round(&mut grown, run);
+                grown.ping("engineer", 0, spent_of(10, Some(2_600)));
+            }
+            tally.catch_up((Some("1"), 0), &grown.work, &line_of_cell, &now, &as_named);
+            round(&mut grown, rounds + 1);
+            let before = TALLY_READ.with(std::cell::Cell::get);
+            tally.catch_up((Some("1"), 0), &grown.work, &line_of_cell, &now, &as_named);
+            let read = TALLY_READ.with(std::cell::Cell::get) - before;
+            assert_eq!(tally.samples().len() as u64, rounds + 1);
+            read
+        };
+        assert_eq!(read_for_one_more(10), read_for_one_more(1_000));
+        assert_eq!(
+            read_for_one_more(10),
+            7,
+            "a start, a round, a try and a return as it catches up; the measures, the try and the context before it as \
+             the round is worked out"
+        );
     }
 }

@@ -22,6 +22,10 @@ The run guard stops an agent's round only when its context grows past three thre
 - rejected: an agent proposed letting the rounds the owner released into the history and no more; the owner rejected it, because one round hardly moves a line drawn from some 1,600, so the same rounds stay stopped (data: `research/guard-growth-explained-by-message-measured.md`).
 - rejected: an agent proposed cutting off a long round at a threshold line and handing its session over to a new one in the same cell; the owner rejected it, because how an agent uses its own tools is not the system's efficiency, and the system's efficiency is what needs fixing.
 
+### decision a-rounds-history-is-worked-out-once-as-it-ends
+The driver works out what each round of a work adds to the history of the lines, and to what the work spent, once, as the round comes back, and keeps it with the work in memory.
+- replaced: Working out every round of a work again after each step of it was on main; the owner changed it, because a work that never ends would read its whole history at every step, which grew faster than the square of its rounds (data: `research/round-history-kept-measured.md`).
+
 ### decision a-miss-nothing-expects-pauses-its-work
 A round that ends after a miss that is wf-agents' fault or of unknown cause, however it ends, pauses its work as it ends, saying the tokens it read of those its session held.
 - replaced: Telling a miss and its cause and pausing nothing was on main; the owner changed it, because a miss writes the whole session into the cache again at a high cost, the work runs on, and the owner sees it only afterwards.
