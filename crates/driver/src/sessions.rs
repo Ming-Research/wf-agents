@@ -320,11 +320,11 @@ fn at_limit(
 /// line's limit, and that reached the limit too after at most one turn of work after its load: what the line begins
 /// each session with leaves no room for its work, and the line goes round, beginning session after session. A turn of
 /// work is a run of a cell of the line that is not its load (a cell given a block of [`SESSION`], as [`at_limit`] finds
-/// it), with all its rounds, those tried again or sent back among them; a run started only for the results of the calls
-/// an earlier run asked for goes on with that run's turn. A fault of the line, which needs no threshold. `session` is
-/// the looped session's number, `turns` its turns of work after its load, `loaded` the context it held once its load
-/// ended, as the latest try of the load's latest round told it (the first call of a later try already holds the earlier
-/// tries' turns), none where it did not tell one, and `limit` the line's limit.
+/// it), with all its rounds, those tried again or sent back among them; a run started for the results of the calls an
+/// earlier run asked for goes on with that run's turn, whatever else is new to it. A fault of the line, which needs no
+/// threshold. `session` is the looped session's number, `turns` its turns of work after its load, `loaded` the context
+/// it held once its load ended, as the latest try of the load's latest round told it (the first call of a later try
+/// already holds the earlier tries' turns), none where it did not tell one, and `limit` the line's limit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Looped {
     pub line: String,
@@ -341,12 +341,12 @@ fn loads(flow: &Compiled, cell: &CellId) -> bool {
         .any(|b| b.readers.cells.contains(cell))
 }
 
-/// Whether the run was started only for the results of the calls its cell's earlier runs asked for: it goes on with
-/// the turn they began.
+/// Whether the run was started for the results of the calls its cell's earlier runs asked for: it goes on with the
+/// turn they began. What started the run that asked is new to the cell until a run of it finishes dealing with it, so
+/// the run given the results is started for that too, beside the results.
 fn for_results(work: &Work, run: RunId) -> bool {
-    (work.records.started_of(run)).is_some_and(|started| {
-        !started.because.is_empty() && (started.because.iter()).all(|cause| matches!(cause, Cause::Results { .. }))
-    })
+    (work.records.started_of(run))
+        .is_some_and(|started| (started.because.iter()).any(|cause| matches!(cause, Cause::Results { .. })))
 }
 
 /// The looped session ([`Looped`]) that each line's latest session with an id of its own ended, where it ended one:

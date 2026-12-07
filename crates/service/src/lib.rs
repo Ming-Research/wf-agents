@@ -1347,7 +1347,8 @@ impl Service {
 
     /// Says each looped session of a work that grew in this step ([`driver::sessions::Looped`]), with the system prompt
     /// the looped session began with, as the agents' carrier kept it, read only then. A stop between the step that began
-    /// the session and this loses nothing: the session's line goes on looping, and its next new session is found again.
+    /// the next session and this loses nothing: the session's line goes on looping, and its next new session is found
+    /// again.
     fn note_looped(&mut self, before: &BTreeMap<WorkNumber, usize>) -> Result<(), Fault> {
         let grew: Vec<WorkNumber> = (self.sizes().into_iter())
             .filter(|(work, size)| before.get(work) != Some(size))
