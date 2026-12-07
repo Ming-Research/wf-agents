@@ -31,6 +31,8 @@ describe('a page left open across an install of the engine', () => {
   const pane = () => container.querySelector<HTMLElement>('.cw-inner');
   const box = () => pane()?.querySelector('textarea') ?? null;
   const scrolled = () => pane()?.scrollTop ?? Number.NaN;
+  /// The place of the window the history record holds.
+  const kept = () => (window.history.state as { window?: { top?: number } } | null)?.window?.top;
   /// Two frames: what the browser says of a scroll it says in the next frame.
   const frames = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
   /// Text set in the box as typing sets it: its value is the text, and the page is told by the `input` event it listens
@@ -74,6 +76,7 @@ describe('a page left open across an install of the engine', () => {
       reload: () => {
         reloads += 1;
         window.dispatchEvent(new Event('pagehide'));
+        expect(kept()).toBe(600);
         root.unmount();
         container.replaceChildren();
         root = createRoot(container);
@@ -83,9 +86,42 @@ describe('a page left open across an install of the engine', () => {
     expect(await reloadIfServedAnew(served)).toBe(true);
     expect(reloads).toBe(1);
     await expect.poll(() => box()?.value).toBe('Keep the old table');
-    await expect.poll(scrolled).toBe(600);
+    const seen: number[] = [];
+    for (let i = 0; i < 40; i += 1) {
+      seen.push(scrolled());
+      await frames();
+    }
+    expect(seen.at(-1), `the window's scroll, frame by frame: ${seen.join(', ')}; kept ${String(kept())}`).toBe(600);
     // Checked again, a page that still runs the old entry is not read again for the same one.
     expect(await reloadIfServedAnew(served)).toBe(false);
     expect(reloads).toBe(1);
+  });
+
+  it('DIAGNOSTIC: is read again with nothing typed, keeping where its item window was', async () => {
+    show();
+    await expect.poll(box).not.toBeNull();
+    await expect.poll(() => (pane()?.scrollHeight ?? 0) - (pane()?.clientHeight ?? 0)).toBeGreaterThan(600);
+    (pane() as HTMLElement).scrollTop = 600;
+    await expect.poll(scrolled).toBe(600);
+    await frames();
+    const served: Served = {
+      running: '/assets/index-old.js',
+      read: () => Promise.resolve(page('/assets/index-new.js')),
+      reload: () => {
+        window.dispatchEvent(new Event('pagehide'));
+        expect(kept()).toBe(600);
+        root.unmount();
+        container.replaceChildren();
+        root = createRoot(container);
+        show();
+      },
+    };
+    expect(await reloadIfServedAnew(served)).toBe(true);
+    const seen: number[] = [];
+    for (let i = 0; i < 40; i += 1) {
+      seen.push(scrolled());
+      await frames();
+    }
+    expect(seen.at(-1), `the window's scroll, frame by frame: ${seen.join(', ')}`).toBe(600);
   });
 });

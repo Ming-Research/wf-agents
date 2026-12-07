@@ -11,6 +11,7 @@ const RELOADED_FOR = 'wf-agents.reloaded-for';
 
 /// The entry module of a page: the `src` of its first module script; none where it names none.
 function entryIn(page: ParentNode): string | null {
+  // default: a page that loads no module script names no entry, which no check reads the page again for.
   return page.querySelector('script[type="module"][src]')?.getAttribute('src') ?? null;
 }
 
@@ -30,7 +31,8 @@ export interface Served {
 /// The page running in this document, the page the engine serves at its root, and the browser's reload.
 export function servedHere(): Served {
   return {
-    running: entryIn(document),
+    // A page drawn with no document, as in a test run in Node, runs no entry known.
+    running: typeof document === 'undefined' ? null : entryIn(document),
     read: async () => {
       const answer = await fetch('/', { cache: 'no-store' });
       if (!answer.ok) throw new Error(`the page was not served: ${answer.status}`);
