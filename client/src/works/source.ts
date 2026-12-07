@@ -42,9 +42,13 @@ import type {
   TalkPage,
   ToldPage,
   VersionPage,
+  VersionsPart,
+  WordsAsked,
+  WordsPart,
   WorkPage,
 } from '../works-api';
 import type { Source as ConsoleSource } from '../console/source';
+import { isMessage, versionsPartOf, wordsPartOf } from './pages';
 import { pulsing } from './state-marks';
 import { workName } from './words';
 
@@ -57,6 +61,11 @@ export interface Source {
   loadWork(work: number): Promise<WorkPage>;
   /// The content of the block's version of this number.
   loadVersion(work: number, block: string, number: number): Promise<VersionPage>;
+  /// A page of the block's versions that hold something, those numbered below `before`, or the latest, ten or `count`;
+  /// and a page of a cell's words, as the engine gives them. Absent from a source that gives no pages, whose readers
+  /// say so.
+  loadVersions?(work: number, block: string, before?: number, count?: number): Promise<VersionsPart>;
+  loadWords?(work: number, block: string, asked?: WordsAsked): Promise<WordsPart>;
   loadRound(work: number, run: number, round: number): Promise<RoundPage>;
   loadTold(work: number, run: number, round: number): Promise<ToldPage>;
   loadDoing(work: number, run: number, round: number): Promise<DoingPage>;
@@ -89,6 +98,8 @@ export const INTERFACE: Source = {
   loadProjects: api.loadProjects,
   loadWork: api.loadWork,
   loadVersion: api.loadVersion,
+  loadVersions: api.loadVersions,
+  loadWords: api.loadWords,
   loadRound: api.loadRound,
   loadTold: api.loadTold,
   loadDoing: api.loadDoing,
@@ -129,7 +140,30 @@ async function stateItems(): Promise<Item[]> {
 /// console's made-up project of every state a work can stand in as well (`?fixtures&states`), whose works and talks are
 /// read from the console's made-up items. What the owner does to a fixture, and says in an item's talk, is only
 /// logged, and no stream of changes is opened.
-export const fixturesOf = (projects: number | null, states = false): Source => ({
+export const fixturesOf = (projects: number | null, states = false): Source => {
+  const made: Source = fixturesWithout(projects, states);
+  // The versions of a block of a made-up work, in the order written.
+  const versionsOf = async (work: number, block: string) =>
+    // default: a block the made-up work does not hold has no version.
+    (await made.loadWork(work)).blocks.find((b) => b.name === block)?.versions ?? [];
+  return {
+    ...made,
+    loadVersions: async (work, block, before, count) => versionsPartOf(await versionsOf(work, block), before, count),
+    loadWords: async (work, block, asked) => {
+      const versions = await versionsOf(work, block);
+      const contents = new Map(
+        await Promise.all(
+          versions.filter(isMessage).map(async (v) => [v.number, (await made.loadVersion(work, block, v.number)).content] as const),
+        ),
+      );
+      // default: a version the made-up work holds no content of holds nothing.
+      return wordsPartOf(versions, (n) => contents.get(n) ?? '', asked);
+    },
+  };
+};
+
+/// The made-up source but for its pages, which `fixturesOf` works out of it.
+const fixturesWithout = (projects: number | null, states: boolean): Source => ({
   loadCopies: async () => (await import('./fixtures')).fixtureCopies(),
   loadItems: async () => {
     // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
@@ -194,6 +228,9 @@ export const FIXTURES: Source = fixturesOf(null);
 export interface Reader {
   /// The content of the block's version of this number.
   version(block: string, number: number): Promise<string>;
+  /// A page of the block's versions that hold something, those numbered below `before`, ten or `count`; read anew each
+  /// time, as later versions come.
+  versions(block: string, before: number, count?: number): Promise<VersionsPart>;
   /// A round in full; kept once read only where the round had ended, since one under way has more to come.
   round(run: number, number: number, ended: boolean): Promise<RoundPage>;
   /// What a round was told and returned, as its carrier kept them; kept once read only where the round had ended.
@@ -229,6 +266,10 @@ export function readerOf(source: Source, work: number): Reader {
   return {
     version: (block, number) =>
       cached(`v:${block}/${number}`, async () => (await source.loadVersion(work, block, number)).content),
+    versions: (block, before, count) =>
+      source.loadVersions === undefined
+        ? Promise.reject(new Error('This source gives no pages of versions'))
+        : source.loadVersions(work, block, before, count),
     round: (run, number, ended) =>
       ended
         ? cached<RoundPage>(`r:${run}/${number}`, () => source.loadRound(work, run, number))

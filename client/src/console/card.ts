@@ -66,7 +66,10 @@ export function cardData(page: Pick<WorkPage, 'outline' | 'blocks' | 'questions'
     if (asks !== undefined) return { kind: 'questions', block, cell: asks.id };
     const spoken = cells.find((c) => c.words?.block === block);
     if (spoken !== undefined) return { kind: 'words', block, cell: spoken.id };
-    // Who wrote each version that holds something: a cell by its runs, or none where the owner or the outside wrote it.
+    // The one cell that wrote every version that holds something, as the engine says it; made-up data, which does not
+    // say it, gives every version, each written by a cell by its runs, or by the owner or the outside.
+    const given = page.blocks.find((b) => b.name === block)?.writer;
+    if (given !== undefined) return { kind: 'text', block, cell: given };
     const writers = [...new Set(versionsShown(page, block).map((v) => (v.by.kind === 'run' ? v.by.cell : null)))];
     return { kind: 'text', block, cell: writers.length === 1 ? writers[0] : null };
   };

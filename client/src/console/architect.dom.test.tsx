@@ -6,7 +6,7 @@ import { type Root, createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { ItemTitlesProvider } from '../itemNumbers';
-import type { Act, HaltPage, Item, TalkPage, VersionPage, WorkPage } from '../works-api';
+import type { Act, HaltPage, Item, TalkPage, VersionPage, WordsAsked, WorkPage } from '../works-api';
 import { INTERFACE, type Source, SourceContext } from '../works/source';
 import { ACTOR_WORDS, PART_WORDS, VERSION_WORDS, WINDOW_SECTIONS } from '../works/words';
 import {
@@ -20,6 +20,8 @@ import {
   ROOT,
   architectPage,
   letOnItem,
+  longWords,
+  pagesOf,
 } from './architect.fixtures';
 import { ItemPanel } from './ItemWindow';
 import { talkOf } from './talk';
@@ -63,16 +65,23 @@ const TALK = (item: number): Promise<TalkPage> =>
     ]),
   );
 
-/// Draws the window of this item with its work's page, as the console does, and lets what it reads come in; what the
-/// owner does in it is told to `acted`, and the engine answers that it took it, giving the words to P1.
-async function draw(item: Item, page: WorkPage, acted: (what: Act) => void = () => undefined): Promise<HTMLElement> {
+/// Draws the window of this item with its work's page, as the console does, and lets what it reads come in from
+/// `source`, which gives the pages of the page drawn where none is given; what the owner does in it is told to `acted`,
+/// and the engine answers that it took it, giving the words to P1.
+async function draw(
+  item: Item,
+  page: WorkPage,
+  acted: (what: Act) => void = () => undefined,
+  source: Source = { ...SOURCE, ...pagesOf(page) },
+  area?: { way: 1 | -1; begin: boolean; seq: number },
+): Promise<HTMLElement> {
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
   const r = root;
   act(() =>
     r.render(
-      <SourceContext.Provider value={SOURCE}>
+      <SourceContext.Provider value={source}>
         <ItemTitlesProvider items={null}>
           <ItemPanel
             item={item}
@@ -81,10 +90,11 @@ async function draw(item: Item, page: WorkPage, acted: (what: Act) => void = () 
               acted(what);
               return Promise.resolve({ reached: 'P1' });
             }}
-            loadVersion={SOURCE.loadVersion}
+            loadVersion={source.loadVersion}
             loadTalk={TALK}
             sayInTalk={() => Promise.resolve({ n: 3 })}
             onTitle={() => undefined}
+            area={area}
           />
         </ItemTitlesProvider>
       </SourceContext.Provider>,
@@ -293,6 +303,78 @@ describe("the window of a project's root, whose card names the parts of every wo
     expect(words(earlier[0].querySelector('.cw-md'))).toBe('Finish the console first.');
     expect(words(more)).toBe(VERSION_WORDS.hide);
     expect(section(el, 'notes').querySelector('.cw-earlier')).toBeNull();
+  });
+});
+
+describe("P1's words, read a page at a time as the talk is", () => {
+  /// The window of the root with a question of P1 waiting and P1's words `count` messages long, with the reads of P1's
+  /// words and of versions alone it makes, by what each asked; the owner follows it, and has not read the replies `unread`
+  /// by their numbers, the first of which `m` asks for where `walk`.
+  async function drawWords(count: number, unread: number[] = [], walk = false) {
+    const { item, page: asked } = architectPage(Date.now(), true);
+    const { page, contents } = longWords(asked, count, Date.now());
+    const pages = pagesOf(page, contents);
+    const words: WordsAsked[] = [];
+    const versions: string[] = [];
+    const source: Source = {
+      ...SOURCE,
+      ...pages,
+      loadVersion: (work, block, number) => {
+        versions.push(`${block}/${number}`);
+        return SOURCE.loadVersion(work, block, number);
+      },
+      loadWords: (work, block, wanted) => {
+        words.push(wanted ?? {});
+        return pages.loadWords(work, block, wanted);
+      },
+    };
+    // default: a version the long words do not hold is not unread.
+    const at = (n: number) => page.blocks.find((b) => b.name === 'p1_words')?.versions[n - 1]?.at ?? 0;
+    const work = {
+      ...page.summary,
+      followed: true,
+      unreadMessages: unread.map((n) => ({ kind: 'reply' as const, block: 'p1_words', at: at(n), version: n })),
+    };
+    const area = walk ? { way: 1 as const, begin: true, seq: 1 } : undefined;
+    const el = await draw({ ...item, work }, { ...page, summary: work }, () => undefined, source, area);
+    for (let i = 0; i < 4; i += 1) await act(async () => undefined);
+    return { el, asked: words, versions };
+  }
+
+  /// The number each message of P1's words drawn says it is, in the order drawn.
+  const numbers = (el: HTMLElement) =>
+    said(section(el, 'p1_words')).map(([, text]) => Number(/Message (\d+)\./.exec(text)?.[1]));
+
+  // The latest eight are drawn as the window opens the item, the section counting every message, and a press above the
+  // oldest draws the eight before it; no version of the words is read alone, and each page is read once. Fails where the
+  // window reads every message as it opens the item, counts only those it drew, or reads a message one at a time.
+  it('draws the latest eight of twenty, counts all twenty, and draws the eight before at a press', async () => {
+    const { el, asked, versions } = await drawWords(20);
+    expect(numbers(el)).toEqual([13, 14, 15, 16, 17, 18, 19, 20]);
+    const head = section(el, 'p1_words').querySelector('.cw-fold-count');
+    expect(words(head)).toBe('20');
+    const more = [...section(el, 'p1_words').querySelectorAll('button')].find(
+      (b) => words(b) === PART_WORDS.earlier(8),
+    ) as HTMLButtonElement;
+    await act(async () => more.click());
+    for (let i = 0; i < 3; i += 1) await act(async () => undefined);
+    expect(numbers(el)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+    expect(words(section(el, 'p1_words').querySelector('.cw-fold-count'))).toBe('20');
+    const left = [...section(el, 'p1_words').querySelectorAll('button')].map((b) => words(b));
+    expect(left).toContain(PART_WORDS.earlier(4));
+    expect(asked).toEqual([{ before: 21, count: 8 }, { before: 13, count: 8 }]);
+    expect(versions.filter((v) => v.startsWith('p1_words/'))).toEqual([]);
+  });
+
+  // `m` reaches a reply the owner has not read that is older than the latest page: the pages before are read back to it,
+  // and no further. Fails where the walk stops at what the first page holds, leaving a reply the count says is unread
+  // out of reach.
+  it('reads back to a reply the owner has not read as m walks to it', async () => {
+    const { el, asked } = await drawWords(20, [6], true);
+    expect(numbers(el)).toEqual([6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+    expect(asked).toEqual([{ before: 21, count: 8 }, { before: 13, count: 7 }]);
+    const reply = section(el, 'p1_words').querySelector('[data-unread]') as HTMLElement;
+    expect(words(reply.querySelector('.cw-md'))).toContain('Message 6.');
   });
 });
 

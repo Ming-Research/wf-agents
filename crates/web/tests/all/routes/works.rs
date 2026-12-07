@@ -190,6 +190,9 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                 {
                     "name": "dependencies",
                     "count": 1,
+                    // Its one version holds something, and the outside wrote it, no cell.
+                    "held": 1,
+                    "writer": null,
                     "versions": [{
                         "at": 2,
                         "number": 1,
@@ -210,6 +213,9 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                 {
                     "name": "request",
                     "count": 1,
+                    // Its one version holds something, and the owner wrote it, no cell.
+                    "held": 1,
+                    "writer": null,
                     "versions": [{
                         "at": 3,
                         "number": 1,
@@ -310,6 +316,60 @@ async fn a_part_of_a_works_history_is_read_by_its_own_route() {
         StatusCode::BAD_REQUEST
     );
     assert_eq!(refused(router, "/api/v1/works/9/steps").await.0, StatusCode::NOT_FOUND);
+}
+
+// A block's versions are read a page at a time by a route of their own: the versions that hold something, as the work's
+// page gives them where the block is short, none before the first, and a page of one; a request that cannot be read, a
+// page larger than a page holds, a block the work does not have, or a work there is none of, is refused, and so is a page
+// of a cell's words of a block that is no cell's words (the acts' test reads a cell's words). Fails where the route
+// gives other versions than the page, takes a page past its bound, or reads a block the work does not have as empty.
+#[tokio::test(start_paused = true)]
+async fn a_blocks_versions_are_read_a_page_at_a_time_by_their_own_route() {
+    let running = running();
+    let router = &running.router;
+    greeted(router).await;
+    let page = get_json(router, "/api/v1/works/2").await;
+    let request = (page["blocks"].as_array().unwrap().iter())
+        .find(|block| block["name"] == json!("request"))
+        .expect("the request is a block of the page");
+    assert_eq!(
+        get_json(router, "/api/v1/works/2/blocks/request/versions").await,
+        json!({ "versions": request["versions"], "earlier": 0 })
+    );
+    assert_eq!(
+        get_json(router, "/api/v1/works/2/blocks/request/versions?before=2&count=1").await,
+        json!({ "versions": request["versions"], "earlier": 0 })
+    );
+    assert_eq!(
+        get_json(router, "/api/v1/works/2/blocks/request/versions?before=1").await,
+        json!({ "versions": [], "earlier": 0 })
+    );
+    for (path, status) in [
+        (
+            "/api/v1/works/2/blocks/request/versions?count=11",
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "/api/v1/works/2/blocks/request/versions?after=1",
+            StatusCode::BAD_REQUEST,
+        ),
+        ("/api/v1/works/2/words/request?count=101", StatusCode::BAD_REQUEST),
+        ("/api/v1/works/2/words/request?after=1", StatusCode::BAD_REQUEST),
+        ("/api/v1/works/2/blocks/nothing/versions", StatusCode::NOT_FOUND),
+        ("/api/v1/works/2/words/request", StatusCode::NOT_FOUND),
+        ("/api/v1/works/9/words/request", StatusCode::NOT_FOUND),
+        ("/api/v1/works/9/blocks/request/versions", StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(refused(router, path).await.0, status, "{path}");
+    }
+    assert_eq!(
+        refused(router, "/api/v1/works/2/blocks/nothing/versions").await.1,
+        "W2 has no block nothing."
+    );
+    assert_eq!(
+        refused(router, "/api/v1/works/2/words/request").await.1,
+        "No cell of W2 has words named request."
+    );
 }
 
 #[tokio::test(start_paused = true)]

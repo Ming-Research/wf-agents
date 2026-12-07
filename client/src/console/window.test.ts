@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import type { Region } from '../works-api';
 import {
   afterWords,
+  heldAt,
   type Message,
+  type Pointing,
   replyIsUnread,
   sectionIsNew,
   shutAtFirst,
@@ -100,5 +102,29 @@ describe('what the window folds as it opens an item', () => {
     for (const shut of [shutAtFirst([], [], false), shutAtFirst([], [{ kind: 'talk', n: 3 }], true)]) {
       expect([shut.section('plan'), shut.talk, shut.agents]).toEqual([false, false, false]);
     }
+  });
+});
+
+describe('where the window draws a question a text points to', () => {
+  const names = new Set(['follow']);
+  const texts = (pairs: [string, string][]): Pointing[] => pairs.map(([key, text]) => ({ key, text }));
+  const pick = ['message p1_words/9', 'Pick one: {{follow}}.'] as [string, string];
+  const earlier = ['message p1_words/3', 'Asked before: {{follow}}.'] as [string, string];
+
+  it('is at the first pointer to it, the texts read in the order given', () => {
+    expect(heldAt(texts([earlier, pick]), names).get('follow')).toBe('message p1_words/3');
+    expect(heldAt(texts([earlier, pick]), new Set()).size).toBe(0);
+  });
+
+  // A page of messages read above the message that holds a question does not move the question while that message is
+  // drawn and points to it; where it is no longer drawn, or no longer points to it, the first pointer holds it. Fails
+  // where a question jumps into a message read above the one the owner saw it in.
+  it('stays where it was drawn while that text is drawn and points to it', () => {
+    const was = heldAt(texts([pick]), names);
+    expect(heldAt(texts([earlier, pick]), names, was).get('follow')).toBe('message p1_words/9');
+    const unpointed = texts([earlier, ['message p1_words/9', 'Nothing more.']]);
+    expect(heldAt(unpointed, names, was).get('follow')).toBe('message p1_words/3');
+    expect(heldAt(texts([earlier]), names, was).get('follow')).toBe('message p1_words/3');
+    expect(heldAt(texts([earlier, pick]), new Set(), was).size).toBe(0);
   });
 });

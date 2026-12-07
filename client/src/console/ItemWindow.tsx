@@ -27,9 +27,11 @@
 // which then stands there and not under the body (`CardParts.tsx`). Where the card names a cell's questions, those of
 // them that wait for an answer stand there and nowhere else, and one answered is not shown; where it names a cell's
 // words, the owner's words to the cell and its replies stand there, not in Agents, with a box to write to the cell,
-// into which Discuss quotes a question of that cell; and where it names a cell's questions, each datum of that cell
-// stands only while one of them waits for an answer (`cardData`). A section of a datum with earlier versions says who
-// wrote the version shown and when, and shows the earlier ones a press away, as the talk does its earlier pages. As the
+// into which Discuss quotes a question of that cell, read a page at a time as the talk is, the latest first and the
+// earlier ones a press away, each message keeping its place as a page is read above it; and where it names a cell's
+// questions, each datum of that cell stands only while one of them waits for an answer (`cardData`), its words then
+// standing in Agents, a page at a time still. A section of a datum with earlier versions says who wrote the version
+// shown and when, and shows the earlier ones a press away, a page at a time, as the talk does its earlier pages. As the
 // window opens an item with something new and nothing that waits on the owner, each section that holds nothing new
 // starts folded (`shutAtFirst`). Under the work's state line, each other stop of the work, in the same look:
 // one sentence of why and the buttons that end it, from the engine's list, and a fault or a stall, which no one waits
@@ -146,14 +148,17 @@ import { type ItemStanding, age, dollars, linesOf, standingOf } from './items';
 import { changedSince, Markdown, type Pointers } from './markdown';
 import {
   firstBody,
+  heldMessages,
   itemOf,
   type LoadVersion,
   readBody,
   readRulings,
   type Ruling,
+  type WordsBlock,
   workTierOf,
 } from './real';
 import { answeredNow, nextRead, reachBack, type TalkHeld, took } from './talk';
+import { nextWordsRead, reachBackWords, tookWords, type WordsHeld } from './words-paged';
 import { barOf, barSpans, TimeTrack } from './track';
 import {
   type Body,
@@ -244,9 +249,36 @@ function questionsStanding(questions: Question[] | undefined, s: Summary): Choic
 }
 
 /// Where a text that may hold a question stands, as `heldAt` names it: a passage of a section, by the section's title
-/// and its place there, or a message of Agents, by its place.
+/// and its place there, or a message, by its key (`messageKeys`).
 const partKey = (section: string, at: number) => `part ${at} of ${section}`;
-const messageKey = (at: number) => `message ${at}`;
+
+/// The key of each message the window draws, by its place among them, which names it as a text that may hold a
+/// question and as an element: a message read from a version of a cell's words by the block and the number of the
+/// version, so that a page read above it moves no key; any other, what the owner said from the window that no read
+/// holds yet and a made-up message, by its place among those, which are only ever added after the rest.
+function messageKeys(messages: Message[]): string[] {
+  let other = 0;
+  return messages.map((m) => {
+    if (m.of !== undefined) return `message ${m.of.block}/${m.of.version}`;
+    other += 1;
+    return `message ${other}`;
+  });
+}
+
+/// The cells' words the card of the version the work runs on names, which the window reads a page at a time: each
+/// block, with the places of the texts its entries are written by, and its cell.
+function wordsOnCard(page: WorkPage): (WordsBlock & { cell: string })[] {
+  return cardData(page).flatMap((d) => {
+    const cell = page.outline.cells.find((c) => c.id === d.cell);
+    return d.kind === 'words' && cell !== undefined && cell.words !== null
+      ? [{ name: d.block, writes: cell.words.writes, cell: cell.id }]
+      : [];
+  });
+}
+
+/// A cell's words as the window holds them, by their blocks, with those of one block as given.
+const withWords = (held: ReadonlyMap<string, WordsHeld>, words: WordsHeld): ReadonlyMap<string, WordsHeld> =>
+  new Map(held).set(words.block, words);
 
 /// What the owner's pick of a question is kept by: the version of the question.
 const pickKey = (c: Choice): string => (c.asks === undefined ? '' : `${c.asks.question}@${c.asks.version}`);
@@ -428,6 +460,29 @@ function anchorOf(within: HTMLElement | null, held: TalkHeld | null, end: 'oldes
   return drawn == null ? null : { n, top: drawn.getBoundingClientRect().top, oldest };
 }
 
+/// Scrolls what shows an element drawn in the window by as much as the element moved since its top stood at `top`, so
+/// that it stands where it stood (principle owner-keeps-their-place).
+function keepAt(drawn: HTMLElement, top: number) {
+  const moved = drawn.getBoundingClientRect().top - top;
+  if (moved === 0) return;
+  const scroller = scrollerOf(drawn);
+  if (scroller === null) window.scrollBy(0, moved);
+  else scroller.scrollTop += moved;
+}
+
+/// A message of a cell's words the window keeps where it stands on the screen once the messages held of the words
+/// change: its key (`messageKeys`) and where its top stood.
+type WordsAnchor = { key: string; top: number };
+
+/// The oldest or the newest message of the block's words drawn within `within`, as an anchor; none where none is.
+function wordsAnchorOf(within: HTMLElement | null, block: string, end: 'oldest' | 'newest'): WordsAnchor | null {
+  // default: no element yet has no message drawn.
+  const drawn = [...(within?.querySelectorAll<HTMLElement>(`[data-block="${block}"]`) ?? [])];
+  const at = end === 'oldest' ? drawn[0] : drawn.at(-1);
+  // default: a message drawn always has its key.
+  return at === undefined ? null : { key: at.dataset.message ?? '', top: at.getBoundingClientRect().top };
+}
+
 /// What of the page shows an element drawn in the window: what scrolls it (`scrollerOf`), else the page's own view,
 /// each cut to the screen.
 function viewOf(el: HTMLElement): { top: number; bottom: number } {
@@ -576,6 +631,22 @@ function ItemView({
   // after it was said brings it: the engine wrote the words as it took them, so a later read holds them, while the
   // body of a read already under way cannot, and what the owner said must not go out of view.
   const [said, setSaid] = useState<Message[]>([]);
+  // The words of each cell the card names, read a page at a time as the item's talk is (`words-paged.ts`), by their
+  // blocks: the latest page as the window opens the item, then, with the body, the messages written since what is held,
+  // only where the block's count of versions changed; a page before the oldest held where the owner asks for it, or
+  // where `m` needs it to reach a reply the owner has not read; and why the last page asked for could not be read. The
+  // words of every other cell are read whole with the body (`readBody`), as are all where the source gives no pages.
+  const loadWords = source.loadWords;
+  const [words, setWords] = useState<ReadonlyMap<string, WordsHeld>>(new Map());
+  const wordsNow = useRef(words);
+  useEffect(() => {
+    wordsNow.current = words;
+  });
+  const [wordsFailed, setWordsFailed] = useState<{ why: string; at: number } | null>(null);
+  // The message of a cell's words drawn that stays where it stands on the screen once a page read is taken: the oldest
+  // drawn of the block where a page is added above it, the newest where messages are added below it and the oldest go
+  // from the top (principle owner-keeps-their-place).
+  const wordsAnchor = useRef<WordsAnchor | null>(null);
   useEffect(() => {
     if (mocksShown() || read === null) return;
     let alive = true;
@@ -583,10 +654,35 @@ function ItemView({
     const failed = (e: unknown) => alive && setBodyFailed(e instanceof Error ? e.message : String(e));
     // default: an item with no questions has none to name.
     const names = new Set((read.questions ?? []).map((q) => q.name));
+    const work = read.summary.number;
+    const paged = loadWords === undefined ? [] : wordsOnCard(read).map((w) => w.name);
+    // What of each cell's words the card names is read with the body: what was written since what is held.
+    const reads = paged.flatMap((block) => {
+      const given = read.blocks.find((b) => b.name === block);
+      // default: made-up data gives every version of a block, so it has as many as it gives; one not written has none.
+      const written = given?.count ?? given?.versions.length ?? 0;
+      // default: words not held yet have their latest page read.
+      const next = nextWordsRead(wordsNow.current.get(block) ?? null, work, block, written);
+      return next === null || loadWords === undefined
+        ? []
+        : [loadWords(work, block, next.asked).then((page) => ({ block, page, ...next }))];
+    });
     // default: the failure of the read is said by `failed`, and no body is shown in its place.
-    readBody(read, loadVersion).then(
-      (b) => {
+    Promise.all([readBody(read, loadVersion, new Set(paged)), Promise.all(reads)]).then(
+      ([b, pages]) => {
         if (!alive) return;
+        if (pages.length > 0) {
+          // The newest message drawn of the first words read after what was held stays where it stands.
+          const kept = pages.find((p) => p.how === 'after');
+          wordsAnchor.current = kept === undefined ? null : wordsAnchorOf(inner.current, kept.block, 'newest');
+          setWords((was) =>
+            pages.reduce(
+              // default: words not held yet are taken as their latest page.
+              (held, p) => withWords(held, tookWords(held.get(p.block) ?? null, work, p.block, p.page, p.how, p.asked)),
+              was,
+            ),
+          );
+        }
         setBody(b);
         setSaid((was) => was.filter((m) => m.at >= begun));
         setBodyRead(true);
@@ -603,7 +699,7 @@ function ItemView({
     return () => {
       alive = false;
     };
-  }, [read, loadVersion]);
+  }, [read, loadVersion, loadWords]);
   // The sections of the item's card that are new to the owner, which the window lights while it is open; the item is
   // cleared as the owner leaves it. And the messages of its conversation the owner has not read.
   const news: Region[] = mock.news;
@@ -756,13 +852,44 @@ function ItemView({
     if (anchor === null || talkOldest === null || talkOldest === anchor.oldest) return;
     talkAnchor.current = null;
     const drawn = inner.current?.querySelector<HTMLElement>(`[data-talk="${anchor.n}"]`);
-    if (drawn == null) return;
-    const moved = drawn.getBoundingClientRect().top - anchor.top;
-    if (moved === 0) return;
-    const scroller = scrollerOf(drawn);
-    if (scroller === null) window.scrollBy(0, moved);
-    else scroller.scrollTop += moved;
+    if (drawn != null) keepAt(drawn, anchor.top);
   }, [talkOldest]);
+  // The block and the oldest message held before which `m` last had a page of a cell's words read, so that it asks for
+  // each page once.
+  const wordsReached = useRef<string | null>(null);
+  // Reads the page of the block's words before the oldest message held, of as many versions as `count`; the oldest
+  // drawn of the block stays where it stands on the screen once the page is drawn above it.
+  const wordsBefore = useCallback(
+    (block: string, count: number) => {
+      const held = wordsNow.current.get(block);
+      const oldest = held?.versions[0]?.version.number;
+      if (held === undefined || oldest === undefined || loadWords === undefined) return;
+      const asked = { before: oldest, count };
+      // default: the failure of the read is said by `setWordsFailed`, and the words held stay as they were.
+      loadWords(held.work, block, asked).then(
+        (page) => {
+          wordsAnchor.current = wordsAnchorOf(inner.current, block, 'oldest');
+          setWords((was) => {
+            const now = was.get(block);
+            return now === undefined ? was : withWords(was, tookWords(now, held.work, block, page, 'before', asked));
+          });
+          setWordsFailed(null);
+        },
+        (e: unknown) => {
+          wordsReached.current = null;
+          setWordsFailed({ why: refusal(e), at: placeNow.current });
+        },
+      );
+    },
+    [loadWords],
+  );
+  useLayoutEffect(() => {
+    const anchor = wordsAnchor.current;
+    if (anchor === null) return;
+    wordsAnchor.current = null;
+    const drawn = inner.current?.querySelector<HTMLElement>(`[data-message="${anchor.key}"]`);
+    if (drawn != null) keepAt(drawn, anchor.top);
+  }, [words]);
   useEffect(() => {
     if (discussed === 0) return;
     const head = agents.current?.querySelector<HTMLButtonElement>('.cw-fold-head[aria-expanded="false"]');
@@ -902,9 +1029,19 @@ function ItemView({
   };
   const jump = (at: number) =>
     document.getElementById(messageId(work.number, at))?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  // The messages the window draws, in one list: those the body was read with, and under them what the owner said that
-  // it does not hold yet.
-  const messages = said.length === 0 ? body.messages : [...body.messages, ...said];
+  // The messages the window draws, in one list: those the body was read with and those of the cells' words held a page
+  // at a time, in the order they were said; and under them what the owner said that no read holds yet. Each with its
+  // key, by its place.
+  const paged = useMemo(() => (read === null || loadWords === undefined ? [] : wordsOnCard(read)), [read, loadWords]);
+  const messages = useMemo(() => {
+    const held = paged.flatMap((w) => {
+      const now = words.get(w.name);
+      return now === undefined || read === null ? [] : heldMessages(now, read, w, w.cell);
+    });
+    const readSo = held.length === 0 ? body.messages : [...body.messages, ...held].sort((a, b) => a.at - b.at);
+    return said.length === 0 ? readSo : [...readSo, ...said];
+  }, [paged, words, read, body, said]);
+  const keys = useMemo(() => messageKeys(messages), [messages]);
   const about = (c: Choice) => messagesAbout(messages, c);
   // Whether a message is a reply the engine says the owner has not read.
   const isUnread = (m: Message): boolean => m.reply !== undefined && replyIsUnread(unread, m.reply);
@@ -1000,6 +1137,20 @@ function ItemView({
   const talkReach = reachBack(talkHere, unread.flatMap((r) => (r.kind === 'talk' ? [r.n] : [])));
   const reachBefore = talkReach === null ? null : talkReach.before;
   const reachCount = talkReach === null ? 0 : talkReach.count;
+  // And the page before the oldest message held of a cell's words the card names that the walk needs, to reach a reply
+  // the owner has not read that is older: of the first such cell's words, none where every one is held.
+  const [wordsReach] = paged.flatMap((w) => {
+    const versions = unread.flatMap((r) => (r.kind === 'reply' && r.block === w.name ? [r.version] : []));
+    // default: words not held yet hold no reply to reach before.
+    const reach = reachBackWords(words.get(w.name) ?? null, versions);
+    return reach === null ? [] : [{ block: w.name, ...reach }];
+  });
+  const reachWords = wordsReach === undefined ? null : wordsReach.block;
+  const reachWordsBefore = wordsReach === undefined ? 0 : wordsReach.before;
+  const reachWordsCount = wordsReach === undefined ? 0 : wordsReach.count;
+  // A page of a cell's words that could not be read is read again for `m` once the work has changed since, as the
+  // talk's is.
+  const wordsAgain = wordsFailed === null || latestPlace > wordsFailed.at;
   useEffect(() => {
     if (area === undefined || shownArea.current === area.seq) return;
     if (tab !== 'item') {
@@ -1027,6 +1178,15 @@ function ItemView({
       if (talkReached.current !== reachBefore) {
         talkReached.current = reachBefore;
         talkBefore(reachCount);
+      }
+      return;
+    }
+    // So is a reply of a cell's words the card names.
+    if (reachWords !== null && wordsAgain) {
+      const at = `${reachWords}/${reachWordsBefore}`;
+      if (wordsReached.current !== at) {
+        wordsReached.current = at;
+        wordsBefore(reachWords, reachWordsCount);
       }
       return;
     }
@@ -1066,6 +1226,11 @@ function ItemView({
     reachCount,
     talkFailed,
     talkBefore,
+    reachWords,
+    reachWordsBefore,
+    reachWordsCount,
+    wordsAgain,
+    wordsBefore,
   ]);
   // The sections of text the card of the version the work runs on names: as read, or, until the body is read, each with
   // nothing in it yet.
@@ -1100,15 +1265,21 @@ function ItemView({
   const named = new Map(
     shownQuestions.flatMap((q): [string, Choice][] => (q.asks !== undefined ? [[q.asks.question, q]] : [])),
   );
+  // A question stays where it was drawn while the text that holds it is drawn and points to it (`heldAt`).
+  const heldWas = useRef<ReadonlyMap<string, string>>(new Map());
   const held = heldAt(
     [
       ...shownSections.flatMap((s) =>
         s.parts.flatMap((p, i): Pointing[] => (p.kind === 'text' ? [{ key: partKey(s.title, i), text: p.text }] : [])),
       ),
-      ...messages.flatMap((m, i): Pointing[] => (m.who === 'owner' ? [] : [{ key: messageKey(i), text: m.text }])),
+      ...messages.flatMap((m, i): Pointing[] => (m.who === 'owner' ? [] : [{ key: keys[i], text: m.text }])),
     ],
     new Set(shownQuestions.flatMap((q) => (q.asks !== undefined && !onCard(q) ? [q.asks.question] : []))),
+    heldWas.current,
   );
+  useEffect(() => {
+    heldWas.current = held;
+  });
   // A press on an option of a question picks it, and a press on the one picked lets it go.
   const pickQuestion = (q: Choice, option: number) => {
     const key = pickKey(q);
@@ -1229,7 +1400,9 @@ function ItemView({
   // earlier versions a press away where it has them.
   const earlierOf = (block: string): ReactNode => {
     const versions = versionsShown(read, block);
-    return versions.length > 1 ? <EarlierVersions block={block} versions={versions} reader={reader} /> : undefined;
+    // default: made-up data gives every version of a datum, so those holding something are those given.
+    const held = read?.blocks.find((b) => b.name === block)?.held ?? versions.length;
+    return held > 1 ? <EarlierVersions block={block} versions={versions} held={held} reader={reader} /> : undefined;
   };
   const sectionOf = (s: BodySection) => (
     <Section
@@ -1307,6 +1480,26 @@ function ItemView({
   // The cells whose words stand on the card now: their section draws their messages, and Agents does not.
   const wordsCells = data.flatMap((d) => (d.kind === 'words' && d.stands && d.cell !== null ? [d.cell] : []));
   const elsewhere = new Set(messages.flatMap((m, i) => (wordsCells.some((c) => withCell(m, c)) ? [i] : [])));
+  // How many messages of a cell's words held a page at a time come before the oldest held; none of words read whole.
+  // default: words read whole, or not read yet, hold every message read.
+  const wordsEarlier = (block: string): number => words.get(block)?.earlier ?? 0;
+  // The cells' words held a page at a time that Agents draws, as their section does not stand: Agents counts their
+  // messages not held, and reads the page before the oldest held of each at a press.
+  const inAgents = paged.filter((w) => !wordsCells.includes(w.cell));
+  const agentsEarlier = inAgents.reduce((n, w) => n + wordsEarlier(w.name), 0);
+  const agentsPage = inAgents.reduce((n, w) => n + Math.min(TALK_PAGE, wordsEarlier(w.name)), 0);
+  // The button that reads the page before the oldest message held of the cells' words, saying how many it reads; and
+  // why the last page asked for could not be read.
+  const earlierButton = (reads: number, onPress: () => void) => (
+    <>
+      {wordsFailed !== null && <p className="failed small">{PART_WORDS.earlierUnreadable(wordsFailed.why)}</p>}
+      {reads > 0 && (
+        <button type="button" className="link small cw-earlier-above" onClick={onPress}>
+          {PART_WORDS.earlier(reads)}
+        </button>
+      )}
+    </>
+  );
   // Marks a reply of a cell read or not read.
   const markReply = (m: Message, readNow: boolean) => {
     if (m.reply === undefined) return;
@@ -1341,6 +1534,7 @@ function ItemView({
   // typed-words-are-kept); where the engine has no cell to give the words to, why, in its words.
   const wordsOf = (d: CardDatum, cell: string) => {
     const said = messages.flatMap((m, i) => (withCell(m, cell) ? [i] : []));
+    const earlier = wordsEarlier(d.block);
     const to: SpokenTo = { kind: 'cell', cell };
     const speaking = read?.speaking?.find((x) => sameTo(x.to, to));
     const refused = refusedTo(speaking);
@@ -1351,14 +1545,16 @@ function ItemView({
       <Fold
         key={d.block}
         title={d.block}
-        count={said.length}
+        count={said.length + earlier}
         section={refs.section}
         isNew={sectionIsNew(news, d.block)}
         {...folds(d.block, shut.section(d.block))}
       >
+        {earlierButton(Math.min(TALK_PAGE, earlier), () => wordsBefore(d.block, TALK_PAGE))}
         {said.map((i) => (
           <MessageRow
-            key={i}
+            key={keys[i]}
+            name={keys[i]}
             work={work.number}
             page={read}
             message={messages[i]}
@@ -1366,7 +1562,7 @@ function ItemView({
             unread={isUnread(messages[i])}
             followed={followed}
             mark={markReply}
-            pointers={pointersOf(messages[i].who === 'owner' ? null : messageKey(i))}
+            pointers={pointersOf(messages[i].who === 'owner' ? null : keys[i])}
           />
         ))}
         <div className="write-box cw-compose">
@@ -1579,8 +1775,19 @@ function ItemView({
                 work={work}
                 page={page}
                 messages={messages}
+                keys={keys}
                 elsewhere={elsewhere}
-                pointers={(i) => pointersOf(messages[i]?.who === 'owner' ? null : messageKey(i))}
+                earlier={agentsEarlier}
+                above={
+                  inAgents.length > 0
+                    ? earlierButton(agentsPage, () =>
+                        inAgents.forEach((w) => {
+                          if (wordsEarlier(w.name) > 0) wordsBefore(w.name, TALK_PAGE);
+                        }),
+                      )
+                    : undefined
+                }
+                pointers={(i) => pointersOf(messages[i]?.who === 'owner' ? null : keys[i])}
                 messageTo={messageTo}
                 setMessageTo={setMessageTo}
                 quote={quoteFor === null ? quote : null}
@@ -2296,13 +2503,19 @@ function RulingBox({ ruling, act, links }: {
 /// picked at first is the line the work stands at, else the one it reached last; where none takes them, none is picked,
 /// no box is drawn, and why is said once, under the lines. The line under the box names the cell the words reach by its
 /// title.
-function Agents({ work, page, messages, elsewhere, isUnread, followed, mark, section, shut, onTurn, pointers, messageTo, setMessageTo, quote, unquote, box, act, sent }: {
+function Agents({ work, page, messages, keys, elsewhere, earlier = 0, above, isUnread, followed, mark, section, shut, onTurn, pointers, messageTo, setMessageTo, quote, unquote, box, act, sent }: {
   work: Summary;
   page: PageState;
   messages: Message[];
+  /// The key of each message, by its place (`messageKeys`).
+  keys: string[];
   /// The messages, by their places, that a section of a cell's words on the item's card draws, which Agents does not
   /// draw again.
   elsewhere: ReadonlySet<number>;
+  /// How many messages it draws come before those held, of a cell's words read a page at a time, which it counts; and
+  /// what stands above its messages: the button that reads the page before them. None of words read whole.
+  earlier?: number;
+  above?: ReactNode;
   /// Whether a message is a reply the engine says the owner has not read.
   isUnread: (m: Message) => boolean;
   /// Whether the owner follows the item: a reply of an item not followed is unread to none, and cannot be marked.
@@ -2363,15 +2576,17 @@ function Agents({ work, page, messages, elsewhere, isUnread, followed, mark, sec
   return (
     <Fold
       title={WINDOW_SECTIONS.agents}
-      count={messages.length - elsewhere.size}
+      count={messages.length - elsewhere.size + earlier}
       section={section}
       shut={shut}
       onTurn={onTurn}
     >
+      {above}
       {messages.map((n, i) =>
         elsewhere.has(i) ? null : (
           <MessageRow
-            key={i}
+            key={keys[i]}
+            name={keys[i]}
             work={work.number}
             page={read}
             message={n}
@@ -2445,7 +2660,9 @@ const sameTo = (a: SpokenTo, b: SpokenTo): boolean =>
 /// its first line its writer, the word Unread after a reply the owner has not read, to whom, when, and of the owner's
 /// words whether the cell has taken them; the owner's on the accent's tint, a reply not read on the ground of what is
 /// unread, a click on a reply turning it read or not read; then the passage it quotes and what it says.
-function MessageRow({ work, page, message, at, unread, followed, mark, pointers }: {
+function MessageRow({ name, work, page, message, at, unread, followed, mark, pointers }: {
+  /// Its key (`messageKeys`), by which the window finds it to keep it where it stands.
+  name: string;
   work: number;
   page: WorkPage | null;
   message: Message;
@@ -2468,6 +2685,8 @@ function MessageRow({ work, page, message, at, unread, followed, mark, pointers 
       className={
         m.who === 'owner' ? 'cw-message cw-message-owner' : unread ? 'cw-message cw-message-unread' : 'cw-message'
       }
+      data-message={name}
+      data-block={m.of === undefined ? undefined : m.of.block}
       data-reply={m.reply === undefined ? undefined : replyKey(m.reply)}
       data-unread={unread ? '' : undefined}
       {...(m.reply === undefined ? {} : turnsReadProps(followed, !unread, () => mark(m, unread)))}

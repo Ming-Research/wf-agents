@@ -275,7 +275,15 @@ describe("the messages of a work, read from each cell's own words", () => {
       Promise.resolve({ block, number, content: contents[`${block}/${number}`] ?? '' });
     const body = await readBody(page, load);
     expect(body.messages).toEqual([
-      { who: 'owner', at: 5000, to: ['implement'], quote: 'Greet them.', text: 'By the first name.', taken: false },
+      {
+        who: 'owner',
+        at: 5000,
+        to: ['implement'],
+        quote: 'Greet them.',
+        text: 'By the first name.',
+        taken: false,
+        of: { block: 'implement_words', version: 1 },
+      },
       {
         who: 'implement',
         at: 9000,
@@ -283,6 +291,7 @@ describe("the messages of a work, read from each cell's own words", () => {
         quote: null,
         text: 'Done.',
         reply: { block: 'implement_words', version: 2, at: 9 },
+        of: { block: 'implement_words', version: 2 },
       },
     ]);
     // A work that ended is given no flow: its card and its talk are read from its outline alone, as a work going on's.
@@ -416,8 +425,24 @@ describe("the messages of a work, read from each cell's own words", () => {
       Promise.resolve({ block, number, content: 'The owner:\n\nOne table.' });
     const body = await readBody(page, load);
     expect(body.messages).toEqual([
-      { who: 'owner', at: 12000, to: ['implement'], quote: null, text: 'One table.', taken: false },
-      { who: 'owner', at: 14000, to: ['research'], quote: null, text: 'One table.', taken: false },
+      {
+        who: 'owner',
+        at: 12000,
+        to: ['implement'],
+        quote: null,
+        text: 'One table.',
+        taken: false,
+        of: { block: 'implement_words', version: 1 },
+      },
+      {
+        who: 'owner',
+        at: 14000,
+        to: ['research'],
+        quote: null,
+        text: 'One table.',
+        taken: false,
+        of: { block: 'research_words', version: 1 },
+      },
     ]);
   });
 });
