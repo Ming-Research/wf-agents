@@ -7065,11 +7065,13 @@ pub(crate) mod tests {
         r.returned.push(decide::Returned {
             run: RunId(1),
             at: Seq(8),
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         r.returned.push(decide::Returned {
             run: RunId(2),
             at: Seq(9),
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         r.questions.push(asked("how", "design", 1, 10));
@@ -7133,6 +7135,7 @@ pub(crate) mod tests {
         r.returned.push(decide::Returned {
             run: RunId(1),
             at: Seq(3),
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         r.questions.push(Questioned {
@@ -7414,6 +7417,7 @@ pub(crate) mod tests {
                 run,
                 at,
                 calls_line: None,
+                ended: decide::Ending::CameBack,
             });
             self.work.spent.insert((run, 1), work::Spent::NOTHING);
         }
@@ -8157,6 +8161,7 @@ pub(crate) mod tests {
             r.returned.push(Returned {
                 run: RunId(run),
                 at: Seq(begun + 1),
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             });
         }
@@ -8225,6 +8230,7 @@ pub(crate) mod tests {
                 run: RunId(run),
                 at: Seq(begun + 1),
                 calls_line: None,
+                ended: decide::Ending::CameBack,
             });
         }
         work.moments = [0, 2500, 2000, 3000]
@@ -8307,6 +8313,7 @@ pub(crate) mod tests {
             r.returned.push(Returned {
                 run: RunId(run),
                 at: Seq(begun + 1),
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             });
             work.ran.push(Ran {
@@ -8495,6 +8502,7 @@ pub(crate) mod tests {
         r.returned.push(Returned {
             run,
             at: Seq(5),
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         r.questions.push(Questioned {

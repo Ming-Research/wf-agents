@@ -56,7 +56,8 @@ use std::collections::BTreeMap;
 use crate::flow::{BlockId, Cell, CellId, Condition, Flow, Test, TestKind, TestName};
 use crate::index::{Fin, Index, Indexed, Raw, RunView, RunsRead, Versions};
 use crate::records::{
-    CallsLine, Cause, Finished, HaltId, Halted, Outsider, Pause, Pauser, RecordFault, Records, RunId, Seq, Who, Write,
+    CallsLine, Cause, Ending, Finished, HaltId, Halted, Outsider, Pause, Pauser, RecordFault, Records, Returned, RunId,
+    Seq, Who, Write,
 };
 use crate::room::{Room, TurnWait};
 use crate::run::{Asked, Hold, Standing, Told};
@@ -179,6 +180,9 @@ pub enum Abandoning {
     /// document `data-and-context`, 35). A round cannot be told where its cell is an act of the engine's, which has
     /// nothing to hand in, or one that ends the work, whose finish would end it with no later run.
     Stopped { cell: CellId, block: BlockId },
+    /// Its work never ends, and the run guard stopped its round twice, the second time in a new session: what it was
+    /// given stays new to its cell, for a run in a new session, and the work goes on ([`guard_abandons`]).
+    Guarded,
 }
 
 /// What a work waits for.
@@ -419,6 +423,17 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
                 cell: run.started.cell.clone(),
                 run: run.started.run,
                 because: Abandoning::NoLongerApplies,
+            };
+        }
+    }
+    // A run at rest of a work that never ends, whose round the run guard stopped twice, is abandoned, unconsumed, so that
+    // its cell runs again in a new session and the work goes on, as a paused architect would stop the project.
+    for run in ix.open().filter(|r| r.at_rest()) {
+        if guard_abandons_in(flow, ix, run.started.run) {
+            return Decision::Abandon {
+                cell: run.started.cell.clone(),
+                run: run.started.run,
+                because: Abandoning::Guarded,
             };
         }
     }
@@ -1066,6 +1081,65 @@ pub fn engine_hold(records: &Records) -> Option<&Pause> {
     Some(&records.pauses[held])
 }
 
+/// Whether the walk abandons the run because the run guard stopped its round twice ([`Abandoning::Guarded`]): its work's
+/// flow has no cell that ends it; its last round ended stopped by the guard, and so did another in the row of failed
+/// rounds before it, whatever failed between them, all after the work's latest own letting on, as the engine's pause
+/// reads the row (`run::pausing`, `GuardedAgain`); and fewer than two runs of its cell just before it were abandoned so,
+/// with none of the cell finished or abandoned otherwise between and no own letting on since. At the third such run in a
+/// row the work pauses instead, as any work whose round the guard stopped twice does. The engine reads it as the round
+/// fails, and pauses the work for the guard only where the walk does not abandon the run, so that the two agree
+/// (decision a-never-ending-works-run-the-guard-stops-twice-is-abandoned). Read through the index kept of the records:
+/// the run's latest return first, then the latest own letting on, the run's row of failed rounds, and the cell's runs
+/// back to the first not so abandoned.
+pub fn guard_abandons(flow: &Flow, records: &Records, run: RunId) -> bool {
+    records.with_index(|index, _, _| guard_abandons_in(flow, &Indexed::new(records, index), run))
+}
+
+/// [`guard_abandons`], read through the records' index.
+fn guard_abandons_in(flow: &Flow, ix: &Indexed<'_>, run: RunId) -> bool {
+    if !flow.ending().is_empty() {
+        return false;
+    }
+    // The run's latest return first: most runs at rest did not end their last round so.
+    if ix
+        .returns_back(run)
+        .next()
+        .is_none_or(|last| last.ended != Ending::Guarded)
+    {
+        return false;
+    }
+    let let_on = ix.latest_letting_on().map(|p| p.at);
+    let since = |r: &Returned| let_on.is_none_or(|at| r.at > at);
+    // The row of failed rounds from the latest back, since the latest own letting on: stopped by the guard last, and
+    // stopped so before, whatever failed between.
+    let mut row = (ix.returns_back(run)).take_while(|r| since(r) && r.ended != Ending::CameBack);
+    let guarded_again = row.next().is_some_and(|last| last.ended == Ending::Guarded)
+        && row.any(|before| before.ended == Ending::Guarded);
+    if !guarded_again {
+        return false;
+    }
+    // default: a run the records do not name is none the walk abandons.
+    let Some(this) = ix.run(run) else {
+        return false;
+    };
+    let before = (ix.runs_of(&this.started.cell).rev())
+        .skip_while(|r| r.started.run != run)
+        .skip(1);
+    let mut in_a_row = 0;
+    for earlier in before {
+        // A run of the cell that finished, or was abandoned otherwise, or before the latest own letting on, ends the row.
+        let after_let_on = ix.returns_back(earlier.started.run).next().is_some_and(since);
+        if !earlier.for_guard || !after_let_on {
+            break;
+        }
+        in_a_row += 1;
+        if in_a_row == 2 {
+            break;
+        }
+    }
+    in_a_row < 2
+}
+
 /// The lettings on of the work's own pauses: each letting on that lifts a pause not written in a batch, or that lifts none
 /// (the first, of a work added paused). Start all, or the owner's switch of a work paused in a batch, lets on a pause of
 /// every work going on, which is no letting on of this work as it stood: a stop of every work and the start after it
@@ -1089,29 +1163,11 @@ pub fn lettings_on(records: &Records) -> Vec<&Pause> {
     })
 }
 
-/// The latest of the work's own lettings on ([`lettings_on`]): read back from the latest pause through the index kept
-/// of the records, past the lettings on of batches, so that what it reads does not grow with the work's pauses. A
-/// letting on lifts the pause just before it, where that is one. Each pause read is counted ([`crate::entries_read`]).
+/// The latest of the work's own lettings on ([`lettings_on`]), as the index kept of the records keeps it while pauses
+/// are added: one entry read, however many pauses and lettings on of batches came after it ([`crate::entries_read`]).
 pub fn latest_letting_on(records: &Records) -> Option<&Pause> {
-    let latest = records.with_index(|index, _, _| {
-        let in_order = index.pauses();
-        let mut read = 0u64;
-        let found = (0..in_order.len())
-            .rev()
-            .find(|&k| {
-                let pause = &records.pauses[in_order[k]];
-                read += 1;
-                if pause.paused {
-                    return false;
-                }
-                let lifted = k.checked_sub(1).map(|j| &records.pauses[in_order[j]]);
-                read += u64::from(lifted.is_some());
-                lifted.filter(|p| p.paused).is_none_or(|lifted| lifted.batch.is_none())
-            })
-            .map(|k| in_order[k]);
-        crate::index::count_entries(read);
-        found
-    })?;
+    let latest = records.with_index(|index, _, _| index.own_letting_on())?;
+    crate::index::count_entries(1);
     Some(&records.pauses[latest])
 }
 
