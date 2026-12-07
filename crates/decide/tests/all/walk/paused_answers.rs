@@ -284,35 +284,48 @@ fn the_engines_pause_in_a_batch_is_no_failure_that_holds_back_the_round_after_a_
     assert_eq!(decide::hold(&w.flow, &w.records, run), Hold::Retry);
 }
 
+/// How many of the work's lettings on are its own ([`decide::lettings_on`]), the latest of them, read alone, being the
+/// last of those.
+fn own_lettings_on(records: &decide::Records) -> usize {
+    let own = decide::lettings_on(records);
+    assert_eq!(
+        decide::latest_letting_on(records),
+        own.last().copied(),
+        "the latest letting on"
+    );
+    own.len()
+}
+
 // Of the lettings on of a work, only those of a pause of its own count: Start all after a batch, and a work let on from
-// a batch by itself, are none, and the first letting on of a work added paused is one.
+// a batch by itself, are none, and the first letting on of a work added paused is one. The latest of them, read alone,
+// is the last of those. Fails where a letting on of a batch's counts, or where the latest read alone is another.
 #[test]
 fn a_letting_on_of_a_pause_written_in_a_batch_is_no_letting_on_of_the_work() {
     let (mut w, ..) = ran();
-    assert!(decide::lettings_on(&w.records).is_empty());
+    assert_eq!(own_lettings_on(&w.records), 0);
     w.pause();
     w.resume();
-    let own = decide::lettings_on(&w.records).len();
+    let own = own_lettings_on(&w.records);
     assert_eq!(own, 1);
     w.pause_in_batch(1);
     w.resume();
-    assert_eq!(decide::lettings_on(&w.records).len(), own, "the batch's is none");
+    assert_eq!(own_lettings_on(&w.records), own, "the batch's is none");
     w.engine_pauses_in_batch("The engine paused every work.", 2);
     w.resume();
-    assert_eq!(decide::lettings_on(&w.records).len(), own);
+    assert_eq!(own_lettings_on(&w.records), own);
     // A pause for a failure laid over a batch is lifted by the owner, and that is a letting on.
     w.pause_in_batch(3);
     w.engine_pauses("the round failed");
     w.resume();
-    assert_eq!(decide::lettings_on(&w.records).len(), own + 1);
+    assert_eq!(own_lettings_on(&w.records), own + 1);
     w.pause();
     w.resume();
-    assert_eq!(decide::lettings_on(&w.records).len(), own + 2);
+    assert_eq!(own_lettings_on(&w.records), own + 2);
     // A pause by hand laid over a batch's is lifted by the owner, and that is a letting on too.
     w.pause_in_batch(4);
     w.pause();
     w.resume();
-    assert_eq!(decide::lettings_on(&w.records).len(), own + 3);
+    assert_eq!(own_lettings_on(&w.records), own + 3);
 }
 
 #[test]

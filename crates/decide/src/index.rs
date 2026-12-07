@@ -53,7 +53,7 @@ pub fn entries_read() -> u64 {
 }
 
 /// Counts entries read through an index on this thread ([`ENTRIES_READ`]).
-fn count_entries(entries: u64) {
+pub(crate) fn count_entries(entries: u64) {
     ENTRIES_READ.with(|read| read.set(read.get() + entries));
 }
 
@@ -536,6 +536,11 @@ impl Index {
     /// list.
     pub(crate) fn pauses(&self) -> &[usize] {
         &self.pauses
+    }
+
+    /// Where the entries of each question are, by its name.
+    pub(crate) fn question_entries(&self) -> impl Iterator<Item = &questions::Entries> {
+        self.questions.values()
     }
 
     /// Whether the records can be read as they stood before a place through this index ([`Index::orderly`]).

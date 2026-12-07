@@ -124,20 +124,32 @@ impl Records {
             || (self.finished.iter()).any(|f| f.at == at && f.writes.iter().any(|w| &w.block == block))
     }
 
-    /// The places the versions of a datum were written at, in the order they were written, each once: of a block, each
-    /// write of it by a person or from outside and each run that finished writing it; of a group of blocks a cell
-    /// watches or reads as one, each place that wrote any of them, which is one version of the group.
-    fn places<'b>(&self, datum: impl IntoIterator<Item = &'b BlockId>) -> Vec<Seq> {
+    /// What `read` makes of the places the versions of a datum were written at, in the order they were written, each
+    /// once: of a block, each write of it by a person or from outside and each run that finished writing it; of a group
+    /// of blocks a cell watches or reads as one, each place that wrote any of them, which is one version of the group.
+    /// Read through the index kept of the records: of one block of records not at fault, its versions as the index
+    /// keeps them, each at a place of its own, with no copy; of a group, or of records at fault, where a run may have
+    /// written a block twice or two entries share a place, the versions of its blocks put together, each place once.
+    /// What is read is counted ([`crate::entries_read`]): of one block, each version given; of a group, every version
+    /// of its blocks.
+    fn with_places<'b, T>(
+        &self,
+        datum: impl IntoIterator<Item = &'b BlockId>,
+        read: impl FnOnce(Places<'_>) -> T,
+    ) -> T {
         let blocks: Vec<&BlockId> = datum.into_iter().collect();
-        let of = |block: &BlockId| blocks.contains(&block);
-        let people = (self.written.iter()).filter(|w| of(&w.block)).map(|w| w.at);
-        let runs = (self.finished.iter())
-            .filter(|f| f.writes.iter().any(|w| of(&w.block)))
-            .map(|f| f.at);
-        let mut places: Vec<Seq> = people.chain(runs).collect();
-        places.sort();
-        places.dedup();
-        places
+        self.with_index(|index, checked, _| match blocks.as_slice() {
+            [block] if checked.result().is_ok() => read(Places::One(index.version_places(block, None))),
+            group => {
+                let mut places: Vec<Seq> = (group.iter())
+                    .flat_map(|block| index.version_places(block, None).iter().map(|v| v.at))
+                    .collect();
+                crate::index::count_entries(places.len() as u64);
+                places.sort();
+                places.dedup();
+                read(Places::Group(places))
+            }
+        })
     }
 
     /// The latest version of the block that the run was told of: the one it started from, or one put in to its round
@@ -155,14 +167,13 @@ impl Records {
     /// orders what happened inside the engine; the number is what an agent or a person is told of a version, and what
     /// they name it by.
     pub fn number<'b>(&self, datum: impl IntoIterator<Item = &'b BlockId>, at: Seq) -> Option<u64> {
-        let places = self.places(datum);
         // default: none is the documented answer for a place where no version was written.
-        places.binary_search(&at).ok().map(|i| i as u64 + 1)
+        self.with_places(datum, |places| places.position(at).map(|i| i as u64 + 1))
     }
 
     /// The number the datum's next version will have: one after its latest, 1 where it has none.
     pub fn next_number<'b>(&self, datum: impl IntoIterator<Item = &'b BlockId>) -> u64 {
-        self.places(datum).len() as u64 + 1
+        self.with_places(datum, |places| places.len() as u64 + 1)
     }
 
     /// The place the datum's version of this number was written at, the other way of [`Records::number`]; none where
@@ -170,7 +181,7 @@ impl Records {
     pub fn place<'b>(&self, datum: impl IntoIterator<Item = &'b BlockId>, number: u64) -> Option<Seq> {
         // default: none is the documented answer for a number that no version has.
         let i = usize::try_from(number).ok()?.checked_sub(1)?;
-        self.places(datum).get(i).copied()
+        self.with_places(datum, |places| places.get(i))
     }
 
     /// The records as they stood before this place: every entry at an earlier place, and none at it or after. Records
@@ -803,4 +814,49 @@ pub(crate) fn told_of<'a>(
         .filter(|p| &p.block == block && before.is_none_or(|place| p.at < place))
         .map(|p| p.version);
     began.into_iter().chain(put_in).max()
+}
+
+/// The places the versions of a datum were written at, in the order they were written, each once ([`Records::number`]):
+/// of one block, its versions as the index kept of the records holds them; of a group of blocks, theirs put together.
+/// Of one block, each version given is counted as read ([`crate::entries_read`]); a group's were counted as they were
+/// put together.
+enum Places<'a> {
+    One(&'a [crate::index::VersionAt]),
+    Group(Vec<Seq>),
+}
+
+impl Places<'_> {
+    /// How many there are, which reads none of them.
+    fn len(&self) -> usize {
+        match self {
+            Places::One(versions) => versions.len(),
+            Places::Group(places) => places.len(),
+        }
+    }
+
+    /// The one at this position.
+    fn get(&self, i: usize) -> Option<Seq> {
+        match self {
+            Places::One(versions) => {
+                let found = versions.get(i).map(|v| v.at);
+                crate::index::count_entries(u64::from(found.is_some()));
+                found
+            }
+            Places::Group(places) => places.get(i).copied(),
+        }
+    }
+
+    /// The position of this place among them, where it is one.
+    fn position(&self, at: Seq) -> Option<usize> {
+        let found = match self {
+            Places::One(versions) => {
+                let found = versions.binary_search_by_key(&at, |v| v.at);
+                crate::index::count_entries(u64::from(found.is_ok()));
+                found
+            }
+            Places::Group(places) => places.binary_search(&at),
+        };
+        // default: a place no version was written at has no position, which is the answer the caller asks for.
+        found.ok()
+    }
 }

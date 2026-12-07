@@ -398,8 +398,10 @@ is given are in the data's table above; the page's are in part 2.
   - the turn's stretches: a copy of the records up to each past moment, indexed whole;
   - what the context manager reads as a round is entered: every version, with its meaning, of each block the round's
     cell is given or writes (`decide::seen_by`), and, beside the walk, the cell of a run, the finishes and rounds of the
-    round's cell, every version put in to the run (`Records::told`), the questions and their answers, and the number of
-    each version among its datum's, each a scan of a whole list;
+    round's cell and every version put in to the run (`Records::told`), each a scan of a whole list. The number of a
+    version among its datum's (`Records::number`, `place`, `next_number`) is read through the kept index, and the
+    questions as they stood before a place (`decide::questions::questions_before`) by halving each question's
+    versions and answers;
   - what a run was told of the questions (`decide::told`), which reads every question asked;
   - the run's log as a round comes back (`log` and `waits` in crate `engine`), which scans the calls, rounds and returns
     of every run;

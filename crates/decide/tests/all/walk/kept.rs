@@ -3,9 +3,10 @@
 //! a reading that renames entries in place. Built with debug assertions, as the tests are, every reading also holds the
 //! kept index to the one built anew, and its check to the whole check.
 
+use decide::questions::{Standing, questions_before};
 use decide::{
-    Answered, Finished, Halted, KeptIndex, Reading, Records, Room, decide_in, seen_by, streaks, told, told_before,
-    version_places, versions, view,
+    Answered, Finished, Halted, KeptIndex, Pause, Questioned, Reading, Records, Room, Started, decide_in,
+    latest_letting_on, lettings_on, seen_by, streaks, told, told_before, version_places, versions, view,
 };
 
 use super::*;
@@ -350,4 +351,273 @@ fn records_read_through_a_reading_that_renames_a_cell_decide_as_records_read_ane
         decide_in(&renamed.flow, &anew, Room::FREE)
     );
     assert_eq!(view(&renamed.flow, &w.records), view(&renamed.flow, &anew));
+}
+
+/// The places the versions of the datum were written at, read entry by entry from the lists of the records: each
+/// write of one of its blocks by a person or from outside, and each finish of a run that wrote one, each place once,
+/// in order.
+fn places_read(records: &Records, datum: &[&BlockId]) -> Vec<Seq> {
+    let of = |block: &BlockId| datum.contains(&block);
+    let people = (records.written.iter()).filter(|w| of(&w.block)).map(|w| w.at);
+    let runs = (records.finished.iter())
+        .filter(|f| f.writes.iter().any(|w| of(&w.block)))
+        .map(|f| f.at);
+    let mut places: Vec<Seq> = people.chain(runs).collect();
+    places.sort();
+    places.dedup();
+    places
+}
+
+/// The work's own lettings on, read entry by entry from the pauses sorted by their places: each letting on that lifts
+/// a pause written in no batch, or that lifts none.
+fn lettings_on_read(records: &Records) -> Vec<&Pause> {
+    let mut all: Vec<&Pause> = records.pauses.iter().collect();
+    all.sort_by_key(|p| p.at);
+    let mut lifted: Option<&Pause> = None;
+    let mut own = Vec::new();
+    for pause in all {
+        if pause.paused {
+            lifted = Some(pause);
+        } else {
+            if lifted.is_none_or(|lifted| lifted.batch.is_none()) {
+                own.push(pause);
+            }
+            lifted = None;
+        }
+    }
+    own
+}
+
+// Records with an entry of every kind, built up entry by entry and read through their index after each: each block's
+// versions, and those of all of them as one datum, numbered, placed and counted as the lists give them read entry by
+// entry; the questions as they stood before the latest entry, as a copy of the records gives them (built with debug
+// assertions, as the tests are, the reading holds itself to the copy); and the work's own lettings on, and the latest
+// of them, as the pauses give them sorted. Fails where a reading through the index gives another answer than the records
+// read entry by entry.
+#[test]
+fn versions_questions_and_lettings_on_read_through_the_index_read_as_the_records_entry_by_entry() {
+    let full = super::before::every_kind();
+    let mut grown = Records::default();
+    for (list, i, at) in entries(&full) {
+        add(&mut grown, &full, list, i);
+        let what = format!("with the entry at {at:?}");
+        let blocks: Vec<BlockId> = versions(&grown).into_keys().collect();
+        let mut datums: Vec<Vec<&BlockId>> = blocks.iter().map(|block| vec![block]).collect();
+        datums.push(blocks.iter().collect());
+        for datum in &datums {
+            let places = places_read(&grown, datum);
+            let of = || datum.iter().copied();
+            assert_eq!(grown.next_number(of()), places.len() as u64 + 1, "{datum:?} {what}");
+            for (k, place) in [(0, places.first()), (places.len().saturating_sub(1), places.last())] {
+                let Some(place) = place else { continue };
+                assert_eq!(grown.number(of(), *place), Some(k as u64 + 1), "{datum:?} {what}");
+                assert_eq!(grown.place(of(), k as u64 + 1), Some(*place), "{datum:?} {what}");
+            }
+            assert_eq!(grown.number(of(), Seq(0)), None, "{datum:?} {what}");
+            assert_eq!(grown.place(of(), places.len() as u64 + 1), None, "{datum:?} {what}");
+        }
+        decide::questions::questions_before(&grown, at);
+        assert_eq!(lettings_on(&grown), lettings_on_read(&grown), "the lettings on {what}");
+        assert_eq!(
+            latest_letting_on(&grown),
+            lettings_on_read(&grown).last().copied(),
+            "the latest letting on {what}"
+        );
+    }
+}
+
+/// Records of this many versions of one block written by a person, and as many pauses each lifted, every second one
+/// written in a batch.
+fn written_and_paused(versions: u64) -> Records {
+    let mut records = Records::default();
+    for n in 0..versions {
+        records.written.push(Written {
+            block: "p".into(),
+            by: decide::Outsider::Person,
+            matters: true,
+            value: None,
+            empty: false,
+            said_to: None,
+            at: Seq(3 * n + 1),
+        });
+        for (paused, at) in [(true, 3 * n + 2), (false, 3 * n + 3)] {
+            records.pauses.push(Pause {
+                paused,
+                at: Seq(at),
+                by: Pauser::Person,
+                why: None,
+                waits_for: Vec::new(),
+                batch: (paused && n % 2 == 1).then_some(n),
+            });
+        }
+    }
+    records
+}
+
+/// How many entries each reading read through the index, once one more version of `p` is written after these records
+/// were read: bringing the index up to it, with the next number; the version's number and its place; and the latest
+/// letting on.
+fn read_for_one_more(mut records: Records) -> [u64; 3] {
+    let block = BlockId::from("p");
+    records.next_number([&block]);
+    let at = records.next_place();
+    records.written.push(Written {
+        block: block.clone(),
+        by: decide::Outsider::Person,
+        matters: true,
+        value: None,
+        empty: false,
+        said_to: None,
+        at,
+    });
+    let before = decide::entries_read();
+    let count = records.next_number([&block]) - 1;
+    let caught = decide::entries_read() - before;
+    let before = decide::entries_read();
+    assert_eq!(records.number([&block], at), Some(count));
+    assert_eq!(records.place([&block], count), Some(at));
+    let numbered = decide::entries_read() - before;
+    let before = decide::entries_read();
+    assert!(latest_letting_on(&records).is_some(), "a letting on of the work's own");
+    [caught, numbered, decide::entries_read() - before]
+}
+
+// One more version of a block read for its number, its place and the next number, and the latest letting on read beside
+// them, read as many entries of records of a thousand versions and pauses as of ten: the version brought into the
+// index, the version found by its place and by its number, and the pauses back to the latest letting on of the work's
+// own, and nothing of the earlier ones. Each reading counts what it reads, so that one that reads the writes or the
+// pauses one by one reads more of the longer records, and one that reads them without counting reads none. Fails where
+// a reading goes through the writes or the pauses one by one, or reads what it does not count.
+#[test]
+fn one_more_version_is_numbered_reading_as_many_entries_of_a_long_history_as_of_a_short_one() {
+    let (short, long) = (
+        read_for_one_more(written_and_paused(10)),
+        read_for_one_more(written_and_paused(1_000)),
+    );
+    assert_eq!(short[0], 1, "the version written is brought into the index");
+    assert_eq!(
+        short[1], 2,
+        "the version is read once for its number and once for its place"
+    );
+    // The latest letting on and the pause in a batch it lifts, that pause again as the next back, then a letting on of
+    // the work's own and the pause it lifts.
+    assert_eq!(
+        short[2], 5,
+        "the pauses read back to the latest letting on of the work's own"
+    );
+    assert_eq!(long, short);
+}
+
+// Records at fault, a run having written a block twice at its finish, number the block's versions as the records read
+// entry by entry do: the run's place once. Fails where the versions the index keeps of the block, the run's twice, are
+// numbered as they stand.
+#[test]
+fn a_block_a_run_wrote_twice_is_numbered_with_the_runs_place_once() {
+    let block = BlockId::from("p");
+    let write = Write {
+        block: block.clone(),
+        meaning_unchanged: true,
+        empty: false,
+        value: None,
+    };
+    let records = Records {
+        written: vec![Written {
+            block: block.clone(),
+            by: decide::Outsider::Person,
+            matters: true,
+            value: None,
+            empty: false,
+            said_to: None,
+            at: Seq(1),
+        }],
+        started: vec![Started {
+            run: RunId(1),
+            cell: "a".into(),
+            at: Seq(2),
+            because: vec![Cause::NoRecord],
+            basis: [(block.clone(), Some(Seq(1)))].into(),
+        }],
+        finished: vec![Finished {
+            run: RunId(1),
+            at: Seq(3),
+            writes: vec![write.clone(), write],
+            dealt_with: None,
+            waits_for: None,
+        }],
+        ..Records::default()
+    };
+    assert_eq!(places_read(&records, &[&block]), [Seq(1), Seq(3)]);
+    assert_eq!(records.next_number([&block]), 3);
+    assert_eq!(records.number([&block], Seq(3)), Some(2));
+    assert_eq!(records.place([&block], 2), Some(Seq(3)));
+    assert_eq!(records.place([&block], 3), None);
+}
+
+// A question asked, answered, asked again, answered in its earlier version, withdrawn, and asked and answered once
+// more, beside a question asked once, read as it stood before each place: its latest version before the place, and the
+// last answer to that version before it, where one is. An answer to an earlier version answers the later one no more,
+// and a version withdrawn stands no more. Built with debug assertions, as the tests are, each reading is also held to
+// a copy of the records with only the entries before the place. Fails where a reading through the index takes an
+// answer to an earlier version, or a version or an answer at or after the place.
+#[test]
+fn a_question_asked_again_answered_in_an_earlier_version_and_withdrawn_reads_as_it_stood_before_each_place() {
+    let run = RunId(1);
+    let asked = |name: &str, at: u64, withdrawn: bool| Questioned {
+        name: name.to_string(),
+        cell: "a".into(),
+        run,
+        engine: false,
+        waits: true,
+        withdrawn,
+        at: Seq(at),
+    };
+    let answer = |version: u64, at: u64| Answered {
+        question: "way".to_string(),
+        version: Seq(version),
+        option: 1,
+        why: None,
+        at: Seq(at),
+    };
+    let records = Records {
+        started: vec![Started {
+            run,
+            cell: "a".into(),
+            at: Seq(1),
+            because: vec![Cause::NoRecord],
+            basis: BTreeMap::new(),
+        }],
+        questions: vec![
+            asked("way", 2, false),
+            asked("other", 3, false),
+            asked("way", 5, false),
+            asked("way", 7, true),
+            asked("way", 8, false),
+        ],
+        // The first answers the first version; the second, given after the second version, the first version again;
+        // the third the last version.
+        answers: vec![answer(2, 4), answer(2, 6), answer(8, 9)],
+        ..Records::default()
+    };
+    let way = |before: u64| -> Option<(u64, bool, Option<u64>)> {
+        let standing: Option<Standing<'_>> = questions_before(&records, Seq(before)).get("way").copied();
+        standing.map(|s| (s.latest.at.0, s.stands(), s.answer.map(|a| a.at.0)))
+    };
+    assert_eq!(way(2), None, "not asked yet");
+    assert_eq!(way(3), Some((2, true, None)));
+    assert_eq!(way(5), Some((2, true, Some(4))), "answered");
+    assert_eq!(
+        way(6),
+        Some((5, true, None)),
+        "asked again: the answer was to the earlier version"
+    );
+    assert_eq!(
+        way(7),
+        Some((5, true, None)),
+        "an answer to the earlier version answers this one no more"
+    );
+    assert_eq!(way(8), Some((7, false, None)), "withdrawn");
+    assert_eq!(way(9), Some((8, true, None)), "asked again after it was withdrawn");
+    assert_eq!(way(10), Some((8, true, Some(9))));
+    let other = questions_before(&records, Seq(10)).get("other").map(|s| s.latest.at);
+    assert_eq!(other, Some(Seq(3)), "the question asked once beside it");
 }

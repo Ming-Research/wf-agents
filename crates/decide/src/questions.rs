@@ -63,11 +63,23 @@ pub fn questions(records: &Records) -> BTreeMap<&str, Standing<'_>> {
 }
 
 /// Each question of the work as it stood before the place `before`, by its name: what [`questions`] gives of a copy of
-/// the records with only the entries before the place, read of the records themselves.
+/// the records with only the entries before the place, read of the records themselves. Each question is read through
+/// the index kept of the records, by halving its versions and answers at the place, so that the entries of the
+/// questions and answers are not read one by one; records the index cannot read before a place so, not in the order of
+/// their places or at fault, are read entry by entry, as the walk reads them ([`crate::seen_by`]). Built with debug
+/// assertions, as the tests are, what is read is held to what a copy gives.
 pub fn questions_before(records: &Records, before: Seq) -> BTreeMap<&str, Standing<'_>> {
-    let standing: BTreeMap<&str, Standing<'_>> = (entries_of(records, Some(before)).into_iter())
-        .map(|(name, entries)| (name, entries.standing(records)))
-        .collect();
+    let standing: BTreeMap<&str, Standing<'_>> = records.with_index(|index, checked, _| {
+        if !(index.orderly() && checked.result().is_ok()) {
+            return (entries_of(records, Some(before)).into_iter())
+                .map(|(name, entries)| (name, entries.standing(records)))
+                .collect();
+        }
+        (index.question_entries())
+            .filter_map(|entries| entries.standing_before(records, before))
+            .map(|standing| (standing.latest.name.as_str(), standing))
+            .collect()
+    });
     if cfg!(debug_assertions) {
         let copy = records.before(before);
         assert!(
