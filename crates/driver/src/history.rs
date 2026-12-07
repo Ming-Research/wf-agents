@@ -475,22 +475,6 @@ impl Tally {
         self.unpriced
     }
 
-    /// Keeps what a call cost, at the time it ended, in the order of the times: one whose time the records do not tell
-    /// is in no stretch of time.
-    fn spend(&mut self, ended: Option<work::Time>, took: &work::Took) {
-        let Some(ended) = ended else {
-            // default: a spend with no time is counted in the work's whole spend alone, in no stretch of time.
-            return;
-        };
-        let spend = Spend {
-            ended: ended.0,
-            usd_micros: took.usd_micros,
-            unpriced: took.unpriced,
-        };
-        let at = self.spends.partition_point(|was| was.ended <= spend.ended);
-        self.spends.insert(at, spend);
-    }
-
     /// What the work spent over the 24 hours to `now`, and the line of what it spent over each of its own past 24
     /// hours before them, back [`PAST_DAYS`], each a whole day since it was added (`since`), from at least `least`
     /// of them ([`judged`]): none where there are fewer, or their median is nothing. Read by halving, from the spends of
@@ -601,7 +585,7 @@ impl Tally {
             if let Some(spent) = work.spent.get(&(ended.run, number)) {
                 self.spent += spent.took.usd_micros;
                 self.unpriced |= spent.took.unpriced;
-                self.spend(work.time_of(ended.at), &spent.took);
+                keep_spend(&mut self.spends, work.time_of(ended.at), &spent.took);
             }
             if let Some(&(i, _)) = self.began.get(&ended.run).and_then(|began| began.get(number - 1)) {
                 complete.push((i, ended.run, number));
@@ -631,7 +615,7 @@ impl Tally {
         for ping in pinged {
             self.spent += ping.spent.took.usd_micros;
             self.unpriced |= ping.spent.took.unpriced;
-            self.spend(work.time_of(ping.at), &ping.spent.took);
+            keep_spend(&mut self.spends, work.time_of(ping.at), &ping.spent.took);
             if let Some(context) = ping.spent.context_tokens {
                 let pings = &mut self
                     .contexts
@@ -647,7 +631,7 @@ impl Tally {
         for fork in forked {
             self.spent += fork.took.usd_micros;
             self.unpriced |= fork.took.unpriced;
-            self.spend(work.time_of(fork.at), &fork.took);
+            keep_spend(&mut self.spends, work.time_of(fork.at), &fork.took);
         }
         for (i, run, number) in complete {
             self.work_out(work, (i, run, number), line_of, now, model_of);
@@ -799,6 +783,22 @@ impl Tally {
         let ping = contexts.pings[..pinged_before].last().copied();
         round.max(ping).map(|(_, context)| context)
     }
+}
+
+/// Keeps what a call cost, at the time it ended, in the order of the times: one whose time the records do not tell
+/// is in no stretch of time.
+fn keep_spend(spends: &mut Vec<Spend>, ended: Option<work::Time>, took: &work::Took) {
+    let Some(ended) = ended else {
+        // default: a spend with no time is counted in the work's whole spend alone, in no stretch of time.
+        return;
+    };
+    let spend = Spend {
+        ended: ended.0,
+        usd_micros: took.usd_micros,
+        unpriced: took.unpriced,
+    };
+    let at = spends.partition_point(|was| was.ended <= spend.ended);
+    spends.insert(at, spend);
 }
 
 /// A row of runs of a cell that each asked for calls and dealt with nothing, ended by a run that was not such a run:
@@ -1638,14 +1638,23 @@ mod tests {
         let mut tally = Tally::default();
         // A dollar in the middle of each of the forty days before the last 24 hours, and two dollars in them.
         for k in 1..=40 {
-            tally.spend(
+            keep_spend(
+                &mut tally.spends,
                 Some(work::Time(now.0 - k * DAY_MS - DAY_MS / 2)),
                 &took(1_000_000, false),
             );
         }
-        tally.spend(Some(work::Time(now.0 - DAY_MS / 2)), &took(2_000_000, false));
+        keep_spend(
+            &mut tally.spends,
+            Some(work::Time(now.0 - DAY_MS / 2)),
+            &took(2_000_000, false),
+        );
         // Fifty cents at the very start of the last 24 hours, which is the end of the day before them.
-        tally.spend(Some(work::Time(now.0 - DAY_MS)), &took(500_000, false));
+        keep_spend(
+            &mut tally.spends,
+            Some(work::Time(now.0 - DAY_MS)),
+            &took(500_000, false),
+        );
         let lately = tally.lately(now, work::Time(0), HISTORY_SAMPLES);
         assert_eq!((lately.usd_micros, lately.unpriced), (2_000_000, false));
         let line = lately.line.expect("four weeks of past days give a line");
@@ -1657,11 +1666,11 @@ mod tests {
         assert_eq!((young.usd_micros, young.line), (2_000_000, None));
         assert!(!young.past(), "with no line, nothing is far above it");
         // A cost not known in the last 24 hours says so.
-        tally.spend(Some(work::Time(now.0 - 10)), &took(0, true));
+        keep_spend(&mut tally.spends, Some(work::Time(now.0 - 10)), &took(0, true));
         assert!(tally.lately(now, work::Time(0), HISTORY_SAMPLES).unpriced);
         // Days of nothing give no line.
         let mut idle = Tally::default();
-        idle.spend(Some(work::Time(now.0 - 5)), &took(3_000_000, false));
+        keep_spend(&mut idle.spends, Some(work::Time(now.0 - 5)), &took(3_000_000, false));
         assert_eq!(idle.lately(now, work::Time(0), HISTORY_SAMPLES).line, None);
     }
 
