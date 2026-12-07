@@ -4589,7 +4589,7 @@ thread_local! {
     /// counts.
     static DETAIL_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many versions a reading of one run looked through on this thread to find those the run wrote ([`RunPage`]):
-    /// every version of each block it is given.
+    /// every version of each block it can have written ([`can_have_written`]), what the tests of a run's page count.
     static VERSIONS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -7842,6 +7842,33 @@ pub(crate) mod tests {
             });
         }
         work
+    }
+
+    // A run's page looks through the versions of the blocks it can have written alone, and of each block every version,
+    // the owner's and other runs' among them: the latest of 10 runs that each answered the owner's words looks through
+    // the 20 versions of the words block and none of the request's, and gives its own answer alone. Fails where the page
+    // looks through a block the run cannot have written, or no longer through every version of its blocks, as a reading
+    // of the run's own versions alone would: the count is then theirs.
+    #[test]
+    fn a_runs_page_looks_through_every_version_of_the_blocks_it_can_have_written_alone() {
+        let flow = asking();
+        let work = spoken_work(10);
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let kept = stored.kept(&flow, &on, &work);
+        let versions = |blocks: &[BlockId]| Some(decide::ruled_versions_of_blocks(&flow.flow, &work.records, blocks));
+        let judged = driver::judged::Judged::default();
+        let before = VERSIONS_READ.with(std::cell::Cell::get);
+        let page = RunPage::in_work(kept, &tally_of(kept), &versions, RunId(10), &|_| Vec::new(), &judged)
+            .expect("the run is read")
+            .expect("the work has run 10");
+        let looked = VERSIONS_READ.with(std::cell::Cell::get) - before;
+        let words = decide::versions(&work.records)[&BlockId::from("write_words")].len();
+        assert_eq!((looked, words), (20, 20));
+        let wrote: Vec<(&str, usize)> = (page.blocks.iter())
+            .map(|block| (block.name.as_str(), block.versions.len()))
+            .collect();
+        assert_eq!(wrote, [("write_words", 1)]);
     }
 
     // A version written from outside the work is the run's where it is the question the run asked and the owner has
