@@ -1375,6 +1375,14 @@ mod tests {
             let whole = writer.part_at(&built.work, None, now, None);
             let carried = writer.part_at(&built.work, None, now, before.take());
             assert_eq!(compared(&carried), compared(&whole), "after step {n}");
+            // What waited for the CI is what the whole reading of it gives, each asking once, in the order of their
+            // times.
+            let mut waited: Vec<(u64, u64)> = (driver::time::ci_waits(&built.work, Time(now)).into_iter())
+                .filter(|(_, ended)| *ended)
+                .map(|(stretch, _)| (stretch.from.0, stretch.until.0))
+                .collect();
+            waited.sort_unstable();
+            assert_eq!(carried.ci, waited, "after step {n}");
             before = Some(carried);
         }
         let carried = before.expect("a part was worked out");
@@ -1382,14 +1390,6 @@ mod tests {
             (carried.runs.iter().flat_map(|run| &run.calls)).any(|call| call.withdrawn),
             "the abandoned run's call is withdrawn"
         );
-        // What waited for the CI is what the whole reading of it gives, each asking once, in the order of their times.
-        let now = Time(1_000 * built.place + 500);
-        let mut waited: Vec<(u64, u64)> = (driver::time::ci_waits(&built.work, now).into_iter())
-            .filter(|(_, ended)| *ended)
-            .map(|(stretch, _)| (stretch.from.0, stretch.until.0))
-            .collect();
-        waited.sort_unstable();
-        assert_eq!(carried.ci, waited);
         assert_eq!(carried.ci.len(), 3, "call 100, call 101 once, and round 2 of run 1");
         assert_eq!(
             (
@@ -1408,8 +1408,8 @@ mod tests {
     }
 
     /// A work of the plain writer of `runs` runs of `write`, each a round with a try, a call of a tool that has its
-    /// result, a run of the CI read for the call and a process it left behind, its return, a keep-warm ping, then its
-    /// finish, and every other run a fork of its round.
+    /// result, a run of the CI read for the call, a process it left behind and a test its budget kept from its end, its
+    /// return, a keep-warm ping, then its finish, and every other run a fork of its round.
     fn long_work(runs: u64) -> Built {
         let mut built = Built::default();
         for run in 1..=runs {
@@ -1420,6 +1420,7 @@ mod tests {
             built.done(call);
             built.timed(&format!("call/{call}"), 1_000);
             built.left(call);
+            built.short(call);
             built.back(run, false);
             built.beside(None);
             if run.is_multiple_of(2) {
