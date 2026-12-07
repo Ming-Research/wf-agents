@@ -565,12 +565,14 @@ pub trait Storage {
 
     /// What is kept of the work at the places from `from` up to `to`, not including it: for whoever holds only a part of
     /// a work, to read what lies before it. Each entry of every list at those places, with what belongs to it: the
-    /// content of each version written there, the writes of each run that finished there and the observations it kept,
-    /// the basis of each run that started there, and the moments and the messages of the item's talk there. What the
-    /// work keeps by a run and a round, what each round was given, came back with and took, comes whole for each run
-    /// with a round that began or ended there; what it keeps by a call, each call and its result, for each call made
-    /// there. Parts read one after another so make up the work read whole, but that a run whose rounds lie in several
-    /// comes with each. What is read grows with the places asked for, not with the work.
+    /// content of each version written there, the result of each call answered there, the writes of each run that
+    /// finished there and the observations it kept, the basis of each run that started there, and the moments and the
+    /// messages of the item's talk there; and what each call made there is. What the work keeps by a run and a round,
+    /// what each round was given, came back with and took, comes whole for each run with a round that began or ended
+    /// there. Parts read one after another so make up the work read whole, in its order, but that a run whose rounds lie
+    /// in several comes with each, and that those maps of a part, which come a run at a time, are not in the order the
+    /// work kept their keys where runs went on side by side. What is read grows with the rows at the places asked for,
+    /// and with the rounds of each run that has one there, not with the work.
     fn part(&self, work: WorkNumber, from: Seq, to: Seq) -> Result<Work, Fault>;
 
     /// Keeps what the work has that the store does not hold yet, in one transaction: each observation its runs kept is

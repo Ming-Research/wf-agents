@@ -53,9 +53,10 @@ enum Part {
     Ends,
     /// The rows at the places from `from` up to `to`, not including it, each table's as its [`Placed`] says: of a table
     /// kept by place, its rows at those places; of the rows that belong to a row of another table, those of its rows
-    /// at those places; of a map kept by a round, the rows of each run with a round that began or ended there; of a map
-    /// kept by a call, the rows of the calls made there. Each is found by a search of an index by place, so that what is
-    /// read grows with the places asked for, not with the work.
+    /// at those places, a call's result with the call's answer; of a map kept by a round, the rows of each run with a
+    /// round that began or ended there; of what each call is, the calls made there. Each is found by a search of an
+    /// index by place, so that what is read grows with the rows at the places asked for, and with the rounds of each
+    /// run that has one there, not with the work.
     Places { from: Seq, to: Seq },
 }
 
@@ -73,7 +74,11 @@ impl Part {
                 // are sorted in the order they came: ordered by the index of that order, the read would visit every
                 // row of the work.
                 match end.ordered_apart() {
-                    Some(by) => query.replacen(&format!("ORDER BY {by}"), &format!("ORDER BY +{by}"), 1),
+                    Some(by) => {
+                        let order = format!("ORDER BY {by}");
+                        debug_assert!(query.contains(&order), "{query} is ordered by {by}");
+                        query.replacen(&order, &format!("ORDER BY +{by}"), 1)
+                    }
                     None => query,
                 }
             }
@@ -169,39 +174,24 @@ impl End {
         }
     }
 
-    /// The row kept last of a map the table keeps by a run and a round, in the order its keys came.
-    fn by_round(table: &'static str) -> End {
+    /// The row kept last of a map the table keeps in the order its keys came, its rows lying by place as `placed` says.
+    fn kept(table: &'static str, placed: Placed) -> End {
         End::Row {
             column: "rowid",
             table,
             by: "rowid",
-            placed: Placed::Round,
+            placed,
         }
     }
 
-    /// The row kept last of a map the table keeps by a call, in the order its keys came.
-    fn by_call(table: &'static str) -> End {
-        End::Row {
-            column: "rowid",
-            table,
-            by: "rowid",
-            placed: Placed::Call,
-        }
-    }
-
-    /// The column the table's rows are ordered by, where a read of [`Part::Places`] finds them by another: by what they
-    /// are kept by, or by the row of another table they belong to.
+    /// The column of its own the table's rows are ordered by, where a read of [`Part::Places`] finds them by another
+    /// table: a map kept in the order its keys came, or the observations in the order they were numbered. None of a
+    /// table whose rows a part finds by their own place, and of the rows that belong to a row of another table, whose
+    /// order is no index of their own.
     fn ordered_apart(self) -> Option<&'static str> {
         match self {
-            End::Row {
-                by,
-                placed: Placed::Of { .. } | Placed::Round | Placed::Call,
-                ..
-            } => Some(by),
-            End::Row {
-                placed: Placed::Own(_), ..
-            }
-            | End::Talk => None,
+            End::Row { column, by, placed, .. } if column == by && !matches!(placed, Placed::Own(_)) => Some(by),
+            End::Row { .. } | End::Talk => None,
         }
     }
 
@@ -769,7 +759,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         &part.of(
             "SELECT run, round, given FROM given WHERE work = ?1 ORDER BY rowid",
-            End::by_round("given"),
+            End::kept("given", Placed::Round),
         ),
         &values,
         |row| Ok(((RunId(row.get(0)?), row.get(1)?), row.get::<_, String>(2)?)),
@@ -806,7 +796,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         &part.of(
             "SELECT run, round, back FROM back WHERE work = ?1 ORDER BY rowid",
-            End::by_round("back"),
+            End::kept("back", Placed::Round),
         ),
         &values,
         |row| Ok(((RunId(row.get(0)?), row.get(1)?), row.get::<_, String>(2)?)),
@@ -829,7 +819,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         &part.of(
             "SELECT halt, what FROM halts WHERE work = ?1 ORDER BY rowid",
-            End::by_call("halts"),
+            End::kept("halts", Placed::Call),
         ),
         &values,
         |row| Ok((HaltId(row.get(0)?), row.get::<_, String>(1)?)),
@@ -840,7 +830,14 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         &part.of(
             "SELECT halt, result FROM results WHERE work = ?1 ORDER BY rowid",
-            End::by_call("results"),
+            // A call's result is kept where the call had it, which may be long after it was made.
+            End::kept(
+                "results",
+                Placed::Of {
+                    column: "halt",
+                    table: "done",
+                },
+            ),
         ),
         &values,
         |row| Ok((HaltId(row.get(0)?), row.get(1)?)),
@@ -870,7 +867,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 took_columns!(),
                 ", context_tokens, compactions FROM spent WHERE work = ?1 ORDER BY rowid"
             ),
-            End::by_round("spent"),
+            End::kept("spent", Placed::Round),
         ),
         &values,
         |row| {
