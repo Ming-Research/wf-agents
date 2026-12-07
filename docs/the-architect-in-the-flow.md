@@ -460,8 +460,8 @@ is not one change gets an Item tab fit for it. The engineer's and the study's It
 A block's file may say what the page says of the block in place of the words it says of every block (`[page]`), and
 the page shows it as the file writes it (principle definitions-shown-as-written). Of a run's write of the block, among
 what a work did, it gives the words and whether the write is one of the big things the work did (`[page.written]`): a
-run of P1 that wrote a draft is "Proposed a new policy", drawn as a big act, and a block whose file says nothing is
-"Wrote" and its name.
+run of P1 that wrote a draft is "Proposed a new policy", its words semibold, all of them, as a big thing the
+architect did, and a block whose file says nothing is "Wrote" and its name.
 
 ### The architect's Item tab
 

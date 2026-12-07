@@ -1598,10 +1598,9 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::PageWordsEmpty { block } => {
             format!("{block} gives words the owner's page says of it, but they are empty")
         }
-        F::WrittenByNoCell { block } => format!(
-            "{block} gives the words the owner's page says a run's write of it in, but no cell writes it, so no run's \
-             write would show them"
-        ),
+        F::WrittenByNoCell { block } => {
+            format!("{block} gives words for the owner's page to show of a run's write of it, but no cell writes it")
+        }
         F::NotQuestions { block } => {
             format!("{block} is given as its open and newly answered questions, but is no cell's questions")
         }

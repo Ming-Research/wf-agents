@@ -783,7 +783,7 @@ pub enum What {
     PageWordsEmpty {
         block: String,
     },
-    /// A block's file gives the words the owner's page says a run's write of it in, and no cell writes it.
+    /// A block's file gives words for the owner's page to show of a run's write of it, but no cell writes it.
     WrittenByNoCell {
         block: String,
     },

@@ -231,7 +231,7 @@ export function faultWords(fault: Fault): string {
     case 'pageWordsEmpty':
       return `${w.block} gives words the owner's page says of it, but they are empty.`;
     case 'writtenByNoCell':
-      return `${w.block} gives the words the owner's page says a run's write of it in, but no cell writes it, so no run's write would show them.`;
+      return `${w.block} gives words for the owner's page to show of a run's write of it, but no cell writes it.`;
     case 'notQuestions':
       return `${w.block} is given as its open and newly answered questions, but is no cell's questions.`;
     case 'cannotBeAskedIn':

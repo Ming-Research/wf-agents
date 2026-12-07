@@ -657,8 +657,8 @@ pub enum FaultKind {
     /// The block's file gives words the owner's page says of it in place of the words it says of every block
     /// (`[page]`), and they are empty: the page would say nothing there.
     PageWordsEmpty { block: String },
-    /// The block's file gives the words the owner's page says a run's write of it in (`[page.written]`), and no cell
-    /// writes it: no run's write would ever show them.
+    /// The block's file gives words for the owner's page to show of a run's write of it (`[page.written]`), but no cell
+    /// writes it, so no run's write would ever show them.
     WrittenByNoCell { block: String },
     /// A cell, or every agent cell, is given the block as its open questions and those answered since it last worked
     /// from them (`open_and_newly_answered`), and the block is no cell's questions (of the source [`ANSWER`]).

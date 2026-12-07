@@ -6,6 +6,7 @@ shown = true
 # (principle what-grows-is-read-in-bounded-parts): a return that writes more lines is sent back, saying how many over.
 most_lines = 20
 
-# What the owner's page says of a run that rewrote the notes, among what the architect did.
+# What the owner's page says of a run that wrote the notes, among what the architect did: true of the first notes a new
+# architect writes as of each rewrite.
 [page.written]
-words = "Rewrote its notes"
+words = "Wrote its notes"

@@ -299,7 +299,7 @@ export type What =
   /// A block's file gives words the owner's page says of it in place of the words it says of every block, and they are
   /// empty.
   | { kind: 'pageWordsEmpty'; block: string }
-  /// A block's file gives the words the owner's page says a run's write of it in, and no cell writes it.
+  /// A block's file gives words for the owner's page to show of a run's write of it, but no cell writes it.
   | { kind: 'writtenByNoCell'; block: string }
   /// A cell is given a block as its open and newly answered questions, and the block is no cell's questions.
   | { kind: 'notQuestions'; block: string }

@@ -561,7 +561,8 @@ impl BlockPage {
 pub struct PageWritten {
     /// The words it is said in, in place of the block's name.
     pub words: String,
-    /// Whether it is one of the big things a run did, which the page draws as such, as it does the big acts.
+    /// Whether it is one of the big things a run did, which the page draws with its words semibold, all of them, as the
+    /// drawing of the architect's Item tab the owner approved draws "Proposed a new policy".
     #[serde(default)]
     pub big: bool,
 }
