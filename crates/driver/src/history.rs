@@ -309,7 +309,6 @@ struct ListsRead {
     held: ListRead,
     pauses: ListRead,
     abandoned: ListRead,
-    written: ListRead,
     filled: ListRead,
 }
 
@@ -449,20 +448,20 @@ pub struct Tally {
     /// What its rounds that came back took in all, its keep-warm pings and its forks apart: what the work's summary
     /// gives of what it spent, read here rather than from every round.
     took: InAll,
-    /// The first entry the work's page could not read its runs by, as each entry arrives ([`Tally::check`]), or the
-    /// first record of what a call took that breaks the rule tokens are split by ([`TookInAll::of`]): what the work's
-    /// summary is refused with, so that the summary and the page say alike that the work cannot be read.
-    fault: Option<String>,
+    /// Of the entries the work's page could not read its runs by, as each entry arrives ([`Tally::check`]), and the
+    /// records of what a call took that break the rule tokens are split by ([`TookInAll::of`]), the first the page meets
+    /// in the order it reads them ([`FaultAt`]), in its words: what the work's summary is refused with, so that the
+    /// summary and the page say alike, and name alike, what keeps the work from being read.
+    fault: Option<(FaultAt, String)>,
     /// How many of its rounds that began were given what the round before handed in, sent back.
     sent_back: usize,
     /// Each cell's runs that finished: how many, and the latest of them, by the cell as each run started.
     finished: BTreeMap<CellId, Finished>,
-    /// The runs whose finish was read, each counted once.
+    /// The runs whose finish was read, each counted once. It grows by one for each run of the work's life, as the
+    /// records do: the driver's holding of only a recent part of a work's records is to bound it with them.
     finished_runs: BTreeSet<RunId>,
     /// What ran and what held the work, kept so that a stretch of its time is read from its start ([`Ran`]).
     ran: Ran,
-    /// Each version of a block, by the place it was written at: what a version an entry names is checked against.
-    versions: BTreeSet<(decide::BlockId, decide::Seq)>,
     /// Where each run's entries are in the records' lists, so that a part of the work's history reads its own runs'
     /// entries alone ([`Detail`]).
     detail: Detail,
@@ -491,6 +490,31 @@ pub struct Detail {
     pub line_sessions: BTreeMap<String, Vec<(decide::Seq, usize)>>,
 }
 
+/// Where a fault of a work's records stands in the order the work's page reads its runs, which refuses the work with the
+/// first it meets: the runs in the order of their names, which is the order the engine starts them in and the page reads
+/// them in; of each run, its rounds in their order, each its beginning, its end, what it was given and what it took;
+/// then its calls by their places, each held, made and done; its end; its start; the causes it started for; and the
+/// versions it started from; and after every run, the calls beside the rounds by their places.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum FaultAt {
+    /// Of a run: the part of it, the round's number, the call's place or the cause's or the version's position within
+    /// the part, and the step within that.
+    Run(RunId, RunPart, u64, u64),
+    /// Of a keep-warm ping or a fork, at its place.
+    Beside(decide::Seq),
+}
+
+/// A part of a run, in the order the work's page reads a run's parts in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum RunPart {
+    Round,
+    Call,
+    End,
+    Start,
+    Cause,
+    Basis,
+}
+
 /// What a work's records give of what ran and what the engine held back for the host, kept in the terms a reading of a
 /// stretch of its time finds by halving: the rounds under way, each call's run and place and the first place it had its
 /// result, the calls with no result yet, the holds of each call, the rounds of acts the host kept from running whose
@@ -499,11 +523,15 @@ pub struct Detail {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Ran {
     pub(crate) open_rounds: BTreeSet<(RunId, usize)>,
+    /// Each call's run and place. With `done` and `holds`, it grows by an entry for each call of the work's life, as the
+    /// records do: the driver's holding of only a recent part of a work's records is to bound the three with them.
     pub(crate) made: BTreeMap<decide::HaltId, (RunId, decide::Seq)>,
     pub(crate) done: BTreeMap<decide::HaltId, decide::Seq>,
     pub(crate) open_calls: BTreeSet<decide::HaltId>,
     pub(crate) holds: BTreeMap<decide::HaltId, Vec<(decide::HaltId, decide::records::Obstacle)>>,
     pub(crate) held_waiting: BTreeSet<(RunId, usize)>,
+    /// The place of the work's first letting on: where its span begins, if before its first round.
+    pub(crate) first_let_on: Option<decide::Seq>,
     /// The time of the latest moment read, and whether every moment read came at or after the one before it.
     last_moment: Option<work::Time>,
     moments_unordered: bool,
@@ -593,15 +621,12 @@ impl TookInAll {
         }
     }
 
-    /// These and what one more call took, as its record says it; the record's fault, where it breaks the rule, is kept
-    /// in `fault` where none is kept yet, and the call is left out.
-    fn and(self, took: &work::Took, fault: &mut Option<String>) -> TookInAll {
+    /// These and what one more call took, as its record says it; where the record breaks the rule, these alone, and
+    /// why.
+    fn and(self, took: &work::Took) -> (TookInAll, Option<String>) {
         match TookInAll::of(took) {
-            Ok(one) => self.with(one),
-            Err(why) => {
-                fault.get_or_insert(why);
-                self
-            }
+            Ok(one) => (self.with(one), None),
+            Err(why) => (self, Some(why)),
         }
     }
 }
@@ -684,7 +709,7 @@ impl Tally {
     /// took in all, in milliseconds; or the first record that cannot be counted, and why.
     pub fn took(&self) -> Result<(InAll, u64), &str> {
         match &self.fault {
-            Some(fault) => Err(fault),
+            Some((_, fault)) => Err(fault),
             None => Ok((self.took, self.ms)),
         }
     }
@@ -697,6 +722,12 @@ impl Tally {
     /// What ran and what held the work, kept in the order of places ([`Ran`]).
     pub(crate) fn ran(&self) -> &Ran {
         &self.ran
+    }
+
+    /// Whether the work's moments keep the order of their times, and its pauses the order of their places: what a
+    /// reading of a stretch of its time by halving needs ([`Ran::ordered`]).
+    pub fn ordered(&self) -> bool {
+        self.ran.ordered()
     }
 
     /// The cell of the run, as its first start says.
@@ -799,7 +830,6 @@ impl Tally {
             && m.held.goes_on(&r.held, |e| e.at)
             && m.pauses.goes_on(&r.pauses, |e| e.at)
             && m.abandoned.goes_on(&r.abandoned, |e| e.at)
-            && m.written.goes_on(&r.written, |e| e.at)
             && m.filled.goes_on(&work.filled, |e| e.at)
     }
 
@@ -833,15 +863,14 @@ impl Tally {
             &r.let_go[m.let_go.len..],
         );
         // The results of the calls, the holds the engine made for the host and the pauses, which what ran and what held
-        // the work in a stretch of time are read by; and the runs abandoned and the versions written from outside a
-        // run, which the faults the summary is refused with are read from.
+        // the work in a stretch of time are read by; the runs abandoned, which the faults the summary is refused with are
+        // read from; and what was filled into the tries, which where a call's result was sent is read from.
         let filled = &work.filled[m.filled.len..];
-        let (done, held, pauses, abandoned, written) = (
+        let (done, held, pauses, abandoned) = (
             &r.done[m.done.len..],
             &r.held[m.held.len..],
             &r.pauses[m.pauses.len..],
             &r.abandoned[m.abandoned.len..],
-            &r.written[m.written.len..],
         );
         let places: Vec<decide::Seq> = (moments.iter().map(|e| e.from))
             .chain(started.iter().map(|e| e.at))
@@ -859,7 +888,6 @@ impl Tally {
             .chain(held.iter().map(|e| e.at))
             .chain(pauses.iter().map(|e| e.at))
             .chain(abandoned.iter().map(|e| e.at))
-            .chain(written.iter().map(|e| e.at))
             .chain(filled.iter().map(|e| e.at))
             .collect();
         if let Some(latest) = self.latest
@@ -868,7 +896,6 @@ impl Tally {
             return false;
         }
         count_read(started.len() + rounds.len() + returned.len() + ran.len() + pinged.len());
-        self.check(work, (started, returned, halted, done, finished, abandoned, written));
         // The cells of the runs, and the sessions with an id of their own, first: what is read after them names a run's
         // line, and a round's session, by them.
         for s in started {
@@ -911,6 +938,9 @@ impl Tally {
             ends.push(ended.at);
             let number = ends.len();
             self.ran.open_rounds.remove(&(ended.run, number));
+            if work.time_of(ended.at).is_none() {
+                self.run_fault(ended.run, RunPart::Round, number as u64, 1, no_time(ended.at));
+            }
             let held_back = matches!(
                 work.back.get(&(ended.run, number)).map(|back| &**back),
                 Some(Back::Failed {
@@ -931,10 +961,14 @@ impl Tally {
                 self.spent += spent.took.usd_micros;
                 self.unpriced |= spent.took.unpriced;
                 keep_spend(&mut self.spends, work.time_of(ended.at), &spent.took);
-                self.took.rounds = self.took.rounds.and(&spent.took, &mut self.fault);
+                let (rounds, broken) = self.took.rounds.and(&spent.took);
+                self.took.rounds = rounds;
+                if let Some(why) = broken {
+                    self.run_fault(ended.run, RunPart::Round, number as u64, 3, why);
+                }
             } else {
-                (self.fault)
-                    .get_or_insert_with(|| format!("round {number} of run {} ended and took nothing", ended.run.0));
+                let words = format!("round {number} of run {} ended and took nothing", ended.run.0);
+                self.run_fault(ended.run, RunPart::Round, number as u64, 3, words);
             }
             if let Some(&(i, _)) = self.began.get(&ended.run).and_then(|began| began.get(number - 1)) {
                 complete.push((i, ended.run, number));
@@ -982,6 +1016,7 @@ impl Tally {
                 }
             }
         }
+        self.check(work, (started, halted, done, finished, abandoned));
         for h in held {
             self.ran.holds.entry(h.halt).or_default().push((h.wait, h.obstacle));
         }
@@ -992,6 +1027,9 @@ impl Tally {
         for pause in pauses {
             self.ran.pauses_unordered |= self.ran.last_pause.is_some_and(|last| pause.at <= last);
             self.ran.last_pause = Some(pause.at);
+            if !pause.paused && self.ran.first_let_on.is_none() {
+                self.ran.first_let_on = Some(pause.at);
+            }
         }
         // Each run's first finish, by the cell it started as.
         for f in finished {
@@ -1041,7 +1079,11 @@ impl Tally {
             }
             self.spent += ping.spent.took.usd_micros;
             self.unpriced |= ping.spent.took.unpriced;
-            self.took.pinged = self.took.pinged.and(&ping.spent.took, &mut self.fault);
+            let (pinged, broken) = self.took.pinged.and(&ping.spent.took);
+            self.took.pinged = pinged;
+            if let Some(why) = broken {
+                self.fault_at(FaultAt::Beside(ping.at), why);
+            }
             keep_spend(&mut self.spends, work.time_of(ping.at), &ping.spent.took);
             if let Some(context) = ping.spent.context_tokens {
                 let pings = &mut self
@@ -1058,7 +1100,11 @@ impl Tally {
         for fork in forked {
             self.spent += fork.took.usd_micros;
             self.unpriced |= fork.took.unpriced;
-            self.took.forked = self.took.forked.and(&fork.took, &mut self.fault);
+            let (forked, broken) = self.took.forked.and(&fork.took);
+            self.took.forked = forked;
+            if let Some(why) = broken {
+                self.fault_at(FaultAt::Beside(fork.at), why);
+            }
             keep_spend(&mut self.spends, work.time_of(fork.at), &fork.took);
         }
         for (i, run, number) in complete {
@@ -1091,7 +1137,6 @@ impl Tally {
             held: ListRead::of(&r.held, |e| e.at),
             pauses: ListRead::of(&r.pauses, |e| e.at),
             abandoned: ListRead::of(&r.abandoned, |e| e.at),
-            written: ListRead::of(&r.written, |e| e.at),
             filled: ListRead::of(&work.filled, |e| e.at),
         };
         self.latest = self.latest.max(places.into_iter().max());
@@ -1210,99 +1255,99 @@ impl Tally {
         }
     }
 
-    /// Checks the entries read now as the work's page reads its runs: each start, return, call, result, finish and
-    /// abandonment has a time; each call is held; each version a start's causes and basis name was written; and each
-    /// version a finish wrote has its content. The first fault found, in the page's words, is kept ([`Tally::took`]).
-    /// The versions written are kept first, for this check and a round's ([`Tally::check_round`]).
+    /// Checks the starts, calls, results, finishes and abandonments read now as the work's page reads its runs: each has
+    /// a time; each call is held; each version a start's causes and basis name was written, as the index the deciding
+    /// code keeps of the records finds it; and each version a finish wrote has its content. Each fault is kept where the
+    /// page would meet it first ([`Tally::run_fault`]). The rounds and their returns are checked as they are read.
     #[allow(clippy::type_complexity)]
     fn check(
         &mut self,
         work: &Work,
-        (started, returned, halted, done, finished, abandoned, written): (
+        (started, halted, done, finished, abandoned): (
             &[decide::Started],
-            &[decide::Returned],
             &[decide::Halted],
             &[decide::Done],
             &[decide::Finished],
             &[decide::Abandoned],
-            &[decide::Written],
         ),
     ) {
-        for w in written {
-            self.versions.insert((w.block.clone(), w.at));
-        }
-        for f in finished {
-            self.versions
-                .extend(f.writes.iter().map(|write| (write.block.clone(), f.at)));
-        }
-        let mut fault: Option<String> = None;
-        let places = (started.iter().map(|e| e.at))
-            .chain(returned.iter().map(|e| e.at))
-            .chain(halted.iter().map(|e| e.at))
-            .chain(done.iter().map(|e| e.at))
-            .chain(finished.iter().map(|e| e.at))
-            .chain(abandoned.iter().map(|e| e.at));
-        for at in places {
-            if work.time_of(at).is_none() {
-                fault.get_or_insert_with(|| format!("the entry at {} has no time", at.0));
-            }
-        }
-        let mut named = |block: &decide::BlockId, at: decide::Seq| {
-            if !self.versions.contains(&(block.clone(), at)) {
-                fault.get_or_insert_with(|| format!("the work has no version of {block} at {}", at.0));
-            }
-        };
+        let r = &work.records;
         for s in started {
-            for cause in &s.because {
+            if work.time_of(s.at).is_none() {
+                self.run_fault(s.run, RunPart::Start, 0, 0, no_time(s.at));
+            }
+            for (i, cause) in s.because.iter().enumerate() {
                 if let decide::Cause::Changed { block, was, worked, .. } = cause
                     && let Some(at) = worked.or(*was)
+                    && decide::version_number(r, block, at).is_none()
                 {
-                    named(block, at);
+                    self.run_fault(s.run, RunPart::Cause, i as u64, 0, unwritten(block, at));
                 }
             }
-            for (block, version) in &s.basis {
-                if let Some(at) = version {
-                    named(block, *at);
-                }
-            }
-        }
-        for f in finished {
-            for write in &f.writes {
-                if !work.contents.contains_key(&(write.block.clone(), f.at)) {
-                    fault.get_or_insert_with(|| format!("the version of {} at {} has no content", write.block, f.at.0));
+            for (i, (block, version)) in s.basis.iter().enumerate() {
+                if let Some(at) = *version
+                    && decide::version_number(r, block, at).is_none()
+                {
+                    self.run_fault(s.run, RunPart::Basis, i as u64, 0, unwritten(block, at));
                 }
             }
         }
         for h in halted {
             if !work.halts.contains_key(&h.halt) {
-                fault.get_or_insert_with(|| format!("halt {} is not held", h.halt.0));
+                let words = format!("halt {} is not held", h.halt.0);
+                self.run_fault(h.run, RunPart::Call, h.at.0, 0, words);
+            }
+            if work.time_of(h.at).is_none() {
+                self.run_fault(h.run, RunPart::Call, h.at.0, 1, no_time(h.at));
             }
         }
-        if let Some(fault) = fault {
-            self.fault.get_or_insert(fault);
+        for d in done {
+            if work.time_of(d.at).is_none()
+                && let Some(&(run, made)) = self.ran.made.get(&d.halt)
+            {
+                self.run_fault(run, RunPart::Call, made.0, 2, no_time(d.at));
+            }
+        }
+        for f in finished {
+            if work.time_of(f.at).is_none() {
+                self.run_fault(f.run, RunPart::End, 0, 0, no_time(f.at));
+            }
+            for (i, write) in f.writes.iter().enumerate() {
+                if !work.contents.contains_key(&(write.block.clone(), f.at)) {
+                    let words = format!("the version of {} at {} has no content", write.block, f.at.0);
+                    self.run_fault(f.run, RunPart::End, 0, 1 + i as u64, words);
+                }
+            }
+        }
+        for a in abandoned {
+            if work.time_of(a.at).is_none() {
+                self.run_fault(a.run, RunPart::End, 0, 0, no_time(a.at));
+            }
         }
     }
 
     /// Checks a round as it begins, as the work's page reads it: it has a time, and was given something, whose reasons
     /// for being sent back name versions that were written; and counts it where it was sent back.
     fn check_round(&mut self, work: &Work, run: RunId, number: usize, at: decide::Seq) {
+        let n = number as u64;
         if work.time_of(at).is_none() {
-            (self.fault).get_or_insert_with(|| format!("the entry at {} has no time", at.0));
+            self.run_fault(run, RunPart::Round, n, 0, no_time(at));
         }
         match work.given.get(&(run, number)) {
             Some(work::Given::SentBack(unmet)) => {
                 self.sent_back += 1;
                 for (_, recorded) in unmet.iter().flat_map(|unmet| unmet.values()) {
                     if let decide::run::Recorded::Version { block, at } = recorded
-                        && !self.versions.contains(&(block.clone(), at))
+                        && decide::version_number(&work.records, &block, at).is_none()
                     {
-                        (self.fault).get_or_insert_with(|| format!("the work has no version of {block} at {}", at.0));
+                        self.run_fault(run, RunPart::Round, n, 2, unwritten(&block, at));
                     }
                 }
             }
             Some(work::Given::Task | work::Given::Results(_)) => {}
             None => {
-                (self.fault).get_or_insert_with(|| format!("round {number} of run {} was given nothing", run.0));
+                let words = format!("round {number} of run {} was given nothing", run.0);
+                self.run_fault(run, RunPart::Round, n, 2, words);
             }
         }
     }
@@ -1333,6 +1378,21 @@ impl Tally {
     pub fn own_of(&self, line: &str) -> &[decide::Seq] {
         // default: a line that began no session of an id of its own has none.
         self.own.get(line).map_or(&[][..], Vec::as_slice)
+    }
+
+    /// Keeps a fault of an entry of the run, where the work's page reads the run's entries, as it does of a run that
+    /// started, and where the page meets it before the fault kept ([`FaultAt`]).
+    fn run_fault(&mut self, run: RunId, part: RunPart, n: u64, step: u64, words: String) {
+        if self.cells.contains_key(&run) {
+            self.fault_at(FaultAt::Run(run, part, n, step), words);
+        }
+    }
+
+    /// Keeps this fault where the work's page meets it before the fault kept, or none is kept.
+    fn fault_at(&mut self, at: FaultAt, words: String) {
+        if self.fault.as_ref().is_none_or(|(kept, _)| at < *kept) {
+            self.fault = Some((at, words));
+        }
     }
 
     /// The number of the run's rounds that came back.
@@ -1472,6 +1532,16 @@ impl Tally {
             .min_by_key(|&&(run, number, ..)| (run, number))
             .map(|(.., why)| why.clone())
     }
+}
+
+/// The page's words for an entry at this place that has no time.
+fn no_time(at: decide::Seq) -> String {
+    format!("the entry at {} has no time", at.0)
+}
+
+/// The page's words for a version of the block at this place that was never written.
+fn unwritten(block: &decide::BlockId, at: decide::Seq) -> String {
+    format!("the work has no version of {block} at {}", at.0)
 }
 
 /// Keeps what a call cost, at the time it ended, in the order of the times: one whose time the records do not tell

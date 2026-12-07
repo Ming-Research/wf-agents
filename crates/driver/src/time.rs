@@ -679,11 +679,12 @@ impl<'a> Waits<'a> {
                 _ => merged.push((a, b)),
             }
         }
-        let let_on = (work.records.pauses.iter())
-            .find(|pause| !pause.paused)
-            .and_then(|pause| work.time_of(pause.at));
+        // The work's first letting on, as the driver keeps it.
+        let let_on = (tally.ran().first_let_on).and_then(|at| work.time_of(at));
         // The work's first round, which the rounds list first, with what of it the records time.
-        let first = (work.records.rounds.iter()).find_map(|round| work.time_of(round.at));
+        let first = (work.records.rounds.iter())
+            .inspect(|_| count_read(1))
+            .find_map(|round| work.time_of(round.at));
         // default: with no let-go pause the span begins at the first round, as documented.
         let from = first.map(|first| let_on.map_or(first, |let_on| let_on.min(first)));
         // default: where nothing ran from `since` on, what ran last ended before it.
@@ -727,7 +728,10 @@ impl<'a> Waits<'a> {
             return None;
         }
         // What the engine held back for the host is what the work waited for, whatever else stood.
-        if let Some((_, _, went)) = self.held.iter().find(|(a, b, _)| *a <= at && at < *b) {
+        if let Some((_, _, went)) = (self.held.iter())
+            .inspect(|_| count_read(1))
+            .find(|(a, b, _)| *a <= at && at < *b)
+        {
             return Some(Standing::Held(*went));
         }
         let work = self.kept.work;
@@ -2876,21 +2880,84 @@ mod tests {
     }
 
     // A reading from the start of the latest days visits as many entries of a work of a year as of a week: the rounds,
-    // returns, calls and results from the first place of those days on, and what is under way. Fails where it reads the
-    // work's earlier records, which grow with its age.
+    // returns, calls and results from the first place of those days on, and what is under way, as the waits are read
+    // from there; the work's first round and its first letting on, of a work paused each day and never let on; and the
+    // holds looked at in the middle of each of the bar's cells. Fails where the reading visits the work's earlier
+    // records, which grow with its age.
     #[test]
     fn a_reading_of_the_latest_days_visits_as_much_of_a_year_as_of_a_week() {
         let hour = 3_600_000;
+        let flow = flow();
         let visited = |days: u64| {
-            let work = days_of_work(days);
-            let tally = tally_of(&work);
+            let mut work = days_of_work(days);
             let now = Time(days * 24 * hour);
+            // The engine paused the work once for each day, and nobody let it on.
+            for _ in 0..days {
+                let at = work.tick();
+                work.moments.push(work::Moment {
+                    from: at,
+                    at: now,
+                    launch: None,
+                });
+                work.records.pauses.push(decide::Pause {
+                    paused: true,
+                    at,
+                    by: decide::Pauser::Engine,
+                    why: Some("It broke.".to_string()),
+                    waits_for: Vec::new(),
+                    batch: None,
+                });
+            }
+            let tally = tally_of(&work);
             let since = Time(now.0 - 7 * 24 * hour);
-            let before = SINCE_READ.with(std::cell::Cell::get);
-            let read = since_reading(&work, &tally, &|run: RunId| run.0 % 2 == 1, now, since);
-            assert!(!read.0.is_empty());
-            SINCE_READ.with(std::cell::Cell::get) - before
+            with_kept(&flow, &work, |kept| {
+                let before = SINCE_READ.with(std::cell::Cell::get);
+                let waits = Waits::since(*kept, &tally, &[], &[], &[], Vec::new(), now, since);
+                assert!(!waits.ran.is_empty());
+                for i in 0..96 {
+                    let at = Time(since.0 + (now.0 - since.0) * (2 * i + 1) / 192);
+                    std::hint::black_box(waits.standing(at));
+                }
+                SINCE_READ.with(std::cell::Cell::get) - before
+            })
         };
         assert_eq!(visited(8), visited(365));
+    }
+
+    // What ran and what was held from a time on, read through a tally caught up after each entry of the work alone, is
+    // what the whole reading gives of the records as they stood then: a return and the round after it, each caught up
+    // alone, leave no round under way; a call's result leaves no call open; and a round the host kept from running waits
+    // until its run's next round begins. Fails where what the tally keeps of the rounds under way, the calls with no
+    // result or the rounds the host kept from running goes wrong between two catch-ups.
+    #[test]
+    fn what_ran_from_a_time_on_is_the_whole_reading_after_each_entry_caught_up_alone() {
+        let hour = 3_600_000;
+        let work = days_of_work(3);
+        let model = |run: RunId| run.0 % 2 == 1;
+        let mut tally = Tally::default();
+        // default: a work with no moment has no entry to catch up with.
+        let last = work.moments.last().map_or(0, |m| m.from.0);
+        for place in 1..=last {
+            let mut then = work.clone();
+            then.records = work.records.before(Seq(place + 1));
+            then.moments.retain(|m| m.from.0 <= place);
+            tally.catch_up(
+                (Some("1"), then.readings.len()),
+                &then,
+                &|_| None,
+                &|cell| Some(cell.clone()),
+                &|_, model| model.to_string(),
+            );
+            // default: the moments kept hold the first, which every place here is at or after.
+            let now = Time(then.moments.last().map_or(0, |m| m.at.0) + hour / 4);
+            for since in [0, now.0.saturating_sub(30 * hour), now.0.saturating_sub(hour)] {
+                let since = Time(since);
+                let read = since_reading(&then, &tally, &model, now, since);
+                let mut ran = read.0.clone();
+                ran.sort_by_key(|s| (s.from, s.until, s.went));
+                let whole = whole_since(super::ran(&then, &model, now), held_waits(&then, now), since);
+                assert_eq!((ran, read.1), whole, "at {place}, from {}", since.0);
+            }
+        }
     }
 }
