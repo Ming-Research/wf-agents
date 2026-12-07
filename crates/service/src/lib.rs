@@ -611,6 +611,7 @@ impl Service {
         let (to, inbox) = mpsc::unbounded_channel();
         let (changed, _) = broadcast::channel(CHANGES);
         let limits = driver.limits();
+        let mains = mains_of(&driver);
         let mut service = Service {
             driver,
             flows: by_name,
@@ -628,6 +629,8 @@ impl Service {
             acted: false,
             adding: Arc::default(),
             limits,
+            mains,
+            main_looked: false,
             forking: Arc::default(),
             closing: BTreeSet::new(),
         };
@@ -3183,8 +3186,6 @@ fn fork_of(
         ended,
         accounts: driver.accounts().clone(),
         limits: driver.limits(),
-        mains: mains_of(&driver),
-        main_looked: false,
         began,
         cut,
     }))
