@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-use super::{BlockAt, FinishAt, Index, RunAt, RunDid, VersionAt, WriteAt, check, named, put_in_fault, told_of};
+use super::{BlockAt, Copies, FinishAt, Index, RunAt, RunDid, VersionAt, WriteAt, check, named, put_in_fault, told_of};
 use crate::flow::{BlockId, CellId};
 use crate::questions::Entries;
 use crate::records::{HaltId, Outsider, RecordFault, Records, RunId, Seq, Started};
@@ -80,7 +80,6 @@ impl fmt::Debug for KeptIndex {
 }
 
 /// An index of records, with what bringing it up to them as they grow needs beside it.
-#[derive(Clone)]
 struct Kept {
     index: Index,
     /// How far each list of the records was read, in the order `Records::entry_places` reads them.
@@ -90,6 +89,27 @@ struct Kept {
     checked: OnceLock<Result<(), RecordFault>>,
     /// The cell each question that holds the work holds it at, by the question's name.
     holding: BTreeMap<String, CellId>,
+}
+
+/// A copy of the kept index, made where a copy of the records shares it and the records are read with entries it lacks
+/// (`Arc::make_mut` in [`brought_up`]): its shared parts are shared, and every entry of its plain parts is copied, and
+/// counted so ([`Copies`]), as the shared structures count what they copy.
+impl Clone for Kept {
+    fn clone(&self) -> Self {
+        let Kept {
+            index,
+            lists,
+            checked,
+            holding,
+        } = self;
+        crate::shared::count_copied(index.copies() + holding.len());
+        Kept {
+            index: index.clone(),
+            lists: *lists,
+            checked: checked.clone(),
+            holding: holding.clone(),
+        }
+    }
 }
 
 /// How far a list was read: how many of its entries, and the place of the last of them.

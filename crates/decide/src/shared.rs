@@ -37,6 +37,11 @@ pub fn entries_copied() -> u64 {
     ENTRIES_COPIED.with(Cell::get)
 }
 
+/// Counts this many entries as copied.
+pub(crate) fn count_copied(entries: usize) {
+    ENTRIES_COPIED.with(|count| count.set(count.get() + entries as u64));
+}
+
 /// The node to be changed, copied where a copy shares it, and then counted as `entries` says of it.
 fn unshared<U: Clone>(node: &mut Arc<U>, entries: impl FnOnce(&U) -> usize) -> &mut U {
     if Arc::get_mut(node).is_none() {
@@ -265,23 +270,32 @@ impl<T: Clone> FromIterator<T> for SharedVec<T> {
 }
 
 /// The list of these entries in their order, built whole: its full chunks, the last apart, and the nodes over them
-/// level by level, each but the last of a level full, as pushing them one by one would build it.
+/// level by level, each but the last of a level full, as pushing them one by one would build it. The entries are moved,
+/// not copied, and a list of no more than one chunk keeps the vector it is given as its last chunk.
 impl<T: Clone> From<Vec<T>> for SharedVec<T> {
-    fn from(mut entries: Vec<T>) -> Self {
+    fn from(entries: Vec<T>) -> Self {
         let len = entries.len();
         if len == 0 {
             return SharedVec::new();
         }
-        let tail = entries.split_off((len - 1) / WIDTH * WIDTH);
-        let chunks: Vec<Arc<Vec<T>>> = (entries.chunks(WIDTH)).map(|chunk| Arc::new(chunk.to_vec())).collect();
-        let mut shift = BITS;
-        let mut level: Vec<Arc<Node<T>>> = (chunks.chunks(WIDTH))
-            .map(|chunks| Arc::new(Node::Chunks(chunks.to_vec())))
+        if len <= WIDTH {
+            return SharedVec {
+                len,
+                shift: BITS,
+                root: None,
+                tail: Some(Arc::new(entries)),
+            };
+        }
+        let mut entries = entries.into_iter();
+        let chunks = (len - 1) / WIDTH;
+        let chunks: Vec<Arc<Vec<T>>> = (0..chunks)
+            .map(|_| Arc::new(entries.by_ref().take(WIDTH).collect()))
             .collect();
+        let tail: Vec<T> = entries.collect();
+        let mut shift = BITS;
+        let mut level: Vec<Arc<Node<T>>> = in_groups(chunks).map(|chunks| Arc::new(Node::Chunks(chunks))).collect();
         while level.len() > 1 {
-            level = (level.chunks(WIDTH))
-                .map(|nodes| Arc::new(Node::Nodes(nodes.to_vec())))
-                .collect();
+            level = in_groups(level).map(|nodes| Arc::new(Node::Nodes(nodes))).collect();
             shift += BITS;
         }
         SharedVec {
@@ -291,6 +305,13 @@ impl<T: Clone> From<Vec<T>> for SharedVec<T> {
             tail: Some(Arc::new(tail)),
         }
     }
+}
+
+/// These, in their order, moved into groups of [`WIDTH`], the last of what is left.
+fn in_groups<X>(items: Vec<X>) -> impl Iterator<Item = Vec<X>> {
+    let groups = items.len().div_ceil(WIDTH);
+    let mut items = items.into_iter();
+    (0..groups).map(move |_| items.by_ref().take(WIDTH).collect())
 }
 
 /// The entries of a [`SharedVec`] from one position up to another, as a slice is of a vector; or none.

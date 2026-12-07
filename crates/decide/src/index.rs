@@ -90,6 +90,120 @@ pub(crate) struct Index {
     own_letting_on: Option<usize>,
 }
 
+/// How many entries a copy of a part of the index copies: none of a shared structure, which a copy shares whole, and every
+/// entry of a plain one, with what each of its values copies. Each part of the index is taken apart field by field, so
+/// that a field added is counted, and a growing part left plain is counted as copied whole.
+pub(crate) trait Copies {
+    fn copies(&self) -> usize;
+}
+
+impl<T> Copies for Vec<T> {
+    fn copies(&self) -> usize {
+        self.len()
+    }
+}
+
+impl<K, V: Copies> Copies for BTreeMap<K, V> {
+    fn copies(&self) -> usize {
+        self.len() + self.values().map(Copies::copies).sum::<usize>()
+    }
+}
+
+impl<T> Copies for SharedVec<T> {
+    fn copies(&self) -> usize {
+        0
+    }
+}
+
+impl<K, V> Copies for SharedMap<K, V> {
+    fn copies(&self) -> usize {
+        0
+    }
+}
+
+impl Copies for Index {
+    fn copies(&self) -> usize {
+        let Index {
+            latest: _,
+            orderly: _,
+            runs,
+            did,
+            cells,
+            blocks,
+            halts,
+            questions,
+            pauses,
+            own_letting_on: _,
+        } = self;
+        runs.copies()
+            + did.copies()
+            + cells.copies()
+            + blocks.copies()
+            + halts.copies()
+            + questions.copies()
+            + pauses.copies()
+    }
+}
+
+impl Copies for Runs {
+    fn copies(&self) -> usize {
+        let Runs {
+            runs,
+            open,
+            unended,
+            cells,
+        } = self;
+        runs.copies() + open.copies() + unended.copies() + cells.copies()
+    }
+}
+
+impl Copies for CellRuns {
+    fn copies(&self) -> usize {
+        let CellRuns {
+            runs,
+            finished,
+            ended_here: _,
+        } = self;
+        runs.copies() + finished.copies()
+    }
+}
+
+impl Copies for CellAt {
+    fn copies(&self) -> usize {
+        let CellAt {
+            let_go,
+            forward,
+            consumed,
+            seen,
+            given,
+            owed,
+            owing,
+            held,
+        } = self;
+        let_go.copies()
+            + forward.copies()
+            + consumed.copies()
+            + seen.copies()
+            + given.copies()
+            + owed.copies()
+            + owing.copies()
+            + held.copies()
+    }
+}
+
+impl Copies for Rises {
+    fn copies(&self) -> usize {
+        self.0.copies()
+    }
+}
+
+impl Copies for BlockAt {
+    fn copies(&self) -> usize {
+        let BlockAt { n: _, versions, people } = self;
+        versions.copies() + people.copies()
+    }
+}
+
 /// Where a work's runs are, and what became of each: their starts, rounds, returns, finishes and abandonings. It is the
 /// part of the index that says whether a run is open or under way, whether a cell has finished and where a work stands
 /// as a whole, built from those five lists alone ([`Runs::of`]), and read alone by a question about the runs.
