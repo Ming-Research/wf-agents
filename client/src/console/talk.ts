@@ -88,7 +88,7 @@ export function answeredNow(m: TalkMessage, answered: TalkAnswered): TalkMessage
 /// The page of the talk the engine gives for what is asked, out of the whole talk: the latest messages numbered below
 /// `before`, at most `count` of them, `TALK_PAGE` where none is given. Made-up data and the tests answer by it as the
 /// engine does.
-export function pageOf(whole: TalkPage, asked: TalkAsked = {}): TalkPage {
+export function talkPageOf(whole: TalkPage, asked: TalkAsked = {}): TalkPage {
   const below = whole.messages.filter((m) => asked.before === undefined || m.n < asked.before);
   // default: a page with no count asked for holds the page's number of messages.
   const count = asked.count ?? TALK_PAGE;

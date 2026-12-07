@@ -33,7 +33,7 @@ import { outlineOf, stateKeyOf } from '../testing';
 import { itemName, workName } from '../works/words';
 import { MOCK_REPLY, MOCK_SECTIONS } from './mock';
 import type { Source } from './source';
-import { pageOf, talkOf } from './talk';
+import { talkOf, talkPageOf } from './talk';
 
 const LIMITS: Limits = { runs: 3, returns: 2, calls: 40 };
 
@@ -1171,7 +1171,7 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
     const found = itemFound(item);
     // default: an item nothing was said of has a talk of no message.
     const said = talks.get(item) ?? [];
-    return pageOf(talkOf(item, found.title, found.project, said), asked);
+    return talkPageOf(talkOf(item, found.title, found.project, said), asked);
   };
   // The projects named: those of the items, and with more than one asked, one more that has no item yet.
   const named = [...new Set(data.items.flatMap((i) => (i.project === null ? [] : [i.project])))];

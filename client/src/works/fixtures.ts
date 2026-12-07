@@ -12,7 +12,7 @@
 // `?fixtures&projects=12` does, and one, added before items had projects, to none.
 
 import type { Flow } from '../api';
-import { pageOf, talkOf } from '../console/talk';
+import { talkOf, talkPageOf } from '../console/talk';
 import { cell, flowOf, named, outlineOf, stateKeyOf, test, tested } from '../testing';
 import type {
   Ask,
@@ -994,7 +994,7 @@ export function fixtureItems(projects = PROJECTS): Items {
 export function fixtureTalk(item: number, projects = PROJECTS, asked: TalkAsked = {}): TalkPage {
   const found = fixtures(projects).items.find((i) => i.number === item);
   if (found === undefined) throw new Error(`/api/v1/items/${item}/talk answered 404: there is no item ${item}`);
-  return pageOf(talkOf(item, found.title, found.project, []), asked);
+  return talkPageOf(talkOf(item, found.title, found.project, []), asked);
 }
 
 /// The projects the fixtures' installation names, `projects` of them, in order of their names.

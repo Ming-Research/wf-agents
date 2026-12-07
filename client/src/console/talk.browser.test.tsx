@@ -18,7 +18,7 @@ import { PART_WORDS } from '../works/words';
 import { TALK_PAGE, type Item, type TalkMessage, type WorkPage } from '../works-api';
 import { FLOW, fixtureItems } from './fixtures';
 import { ItemPanel } from './ItemWindow';
-import { pageOf, talkOf } from './talk';
+import { talkOf, talkPageOf } from './talk';
 
 let unmount: (() => void) | undefined;
 afterEach(() => {
@@ -74,7 +74,7 @@ function draw(count: number): HTMLElement {
             item={item}
             page={{ page }}
             act={async () => null}
-            loadTalk={async (_, asked) => pageOf(talk, asked)}
+            loadTalk={async (_, asked) => talkPageOf(talk, asked)}
             sayInTalk={async () => null}
             onTitle={() => undefined}
           />

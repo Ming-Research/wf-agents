@@ -971,7 +971,7 @@ function ItemView({
   const talkReach = reachBack(talkHere, unread.flatMap((r) => (r.kind === 'talk' ? [r.n] : [])));
   const reachBefore = talkReach === null ? null : talkReach.before;
   const reachCount = talkReach === null ? 0 : talkReach.count;
-  const reached = useRef<number | null>(null);
+  const talkReached = useRef<number | null>(null);
   useEffect(() => {
     if (area === undefined || shownArea.current === area.seq) return;
     if (tab !== 'item') {
@@ -996,8 +996,8 @@ function ItemView({
     // A message of the architect's the owner has not read that is older than the oldest held is read first, a page
     // before the oldest at a time, so that m and M reach every one the blue number counts.
     if (reachBefore !== null && talkFailed === null) {
-      if (reached.current !== reachBefore) {
-        reached.current = reachBefore;
+      if (talkReached.current !== reachBefore) {
+        talkReached.current = reachBefore;
         talkBefore(reachCount);
       }
       return;

@@ -48,7 +48,7 @@ import type {
 import type { Block, Flow } from '../api';
 import { FLOW, fixtureItems } from './fixtures';
 import { ItemPanel, type PageState } from './ItemWindow';
-import { pageOf, talkOf } from './talk';
+import { talkOf, talkPageOf } from './talk';
 
 let root: Root | undefined;
 let container: HTMLElement;
@@ -140,7 +140,7 @@ function talking(messages: TalkMessage[] = [], held = false) {
     said,
     answers,
     loadTalk: (item: number, asked?: TalkAsked): Promise<TalkPage> =>
-      Promise.resolve(pageOf(talkOf(item, '', null, messages), asked)),
+      Promise.resolve(talkPageOf(talkOf(item, '', null, messages), asked)),
     sayInTalk: (item: number, m: NewTalkMessage): Promise<TalkAdded> => {
       said.push([item, m]);
       const n = { n: messages.length + said.length };
