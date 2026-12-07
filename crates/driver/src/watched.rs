@@ -26,6 +26,15 @@
 //! rounds past their lines, only of a work a round of which ended since; the nightly workflows, only where the engine
 //! read or was told something new of them.
 //!
+//! What is told of an end is only that it came. Once a work's end is in a set the driver keeps, which tells it or, as
+//! the driver opens, stands for what stood before, the work leaves what each call works the sets out of, and is kept
+//! apart with what the architect was told of it ([`ToldEnd`]): the sets then hold only ends not yet told, so that a
+//! project whose works never end for good is not read whole at every call (principle
+//! what-grows-is-read-in-bounded-parts). Whether an item ended, which a pause over, an item that could start and an
+//! item of another project cancelled are read by, is read of both. A work kept apart whose end changed, as one
+//! reopened, comes back at the next call, with what was told of it before put into the set it is compared with, so
+//! that none of it is told again; one whose records changed but not its end, as by words in its talk, stays apart.
+//!
 //! As the driver opens, the sets are worked out of the works as the store kept them, before the opening's own steps,
 //! and what the opening causes is then told, in one scope of the store with the opening ([`Driver::open`]): a work it
 //! pauses for a look it refused, and how a work stands as the flow installed reads it, where the opening moved the work
@@ -128,7 +137,8 @@ pub struct Watched {
     /// Each nightly workflow of the project's declaration that has not run on main as it usually does, or whose runs
     /// GitHub refused to give for a cause no wait mends, by its name, with since when its latest reading says so.
     pub nightly_unknown: BTreeSet<(String, Time)>,
-    /// How each item of the project whose work ended ended.
+    /// How each item of the project whose work ended ended, of those whose end no set before held: an end a set held is
+    /// told, and its work is kept apart from then on ([`ToldEnd`]).
     pub ended: BTreeMap<ItemNumber, End>,
     /// Each item whose work a person paused waiting for items, each of which has merged or was cancelled, with the
     /// place of the pause in the work's records.
@@ -417,11 +427,29 @@ impl OfWork {
     }
 }
 
+/// A work whose end a set of what the architects watch held, which is told, kept apart from the works the sets are
+/// worked out of: its revision, so that a change of it is seen; its item and its project, and how it ended, which the
+/// pauses over, the items that could start and the items of other projects cancelled read; and what its architect was
+/// told of it besides its end, its count of observations and its rounds past their lines, which are put back into the
+/// set a call compares with where the work comes back, as one reopened does, so that none of it is told again.
+#[derive(Clone, Debug)]
+pub(crate) struct ToldEnd {
+    revision: u64,
+    item: ItemNumber,
+    project: Option<String>,
+    end: End,
+    observed: usize,
+    past: Vec<Past>,
+}
+
 #[cfg(test)]
 thread_local! {
     /// How many times what the architect watches of a work was worked out on this thread ([`OfWork::of`]): what a test
     /// of what a call costs reads.
     pub(crate) static WORKED_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many times what is kept of a work was read to work out the set of what its project's architect watches on
+    /// this thread ([`Driver::watched_of`]): a work whose end was told is none of them.
+    pub(crate) static SET_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many times whether main of a project is red was worked out for what its architect watches on this thread
     /// ([`Driver::red_watched`]).
     pub(crate) static RED_WORKED_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -449,6 +477,9 @@ pub(crate) struct Beside {
     /// Each observation the engine added since the driver opened: the project it is of, its number, and its title or,
     /// where it has none, its first words.
     observed: Vec<(String, u64, String)>,
+    /// Each work whose end a set held, which is told, by its number, kept apart from the works the sets are worked out
+    /// of ([`ToldEnd`]).
+    told_ended: BTreeMap<WorkNumber, ToldEnd>,
 }
 
 impl Driver {
@@ -548,6 +579,7 @@ impl Driver {
             }
         }
         self.watched = sets;
+        self.keep_ends_apart();
         let mut wrote = false;
         for (work, found) in told {
             for happened in found {
@@ -585,6 +617,43 @@ impl Driver {
             }
         }
         self.watched = self.sets_of(&watching);
+        self.keep_ends_apart();
+    }
+
+    /// Keeps apart each work whose end the sets the driver now keeps hold, which is told, and every work of a project
+    /// no architect watches that ended, of which nothing is told: from then on it is read for whether its item ended
+    /// alone ([`ToldEnd`]). The key whether main of its project is red was worked out with loses it too, as no change
+    /// of the work is read until it comes back.
+    fn keep_ends_apart(&mut self) {
+        let ended: Vec<(WorkNumber, End)> = (self.of_works.iter())
+            .filter_map(|(number, of)| Some((*number, of.end?)))
+            .collect();
+        for (number, end) in ended {
+            // Each number was just read of what is kept, so the work is there.
+            let Some(of) = self.of_works.remove(&number) else {
+                continue;
+            };
+            if let Some(project) = &of.project
+                && let Some((keys, _)) = self.beside_watched.reds.get_mut(project)
+            {
+                keys.remove(&number);
+            }
+            let told = ToldEnd {
+                revision: of.revision,
+                item: of.item,
+                project: of.project,
+                end,
+                observed: of.observed,
+                past: of.past,
+            };
+            self.beside_watched.told_ended.insert(number, told);
+        }
+    }
+
+    /// Whether the item's work ended, read of what is kept of each work and of the ends told kept apart
+    /// ([`ended_in`]).
+    fn item_ended(&self, item: &ItemNumber) -> bool {
+        ended_in(&self.of_item, &self.of_works, &self.beside_watched.told_ended, item).is_some()
     }
 
     /// Whether the flow of any work keeps the record of what happened, so that a project may be watched.
@@ -654,10 +723,28 @@ impl Driver {
         let architects: BTreeSet<WorkNumber> = watching.values().flatten().copied().collect();
         let mut of_works = std::mem::take(&mut self.of_works);
         of_works.retain(|number, _| self.works.contains_key(number) && !architects.contains(number));
+        let mut told_ended = std::mem::take(&mut self.beside_watched.told_ended);
+        told_ended.retain(|number, _| self.works.contains_key(number) && !architects.contains(number));
+        let mut back = Vec::new();
         let mut to_judge = BTreeSet::new();
         for (number, held) in &self.works {
             if architects.contains(number) {
                 continue;
+            }
+            // A work whose end was told stays apart while it ends as it did, though its records changed, as by words in
+            // its talk; one whose end changed, as one reopened, comes back, with what was told of it put into the set
+            // the call compares with, so that its observations and its rounds past their lines are not told again.
+            if let Some(told) = told_ended.get_mut(number) {
+                if told.revision == held.revision {
+                    continue;
+                }
+                if held.standing == Standing::Ended(told.end) {
+                    told.revision = held.revision;
+                    continue;
+                }
+            }
+            if let Some(told) = told_ended.remove(number) {
+                back.push(told);
             }
             let old = of_works.get(number);
             if old.is_some_and(|of| of.revision == held.revision) {
@@ -683,6 +770,24 @@ impl Driver {
             }
         }
         self.of_works = of_works;
+        self.beside_watched.told_ended = told_ended;
+        for told in &back {
+            self.told_before(told);
+        }
+    }
+
+    /// Puts what the architect of its project was told of a work kept apart as an end told, besides its end, into the
+    /// set the call compares with, as the work comes back: its count of observations and its rounds past their lines,
+    /// which are then no new thing.
+    fn told_before(&mut self, told: &ToldEnd) {
+        let Some(set) = (told.project.as_ref()).and_then(|project| self.watched.get_mut(project)) else {
+            return;
+        };
+        if told.observed > 0 {
+            set.observed.insert(told.item, told.observed);
+        }
+        (set.past_lines)
+            .extend((told.past.iter()).map(|&(run, round, cost, time)| ((told.item, run, round), (cost, time))));
     }
 
     /// What the architect of each project watched watches, from what is kept of each work, of main and of the
@@ -712,12 +817,15 @@ impl Driver {
         architect: &BTreeSet<WorkNumber>,
         of: &BTreeMap<WorkNumber, OfWork>,
     ) -> (Watched, BTreeMap<WorkNumber, MainKey>) {
-        let of_item = |item: &ItemNumber| self.of_item.get(item).and_then(|work| of.get(work));
-        let ended = |item: &ItemNumber| of_item(item).is_some_and(|other| other.end.is_some());
+        // `of` is what is kept of each work, taken out of the driver for the call.
+        let ended_as = |item: &ItemNumber| ended_in(&self.of_item, of, &self.beside_watched.told_ended, item);
+        let ended = |item: &ItemNumber| ended_as(item).is_some();
         let mut watched = Watched::default();
         let mut keys = BTreeMap::new();
         let mut could_start = false;
         for (number, one) in of {
+            #[cfg(test)]
+            SET_READ.with(|read| read.set(read.get() + 1));
             if one.project.as_deref() != Some(project) || architect.contains(number) {
                 continue;
             }
@@ -759,8 +867,8 @@ impl Driver {
                     split: *split,
                 }));
             for on in &one.depends_on {
-                let elsewhere = of_item(on).filter(|other| other.project.as_deref() != Some(project));
-                if elsewhere.is_some_and(|other| other.end == Some(End::Cancelled)) {
+                let elsewhere = ended_as(on).filter(|(of, _)| *of != Some(project));
+                if elsewhere.is_some_and(|(_, end)| end == End::Cancelled) {
                     watched.cancelled_elsewhere.insert((one.item, *on));
                 }
             }
@@ -1159,8 +1267,7 @@ impl Driver {
     fn could_start(&self, project: &str) -> Vec<ItemNumber> {
         // default: a project no work watches has no architect, whose works would be left out.
         let architect = self.watching().remove(project).unwrap_or_default();
-        let of_item = |item: &ItemNumber| self.of_item.get(item).and_then(|work| self.of_works.get(work));
-        let ended = |item: &ItemNumber| of_item(item).is_some_and(|other| other.end.is_some());
+        let ended = |item: &ItemNumber| self.item_ended(item);
         let mut could: Vec<ItemNumber> = (self.of_works.iter())
             .filter(|(number, of)| of.project.as_deref() == Some(project) && !architect.contains(*number))
             .filter(|(_, of)| of.end.is_none() && !of.root && !of.engine_held && !of.at_fault())
@@ -1193,6 +1300,22 @@ fn record_of_what_happened(flow: &flow::Compiled) -> Option<(&decide::BlockId, &
     (flow.blocks.iter()).find(|(block, declared)| {
         declared.writers.outside.as_deref() == Some(HAPPENED) && flow.flow.adds_entries(block)
     })
+}
+
+/// How the item's work ended, with the project it is of, where it ended: read of what is kept of its work, `of`, or of
+/// the ends told kept apart, `told` ([`ToldEnd`]). None where it has not ended, or the driver holds no work of it.
+fn ended_in<'a>(
+    of_item: &BTreeMap<ItemNumber, WorkNumber>,
+    of: &'a BTreeMap<WorkNumber, OfWork>,
+    told: &'a BTreeMap<WorkNumber, ToldEnd>,
+    item: &ItemNumber,
+) -> Option<(Option<&'a str>, End)> {
+    let work = of_item.get(item)?;
+    match (of.get(work), told.get(work)) {
+        (Some(kept), _) => kept.end.map(|end| (kept.project.as_deref(), end)),
+        (None, Some(told)) => Some((told.project.as_deref(), told.end)),
+        (None, None) => None,
+    }
 }
 
 /// Whether the flow keeps the record of what happened: its works are the architect of their project.
