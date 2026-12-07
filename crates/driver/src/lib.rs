@@ -6425,15 +6425,12 @@ mod tests {
         endless
     }
 
-    /// How many entries the tally of a work of [`endless`] read through each whole step, as the step reads the work
-    /// before the walk, keeps it and works it out after, of one more request of the owner's, the writer's round it runs
-    /// and the merge's after it, once the work has handled `before` of them. Its sessions are kept warm, so that the
-    /// sessions it keeps warm are worked out at each step too, and a round that ends is looked at for a miss of its
-    /// session's cache.
-    fn read_by_one_more(before: usize) -> usize {
+    /// A driver on a store of its own file, with a work of [`endless`] added and let on, whose sessions are kept warm,
+    /// so that the sessions it keeps warm are worked out at each step and a round that ends is looked at for a miss of
+    /// its session's cache; and the directory the file is in, which goes with it.
+    fn endless_work(now: &mut Time) -> (tempfile::TempDir, Driver, WorkNumber) {
         let dir = tempfile::tempdir().expect("a directory for the store");
         let store = Store::open(dir.path().join("store.db")).expect("the store opens");
-        let mut now = Time(1_800_000_000_000);
         let policy = Policy {
             samples: 1,
             program: "claude".to_string(),
@@ -6459,11 +6456,11 @@ mod tests {
             [("small".to_string(), 1)].into(),
             Some(policy),
             ToolWords::default(),
-            now,
+            *now,
             Launch::new("test"),
         )
         .expect("the driver opens");
-        let home = home(&mut driver, &mut now);
+        let home = home(&mut driver, now);
         now.0 += 1_000;
         let new = NewItem {
             title: "Endless".to_string(),
@@ -6473,26 +6470,27 @@ mod tests {
             under: vec![home],
             ..NewItem::default()
         };
-        let (_, work, _, _) = driver.add(now, new, &work::Actor::Owner).expect("the item is added");
-        (driver.happened(now, work, Event::Resumed)).expect("the work is let on");
-        let one_more = |driver: &mut Driver, now: &mut Time| {
-            now.0 += 1_000;
-            let request = Event::Wrote {
-                block: BlockId::from("request"),
-                by: decide::Outsider::Person,
-                content: "Write it.".to_string(),
-                matters: true,
-                value: None,
-            };
-            (driver.happened(*now, work, request)).expect("the request is taken");
-            hands_in(driver, now, work, "text");
-            hands_in(driver, now, work, "merged");
-        };
-        for _ in 0..before {
-            one_more(&mut driver, &mut now);
-        }
+        let (_, work, _, _) = driver.add(*now, new, &work::Actor::Owner).expect("the item is added");
+        (driver.happened(*now, work, Event::Resumed)).expect("the work is let on");
+        (dir, driver, work)
+    }
+
+    /// One more request of the owner's to the work of [`endless`], the writer's round it runs and the merge's after it,
+    /// each taken in a whole step, which reads the work before the walk, keeps it and works it out after; with how many
+    /// entries the work's tally read through those steps.
+    fn one_more(driver: &mut Driver, now: &mut Time, work: WorkNumber) -> usize {
         let read = history::TALLY_READ.with(std::cell::Cell::get);
-        one_more(&mut driver, &mut now);
+        now.0 += 1_000;
+        let request = Event::Wrote {
+            block: BlockId::from("request"),
+            by: decide::Outsider::Person,
+            content: "Write it.".to_string(),
+            matters: true,
+            value: None,
+        };
+        (driver.happened(*now, work, request)).expect("the request is taken");
+        hands_in(driver, now, work, "text");
+        hands_in(driver, now, work, "merged");
         history::TALLY_READ.with(std::cell::Cell::get) - read
     }
 
@@ -6503,12 +6501,20 @@ mod tests {
     // catch-up inside it, or where a reading inside a step reads every round of the work.
     #[test]
     fn a_step_reads_as_many_entries_of_the_tally_of_a_long_history_as_of_a_short_one() {
-        let short = read_by_one_more(2);
+        let mut now = Time(1_800_000_000_000);
+        let (_dir, mut driver, work) = endless_work(&mut now);
+        for _ in 0..2 {
+            one_more(&mut driver, &mut now, work);
+        }
+        let short = one_more(&mut driver, &mut now, work);
         assert!(short > 0, "the steps read the tally");
+        for _ in 0..2 {
+            one_more(&mut driver, &mut now, work);
+        }
         assert_eq!(
-            read_by_one_more(6),
+            one_more(&mut driver, &mut now, work),
             short,
-            "entries read after six requests and after two"
+            "entries read after five requests and after two"
         );
     }
 
