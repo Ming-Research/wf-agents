@@ -158,8 +158,8 @@ fn the_owners_cancel_tells_the_architect_who_cancelled_and_why() {
 }
 
 // The owner cancels an item of the project, its work lets go of what it held and the owner says something in its talk,
-// which change its records and not its end, then the owner reopens it and cancels it again: the architect is told of
-// each cancel once, and of nothing between them but the slot free that the reopening leaves.
+// which change its records and not its end, the engine starts again, then the owner reopens it and cancels it again:
+// the architect is told of each cancel once, and of nothing between them but the slot free that the reopening leaves.
 // Fails where the words in the talk of an item whose end was told tell its end again, or where the second cancel, after
 // the reopening, is not told.
 #[test]
@@ -186,6 +186,9 @@ fn an_item_cancelled_reopened_and_cancelled_again_tells_the_architect_of_each_ca
         std::slice::from_ref(&first),
         "words in its talk tell nothing"
     );
+    // The engine starts again: the end stands for what stood before, and is kept apart as the driver opens.
+    h.restart();
+    assert_eq!(told(&h, ours), std::slice::from_ref(&first), "opened again");
     // Reopened, the item is paused, and could start: the slot free is told, as what followed from the reopening.
     h.changes_by(vec![(a, Asked::Reopen)], "It is needed after all.", &Actor::Owner);
     let free = format!("A slot of the project came free while 1 of its items could start, the first {a} \"a\".");
