@@ -472,11 +472,17 @@ pub struct Tally {
 /// calls, by their positions in the list of calls; each call's first result, and each run's first finish and first
 /// abandonment, by their positions; each round's tries, and each try's fills, by their positions; the first try each
 /// call's result was filled into; each line's rounds, where each began and its run, in the order of their places, each
-/// run's line as the version the work is on puts it; and each line's new sessions in the order of their places.
+/// run's line as the version the work is on puts it; each line's new sessions in the order of their places; and the runs
+/// that started and have neither finished nor been abandoned. Each map grows by an entry for each run, call, try or
+/// session of the work's life, as the records do: the driver's holding of only a recent part of a work's records is to
+/// bound them with them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Detail {
     /// Each run's first start, by its position in the list of starts.
     pub started: BTreeMap<RunId, usize>,
+    /// The runs that started and have neither finished nor been abandoned, each by the position of its first start: at
+    /// most one of each cell, as the engine runs them.
+    pub open: BTreeMap<RunId, usize>,
     pub calls: BTreeMap<RunId, Vec<usize>>,
     pub done: BTreeMap<decide::HaltId, usize>,
     pub finished: BTreeMap<RunId, usize>,
@@ -988,13 +994,21 @@ impl Tally {
             self.detail.done.entry(d.halt).or_insert(m.done.len + j);
         }
         for (j, s) in started.iter().enumerate() {
-            self.detail.started.entry(s.run).or_insert(m.started.len + j);
+            let detail = &mut self.detail;
+            if !detail.started.contains_key(&s.run) {
+                detail.started.insert(s.run, m.started.len + j);
+                if !detail.finished.contains_key(&s.run) && !detail.abandoned.contains_key(&s.run) {
+                    detail.open.insert(s.run, m.started.len + j);
+                }
+            }
         }
         for (j, f) in finished.iter().enumerate() {
             self.detail.finished.entry(f.run).or_insert(m.finished.len + j);
+            self.detail.open.remove(&f.run);
         }
         for (j, a) in abandoned.iter().enumerate() {
             self.detail.abandoned.entry(a.run).or_insert(m.abandoned.len + j);
+            self.detail.open.remove(&a.run);
         }
         for (j, s) in sessions.iter().enumerate() {
             let kept = self.detail.line_sessions.entry(s.line.clone()).or_default();
@@ -1800,6 +1814,10 @@ pub(crate) fn detail_read(work: &Work, line_of: &dyn Fn(&CellId) -> Option<Strin
     for (j, a) in r.abandoned.iter().enumerate() {
         detail.abandoned.entry(a.run).or_insert(j);
     }
+    detail.open = (detail.started.iter())
+        .filter(|(run, _)| !detail.finished.contains_key(run) && !detail.abandoned.contains_key(run))
+        .map(|(run, start)| (*run, *start))
+        .collect();
     for (j, t) in work.ran.iter().enumerate() {
         detail.tries.entry((t.run, t.round)).or_default().push(j);
     }
@@ -2667,6 +2685,38 @@ mod tests {
             });
         }
 
+        /// The latest call made has its result.
+        fn done_last(&mut self) {
+            let halt = (self.work.records.halted.last()).expect("a call was made").halt;
+            let at = self.next();
+            self.work.records.done.push(decide::Done { halt, at });
+        }
+
+        /// The latest call's result is filled into the first try of the run's latest round.
+        fn filled_last(&mut self, run: u64) {
+            let halt = (self.work.records.halted.last()).expect("a call was made").halt;
+            let round = (self.work.records.rounds.iter())
+                .filter(|r| r.run == RunId(run))
+                .count();
+            let at = self.next();
+            self.work.filled.push(work::Filled {
+                at,
+                run: RunId(run),
+                round,
+                attempt: 1,
+                fills: vec![work::Fill::Results(vec![halt])],
+            });
+        }
+
+        /// The run is abandoned.
+        fn abandon(&mut self, run: u64) {
+            let at = self.next();
+            self.work
+                .records
+                .abandoned
+                .push(decide::Abandoned { run: RunId(run), at });
+        }
+
         /// The run finishes, having dealt with nothing, or with everything it began from.
         fn finish(&mut self, run: u64, nothing: bool) {
             let at = self.next();
@@ -2996,6 +3046,16 @@ mod tests {
             Box::new(move |g: &mut Grown| g.back(7, Some(spent_of(4_000, Some(1_100))), Some(too_long()))),
             Box::new(|g: &mut Grown| g.round(2, "opus", Some(read_measures(5, 900, 1_400, 1_400)))),
             Box::new(|g: &mut Grown| g.back(2, Some(spent_of(2_000, Some(1_600))), Some(back_of(true)))),
+            // A run that asks for a call, has its result, is given it in its next round's try, and is abandoned.
+            Box::new(|g: &mut Grown| g.start(8, "review")),
+            Box::new(|g: &mut Grown| g.round(8, "opus", Some(measures(2, 200, 1_000)))),
+            Box::new(|g: &mut Grown| g.back(8, Some(spent_of(1_000, Some(1_200))), Some(back_of(true)))),
+            Box::new(|g: &mut Grown| g.call(8)),
+            Box::new(|g: &mut Grown| g.done_last()),
+            Box::new(|g: &mut Grown| g.round(8, "opus", Some(measures(2, 200, 1_300)))),
+            Box::new(|g: &mut Grown| g.filled_last(8)),
+            Box::new(|g: &mut Grown| g.back(8, Some(spent_of(1_000, Some(1_500))), Some(back_of(true)))),
+            Box::new(|g: &mut Grown| g.abandon(8)),
         ]
     }
 
@@ -3010,6 +3070,10 @@ mod tests {
             step(&mut grown);
             agrees(&mut tally, &grown.work, "1", &now, &format!("after step {n}"));
         }
+        // Where a call had its result, the try its result was given to and the run abandoned were compared at each step.
+        let detail = tally.detail();
+        assert!(!detail.done.is_empty() && !detail.fills.is_empty() && !detail.sent.is_empty());
+        assert!(detail.abandoned.contains_key(&RunId(8)) && !detail.open.contains_key(&RunId(8)));
         assert!(
             tally.samples().iter().filter_map(|s| s.before).count() >= 3,
             "rounds that went on in their session are told the context before them: {:?}",

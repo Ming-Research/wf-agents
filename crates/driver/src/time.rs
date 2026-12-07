@@ -2925,14 +2925,16 @@ mod tests {
         assert_eq!(visited(8), visited(365));
     }
 
-    // What ran and what was held from a time on, read through a tally caught up after each entry of the work alone, is
-    // what the whole reading gives of the records as they stood then: a return and the round after it, each caught up
-    // alone, leave no round under way; a call's result leaves no call open; and a round the host kept from running waits
-    // until its run's next round begins. Fails where what the tally keeps of the rounds under way, the calls with no
-    // result or the rounds the host kept from running goes wrong between two catch-ups.
+    // What ran and what was held from a time on, and what the work waited for at each time, read through a tally caught
+    // up after each entry of the work alone, is what the whole reading gives of the records as they stood then: a return
+    // and the round after it, each caught up alone, leave no round under way; a call's result leaves no call open; and a
+    // round the host kept from running waits until its run's next round begins. Fails where what the tally keeps of the
+    // rounds under way, the calls with no result or the rounds the host kept from running goes wrong between two
+    // catch-ups.
     #[test]
     fn what_ran_from_a_time_on_is_the_whole_reading_after_each_entry_caught_up_alone() {
         let hour = 3_600_000;
+        let flow = flow();
         let work = days_of_work(3);
         let model = |run: RunId| run.0 % 2 == 1;
         let mut tally = Tally::default();
@@ -2958,6 +2960,13 @@ mod tests {
                 ran.sort_by_key(|s| (s.from, s.until, s.went));
                 let whole = whole_since(super::ran(&then, &model, now), held_waits(&then, now), since);
                 assert_eq!((ran, read.1), whole, "at {place}, from {}", since.0);
+                // What the work waited for, every two hours from the time on, as the bar looks at it.
+                let times: Vec<Time> = (since.0..now.0).step_by(2 * hour as usize).map(Time).collect();
+                with_kept(&flow, &then, |kept| {
+                    let mut whole = Waits::new(*kept, &[], &[], &[], Vec::new(), now);
+                    let mut read = Waits::since(*kept, &tally, &[], &[], &[], Vec::new(), now, since);
+                    assert_eq!(read.wents(&times), whole.wents(&times), "at {place}, from {}", since.0);
+                });
             }
         }
     }
