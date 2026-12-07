@@ -2307,11 +2307,13 @@ mod tests {
             Returned {
                 run: RunId(2),
                 at: Seq(6),
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             },
             Returned {
                 run: RunId(3),
                 at: Seq(10),
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             },
         ];
@@ -2534,6 +2536,7 @@ mod tests {
         work.records.returned = vec![Returned {
             run: RunId(2),
             at: Seq(9),
+            ended: decide::Ending::CameBack,
             calls_line: None,
         }];
         work.moments = [
@@ -2768,6 +2771,7 @@ mod tests {
                 run,
                 at: returned,
                 calls_line: None,
+                ended: decide::Ending::CameBack,
             });
             work.spent.insert((run, 1), Spent::NOTHING);
             let begun = at(&mut work, start + 5 * hour);
@@ -2786,6 +2790,7 @@ mod tests {
                 run: merge,
                 at: returned,
                 calls_line: None,
+                ended: decide::Ending::Failed,
             });
             work.spent.insert((merge, 1), Spent::NOTHING);
             work.back.insert(
@@ -2810,6 +2815,7 @@ mod tests {
                     run: merge,
                     at: returned,
                     calls_line: None,
+                    ended: decide::Ending::CameBack,
                 });
                 work.spent.insert((merge, 2), Spent::NOTHING);
             }

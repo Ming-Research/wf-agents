@@ -18,3 +18,7 @@ While the agents' wait lasts, the engine checks the outside under the account in
 - rejected: an agent proposed trying a round again every half minute, or less and less often up to every half hour; the owner rejected it, because every try writes the round's whole message into its session again, three tries making three copies, whether signed out or out of usage.
 - rejected: an agent proposed checking only the sign-in, with the program's own command for it; the owner rejected it, because the sign-in is not all that fails: the service may go down, and the network may be lost.
 - rejected: an agent proposed trying a service's error again after half a minute, then twice as long each time, pausing after two tries; the owner rejected it, because an overload should be tried again soon, then less and less often, never more than five minutes apart.
+
+### decision a-never-ending-works-run-the-guard-stops-twice-is-abandoned
+A run whose round the run guard stops twice pauses its work, but in a work whose flow never ends it is abandoned, unconsumed, until two runs of its cell in a row were.
+- replaced: Pausing every work whose round the guard stopped twice was on main; the owner changed it, because it stopped 6 of 19,435 rounds, 4 grown by a large message and 2 just over a line, and a stopped architect stops the project (data: `research/guard-growth-explained-by-message-measured.md`).

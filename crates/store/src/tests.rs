@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use decide::{Done, Finished, HaltId, Halted, Outsider, Returned, Round, RunId, Seq, Started, Write, Written};
 use work::{Ask, Back, Given, Halt, Moment, Spent, Time, Work};
 
-use crate::{Dependents, Fault, First, Scoping, Storage, Store, WorkNumber};
+use crate::{BatchOutcome, Dependents, Fault, First, ItemNumber, Scoping, Storage, Store, WorkNumber};
 
 thread_local! {
     /// How often SQLite compiled again, at a run, a statement the store keeps ([`crate::cached`]), on this thread.
@@ -293,6 +293,7 @@ fn runs(count: u64) -> Work {
         work.records.returned.push(Returned {
             run,
             at: Seq(at + 4),
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         work.back.insert((run, 1), Back::HandedIn(Vec::new()).into());
@@ -403,43 +404,62 @@ fn a_scope_whose_transaction_the_database_ended_writes_nothing_more_and_does_not
     assert_eq!(titles(&store), ["alone"]);
 }
 
-// The number each add of a batch of the tool `act` gave its item reads back by the call that asked for the batch, in the
-// order of the adds, and only that call's: another call of the same work, and a call whose batch added nothing, read
-// none. The read searches the table's primary key, which orders the adds, and sorts nothing (no step of its plan but
-// the search). A call kept already is refused, as its adds were kept with its batch. Fails where the adds come back out
-// of order or mixed with another call's, where the read scans or sorts, or where a call's adds are kept twice.
-// Milliseconds, in memory.
+// What came of each batch of the tool `act` reads back by the call that asked for it: whether it was made, and the
+// number each add gave its item, in the order of the adds, only that call's; a batch refused was made not, and added
+// nothing; a call the store kept nothing of, as one answered before it kept these, reads none, and so the page can tell
+// it from one refused. The reads search the tables' primary keys, which order the adds, and sort nothing (no step of
+// their plans but the search). A call kept already is refused, as what came of its batch was kept with it. Fails where
+// the adds come back out of order or mixed with another call's, a batch refused reads as made or as none, where a read
+// scans or sorts, or where a call's batch is kept twice. Milliseconds, in memory.
 #[test]
-fn the_items_a_batchs_adds_gave_read_back_by_its_call_in_order_through_the_primary_key() {
+fn what_came_of_each_batch_reads_back_by_its_call_whether_made_and_its_adds_in_order_through_the_primary_keys() {
     let mut store = Store::in_memory().expect("the store opens");
     let (_, work) =
-        (store.add(&item("the root"), "a flow", Time(1), &grown(3), Dependents::default())).expect("the root is added");
+        (store.add(&item("the root"), "a flow", Time(1), &grown(4), Dependents::default())).expect("the root is added");
     let mut added = Vec::new();
     for title in ["first", "second", "third"] {
         let (item, _) = (store.add(&item(title), "a flow", Time(2), &Work::default(), Dependents::default()))
             .expect("an item is added");
         added.push(item);
     }
+    let made = |adds: Vec<ItemNumber>| BatchOutcome { made: true, adds };
     store
-        .keep_adds(work, HaltId(1), &[added[2], added[0]])
-        .expect("the first call's adds are kept");
+        .keep_batch_outcome(work, HaltId(1), &made(vec![added[2], added[0]]))
+        .expect("the first call's batch is kept");
     store
-        .keep_adds(work, HaltId(2), &[added[1]])
-        .expect("the second call's adds are kept");
-    assert_eq!(store.adds_of(work, HaltId(1)).expect("they read"), [added[2], added[0]]);
-    assert_eq!(store.adds_of(work, HaltId(2)).expect("they read"), [added[1]]);
-    assert!(store.adds_of(work, HaltId(3)).expect("they read").is_empty());
-    assert!(
-        store.keep_adds(work, HaltId(2), &[added[1]]).is_err(),
-        "a call's adds are kept twice"
+        .keep_batch_outcome(work, HaltId(2), &made(vec![added[1]]))
+        .expect("the second call's batch is kept");
+    let refused = BatchOutcome {
+        made: false,
+        adds: Vec::new(),
+    };
+    store
+        .keep_batch_outcome(work, HaltId(3), &refused)
+        .expect("the third call's refusal is kept");
+    let read = (store.batch_outcomes(work, &[HaltId(1), HaltId(2), HaltId(3), HaltId(4)])).expect("they read");
+    assert_eq!(
+        read,
+        BTreeMap::from([
+            (HaltId(1), made(vec![added[2], added[0]])),
+            (HaltId(2), made(vec![added[1]])),
+            (HaltId(3), refused.clone()),
+        ]),
+        "a call the store kept nothing of reads none"
     );
-    let steps = plan(
-        &store,
-        "SELECT item FROM act_adds WHERE work = ?1 AND call = ?2 ORDER BY n",
+    assert!(
+        store
+            .keep_batch_outcome(work, HaltId(2), &made(vec![added[1]]))
+            .is_err(),
+        "a call's batch is kept twice"
     );
     // A table whose primary key is of several columns keeps it as an index of its own, which SQLite names.
-    assert!(
-        steps.iter().all(|(step, _)| step.starts_with("SEARCH act_adds USING ")),
-        "{steps:?}"
-    );
+    for (query, table) in [(crate::BATCH_MADE, "act_batches"), (crate::BATCH_ADDS, "act_adds")] {
+        let steps = plan(&store, query);
+        assert!(
+            steps
+                .iter()
+                .all(|(step, _)| step.starts_with(&format!("SEARCH {table} USING "))),
+            "{steps:?}"
+        );
+    }
 }

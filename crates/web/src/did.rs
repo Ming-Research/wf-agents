@@ -1,24 +1,34 @@
 //! What a work did, a page at a time, for the part of its card that shows it (`@did`): the runs that did something,
-//! newest first, each with what woke it, each batch of acts it asked for and each version it wrote that holds
-//! something. A run that only read did nothing, and is in no page.
+//! newest first, each with what woke it, its latest batch of acts and each version it wrote that holds something. A run
+//! that only read did nothing, and is in no page.
 //!
 //! The runs are those the driver's tally keeps as the work's records grow, each by the place of its latest doing
 //! (`history::Detail::did`), so that a page is found by halving that list and reads its own runs alone, never the work's
 //! whole history (principle what-grows-is-read-in-bounded-parts). The first page reaches back to the oldest run the owner
 //! has not read, at most [`MOST`] of them, and gives [`READ_FIRST`] read ones before them; a later page gives the runs
 //! before the oldest the page holds, or those from the oldest it holds whose run was still open, which may have done
-//! more since. Whether a run is new is read from what the owner cleared, as a section of the card is.
+//! more since. Whether a run is new is read from what the owner cleared, as a section of the card is, and only of an
+//! item the owner follows.
+//!
+//! Whether each batch was made, and the item each of its adds made, are what the store kept with the batch as the
+//! engine answered it, read once for the whole page; a batch answered before the store kept them says it is not known.
+//! What a talk's entries name the owner said is read from the talks once for the whole page, by the route.
 //!
 //! Each text the page is given is cut, so that a page stays bounded whatever an agent wrote: what woke a run, the first
-//! [`WOKE`] entries, each at [`TEXT_CHARS`] characters; a batch's reason at [`WHY_CHARS`], each act's own words at
-//! [`TEXT_CHARS`], the first [`ACTS_SHOWN`] acts; and the engine's answer at [`ANSWER_CHARS`]. What was left out is
-//! counted beside it; the whole is on the run's page.
+//! [`WOKE`] entries, each at [`TEXT_CHARS`] characters; of a run's batches the latest [`BATCHES_SHOWN`], its reason at
+//! [`WHY_CHARS`], its first [`ACTS_SHOWN`] acts, each act's name at [`KEY_CHARS`] and what it names and its own words at
+//! [`TEXT_CHARS`], and the engine's answer at [`ANSWER_CHARS`]. What was left out is counted beside it; the whole is on
+//! the run's page. A block at every bound takes about 30 KB, so a first page of [`MOST`] new runs and [`READ_FIRST`]
+//! read ones at every bound about 3 MB; a page is a few KB as a rule.
 
-use decide::{BlockId, Cause, RunId, Seq};
+use std::collections::BTreeMap;
+
+use decide::{BlockId, Cause, HaltId, RunId, Seq};
 use driver::Driver;
+use driver::history::Detail;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use store::{ItemNumber, WorkNumber};
+use store::{BatchOutcome, ItemNumber, WorkNumber};
 use work::{Ask, Halt, Work};
 
 use crate::works::Broken;
@@ -36,8 +46,14 @@ pub const WOKE: usize = 3;
 pub const TEXT_CHARS: usize = 300;
 /// How many characters of a batch's reason are given.
 pub const WHY_CHARS: usize = 1_000;
+/// How many of a run's batches are given, the latest: a run asks for one batch in a round, and most runs act in one
+/// round.
+pub const BATCHES_SHOWN: usize = 1;
 /// How many acts of a batch are given: above any batch seen.
 pub const ACTS_SHOWN: usize = 30;
+/// How many characters of the name of an act are given: above the longest the engine takes, so that only a name the
+/// engine does not take is cut.
+pub const KEY_CHARS: usize = 40;
 /// How many characters of the engine's answer to a batch are given: a line for each act at most.
 pub const ANSWER_CHARS: usize = 2_000;
 
@@ -45,16 +61,12 @@ pub const ANSWER_CHARS: usize = 2_000;
 /// said on a pull request as it is closed, and what it says.
 const OWN_KEYS: [&str; 3] = ["until", "comment", "text"];
 
-/// The source outside the work whose entries are the owner's words in an item's talk, each naming the item and the
-/// message (`flow/data/talks.toml`).
-const TALKS: &str = "talks";
-
 /// The place of a talk's entry that holds the number of the message (`flow/data/talks.toml`).
 const MESSAGE_PLACE: &str = "message";
 
 /// A page of what a work did: its runs that did something, newest first; how many of all of them are new to the owner;
-/// when the owner last read the item, where they have; and how many runs that did something come before the oldest
-/// given.
+/// when the owner last read the item, where they follow it and have read it; and how many runs that did something come
+/// before the oldest given.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DidPart {
@@ -66,7 +78,8 @@ pub struct DidPart {
 
 /// A run that did something: the place of its latest doing, which a later read is asked by; the run, its cell, when it
 /// began and when it last did something; whether it is still open and whether it is new to the owner; what woke it, with
-/// how many entries were left out; each batch of acts it asked for; and each version it wrote that holds something.
+/// how many entries were left out; its latest batches of acts, with how many came before them; and each version it
+/// wrote that holds something.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DidBlock {
@@ -80,6 +93,7 @@ pub struct DidBlock {
     pub woke: Vec<Woke>,
     pub woke_more: u64,
     pub batches: Vec<DidBatch>,
+    pub batches_more: u64,
     pub wrote: Vec<DidWrite>,
 }
 
@@ -128,7 +142,8 @@ pub enum Said {
 }
 
 /// A batch of the tool `act` a run asked for, by its call: its reason, its acts, how many acts were left out, and the
-/// engine's answer, none while the call has none; whether it was made, as the answer says it, none while it has none.
+/// engine's answer, none while the call has none; whether it was made, as the store kept it with the batch, none while
+/// the call has no answer or where it was answered before the store kept it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DidBatch {
@@ -141,18 +156,16 @@ pub struct DidBatch {
 }
 
 /// An act of a batch, as it was asked for: its name; what it names, as written; the item it reaches, where it names one
-/// by its number, names an add of the batch by its `as`, or is an add whose number the store kept with the batch; its
-/// own words, cut; and the names of its other keys. An add's words for the item it makes are left out. An add of a batch
-/// made that reaches no item made one the store kept no number of, as before it kept them; of a batch refused, it made
-/// none.
+/// by its number, names an add of the batch by its `as`, or is an add whose number the store kept with the batch; and
+/// its own words. An add's words for the item it makes are left out. An add of a batch made that reaches no item made
+/// one the store kept no number of, as before it kept them; of a batch refused, it made none.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DidAct {
-    pub act: String,
-    pub names: String,
+    pub act: Cut,
+    pub names: Cut,
     pub item: Option<u64>,
     pub own: Option<Cut>,
-    pub keys: Vec<String>,
 }
 
 /// A version a run wrote that holds something, by its block and number, with what the owner's page says of the write
@@ -179,38 +192,66 @@ pub enum Asked {
 
 impl DidPart {
     /// The page asked for of what the work of this number did, `count` runs at most where the page is no first one; none
-    /// where the driver has no such work. Talks' entries are given by the item and the message, and what the owner said
-    /// in them is read from the talks afterwards ([`DidPart::talks`]).
+    /// where the driver has no such work. What came of the page's batches is read from the store in one read. Talks'
+    /// entries are given by the item and the message, and what the owner said in them is read from the talks afterwards
+    /// ([`DidPart::talks`]).
     pub fn of(driver: &Driver, number: WorkNumber, asked: Asked, count: usize) -> Result<Option<DidPart>, Broken> {
         let Some(kept) = driver.work(number) else {
             return Ok(None);
         };
         let tally = (driver.tally(number))
             .ok_or_else(|| Broken(format!("the driver shows {number} and has no tally of it")))?;
-        let detail = tally.detail();
+        let outcomes = |calls: &[HaltId]| {
+            (driver.batch_outcomes(number, calls)).map_err(|fault| {
+                Broken(format!(
+                    "the store cannot read what came of the batches of {number}: {fault}"
+                ))
+            })
+        };
+        DidPart::in_work(&kept, tally.detail(), asked, count, outcomes).map(Some)
+    }
+
+    /// [`DidPart::of`], of the work as the driver keeps it and what its tally keeps of its runs, what came of the page's
+    /// batches read by `outcomes`, once.
+    pub(crate) fn in_work(
+        kept: &driver::Kept<'_>,
+        detail: &Detail,
+        asked: Asked,
+        count: usize,
+        outcomes: impl FnOnce(&[HaltId]) -> Result<BTreeMap<HaltId, BatchOutcome>, Broken>,
+    ) -> Result<DidPart, Broken> {
         let did = &detail.did;
         let records = &kept.work.records;
-        let followed = records.followed();
-        let baseline = records.baseline();
         // Where the runs new to the owner begin in the list: none is new of an item not followed.
-        let new_from = match (followed, baseline) {
+        let new_from = match (records.followed(), records.baseline()) {
             (false, _) => did.len(),
             (true, None) => 0,
             (true, Some(read)) => did.partition_point(|(at, _)| *at <= read),
         };
         let (from, to) = bounds(did, new_from, asked, count);
-        let acting = Acting::of(&kept);
-        let mut blocks = Vec::with_capacity(to - from);
-        for (i, (at, run)) in did[from..to].iter().enumerate().rev() {
+        let page = &did[from..to];
+        count_did_read(page.len());
+        let asking: Vec<(Vec<(HaltId, &str)>, u64)> = (page.iter())
+            .map(|(_, run)| batches_asked(kept.work, detail, *run))
+            .collect();
+        let calls: Vec<HaltId> = (asking.iter())
+            .flat_map(|(batches, _)| batches.iter().map(|(halt, _)| *halt))
+            .collect();
+        let outcomes = outcomes(&calls)?;
+        let mut blocks = Vec::with_capacity(page.len());
+        for (i, (doing, (batches, batches_more))) in page.iter().zip(asking).enumerate().rev() {
             let new = from + i >= new_from;
-            blocks.push(block_of(driver, &kept, detail, (*at, *run), new, &acting)?);
+            let batches = (batches.into_iter())
+                .map(|(halt, input)| batch_of(kept.work, halt, input, outcomes.get(&halt)))
+                .collect();
+            blocks.push(block_of(kept, detail, *doing, new, (batches, batches_more))?);
         }
-        Ok(Some(DidPart {
+        Ok(DidPart {
             blocks,
             fresh: (did.len() - new_from) as u64,
             read: read_at(kept.work),
             earlier: from as u64,
-        }))
+        })
     }
 
     /// The talks' entries of the page, each by the item and the message, with what the owner said there to be filled.
@@ -221,6 +262,23 @@ impl DidPart {
         })
     }
 }
+
+#[cfg(test)]
+thread_local! {
+    /// How many entries of a work's records a reading of a page of what it did visited on this thread: the runs of the
+    /// page, the calls of each, what woke each and what each wrote. What the test of a page's reads counts.
+    static DID_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts entries a reading of a page of what a work did visited ([`DID_READ`]).
+#[cfg(test)]
+fn count_did_read(entries: usize) {
+    DID_READ.with(|read| read.set(read.get() + entries));
+}
+
+/// Counts nothing outside the tests.
+#[cfg(not(test))]
+fn count_did_read(_: usize) {}
 
 /// Where the page asked for begins and ends in the list of the runs that did something (`did`, in the order of their
 /// latest doings), the runs new to the owner beginning at `new_from`: found by halving the list, so that a read visits
@@ -247,10 +305,14 @@ fn bounds(did: &[(Seq, RunId)], new_from: usize, asked: Asked, count: usize) -> 
     }
 }
 
-/// When the owner last read the item: the time of the entry that set what the engine counts as read, the latest clear
-/// or the follow that stands; none where nothing is read.
+/// When the owner last read the item, where they follow it: the time of the entry that set what the engine counts as
+/// read, the latest clear or the follow that stands; none where the item is not followed, which has nothing new and so
+/// nothing read up to, or where nothing is read.
 fn read_at(work: &Work) -> Option<u64> {
     let records = &work.records;
+    if !records.followed() {
+        return None;
+    }
     let baseline = records.baseline()?;
     let cleared = (records.clears.iter())
         .filter(|clear| clear.upto == baseline)
@@ -264,38 +326,34 @@ fn read_at(work: &Work) -> Option<u64> {
     work.time_of(at).map(|time| time.0)
 }
 
-/// What the engine's tool `act` says of a batch it made, as the version the work is on keeps its file: the words its
-/// answer to a batch made begins with, by which a batch is told made from refused.
-struct Acting {
-    made: Option<String>,
+/// The batches of the tool `act` the run asked for, each by its call with what the call was given, the latest
+/// [`BATCHES_SHOWN`], and how many came before them: found among the run's own calls, as the tally keeps them.
+fn batches_asked<'w>(work: &'w Work, detail: &Detail, run: RunId) -> (Vec<(HaltId, &'w str)>, u64) {
+    // default: a run the tally keeps no calls of asked for none.
+    let calls = detail.calls.get(&run).map(Vec::as_slice).unwrap_or_default();
+    count_did_read(calls.len());
+    let mut batches: Vec<(HaltId, &str)> = (calls.iter())
+        .filter_map(|i| work.records.halted.get(*i))
+        .filter_map(|halted| match work.halts.get(&halted.halt) {
+            Some(Halt::Asked(Ask::Tool { name, input })) if name == driver::batch::ACT => {
+                Some((halted.halt, input.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+    let more = batches.len().saturating_sub(BATCHES_SHOWN);
+    batches.drain(..more);
+    (batches, more as u64)
 }
 
-impl Acting {
-    fn of(kept: &driver::Kept<'_>) -> Acting {
-        let path = format!("../{}/tools/{}.toml", flow::agents::AGENTS_DIR, driver::batch::ACT);
-        let text = (kept.flow.files.iter()).find(|(file, _)| *file == path);
-        // default: a version that keeps no such file, or one that does not read, gives no words to tell a batch made
-        // by, and whether each batch was made is said as not known.
-        let table = text.and_then(|(_, text)| toml::from_str::<toml::Table>(text).ok());
-        let made = (table.as_ref()).and_then(|table| table.get("texts")?.get("made")?.as_str().map(str::to_string));
-        Acting { made }
-    }
-
-    /// Whether the batch was made, as its answer says; none where the version keeps no words to tell it by.
-    fn made(&self, answer: &str) -> Option<bool> {
-        let made = self.made.as_deref()?;
-        Some(answer.lines().next() == Some(made))
-    }
-}
-
-/// The run that did something, at the place of its latest doing, as a block of the page.
+/// The run that did something, at the place of its latest doing, as a block of the page, with its latest batches read
+/// and how many came before them.
 fn block_of(
-    driver: &Driver,
     kept: &driver::Kept<'_>,
-    detail: &driver::history::Detail,
+    detail: &Detail,
     (at, run): (Seq, RunId),
     new: bool,
-    acting: &Acting,
+    (batches, batches_more): (Vec<DidBatch>, u64),
 ) -> Result<DidBlock, Broken> {
     let work = kept.work;
     let records = &work.records;
@@ -304,21 +362,14 @@ fn block_of(
         .ok_or_else(|| Broken(format!("run {} did something and has no start", run.0)))?;
     let time = |at: Seq| work.time_of(at).map(|time| time.0);
     let (woke, woke_more) = woke_of(kept, started);
-    let batches = (detail.calls.get(&run).into_iter().flatten())
-        .filter_map(|i| records.halted.get(*i))
-        .filter_map(|halted| match work.halts.get(&halted.halt) {
-            Some(Halt::Asked(Ask::Tool { name, input })) if name == driver::batch::ACT => Some((halted.halt, input)),
-            _ => None,
-        })
-        .map(|(halt, input)| batch_of(driver, kept.head.number, halt, input, work, acting))
-        .collect::<Result<_, _>>()?;
     let finished = (detail.finished.get(&run)).and_then(|i| records.finished.get(*i));
     let page = kept.on.outline().map(|outline| &outline.page);
+    // default: a run that has not finished wrote nothing yet.
+    let writes = finished.map(|finished| finished.writes.as_slice()).unwrap_or_default();
+    count_did_read(writes.len());
     let wrote = (finished.into_iter())
         .flat_map(|finished| {
-            finished
-                .writes
-                .iter()
+            (finished.writes.iter())
                 .filter(|write| !write.empty)
                 .map(move |w| (finished.at, w))
         })
@@ -347,17 +398,21 @@ fn block_of(
         woke,
         woke_more,
         batches,
+        batches_more,
         wrote,
     })
 }
 
 /// What woke the run, its first [`WOKE`] versions, and how many more: of each block new to it, the versions it was told
 /// of, from the one after the version its cell last worked from to the one it began from; of a record of entries, each
-/// such entry, as the engine wrote it; of any other block, the version it began from, by its name.
+/// such entry, as the engine wrote it; of any other block, the version it began from, by its name. Only the versions
+/// given are read; the others are counted.
 fn woke_of(kept: &driver::Kept<'_>, started: &decide::Started) -> (Vec<Woke>, u64) {
     let work = kept.work;
     let records = &work.records;
-    let mut told: Vec<(BlockId, u64, bool)> = Vec::new();
+    let mut woke = Vec::new();
+    let mut told: u64 = 0;
+    count_did_read(started.because.len());
     for cause in &started.because {
         let Cause::Changed { block, was, worked, .. } = cause else {
             continue;
@@ -369,32 +424,30 @@ fn woke_of(kept: &driver::Kept<'_>, started: &decide::Started) -> (Vec<Woke>, u6
             continue;
         };
         let entries = kept.flow.flow.adds_entries(block);
-        if !entries {
-            told.push((block.clone(), to, false));
-            continue;
-        }
         let last = ((*worked).or(*was)).and_then(|at| decide::version_number(records, block, at));
         // default: a cell that worked from none was told of every version up to the one it began from.
-        let from = last.map_or(1, |n| n + 1);
-        told.extend((from..=to).map(|n| (block.clone(), n, true)));
-    }
-    let more = told.len().saturating_sub(WOKE) as u64;
-    let woke = (told.into_iter().take(WOKE))
-        .map(|(block, version, entry)| {
+        let from = if entries { last.map_or(1, |n| n + 1) } else { to };
+        if from > to {
+            continue;
+        }
+        told += to - from + 1;
+        for version in (from..=to).take(WOKE.saturating_sub(woke.len())) {
+            count_did_read(1);
             let content = records
-                .place([&block], version)
+                .place([block], version)
                 .and_then(|at| work.contents.get(&(block.clone(), at)));
-            let said = match (entry, content) {
+            let said = match (entries, content) {
                 (false, _) | (true, None) => Said::Datum,
-                (true, Some(content)) => said_of(kept, &block, content),
+                (true, Some(content)) => said_of(kept, block, content),
             };
-            Woke {
+            woke.push(Woke {
                 block: block.to_string(),
                 version,
                 said,
-            }
-        })
-        .collect();
+            });
+        }
+    }
+    let more = told.saturating_sub(woke.len() as u64);
     (woke, more)
 }
 
@@ -403,7 +456,7 @@ fn woke_of(kept: &driver::Kept<'_>, started: &decide::Started) -> (Vec<Woke>, u6
 fn said_of(kept: &driver::Kept<'_>, block: &BlockId, content: &str) -> Said {
     let declared = kept.flow.blocks.get(block);
     let talk = declared
-        .filter(|declared| declared.writers.outside.as_deref() == Some(TALKS))
+        .filter(|declared| declared.writers.outside.as_deref() == Some(driver::entries::TALKS))
         .and_then(|declared| {
             let item = declared.item_named(content)?.trim_start_matches('#');
             let lines = content.trim_end_matches('\n');
@@ -424,40 +477,22 @@ fn said_of(kept: &driver::Kept<'_>, block: &BlockId, content: &str) -> Said {
     })
 }
 
-/// A batch of the tool `act` as its call asked for it, read from what the call was given, with the engine's answer;
-/// none of what it names is checked, so that a batch made under other settings still reads (principle
-/// the-past-as-it-ran). Each add reaches the item whose number the store kept with the batch, and an act that names an
-/// add by its `as` the same.
-fn batch_of(
-    driver: &Driver,
-    number: WorkNumber,
-    halt: decide::HaltId,
-    input: &str,
-    work: &Work,
-    acting: &Acting,
-) -> Result<DidBatch, Broken> {
+/// A batch of the tool `act` as its call asked for it, read from what the call was given, with the engine's answer and
+/// what the store kept of what came of it, none where it kept nothing; none of what it names is checked, so that a
+/// batch made under other settings still reads (principle the-past-as-it-ran).
+fn batch_of(work: &Work, halt: HaltId, input: &str, outcome: Option<&BatchOutcome>) -> DidBatch {
     let answer = work.results.get(&halt).map(|result| result.to_string());
-    let adds = (driver.adds_of(number, halt)).map_err(|fault| {
-        Broken(format!(
-            "the store cannot read the items call {} added: {fault}",
-            halt.0
-        ))
-    })?;
-    Ok(read_batch(halt, input, answer.as_deref(), &adds, acting))
+    read_batch(halt, input, answer.as_deref(), outcome)
 }
 
-/// [`batch_of`], of what the call was given, the engine's answer, none while it has none, and the number each add of the
-/// batch gave its item, as the store kept them. The store keeps none for a batch with no add, for one refused, and for
-/// one made before it kept them: the acts the call was given tell the first, and whether the answer says the batch was
-/// made tells the other two apart, so that an add of a batch made reaches no item only where its number was not kept.
-fn read_batch(
-    halt: decide::HaltId,
-    input: &str,
-    answer: Option<&str>,
-    adds: &[ItemNumber],
-    acting: &Acting,
-) -> DidBatch {
-    let made = answer.and_then(|answer| acting.made(answer));
+/// [`batch_of`], of what the call was given, the engine's answer, none while it has none, and what the store kept of
+/// what came of the batch. The store keeps whether the batch was made, and the number each add gave its item; it keeps
+/// nothing of a call not answered, or answered before it kept these, whose batch's acts reach no item and whose being
+/// made is not known. Each add reaches the item whose number the store kept, by its place among the adds, and an act
+/// that names an add by its `as` the same.
+fn read_batch(halt: HaltId, input: &str, answer: Option<&str>, outcome: Option<&BatchOutcome>) -> DidBatch {
+    // default: the store kept no add's number of a batch refused or answered before it kept them, so no add reaches one.
+    let adds: &[ItemNumber] = outcome.map(|outcome| outcome.adds.as_slice()).unwrap_or_default();
     // default: a call given no batch it can read is drawn with no acts and no reason, and its answer says why.
     let value: Option<Value> = serde_json::from_str(input).ok();
     let read = value.and_then(|value| {
@@ -496,22 +531,14 @@ fn read_batch(
                     .and_then(|k| adds.get(k))
                     .map(|item| item.0)
             };
-            let own_key = OWN_KEYS
-                .iter()
-                .find(|key| fields.get(**key).is_some_and(Value::is_string));
-            let own = own_key
-                .and_then(|key| fields[*key].as_str())
+            let own = (OWN_KEYS.iter())
+                .find_map(|key| fields.get(*key).and_then(Value::as_str))
                 .map(|own| Cut::of(own, TEXT_CHARS));
-            let keys = (fields.keys())
-                .filter(|key| **key != named && Some(key.as_str()) != own_key.copied() && key.as_str() != "write")
-                .cloned()
-                .collect();
             Some(DidAct {
-                act: named,
-                names: Cut::of(&names, TEXT_CHARS).text,
+                act: Cut::of(&named, KEY_CHARS),
+                names: Cut::of(&names, TEXT_CHARS),
                 item,
                 own,
-                keys,
             })
         })
         .collect();
@@ -522,7 +549,7 @@ fn read_batch(
         acts: read_acts.into_iter().take(ACTS_SHOWN).collect(),
         acts_more,
         answer: answer.map(|answer| Cut::of(answer, ANSWER_CHARS)),
-        made,
+        made: outcome.map(|outcome| outcome.made),
     }
 }
 
@@ -533,12 +560,18 @@ fn act_names() -> Vec<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    //! What a page of what a work did holds, on lists and batches made by hand: which runs a page gives, and how a batch
-    //! is read for the page.
+    //! What a page of what a work did holds: which runs a page gives, on lists made by hand; how a batch is read for the
+    //! page; and, on works of a cut-down architect's flow built entry by entry, each block of a page, whether it is new,
+    //! when the owner read the item, what the page reads, and how large a block at every bound is.
 
-    use decide::HaltId;
+    use std::cell::RefCell;
+
+    use decide::{Cleared, Finished, Follow, FollowCause, Halted, Outsider, Written};
+    use flow::{Has, Source, compile};
+    use work::{Moment, Time};
 
     use super::*;
+    use crate::works::tests::{Stored, tally_of};
 
     /// A list of this many runs that did something, the run of each its number, at places 10 apart.
     fn did(count: u64) -> Vec<(Seq, RunId)> {
@@ -589,36 +622,44 @@ mod tests {
         );
     }
 
-    /// The words the engine's tool `act` answers a batch made with, as its file says them.
-    fn acting() -> Acting {
-        Acting {
-            made: Some("Every act was made.".to_string()),
+    /// What the store keeps of a batch made with these adds.
+    fn made(adds: &[u64]) -> BatchOutcome {
+        BatchOutcome {
+            made: true,
+            adds: adds.iter().map(|n| ItemNumber(*n)).collect(),
         }
     }
 
+    /// What the store keeps of a batch refused.
+    fn refused() -> BatchOutcome {
+        BatchOutcome {
+            made: false,
+            adds: Vec::new(),
+        }
+    }
+
+    /// A batch of an add given a name, an act that names it by the name, a pause and a talk.
+    const BATCH: &str = r##"{"why": "The greeting comes next.", "acts": [
+        {"add": "Greet the user", "as": "a", "level": "2", "write": {"background": "A long background."}},
+        {"resume": "a"},
+        {"pause": "#44", "until": "Waits for #43.", "waits_for": ["#43"]},
+        {"talk": "#1", "after": 3, "text": "Done."}
+    ]}"##;
+
     // A batch is read from what its call was given: its reason and each act, by the key that names it, with the item it
     // reaches: by its number, an add by the number the store kept with the batch, and an act that names an add by its
-    // `as` the same; an add's words for its item are left out, and its other keys named. Whether it was made is what
-    // its answer begins with. Fails where an add reaches no item though its number was kept, an act naming an add by
-    // its `as` reaches none, or the background an add writes is given to the page.
+    // `as` the same; an add's words for its item are left out. Whether it was made is what the store kept with it: a
+    // batch refused reaches no item by an add; one answered before the store kept these is not known to be made, and
+    // reaches none either. Fails where an add reaches no item though its number was kept, an act naming an add by its
+    // `as` reaches none, the background an add writes is given to the page, or whether a batch was made is read from
+    // anything but what the store kept.
     #[test]
-    fn a_batch_is_read_with_the_item_each_act_reaches_and_whether_it_was_made() {
-        let input = r##"{"why": "The greeting comes next.", "acts": [
-            {"add": "Greet the user", "as": "a", "level": "2", "write": {"background": "A long background."}},
-            {"resume": "a"},
-            {"pause": "#44", "until": "Waits for #43.", "waits_for": ["#43"]},
-            {"talk": "#1", "after": 3, "text": "Done."}
-        ]}"##;
-        let made = read_batch(
-            HaltId(9),
-            input,
-            Some("Every act was made.\n`a` is #45."),
-            &[ItemNumber(45)],
-            &acting(),
-        );
-        assert_eq!(made.why.text, "The greeting comes next.");
-        assert_eq!(made.made, Some(true));
-        let acts: Vec<(&str, Option<u64>)> = made.acts.iter().map(|a| (a.act.as_str(), a.item)).collect();
+    fn a_batch_is_read_with_the_item_each_act_reaches_and_whether_the_store_kept_it_made() {
+        let answer = Some("Every act was made.\n`a` is #45.");
+        let batch = read_batch(HaltId(9), BATCH, answer, Some(&made(&[45])));
+        assert_eq!(batch.why.text, "The greeting comes next.");
+        assert_eq!(batch.made, Some(true));
+        let acts: Vec<(&str, Option<u64>)> = batch.acts.iter().map(|a| (a.act.text.as_str(), a.item)).collect();
         assert_eq!(
             acts,
             [
@@ -628,31 +669,29 @@ mod tests {
                 ("talk", Some(1))
             ]
         );
-        assert_eq!(made.acts[0].keys, ["as", "level"], "the add's background is given");
+        assert_eq!(batch.acts[0].names.text, "Greet the user");
+        assert!(batch.acts[0].own.is_none(), "the add's background is given");
         assert_eq!(
-            made.acts[2].own.as_ref().map(|own| own.text.as_str()),
+            batch.acts[2].own.as_ref().map(|own| own.text.as_str()),
             Some("Waits for #43.")
         );
-        assert_eq!(made.acts[2].keys, ["waits_for"]);
-        assert_eq!(made.acts[3].own.as_ref().map(|own| own.text.as_str()), Some("Done."));
-        // Refused, the batch added nothing, and its adds reach no item.
-        let refused = read_batch(
-            HaltId(9),
-            input,
-            Some("Nothing was done, as the batch was refused:"),
-            &[],
-            &acting(),
+        assert_eq!(batch.acts[3].own.as_ref().map(|own| own.text.as_str()), Some("Done."));
+        let answer = Some("Every act was made.");
+        let refused = read_batch(HaltId(9), BATCH, answer, Some(&refused()));
+        assert_eq!(
+            (refused.made, refused.acts[0].item),
+            (Some(false), None),
+            "whatever the answer's words"
         );
-        assert_eq!(refused.made, Some(false));
-        assert_eq!(refused.acts[0].item, None);
-        // Made before the store kept the numbers of its adds, the batch is made, and its adds reach no item.
-        let made_before = read_batch(HaltId(9), input, Some("Every act was made."), &[], &acting());
-        assert_eq!(made_before.made, Some(true));
-        assert_eq!((made_before.acts[0].item, made_before.acts[1].item), (None, None));
-        // While the call has no answer, whether it was made is not known.
-        assert_eq!(read_batch(HaltId(9), input, None, &[], &acting()).made, None);
+        let before = read_batch(HaltId(9), BATCH, answer, None);
+        assert_eq!(
+            (before.made, before.acts[0].item, before.acts[1].item),
+            (None, None, None)
+        );
+        // While the call has no answer, the store kept nothing of it.
+        assert_eq!(read_batch(HaltId(9), BATCH, None, None).answer, None);
         // A call given no batch it can read has no acts, and its answer says why.
-        let unread = read_batch(HaltId(9), "not a batch", Some("Nothing was done: ..."), &[], &acting());
+        let unread = read_batch(HaltId(9), "not a batch", Some("Nothing was done: ..."), None);
         assert!(unread.acts.is_empty() && unread.why.text.is_empty());
     }
 
@@ -674,14 +713,535 @@ mod tests {
                 cut: false
             }
         );
-        let acts: Vec<String> = (0..40).map(|n| format!("{{\"resume\": \"#{n}\"}}")).collect();
-        let input = format!(
-            "{{\"why\": \"{}\", \"acts\": [{}]}}",
-            "w".repeat(2_000),
-            acts.join(", ")
+    }
+
+    /// The flow of an architect cut down to what a page of what it did reads: `keep`, an agent's cell that watches the
+    /// owner's words in the talks and what happened, both records of entries written from outside, the talks' entries
+    /// each naming an item and a message as the engine's do (`flow/data/talks.toml`); and that writes `notes`, whose
+    /// file gives the words the owner's page says of a run's write of it.
+    fn keeping() -> flow::Compiled {
+        keeping_with("")
+    }
+
+    /// [`keeping`], its card these names, where any are given.
+    fn keeping_with(card: &str) -> flow::Compiled {
+        let card = match card {
+            "" => String::new(),
+            names => format!("card = [{names}]\n"),
+        };
+        let text =
+            format!("name = \"keeping\"\norder = [\"keep\"]\n{card}[limits]\nruns = 3\nreturns = 2\ncalls = 3\n");
+        let talks = "from = \"talks\"\nrecords_entries = true\nnames_item = true\n[writes]\n\
+                     text = \"The owner wrote message {message} in the talk of {item}.\"\n";
+        let parts = [
+            ("lines/main.toml", ""),
+            ("blocks/talks.toml", talks),
+            ("blocks/happened.toml", "from = \"happened\"\nrecords_entries = true\n"),
+            (
+                "blocks/notes.toml",
+                "shown = true\n[page.written]\nwords = \"Wrote its notes\"\n",
+            ),
+        ];
+        let keep = "title = \"Keep\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Keep.\"\n\
+                    watches = [\"talks\", \"happened\"]\noutputs = [\"notes\"]\n[kinds]\n\
+                    talks = { new_entries = 100 }\nhappened = { new_entries = 100 }\n";
+        let mut files = test_support::texts(&parts);
+        files.insert(
+            flow::waits_file(),
+            include_str!("../../../flow/agents/waits.toml").to_string(),
         );
-        let batch = read_batch(HaltId(1), &input, None, &[], &acting());
-        assert_eq!((batch.acts.len(), batch.acts_more), (ACTS_SHOWN, 10));
-        assert_eq!((batch.why.text.chars().count(), batch.why.cut), (WHY_CHARS, true));
+        let source = Source {
+            flow: text,
+            cells: test_support::texts(&[("keep", keep)]),
+            files,
+        };
+        let has = Has {
+            sources: ["talks", "happened"].iter().map(|s| s.to_string()).collect(),
+            ..Has::default()
+        };
+        compile(&source, &has).expect("the definition compiles")
+    }
+
+    /// A work of the flow `keeping` built entry by entry, each at the next place, a second apart, as the engine records
+    /// them.
+    #[derive(Default)]
+    struct Grown {
+        work: Work,
+        place: u64,
+    }
+
+    impl Grown {
+        /// The next place, with a moment of its own.
+        fn next(&mut self) -> Seq {
+            self.place += 1;
+            self.work.moments.push(Moment {
+                from: Seq(self.place),
+                at: Time(1000 * self.place),
+                launch: None,
+            });
+            Seq(self.place)
+        }
+
+        /// The engine writes an entry of the block from outside the work, with these words.
+        fn entry(&mut self, block: &str, text: &str) -> Seq {
+            let at = self.next();
+            self.work.records.written.push(Written {
+                block: block.into(),
+                by: Outsider::Outside,
+                matters: true,
+                value: None,
+                empty: false,
+                said_to: None,
+                at,
+            });
+            self.work.contents.insert((block.into(), at), text.into());
+            at
+        }
+
+        /// The owner says the message of this number in the talk of the item: the engine's entry of `talks`.
+        fn talked(&mut self, item: u64, message: u64) -> Seq {
+            self.entry(
+                "talks",
+                &format!("The owner wrote message {message} in the talk of #{item}."),
+            )
+        }
+
+        /// Run `run` of `keep` starts, woken by the entries of `block` after the one at `was` up to the one at `to`.
+        fn start(&mut self, run: u64, block: &str, was: Option<Seq>, to: Seq) {
+            let at = self.next();
+            self.work.records.started.push(decide::Started {
+                run: RunId(run),
+                cell: "keep".into(),
+                at,
+                because: vec![Cause::Changed {
+                    block: block.into(),
+                    was,
+                    worked: was,
+                    behind: false,
+                }],
+                basis: BTreeMap::from([(BlockId::from(block), Some(to))]),
+            });
+        }
+
+        /// Run `run` of `keep` starts, saying no cause, as a run started before the engine kept causes does.
+        fn start_unwoken(&mut self, run: u64) {
+            let at = self.next();
+            self.work.records.started.push(decide::Started {
+                run: RunId(run),
+                cell: "keep".into(),
+                at,
+                because: vec![Cause::NoRecord],
+                basis: BTreeMap::new(),
+            });
+        }
+
+        /// The run calls a tool with this input, and the engine answers where `answer` says.
+        fn calls(&mut self, run: u64, tool: &str, input: &str, answer: Option<&str>) -> HaltId {
+            let at = self.next();
+            let halt = HaltId(at.0);
+            self.work.records.halted.push(Halted {
+                halt,
+                run: RunId(run),
+                on: None,
+                at,
+            });
+            let ask = Ask::Tool {
+                name: tool.to_string(),
+                input: input.to_string(),
+            };
+            self.work.halts.insert(halt, Halt::Asked(ask));
+            if let Some(answer) = answer {
+                let at = self.next();
+                self.work.records.done.push(decide::Done { halt, at });
+                self.work.results.insert(halt, answer.into());
+            }
+            halt
+        }
+
+        /// The run finishes, writing `notes`, holding something, where `wrote` says.
+        fn finish(&mut self, run: u64, wrote: bool) -> Seq {
+            let at = self.next();
+            let writes = match wrote {
+                true => vec![decide::Write {
+                    block: "notes".into(),
+                    meaning_unchanged: false,
+                    value: None,
+                    empty: false,
+                }],
+                false => Vec::new(),
+            };
+            if wrote {
+                self.work
+                    .contents
+                    .insert(("notes".into(), at), "Look again at #44.".into());
+            }
+            self.work.records.finished.push(Finished {
+                run: RunId(run),
+                at,
+                writes,
+                dealt_with: None,
+                waits_for: None,
+            });
+            at
+        }
+
+        /// The owner follows the item from after `baseline`, or stops following it.
+        fn follow(&mut self, followed: bool, baseline: Option<Seq>) {
+            let at = self.next();
+            self.work.records.follows.push(Follow {
+                at,
+                followed,
+                cause: FollowCause::Asked { why: None },
+                baseline,
+            });
+        }
+
+        /// The owner leaves the item, clearing what is new in it up to this place.
+        fn clear(&mut self, upto: Seq) -> Seq {
+            let at = self.next();
+            self.work.records.clears.push(Cleared {
+                at,
+                upto,
+                reach: Default::default(),
+            });
+            at
+        }
+    }
+
+    /// The page asked for of this work of the flow `keeping`, its tally caught up with its records, what came of each
+    /// batch read from `outcomes`; with the calls the page asked what came of, each read.
+    fn page_of(
+        flow: &flow::Compiled,
+        work: &Work,
+        asked: Asked,
+        count: usize,
+        outcomes: &BTreeMap<HaltId, BatchOutcome>,
+    ) -> (DidPart, Vec<Vec<HaltId>>) {
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(flow);
+        let kept = stored.kept(flow, &on, work);
+        let tally = tally_of(kept);
+        let reads = RefCell::new(Vec::new());
+        let read = |calls: &[HaltId]| {
+            reads.borrow_mut().push(calls.to_vec());
+            Ok(outcomes
+                .iter()
+                .filter(|(halt, _)| calls.contains(halt))
+                .map(|(h, o)| (*h, o.clone()))
+                .collect())
+        };
+        let part = DidPart::in_work(&kept, tally.detail(), asked, count, read).expect("the page is read");
+        (part, reads.into_inner())
+    }
+
+    /// A work of an architect, of four runs of `keep`: run 1, woken by what happened, asks for a batch the engine made,
+    /// and finishes having written nothing; run 2, woken by two of the owner's words in talks, only looks; run 3, woken
+    /// by the owner's next words, writes its notes; run 4, woken by what happened next, asks for a batch the engine
+    /// refused, and is still open. With the calls of runs 1 and 4, and the place of each entry, by its name.
+    fn four_runs() -> (Grown, HaltId, HaltId, BTreeMap<&'static str, Seq>) {
+        let mut grown = Grown::default();
+        let mut at = BTreeMap::new();
+        at.insert("merged", grown.entry("happened", "#41 merged."));
+        grown.start(1, "happened", None, at["merged"]);
+        let made = grown.calls(1, driver::batch::ACT, BATCH, Some("Every act was made.\n`a` is #45."));
+        at.insert("finished 1", grown.finish(1, false));
+        at.insert("first words", grown.talked(7, 2));
+        at.insert("second words", grown.talked(8, 5));
+        grown.start(2, "talks", None, at["second words"]);
+        grown.calls(2, "look", "{}", Some("Nothing."));
+        grown.finish(2, false);
+        at.insert("third words", grown.talked(7, 3));
+        grown.start(3, "talks", Some(at["second words"]), at["third words"]);
+        at.insert("finished 3", grown.finish(3, true));
+        at.insert("stuck", grown.entry("happened", "#44 is stuck."));
+        grown.start(4, "happened", Some(at["merged"]), at["stuck"]);
+        let refused = grown.calls(
+            4,
+            driver::batch::ACT,
+            BATCH,
+            Some("Nothing was done, as the batch was refused:"),
+        );
+        (grown, made, refused, at)
+    }
+
+    // Each run that did something is a block, newest first, a run that only looked in none: when it began and did its
+    // latest thing, whether it is open; what woke it, an entry of what happened as the engine wrote it, and the owner's
+    // words in a talk as the item and the message they name; its batch with whether the store kept it made, the add
+    // reaching the item kept with it; and what it wrote, in the words its block's file gives. What came of the page's
+    // batches is read once, of the page's calls alone. Of an item not followed nothing is new and nothing read. Fails
+    // where a run that did nothing is given, an entry is not given as the engine wrote it or as its talk names it, a
+    // batch is read twice or by another's outcome, or a write loses its block's words.
+    #[test]
+    fn a_page_gives_each_run_that_did_something_with_what_woke_it_its_batch_and_what_it_wrote() {
+        let flow = keeping();
+        let (grown, made_call, refused_call, at) = four_runs();
+        let outcomes = BTreeMap::from([(made_call, made(&[45])), (refused_call, refused())]);
+        let (part, reads) = page_of(&flow, &grown.work, Asked::First, PAGE, &outcomes);
+        assert_eq!(
+            reads,
+            [vec![made_call, refused_call]],
+            "what came of the batches is read once"
+        );
+        let runs: Vec<u64> = part.blocks.iter().map(|block| block.run).collect();
+        assert_eq!(runs, [4, 3, 1], "run 2 only looked");
+        assert_eq!((part.fresh, part.read, part.earlier), (0, None, 0));
+        assert!(
+            part.blocks.iter().all(|block| !block.new),
+            "a block is new of an item not followed"
+        );
+        let [four, three, one] = &part.blocks[..] else {
+            panic!("three blocks: {part:?}")
+        };
+        // Run 4 is open, its latest doing its call; its batch was refused.
+        assert!(four.open);
+        assert_eq!(four.at, refused_call.0);
+        assert_eq!(
+            (four.batches.len(), four.batches[0].made, four.batches[0].acts[0].item),
+            (1, Some(false), None)
+        );
+        assert_eq!(
+            four.woke,
+            [Woke {
+                block: "happened".to_string(),
+                version: 2,
+                said: Said::Entry {
+                    text: Cut::of("#44 is stuck.", TEXT_CHARS)
+                },
+            }]
+        );
+        // Run 3, woken by the owner's third words alone, wrote its notes in the words of its block's file.
+        assert!(!three.open);
+        assert_eq!(three.at, at["finished 3"].0);
+        let talk = |item, message| Said::Talk {
+            item,
+            message,
+            text: None,
+        };
+        assert_eq!(three.woke.iter().map(|w| &w.said).collect::<Vec<_>>(), [&talk(7, 3)]);
+        assert_eq!(three.woke_more, 0);
+        assert_eq!(
+            three.wrote,
+            [DidWrite {
+                block: "notes".to_string(),
+                version: 1,
+                words: Some("Wrote its notes".to_string()),
+                big: false,
+            }]
+        );
+        assert!(three.batches.is_empty());
+        // Run 1, ended, made its batch: the add reaches the item the store kept, and the act naming it the same.
+        assert_eq!(one.at, made_call.0);
+        assert_eq!((one.began, one.time), (1000 * (at["merged"].0 + 1), 1000 * made_call.0));
+        let items: Vec<Option<u64>> = one.batches[0].acts.iter().map(|act| act.item).collect();
+        assert_eq!(items, [Some(45), Some(45), Some(44), Some(1)]);
+        assert_eq!(one.batches[0].made, Some(true));
+        assert!(one.wrote.is_empty());
+        // The talks' entries of the page are given to be filled with what the owner said.
+        let mut part = part;
+        let talks: Vec<(u64, u64)> = part.talks().map(|(item, message, _)| (item, message)).collect();
+        assert_eq!(talks, [(7, 3)]);
+    }
+
+    // A run under way that acts again stands at its latest doing: read again since the place of the block that held
+    // it, it is given once, at the top, with its latest batch and the earlier counted; the page before that place gives
+    // the runs before it, not it again. Fails where a run under way is given twice, or keeps the place of its first
+    // doing.
+    #[test]
+    fn a_run_under_way_that_acts_again_is_read_again_since_its_block_and_given_once_at_the_top() {
+        let flow = keeping();
+        let (mut grown, _, refused_call, _) = four_runs();
+        let again = grown.calls(4, driver::batch::ACT, BATCH, None);
+        let none = BTreeMap::new();
+        let (since, reads) = page_of(&flow, &grown.work, Asked::Since(refused_call.0), PAGE, &none);
+        let runs: Vec<(u64, u64)> = since.blocks.iter().map(|block| (block.run, block.at)).collect();
+        assert_eq!(runs, [(4, again.0)]);
+        assert_eq!(
+            (since.blocks[0].batches[0].halt, since.blocks[0].batches_more),
+            (again.0, 1)
+        );
+        assert_eq!(
+            since.blocks[0].batches[0].answer, None,
+            "the engine has not answered it yet"
+        );
+        assert_eq!(reads, [vec![again]], "only the batch given is read");
+        let (before, _) = page_of(&flow, &grown.work, Asked::Before(again.0), PAGE, &none);
+        let runs: Vec<u64> = before.blocks.iter().map(|block| block.run).collect();
+        assert_eq!(runs, [3, 1]);
+        assert_eq!(before.earlier, 0);
+    }
+
+    // A block is new where the owner follows the item and its run's latest doing stands after what the owner read; the
+    // page says when the owner read it, the clear that set what is read, or the follow; with everything new, as of an
+    // item followed with nothing read, it says no time. Once the owner stops following the item, nothing is new and
+    // nothing read, though a clear stands. Fails where a block of an item not followed is new, or the page gives a time
+    // read of an item not followed.
+    #[test]
+    fn a_block_is_new_after_what_the_owner_read_of_an_item_followed_and_of_none_not_followed() {
+        let flow = keeping();
+        let (mut grown, _, _, at) = four_runs();
+        let none = BTreeMap::new();
+        let new = |part: &DidPart| {
+            part.blocks
+                .iter()
+                .map(|block| (block.run, block.new))
+                .collect::<Vec<_>>()
+        };
+        grown.follow(true, None);
+        let (part, _) = page_of(&flow, &grown.work, Asked::First, PAGE, &none);
+        assert_eq!(new(&part), [(4, true), (3, true), (1, true)]);
+        assert_eq!((part.fresh, part.read), (3, None), "everything new, nothing read");
+        let cleared = grown.clear(at["finished 3"]);
+        let (part, _) = page_of(&flow, &grown.work, Asked::First, PAGE, &none);
+        assert_eq!(new(&part), [(4, true), (3, false), (1, false)]);
+        assert_eq!((part.fresh, part.read), (1, Some(1000 * cleared.0)));
+        grown.follow(false, None);
+        let (part, _) = page_of(&flow, &grown.work, Asked::First, PAGE, &none);
+        assert_eq!(new(&part), [(4, false), (3, false), (1, false)]);
+        assert_eq!(
+            (part.fresh, part.read),
+            (0, None),
+            "the clear stands, and the item is not followed"
+        );
+    }
+
+    // Where the card names what the work did, the work's summary gives the place of its latest change, and the part as
+    // new while the latest doing stands after what the owner read of the item they follow; a card that does not name it
+    // gives neither, so that no other work's summary changes. Fails where the summary leaves out a change of what the
+    // work did that the page reads again by, counts the part new after the owner read it, or says either of a card
+    // that does not show it.
+    #[test]
+    fn the_summary_says_where_what_the_work_did_changed_and_whether_it_is_new_only_where_its_card_shows_it() {
+        let shown = keeping_with("\"@did\", \"notes\"");
+        let (mut grown, _, refused_call, at) = four_runs();
+        grown.follow(true, Some(at["finished 3"]));
+        let said = |flow: &flow::Compiled, work: &Work| {
+            let stored = Stored::new(&flow.name);
+            let on = driver::On::installed_flow(flow);
+            let kept = stored.kept(flow, &on, work);
+            let tally = tally_of(kept);
+            crate::works::did_of(&kept, tally.detail())
+        };
+        let part = crate::works::Region::Part {
+            part: "did".to_string(),
+        };
+        assert_eq!(said(&shown, &grown.work), (Some(refused_call.0), Some(part)));
+        grown.clear(Seq(refused_call.0));
+        assert_eq!(said(&shown, &grown.work), (Some(refused_call.0), None), "read");
+        assert_eq!(said(&keeping(), &grown.work), (None, None), "a card that shows it not");
+    }
+
+    /// A work of `runs` runs of `keep`, each asking for a batch the engine answers and finishing; the owner follows the
+    /// item and has read everything. The latest [`READ_FIRST`] and [`PAGE`] runs, which the pages of the test read, were
+    /// each woken by four entries of what happened before it, of which it was told every one, looked at something, and
+    /// wrote its notes; each run before them came after one entry, says no cause, as runs started before the engine kept
+    /// causes do, and did nothing more, since a build with its checks on builds the records' index anew for each cause
+    /// and each write the tally checks and each version a page reads, which would make the long work slow to read
+    /// without changing what a page visits.
+    fn long_work(runs: u64) -> Work {
+        let mut grown = Grown::default();
+        let mut last = None;
+        let read = (READ_FIRST + PAGE) as u64;
+        for run in 1..=runs {
+            let on_a_page = run + read > runs;
+            let entries: Vec<Seq> = (0..if on_a_page { 4 } else { 1 })
+                .map(|n| grown.entry("happened", &format!("Entry {n} of run {run}.")))
+                .collect();
+            let to = *entries.last().expect("an entry");
+            match on_a_page {
+                true => grown.start(run, "happened", last, to),
+                false => grown.start_unwoken(run),
+            }
+            last = Some(to);
+            if on_a_page {
+                grown.calls(run, "look", "{}", Some("Nothing."));
+            }
+            grown.calls(run, driver::batch::ACT, BATCH, Some("Every act was made."));
+            grown.finish(run, on_a_page);
+        }
+        let end = Seq(grown.place);
+        grown.follow(true, Some(end));
+        grown.work
+    }
+
+    // A page reads its own runs alone: the first page, and the page before it, visit as many entries of a work of 45
+    // runs as of a work of 15, each run's calls found where the tally keeps them, never by reading the work's calls
+    // through, and of what woke it only the entries given, the rest counted. Fails where a page reads the work's other
+    // runs, their calls or the entries no page gives, which grow with the work's age.
+    #[test]
+    fn a_page_of_what_a_work_did_reads_as_much_of_a_long_work_as_of_a_short_one() {
+        let flow = keeping();
+        let visited = |runs: u64| {
+            let work = long_work(runs);
+            let none = BTreeMap::new();
+            let read = |asked: Asked| {
+                let before = DID_READ.with(std::cell::Cell::get);
+                let (part, _) = page_of(&flow, &work, asked, PAGE, &none);
+                (part, DID_READ.with(std::cell::Cell::get) - before)
+            };
+            let (first, read_first) = read(Asked::First);
+            assert_eq!(first.blocks.len(), READ_FIRST, "nothing new, the latest three");
+            assert_eq!(
+                (first.blocks[0].woke.len(), first.blocks[0].woke_more),
+                (WOKE, 4 - WOKE as u64)
+            );
+            let oldest = first.blocks.last().expect("a block").at;
+            let (before, read_before) = read(Asked::Before(oldest));
+            assert_eq!(before.blocks.len(), PAGE);
+            (read_first, read_before)
+        };
+        let (short, long) = (visited(15), visited(45));
+        assert_eq!(long, short, "a page of the long work read more of it");
+        // Each run visited: itself, its two calls, its cause, the entries given and its one write.
+        assert_eq!(
+            short,
+            (READ_FIRST * (1 + 2 + 1 + WOKE + 1), PAGE * (1 + 2 + 1 + WOKE + 1))
+        );
+    }
+
+    // A block at every bound, of text one byte a character, takes no more room than its bounds give it: what woke it,
+    // its latest batch with its first acts, each act's name, what it names and its own words at their bounds, the
+    // batch's reason and the engine's answer at theirs; so a first page of [`MOST`] new runs and [`READ_FIRST`] read
+    // ones at every bound takes about 3 MB. Fails where a text an agent wrote reaches the page uncut, or a list of them
+    // is given whole.
+    #[test]
+    fn a_block_at_every_bound_takes_no_more_room_than_its_bounds_give_it() {
+        let flow = keeping();
+        let long = |c: char, n: usize| c.to_string().repeat(n);
+        let mut grown = Grown::default();
+        let entries: Vec<Seq> = (0..2 * WOKE)
+            .map(|_| grown.entry("happened", &long('h', 3 * TEXT_CHARS)))
+            .collect();
+        grown.start(1, "happened", None, *entries.last().expect("the entries"));
+        let act = |n: usize| {
+            let mut act = serde_json::Map::new();
+            act.insert(long('k', 3 * KEY_CHARS), Value::from(long('n', 3 * TEXT_CHARS)));
+            act.insert("until".to_string(), Value::from(long('u', 3 * TEXT_CHARS)));
+            act.insert("n".to_string(), Value::from(n));
+            Value::Object(act)
+        };
+        let input = serde_json::json!({
+            "why": long('w', 3 * WHY_CHARS),
+            "acts": (0..2 * ACTS_SHOWN).map(act).collect::<Vec<_>>(),
+        })
+        .to_string();
+        for _ in 0..2 * BATCHES_SHOWN {
+            grown.calls(1, driver::batch::ACT, &input, Some(&long('a', 3 * ANSWER_CHARS)));
+        }
+        grown.finish(1, true);
+        let (part, _) = page_of(&flow, &grown.work, Asked::First, PAGE, &BTreeMap::new());
+        let block = &part.blocks[0];
+        assert_eq!(
+            (block.woke_more, block.batches_more, block.batches[0].acts_more),
+            (WOKE as u64, BATCHES_SHOWN as u64, ACTS_SHOWN as u64)
+        );
+        // The room of the fields' names, the numbers and the marks of each part, at most.
+        let marks = 150;
+        let act = KEY_CHARS + 2 * TEXT_CHARS + marks;
+        let batch = WHY_CHARS + ANSWER_CHARS + ACTS_SHOWN * act + marks;
+        let bound = WOKE * (TEXT_CHARS + marks) + BATCHES_SHOWN * batch + 3 * marks;
+        let room = serde_json::to_string(block).expect("the block is written").len();
+        assert!(room <= bound, "{room} bytes, past {bound}");
+        let page = bound * (MOST + READ_FIRST);
+        assert!(page < 3_000_000, "a page at every bound takes {page} bytes");
     }
 }

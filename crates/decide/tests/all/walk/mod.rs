@@ -14,6 +14,7 @@ mod ending;
 mod failing;
 mod faults;
 mod flows;
+mod guarded;
 mod held;
 mod inputs;
 mod kept;

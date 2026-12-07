@@ -1314,6 +1314,7 @@ mod tests {
         work.records.abandoned.push(decide::Abandoned {
             run: RunId(3),
             at: Seq(7),
+            guarded: false,
         });
         assert_eq!(taken_in(&work), [2, 5]);
     }

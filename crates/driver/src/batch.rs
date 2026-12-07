@@ -63,8 +63,8 @@ use engine::{Effect, Event, Hold, Refused};
 use flow::Compiled;
 use flow::agents::fill;
 use store::{
-    Change, Continues, Dependents, First, Item, ItemChange, ItemNumber, NewObservation, ObservationChange, PullClose,
-    PullClosing, Selection, Storage, WorkHead, WorkNumber,
+    BatchOutcome, Change, Continues, Dependents, First, Item, ItemChange, ItemNumber, NewObservation,
+    ObservationChange, PullClose, PullClosing, Selection, Storage, WorkHead, WorkNumber,
 };
 use work::{Acted, Actor, Ask, Halt, Taken, Time, Work};
 
@@ -606,11 +606,16 @@ impl Driver {
         self.store.pull_closings()
     }
 
-    /// The number each add of the batch the work's call `call` of the tool [`ACT`] asked for gave its item, in the
-    /// order of the adds, as the store keeps them with the batch: what names an add made with no `as` by its item.
-    /// None of a batch that added nothing or was refused, or that was kept before the store kept these.
-    pub fn adds_of(&self, work: WorkNumber, call: HaltId) -> Result<Vec<ItemNumber>, store::Fault> {
-        self.store.adds_of(work, call)
+    /// What came of each batch of the tool [`ACT`] the work's calls `calls` asked for, as the store keeps it with the
+    /// batch, by the call, in one read of the store: whether it was made, and the number each add gave its item, which
+    /// names an add made with no `as` by its item. None of a call whose batch was not answered, or was answered before
+    /// the store kept these.
+    pub fn batch_outcomes(
+        &self,
+        work: WorkNumber,
+        calls: &[HaltId],
+    ) -> Result<BTreeMap<HaltId, store::BatchOutcome>, store::Fault> {
+        self.store.batch_outcomes(work, calls)
     }
 
     /// Each observation of the project that an act of the batch takes in or deletes, which the store holds and has not
@@ -664,7 +669,8 @@ impl Driver {
     }
 
     /// Answers the call of a batch that was refused, with what `result` says of its refusals: nothing of the batch is
-    /// made, and the call's result is kept as any is, within the scope of the store the batch's call opened.
+    /// made, that it was refused is kept under the call, and the call's result is kept as any is, within the scope of
+    /// the store the batch's call opened; the store failing stops the driver.
     fn refuse_batch(
         &mut self,
         now: Time,
@@ -672,6 +678,13 @@ impl Driver {
         batched: Batched,
         result: &impl Fn(&Batched) -> String,
     ) -> Result<(Batched, Vec<Todo>), Failed> {
+        let refused = BatchOutcome {
+            made: false,
+            adds: Vec::new(),
+        };
+        if let Err(fault) = self.store.keep_batch_outcome(asking, call, &refused) {
+            return Err(self.stop(Fault::Store(fault), false));
+        }
         let done = Event::Done {
             halt: call,
             result: result(&batched),
@@ -821,11 +834,12 @@ struct Made<'a> {
 }
 
 /// Keeps what a batch made in one scope of the store: each item added, with its work and the items it stands under, in
-/// the order of the adds, and the number each got under the call that asked for the batch; then the changes of items,
-/// in the order made, with the works the acts reached and the work that asked; then the observations added and changed,
-/// the changes for the batch's reason; and last the batch as it waits for the host to close pull requests. All of it is
-/// kept; or none of it, where the store refuses a change of an observation, which is given with why, or where a write
-/// fails or the store numbers an item otherwise than the driver did, which is the fault given.
+/// the order of the adds, and, under the call that asked for the batch, that it was made and the number each add got;
+/// then the changes of items, in the order made, with the works the acts reached and the work that asked; then the
+/// observations added and changed, the changes for the batch's reason; and last the batch as it waits for the host to
+/// close pull requests. All of it is kept; or none of it, where the store refuses a change of an observation, which is
+/// given with why, or where a write fails or the store numbers an item otherwise than the driver did, which is the
+/// fault given.
 fn write_batch(
     store: &mut dyn Storage,
     now: Time,
@@ -850,11 +864,12 @@ fn write_batch(
                 return Err(Fault::Numbered { asked, kept });
             }
         }
-        if !made.added.is_empty() {
-            let items: Vec<ItemNumber> = made.added.iter().map(|new| new.held.head.item).collect();
-            let (work, call) = made.asking;
-            store.keep_adds(work, call, &items).map_err(Fault::Store)?;
-        }
+        let outcome = BatchOutcome {
+            made: true,
+            adds: made.added.iter().map(|new| new.held.head.item).collect(),
+        };
+        let (work, call) = made.asking;
+        (store.keep_batch_outcome(work, call, &outcome)).map_err(Fault::Store)?;
         let saved: Vec<(WorkNumber, &Work)> = (made.works.iter())
             .map(|(number, held)| (*number, &held.work))
             .collect();
