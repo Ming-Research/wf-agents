@@ -5607,7 +5607,7 @@ pub(crate) mod tests {
         let failed = |run, n: u64| Event::Failed {
             run,
             why: "it broke".to_string(),
-            failure: Failure::Other,
+            failure: decide::run::Failure::Other,
             resets: None,
             hindrance: None,
             spent: took(1_000 + n),
