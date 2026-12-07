@@ -386,10 +386,11 @@ impl Part {
         let work = kept.work;
         let mut before = before;
         // What the part before it decided at the places of the records stays decided: the records are only added to.
-        // default: a work with no part before has decided nothing.
-        let mut decided = (before.as_mut())
-            .map(|part| std::mem::take(&mut part.decided))
-            .unwrap_or_default();
+        let mut decided = match before.as_mut() {
+            Some(part) => std::mem::take(&mut part.decided),
+            // A work with no part before has decided nothing.
+            None => driver::time::Decided::default(),
+        };
         let carried = before.filter(|before| before.read.goes_on(tally, work));
         let read = Read::of(
             tally,
@@ -1076,11 +1077,12 @@ mod tests {
         )
     }
 
-    /// The part of the work on the plain writer installed, its tally caught up with its records, at `now`, carried on
-    /// from `before` where it is given.
+    /// The part of the work on an earlier version of the plain writer, its tally caught up with its records, at `now`,
+    /// carried on from `before` where it is given. On a version no longer installed its stops are not worked out from
+    /// the flow, which these tests do not hold: only what is carried on is.
     fn part_at(work: &Work, how: Option<Ending>, now: u64, before: Option<Part>) -> Part {
         let installed = flow();
-        let on = driver::On::installed_flow(&installed);
+        let on = earlier(flow::Outline::of(&installed));
         let stored = Stored::new(&installed.name);
         let kept = stored.kept(&installed, &on, work);
         let held = HeldAll {
