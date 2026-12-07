@@ -163,8 +163,11 @@ way (c), taken over (a) and (b) for the reasons under "What follows" above. The 
 from these numbers; the owner made none. The plan expected about 35 MiB and 25 to 27 ms for one copy at 100,000
 entries.
 
-**How it was read.** The same test, on the same runner, at the same sizes, the same day, in four runs of the fast CI
-taken one after another:
+**How it was read.** The same test, on the same runner, at the same sizes, the same day, in four runs of the fast CI.
+The four test jobs ran at the same time on the runner: they started between 12:26:00 and 12:26:05 UTC and ended by
+12:26:20. Their times disturbed each other, so a time of one run is not to be compared with a time of another. The
+bytes and the allocations are counted, not timed, and are exact. For time, the fair comparison is the one inside each
+run after, where the same process times both copies (below).
 
 - **Before.** `work-copies-measured/study.patch` applied to ed8fd8ec2, the base of W2-7b: runs 47820007380 and
   47820017614.
@@ -193,10 +196,10 @@ The parts of the work after, in ms for each run, with their MiB:
 
 **What the numbers say.**
 
-- At 100,000 entries, one copy asks for 39.0 MiB in place of 202.5, about a fifth. It takes 19.6 to 23.0 ms, against
-  55.8 to 68.7 ms in the runs before. In the same process, the copy that copies the texts as before takes 38.8 to 41.2
-  ms, so the copy takes about half the time of a copy with the texts. At 10,000 entries, a copy takes 1.1 to 1.3 ms
-  and 3.9 MiB, against 6.3 to 9.0 ms and 20.2 MiB before.
+- At 100,000 entries, one copy asks for 39.0 MiB in place of 202.5, about a fifth. In the same process, a copy with
+  the texts shared takes 19.6 to 23.0 ms and one that copies the texts as before 38.8 to 41.2 ms: about half the time.
+  At 10,000 entries, the same comparison gives 1.1 to 1.3 ms against 3.7 to 5.8 ms, and 3.9 MiB against 20.1. The
+  runs before, at 55.8 to 68.7 ms, ran beside the runs after, and their times are not the comparison.
 - The time came out below what the plan expected, and the bytes 4 MiB above it. The plan's figure took the maps of
   texts from way (c) above, which copied plain maps built in one pass: that column took 2.5 MiB for all three. Here
   the three take 6.5 MiB: 3.3 for the contents, 2.2 for the returns and 1.0 for the results. Two causes fit, and
@@ -206,4 +209,8 @@ The parts of the work after, in ms for each run, with their MiB:
   copy of the records and the rest is unchanged, 13.8 and 18.7 MiB, and is now most of a copy.
 - What is left grows in proportion to the entries, as the plan said. A work that holds only a recent part of its
   entries (W2-6b) bounds it: at 10,000 entries a copy is now about 1.2 ms and 3.9 MiB, measured.
-
+- A copy still copies whole two things the study's work does not hold at their real size: the readings of the CI
+  (`Work.timed`), each of which holds the unit and the name of every test the run reported, and the input of each call
+  (`Work.halts`). Read from the store on 2026-12-07 (`work-copies-measured/work-sizes.sql`): work 709's readings hold
+  40,474 tests, whose units and names come to 4,553,632 bytes; work 672's calls are kept in 585,533 bytes, each as the
+  call's name and input. What a copy of either takes in memory was not measured.

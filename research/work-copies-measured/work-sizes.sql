@@ -35,3 +35,11 @@ SELECT (max(time) - min(time)) / 86400000.0 AS days,
   (SELECT count(*) FROM results WHERE work = 672) AS results,
   (SELECT count(*) FROM pinged WHERE work = 672) AS pinged
 FROM moments WHERE work = 672;
+
+-- The works whose readings of the CI hold the most tests, with the bytes of the tests' units and names.
+SELECT t.work, count(*) AS tests, sum(length(n.unit) + length(n.name)) AS name_bytes
+FROM timed_tests t JOIN test_names n ON n.test = t.test
+GROUP BY t.work ORDER BY tests DESC LIMIT 3;
+
+-- The works whose calls are kept in the most bytes, each as the call's name and input.
+SELECT work, count(*) AS calls, sum(length(what)) AS bytes FROM halts GROUP BY work ORDER BY bytes DESC LIMIT 3;
