@@ -352,8 +352,9 @@ fn records_read_through_a_reading_that_renames_a_cell_decide_as_records_read_ane
     assert_eq!(view(&renamed.flow, &w.records), view(&renamed.flow, &anew));
 }
 
-/// The places the versions of the datum were written at, read entry by entry from the lists of the records: each write
-/// of one of its blocks by a person or from outside, and each finish of a run that wrote one, each place once, in order.
+/// The places the versions of the datum were written at, read entry by entry from the lists of the records: each
+/// write of one of its blocks by a person or from outside, and each finish of a run that wrote one, each place once,
+/// in order.
 fn places_read(records: &Records, datum: &[&BlockId]) -> Vec<Seq> {
     let of = |block: &BlockId| datum.contains(&block);
     let people = (records.written.iter()).filter(|w| of(&w.block)).map(|w| w.at);
@@ -389,8 +390,8 @@ fn lettings_on_read(records: &Records) -> Vec<&Pause> {
 // Records with an entry of every kind, built up entry by entry and read through their index after each: each block's
 // versions, and those of all of them as one datum, numbered, placed and counted as the lists give them read entry by
 // entry; the questions as they stood before the latest entry, as a copy of the records gives them (built with debug
-// assertions, as the tests are, the reading holds itself to the copy); and the work's own lettings on, and the latest of
-// them, as the pauses give them sorted. Fails where a reading through the index gives another answer than the records
+// assertions, as the tests are, the reading holds itself to the copy); and the work's own lettings on, and the latest
+// of them, as the pauses give them sorted. Fails where a reading through the index gives another answer than the records
 // read entry by entry.
 #[test]
 fn versions_questions_and_lettings_on_read_through_the_index_read_as_the_records_entry_by_entry() {

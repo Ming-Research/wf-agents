@@ -1089,9 +1089,9 @@ pub fn lettings_on(records: &Records) -> Vec<&Pause> {
     })
 }
 
-/// The latest of the work's own lettings on ([`lettings_on`]): read back from the latest pause through the index kept of
-/// the records, past the lettings on of batches, so that what it reads does not grow with the work's pauses. A letting
-/// on lifts the pause just before it, where that is one.
+/// The latest of the work's own lettings on ([`lettings_on`]): read back from the latest pause through the index kept
+/// of the records, past the lettings on of batches, so that what it reads does not grow with the work's pauses. A
+/// letting on lifts the pause just before it, where that is one.
 pub fn latest_letting_on(records: &Records) -> Option<&Pause> {
     let latest = records.with_index(|index, _, _| {
         let in_order = index.pauses();

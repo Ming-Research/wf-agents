@@ -838,9 +838,11 @@ impl Places<'_> {
 
     /// The position of this place among them, where it is one.
     fn position(&self, at: Seq) -> Option<usize> {
-        match self {
-            Places::One(versions) => versions.binary_search_by_key(&at, |v| v.at).ok(),
-            Places::Group(places) => places.binary_search(&at).ok(),
-        }
+        let found = match self {
+            Places::One(versions) => versions.binary_search_by_key(&at, |v| v.at),
+            Places::Group(places) => places.binary_search(&at),
+        };
+        // default: a place no version was written at has no position, which is the answer the caller asks for.
+        found.ok()
     }
 }
