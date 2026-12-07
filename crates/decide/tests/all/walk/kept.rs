@@ -142,11 +142,14 @@ fn ran_once() -> (World, RunId) {
     (w, run)
 }
 
+/// Adds an entry at fault to a work, given the run of it that finished.
+type AddFault = fn(&mut World, RunId);
+
 // Records whose last entry is at fault, of each kind the check of the entries added looks for, read after each entry:
 // fails where the check of the entries added misses a fault or names another than the whole check.
 #[test]
 fn the_check_of_the_entries_added_finds_what_the_whole_check_finds_at_every_place() {
-    let faults: Vec<(&str, fn(&mut World, RunId))> = vec![
+    let faults: Vec<(&str, AddFault)> = vec![
         ("a round of a run that never started", |w, _| {
             let at = w.tick();
             w.records.rounds.push(Round { run: RunId(99), at });
