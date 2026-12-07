@@ -14,6 +14,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { type Served, reloadIfServedAnew } from '../served';
+import { TALK_WORDS } from '../works/words';
 import { ConsolePage } from './index';
 import { repliesSource } from './replies.fixtures';
 
@@ -60,6 +61,10 @@ describe('a page left open across an install of the engine', () => {
 
   it('is read again once where the engine serves a page of another entry, keeping what was typed and where its item window was', async () => {
     show();
+    // The window keeps its place once it is drawn, its body and its talk read: a scroll before that is not kept.
+    await expect.poll(() => container.querySelector('.cw-message[data-reply]') !== null).toBe(true);
+    await expect.poll(() => pane()?.textContent?.includes(TALK_WORDS.reading)).toBe(false);
+    await frames();
     await expect.poll(box).not.toBeNull();
     type(box() as HTMLTextAreaElement, 'Keep the old table');
     await expect.poll(() => box()?.value).toBe('Keep the old table');

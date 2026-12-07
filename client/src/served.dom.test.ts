@@ -10,8 +10,8 @@ import { type Served, entryOf, reloadIfServedAnew } from './served';
 
 /// The HTML of a page whose entry module is `entry`, as the build writes `index.html`.
 const page = (entry: string) =>
-  `<!doctype html><html><head><script type="module" crossorigin src="${entry}"></script>` +
-  `<link rel="stylesheet" crossorigin href="/assets/index-a1.css"></head><body><div id="root"></div></body></html>`;
+  `<!doctype html><html><head><script type="module" crossorigin src="${entry}"></script></head>` +
+  `<body><div id="root"></div></body></html>`;
 
 /// A check of a page running `running`, the engine serving `served` (or failing to), and how often it was read again.
 function check(running: string | null, served: string | Error) {
