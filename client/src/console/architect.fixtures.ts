@@ -1,17 +1,20 @@
 // A made-up architect of a project, for the tests of the item window: the project's root item, on a flow whose card is
-// the real architect flow's (`@now`, `@rounds`, the policy, its draft, P1's questions and words, the notes, `@talk`),
+// the real architect flow's (`@did`, `@talk`, the policy, its draft, P1's questions and words, the notes),
 // with the runs of its work, each of the architect's cells once: one that learned the project, one that drafted the
 // policy, the engine's adopting it, one that kept the items and asked for a batch of acts, and one under way; P1's
 // question on the draft, answered, or asked again on a new draft and waiting; the owner's words to P1 and P1's reply;
 // and an item of the project the architect let on in that batch, whose record of changes says so; and the root's work
 // as it stands idle once K1's last run has ended. The contents of the versions and the engine's answer to the batch are
-// kept here, as the interface would give them, and the pages of a block's versions and of a cell's words worked out of
-// them (`pagesOf`).
+// kept here, as the interface would give them, and the pages of a block's versions, of a cell's words and of what the
+// work did worked out of them (`pagesOf`), what it did as the engine would give it of these runs (`architectDid`).
 
 import type {
   Actor,
   BlockPage,
   CellNow,
+  DidAsked,
+  DidBlock,
+  DidPart,
   HaltRow,
   Item,
   Now,
@@ -46,11 +49,10 @@ export const UNDER = 40;
 /// The card of the architect's flow, as the outline of its version gives it: the real flow's, as
 /// `flow/architect/flow.toml` writes it, which a test of `card.test.ts` holds it to.
 export const ARCHITECT_CARD: CardShown[] = [
-  '@now',
-  '@rounds',
+  '@did',
+  '@talk',
   { title: 'Policy', data: ['policy', 'policy_draft', 'p1_questions', 'p1_words'], folded: false },
   { title: 'Notes', data: ['notes'], folded: true },
-  '@talk',
 ];
 
 /// What the owner's page says of the architect's blocks in place of the words it says of every block, as the outline of
@@ -109,15 +111,19 @@ export const CONTENTS: Record<string, string> = {
   'p1_words/2': `An agent:\n\n${P1_REPLIED}`,
 };
 
-/// The pages of a block's versions, of a cell's words and of one run of this work's page, as the engine would give them,
-/// with the contents kept here or those given, each by its block and number as `CONTENTS` keeps them.
+/// The pages of a block's versions, of a cell's words, of one run of this work's page and of what the work did, as the
+/// engine would give them, with the contents kept here or those given, each by its block and number as `CONTENTS` keeps
+/// them, and the runs that did something given (`did`), by default what the architect's runs of the page did
+/// (`architectDid`).
 export function pagesOf(
   page: WorkPage,
   contents: Record<string, string> = CONTENTS,
+  did?: DidBlock[],
 ): {
   loadVersions: NonNullable<Source['loadVersions']>;
   loadWords: NonNullable<Source['loadWords']>;
   loadRun: NonNullable<Source['loadRun']>;
+  loadDid: NonNullable<Source['loadDid']>;
 } {
   // default: a block the page does not hold has no version.
   const versions = (block: string) => page.blocks.find((b) => b.name === block)?.versions ?? [];
@@ -127,7 +133,143 @@ export function pagesOf(
       // default: a version the fixtures keep no content of holds nothing.
       Promise.resolve(wordsPartOf(versions(block), (n) => contents[`${block}/${n}`] ?? '', asked)),
     loadRun: (_work, run) => Promise.resolve(runPageOf(page, run)),
+    loadDid: (_work, asked) => {
+      // default: with no runs given, what the architect's runs of the page did, read only where the card names the part.
+      const runs = did ?? architectDid(page);
+      return Promise.resolve(didPartOf(runs, asked, readAt(page, runs)));
+    },
   };
+}
+
+/// When the owner last read the item, as the engine says it with a page of what the work did: where they follow it and
+/// some run is not new, the time of the newest run they read; else none.
+const readAt = (page: WorkPage, did: DidBlock[]): number | null => {
+  const read = did.filter((b) => !b.new).sort((a, b) => b.at - a.at)[0];
+  return page.summary.followed === true && read !== undefined && did.some((b) => b.new) ? read.time : null;
+};
+
+/// The page of what a work did asked for of these runs that did something, as the engine gives it (`did::bounds`): the
+/// first page back to the oldest new run, at most a hundred, and three read before them; or the latest `count`, ten
+/// where none is given, before the place `before`, or at `since` and after; newest first.
+export function didPartOf(all: readonly DidBlock[], asked: DidAsked = {}, read: number | null = null): DidPart {
+  const list = [...all].sort((a, b) => a.at - b.at);
+  const firstNew = list.findIndex((b) => b.new);
+  const newFrom = firstNew < 0 ? list.length : firstNew;
+  // default: a page asked for with no count holds ten runs, as the engine's does.
+  const count = asked.count ?? 10;
+  const below = (place: number) => list.filter((b) => b.at < place).length;
+  let from = 0;
+  let to = list.length;
+  if (asked.before !== undefined) {
+    to = below(asked.before);
+    from = Math.max(0, to - count);
+  } else if (asked.since !== undefined) {
+    from = Math.max(below(asked.since), list.length - count);
+  } else {
+    const first = Math.max(newFrom, list.length - 100);
+    from = first === newFrom ? Math.max(0, first - 3) : first;
+  }
+  return { blocks: list.slice(from, to).reverse(), fresh: list.length - newFrom, read, earlier: from };
+}
+
+/// What the architect's runs of its made-up work's page did, as the engine gives it, oldest first: L1 wrote its notes;
+/// P1, woken by a change of the policy asked for, wrote the draft and its question; P2 made the draft the policy; and
+/// K1, woken by what happened, asked for the batch the engine made. K1's run under way has done nothing yet. A run is
+/// new where its latest doing stands after `newAfter`.
+export function architectDid(page: WorkPage, newAfter: number | null = null): DidBlock[] {
+  const run = (n: number) => {
+    const step = page.steps.find((s) => s.kind === 'run' && s.run === n);
+    if (step?.kind !== 'run') throw new Error(`the made-up page has no run ${n}`);
+    return step;
+  };
+  const words = (block: string, version: number) => {
+    const written = ARCHITECT_PAGE[block]?.written;
+    // default: a block whose file gives no words for its write is said by its name, and is no big thing.
+    return { block, version, words: written?.words ?? null, big: written?.big ?? false };
+  };
+  const cut = (text: string) => ({ text, cut: false });
+  const block = (n: number, at: number, time: number, rest: Partial<DidBlock>): DidBlock => ({
+    at,
+    run: n,
+    cell: run(n).cell,
+    began: run(n).time,
+    time,
+    open: run(n).end === null,
+    new: newAfter !== null && at > newAfter,
+    woke: [],
+    wokeMore: 0,
+    batches: [],
+    batchesMore: 0,
+    wrote: [],
+    ...rest,
+  });
+  const ended = (n: number) => {
+    const end = run(n).end;
+    if (end === null) throw new Error(`run ${n} has not ended`);
+    return end;
+  };
+  const batch = JSON.parse(BATCH) as { why: string };
+  return [
+    block(1, ended(1).at, ended(1).time, { wrote: [words('notes', 1)] }),
+    block(2, ended(2).at, ended(2).time, {
+      woke: [{ block: 'policy_change', version: 1, said: { kind: 'datum' } }],
+      wrote: [words('policy_draft', 1), words('p1_questions', 1)],
+    }),
+    block(3, ended(3).at, ended(3).time, {
+      woke: [{ block: 'policy_draft', version: 1, said: { kind: 'datum' } }],
+      wrote: [words('policy', 1)],
+    }),
+    block(7, 81, run(7).halts[0].made, {
+      woke: [{ block: 'happened', version: 1, said: { kind: 'entry', text: cut('#41 merged.') } }],
+      batches: [
+        {
+          halt: 9,
+          why: cut(batch.why),
+          acts: [
+            { act: cut('resume'), names: cut(`#${LET_ON}`), item: LET_ON, own: null },
+            { act: cut('pause'), names: cut(`#${PAUSED}`), item: PAUSED, own: cut(`Waits for #${LET_ON}.`) },
+            { act: cut('add'), names: cut('Show the policy on the page'), item: 45, own: null },
+          ],
+          actsMore: 0,
+          answer: cut(BATCH_ANSWER),
+          made: true,
+        },
+      ],
+    }),
+  ];
+}
+
+/// `count` runs of K1 that each did something, after those of the architect's made-up page, each a minute after the
+/// one before and the last a minute before `now`, at places ten apart from 1000; each new where it stands after
+/// `newAfter`. The owner's words in the talk of item 7 woke each, and each asked for a batch that let item 43 on.
+export function manyRuns(count: number, now: number, newAfter: number | null = null): DidBlock[] {
+  return Array.from({ length: count }, (_, i): DidBlock => {
+    const at = 1000 + 10 * i;
+    const time = now - (count - i) * MINUTE;
+    return {
+      at,
+      run: 100 + i,
+      cell: 'K1',
+      began: time - MINUTE / 2,
+      time,
+      open: false,
+      new: newAfter !== null && at > newAfter,
+      woke: [{ block: 'talks', version: i + 1, said: { kind: 'talk', item: 7, message: i + 1, text: null } }],
+      wokeMore: 0,
+      batches: [
+        {
+          halt: 2000 + i,
+          why: { text: `Run ${100 + i} lets #43 on.`, cut: false },
+          acts: [{ act: { text: 'resume', cut: false }, names: { text: '#43', cut: false }, item: 43, own: null }],
+          actsMore: 0,
+          answer: { text: 'Every act was made.', cut: false },
+          made: true,
+        },
+      ],
+      batchesMore: 0,
+      wrote: [],
+    };
+  });
 }
 
 /// P1's words of the made-up architect's work drawn with a question waiting, `count` messages long: the owner's words

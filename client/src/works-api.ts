@@ -851,19 +851,18 @@ export interface DidWoke {
 }
 
 /// An act of a batch, as the run asked for it: its name; what it names, as written; the item it reaches, none where it
-/// names none, or is an add whose item's number was not kept or that was not made; its own words; and the names of its
-/// other keys. An add's words for the item it makes are left out.
+/// names none, or is an add whose item's number was not kept or that was not made; and its own words. An add's words for
+/// the item it makes are left out.
 export interface DidAct {
-  act: string;
-  names: string;
+  act: Cut;
+  names: Cut;
   item: number | null;
   own: Cut | null;
-  keys: string[];
 }
 
 /// A batch of the tool `act` a run asked for, by its call: its reason, its first acts and how many more there were, the
-/// engine's answer, none while the call has none, and whether it was made, as the answer says, none where it does not
-/// tell.
+/// engine's answer, none while the call has none, and whether it was made, as the engine kept it with the batch, none
+/// while the call has no answer or where it was answered before the engine kept it.
 export interface DidBatch {
   halt: number;
   why: Cut;
@@ -884,8 +883,8 @@ export interface DidWrite {
 
 /// A run that did something: the place of its latest doing, by which a later read is asked; the run, its cell, when it
 /// began and when it last did something; whether it is still open and whether it is new to the owner; what woke it,
-/// its first versions and how many more; each batch of acts it asked for; and each version it wrote that holds
-/// something.
+/// its first versions and how many more; its latest batch of acts, and how many it asked for before it; and each
+/// version it wrote that holds something.
 export interface DidBlock {
   at: number;
   run: number;
@@ -897,6 +896,7 @@ export interface DidBlock {
   woke: DidWoke[];
   wokeMore: number;
   batches: DidBatch[];
+  batchesMore: number;
   wrote: DidWrite[];
 }
 

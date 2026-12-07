@@ -597,39 +597,70 @@ export const REPLY_READ = {
 export const WINDOW_SECTIONS = {
   talk: 'Architect',
   agents: 'Agents',
-  /// What the work does now, where the card names the part `@now`.
-  now: 'Now',
-  /// The rounds the work ran, where the card names the part `@rounds`.
-  rounds: 'Rounds',
+  /// What the work did, where the card names the part `@did`.
+  did: 'What it did',
   /// The item's record of changes, each with who made it and why.
   changes: 'Changes',
 } as const;
 
-/// What the parts of every work say in the item's window, where its card names them: what the round under way deals
-/// with, or how long the work has waited between rounds and on whom; each round's line, what it was woken by, what it
-/// wrote and asked for, the acts it asked for and why, and the engine's answer to them; how many rounds, changes or
-/// messages are a press away, and why earlier messages could not be read; and what the window says of a part the card
-/// names that the page does not know.
+/// What the parts of every work say in the item's window, where its card names them: how long ago a thing was done, the
+/// reason given for it, that a run is under way and what opens it on the Step tab; how many runs, changes or messages
+/// are a press away, and why earlier messages could not be read; and what the window says of a part the card names that
+/// the page does not know.
 export const PART_WORDS = {
-  round: (round: number): string => `round ${round}`,
-  forAge: (age: string): string => `for ${age}`,
   ago: (age: string): string => `${age} ago`,
-  noRound: 'No round has run yet',
-  between: (age: string): string => `The last round ended ${age} ago`,
-  waitsOnYou: (n: number): string => (n === 1 ? '1 thing waits on you' : `${n} things wait on you`),
-  wrote: 'Wrote',
-  asked: 'Asked for',
-  acts: 'Acts',
   why: 'Why',
-  answer: 'The engine answered',
-  answerUnread: 'Reading what the engine answered',
-  failed: 'Failed',
   underWay: 'Under way',
-  open: 'Show this round as the Step tab does',
+  open: 'Show this run as the Step tab does',
   earlier: (n: number): string => `Show ${n} earlier`,
   earlierUnreadable: (why: string): string => `The page could not read the earlier messages: ${why}`,
   unknownPart: (name: string): string => `The card names ${name}, a part this page does not know`,
 } as const;
+
+/// What the part `@did` says in the item's window: how many of the work's runs that did something are new, what marks a
+/// new one, where what the owner read ends and when they read it; what woke a run, what it left out, its batches it does
+/// not show, and the mark of a text cut at its bound; a run's write the block's file gives no words for, and an add
+/// whose item's number was not kept; and while the part is read, where it could not be, and with nothing done yet.
+export const DID_WORDS = {
+  fresh: (n: number): string => `${n} new`,
+  newTitle: 'New since you last read this item',
+  readUpTo: (age: string): string => `Read up to here, ${age} ago`,
+  youSaid: 'You said in',
+  versionOf: 'A new version of',
+  more: (n: number): string => `and ${n} more`,
+  earlierBatches: (n: number): string => (n === 1 ? 'and 1 earlier batch' : `and ${n} earlier batches`),
+  cut: '…',
+  cutTitle: 'Cut here: the Step tab shows the whole',
+  wrote: 'Wrote',
+  notKept: 'its number was not kept',
+  showSection: (title: string): string => `Show it in ${title}`,
+  nothing: 'Nothing done yet',
+  reading: 'Reading what it did',
+  unreadable: (why: string): string => `The page could not read what it did: ${why}`,
+} as const;
+
+/// What each act the engine takes is called where what a work did shows it (`ACTS`, crates/service/src/act_tool.rs,
+/// which `console/acts.json` lists for the tests), as the record of changes words what acts did to an item; an act the
+/// page does not know is shown by its name.
+export const ACT_WORDS: ReadonlyMap<string, string> = new Map([
+  ['add', 'Added'],
+  ['change', 'Changed'],
+  ['pause', 'Paused'],
+  ['resume', 'Let on'],
+  ['cancel', 'Cancelled'],
+  ['reopen', 'Reopened'],
+  ['follow', 'Followed'],
+  ['remark', 'Remarked on'],
+  ['answer_split', 'Answered how to split'],
+  ['talk', 'Said in'],
+  ['tell', 'Told'],
+  ['observe', 'Reported'],
+  ['observations', 'Dealt with the observations'],
+  ['close_pull', 'Closed pull request'],
+]);
+
+/// The acts drawn as the big things a work did, their verbs semibold: those that change which items are to be done.
+export const ACT_BIG: ReadonlySet<string> = new Set(['add', 'cancel', 'pause']);
 
 /// What the window says of a datum's earlier versions on the item's card: who wrote the version shown and when, the
 /// button that shows the earlier ones, each with what changed from the one before it, and while they are read or where

@@ -1022,29 +1022,9 @@
 }
 
 
-/* The parts of every work the item's card names (`CardParts.tsx`). What the work does now, on one status line, with what
-   woke the run under way in the monospace, and how many things wait on the owner at its right, with the red dot of a
-   stop. */
-.cw-now {
-  margin: 0;
-}
-
-.cw-now-waits {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-4);
-  margin-left: auto;
-}
-
-/* What woke a run: its names a small step apart. */
-.cw-woken {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--space-4);
-}
-
-/* A run among the rounds, and a change of the record, each a block across the window as a message is (`.cw-message`):
-   its head line, then its lines, a small step apart. */
+/* The parts of every work the item's card names (`CardParts.tsx`). A run of what the work did, and a change of the
+   record, each a block across the window as a message is (`.cw-message`): its head line, then its lines, a small step
+   apart. */
 .cw-round-line {
   margin: var(--space-4) 0 0;
 }
@@ -1058,6 +1038,25 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* A run of what the work did that is new to the owner: on the ground of what is new, as a message the owner has not
+   read is (`.cw-message-unread`), like things looking alike. */
+.cw-did-new {
+  background: var(--new-ground);
+}
+
+/* The big things a run did, an act's verb or a write's words: in the page's one other weight. */
+.cw-did-big {
+  font-weight: var(--weight-strong);
+}
+
+/* Where what the owner read of what the work did ends, between the runs new to the owner and those read: its words
+   small and muted, over a rule in the muted colour, which stands apart from the lighter line under every run. */
+.cw-did-read {
+  padding: var(--space-4) var(--space-8);
+  border-bottom: var(--hairline) solid var(--muted);
+  color: var(--muted);
 }
 
 /* The button that shows the rows of a list kept back, under the rows shown. */

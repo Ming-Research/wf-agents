@@ -3,12 +3,24 @@ import '../dom-setup';
 
 import { act } from 'react';
 import { type Root, createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ItemTitlesProvider } from '../itemNumbers';
-import type { Act, HaltPage, Item, Question, TalkPage, VersionPage, Wait, WordsAsked, WorkPage } from '../works-api';
+import type {
+  Act,
+  DidAsked,
+  DidBlock,
+  HaltPage,
+  Item,
+  Question,
+  TalkPage,
+  VersionPage,
+  Wait,
+  WordsAsked,
+  WorkPage,
+} from '../works-api';
 import { INTERFACE, type Source, SourceContext } from '../works/source';
-import { ACTOR_WORDS, PART_WORDS, VERSION_WORDS, WINDOW_SECTIONS } from '../works/words';
+import { ACTOR_WORDS, DID_WORDS, PART_WORDS, VERSION_WORDS, WINDOW_SECTIONS } from '../works/words';
 import {
   BATCH_ANSWER,
   CONTENTS,
@@ -18,9 +30,12 @@ import {
   P1_REPLIED,
   PAUSED,
   ROOT,
+  architectDid,
   architectPage,
+  didPartOf,
   letOnItem,
   longWords,
+  manyRuns,
   pagesOf,
 } from './architect.fixtures';
 import { ItemPanel } from './ItemWindow';
@@ -35,6 +50,7 @@ afterEach(() => {
   root = undefined;
   document.body.innerHTML = '';
   localStorage.clear();
+  vi.restoreAllMocks();
 });
 
 /// A read that never ends: what the Step tab reads of a round is not looked at here.
@@ -146,6 +162,31 @@ async function again(item: Item, page: WorkPage, area: { way: 1 | -1; begin: boo
   for (let i = 0; i < 4; i += 1) await act(async () => undefined);
 }
 
+/// Draws the same window again on the root `draw` made, with this item and page and what it reads coming from `source`,
+/// as the console does when the engine says the work changed.
+async function redraw(item: Item, page: WorkPage, source: Source) {
+  const r = root;
+  if (r === undefined) throw new Error('nothing was drawn');
+  act(() =>
+    r.render(
+      <SourceContext.Provider value={source}>
+        <ItemTitlesProvider items={null}>
+          <ItemPanel
+            item={item}
+            page={{ page }}
+            act={() => Promise.resolve({ reached: 'P1' })}
+            loadVersion={source.loadVersion}
+            loadTalk={TALK}
+            sayInTalk={() => Promise.resolve({ n: 3 })}
+            onTitle={() => undefined}
+          />
+        </ItemTitlesProvider>
+      </SourceContext.Provider>,
+    ),
+  );
+  for (let i = 0; i < 4; i += 1) await act(async () => undefined);
+}
+
 const words = (el: Element | null) => el?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
 
 /// The names of the window's sections, in the order it draws them.
@@ -179,15 +220,14 @@ describe("the window of a project's root, whose card names the parts of every wo
   // so no Agents stands. The policy and the notes stand in sections the card titles, never under a block's name.
   // Fails where an answered question, or a draft the owner has decided on, is shown on the Item tab, or a block's name
   // heads a section.
-  it('draws its Item tab in the order its card names: what it does now, its rounds, the sections Policy and Notes, then its talk', async () => {
+  it('draws its Item tab in the order its card names: what it did, its talk, then the sections Policy and Notes', async () => {
     const { item, page } = architectPage(Date.now());
     const el = await draw(item, page);
     expect(heads(el)).toEqual([
-      WINDOW_SECTIONS.now,
-      WINDOW_SECTIONS.rounds,
+      WINDOW_SECTIONS.did,
+      WINDOW_SECTIONS.talk,
       'Policy',
       'Notes',
-      WINDOW_SECTIONS.talk,
       WINDOW_SECTIONS.changes,
     ]);
     // The answered question, the draft and P1's words are shown nowhere.
@@ -202,36 +242,15 @@ describe("the window of a project's root, whose card names the parts of every wo
     ]);
   });
 
-  it('says what it does now: the round under way, its cell, and what woke its run', async () => {
-    const { item, page } = architectPage(Date.now());
-    const el = await draw(item, page);
-    const now = el.querySelector('.cw-now') as HTMLElement;
-    expect(words(now.querySelector('.cell-id'))).toBe('K1');
-    expect(words(now.querySelector('.cell-title'))).toBe('Keep the items');
-    expect(words(now)).toContain(PART_WORDS.round(1));
-    expect([...now.querySelectorAll('.cw-woken .mono')].map(words)).toEqual(['talks']);
-    // Nothing waits on the owner, so it counts nothing.
-    expect(now.querySelector('.cw-now-waits')).toBeNull();
-  });
-
   // While P1's question on a new draft waits, the draft stands in a frame inside the section Policy, under the words
   // its block's file gives it, its new lines lit against the policy in force, with the question on it and the owner's
   // words to P1, under the title the draft's file gives the box; the question is answered where it stands (principle
   // asked-where-it-arises). Fails where the draft stands apart from the policy, the question stands in another section,
   // or the box loses its title or what is typed.
-  it('counts what it waits on the owner for, and draws the draft, the question on it and the words to P1 in a frame inside Policy', async () => {
+  it('draws the draft, the question on it and the words to P1 in a frame inside Policy', async () => {
     const { item, page } = architectPage(Date.now(), true);
     const sent: Act[] = [];
     const el = await draw({ ...item, work: page.summary }, page, (what) => sent.push(what));
-    expect(words(el.querySelector('.cw-now-waits'))).toBe(PART_WORDS.waitsOnYou(1));
-    expect(heads(el)).toEqual([
-      WINDOW_SECTIONS.now,
-      WINDOW_SECTIONS.rounds,
-      'Policy',
-      'Notes',
-      WINDOW_SECTIONS.talk,
-      WINDOW_SECTIONS.changes,
-    ]);
     const frame = section(el, 'Policy').querySelector('.cw-section-frame') as HTMLElement;
     expect(words(frame.querySelector('.cw-version-line'))).toMatch(/^A new draft waits for you · \S+ ago$/);
     // The draft shown is the one the question waits on, its line that is not in the policy lit.
@@ -322,46 +341,194 @@ describe("the window of a project's root, whose card names the parts of every wo
     expect(words(policy.querySelector('.cw-box-title'))).toBe('What to change in the policy');
   });
 
-  it('lists its runs newest first, each act with the item it reaches as a link, the reason and the engine’s answer', async () => {
+  // What it did is a block for each run that did something, newest first, a run under way that did nothing yet in none:
+  // when it did its latest thing, its cell and title; what woke it, an entry as the engine wrote it, or a new version
+  // of a datum by its name; each act of its batch by its verb in the page's words, the big ones semibold, the item it
+  // reaches as a link, the add with the title it gave its item; the batch's reason, and no answer of a batch made; and
+  // each version it wrote in the words its block's file gives, the big write semibold whole, else as a write of the
+  // block. Fails where a run that did nothing is drawn, an act is drawn by its key, a big thing is not told apart, or a
+  // write loses its block's words.
+  it('draws a block for each run that did something, newest first, with what woke it, its acts and what it wrote', async () => {
     const { item, page } = architectPage(Date.now());
     const el = await draw(item, page);
-    const rows = [...el.querySelectorAll<HTMLElement>('.cw-round')];
-    expect(rows.map((r) => r.dataset.run)).toEqual(['8', '7', '3', '2', '1']);
-    expect(words(rows[0].querySelector('.status-line .mono'))).toBe(PART_WORDS.underWay);
-    const kept = rows[1];
+    const runs = [...section(el, WINDOW_SECTIONS.did).querySelectorAll<HTMLElement>('[data-did-run]')];
+    expect(runs.map((r) => r.dataset.didRun)).toEqual(['7', '3', '2', '1']);
+    const [kept, adopted, drafted, learned] = runs;
+    expect(words(kept.querySelector('.cell-id'))).toBe('K1');
+    expect(words(kept.querySelector('.cell-title'))).toBe('Keep the items');
+    expect(words(kept.querySelector('.cw-did-woke'))).toBe('#41 merged.');
     expect([...kept.querySelectorAll('.cw-did li')].map(words)).toEqual([
-      `resume #${LET_ON}`,
-      `pause #${PAUSED} waits_for · Waits for #${LET_ON}.`,
-      'add Show the policy on the page as level flow under',
+      `Let on #${LET_ON}`,
+      `Paused #${PAUSED} · Waits for #${LET_ON}.`,
+      'Added #45 Show the policy on the page',
     ]);
+    expect([...kept.querySelectorAll('.cw-did li .cw-did-big')].map(words)).toEqual(['Paused', 'Added']);
     expect([...kept.querySelectorAll('.cw-did li a.link')].map((a) => a.getAttribute('href'))).toEqual([
       `#/console/items/${LET_ON}`,
       `#/console/items/${PAUSED}`,
+      '#/console/items/45',
     ]);
-    expect(words(kept.querySelector('.cw-batch .cw-round-line'))).toBe(
+    expect(words(kept.querySelector('.cw-batch p.cw-round-line'))).toBe(
       `${PART_WORDS.why} #41 merged, so #${LET_ON} can start, and #${PAUSED} waits for it.`,
     );
-    expect(words(kept)).toContain(`${PART_WORDS.answer}Every act was made.`);
-    expect([...kept.querySelectorAll('code.mono')].map(words)).toEqual(['a']);
-    // What the run that learned the project wrote, and the tool it asked for.
-    expect([...rows[4].querySelectorAll('.cw-round-line')].map(words)).toEqual([
-      `${PART_WORDS.wrote} notes`,
-      `${PART_WORDS.asked} look`,
+    expect(kept.textContent).not.toContain('Every act was made.');
+    expect(words(drafted.querySelector('.cw-did-woke'))).toBe(`${DID_WORDS.versionOf} policy_change`);
+    expect([...drafted.querySelectorAll('.cw-did-wrote')].map(words)).toEqual([
+      'Proposed a new policy',
+      `${DID_WORDS.wrote} p1_questions`,
     ]);
+    expect(words(drafted.querySelector('.cw-did-wrote .cw-did-big'))).toBe('Proposed a new policy');
+    expect(words(adopted.querySelector('.cw-did-wrote'))).toBe('Put the new policy in force');
+    expect(adopted.querySelector('.cw-did-big')).toBeNull();
+    expect(words(learned.querySelector('.cw-did-wrote'))).toBe('Wrote its notes');
+    // Nothing is new of an item the owner does not follow, and no line of what was read stands.
+    expect(el.querySelector('.cw-did-new')).toBeNull();
+    expect(el.querySelector('.cw-did-read')).toBeNull();
   });
 
-  it('opens a run on the Step tab, as the history shows it, at a press of its cell', async () => {
+  // A write's words are a link to the section of the card that draws its datum, which opens it where it is folded and
+  // brings it into view. Fails where the owner cannot go from what the architect wrote to where it stands.
+  it("opens the section of the card a run's write stands in at a press of the write's words", async () => {
+    const scrolled: string[] = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolled.push(words(this.querySelector('.cw-fold-head > span:nth-child(2)')));
+    });
     const { item, page } = architectPage(Date.now());
     const el = await draw(item, page);
-    const open = el.querySelector('[data-run="7"] .status-line button.link') as HTMLButtonElement;
+    const notes = section(el, WINDOW_SECTIONS.did).querySelector('[data-did-run="1"] .cw-did-wrote button') as HTMLButtonElement;
+    expect(notes.title).toBe(DID_WORDS.showSection('Notes'));
+    expect(section(el, 'Notes').querySelector('.cw-fold-head')?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => notes.click());
+    expect(section(el, 'Notes').querySelector('.cw-fold-head')?.getAttribute('aria-expanded')).toBe('true');
+    expect(scrolled).toEqual(['Notes']);
+    const policy = section(el, WINDOW_SECTIONS.did).querySelector('[data-did-run="3"] .cw-did-wrote button');
+    expect((policy as HTMLButtonElement).title).toBe(DID_WORDS.showSection('Policy'));
+  });
+
+  // A press of a run's time opens it on the Step tab: the run the page's history holds by its row, and a run older than
+  // the page's steps by its number, read whole from the engine. Fails where a run the page's history does not hold
+  // cannot be opened.
+  it("opens a run on the Step tab at a press of its time, a run older than the page's steps included", async () => {
+    const { item, page } = architectPage(Date.now());
+    const recent = { ...page, steps: page.steps.filter((s) => !(s.kind === 'run' && s.run === 1)) };
+    const el = await draw(item, recent, () => undefined, { ...SOURCE, ...pagesOf(page) });
+    const open = el.querySelector('[data-did-run="1"] .status-line button.link') as HTMLButtonElement;
     expect(open.title).toBe(PART_WORDS.open);
     await act(async () => open.click());
-    // The run is read whole from the engine as the Step tab shows it.
     for (let i = 0; i < 4; i += 1) await act(async () => undefined);
     expect(words(el.querySelector('[role="tab"][aria-selected="true"]'))).toBe('Step');
     expect(el.querySelector('.cw-body')).toBeNull();
-    // The run that ended, not the one under way the Step tab shows by itself.
     expect(words(el.querySelector('.drawer-body'))).toContain('took');
+  });
+
+  // What woke a run is said: the owner's words in an item's talk after the item, as the talks give them, here another
+  // item's talk, whose words reach the root's architect; another architect's words as the engine wrote them; and how
+  // many more there were. A batch refused says the engine's refusal. Fails where the owner's words are not said, or a
+  // refusal is drawn as if the batch were made.
+  it("says the owner's words in a talk that woke a run, and the refusal of a batch refused", async () => {
+    const { item, page } = architectPage(Date.now());
+    const asked: DidBlock = {
+      ...manyRuns(1, Date.now())[0],
+      at: 96,
+      run: 8,
+      woke: [
+        { block: 'talks', version: 1, said: { kind: 'talk', item: LET_ON, message: 2, text: { text: 'Why is #44 paused?', cut: false } } },
+        { block: 'architects', version: 1, said: { kind: 'entry', text: { text: "wf-carry's architect: the API changed.", cut: true } } },
+      ],
+      wokeMore: 2,
+      batches: [
+        {
+          halt: 12,
+          why: { text: 'Answer the owner.', cut: false },
+          acts: [{ act: { text: 'talk', cut: false }, names: { text: `#${LET_ON}`, cut: false }, item: LET_ON, own: { text: 'It waits for #43.', cut: false } }],
+          actsMore: 0,
+          answer: { text: 'Nothing was done, as the batch was refused:\nThe talk of #43 has no message 9.', cut: false },
+          made: false,
+        },
+      ],
+    };
+    const el = await draw(item, page, () => undefined, { ...SOURCE, ...pagesOf(page, CONTENTS, [...architectDid(page), asked]) });
+    const run = section(el, WINDOW_SECTIONS.did).querySelector('[data-did-run="8"]') as HTMLElement;
+    expect([...run.querySelectorAll('.cw-did-woke')].map(words)).toEqual([
+      `${DID_WORDS.youSaid} #${LET_ON}: Why is #44 paused?`,
+      `wf-carry's architect: the API changed.${DID_WORDS.cut}`,
+    ]);
+    expect(run.textContent).toContain(DID_WORDS.more(2));
+    expect(words(run.querySelector('.cw-did li'))).toBe(`Said in #${LET_ON} · It waits for #43.`);
+    expect(words(run.querySelector('.failed'))).toBe('Nothing was done, as the batch was refused:The talk of #43 has no message 9.');
+  });
+
+  // Of an item the owner follows, the runs new to them stand on the ground of what is new, saying so on pointing at
+  // them, the head counts them, the line of what the owner read stands under them with how long ago, and the three runs
+  // read before them come after it; a press reads the ten before the oldest, which join under it. Fails where a new run
+  // is not lit, the line stands elsewhere, or a press reads anything but the page before the oldest.
+  it('lights the new runs, stands the line of what was read under them, and reads the ten before the oldest at a press', async () => {
+    const { item, page } = architectPage(Date.now());
+    const summary = { ...page.summary, followed: true, news: [{ kind: 'part' as const, part: 'did' }] };
+    const all = manyRuns(30, Date.now(), 1250);
+    const asked: DidAsked[] = [];
+    const pages = pagesOf({ ...page, summary }, CONTENTS, all);
+    const source: Source = {
+      ...SOURCE,
+      ...pages,
+      loadDid: (work, a) => {
+        asked.push(a ?? {});
+        return pages.loadDid(work, a);
+      },
+    };
+    const el = await draw({ ...item, work: summary }, { ...page, summary }, () => undefined, source);
+    const part = section(el, WINDOW_SECTIONS.did);
+    expect(words(part.querySelector('.cw-fold-note'))).toBe(DID_WORDS.fresh(4));
+    const runs = () => [...part.querySelectorAll<HTMLElement>('[data-did-run]')];
+    expect(runs().map((r) => r.dataset.didRun)).toEqual(['129', '128', '127', '126', '125', '124', '123']);
+    expect(runs().map((r) => r.classList.contains('cw-did-new'))).toEqual([true, true, true, true, false, false, false]);
+    expect(runs()[0].title).toBe(DID_WORDS.newTitle);
+    const line = part.querySelector('.cw-did-read') as HTMLElement;
+    expect(words(line)).toMatch(/^Read up to here, \S+ ago$/);
+    expect(line.nextElementSibling?.getAttribute('data-did-run')).toBe('125');
+    const more = [...part.querySelectorAll('button')].find((b) => words(b) === PART_WORDS.earlier(10)) as HTMLButtonElement;
+    await act(async () => more.click());
+    expect(runs()).toHaveLength(17);
+    expect(runs().at(-1)?.dataset.didRun).toBe('113');
+    expect(asked).toEqual([{}, { before: 1230, count: 10 }]);
+  });
+
+  // A run under way that did more is read again from its place as the engine says what the work did changed: it stands
+  // once, at the top, at its latest doing, with its latest batch and the earlier counted; once it ends, having done
+  // nothing more, it is read again and drawn ended. Fails where the run stands twice, keeps its old place, or is drawn
+  // under way after it ended.
+  it('reads a run under way again as what the work did changes, standing once at the top, and drawn ended once it ends', async () => {
+    const { item, page } = architectPage(Date.now());
+    const [first, second] = manyRuns(2, Date.now());
+    const now = { runs: [first, { ...second, open: true }] };
+    const asked: DidAsked[] = [];
+    const source: Source = {
+      ...SOURCE,
+      ...pagesOf(page),
+      loadDid: (_work, a) => {
+        asked.push(a ?? {});
+        return Promise.resolve(didPartOf(now.runs, a));
+      },
+    };
+    const summary = (didChanged: number) => ({ ...page.summary, didChanged });
+    const el = await draw({ ...item, work: summary(second.at) }, { ...page, summary: summary(second.at) }, () => undefined, source);
+    const runs = () => [...section(el, WINDOW_SECTIONS.did).querySelectorAll<HTMLElement>('[data-did-run]')];
+    expect(runs().map((r) => [r.dataset.didRun, words(r.querySelector('.status-line'))])).toEqual([
+      ['101', expect.stringContaining(PART_WORDS.underWay) as string],
+      ['100', expect.not.stringContaining(PART_WORDS.underWay) as string],
+    ]);
+    // Run 101 asked for a second batch, and a new run came after it.
+    const again = { ...second, at: 2000, open: true, batchesMore: 1 };
+    const came = { ...manyRuns(3, Date.now())[2], run: 102, at: 2010 };
+    now.runs = [first, again, came];
+    await redraw({ ...item, work: summary(2010) }, { ...page, summary: summary(2010) }, source);
+    expect(runs().map((r) => r.dataset.didRun)).toEqual(['102', '101', '100']);
+    expect(words(runs()[1])).toContain(DID_WORDS.earlierBatches(1));
+    // Run 101 ended having done nothing more: its block is read again, and drawn ended.
+    now.runs = [first, { ...again, open: false }, came];
+    await redraw({ ...item, work: summary(2020) }, { ...page, summary: summary(2020) }, source);
+    expect(words(runs()[1].querySelector('.status-line'))).not.toContain(PART_WORDS.underWay);
+    expect(asked).toEqual([{}, { since: second.at, count: 100 }, { since: 2000, count: 100 }]);
   });
 
   // The owner folded Policy, then wrote to P1 and followed the draft: P1's reply, which the blue number counts, stands
@@ -487,7 +654,8 @@ describe("the window of a project's root, whose card names the parts of every wo
     const summary = { ...page.summary, waits };
     const el = await draw({ ...item, work: summary }, { ...page, summary, questions: [...(page.questions ?? []), limit] });
     expect(section(el, 'Notes').querySelector('.cw-fold-head')?.getAttribute('aria-expanded')).toBe('false');
-    const body = el.querySelector('.cw-body') as HTMLElement;
+    const body = [...el.querySelectorAll<HTMLElement>('.cw-body')].at(-1) as HTMLElement;
+    expect(body.lastElementChild?.contains(body.querySelector('[data-wait="write-merge"]'))).toBe(true);
     const asked = body.querySelector('[data-wait="answer-go_on"]') as HTMLElement;
     expect(words(asked)).toContain('Is K1 to run past its limit?');
     expect(asked.closest('.cw-fold')).toBeNull();
