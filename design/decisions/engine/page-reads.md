@@ -32,3 +32,7 @@ The page reads a section's earlier versions, and the words of a cell the card na
 ### decision a-works-usage-is-worked-out-by-the-engine
 The engine works out a work's usage: its totals over the work's life, its time and context over the recent span, and its sessions a page at a time.
 - replaced: The page working the usage out from every round the work's page sent was on main; the owner changed it, because the work's page of a work that never ends grows for as long as it runs, and its line of time would draw its whole life.
+
+### decision the-system-views-long-lists-are-cut-by-the-engine
+The engine gives the System view's lists of merges, cancels, items added, rounds sent back or failed, costliest works and what went past its line, each cut to its first 50, with its count and sums.
+- replaced: Sending every list of the span whole, for the view to count and sum, was on main; the owner changed it, because the merges, cancels and items added grow with the project's life, and the architect's work never ends, and nothing read again and again may grow so.

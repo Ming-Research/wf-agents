@@ -1535,6 +1535,8 @@ export interface Changed {
   observations: boolean;
   going?: boolean;
   nightly?: boolean;
+  /// Which projects' mains are red or could not be read, or since when, changed.
+  main?: boolean;
 }
 
 /// Sends something to the interface; gives why where it is refused.

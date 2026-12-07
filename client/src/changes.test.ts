@@ -118,6 +118,16 @@ describe('the stream of changes', () => {
     ]);
   });
 
+  // The System view reads the span at once where the engine read a nightly workflow or a main's state changed: the
+  // stream passes both on. Fails where the page never hears them.
+  it('tells that a nightly workflow was read or a main changed where the engine says so', () => {
+    const { streams, heard } = opened();
+    streams[0].open();
+    const quiet = { works: [], items: false, copies: false, accounts: false, observations: false };
+    streams[0].send(JSON.stringify({ ...quiet, nightly: true, main: true }));
+    expect(heard).toEqual([{ ...quiet, nightly: true, main: true }]);
+  });
+
   it('reads everything on an event it cannot read', () => {
     const { streams, heard } = opened();
     streams[0].open();

@@ -60,6 +60,7 @@ async fn the_figures_of_a_round_are_said_changed_alone_and_where_it_runs_the_wor
             observations: false,
             going: true,
             nightly: false,
+            main: false,
         }]
     );
     trial.take(says(figures));
@@ -80,6 +81,7 @@ async fn the_figures_of_a_round_are_said_changed_alone_and_where_it_runs_the_wor
             observations: false,
             going: false,
             nightly: false,
+            main: false,
         }]
     );
 }

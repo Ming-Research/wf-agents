@@ -31,6 +31,8 @@ function changedOf(data: string): Heard {
       // the safe side.
       observations: c.observations ?? true,
       ...(c.going === true ? { going: true } : {}),
+      ...(c.nightly === true ? { nightly: true } : {}),
+      ...(c.main === true ? { main: true } : {}),
     };
   } catch { // default: an event that cannot be read is `anything may have changed`, so the page reads again
     return 'everything';

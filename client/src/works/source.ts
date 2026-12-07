@@ -348,7 +348,8 @@ export function onlyGoing(changed: Changed): boolean {
     !changed.copies &&
     !changed.accounts &&
     !changed.observations &&
-    changed.nightly !== true
+    changed.nightly !== true &&
+    changed.main !== true
   );
 }
 
