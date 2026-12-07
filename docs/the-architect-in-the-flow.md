@@ -380,12 +380,14 @@ is given are in the data's table above; the page's are in part 2.
   the-deciding-code-reads-the-records-through-a-kept-index). The same index reads them as they stood before a place,
   as what a round was told as it began and the versions a round is given are read (`decide::told`, crate `carry`, the
   context manager), and with a return's finish supposed, as the blocks a return leaves out are tried
-  (`decide::stuck_blocks`), with no copy of them. What still reads the whole records on the engine's paths, each to be
-  brought to the kept index:
+  (`decide::stuck_blocks`), with no copy of them. Read as a run began, which what a run was told is at each of its
+  returns, the records cost what happened since the run began: the cost is bounded by how long a run lives, not by the
+  work's history. What still reads the whole records on the engine's paths, each to be brought to the kept index:
   - the turn's stretches: a copy of the records up to each past moment, indexed whole;
-  - what the context manager reads beside the walk as a round is entered: the cell of a run, the finishes and rounds of
-    the round's cell, the questions and their answers, and the number of each version among its datum's, each a scan
-    of a whole list;
+  - what the context manager reads as a round is entered: every version, with its meaning, of each block the round's
+    cell is given or writes (`decide::seen_by`), and, beside the walk, the cell of a run, the finishes and rounds of the
+    round's cell, every version put in to the run (`Records::told`), the questions and their answers, and the number of
+    each version among its datum's, each a scan of a whole list;
   - what a run was told of the questions (`decide::told`), which reads every question asked;
   - the run's log as a round comes back (`log` and `waits` in crate `engine`), which scans the calls, rounds and returns
     of every run;

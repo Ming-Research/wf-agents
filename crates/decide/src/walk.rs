@@ -531,6 +531,14 @@ pub fn stuck_blocks(
             waits_for: None,
         };
         if checked.result().is_err() || finish_fault(&ix, &finish) {
+            if cfg!(debug_assertions) {
+                let mut with = records.clone();
+                with.finished.push(finish);
+                assert!(
+                    matches!(decide_in(flow, &with, Room::FREE), Decision::Fault(_)),
+                    "records found at fault with the finish supposed are not at fault with the finish added"
+                );
+            }
             return Vec::new();
         }
         // Whether the work is still held for what cells write, the finish being given these blocks too, each with the value

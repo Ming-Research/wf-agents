@@ -18,9 +18,11 @@
 //! The same index reads the records as they stood before a place ([`Indexed::before`]), with no copy of them: a list
 //! is read up to the place, and what the index works out of the runs that finished is kept with the place of each
 //! finish that changed it ([`Rises`], [`Owing`]), so that its value before the place is found, not worked out again.
-//! What it keeps as the records stand, the runs open and the questions that hold a cell, is read again only for the
-//! entries at the place or after. It reads them, too, with the finish of an open run supposed ([`Indexed::supposing`]),
-//! as a return is tried before it is taken.
+//! What it keeps as the records stand, the runs open and unended, what a cell is owed and the questions that hold a
+//! cell, is read again, or taken back, for the entries at the place or after, and those are counted as read. So a
+//! reading as a run began, as what a run was told is read at each of its returns, costs what happened since the run
+//! began: it is bounded by how long a run lives, not by the work's history. It reads them, too, with the finish of an
+//! open run supposed ([`Indexed::supposing`]), as a return is tried before it is taken.
 
 use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -726,7 +728,12 @@ impl<'a> RunsRead<'a> {
     }
 
     fn note(&self) {
-        self.read.set(self.read.get() + 1);
+        self.noted(1);
+    }
+
+    /// Counts this many entries given, or read to work out what is given.
+    fn noted(&self, entries: usize) {
+        self.read.set(self.read.get() + entries as u64);
     }
 
     /// Whether an entry at this place is read: one before the place the records are read before, where one is.
@@ -796,6 +803,7 @@ impl<'a> RunsRead<'a> {
             let r = self.records;
             let rounds = &r.rounds[r.rounds.partition_point(|e| e.at < before)..];
             let returned = &r.returned[r.returned.partition_point(|e| e.at < before)..];
+            self.noted(self.runs.unended.len() + rounds.len() + returned.len());
             let named = (self.runs.unended.iter().copied())
                 .chain(rounds.iter().map(|e| e.run))
                 .chain(returned.iter().map(|e| e.run));
@@ -1072,7 +1080,11 @@ impl<'a> Indexed<'a> {
             return Vec::new();
         };
         let mut owed: Vec<usize> = match self.before {
-            Some(before) => at.owed_before(self.records, before),
+            Some(before) => {
+                // Each change taken back is read.
+                self.noted(at.owing.len() - at.owing.partition_point(|o| o.at < before));
+                at.owed_before(self.records, before)
+            }
             None => at.owed.clone(),
         };
         if let Some((s, _)) = self.supposed_did(cell) {
@@ -1105,6 +1117,7 @@ impl<'a> Indexed<'a> {
             let r = self.records;
             let asked = &r.questions[r.questions.partition_point(|q| q.at < before)..];
             let answered = &r.answers[r.answers.partition_point(|a| a.at < before)..];
+            self.noted(asked.len() + answered.len());
             let named: BTreeSet<&str> = (asked.iter().map(|q| q.name.as_str()))
                 .chain(answered.iter().map(|a| a.question.as_str()))
                 .collect();

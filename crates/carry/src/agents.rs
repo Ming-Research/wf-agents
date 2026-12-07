@@ -3047,10 +3047,8 @@ async fn look_at_the_expected(
         return Ok(());
     };
     // A first version says something only where a file is changed: a work that never changes one has none.
-    let latest = decide::versions(&kept.records)
-        .get(block)
-        .and_then(|versions| versions.last())
-        .and_then(|v| kept.contents.get(&(block.clone(), v.at)));
+    let latest =
+        decide::latest_version(&kept.records, block, None).and_then(|at| kept.contents.get(&(block.clone(), at)));
     let says_another = match latest {
         Some(latest) => *latest != looked.text,
         None => !looked.explained.is_empty(),

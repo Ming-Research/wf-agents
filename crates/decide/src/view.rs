@@ -248,11 +248,7 @@ fn shown_of<'a>(
             }
             VersionView {
                 at: v.at,
-                by: match (v.by, v.outsider) {
-                    (Some(run), _) => Writer::Run(run),
-                    (None, Some(Outsider::Outside)) => Writer::Outside,
-                    (None, _) => Writer::Person,
-                },
+                by: writer(&v),
                 meaning,
                 value: v.value.map(str::to_string),
                 empty: v.empty,
@@ -291,6 +287,66 @@ pub fn latest_version(records: &Records, block: &BlockId, before: Option<Seq>) -
         );
     }
     latest
+}
+
+/// How many versions the block has, as [`versions`] counts them, read through the index of the records with no reading
+/// of the versions.
+pub fn version_count(records: &Records, block: &BlockId) -> usize {
+    let count = records.with_index(|index, _, _| index.version_places(block, None).len());
+    if cfg!(debug_assertions) {
+        assert!(
+            count == copied_places(records, block, None).len(),
+            "the count of {block}'s versions"
+        );
+    }
+    count
+}
+
+/// The block's version written at this place, as [`versions`] gives it, read through the index of the records: of its
+/// other versions, only those its meaning is read back through are read. None where the block has no version written
+/// there. Built with debug assertions, as the tests are, it is held to what [`versions`] gives.
+pub fn version_view(records: &Records, block: &BlockId, at: Seq) -> Option<VersionView> {
+    let view = records.with_index(|index, _, _| {
+        let meanings = Meanings::new(Indexed::new(records, index), None);
+        let b = meanings.ix.block(block)?;
+        let k = meanings.ix.first_at(b, at, b.count())?;
+        Some(view_of(&meanings, block, b, k, &|_, _| false))
+    });
+    if cfg!(debug_assertions) {
+        let whole = versions(records);
+        let of = (whole.get(block)).and_then(|all| all.iter().find(|v| v.at == at));
+        assert!(view.as_ref() == of, "the version of {block} at {at:?}");
+    }
+    view
+}
+
+/// The version of the block at this position among its versions, with the meaning it has, for whoever shows it; `ruled`
+/// says whether it is a judge's point the owner ruled on.
+fn view_of<'a>(
+    meanings: &Meanings<'a>,
+    block: &BlockId,
+    b: Versions<'a>,
+    k: usize,
+    ruled: &impl Fn(&BlockId, &Raw<'_>) -> bool,
+) -> VersionView {
+    let v = meanings.ix.raw(b, k);
+    VersionView {
+        at: v.at,
+        by: writer(&v),
+        meaning: meanings.meaning(block, b, k),
+        value: v.value.map(str::to_string),
+        empty: v.empty,
+        ruled: ruled(block, &v),
+    }
+}
+
+/// Who wrote the version.
+fn writer(v: &Raw<'_>) -> Writer {
+    match (v.by, v.outsider) {
+        (Some(run), _) => Writer::Run(run),
+        (None, Some(Outsider::Outside)) => Writer::Outside,
+        (None, _) => Writer::Person,
+    }
 }
 
 /// What [`versions`] gives of the block's places on a copy of the records with only the entries before the place, or on

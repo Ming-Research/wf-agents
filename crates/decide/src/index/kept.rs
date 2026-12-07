@@ -200,16 +200,25 @@ impl Records {
         })
     }
 
-    /// The start that stands for the run, where it started, as the index kept of the records finds it.
+    /// The first start of the run, where it started: found through the index kept of the records where their check
+    /// finds no fault, and so no run started twice, and else by looking through the starts.
     pub fn started_of(&self, run: RunId) -> Option<&Started> {
-        self.with_index(|index, _, _| Some(&self.started[index.runs.runs.get(&run)?.start?]))
+        self.with_index(|index, checked, _| self.first_start(index, checked, run))
     }
 
-    /// The latest version of the block the run was told of: the one it started from, or one put in to it since
-    /// ([`Records::told`]), as the index kept of the records finds them.
+    /// The first start of the run ([`Records::started_of`]), read through this index of the records.
+    fn first_start(&self, index: &Index, checked: &Checked<'_>, run: RunId) -> Option<&Started> {
+        match checked.result() {
+            Ok(()) => Some(&self.started[index.runs.runs.get(&run)?.start?]),
+            Err(_) => self.started.iter().find(|s| s.run == run),
+        }
+    }
+
+    /// The latest version of the block the run was told of: the one its first start began from, or one put in to it
+    /// since ([`Records::told`]), as the index kept of the records finds them.
     pub fn run_told(&self, run: RunId, block: &BlockId) -> Option<Seq> {
-        self.with_index(|index, _, _| {
-            let started = &self.started[index.runs.runs.get(&run)?.start?];
+        self.with_index(|index, checked, _| {
+            let started = self.first_start(index, checked, run)?;
             // default: a run no version put in names was given none.
             let put_in = index.did.get(&run).map_or(&[][..], |d| d.put_in.as_slice());
             told_of(self, started, put_in, block, None)

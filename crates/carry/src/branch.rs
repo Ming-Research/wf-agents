@@ -132,12 +132,11 @@ impl Looking {
     /// holds until the round ends: a work has one round under way at a time (`decide::decide_in`), so no cell comes to
     /// wait for results, or stops waiting, while another's round runs.
     pub(crate) fn of(flow: &Compiled, work: &Work, reading: Reading, run: Option<RunId>) -> Looking {
-        let versions = decide::versions(&work.records);
         let kept = (flow.blocks.iter())
             .filter_map(|(block, declared)| {
                 let datum = Datum::of(declared.writers.outside.as_deref()?)?;
-                let latest = versions.get(block).and_then(|versions| versions.last());
-                let last = latest.and_then(|v| work.contents.get(&(block.clone(), v.at))).cloned();
+                let latest = decide::latest_version(&work.records, block, None);
+                let last = latest.and_then(|at| work.contents.get(&(block.clone(), at))).cloned();
                 Some(Kept {
                     block: block.clone(),
                     datum,
@@ -148,7 +147,7 @@ impl Looking {
         // The cell the run was entered to get the results of its calls for: the results are back, and the run hands in
         // what its cell committed as it ends.
         let entered_for_results = run
-            .and_then(|run| work.records.started.iter().find(|s| s.run == run))
+            .and_then(|run| work.records.started_of(run))
             .filter(|s| s.because.iter().any(|c| matches!(c, Cause::Results { .. })))
             .map(|s| &s.cell);
         let waiting: Vec<_> = (decide::owed(&flow.flow, &work.records).into_keys())

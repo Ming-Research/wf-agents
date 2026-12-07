@@ -65,9 +65,17 @@ pub fn questions(records: &Records) -> BTreeMap<&str, Standing<'_>> {
 /// Each question of the work as it stood before the place `before`, by its name: what [`questions`] gives of a copy of
 /// the records with only the entries before the place, read of the records themselves.
 pub fn questions_before(records: &Records, before: Seq) -> BTreeMap<&str, Standing<'_>> {
-    (entries_of(records, Some(before)).into_iter())
+    let standing: BTreeMap<&str, Standing<'_>> = (entries_of(records, Some(before)).into_iter())
         .map(|(name, entries)| (name, entries.standing(records)))
-        .collect()
+        .collect();
+    if cfg!(debug_assertions) {
+        let copy = records.before(before);
+        assert!(
+            standing == questions(&copy),
+            "the questions read before a place differ from those of a copy of the records with only the entries before it"
+        );
+    }
+    standing
 }
 
 /// The question a test of an answer looks for an answer to ([`crate::flow::TestKind::Answered`]), as it stands, where

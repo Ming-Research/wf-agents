@@ -520,8 +520,7 @@ fn entered(
 /// hold it; why not, where the work has no such version or keeps no content of it.
 pub fn given_version(flow: &Compiled, words: &Agents, work: &Work, block: &BlockId, at: Seq) -> Result<String, String> {
     let records = &work.records;
-    let versions = decide::versions(records);
-    let of = (versions.get(block).and_then(|vs| vs.iter().find(|v| v.at == at))).ok_or_else(|| {
+    let of = decide::version_view(records, block, at).ok_or_else(|| {
         format!(
             "the work has no version of {} written at place {}",
             block.as_str(),
@@ -534,7 +533,7 @@ pub fn given_version(flow: &Compiled, words: &Agents, work: &Work, block: &Block
         value: of.value.clone(),
         content: content(work, block, at)?.to_string(),
         standing: Standing::Own,
-        by: by(flow, records, block, of),
+        by: by(flow, records, block, &of),
     };
     Ok(message::whole_version(flow, words, block, &version))
 }

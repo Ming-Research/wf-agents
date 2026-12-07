@@ -115,51 +115,51 @@ fn grows_alike(flow: &Flow, full: &Records) {
     }
 }
 
-/// Reads the records as they stood before each place, through their index, and holds each reading to the same reading
-/// of a copy of the records with only the entries before that place: what each run was told, what the walk reads of
-/// each cell and of every block, and the places of each block's versions.
-fn read_before_alike(flow: &Flow, full: &Records) {
-    let blocks: Vec<BlockId> = versions(full).into_keys().collect();
-    let named: Vec<&BlockId> = blocks.iter().collect();
-    for place in 0..=full.next_place().0 {
-        let before = Seq(place);
-        let copy = full.before(before);
-        let what = format!("before {before:?}");
-        for run in full.started.iter().map(|s| s.run) {
-            assert_eq!(
-                told_before(flow, full, run, before),
-                told(flow, &copy, run),
-                "what {run:?} was told {what}"
-            );
+/// Reads the records as they stood before each of these places through their index: what each run open then was told,
+/// and what the walk reads of its cell and of the blocks the cell runs on or writes; and, before the last of them, the
+/// places of each block's versions. Built with debug assertions, as the tests are, each of these readings holds itself
+/// to the same reading of a copy of the records with only the entries before the place ([`told_before`], [`seen_by`],
+/// [`version_places`]), so that each place is read once here.
+fn read_before_alike(flow: &Flow, full: &Records, places: impl IntoIterator<Item = Seq>) {
+    assert!(
+        cfg!(debug_assertions),
+        "the readings hold themselves to a copy only with debug assertions"
+    );
+    let mut last = None;
+    for before in places {
+        let ended = |run: RunId| {
+            (full.finished.iter()).any(|f| f.run == run && f.at < before)
+                || (full.abandoned.iter()).any(|a| a.run == run && a.at < before)
+        };
+        let open = (full.started.iter()).filter(|s| s.at < before && !ended(s.run));
+        for started in open {
+            told_before(flow, full, started.run, before);
+            let cell = (flow.cells().iter()).find(|c| c.id == started.cell);
+            let blocks: Vec<&BlockId> = cell
+                .into_iter()
+                .flat_map(|c| c.runs_on.iter().chain(&c.outputs))
+                .collect();
+            seen_by(flow, full, &started.cell, &blocks, Some(before));
         }
-        for cell in flow.cells() {
-            assert_eq!(
-                seen_by(flow, full, &cell.id, &named, Some(before)),
-                seen_by(flow, &copy, &cell.id, &named, None),
-                "what the walk reads of {} {what}",
-                cell.id
-            );
-        }
-        for block in &blocks {
-            assert_eq!(
-                version_places(full, block, Some(before)),
-                version_places(&copy, block, None),
-                "the places of {block}'s versions {what}"
-            );
-        }
+        last = Some(before);
+    }
+    for block in versions(full).keys() {
+        version_places(full, block, last);
     }
 }
 
-// A work that went round twice, and records with an entry of every kind, read as they stood before each of their
-// places: fails where a reading through the index of the whole records gives another answer than a copy of them.
+// A work's second time round, and records with an entry of every kind, read as they stood before each of their places:
+// fails where a reading through the index of the whole records gives another answer than a copy of them.
 #[test]
 fn records_read_before_a_place_read_as_a_copy_of_them_with_only_the_entries_before_it() {
     let mut w = super::bounded::work();
     super::bounded::time_round(&mut w);
+    let second = w.records.next_place();
     super::bounded::time_round(&mut w);
-    read_before_alike(&w.flow, &w.records);
+    read_before_alike(&w.flow, &w.records, (second.0..=w.records.next_place().0).map(Seq));
     let w = World::with_gate(vec![cell("a", &["p", "words"], &["q"]), cell("b", &[], &[])]);
-    read_before_alike(&w.flow, &super::before::every_kind());
+    let every = super::before::every_kind();
+    read_before_alike(&w.flow, &every, (0..=every.next_place().0).map(Seq));
 }
 
 #[test]

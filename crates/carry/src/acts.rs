@@ -1383,10 +1383,9 @@ pub(crate) fn name(flow: &Compiled, work: &Work, number: WorkNumber, commits: &f
 /// What the work wrote of itself in these blocks, which a cell names to describe it, each at its current version, in
 /// the order named; the blocks not written yet are left out.
 fn described(describes: &[BlockId], work: &Work) -> String {
-    let versions = decide::versions(&work.records);
     let written: Vec<&str> = (describes.iter())
         .filter_map(|block| {
-            let at = versions.get(block)?.last()?.at;
+            let at = decide::latest_version(&work.records, block, None)?;
             work.contents.get(&(block.clone(), at))
         })
         .map(|content| content.trim())

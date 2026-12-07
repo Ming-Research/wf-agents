@@ -235,4 +235,19 @@ fn what_a_run_was_told_is_read_of_as_many_entries_of_a_long_history_as_of_a_shor
         w.run("plan", &[("plan", Matters)]);
         w.start("build");
     });
+    // A run open across a long stretch: rounds, questions asked, answered and withdrawn, and calls made and given, each
+    // read again as the run's start is read back to, which costs what happened since the run began and no more.
+    told_alike(short, long, |w| {
+        w.person_writes("request");
+        w.start("plan");
+        for _ in 0..3 {
+            let asked = w.questions("plan", "scope", false);
+            w.answers("scope", asked, 1);
+            w.questions("plan", "aside", false);
+            w.withdraws("plan", "aside");
+            let call = w.calls("plan", None);
+            w.done(call);
+            w.go_on("plan");
+        }
+    });
 }
