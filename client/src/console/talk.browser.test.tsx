@@ -102,8 +102,11 @@ describe('the talk with the architect read a page at a time', () => {
     if (earlier === undefined) throw new Error('no button reads the page before');
     earlier.click();
     await expect.poll(() => message(host, 15)).not.toBeNull();
-    // The page before is drawn above it, and pushed nothing the owner was reading down the screen.
-    expect((message(host, 22) as HTMLElement).getBoundingClientRect().bottom).toBeLessThanOrEqual(top);
+    // The page before is drawn above it, and pushed nothing the owner was reading down the screen, but for less than a
+    // pixel the scroll cannot take.
     await expect.poll(() => Math.abs(oldest.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
+    expect((message(host, 22) as HTMLElement).getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      oldest.getBoundingClientRect().top + 1,
+    );
   });
 });

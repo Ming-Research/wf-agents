@@ -268,12 +268,10 @@ impl Talks {
         let mut listed = Vec::new();
         for standing in talks {
             let Some((title, project)) = items.get(&standing.item) else {
+                let item = standing.item.0;
                 return Err(Fault::Value {
                     table: "item_talk",
-                    message: format!(
-                        "the talk of item {} is of an item the store does not hold",
-                        standing.item.0
-                    ),
+                    message: format!("the talk of item {item} is of an item the store does not hold"),
                 });
             };
             listed.push(TalkListed {
