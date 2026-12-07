@@ -173,6 +173,8 @@ fn put_in_while_under_way() -> (World, RunId, Seq) {
 fn a_version_put_in_to_a_run_that_never_started_is_a_fault() {
     let (mut w, _, _) = put_in_while_under_way();
     w.records.put_in[0].run = RunId(99);
+    // The entry is changed in place, which the index kept of the records cannot see: it is read anew.
+    w.records.index = decide::KeptIndex::default();
     assert_eq!(w.decide(), Decision::Fault(RecordFault::UnknownRun(RunId(99))));
 }
 
@@ -189,6 +191,8 @@ fn what_is_put_in_and_is_no_version_of_its_block_is_a_fault() {
     // No entry writes anything at the place named.
     let (mut w, _, at) = put_in_while_under_way();
     w.records.put_in[0].version = Seq(50);
+    // The entry is changed in place, which the index kept of the records cannot see: it is read anew.
+    w.records.index = decide::KeptIndex::default();
     assert_eq!(w.decide(), Decision::Fault(RecordFault::PutInNoVersion(at)));
     // Nor is a version of another block one of `p`'s.
     let mut w = World::with_gate(vec![cell("a", &["p"], &["q"])]);

@@ -378,7 +378,7 @@ impl Kept {
             index.halts.entry(h.wait).or_default().waited = true;
         }
         for (i, p) in r.put_in.iter().enumerate().skip(from[PUT_IN]) {
-            if (index.runs.runs.get(&p.run)).is_some_and(&finished_before) {
+            if (index.runs.runs.get(&p.run)).is_some_and(finished_before) {
                 return None;
             }
             index.did.entry(p.run).or_default().put_in.push(i);

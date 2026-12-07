@@ -540,6 +540,8 @@ pub fn stuck_blocks(
             value: value.map(str::to_string),
             empty: false,
         }));
+        // The finish's writes are changed in place, which the index kept of the copy cannot see: it is read anew.
+        with.index = crate::KeptIndex::default();
         leaves_to_cells(&decide_in(flow, &with, Room::FREE))
     };
     if !stalled(&[]) {
