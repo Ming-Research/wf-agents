@@ -458,6 +458,12 @@ the data, which of a few parts the page knows of every work: what the work does 
 did, and the item's talk. So the page names no flow and no cell (principle engine-knows-no-cell), and a flow whose work
 is not one change gets an Item tab fit for it. The engineer's and the study's Item tab stay as they are.
 
+A block's file may say what the page says of the block in place of the words it says of every block (`[page]`), and
+the page shows it as the file writes it (principle definitions-shown-as-written). Of a run's write of the block, among
+what a work did, it gives the words and whether the write is one of the big things the work did (`[page.written]`): a
+run of P1 that wrote a draft is "Proposed a new policy", its words semibold, all of them, as a big thing the
+architect did, and a block whose file says nothing is "Wrote" and its name.
+
 ### The architect's Item tab
 
 The project's root item opens like any item, and its Item tab shows, in this order:

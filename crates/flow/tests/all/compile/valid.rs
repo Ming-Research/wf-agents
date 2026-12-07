@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use decide::{BlockId, Cell, Condition, TestName};
 use flow::{
-    Block, CellSpec, Effort, FLOW_FILE, FaultKind::*, Given, InputKind, Kind, Limits, Listed, Readers, Test, TestKind,
-    Texts, Watched, Writers,
+    Block, BlockPage, CellSpec, Effort, FLOW_FILE, FaultKind::*, Given, InputKind, Kind, Limits, Listed, Readers, Test,
+    TestKind, Texts, Watched, Writers,
 };
 
 use crate::support::{at, compiled, edit, faults, valid};
@@ -183,6 +183,7 @@ fn a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_
             holds_test_results: false,
             names_item: false,
             most_lines: None,
+            page: BlockPage::default(),
             writers: Writers {
                 cells: ids(writers),
                 people: who.0,

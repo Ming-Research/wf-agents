@@ -52,6 +52,7 @@ fn tabled(earlier_ids: Vec<Renumbering>) -> Outline {
         own: vec!["{cell}_questions".into(), "{cell}_words".into()],
         from: BTreeMap::new(),
         root: false,
+        page: BTreeMap::new(),
     }
 }
 
@@ -283,7 +284,7 @@ fn an_outline_kept_before_a_part_was_added_reads_with_that_part_absent() {
     assert!(bare.questions.is_none() && bare.ends.is_none());
     let bare: Outline = serde_json::from_str(r#"{"name": "engineer", "cells": []}"#).expect("it reads");
     assert!(bare.lines.is_empty() && bare.earlier_ids.is_empty() && bare.own.is_empty() && bare.card.is_empty());
-    assert!(bare.from.is_empty() && !bare.root);
+    assert!(bare.from.is_empty() && !bare.root && bare.page.is_empty());
     // A line kept with its name alone reads with whether its agents only read not known, and as compacted: no line
     // said otherwise before lines could.
     let line: OutlinedLine = serde_json::from_str(r#"{"name": "engineer"}"#).expect("it reads");

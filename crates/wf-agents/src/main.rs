@@ -1595,6 +1595,12 @@ fn words(what: &FaultKind, field: &str) -> String {
             "{block} says the most lines a version holds, but no return is held to it: it is a choice, has a shape of \
              its own, or no agent's cell writes it"
         ),
+        F::PageWordsEmpty { block } => {
+            format!("{block} gives words the owner's page says of it, but they are empty")
+        }
+        F::WrittenByNoCell { block } => {
+            format!("{block} gives words for the owner's page to show of a run's write of it, but no cell writes it")
+        }
         F::NotQuestions { block } => {
             format!("{block} is given as its open and newly answered questions, but is no cell's questions")
         }

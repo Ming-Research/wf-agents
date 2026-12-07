@@ -1422,6 +1422,7 @@ mod tests {
             own: Vec::new(),
             from: BTreeMap::new(),
             root: false,
+            page: BTreeMap::new(),
         }
     }
 

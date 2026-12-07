@@ -17,10 +17,10 @@ use serde::{Deserialize, Serialize};
 use crate::agents::{AskOption, Asks, RuleSetFile, Tree, Waits};
 use crate::outline::Renumbering;
 use crate::source::{
-    BLOCKS_DIR, BlockDef, BlockFile, CELLS_DIR, CardPart, CellFile, ChangedBy, DATA_DIR, Effort, EveryAgentFile,
-    FLOW_FILE, FlowDef, FlowFile, InputKind, Keys, Kind, LINES_DIR, LineFile, Listed, OF_A_CELL, QuestionFile,
-    RenumberingFile, Source, TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, act_file, asks_file, rules_file, tree_file,
-    waits_file,
+    BLOCKS_DIR, BlockDef, BlockFile, BlockPage, CELLS_DIR, CardPart, CellFile, ChangedBy, DATA_DIR, Effort,
+    EveryAgentFile, FLOW_FILE, FlowDef, FlowFile, InputKind, Keys, Kind, LINES_DIR, LineFile, Listed, OF_A_CELL,
+    QuestionFile, RenumberingFile, Source, TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, act_file, asks_file,
+    rules_file, tree_file, waits_file,
 };
 
 /// A flow's definition compiled.
@@ -453,6 +453,8 @@ pub struct Block {
     /// The most lines a version of it holds, as its file says (`most_lines`): a return that writes it in more is sent
     /// back. None where its file says nothing; only a text has one.
     pub most_lines: Option<NonZeroUsize>,
+    /// What the owner's page says of it in place of the words it says of every block, as its file says (`[page]`).
+    pub page: BlockPage,
     /// Who writes it.
     pub writers: Writers,
     /// Who reads it.
@@ -652,6 +654,12 @@ pub enum FaultKind {
     /// block is a choice or has a shape of its own, and only a text is counted in lines; or no agent's cell writes it,
     /// and only an agent's return is read for it.
     LinesNotChecked { block: String },
+    /// The block's file gives words the owner's page says of it in place of the words it says of every block
+    /// (`[page]`), and they are empty: the page would say nothing there.
+    PageWordsEmpty { block: String },
+    /// The block's file gives words for the owner's page to show of a run's write of it (`[page.written]`), but no cell
+    /// writes it, so no run's write would ever show them.
+    WrittenByNoCell { block: String },
     /// A cell, or every agent cell, is given the block as its open questions and those answered since it last worked
     /// from them (`open_and_newly_answered`), and the block is no cell's questions (of the source [`ANSWER`]).
     NotQuestions { block: String },
@@ -1923,6 +1931,17 @@ impl<'a> Definition<'a> {
                 .any(|&(_, writer)| self.cells.get(writer).is_some_and(|file| file.kind == Kind::Agent));
             if block.most_lines.is_some() && (block.values.is_some() || block.shape.is_some() || !by_agent) {
                 faults.push(at("most_lines", FaultKind::LinesNotChecked { block: name.clone() }));
+            }
+            if let Some(written) = &block.page.written {
+                if written.words.trim().is_empty() {
+                    faults.push(at(
+                        "page.written.words",
+                        FaultKind::PageWordsEmpty { block: name.clone() },
+                    ));
+                }
+                if self.uses[name.as_str()].writers.is_empty() {
+                    faults.push(at("page.written", FaultKind::WrittenByNoCell { block: name.clone() }));
+                }
             }
             if block.names_tree_entries && !has_tree {
                 let what = FaultKind::EntriesWithoutTree { block: name.clone() };
@@ -3248,6 +3267,7 @@ impl<'a> Definition<'a> {
                     holds_test_results: declared.holds_test_results,
                     names_item: declared.names_item,
                     most_lines: declared.most_lines,
+                    page: declared.page.clone(),
                     writers: Writers {
                         cells: ids(&writers),
                         people: declared.people,
