@@ -1084,9 +1084,10 @@ fn lines_of_calls(path: &Path) -> Vec<(Option<i64>, Option<i64>, Option<i64>)> {
 }
 
 // A file made before a round kept the line of calls is migrated: each return it kept came with no line of calls, so its
-// three columns hold nothing and it loads as it was kept, and a return written to the file afterwards with a line keeps
-// the line. Fails where the migration leaves a column out, fills one in, or makes an old row fail the checks of the new
-// columns, or where the line of a return is not written or read. Milliseconds.
+// three columns hold nothing and it loads as it was kept, a return the run guard did not stop, and a return written to
+// the file afterwards with a line, and stopped by the guard, keeps both. Fails where the migration leaves a column out,
+// fills one in, or makes an old row fail the checks of the new columns, or where the line of a return, or whether the
+// guard stopped it, is not written or read. Milliseconds.
 #[test]
 fn a_file_before_a_round_kept_the_line_of_calls_is_migrated_and_each_return_it_kept_reads_as_one_that_came_with_no_line()
  {
@@ -1112,12 +1113,16 @@ fn a_file_before_a_round_kept_the_line_of_calls_is_migrated_and_each_return_it_k
     let mut loaded = store.load(WorkNumber(1)).expect("the work loads");
     assert_eq!(loaded, work, "the work is read as it was kept");
     assert!(loaded.records.returned.len() >= 2, "the work kept more than one return");
+    assert!(
+        loaded.records.returned.iter().all(|r| !r.guarded),
+        "an old return reads as one the guard did not stop"
+    );
     assert_eq!(
         lines_of_calls(&old.path),
         vec![(None, None, None); loaded.records.returned.len()],
         "an old return has no line"
     );
-    // A return written afterwards keeps its line, and the old ones stay as they were.
+    // A return written afterwards keeps its line and that the guard stopped it, and the old ones stay as they were.
     let line = decide::CallsLine {
         allowed: 3,
         samples: 20,
@@ -1128,7 +1133,7 @@ fn a_file_before_a_round_kept_the_line_of_calls_is_migrated_and_each_return_it_k
     loaded.records.returned.push(decide::Returned {
         run,
         at,
-        guarded: false,
+        guarded: true,
         calls_line: Some(line),
     });
     store.save(WorkNumber(1), &loaded).expect("the work is saved");
@@ -1137,57 +1142,6 @@ fn a_file_before_a_round_kept_the_line_of_calls_is_migrated_and_each_return_it_k
     assert_eq!(lines.len(), loaded.records.returned.len());
     assert_eq!(lines.last(), Some(&(Some(3), Some(20), Some(0))));
     assert!(lines[..lines.len() - 1].iter().all(|l| *l == (None, None, None)));
-}
-
-// A file made before a return kept whether the run guard stopped its round is migrated: each return it kept reads as one
-// the guard did not stop, with every other column as it was, and a return the guard stopped, written afterwards, is read
-// back so. Fails where the migration leaves the column out or gives the rows already kept another value, or where the
-// mark of a return is not written or read. Milliseconds.
-#[test]
-fn a_file_before_a_return_kept_whether_the_run_guard_stopped_its_round_is_migrated_and_each_return_it_kept_reads_as_not_stopped()
- {
-    let mut work = of_the_new_form();
-    (work.records.returned.first_mut().expect("a return")).guarded = true;
-    let (old, new) = kept_in("202612072115", &work);
-    let before = dump(&old.path);
-    assert!(!before["returned"].is_empty(), "the file holds a return");
-    assert!(
-        (Connection::open(&old.path).expect("the database opens"))
-            .prepare("SELECT guarded FROM returned")
-            .is_err(),
-        "a file made before the migration has no column for the mark"
-    );
-    let mut store = old.open();
-    assert_eq!(done(&old.path), all_migrations());
-    assert_eq!(
-        shape(&old.path),
-        shape(&new.path),
-        "the migrated file has other tables than a new one"
-    );
-    assert_eq!(
-        dump(&old.path)["returned"],
-        with_a_zero_added(&before["returned"]),
-        "each return is kept as it was, as one the guard did not stop"
-    );
-    let mut loaded = store.load(WorkNumber(1)).expect("the work loads");
-    assert!(
-        loaded.records.returned.iter().all(|r| !r.guarded),
-        "an old return reads as not stopped"
-    );
-    let run = loaded.records.returned.last().expect("a return").run;
-    let at = loaded.records.next_place();
-    loaded.records.returned.push(decide::Returned {
-        run,
-        at,
-        guarded: true,
-        calls_line: None,
-    });
-    store.save(WorkNumber(1), &loaded).expect("the work is saved");
-    assert_eq!(
-        store.load(WorkNumber(1)),
-        Ok(loaded),
-        "a return the guard stopped is read back so"
-    );
 }
 
 // The migrated file's foreign keys must name the tables as they are now, which a table made anew under another name and
