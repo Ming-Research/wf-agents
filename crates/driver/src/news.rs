@@ -149,12 +149,9 @@ pub fn news(work: &Work, card: &[CardEntry], replies: &[(BlockId, Seq)]) -> News
     let after = |at: Seq| records.is_after_baseline(at);
     let by_owner = |at: Seq| by_the_owner(work, at);
     let mut sections = Vec::new();
-    for entry in card {
-        let block = match entry {
-            CardEntry::Datum(block) => block,
-            // A part the page shows of every work is no block of the work: it has no versions to be new.
-            CardEntry::Part(_) => continue,
-        };
+    // Each datum the card draws, those of its sections included: a part the page shows of every work is no block of the
+    // work, and has no versions to be new.
+    for block in card.iter().flat_map(CardEntry::data) {
         let all = versions(records, block, &by_owner);
         let new = (all.iter())
             .any(|version| !version.empty && after(version.at) && !matches!(version.by, By::Outside | By::Owner));
@@ -502,6 +499,28 @@ mod tests {
             "new after the owner cleared past it"
         );
         assert!(part_is_new(&work, &card, did, Some(Seq(6))));
+    }
+
+    // Each datum a section of the card draws is a section of what is new, as a datum the card names by itself is, and
+    // in the card's order. Fails where a datum drawn in a section is never new, or the section's title is taken for a
+    // block.
+    #[test]
+    fn each_datum_a_section_of_the_card_draws_is_new_as_a_datum_named_by_itself_is() {
+        let mut work = Work::default();
+        follow(&mut work, 1, true, FollowCause::Added, None);
+        run(&mut work, "Policy", 2, false);
+        run(&mut work, "plan_owner", 3, false);
+        run(&mut work, "background", 4, false);
+        let card = [
+            CardEntry::Section(flow::CardSection {
+                title: "Policy".to_string(),
+                data: vec![block("plan_owner"), block("background")],
+                folded: false,
+            }),
+            datum("notes"),
+        ];
+        let found = news(&work, &card, &[]);
+        assert_eq!(sections(&found), ["plan_owner", "background"]);
     }
 
     #[test]

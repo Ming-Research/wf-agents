@@ -254,11 +254,11 @@ pub struct FlowFile {
     /// that watches it.
     #[serde(default)]
     pub groups: BTreeMap<String, Vec<String>>,
-    /// What the item's card shows the owner of the work, in this order: data of the flow, each by its name, and parts
-    /// the page shows of every work, each by its name in [`CardPart`]. The page shows what this names, and names no
-    /// datum of its own.
+    /// What the item's card shows the owner of the work, in this order: data of the flow, each by its name, parts the
+    /// page shows of every work, each by its name in [`CardPart`], and sections, each a table of a title and the data
+    /// drawn in it. The page shows what this names, and names no datum of its own.
     #[serde(default)]
-    pub card: Vec<String>,
+    pub card: Vec<CardFileEntry>,
     /// The cell in whose questions the engine asks what it asks of a work, such as whether a change of a file the
     /// project protects may merge: one that can change the work as the answer asks, and can be spoken to (design
     /// document `data-and-context`, 34). None where the flow names none.
@@ -550,12 +550,54 @@ pub struct BlockPage {
     /// What it says of a run's write of the block, among what the run did; none where the page says the block's name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub written: Option<PageWritten>,
+    /// What it says of the version of the block it shows, in a section of the item's card, [`AGE_PLACE`] standing for
+    /// how long ago it was written; none where it says who wrote it and when.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// What its button that shows the block's earlier versions says, [`COUNT_PLACE`] standing for how many there are;
+    /// none where it says the words it says of every block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier: Option<String>,
+    /// The title over the box in which the owner writes to the cell that writes the block, where the box stands with
+    /// it in a section of the item's card; none where the box is named by its cell.
+    #[serde(default, rename = "box", skip_serializing_if = "Option::is_none")]
+    pub r#box: Option<String>,
 }
+
+/// How many lines a text holds, as a block's `most_lines` counts them: after the whitespace at its end is cut, blank
+/// lines among them. One rule, which the check of a return and the owner's page both read.
+pub fn lines(text: &str) -> usize {
+    text.trim_end().lines().count()
+}
+
+/// What stands, in the words a block's file gives the page (`[page] version`), for how long ago the version was written.
+pub const AGE_PLACE: &str = "age";
+
+/// What stands, in the words a block's file gives the page (`[page] earlier`), for how many earlier versions there are.
+pub const COUNT_PLACE: &str = "n";
 
 impl BlockPage {
     /// Whether it says nothing in place of the words the page says of every block.
     pub fn is_empty(&self) -> bool {
-        self.written.is_none()
+        self.written.is_none() && self.version.is_none() && self.earlier.is_none() && self.r#box.is_none()
+    }
+
+    /// Each of its words by its key, with the places the key fills: what the compiler checks of them.
+    pub fn words(&self) -> Vec<(&'static str, &str, &'static [&'static str])> {
+        let mut words = Vec::new();
+        if let Some(written) = &self.written {
+            words.push(("written.words", written.words.as_str(), &[][..]));
+        }
+        if let Some(version) = &self.version {
+            words.push(("version", version.as_str(), &[AGE_PLACE][..]));
+        }
+        if let Some(earlier) = &self.earlier {
+            words.push(("earlier", earlier.as_str(), &[COUNT_PLACE][..]));
+        }
+        if let Some(r#box) = &self.r#box {
+            words.push(("box", r#box.as_str(), &[][..]));
+        }
+        words
     }
 }
 
@@ -835,6 +877,47 @@ pub enum Kind {
     Agent,
     /// The engine itself.
     Engine,
+}
+
+/// An entry of the item's card as `flow.toml` writes it: a name, of a datum or of a part the page shows of every work;
+/// or a section, a table (`{ title = "Policy", data = ["policy", "policy_draft"], folded = false }`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CardFileEntry {
+    Name(String),
+    Section(CardSectionFile),
+}
+
+/// A section of the item's card as `flow.toml` writes it: the title the page shows over it, as written; the data drawn
+/// in it, in order, the first the one it shows and each later one drawn inside it; and whether it is drawn folded at
+/// first.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct CardSectionFile {
+    pub title: String,
+    pub data: Vec<String>,
+    #[serde(default)]
+    pub folded: bool,
+}
+
+impl<'de> Deserialize<'de> for CardFileEntry {
+    /// A text is read as a name and a table as a section, by a visitor and not as an untagged choice between the two,
+    /// which no reader could name an unknown key of ([`crate::strict`]).
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct NameOrSection;
+        impl<'de> serde::de::Visitor<'de> for NameOrSection {
+            type Value = CardFileEntry;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a name, or a table of a `title` and the `data` of a section")
+            }
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<CardFileEntry, E> {
+                Ok(CardFileEntry::Name(text.to_string()))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<CardFileEntry, A::Error> {
+                CardSectionFile::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+                    .map(CardFileEntry::Section)
+            }
+        }
+        deserializer.deserialize_any(NameOrSection)
+    }
 }
 
 /// A cell's task as written: its text in place (`task = '''...'''`), or a Markdown file whose whole text it is

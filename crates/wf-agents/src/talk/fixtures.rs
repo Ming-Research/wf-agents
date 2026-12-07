@@ -168,6 +168,7 @@ pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open:
             lines: Vec::new(),
             groups: Vec::new(),
             card: Vec::new(),
+            page: Default::default(),
         },
         flow: Some(web::view::Flow {
             name: "trial".to_string(),

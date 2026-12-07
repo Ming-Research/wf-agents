@@ -10,6 +10,7 @@
 
 import type {
   Actor,
+  BlockPage,
   CellNow,
   HaltRow,
   Item,
@@ -27,7 +28,7 @@ import type {
   Writer,
 } from '../works-api';
 import { type Recorded, recordPartOf } from '../works/record';
-import type { Watch } from '../api';
+import type { CardShown, Watch } from '../api';
 import { stateKeyOf } from '../testing';
 import { runPageOf, versionsPartOf, wordsPartOf } from '../works/pages';
 import type { Source } from '../works/source';
@@ -44,16 +45,36 @@ export const UNDER = 40;
 
 /// The card of the architect's flow, as the outline of its version gives it: the real flow's, as
 /// `flow/architect/flow.toml` writes it, which a test of `card.test.ts` holds it to.
-export const ARCHITECT_CARD = [
+export const ARCHITECT_CARD: CardShown[] = [
   '@now',
   '@rounds',
-  'policy',
-  'policy_draft',
-  'p1_questions',
-  'p1_words',
-  'notes',
+  { title: 'Policy', data: ['policy', 'policy_draft', 'p1_questions', 'p1_words'], folded: false },
+  { title: 'Notes', data: ['notes'], folded: true },
   '@talk',
 ];
+
+/// What the owner's page says of the architect's blocks in place of the words it says of every block, as the outline of
+/// its version gives it: the real flow's, as its block files write it, which a test of `card.test.ts` holds it to.
+export const ARCHITECT_PAGE: Record<string, BlockPage> = {
+  notes: { written: { words: 'Wrote its notes', big: false } },
+  policy: {
+    written: { words: 'Put the new policy in force', big: false },
+    version: 'In force since {age}, when you followed it',
+    earlier: 'Earlier policies ({n})',
+    box: 'What to change in the policy',
+  },
+  policy_change: { written: { words: 'Asked for a change of the policy', big: false } },
+  policy_draft: {
+    written: { words: 'Proposed a new policy', big: true },
+    version: 'A new draft waits for you · {age}',
+    box: 'What to change in the draft',
+  },
+};
+
+/// The line the engine's act `adopt` writes after the draft it makes the policy (`flow/agents/acts/adopt.toml`), so
+/// that the made-up policy is never the draft itself, as the engine's never is.
+const adopted = (draft: string, version: number): string =>
+  `${draft}\n\nThis follows the owner's answer to the question \`follow\`, version ${version}: option 1, Follow.`;
 
 /// What the architect's batch was given, as its call was asked for.
 export const BATCH = JSON.stringify({
@@ -82,8 +103,8 @@ export const CONTENTS: Record<string, string> = {
   'policy_draft/1': 'Finish the console first.',
   'policy_draft/2': 'Finish the console first.\n\nThe tree can wait.',
   'policy_draft/3': NEW_DRAFT,
-  'policy/1': 'Finish the console first.',
-  'policy/2': 'Finish the console first.\n\nThe tree can wait.',
+  'policy/1': adopted('Finish the console first.', 1),
+  'policy/2': adopted('Finish the console first.\n\nThe tree can wait.', 3),
   'p1_words/1': `The owner:\n\n${OWNER_TO_P1}`,
   'p1_words/2': `An agent:\n\n${P1_REPLIED}`,
 };
@@ -225,6 +246,7 @@ export const ARCHITECT_OUTLINE: Outline = {
   lines: [{ name: 'project_architect', cells: ['L1', 'P1', 'K1'] }],
   groups: [],
   card: ARCHITECT_CARD,
+  page: ARCHITECT_PAGE,
 };
 
 /// The architect of the project, as the engine keeps it with what it did in the run of this number.
@@ -373,7 +395,7 @@ export function architectPage(start: number, asking = false): { item: Item; page
     version(4, 65, t(95), { kind: 'owner' }),
   ];
   const blocks = [
-    { name: 'notes', versions: [version(1, 12, t(297), by(1, 'L1'))] },
+    { name: 'notes', lines: 1, versions: [version(1, 12, t(297), by(1, 'L1'))] },
     {
       name: 'policy_draft',
       versions: [

@@ -33,13 +33,13 @@ pub mod strict;
 pub mod system;
 
 pub use compile::{
-    ANSWER, Block, CardEntry, CellSpec, Compiled, EveryAgent, Fault, FaultKind, Given, HANDED_IN, Has, Limits, Line,
-    QuestionWords, Readers, Reminder, Shape, TREE, Taken, WORDS, Watched, Writers, compile,
+    ANSWER, Block, CardEntry, CardSection, CellSpec, Compiled, EveryAgent, Fault, FaultKind, Given, HANDED_IN, Has,
+    Limits, Line, QuestionWords, Readers, Reminder, Shape, TREE, Taken, WORDS, Watched, Writers, compile,
 };
 pub use decide::{Test, TestKind};
 pub use outline::{Outline, Renumbering, reading};
 pub use source::{
-    BLOCKS_DIR, BlockPage, CELLS_DIR, CardPart, ChangedBy, DATA_DIR, Effort, FLOW_FILE, InputKind, Keys, Kind,
-    LINES_DIR, Listed, OF_A_CELL, OWNER, PageWritten, Source, TESTS_DIR, Task, Texts, WHEN_TEST, act_file, asks_file,
-    read, rules_file, tree_file, waits_file,
+    AGE_PLACE, BLOCKS_DIR, BlockPage, CELLS_DIR, COUNT_PLACE, CardFileEntry, CardPart, ChangedBy, DATA_DIR, Effort,
+    FLOW_FILE, InputKind, Keys, Kind, LINES_DIR, Listed, OF_A_CELL, OWNER, PageWritten, Source, TESTS_DIR, Task, Texts,
+    WHEN_TEST, act_file, asks_file, lines, read, rules_file, tree_file, waits_file,
 };

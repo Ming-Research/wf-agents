@@ -698,10 +698,11 @@ describe('the panel of the item selected', () => {
     expect(text(el, '.cw-item > .status-line .cell-title')).toEqual(['Initial research']);
   });
 
-  it('waits for the work to be read before it offers the blocks to write in, and says so when it could not be', () => {
+  // Until the work is read, whether a line is left for Agents to offer is not known, so Agents is not drawn, and does not
+  // come and go on an item whose card draws every cell's words (principle owner-keeps-their-place).
+  it('waits for the work to be read before it draws Agents, and says so there when it could not be', () => {
     const el = draw(12, answered([]), null);
-    expect(agents(el).querySelector('textarea')).toBeNull();
-    expect(text(agents(el), 'p')).toEqual(["Reading the work's flow"]);
+    expect(agents(el)).toBeUndefined();
     draw(12, answered([]), { failed: '/api/v1/works/12 answered 500' });
     expect(text(agents(el), 'p')).toEqual(['The page could not read the work: /api/v1/works/12 answered 500']);
   });
