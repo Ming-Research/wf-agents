@@ -211,7 +211,7 @@ fn steps_of_a_save(calls: u64) -> i64 {
 // save reads does not grow with the work's history (principle what-grows-is-read-in-bounded-parts). The rows are
 // counted as the steps SQLite's machine ran for the save's reads, which grow with each row a read visits. Fails where a
 // read of the save visits rows of the work before where its table ends, as the reading of the whole work at each save
-// did. About a second, in memory: the larger work is saved first whole.
+// did. About a tenth of a second, in memory: the larger work is saved first whole.
 #[test]
 fn saving_the_next_call_reads_as_much_of_a_work_of_ten_thousand_entries_as_of_one_of_ten() {
     let (few, many) = (steps_of_a_save(2), steps_of_a_save(2_000));

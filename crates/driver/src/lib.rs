@@ -6729,7 +6729,10 @@ mod tests {
     // caught up inside the step and after it, and from the index kept of the records, which read as many entries of a
     // longer history as of a shorter one; and so do the misses of the latest run as a page reads them. Fails where the
     // tally starts over at a step, as where a step's moment came after a catch-up inside it, or where a reading inside a
-    // step or of a page reads every round, or every entry of a list, of the work through the tally or the index.
+    // step or of a page reads every round, or every entry of a list, of the work through the tally or the index. What
+    // it counts is what the tally and the kept index count; a plain scan of a list of the records, as of the pauses in
+    // `start`, is counted by neither, and this test does not see one until the lists of the records count what is read
+    // through them, as is planned, with a test of every kind of event the engine takes that covers `start`.
     #[test]
     fn a_step_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
         let mut now = Time(1_800_000_000_000);
