@@ -8290,14 +8290,16 @@ pub(crate) mod tests {
         use work::Moment;
 
         let flow = flow();
-        let mut work = Work::default();
-        work.moments = (1..=10)
-            .map(|place| Moment {
-                from: Seq(place),
-                at: Time(1_000 * place),
-                launch: None,
-            })
-            .collect();
+        let mut work = Work {
+            moments: (1..=10)
+                .map(|place| Moment {
+                    from: Seq(place),
+                    at: Time(1_000 * place),
+                    launch: None,
+                })
+                .collect(),
+            ..Work::default()
+        };
         let r = &mut work.records;
         for (run, started) in [(1, 1), (2, 2)] {
             r.started.push(Started {
