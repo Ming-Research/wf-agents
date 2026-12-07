@@ -1366,7 +1366,7 @@ mod tests {
     // Milliseconds.
     #[test]
     fn a_part_carried_on_from_the_part_before_is_the_part_worked_out_from_every_run() {
-        let writer = Writer::new();
+        let writer = PlainWriter::new();
         let mut built = Built::default();
         let mut before: Option<Part> = None;
         for (n, step) in build_steps().iter().enumerate() {
@@ -1439,7 +1439,7 @@ mod tests {
     // each call with no result, a list whole, or more of a longer work.
     #[test]
     fn one_more_run_carried_on_reads_as_much_of_a_long_work_as_of_a_short_one() {
-        let writer = Writer::new();
+        let writer = PlainWriter::new();
         let visited = |runs: u64| {
             let mut built = long_work(runs);
             let before = writer.part_at(&built.work, None, 1_000 * built.place, None);
