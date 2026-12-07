@@ -1,35 +1,40 @@
-// How often the System view reads its span again as changes come: at most once in `SPAN_EVERY_MS`, and at once where a
-// reason other than a change asks for it (decision the-system-view-reads-its-span-at-most-once-a-minute).
+// How often the System view reads its span again as changes come: at most once in `SPAN_EVERY_MS`, and at once where
+// what the Now part says may have changed. A read of the span took the engine 132 ms on average, and a minute held up
+// to 51 reads of it (research/system-span-read-rate-measured.md): at most one read a minute takes at most one read's
+// time a minute. What the span holds beyond the Now part is sums over weeks, which a minute late misleads no one about.
 
 import { useEffect, useMemo, useRef } from 'react';
 
-/// The least time between two reads of the span that changes ask for. A read of it took the engine 132 ms on average,
-/// and the view made up to 51 in one minute while works changed (research/system-read-measured.md).
+import { pageSeen } from '../seen';
+
+/// The least time between two reads of the span that changes ask for.
 export const SPAN_EVERY_MS = 60_000;
 
-/// A read asked for as changes come, run at most once in `every` milliseconds: at once where the last ran that long ago,
-/// else once, that long after the last. While what it reads for is hidden it runs nothing, and runs once it is shown
-/// where something was asked meanwhile.
+/// A read asked for as changes come, run at most once in `every` milliseconds: at once where the last ran that long
+/// ago, else once, that long after the last. While what it reads for is hidden, or the page is (`seen`), it runs
+/// nothing, and runs once it is shown where something was asked meanwhile.
 export class Paced {
   private readonly read: () => void;
   private readonly every: number;
   private readonly now: () => number;
+  private readonly seen: () => boolean;
   private last: number;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private shown = true;
   private missed = false;
 
   /// `read` was run just now, as a view reads what it shows as it is drawn.
-  constructor(read: () => void, every: number, now: () => number = Date.now) {
+  constructor(read: () => void, every: number, now: () => number = Date.now, seen: () => boolean = pageSeen) {
     this.read = read;
     this.every = every;
     this.now = now;
+    this.seen = seen;
     this.last = now();
   }
 
   /// Something changed that the read would show.
   ask() {
-    if (!this.shown) {
+    if (!this.shown || !this.seen()) {
       this.missed = true;
       return;
     }
@@ -45,11 +50,10 @@ export class Paced {
     }, wait);
   }
 
-  /// Reads at once, whatever was asked before: as the view is shown again, the stream of changes opens again or a
-  /// week begins.
+  /// Reads at once, whatever was asked before: as the stream of changes opens again, what the Now part says may have
+  /// changed, or a week begins. Hidden, it reads once it is shown.
   runNow() {
     this.cancel();
-    this.missed = false;
     this.run();
   }
 
@@ -74,7 +78,13 @@ export class Paced {
     this.timer = null;
   }
 
+  /// Reads where the view and the page are shown, else keeps the read for when they are.
   private run() {
+    if (!this.shown || !this.seen()) {
+      this.missed = true;
+      return;
+    }
+    this.missed = false;
     this.last = this.now();
     this.read();
   }
@@ -90,4 +100,18 @@ export function usePaced(read: () => void, every: number, shown: boolean): Paced
   useEffect(() => paced.show(shown), [paced, shown]);
   useEffect(() => () => paced.stop(), [paced]);
   return paced;
+}
+
+/// Calls `run` each time `key` changes after it was first given, as what it says of the engine changes.
+export function useOnChange(key: string, run: () => void) {
+  const was = useRef(key);
+  const latest = useRef(run);
+  useEffect(() => {
+    latest.current = run;
+  });
+  useEffect(() => {
+    if (was.current === key) return;
+    was.current = key;
+    latest.current();
+  }, [key]);
 }

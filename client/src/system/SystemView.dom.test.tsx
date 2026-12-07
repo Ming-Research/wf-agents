@@ -580,9 +580,9 @@ describe('the System view', () => {
     expect(texts(part(quiet.container, 'Now'), 'dt').filter((dt) => dt.startsWith('Nightly'))).toEqual([]);
   });
 
-  // Reference: decision the-system-view-reads-its-span-at-most-once-a-minute. A read of the span took the engine 132 ms
-  // on average, and the view read it up to 51 times in a minute (research/system-read-measured.md). Fails where each
-  // change reads the span, where a change is left unread, or where the stream opening again waits.
+  // A read of the span took the engine 132 ms on average, and a minute held up to 51 reads of it
+  // (research/system-span-read-rate-measured.md). Fails where each change of a work reads the span, where a change is
+  // left unread, or where the stream opening again or a nightly workflow read waits.
   it('reads the span again at most once a minute as works change or a nightly workflow is read, and at once as the stream opens again', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     try {
@@ -606,7 +606,7 @@ describe('the System view', () => {
       act(() => s.changed({ ...quiet, copies: true }));
       await pass(SPAN_EVERY_MS);
       expect(s.asked.length).toBe(read + 1);
-      // A nightly workflow read a minute or more after the read before reads the span at once.
+      // A nightly workflow read reads the span at once: what the Now part says of it may have changed.
       act(() => s.changed({ ...quiet, nightly: true }));
       await pass(0);
       expect(s.asked.length).toBe(read + 2);
@@ -616,6 +616,26 @@ describe('the System view', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // What the Now part says of how things stand now is read at once where it may have changed: here a stop that comes
+  // to stand, within the minute the span is otherwise read once in. Fails where the Now part is a minute late.
+  it('reads the span at once where a stop comes to stand', async () => {
+    const s = sources();
+    let engine: Engine = {
+      slots: [{ project: 'wf', slots: 2, taken: 1 }],
+      going: 2,
+      pausedTogether: { byOwner: 0, byEngine: 0, since: null },
+      keepWarm: true,
+    };
+    s.works.loadEngine = async () => engine;
+    draw(<SystemView period="week" />, s);
+    await settle();
+    const read = s.asked.length;
+    engine = { ...engine, stopping: { since: Date.now(), atOnce: false } };
+    act(() => s.changed({ works: [41], items: false, copies: false, accounts: false, observations: false }));
+    await settle();
+    expect(s.asked.length).toBe(read + 1);
   });
 
   it('says no rest of a round, and nothing of a stop, while no stop stands', async () => {

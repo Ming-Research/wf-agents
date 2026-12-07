@@ -85,7 +85,7 @@ import {
   nextWeekStart,
   weekStarts,
 } from './standing';
-import { SPAN_EVERY_MS, usePaced } from './paced';
+import { SPAN_EVERY_MS, useOnChange, usePaced } from './paced';
 
 const SPANS: { value: Period; name: string; href: string; title: string }[] = [
   { value: 'week', name: 'This week', href: hashOf({ view: 'system', period: 'week' }), title: "From this week's Monday" },
@@ -136,10 +136,22 @@ export function SystemView({ period, active = true }: { period: Period; active?:
   useGoings(going.read, active);
   // The span the view is over is the one the owner last picked, kept in the browser for an address that names none.
   useEffect(() => write(CHOICE_KEYS.systemPeriod, period), [period]);
-  // The span is read again at most once a minute as changes come, at once as the view is shown again, the page is seen
-  // again or the stream of changes opens again, and at a week's start; while the view is hidden a change reads nothing
-  // of it until it is shown.
+  // The span is read again at most once a minute as changes come (paced.ts); at once as the view is shown again, the page
+  // is seen again or the stream of changes opens again, at a week's start, and where what the Now part says may have
+  // changed: a nightly workflow was read, a stop stands or ends, or a round began or ended. While the view or the page
+  // is hidden it reads nothing, and reads once as both are shown where something changed meanwhile.
   const spanPaced = usePaced(span.read, SPAN_EVERY_MS, active);
+  // default: an engine not read yet has no stop, and items not read yet no round under way.
+  useOnChange(JSON.stringify(engine.value?.stopping ?? null), () => spanPaced.runNow());
+  useOnChange(
+    // default: items not read yet have no round under way.
+    (items.value?.items ?? [])
+      .filter((item) => item.work.now.kind === 'round')
+      .map((item) => item.work.number)
+      .sort((a, b) => a - b)
+      .join(' '),
+    () => spanPaced.runNow(),
+  );
   useEffect(() => {
     const now = Date.now();
     const timer = window.setTimeout(() => spanPaced.runNow(), nextWeekStart(now) - now);
@@ -154,9 +166,10 @@ export function SystemView({ period, active = true }: { period: Period; active?:
     if (changed.copies) copies.read();
     if (changed.items || changed.works.length > 0) {
       engine.read();
-      spanPaced.ask();
+      if (changed.nightly === true) spanPaced.runNow();
+      else spanPaced.ask();
     } else if (changed.nightly === true) {
-      spanPaced.ask();
+      spanPaced.runNow();
     }
   }, readAll);
 
