@@ -806,9 +806,9 @@ fn the_results_past_what_a_message_gives_leave_out_the_earliest_of_tools_that_ke
     leaves_out_the_first_two(&entered.text, &results);
 }
 
-// A round whose return was sent back, in a session begun anew before its next round, is given every result of its run
-// again, which the bound holds as it held the first: the earliest left out, each said. Fails where results given again
-// pass the bound, or where a session begun anew is given none.
+// The round after one whose return was sent back, in a session that holds nothing, as one begun again under it, is
+// given every result of its run again, which the bound holds as it held the first: the earliest left out, each said.
+// Fails where results given again pass the bound, or where a session that holds nothing is given none.
 #[test]
 fn results_given_again_in_a_session_begun_anew_are_held_to_the_bound_as_the_first_time() {
     let (mut sim, round, results) = past_the_results_bound();
@@ -819,9 +819,8 @@ fn results_given_again_in_a_session_begun_anew_are_held_to_the_bound_as_the_firs
         name: "browse".to_string(),
     }];
     sim.returns(&round, came, 0);
-    sim.anew_before_the_next_round("reviewer", Why::Owner);
     let again = sim.round().expect("the review is entered again after it was sent back");
-    let entered = sim.enter(&again, false);
+    let entered = sim.enter(&again, true);
     assert!(
         entered.situation.sent_back,
         "{}",
