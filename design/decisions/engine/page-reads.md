@@ -42,5 +42,5 @@ The bar of a work that never ends reads what ran and what the engine held back f
 - replaced: The bar reading every round, call, hold and moment of the work at each change of it was on main; the owner changed it, because the bar is read at every change, and the work of a project's root never ends (data: `research/reading-the-records-measured.md`).
 
 ### decision a-part-of-a-works-history-reads-its-own-runs-from-the-tally
-A part of a work's history, and one run, read their runs' rounds, calls, tries, fills and sessions from where the driver keeps them as the records grow, and number a version by halving its block's versions.
-- replaced: Reading every round, return, call, result, try and fill of the work for each part and each run, counting each round's session over every round of the work, and numbering a version over every write of the work, was on main; the owner changed it, because these are read again at each change of the work, and the work of a project's root never ends.
+A part of a work's history, and one run, read their own runs' rounds, calls, tries, fills and sessions from where the driver keeps them, and number a version by halving its block's versions.
+- replaced: Reading every round, call, try and fill of the work for each part and each run, and counting a round's session and numbering a version over the whole work, was on main; the owner changed it, because these are read at each change, and the work of a project's root never ends.

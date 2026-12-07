@@ -5771,11 +5771,13 @@ pub(crate) mod tests {
         tally
     }
 
-    /// What the driver keeps of the work as its records grow, caught up with them as they stand.
+    /// What the driver keeps of the work as its records grow, caught up with them as they stand, each cell's line as the
+    /// version the work is on puts it.
     pub(crate) fn tally_of(kept: Kept<'_>) -> Tally {
         let mut tally = Tally::default();
         let by = (kept.on.version(), kept.work.readings.len());
-        tally.catch_up(by, kept.work, &|_| None, &|cell| Some(cell.clone()), &|_, model| {
+        let line_of = |cell: &CellId| kept.cell(cell).and_then(|cell| cell.line.clone());
+        tally.catch_up(by, kept.work, &line_of, &|cell| Some(cell.clone()), &|_, model| {
             model.to_string()
         });
         tally
@@ -7107,6 +7109,13 @@ pub(crate) mod tests {
                 on: None,
                 at,
             });
+            work.halts.insert(
+                halt,
+                HaltOf::Asked(AskOf::Tool {
+                    name: "run_tests".to_string(),
+                    input: String::new(),
+                }),
+            );
             let at = next(&mut work);
             work.records.done.push(Done { halt, at });
             let at = next(&mut work);

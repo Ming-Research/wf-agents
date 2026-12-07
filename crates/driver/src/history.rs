@@ -1355,10 +1355,7 @@ impl Tally {
     /// Where each round of the run began, and where each that came back came back, in order.
     pub fn rounds_of(&self, run: RunId) -> (Vec<decide::Seq>, Vec<decide::Seq>) {
         // default: a run whose rounds were not read began none and none came back.
-        let began = self
-            .began
-            .get(&run)
-            .map_or_else(Vec::new, |began| began.iter().map(|(_, at)| *at).collect());
+        let began = (self.began.get(&run)).map_or_else(Vec::new, |began| began.iter().map(|(_, at)| *at).collect());
         // default: a run none of whose rounds came back has no return.
         let ended = self.returns.get(&run).cloned().unwrap_or_default();
         (began, ended)
