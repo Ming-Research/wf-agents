@@ -37,6 +37,7 @@ import type {
   RecordAsked,
   RecordPart,
   RoundPage,
+  RunPage,
   Said,
   SystemPage,
   TalkAdded,
@@ -52,7 +53,7 @@ import type {
   WorkPage,
 } from '../works-api';
 import type { Source as ConsoleSource } from '../console/source';
-import { isMessage, versionsPartOf, wordsPartOf } from './pages';
+import { isMessage, runPageOf, versionsPartOf, wordsPartOf } from './pages';
 import { pulsing } from './state-marks';
 import { workName } from './words';
 
@@ -70,6 +71,8 @@ export interface Source {
   /// say so.
   loadVersions?(work: number, block: string, before?: number, count?: number): Promise<VersionsPart>;
   loadWords?(work: number, block: string, asked?: WordsAsked): Promise<WordsPart>;
+  /// One run in full, as the engine gives it. Absent from a source that gives no runs, whose reader says so.
+  loadRun?(work: number, run: number): Promise<RunPage>;
   loadRound(work: number, run: number, round: number): Promise<RoundPage>;
   loadTold(work: number, run: number, round: number): Promise<ToldPage>;
   loadDoing(work: number, run: number, round: number): Promise<DoingPage>;
@@ -110,6 +113,7 @@ export const INTERFACE: Source = {
   loadVersion: api.loadVersion,
   loadVersions: api.loadVersions,
   loadWords: api.loadWords,
+  loadRun: api.loadRun,
   loadRound: api.loadRound,
   loadTold: api.loadTold,
   loadDoing: api.loadDoing,
@@ -160,6 +164,7 @@ export const fixturesOf = (projects: number | null, states = false): Source => {
     (await made.loadWork(work)).blocks.find((b) => b.name === block)?.versions ?? [];
   return {
     ...made,
+    loadRun: async (work, run) => runPageOf(await made.loadWork(work), run),
     loadVersions: async (work, block, before, count) => versionsPartOf(await versionsOf(work, block), before, count),
     loadWords: async (work, block, asked) => {
       const versions = await versionsOf(work, block);
@@ -250,6 +255,8 @@ export const FIXTURES: Source = fixturesOf(null);
 
 /// What the item's window reads a work's contents through, each read once.
 export interface Reader {
+  /// One run in full; read anew each time, as a run still open has more to come.
+  run(run: number): Promise<RunPage>;
   /// The content of the block's version of this number.
   version(block: string, number: number): Promise<string>;
   /// A page of the block's versions that hold something, those numbered below `before`, ten or `count`; read anew each
@@ -288,6 +295,10 @@ export function readerOf(source: Source, work: number): Reader {
     return p;
   };
   return {
+    run: (run) =>
+      source.loadRun === undefined
+        ? Promise.reject(new Error('This source gives no runs'))
+        : source.loadRun(work, run),
     version: (block, number) =>
       cached(`v:${block}/${number}`, async () => (await source.loadVersion(work, block, number)).content),
     versions: (block, before, count) =>

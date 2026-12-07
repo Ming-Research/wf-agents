@@ -36,8 +36,8 @@ use crate::talks::Talks;
 use crate::usage::UsagePage;
 use crate::works::{
     Act, Added, Broken, Changed, ChangesPage, DiffPage, DoingPage, Done, Engine, EngineAct, ForkAsked, ForkPage,
-    HaltPage, ItemChanges, ItemsChanged, NewItem, ProjectsPage, Refusal, RoundPage, Said, StepsPart, SystemPage,
-    ToldPage, VERSIONS, VersionPage, VersionsPart, Warned, WordsPart, WorkPage, warnings,
+    HaltPage, ItemChanges, ItemsChanged, NewItem, ProjectsPage, Refusal, RoundPage, RunPage, Said, StepsPart,
+    SystemPage, ToldPage, VERSIONS, VersionPage, VersionsPart, Warned, WordsPart, WorkPage, warnings,
 };
 
 /// The routes of the items and the works, over the engine's loop; an item is added at one of these levels, to one of
@@ -112,6 +112,7 @@ pub fn router_over(
         .route("/api/v1/works/{work}/versions/{block}/{version}", get(version))
         .route("/api/v1/works/{work}/blocks/{block}/versions", get(versions))
         .route("/api/v1/works/{work}/words/{block}", get(words))
+        .route("/api/v1/works/{work}/runs/{run}", get(run_page))
         .route("/api/v1/works/{work}/runs/{run}/rounds/{number}", get(round))
         .route("/api/v1/works/{work}/runs/{run}/rounds/{number}/told", get(told))
         .route("/api/v1/works/{work}/runs/{run}/rounds/{number}/doing", get(doing))
@@ -599,6 +600,18 @@ async fn version(State(handle): State<Handle>, path: Result<Path<(u64, String, u
             .work(number)
             .map(|_| Ok(VersionPage::of(driver, number, &block, version)))
     });
+    found(page.await, number, missing)
+}
+
+/// One run of a work in full ([`RunPage`]), whatever its age: the run with its rounds in detail, the new sessions it
+/// began, and the versions it wrote.
+async fn run_page(State(handle): State<Handle>, path: Result<Path<(u64, u64)>, PathRejection>) -> Response {
+    let (number, run) = match path {
+        Ok(Path((number, run))) => (WorkNumber(number), run),
+        Err(rejection) => return unreadable(&rejection),
+    };
+    let missing = format!("{number} has no run {run}.");
+    let page = handle.read_at(move |driver, now| driver.work(number).map(|_| RunPage::of(driver, number, run, now)));
     found(page.await, number, missing)
 }
 

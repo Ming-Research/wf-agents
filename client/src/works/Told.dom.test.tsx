@@ -19,6 +19,7 @@ import {
   fixtureVersion,
   fixtureWork,
 } from './fixtures';
+import { runPageOf } from './pages';
 import { type Source, SourceContext } from './source';
 import { WorkScreen } from './WorkView';
 
@@ -65,14 +66,19 @@ async function runPanel(page: WorkPage, run: number, source: Source) {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
-  const draw = (p: WorkPage) =>
+  // Each run is read whole from the page drawn last, as the engine would give it.
+  let current = page;
+  const reading: Source = { loadRun: async (_work, r) => runPageOf(current, r), ...source };
+  const draw = (p: WorkPage) => {
+    current = p;
     act(() =>
       root.render(
-        <SourceContext.Provider value={source}>
+        <SourceContext.Provider value={reading}>
           <WorkScreen page={p} onActed={() => undefined} />
         </SourceContext.Provider>,
       ),
     );
+  };
   draw(page);
   unmounts.push(() => act(() => root.unmount()));
   await settle();
@@ -240,6 +246,7 @@ describe('what a round was told and returned', () => {
     const last = run.rounds[1];
     last.ended = last.began + 60_000;
     last.back = { kind: 'handedIn', blocks: [] };
+    page.summary.last = last.ended;
     draw(page);
     await settle();
     const round = roundPart(panel, 2);
