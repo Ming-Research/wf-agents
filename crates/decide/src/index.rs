@@ -920,16 +920,17 @@ pub(crate) struct Indexed<'a> {
     index: &'a Index,
     /// Read before a place, what is read of the questions asked, withdrawn or answered at the place or after, worked out
     /// once.
-    questions_since: OnceCell<Since<'a>>,
+    questions_since: OnceCell<Since>,
 }
 
-/// The questions asked, asked anew, withdrawn or answered at a place or after it, as they stood before it.
-struct Since<'a> {
+/// The questions asked, asked anew, withdrawn or answered at a place or after it, as they stood before it. It holds
+/// copies of their names, few as they are, so that what holds it reads the records for as long as any reading of them.
+struct Since {
     /// Their names.
-    named: BTreeSet<&'a str>,
-    /// The latest versions before the place of those of them that then held the work at a cell, by the cell, with
-    /// their names.
-    holding: BTreeMap<&'a CellId, Vec<(&'a str, usize)>>,
+    named: BTreeSet<String>,
+    /// The latest versions before the place of those of them that then held the work at a cell, by their positions, by
+    /// the cell, with their names.
+    holding: BTreeMap<CellId, Vec<(String, usize)>>,
 }
 
 /// What reads the runs alone reads them in the index as in [`Runs`] alone, so that a question about the runs, such as
@@ -1099,15 +1100,15 @@ impl<'a> Indexed<'a> {
 
     /// The questions asked, asked anew, withdrawn or answered at the place the records are read before or after it, as
     /// they stood before it ([`Since`]).
-    fn questions_since(&self, before: Seq) -> &Since<'a> {
+    fn questions_since(&self, before: Seq) -> &Since {
         self.questions_since.get_or_init(|| {
             let r = self.records;
             let asked = &r.questions[r.questions.partition_point(|q| q.at < before)..];
             let answered = &r.answers[r.answers.partition_point(|a| a.at < before)..];
-            let named: BTreeSet<&'a str> = (asked.iter().map(|q| q.name.as_str()))
+            let named: BTreeSet<&str> = (asked.iter().map(|q| q.name.as_str()))
                 .chain(answered.iter().map(|a| a.question.as_str()))
                 .collect();
-            let mut holding: BTreeMap<&'a CellId, Vec<(&'a str, usize)>> = BTreeMap::new();
+            let mut holding: BTreeMap<CellId, Vec<(String, usize)>> = BTreeMap::new();
             for (name, question) in named
                 .iter()
                 .filter_map(|name| Some((*name, self.index.questions.get(*name)?)))
@@ -1118,10 +1119,14 @@ impl<'a> Indexed<'a> {
                 if standing.holds() {
                     let latest =
                         question.versions[question.versions.partition_point(|&i| r.questions[i].at < before) - 1];
-                    holding.entry(&standing.latest.cell).or_default().push((name, latest));
+                    let cell = holding.entry(standing.latest.cell.clone()).or_default();
+                    cell.push((name.to_string(), latest));
                 }
             }
-            Since { named, holding }
+            Since {
+                named: named.into_iter().map(str::to_string).collect(),
+                holding,
+            }
         })
     }
 
@@ -1136,9 +1141,10 @@ impl<'a> Indexed<'a> {
                 let since = self.questions_since(before);
                 let mut held: Vec<(&str, usize)> = (kept.iter())
                     .map(|&i| (questions[i].name.as_str(), i))
-                    .filter(|(name, _)| !since.named.contains(name))
+                    .filter(|(name, _)| !since.named.contains(*name))
                     .collect();
-                held.extend(since.holding.get(cell).into_iter().flatten().copied());
+                let then = since.holding.get(cell).into_iter().flatten();
+                held.extend(then.map(|(name, i)| (name.as_str(), *i)));
                 held.sort();
                 held.into_iter().map(|(_, i)| i).collect()
             }
@@ -1187,44 +1193,46 @@ impl<'a> Indexed<'a> {
         self.index.did.get(&run).map_or(&[][..], list)
     }
 
-    /// The entries of one of the lists the index keeps of what the run asked and was given that are read, `entry`
-    /// giving the entry at a position of the records' list.
-    fn did_read<T: 'a>(
+    /// The positions of the entries of one of the lists the index keeps of what the run asked and was given that are
+    /// read, `at` giving the place of the entry at a position of the records' list.
+    fn did_read(
         &self,
         run: RunId,
         list: impl FnOnce(&'a RunDid) -> &'a [usize],
-        entry: impl Fn(usize) -> &'a T,
-        at: impl Fn(&T) -> Seq,
-    ) -> impl Iterator<Item = &'a T> + '_ {
+        at: impl Fn(usize) -> Seq,
+    ) -> &'a [usize] {
         let all = self.of_run(run, list);
-        let read = &all[..self.read_of(all, |&i| at(entry(i)))];
-        read.iter().map(move |&i| {
-            self.note();
-            entry(i)
-        })
+        &all[..self.read_of(all, |&i| at(i))]
     }
 
     /// The halts of the run, in the order of the list.
     pub(crate) fn halts_of(&self, run: RunId) -> impl Iterator<Item = &'a Halted> + '_ {
         let r = self.records;
-        self.did_read(run, |d| d.halts.as_slice(), move |i| &r.halted[i], |e: &Halted| e.at)
+        let read = self.did_read(run, |d| d.halts.as_slice(), |i| r.halted[i].at);
+        read.iter().map(move |&i| {
+            self.note();
+            &r.halted[i]
+        })
     }
 
     /// The versions put in to the run, in the order of the list.
     pub(crate) fn put_in_of(&self, run: RunId) -> impl Iterator<Item = &'a PutIn> + '_ {
         let r = self.records;
-        self.did_read(run, |d| d.put_in.as_slice(), move |i| &r.put_in[i], |e: &PutIn| e.at)
+        let read = self.did_read(run, |d| d.put_in.as_slice(), |i| r.put_in[i].at);
+        read.iter().map(move |&i| {
+            self.note();
+            &r.put_in[i]
+        })
     }
 
     /// The tellings of the run to hand in what it has, in the order of the list.
     pub(crate) fn hurried_of(&self, run: RunId) -> impl Iterator<Item = &'a Hurried> + '_ {
         let r = self.records;
-        self.did_read(
-            run,
-            |d| d.hurried.as_slice(),
-            move |i| &r.hurried[i],
-            |e: &Hurried| e.at,
-        )
+        let read = self.did_read(run, |d| d.hurried.as_slice(), |i| r.hurried[i].at);
+        read.iter().map(move |&i| {
+            self.note();
+            &r.hurried[i]
+        })
     }
 
     /// The latest version of the block the run was told of: the one it started from, or one put in to it since.
