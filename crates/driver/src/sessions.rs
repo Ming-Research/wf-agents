@@ -41,10 +41,8 @@
 //! document `data-and-context`, 15, 25).
 
 #[cfg(test)]
-use decide::CellId;
-#[cfg(test)]
 use decide::run::Failure;
-use decide::{Decision, Outsider, RunId, decide};
+use decide::{CellId, Decision, Outsider, RunId, decide};
 use engine::Event;
 use flow::agents::fill;
 use flow::{CellSpec, Compiled, Texts};
