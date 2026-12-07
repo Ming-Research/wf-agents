@@ -1447,7 +1447,7 @@ fn points_the_owner_ruled_on_are_new_to_no_cell_in_the_walk_in_the_points_told_a
                 count: 1,
             }),
         );
-        if told_new != Some(expected.clone()) {
+        if told_new != Some(expected) {
             failures.push(format!(
                 "the context: the research is told plan_review is new as {told_new:?} (last worked from, changed), \
                  where the points the owner ruled on are new to no cell: expected {expected:?}"
