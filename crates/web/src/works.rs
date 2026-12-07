@@ -1523,6 +1523,12 @@ pub struct Block {
     /// owner or the outside wrote one of them, or two cells did, or none holds anything: what the window reads of whom a
     /// section of the card is.
     pub writer: Option<String>,
+    /// How many lines its latest version that holds something has, counted as its file's `most_lines` counts them
+    /// ([`flow::lines`]), of a block whose file says the most lines a version holds: what a folded section of the card
+    /// says of it, beside that bound. None of any other block, where no version holds anything, or of a block given
+    /// alone, as on a page of its versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<u64>,
     pub versions: Vec<Version>,
 }
 
@@ -1620,6 +1626,14 @@ fn version_of(
     })
 }
 
+/// How many lines the latest of these versions of a block that holds something has, as `content` gives it by its place,
+/// counted as a block's `most_lines` counts them ([`flow::lines`]); none of a block whose file bounds no lines
+/// (`bounded`), or where no version holds anything.
+fn lines_of<'c>(bounded: bool, versions: &[Version], content: impl Fn(u64) -> Option<&'c str>) -> Option<u64> {
+    let latest = (versions.iter().rev()).find(|version| bounded && !version.empty)?;
+    content(latest.at).map(|text| flow::lines(text) as u64)
+}
+
 impl Block {
     /// The block of this name with these versions, in the order they were written: how many it has, how many hold
     /// something, and the one cell that wrote each of those, where one did.
@@ -1639,6 +1653,7 @@ impl Block {
             count: versions.len() as u64,
             held: holding.len() as u64,
             writer,
+            lines: None,
             versions,
         }
     }
@@ -4162,7 +4177,13 @@ impl WorkPage {
             let versions = (versions.iter())
                 .map(|version| version_of(kept, &told, block, versions, version))
                 .collect::<Result<Vec<Version>, Broken>>()?;
-            blocks.push(Block::of(block, versions));
+            let bounded = (kept.flow.blocks.get(block)).is_some_and(|declared| declared.most_lines.is_some());
+            let content = |at: u64| work.contents.get(&(block.clone(), Seq(at))).map(|content| &**content);
+            let lines = lines_of(bounded, &versions, content);
+            blocks.push(Block {
+                lines,
+                ..Block::of(block, versions)
+            });
         }
         let cells = (view.cells.iter())
             .map(|cell| {
@@ -10122,6 +10143,33 @@ pub(crate) mod tests {
         );
         let first = WordsPart::in_work(kept, &blocks, &block, Some(read[4]), 100).expect("the page is read");
         assert_eq!((first.versions.len(), first.earlier), (4, 0));
+    }
+
+    // The lines of a block are those of its latest version that holds something, counted as `most_lines` counts them,
+    // blank lines among them and the whitespace at the end cut; a block whose file bounds no lines, and one with no
+    // version that holds something, give none. Fails where an empty latest version is counted, or a block with no
+    // bound is.
+    #[test]
+    fn a_block_with_a_bound_of_lines_gives_the_lines_of_its_latest_version_that_holds_something() {
+        let at = |at: u64, empty: bool| Version {
+            at,
+            number: at,
+            time: at,
+            by: Writer::Outside,
+            meaning: Some(at),
+            value: None,
+            said_to: None,
+            chars: 1,
+            empty,
+            reply: false,
+            read: true,
+            taken: false,
+        };
+        let versions = [at(3, false), at(5, true)];
+        let content = |place: u64| (place == 3).then_some("one\n\nthree\n\n");
+        assert_eq!(lines_of(true, &versions, content), Some(3));
+        assert_eq!(lines_of(false, &versions, content), None);
+        assert_eq!(lines_of(true, &[at(5, true)], content), None);
     }
 
     // A block says how many of its versions hold something and the one cell that wrote them: the cell whose runs wrote

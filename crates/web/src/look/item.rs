@@ -341,7 +341,7 @@ fn card(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
 /// The other blocks: name, how many versions, the latest's size, who wrote it and when.
 fn blocks(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
     let entries = (page.blocks.iter())
-        .filter(|block| !page.outline.card.contains(&block.name))
+        .filter(|block| !page.outline.data().any(|datum| datum == block.name))
         .filter_map(|block| {
             let latest = block.versions.last()?;
             let line = said.text(
