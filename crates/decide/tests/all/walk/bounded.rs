@@ -7,7 +7,7 @@ use super::*;
 
 /// The work the test lives through: a plan, a build and its review, with a limit of two sends back, a side cell that runs
 /// only while a person says so, and the merge.
-fn work() -> World {
+pub(super) fn work() -> World {
     World::with_gate(vec![
         cell("plan", &["request"], &["plan"]),
         with_limit(2, cell("build", &["plan", "opinions"], &["code"])),
@@ -21,7 +21,7 @@ fn work() -> World {
 /// and given; questions asked, answered and withdrawn; a version put in; a cell sent back to its limit and let go on;
 /// a version handed in as changing nothing; and a run abandoned when its cell stopped applying. Every cell that a block
 /// runs deals with it before the work rests again.
-fn time_round(w: &mut World) {
+pub(super) fn time_round(w: &mut World) {
     w.person_writes("request");
     w.start("plan");
     w.fails("plan", "the round failed");

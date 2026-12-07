@@ -9,8 +9,11 @@
 //!
 //! The index's first part, [`Runs`], says where the runs are and what became of each, from five lists alone. A question
 //! about the runs and nothing else (whether a round is under way, whether the work began or ended, a cell's latest
-//! finish) builds that part alone and reads it through [`RunsRead`], the part of [`Indexed`] that reads the runs: the
-//! engine asks some of them for every work at every event, and building the whole index for them would read every list.
+//! finish) reads that part alone, through [`RunsRead`], the part of [`Indexed`] that reads the runs: the engine asks
+//! some of them for every work at every event.
+//!
+//! The index is kept with the records between readings ([`KeptIndex`], module `kept`), and each reading brings it up by
+//! the entries added since; [`Index::of`] builds it whole where it was not kept, or the records did not go on in order.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,8 +51,7 @@ pub(crate) struct Index {
 
 /// Where a work's runs are, and what became of each: their starts, rounds, returns, finishes and abandonings. It is the
 /// part of the index that says whether a run is open or under way, whether a cell has finished and where a work stands
-/// as a whole, and it is built alone ([`Runs::of`]) where nothing else is asked, so that a question about the runs
-/// reads only the five lists that answer it.
+/// as a whole, built from those five lists alone ([`Runs::of`]), and read alone by a question about the runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Runs {
     /// Every run any of the five lists names, by its name.

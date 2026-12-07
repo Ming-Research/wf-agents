@@ -331,7 +331,7 @@ pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
 #[doc(hidden)]
 pub fn decide_and_count(flow: &Flow, records: &Records, room: Room) -> (Decision, u64) {
     records.with_index(|index, checked, caught| {
-        if let Err(fault) = checked {
+        if let Err(fault) = checked.result() {
             return (Decision::Fault(fault.clone()), 0);
         }
         let walk = Walk::new(flow, Indexed::new(records, index));
@@ -531,6 +531,8 @@ pub fn stuck_blocks(
         dealt_with: Some(dealt_with.to_vec()),
         waits_for: None,
     });
+    // Whether a trial changed the finish's writes in place since the copy's index was last read.
+    let mut changed = false;
     let mut stalled = |extra: &[(&BlockId, Option<&str>)]| {
         let finish = with.finished.last_mut().expect("the finish added above");
         finish.writes.truncate(writes.len());
@@ -540,8 +542,12 @@ pub fn stuck_blocks(
             value: value.map(str::to_string),
             empty: false,
         }));
-        // The finish's writes are changed in place, which the index kept of the copy cannot see: it is read anew.
-        with.index = crate::KeptIndex::default();
+        // The finish's writes are changed in place after the first trial, which the index kept of the copy cannot see: it
+        // is read anew then.
+        if changed {
+            with.index = crate::KeptIndex::default();
+        }
+        changed = true;
         leaves_to_cells(&decide_in(flow, &with, Room::FREE))
     };
     if !stalled(&[]) {
@@ -775,7 +781,7 @@ pub fn reached(flow: &Flow, records: &Records, cells: &[CellId]) -> Option<CellI
         if let Some(run) = open.max_by_key(|r| r.started.at) {
             return Some(run.started.cell.clone());
         }
-        let decision = match checked.clone() {
+        let decision = match checked.result().clone() {
             Err(fault) => Decision::Fault(fault),
             Ok(()) => decide_on(&walk, Room::FREE),
         };
@@ -1035,12 +1041,18 @@ pub fn streaks_after(records: &Records, after: Option<Seq>) -> Vec<Streak> {
         let mut found = Vec::new();
         for cell in cells {
             let lets = ix.lettings_go(cell);
-            // The cell's runs that finished, back from the latest to the last before the place that was no such run,
-            // which ends whatever row came before it; then read in the order they finished, as the whole rows are.
+            // The cell's runs that finished, back from the latest to the last before the place that was no such run, or
+            // that a letting go parts from the run after it, either of which ends whatever row came before it; then read
+            // in the order they finished, as the whole rows are.
             let mut back: Vec<Fin<'_>> = Vec::new();
             let mut stop: Option<Fin<'_>> = None;
+            // The stretch of lettings go the run's start is in.
+            let stretch_of = |run: &Fin<'_>| lets.partition_point(|at| *at < run.run.started.at);
             for run in ix.finished_of(cell).rev() {
-                if !later(run.finish.at) && !asks_only(&ix, &run) {
+                // A run in an earlier stretch than the run after it ends whatever row came before it too: the runs after
+                // a letting go are counted apart.
+                let parted = back.last().is_some_and(|after| stretch_of(&run) != stretch_of(after));
+                if !later(run.finish.at) && (parted || !asks_only(&ix, &run)) {
                     stop = Some(run);
                     break;
                 }

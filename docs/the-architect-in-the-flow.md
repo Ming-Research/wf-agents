@@ -366,8 +366,16 @@ is given are in the data's table above; the page's are in part 2.
 
 - The work's records: the engine reads a work's records through an index kept with them, which each reading brings up
   by the entries added since and checks for those alone (decision
-  the-deciding-code-reads-the-records-through-a-kept-index). A copy of the records up to a past place, as what a round
-  was told as it began, is still indexed whole.
+  the-deciding-code-reads-the-records-through-a-kept-index). What still reads the whole records on the engine's paths,
+  each to be brought to the kept index:
+  - a copy of the records up to a past place, indexed whole: what a round was told as it began (`decide::told`), the
+    versions a round is given (crate `carry`, the context manager) and the turn's stretches;
+  - the trial of which blocks a return leaves out (`decide::stuck_blocks`), at every agent's finish: a copy of the
+    records, an index brought up by a copy of the kept one or built anew at each later trial, and runs found by a scan;
+  - what a block says now, as a round comes back (`says_now`, `says_already` and `told_of` in crate `engine`), which
+    reads every version of every block, and every start and version put in;
+  - the engine's tally of runs and calls (`Tally::of` in crate `engine`), a pass over every run, round, return, call
+    and result as what is under way and what is to be done are worked out.
 - The run guard's history: what each round of the work adds to the history of the lines, and what the work spent in
   all, is worked out once as the round comes back and kept, not read again from every round at each step (decision
   a-rounds-history-is-worked-out-once-as-it-ends). What is kept grows by a few entries for each round, in memory, for as

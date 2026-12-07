@@ -131,7 +131,7 @@ pub fn view_in(flow: &Flow, records: &Records, room: Room) -> View {
             })
             .collect();
         // The records that are no work's are shown all the same, and what they decide is their fault.
-        let decision = match checked.clone() {
+        let decision = match checked.result().clone() {
             Err(fault) => Decision::Fault(fault),
             Ok(()) => decide_on(&walk, room),
         };

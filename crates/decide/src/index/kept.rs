@@ -4,12 +4,13 @@
 //!
 //! The index brought up so is the index built anew from the whole records ([`Index::of`]), and what its check finds is
 //! what the whole check finds ([`check`]): where the new entries are not those of a work that went on in order, it is
-//! built anew instead. Built with debug assertions, as the tests are, each index brought up is held to the one built
-//! anew.
+//! built anew instead. The check is worked out only for a reading that asks for it ([`Checked`]), and then kept, so
+//! that a reading of the runs alone pays for no check. Built with debug assertions, as the tests are, the index of
+//! every reading is held to the one built anew, and its check, where it has one, to the whole check.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use super::{
     BlockAt, FinishAt, Index, RunAt, RunDid, VersionAt, WriteAt, cell_mut, check, put_in_fault, raise, told_of,
@@ -87,8 +88,9 @@ struct Kept {
     lists: [ListRead; LISTS],
     /// The latest place of the entries read.
     latest: Option<Seq>,
-    /// What checking the records read found ([`check`]).
-    checked: Result<(), RecordFault>,
+    /// What checking the records read found ([`check`]), once a reading asked for it: kept as the index is brought up,
+    /// the new entries being checked alone, and worked out anew only where it was not.
+    checked: OnceLock<Result<(), RecordFault>>,
     /// Of each cell, the calls whose results its runs that finished were given: what it is owed no longer.
     given: BTreeMap<CellId, BTreeSet<HaltId>>,
     /// The cell each question that holds the work holds it at, by the question's name.
@@ -156,14 +158,34 @@ fn tails(r: &Records, read: &[ListRead; LISTS]) -> [Tail; LISTS] {
     ]
 }
 
+/// What checking the records finds, worked out the first time a reading asks for it ([`check`]).
+pub(crate) struct Checked<'a> {
+    kept: &'a OnceLock<Result<(), RecordFault>>,
+    records: &'a Records,
+    index: &'a Index,
+}
+
+impl Checked<'_> {
+    /// The first fault of the records, or none.
+    pub(crate) fn result(&self) -> &Result<(), RecordFault> {
+        self.kept.get_or_init(|| check(self.records, self.index))
+    }
+}
+
 impl Records {
     /// Reads the records through their index, brought up to them first: `read` is given the index, what checking the
-    /// records found, and how many entries bringing the index up read, those added since it was last read, or every
-    /// entry where it was built anew. The index is taken out while `read` runs, so a reading within it builds its own.
-    pub(crate) fn with_index<T>(&self, read: impl FnOnce(&Index, &Result<(), RecordFault>, u64) -> T) -> T {
+    /// records finds ([`Checked`]), and how many entries bringing the index up read, those added since it was last read,
+    /// or every entry where it was built anew. The index is taken out while `read` runs, so a reading within it builds
+    /// its own.
+    pub(crate) fn with_index<T>(&self, read: impl FnOnce(&Index, &Checked<'_>, u64) -> T) -> T {
         let taken = self.index.slot().take();
         let (kept, caught) = brought_up(taken, self);
-        let out = read(&kept.index, &kept.checked, caught);
+        let checked = Checked {
+            kept: &kept.checked,
+            records: self,
+            index: &kept.index,
+        };
+        let out = read(&kept.index, &checked, caught);
         *self.index.slot() = Some(kept);
         out
     }
@@ -193,29 +215,46 @@ impl Records {
     }
 }
 
-/// The index taken out of the records brought up to them: by the entries added since it was read, where it was kept,
-/// nothing in what it read was at fault, and the new entries let it ([`Kept::catch_up`]); built anew otherwise. With
-/// how many entries it read.
+/// The index taken out of the records brought up to them, with how many entries it read: as it is, with no copy made,
+/// where nothing was added since it was read; brought up by the entries added, where nothing it read was found at fault
+/// and the new entries let it ([`Kept::catch_up`]); built anew otherwise. Built with debug assertions, the index is held
+/// to the one built anew whatever was added, so that an entry changed in place with nothing added is seen too.
 fn brought_up(taken: Option<Arc<Kept>>, records: &Records) -> (Arc<Kept>, u64) {
-    if let Some(mut kept) = taken
-        && kept.checked.is_ok()
-    {
-        let tails = tails(records, &kept.lists);
-        if let Some(read) = Arc::make_mut(&mut kept).catch_up(records, &tails) {
-            if cfg!(debug_assertions) && read > 0 {
-                let anew = Index::of(records);
-                assert!(
-                    kept.index == anew,
-                    "the index brought up to the records differs from the index built anew from them"
-                );
-                assert!(
-                    kept.checked == check(records, &anew),
-                    "the check of the entries added differs from the check of the whole records"
-                );
+    let (kept, read) = match taken {
+        Some(kept) => {
+            let tails = tails(records, &kept.lists);
+            match kept.added(&tails) {
+                Some((0, _)) => (kept, 0),
+                Some(added) if !kept.checked.get().is_some_and(Result::is_err) => {
+                    let mut kept = kept;
+                    match Arc::make_mut(&mut kept).catch_up(records, &tails, added) {
+                        Some(read) => (kept, read),
+                        None => anew(records),
+                    }
+                }
+                _ => anew(records),
             }
-            return (kept, read);
+        }
+        None => anew(records),
+    };
+    if cfg!(debug_assertions) {
+        let whole = Index::of(records);
+        assert!(
+            kept.index == whole,
+            "the index brought up to the records differs from the index built anew from them"
+        );
+        if let Some(checked) = kept.checked.get() {
+            assert!(
+                *checked == check(records, &whole),
+                "the check kept of the records differs from the check of the whole records"
+            );
         }
     }
+    (kept, read)
+}
+
+/// The index of the records built anew, with how many entries it read: every one.
+fn anew(records: &Records) -> (Arc<Kept>, u64) {
     let kept = Kept::of(records);
     let read: u64 = kept.lists.iter().map(|list| list.len as u64).sum();
     (Arc::new(kept), read)
@@ -225,7 +264,6 @@ impl Kept {
     /// The index of the records built anew from all of them.
     fn of(records: &Records) -> Kept {
         let index = Index::of(records);
-        let checked = check(records, &index);
         let mut given: BTreeMap<CellId, BTreeSet<HaltId>> = BTreeMap::new();
         for at in index.runs.runs.values() {
             let (Some(start), Some(_)) = (at.start, at.finish) else {
@@ -252,20 +290,17 @@ impl Kept {
             index,
             lists,
             latest: records.entry_places().max(),
-            checked,
+            checked: OnceLock::new(),
             given,
             holding,
         }
     }
 
-    /// Brings the index up to the records by the entries after those read, `tails` saying where each list stands, and
-    /// checks those entries; how many it read. None, the index being then half brought up and to be built anew, where
-    /// the entries are not those of a work that went on in order, or are at fault, which the whole check then names: a
-    /// list that no longer goes on from its last entry read, an entry placed at or before one read before or before
-    /// the one before it in its list, two entries at one place, a run started twice or named before it started, a run
-    /// finished twice or finished and abandoned, a version put in to or a return of a run that finished before, and
-    /// any fault of the new entries.
-    fn catch_up(&mut self, records: &Records, tails: &[Tail; LISTS]) -> Option<u64> {
+    /// How many entries were added to the records since the index was read, `tails` saying where each list stands, and
+    /// the latest place among them; none where the lists do not go on from where they were read in order: a list that
+    /// no longer goes on from its last entry read, an entry placed at or before one read before or before the one
+    /// before it in its list, or two entries at one place.
+    fn added(&self, tails: &[Tail; LISTS]) -> Option<(u64, Option<Seq>)> {
         let mut places: BTreeSet<Seq> = BTreeSet::new();
         let mut read = 0u64;
         for (reach, tail) in self.lists.iter().zip(tails) {
@@ -281,9 +316,21 @@ impl Kept {
             }
             read += tail.places.len() as u64;
         }
-        if read == 0 {
-            return Some(0);
-        }
+        Some((read, places.last().copied()))
+    }
+
+    /// Brings the index up to the records by the entries `added` after those read ([`Kept::added`]), `tails` saying
+    /// where each list stands, and checks those entries; how many it read. A check kept of the records read stands for
+    /// the records with the new entries, which are checked alone. None, the index being then half brought up and to be
+    /// built anew, where the entries are not those of a work that went on in order, or are at fault, which the whole
+    /// check then names: a run started twice or named before it started, a run finished twice or finished and
+    /// abandoned, a version put in to or a return of a run that finished before, and any fault of the new entries.
+    fn catch_up(
+        &mut self,
+        records: &Records,
+        tails: &[Tail; LISTS],
+        (read, latest): (u64, Option<Seq>),
+    ) -> Option<u64> {
         let from: [usize; LISTS] = self.lists.map(|list| list.len);
         let r = records;
         let Kept {
@@ -594,7 +641,7 @@ impl Kept {
                 reach.last = Some(last);
             }
         }
-        self.latest = self.latest.max(places.last().copied());
+        self.latest = self.latest.max(latest);
         Some(read)
     }
 }
