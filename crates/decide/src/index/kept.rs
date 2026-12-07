@@ -210,6 +210,8 @@ impl Records {
     fn first_start(&self, index: &Index, checked: &Checked<'_>, run: RunId) -> Option<&Started> {
         match checked.result() {
             Ok(()) => Some(&self.started[index.runs.runs.get(&run)?.start?]),
+            // default: records at fault may start a run twice, and the first start is the one the engine reads; the
+            // fault is the check's to name, and nothing here hides it.
             Err(_) => self.started.iter().find(|s| s.run == run),
         }
     }
