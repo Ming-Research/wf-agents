@@ -1432,7 +1432,7 @@ mod tests {
                     let account = (work.ran.iter().rev())
                         .find(|ran| ran.run == started.run && ran.round == i + 1)
                         .and_then(|ran| ran.on.account.clone());
-                    let back = work.back.get(&(started.run, i + 1)).map(|back| Back::clone(back));
+                    let back = work.back.get(&(started.run, i + 1)).map(|back| (**back).clone());
                     rounds.push(Plain {
                         work: *number,
                         run: started.run,

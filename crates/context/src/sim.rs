@@ -410,7 +410,7 @@ impl Sim {
             .get(&(BlockId::from(block), at))
             // default: the simulated work is a stand-in the tests and the search build, and it keeps content only for
             // the versions they give; the engine's own `manager::content` refuses a version with no content.
-            .map_or("", |c| &**c)
+            .map_or("", |c| &c[..])
     }
 }
 

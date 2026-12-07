@@ -401,7 +401,7 @@ fn latest_main<'a>(member: &Member<'a>) -> Option<&'a str> {
     let (_, text) = (member.work.contents)
         .range((block.clone(), Seq(0))..=(block.clone(), Seq(u64::MAX)))
         .next_back()?;
-    Some(&**text)
+    Some(&text[..])
 }
 
 /// When the red that goes on now began, from the spans of time in which a test failed, each from its first failure to

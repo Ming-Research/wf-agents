@@ -45,12 +45,12 @@ impl Work {
     /// from the store again (module [`crate::made_again`]), or where the version it gave is one the work keeps no
     /// content of.
     pub fn result_text(&self, call: HaltId) -> Option<Cow<'_, str>> {
-        let result = self.results.get(&call)?;
+        let result: &str = self.results.get(&call)?;
         let of_version = matches!(self.halts.get(&call), Some(Halt::Asked(Ask::Tool { name, .. })) if name == VERSION);
         match of_version.then(|| Gave::read(result)).flatten() {
-            Some(Gave::Version { block, at }) => (self.contents.get(&(block, at))).map(|c| Cow::Borrowed(&**c)),
+            Some(Gave::Version { block, at }) => (self.contents.get(&(block, at))).map(|c| Cow::Borrowed(&c[..])),
             Some(Gave::Said(said)) => Some(Cow::Owned(said)),
-            None => Some(Cow::Borrowed(&**result)),
+            None => Some(Cow::Borrowed(result)),
         }
     }
 }

@@ -116,7 +116,7 @@ pub(crate) fn adopted(flow: &Compiled, work: &Work, run: RunId, words: &Adopt) -
     };
     let (number, option) = (number.to_string(), taken.option.to_string());
     let places = [
-        ("text", &**text),
+        ("text", &text[..]),
         ("question", answer.question.as_str()),
         ("version", number.as_str()),
         ("option", option.as_str()),

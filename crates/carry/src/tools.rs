@@ -285,14 +285,14 @@ pub fn given(work: &work::Work, tools: &BTreeMap<String, Tool>, dir: &Path) -> B
             if name == VERSION {
                 return None;
             }
-            let result = work.results.get(call)?;
+            let result: &str = work.results.get(call)?;
             let tool = tools.get(name);
             let file = file_of(dir, *call).display().to_string();
             let given = match tool.and_then(|t| t.given_bytes) {
                 Some(bytes) if name == QUERY => Querying::cut(result.trim_end(), input, bytes, &file),
                 _ => {
                     let shown = shortened(result, tool);
-                    let each_cut = shown != &**result;
+                    let each_cut = shown != result;
                     cut(
                         &shown,
                         result.len(),
@@ -352,8 +352,8 @@ pub fn wholes<'a>(work: &'a work::Work, tools: &BTreeMap<String, Tool>, dir: &Pa
             let work::Halt::Asked(work::Ask::Tool { name, .. }) = asked else {
                 return None;
             };
-            let result = (name != VERSION).then(|| work.results.get(call)).flatten()?;
-            is_cut(name, result, tools.get(name)).then(|| (file_of(dir, *call), &**result))
+            let result: &str = (name != VERSION).then(|| work.results.get(call)).flatten()?;
+            is_cut(name, result, tools.get(name)).then(|| (file_of(dir, *call), result))
         })
         .collect()
 }

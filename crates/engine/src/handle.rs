@@ -1835,7 +1835,7 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
     };
     let rounds = (0..began(work, run))
         .map(|i| run::Round {
-            returned: work.back.get(&(run, i + 1)).map(|b| returned(i, &**b)),
+            returned: work.back.get(&(run, i + 1)).map(|b| returned(i, b)),
             // What the round after it was told it was sent back for (`Given::SentBack`), which is what the returns after
             // it complete.
             sent_back: match work.given.get(&(run, i + 2)) {

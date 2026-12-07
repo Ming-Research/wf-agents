@@ -598,7 +598,7 @@ pub fn named_items(flow: &Compiled, work: &Work, run: RunId, number: usize) -> B
 /// the work keeps no content of is left as it is: a round is not given one.
 pub fn with_items(work: &Work, given_as: &mut Changes, items: &BTreeMap<(BlockId, Seq), String>) {
     for (version, item) in items {
-        let given = (given_as.get(version).map(String::as_str)).or_else(|| work.contents.get(version).map(|c| &**c));
+        let given = (given_as.get(version).map(String::as_str)).or_else(|| work.contents.get(version).map(|c| &c[..]));
         let Some(given) = given else {
             continue;
         };
