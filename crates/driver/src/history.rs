@@ -306,6 +306,8 @@ struct ListsRead {
     finished: ListRead,
     let_go: ListRead,
     done: ListRead,
+    held: ListRead,
+    pauses: ListRead,
     abandoned: ListRead,
     written: ListRead,
 }
@@ -439,8 +441,39 @@ pub struct Tally {
     finished: BTreeMap<CellId, Finished>,
     /// The runs whose finish was read, each counted once.
     finished_runs: BTreeSet<RunId>,
+    /// What ran and what held the work, kept so that a stretch of its time is read from its start ([`Ran`]).
+    ran: Ran,
     /// Each version of a block, by the place it was written at: what a version an entry names is checked against.
     versions: BTreeSet<(decide::BlockId, decide::Seq)>,
+}
+
+/// What a work's records give of what ran and what the engine held back for the host, kept in the terms a reading of a
+/// stretch of its time finds by halving: the rounds under way, each call's run and place and the first place it had its
+/// result, the calls with no result yet, the holds of each call, the rounds of acts the host kept from running whose
+/// run has begun no round since, and whether the work's moments keep the order of their times and its pauses the order
+/// of their places (crate `time`, `Waits::since`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Ran {
+    pub(crate) open_rounds: BTreeSet<(RunId, usize)>,
+    pub(crate) made: BTreeMap<decide::HaltId, (RunId, decide::Seq)>,
+    pub(crate) done: BTreeMap<decide::HaltId, decide::Seq>,
+    pub(crate) open_calls: BTreeSet<decide::HaltId>,
+    pub(crate) holds: BTreeMap<decide::HaltId, Vec<(decide::HaltId, decide::records::Obstacle)>>,
+    pub(crate) held_waiting: BTreeSet<(RunId, usize)>,
+    /// The time of the latest moment read, and whether every moment read came at or after the one before it.
+    last_moment: Option<work::Time>,
+    moments_unordered: bool,
+    /// The place of the latest pause read, and whether every pause read came after the one before it.
+    last_pause: Option<decide::Seq>,
+    pauses_unordered: bool,
+}
+
+impl Ran {
+    /// Whether the work's moments keep the order of their times, and its pauses the order of their places: what a
+    /// reading by halving needs of them.
+    pub(crate) fn ordered(&self) -> bool {
+        !self.moments_unordered && !self.pauses_unordered
+    }
 }
 
 /// What a work's rounds that came back, its keep-warm pings and its forks took in all, each apart.
@@ -600,6 +633,43 @@ impl Tally {
         self.sent_back
     }
 
+    /// What ran and what held the work, kept in the order of places ([`Ran`]).
+    pub(crate) fn ran(&self) -> &Ran {
+        &self.ran
+    }
+
+    /// The cell of the run, as its first start says.
+    pub(crate) fn cell(&self, run: RunId) -> Option<&CellId> {
+        self.cells.get(&run)
+    }
+
+    /// Whether a try of a round of the run was recorded.
+    pub fn tried(&self, run: RunId) -> bool {
+        (self.tries.range((run, 0)..=(run, usize::MAX))).next().is_some()
+    }
+
+    /// The number of the round of the run that is at this position of the list of rounds.
+    pub(crate) fn number_of(&self, run: RunId, position: usize) -> Option<usize> {
+        let began = self.began.get(&run)?;
+        began.binary_search_by_key(&position, |(i, _)| *i).ok().map(|i| i + 1)
+    }
+
+    /// The number of the round of the run that came back at this place.
+    pub(crate) fn number_returned_at(&self, run: RunId, at: decide::Seq) -> Option<usize> {
+        let returns = self.returns.get(&run)?;
+        returns.binary_search(&at).ok().map(|i| i + 1)
+    }
+
+    /// Where the round of this number of the run began.
+    pub(crate) fn began_at(&self, run: RunId, number: usize) -> Option<decide::Seq> {
+        Some(self.began.get(&run)?.get(number.checked_sub(1)?)?.1)
+    }
+
+    /// Where the round of this number of the run came back.
+    pub(crate) fn returned_at(&self, run: RunId, number: usize) -> Option<decide::Seq> {
+        self.returns.get(&run)?.get(number.checked_sub(1)?).copied()
+    }
+
     /// The runs of this cell, by the cell as each run started, that finished: how many, and the latest; none where none
     /// did.
     pub fn finished(&self, cell: &CellId) -> Option<Finished> {
@@ -663,6 +733,8 @@ impl Tally {
             && m.finished.goes_on(&r.finished, |e| e.at)
             && m.let_go.goes_on(&r.let_go, |e| e.at)
             && m.done.goes_on(&r.done, |e| e.at)
+            && m.held.goes_on(&r.held, |e| e.at)
+            && m.pauses.goes_on(&r.pauses, |e| e.at)
             && m.abandoned.goes_on(&r.abandoned, |e| e.at)
             && m.written.goes_on(&r.written, |e| e.at)
     }
@@ -696,10 +768,13 @@ impl Tally {
             &r.finished[m.finished.len..],
             &r.let_go[m.let_go.len..],
         );
-        // The results of the calls, the runs abandoned and the versions written from outside a run, which the faults
-        // the summary is refused with are read from.
-        let (done, abandoned, written) = (
+        // The results of the calls, the holds the engine made for the host and the pauses, which what ran and what held
+        // the work in a stretch of time are read by; and the runs abandoned and the versions written from outside a
+        // run, which the faults the summary is refused with are read from.
+        let (done, held, pauses, abandoned, written) = (
             &r.done[m.done.len..],
+            &r.held[m.held.len..],
+            &r.pauses[m.pauses.len..],
             &r.abandoned[m.abandoned.len..],
             &r.written[m.written.len..],
         );
@@ -716,6 +791,8 @@ impl Tally {
             .chain(finished.iter().map(|e| e.at))
             .chain(let_go.iter().map(|e| e.at))
             .chain(done.iter().map(|e| e.at))
+            .chain(held.iter().map(|e| e.at))
+            .chain(pauses.iter().map(|e| e.at))
             .chain(abandoned.iter().map(|e| e.at))
             .chain(written.iter().map(|e| e.at))
             .collect();
@@ -734,6 +811,9 @@ impl Tally {
             let began = self.began.entry(round.run).or_default();
             began.push((first + i, round.at));
             let number = began.len();
+            self.ran.open_rounds.insert((round.run, number));
+            // The run's round before, which the host kept from running, waited no longer once this one began.
+            self.ran.held_waiting.remove(&(round.run, number - 1));
             // What a round is given is recorded in the step that begins it.
             self.check_round(work, round.run, number, round.at);
             if self.returns.get(&round.run).is_some_and(|ends| ends.len() >= number) {
@@ -744,6 +824,19 @@ impl Tally {
             let ends = self.returns.entry(ended.run).or_default();
             ends.push(ended.at);
             let number = ends.len();
+            self.ran.open_rounds.remove(&(ended.run, number));
+            let held_back = matches!(
+                work.back.get(&(ended.run, number)),
+                Some(Back::Failed {
+                    failure: Failure::Held,
+                    hindrance: Some(_),
+                    ..
+                })
+            );
+            // A round the host kept from running waits until its run begins the next, which may have begun already.
+            if held_back && self.began.get(&ended.run).is_none_or(|began| began.len() <= number) {
+                self.ran.held_waiting.insert((ended.run, number));
+            }
             // The engine records a round's spend with its return.
             if let Some(spent) = work.spent.get(&(ended.run, number)) {
                 self.spent += spent.took.usd_micros;
@@ -766,6 +859,27 @@ impl Tally {
         }
         for s in started {
             self.cells.entry(s.run).or_insert_with(|| s.cell.clone());
+        }
+        for h in halted {
+            self.ran.made.entry(h.halt).or_insert((h.run, h.at));
+            if !self.ran.done.contains_key(&h.halt) {
+                self.ran.open_calls.insert(h.halt);
+            }
+        }
+        for d in done {
+            self.ran.done.entry(d.halt).or_insert(d.at);
+            self.ran.open_calls.remove(&d.halt);
+        }
+        for h in held {
+            self.ran.holds.entry(h.halt).or_default().push((h.wait, h.obstacle));
+        }
+        for moment in moments {
+            self.ran.moments_unordered |= self.ran.last_moment.is_some_and(|last| moment.at < last);
+            self.ran.last_moment = Some(moment.at);
+        }
+        for pause in pauses {
+            self.ran.pauses_unordered |= self.ran.last_pause.is_some_and(|last| pause.at <= last);
+            self.ran.last_pause = Some(pause.at);
         }
         // Each run's first finish, by the cell it started as.
         for f in finished {
@@ -843,6 +957,8 @@ impl Tally {
             finished: ListRead::of(&r.finished, |e| e.at),
             let_go: ListRead::of(&r.let_go, |e| e.at),
             done: ListRead::of(&r.done, |e| e.at),
+            held: ListRead::of(&r.held, |e| e.at),
+            pauses: ListRead::of(&r.pauses, |e| e.at),
             abandoned: ListRead::of(&r.abandoned, |e| e.at),
             written: ListRead::of(&r.written, |e| e.at),
         };

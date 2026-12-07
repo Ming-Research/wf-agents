@@ -32,3 +32,7 @@ The engine works out a work's usage: its totals over the work's life, its time a
 ### decision a-works-summary-reads-its-whole-life-from-the-tally
 A work's summary reads what covers its whole life, what it spent, its rounds sent back and each cell's runs that finished, from what the driver keeps as the work's records grow, not from every run.
 - replaced: The summary working these out from every run, round and call beside the rounds at each change of the work was on main; the owner changed it, because the summary is read again at every change, and the work of a project's root never ends.
+
+### decision a-bar-of-a-work-that-never-ends-is-read-from-its-span
+The bar of a work that never ends reads what ran and what the engine held back for the host from the start of its span on, through what the driver keeps of the work as its records grow.
+- replaced: The bar reading every round, call, hold and moment of the work at each change of it was on main; the owner changed it, because the bar is read again at every change, and the work of a project's root never ends.
