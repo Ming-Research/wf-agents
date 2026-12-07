@@ -337,10 +337,23 @@ fn cells(compiled: Option<&Compiled>, reading: Option<&Reading>, work: &Work) ->
         .collect()
 }
 
+thread_local! {
+    /// How many calls this thread asked of whether they were withdrawn by reading the records whole ([`withdrawn`]):
+    /// what a test of a reading that must not read every call and result for each call counts.
+    static WITHDRAWN_READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many calls this thread asked of whether they were withdrawn so far ([`WITHDRAWN_READ`]).
+#[doc(hidden)]
+pub fn withdrawn_read() -> u64 {
+    WITHDRAWN_READ.with(std::cell::Cell::get)
+}
+
 /// Whether the call was withdrawn, as the records tell: its run was abandoned, or its work's item cancelled and not
 /// reopened since, or ended as merged outside the engine, before it had its result, or by now where it has none.
 /// Whatever it then had came of the withdrawal.
 pub fn withdrawn(work: &Work, call: HaltId) -> bool {
+    WITHDRAWN_READ.with(|read| read.set(read.get() + 1));
     let r = &work.records;
     let Some(called) = r.halted.iter().find(|called| called.halt == call) else {
         return false;

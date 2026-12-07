@@ -233,7 +233,7 @@ pub fn ran_since(work: &Work, tally: &Tally, model: &dyn Fn(RunId) -> bool, now:
 #[allow(clippy::type_complexity)]
 pub fn reaching(work: &Work, tally: &Tally, since: Time) -> Option<(BTreeSet<(RunId, usize)>, BTreeSet<HaltId>)> {
     let r = &work.records;
-    if !(tally.ordered() && r.orderly()) {
+    if !read_from_a_time(work, tally) {
         return None;
     }
     let kept = tally.ran();
@@ -270,6 +270,14 @@ pub fn reaching(work: &Work, tally: &Tally, since: Time) -> Option<(BTreeSet<(Ru
     rounds.extend(kept.open_rounds.iter().copied());
     calls.extend(kept.open_calls.iter().copied());
     Some((rounds, calls))
+}
+
+/// Whether the work can be read from a time on, its lists found by halving: its records' lists are in the order of their
+/// places ([`decide::Records::orderly`]), so that the first round in the list of rounds is the first that began, and its
+/// moments and pauses in the order of their times and places ([`Tally::ordered`]). The one guard of every reading from a
+/// time on: a work that cannot be is read whole.
+pub fn read_from_a_time(work: &Work, tally: &Tally) -> bool {
+    tally.ordered() && work.records.orderly()
 }
 
 /// What ran from `since` on ([`ran_since`]), and what the engine held back for the host that ended at or after it, as
@@ -674,7 +682,8 @@ impl<'a> Waits<'a> {
     /// at a time at or after `since` is what [`Waits::new`] gives. Its span begins where the work's time does, at its
     /// first letting on or its first round; it ends where the last of what ran from `since` on ended, or at `since`
     /// where nothing ran from then on, the last of what ran having ended before. A work whose moments or pauses do not
-    /// keep their order is read whole.
+    /// keep their order, or whose records' lists do not keep the order of their places ([`read_from_a_time`]), is read
+    /// whole.
     #[allow(clippy::too_many_arguments)]
     pub fn since(
         kept: Kept<'a>,
@@ -686,7 +695,7 @@ impl<'a> Waits<'a> {
         now: Time,
         since: Time,
     ) -> Waits<'a> {
-        if !tally.ran().ordered() {
+        if !read_from_a_time(kept.work, tally) {
             return Waits::new(kept, spans, stops, outside, turns, now);
         }
         let (flow, work) = (kept.flow, kept.work);
@@ -2937,6 +2946,18 @@ mod tests {
                 went: Went::Model,
             }]
         );
+        // The waits read from the time on begin where the work's first round did, run 2's at 3000, though run 1's is
+        // listed first, and say what the whole reading says between the two rounds.
+        let flow = flow();
+        with_kept(&flow, &work, |kept| {
+            let mut since = Waits::since(*kept, &tally, &[], &[], &[], Vec::new(), now, since);
+            let mut whole = Waits::new(*kept, &[], &[], &[], Vec::new(), now);
+            assert_eq!((since.from, since.until), (Some(Time(3_000)), Some(Time(9_000))));
+            assert_eq!((since.from, since.until), (whole.from, whole.until));
+            for at in [2_000, 4_500, 6_000, 8_500] {
+                assert_eq!(since.at(Time(at)), whole.at(Time(at)), "at {at}");
+            }
+        });
     }
 
     // What the work waited for at a time from `since` on is the same read from `since` as read whole: a work whose round

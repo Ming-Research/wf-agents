@@ -3400,9 +3400,10 @@ impl<'a> TimeOf<'a> {
         let tried = |run: RunId| tally.tried(run);
         // default: `Item::of` gives a work whose summary cannot be worked out as `Now::Broken` with the reason.
         let end = work.moments.last().map_or(now, |moment| moment.at);
-        // A reading from a time on finds where it begins by halving the moments, which needs them in the order of their
-        // times: a work whose moments are out of that order is read whole.
-        let since = since.filter(|_| tally.ordered());
+        // A reading from a time on finds where it begins by halving the moments and the lists of what ran, and takes the
+        // first round listed for the first that began: a work whose moments or lists are out of their order is read
+        // whole.
+        let since = since.filter(|_| driver::time::read_from_a_time(work, tally));
         let stretches = match since {
             Some(since) => driver::time::ran_since(work, tally, &tried, end, since),
             None => driver::time::ran(work, &tried, end),
@@ -8277,6 +8278,66 @@ pub(crate) mod tests {
         let whole = read(None);
         assert_eq!(whole.1, Some(0));
         assert_eq!(read(Some(Time(2200))), whole);
+    }
+
+    // A work on an earlier version of its flow whose records' lists are out of the order of their places, its moments in
+    // order, is read whole, though a span is asked for: the round of run 1, at places 8 and 9, is listed before run 2's,
+    // at 3 and 4, so the first round listed is not the first that began, and halving the lists would miss run 1's.
+    // Fails where such a work is read from the span's start: its time would begin at 8 s, not 3 s.
+    #[test]
+    fn a_work_on_an_earlier_version_whose_lists_are_out_of_order_is_read_whole() {
+        use decide::{Returned, Round, Started};
+        use work::Moment;
+
+        let flow = flow();
+        let mut work = Work::default();
+        work.moments = (1..=10)
+            .map(|place| Moment {
+                from: Seq(place),
+                at: Time(1_000 * place),
+                launch: None,
+            })
+            .collect();
+        let r = &mut work.records;
+        for (run, started) in [(1, 1), (2, 2)] {
+            r.started.push(Started {
+                run: RunId(run),
+                cell: "write".into(),
+                at: Seq(started),
+                because: Vec::new(),
+                basis: BTreeMap::new(),
+            });
+        }
+        for (run, began, returned) in [(1, 8), (2, 3)].map(|(run, began)| (run, began, began + 1)) {
+            r.rounds.push(Round {
+                run: RunId(run),
+                at: Seq(began),
+            });
+            r.returned.push(Returned {
+                run: RunId(run),
+                at: Seq(returned),
+                calls_line: None,
+            });
+        }
+        assert!(!work.records.orderly());
+        let stored = Stored::new(&flow.name);
+        let on = earlier(flow::Outline::of(&flow));
+        let kept = stored.kept(&flow, &on, &work);
+        let tally = tally_of(kept);
+        let all = HeldAll {
+            retired: Vec::new(),
+            stops: Vec::new(),
+            outside: Vec::new(),
+            turns: Vec::new(),
+        };
+        let read = |since: Option<Time>| {
+            let went = TimeOf::of(kept, &all, &tally, Time(20_000), since);
+            let ran: Vec<Stretch> = went.ran().into_iter().copied().collect();
+            (ran, went.from(), went.until())
+        };
+        let whole = read(None);
+        assert_eq!(whole.1, Some(3_000));
+        assert_eq!(read(Some(Time(5_000))), whole);
     }
 
     /// A flow none of whose cells ends a work, as none of a project's architect's does: a writer alone.

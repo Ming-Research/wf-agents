@@ -513,8 +513,17 @@ fn carried_on(
             }
         }
     }
-    let taking = carried_spans(kept, tally, taking, read.latest, true)?;
-    let running = carried_spans(kept, tally, running, read.latest, false)?;
+    let carried = (
+        carried_spans(kept, tally, taking, read.latest, true)?,
+        carried_spans(kept, tally, running, read.latest, false)?,
+    );
+    let (taking, running) = match carried {
+        (Some(taking), Some(running)) => (taking, running),
+        // A work on a version not kept has none: the version does not tell which of its cells takes a slot.
+        _ if kept.on.outline().is_none() => (None, None),
+        // Stretches that cannot be carried on are worked out from every run, once for both.
+        _ => held_slots(kept, &crate::works::runs(kept, tally)?),
+    };
     Ok((runs, placed, taking, running))
 }
 
@@ -527,6 +536,7 @@ fn placed_of(runs: &[PartRun]) -> BTreeMap<u64, usize> {
 /// was abandoned or the work is withdrawn (`withdrawn`); and its rounds, each with the model its last try ran on, as the
 /// driver keeps the tries of each round.
 fn part_run(kept: Kept<'_>, tally: &Tally, run: &Run, withdrawn: bool) -> PartRun {
+    count_detail_read(1);
     let abandoned = tally.detail().abandoned.contains_key(&RunId(run.run));
     PartRun {
         run: run.run,
@@ -545,6 +555,7 @@ fn part_run(kept: Kept<'_>, tally: &Tally, run: &Run, withdrawn: bool) -> PartRu
             .collect(),
         rounds: (run.rounds.iter())
             .map(|round| {
+                count_detail_read(1);
                 let tries = tally.detail().tries.get(&(RunId(run.run), round.number));
                 let model = tries
                     .and_then(|tries| tries.last())
@@ -572,24 +583,22 @@ fn part_run(kept: Kept<'_>, tally: &Tally, run: &Run, withdrawn: bool) -> PartRu
 /// The stretches the work held a slot in (`agents`), or ran in, carried on from those of the part before: all but the
 /// last stay, as each ended before anything added since began, and the last is worked out again with every round and
 /// call that reaches into it, from its start on; where the part before had none, from the time of its latest moment on.
-/// Read so only where the records can be read from a time on ([`driver::time::reaching`]); else from every run. None
-/// where the version the work is on is not known.
+/// Read so only where the records can be read from a time on ([`driver::time::reaching`]), and the version the work is
+/// on is known; else none, for its caller to work them out from every run.
 fn carried_spans(
     kept: Kept<'_>,
     tally: &Tally,
     before: Spans,
     latest: Option<Time>,
     agents: bool,
-) -> Result<Spans, Broken> {
+) -> Result<Option<Spans>, Broken> {
     let Some(mut spans) = before.filter(|_| kept.on.outline().is_some()) else {
-        let (taking, running) = held_slots(kept, &runs(kept, tally)?);
-        return Ok(if agents { taking } else { running });
+        return Ok(None);
     };
     // default: with no stretch before and no moment read, everything reaches into the stretch from the first time.
     let since = (spans.pop().map(|(from, _)| Time(from))).or(latest).unwrap_or(Time(0));
     let Some((rounds, calls)) = driver::time::reaching(kept.work, tally, since) else {
-        let (taking, running) = held_slots(kept, &runs(kept, tally)?);
-        return Ok(if agents { taking } else { running });
+        return Ok(None);
     };
     count_detail_read(rounds.len() + calls.len());
     let work = kept.work;
@@ -616,7 +625,7 @@ fn carried_spans(
     }
     reach.retain(|(_, until)| until.is_none_or(|until| until >= since.0));
     spans.extend(joined(reach));
-    Ok(Some(spans))
+    Ok(Some(Some(spans)))
 }
 
 /// What a work stopped for, in order, from what it kept as it ended where it kept it since it was last reopened, else
@@ -983,6 +992,16 @@ mod tests {
                 .push(decide::Abandoned { run: RunId(run), at });
         }
 
+        /// A process the call left behind is stopped.
+        fn left(&mut self, call: u64) {
+            let at = self.next();
+            self.work.left_behind.push(work::LeftBehind {
+                at,
+                of: work::Left::Call { call: HaltId(call) },
+                processes: 1,
+            });
+        }
+
         /// A keep-warm ping of the writer's line, or a fork of the run's first round.
         fn beside(&mut self, fork: Option<u64>) {
             let at = self.next();
@@ -1009,8 +1028,8 @@ mod tests {
 
     /// A work of the plain writer through a round, a call that has its result, a round sent back, a failed round tried
     /// again, a ping and a fork, two runs under way at once (the writer's and the merge's), a call that has its result
-    /// after its run finished, an abandoned run with a call that has none, a cancel and a reopen, and a reading of the
-    /// records, as a reopen onto a version that renumbered the cells adds one.
+    /// after its run finished and leaves a process behind after its result, an abandoned run with a call that has none, a
+    /// cancel and a reopen, and a reading of the records, as a reopen onto a version that renumbered the cells adds one.
     fn build_steps() -> Vec<BuildStep> {
         vec![
             Box::new(|b: &mut Built| b.start(1, "write")),
@@ -1034,6 +1053,7 @@ mod tests {
             Box::new(|b: &mut Built| b.back(2, false)),
             Box::new(|b: &mut Built| b.finish(2)),
             Box::new(|b: &mut Built| b.done(101)),
+            Box::new(|b: &mut Built| b.left(101)),
             Box::new(|b: &mut Built| b.finish(3)),
             Box::new(|b: &mut Built| b.start(4, "write")),
             Box::new(|b: &mut Built| b.round(4, "opus")),
@@ -1117,6 +1137,7 @@ mod tests {
             (carried.runs.iter().flat_map(|run| &run.calls)).any(|call| call.withdrawn),
             "the abandoned run's call is withdrawn"
         );
+        assert_eq!(carried.left_behind.len(), 1, "the process left after its call's result");
         let at = 1_000 * built.place;
         let merged = part_at(&built.work, Some(Ending::Merged(at)), at, Some(carried));
         let whole = part_at(&built.work, Some(Ending::Merged(at)), at, None);
@@ -1140,9 +1161,12 @@ mod tests {
     }
 
     // One more run of a long work, its part carried on from the part before, reads as many entries with 200 runs before it
-    // as with 20, and no run of the work whole: the entries added, the run they touch and what reaches into the last
-    // stretch it held a slot and ran in. The calls beside the rounds are still read whole, in one pass. Fails where the
-    // part carried on reads every run, or reads more of a longer work.
+    // as with 20, and no run of the work whole: the entries added, the run they touch, its rounds' tries and whether its
+    // call with no result is withdrawn, and what reaches into the last stretch it held a slot and ran in. The calls
+    // beside the rounds are still read whole, in one pass. No call is asked of whether it is withdrawn from every call
+    // and result, and a try of an earlier run changed after the part before is not read: the runs the entries added do
+    // not touch are not read again. Fails where the part carried on reads every run, every try, every call for each
+    // call with no result, or more of a longer work.
     #[test]
     fn one_more_run_carried_on_reads_as_much_of_a_long_work_as_of_a_short_one() {
         let visited = |runs: u64| {
@@ -1153,9 +1177,15 @@ mod tests {
             built.call(runs + 1, 1_000 + runs + 1);
             let now = 1_000 * built.place + 500;
             let whole_reads = crate::works::WHOLE_READS.with(std::cell::Cell::get);
+            let withdrawn_read = driver::judged::withdrawn_read();
             let read = crate::works::DETAIL_READ.with(std::cell::Cell::get);
-            let carried = part_at(&built.work, None, now, Some(before));
+            let carried = part_at(&built.work, None, now, Some(before.clone()));
             let read = crate::works::DETAIL_READ.with(std::cell::Cell::get) - read;
+            assert_eq!(
+                driver::judged::withdrawn_read(),
+                withdrawn_read,
+                "no call is read against every call"
+            );
             // The calls beside the rounds are still read whole, one pass, until they are read by index too.
             assert_eq!(
                 crate::works::WHOLE_READS.with(std::cell::Cell::get) - whole_reads,
@@ -1163,6 +1193,13 @@ mod tests {
                 "no run is read whole"
             );
             assert_eq!(compared(&carried), compared(&part_at(&built.work, None, now, None)));
+            // A try of the first run, changed after the part before, is not read again: the first run is untouched.
+            built.work.ran[0].on.model = "changed".to_string();
+            let again = part_at(&built.work, None, now, Some(before));
+            assert_eq!(
+                format!("{:?}", again.runs[0].rounds[0].on),
+                format!("{:?}", carried.runs[0].rounds[0].on)
+            );
             read
         };
         assert_eq!(visited(20), visited(200));
