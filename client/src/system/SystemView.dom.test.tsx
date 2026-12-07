@@ -15,6 +15,7 @@ import type { Spent } from '../works-api';
 import { FIXTURES, type ProjectSpent, type SystemSource, SystemSourceContext } from './api';
 import { fixtureAccounts, fixtureSettings, fixtureSystem, fixtureUnderWay } from './fixtures';
 import { STANDING_WORDS, standingOf } from './standing';
+import { SPAN_EVERY_MS } from './paced';
 import { SystemView } from './SystemView';
 
 let unmounts: (() => void)[] = [];
@@ -579,18 +580,42 @@ describe('the System view', () => {
     expect(texts(part(quiet.container, 'Now'), 'dt').filter((dt) => dt.startsWith('Nightly'))).toEqual([]);
   });
 
-  it('reads the span again when the stream says the engine read a nightly workflow, and not the engine', async () => {
-    const s = sources();
-    draw(<SystemView period="week" />, s);
-    await settle();
-    const read = s.asked.length;
-    const quiet = { works: [], items: false, copies: false, accounts: false, observations: false };
-    act(() => s.changed({ ...quiet, nightly: true }));
-    await settle();
-    expect(s.asked.length).toBe(read + 1);
-    act(() => s.changed(quiet));
-    await settle();
-    expect(s.asked.length, 'a change that says nothing of the nightly workflows or a work reads nothing').toBe(read + 1);
+  // Reference: decision the-system-view-reads-its-span-at-most-once-a-minute. A read of the span took the engine 132 ms
+  // on average, and the view read it up to 51 times in a minute (research/system-read-measured.md). Fails where each
+  // change reads the span, where a change is left unread, or where the stream opening again waits.
+  it('reads the span again at most once a minute as works change or a nightly workflow is read, and at once as the stream opens again', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    try {
+      const pass = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      const s = sources();
+      draw(<SystemView period="week" />, s);
+      await pass(0);
+      const read = s.asked.length;
+      const quiet = { works: [], items: false, copies: false, accounts: false, observations: false };
+      for (let i = 0; i < 10; i += 1) {
+        act(() => s.changed({ ...quiet, works: [41] }));
+        await pass(5_000);
+      }
+      expect(s.asked.length, 'ten changes in under a minute read nothing yet').toBe(read);
+      await pass(SPAN_EVERY_MS - 50_000);
+      expect(s.asked.length, 'and once a minute after the read before').toBe(read + 1);
+      // A change that says nothing of the works or the nightly workflows reads nothing.
+      act(() => s.changed({ ...quiet, copies: true }));
+      await pass(SPAN_EVERY_MS);
+      expect(s.asked.length).toBe(read + 1);
+      // A nightly workflow read a minute or more after the read before reads the span at once.
+      act(() => s.changed({ ...quiet, nightly: true }));
+      await pass(0);
+      expect(s.asked.length).toBe(read + 2);
+      act(() => s.opened());
+      await pass(0);
+      expect(s.asked.length).toBe(read + 3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says no rest of a round, and nothing of a stop, while no stop stands', async () => {
@@ -755,13 +780,6 @@ describe('the System view', () => {
       ['4 weeks', null],
       ['All time', 'true'],
     ]);
-    const before = s.asked.length;
-    act(() => s.changed({ works: [41], items: false, copies: false, accounts: false, observations: false }));
-    await settle();
-    expect(s.asked.length).toBe(before + 1);
-    act(() => s.changed({ works: [], items: false, copies: true, accounts: false, observations: false }));
-    await settle();
-    expect(s.asked.length).toBe(before + 1);
   });
 
   it("cuts the week anew once Monday's midnight has passed, and reads the span then", async () => {
@@ -886,20 +904,20 @@ describe('the System view', () => {
     await settle();
     expect(s.goingRead.count).toBe(2);
     expect(s.asked.length, 'what the span holds is not read again for it').toBe(read);
-    // A change of a work reads the span and not what the rounds have come to.
+    // A change of a work does not read what the rounds have come to; the span it reads within a minute (the test above).
     act(() => s.changed({ ...only, works: [41], going: false }));
     await settle();
     expect(s.goingRead.count).toBe(2);
-    expect(s.asked.length).toBe(read + 1);
+    expect(s.asked.length).toBe(read);
     // One that says both is for both.
     act(() => s.changed({ ...only, works: [41] }));
     await settle();
     expect(s.goingRead.count).toBe(3);
-    expect(s.asked.length).toBe(read + 2);
-    // The stream opening again, when changes may have been missed, reads it too.
+    // The stream opening again, when changes may have been missed, reads it too, and the span at once.
     act(() => s.opened());
     await settle();
     expect(s.goingRead.count).toBe(4);
+    expect(s.asked.length).toBe(read + 1);
     // Hidden, the view is told nothing; shown again, it reads once what it missed.
     render(<SystemView period="week" active={false} />);
     await settle();

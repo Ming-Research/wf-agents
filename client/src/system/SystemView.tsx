@@ -79,6 +79,7 @@ import {
   nextWeekStart,
   weekStarts,
 } from './standing';
+import { SPAN_EVERY_MS, usePaced } from './paced';
 
 const SPANS: { value: Period; name: string; href: string; title: string }[] = [
   { value: 'week', name: 'This week', href: hashOf({ view: 'system', period: 'week' }), title: "From this week's Monday" },
@@ -129,24 +130,27 @@ export function SystemView({ period, active = true }: { period: Period; active?:
   useGoings(going.read, active);
   // The span the view is over is the one the owner last picked, kept in the browser for an address that names none.
   useEffect(() => write(CHOICE_KEYS.systemPeriod, period), [period]);
-  const readSpan = span.read;
+  // The span is read again at most once a minute as changes come, at once as the view is shown again, the page is seen
+  // again or the stream of changes opens again, and at a week's start; while the view is hidden a change reads nothing
+  // of it until it is shown.
+  const spanPaced = usePaced(span.read, SPAN_EVERY_MS, active);
   useEffect(() => {
     const now = Date.now();
-    const timer = window.setTimeout(readSpan, nextWeekStart(now) - now);
+    const timer = window.setTimeout(() => spanPaced.runNow(), nextWeekStart(now) - now);
     return () => window.clearTimeout(timer);
-  }, [readSpan, span.value]);
+  }, [spanPaced, span.value]);
   const readAll = useCallback(() => {
     engine.read();
     copies.read();
-    span.read();
-  }, [engine, copies, span]);
+    spanPaced.runNow();
+  }, [engine, copies, spanPaced]);
   useChanges((changed) => {
     if (changed.copies) copies.read();
     if (changed.items || changed.works.length > 0) {
       engine.read();
-      span.read();
+      spanPaced.ask();
     } else if (changed.nightly === true) {
-      span.read();
+      spanPaced.ask();
     }
   }, readAll);
 
