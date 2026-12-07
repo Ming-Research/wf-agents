@@ -3340,9 +3340,10 @@ mod tests {
     }
 
     // The runs that did something are kept in the order of each one's latest doing, a call of the tool `act` or a finish
-    // that wrote a version holding something: a run that only read, one that wrote an empty version and a call of
-    // another tool are no doings; a run under way that acts again moves to the end; and the latest change moves with each
-    // doing and with the end of a run that did something. Caught up entry by entry, the tally equals the reading of the
+    // that wrote a version holding something: a run that only read, one that wrote an empty version, one abandoned
+    // having done nothing and a call of another tool are no doings; a run under way that acts again moves to the end;
+    // and the latest change moves with each doing and with the end of a run that did something, never with the end of
+    // one that did nothing. Caught up entry by entry, the tally equals the reading of the
     // whole at every step, and so does a tally caught up once, as when the driver holds the work anew. Fails where the
     // list is ordered by the order the catch-up reads its lists in, a run stands twice, or an end is missed.
     #[test]
@@ -3386,6 +3387,14 @@ mod tests {
             "after runs that did something and nothing",
         );
         assert_eq!(tally.detail().did, [(decide::Seq(2), RunId(1))]);
+        // Run 1's finish moved the latest change, and the ends of runs 2 and 3, which did nothing, did not.
+        let finished = |grown: &Grown, run: u64| {
+            (grown.work.records.finished.iter())
+                .find(|finish| finish.run == RunId(run))
+                .expect("the run finished")
+                .at
+        };
+        assert_eq!(tally.detail().did_changed, Some(finished(&grown, 1)));
         // Run 4 acts, run 5 writes something, then run 4 acts again and is abandoned.
         grown.start(4, "keep");
         calls(&mut grown, 4, crate::batch::ACT);
@@ -3404,6 +3413,19 @@ mod tests {
         let did: Vec<RunId> = tally.detail().did.iter().map(|(_, run)| *run).collect();
         assert_eq!(did, [RunId(1), RunId(5), RunId(4)]);
         let abandoned = (grown.work.records.abandoned.last()).expect("run 4 was abandoned").at;
+        assert_eq!(tally.detail().did_changed, Some(abandoned));
+        // Run 6 is abandoned having done nothing: it is in no list, and moves nothing.
+        grown.start(6, "keep");
+        grown.abandon(6);
+        agrees(
+            &mut tally,
+            &grown.work,
+            "1",
+            &now,
+            "after a run that did nothing was abandoned",
+        );
+        let did: Vec<RunId> = tally.detail().did.iter().map(|(_, run)| *run).collect();
+        assert_eq!(did, [RunId(1), RunId(5), RunId(4)]);
         assert_eq!(tally.detail().did_changed, Some(abandoned));
         // Caught up once, as when the driver holds the work anew, it reads the same.
         let mut once = Tally::default();

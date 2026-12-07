@@ -75,7 +75,7 @@ mod tests;
 #[path = "../build_support/migrations.rs"]
 mod migrations_build;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
@@ -172,6 +172,15 @@ pub struct MachineHold {
     /// Whether the engine saw, while the measurement was under way on a machine the installation names engine-only, a
     /// runner busy with a job that is none of the measurement's run.
     pub disturbed: bool,
+}
+
+/// What came of a batch of the tool `act` the engine answered, kept under the call that asked for it (the tables
+/// `act_batches` and `act_adds`): whether it was made, and the number each add of it gave its item, in the order of the
+/// adds, none of a batch refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BatchOutcome {
+    pub made: bool,
+    pub adds: Vec<ItemNumber>,
 }
 
 /// A batch of the tool `act` that asked to close pull requests of its project's repository, kept with the batch in its
@@ -374,6 +383,18 @@ fn read_only(path: &Path) -> Result<Connection, Fault> {
 
 /// The name of the copy of a database that [`Store::read_accounts`] migrates in the directory it is given.
 const MIGRATED_COPY: &str = "store-to-migrate.sqlite";
+
+/// Keeps whether the batch a work's call asked for was made.
+const BATCH_KEPT: &str = "INSERT INTO act_batches (work, call, made) VALUES (?1, ?2, ?3)";
+
+/// Keeps the item the nth add of the batch a work's call asked for gave.
+const ADD_KEPT: &str = "INSERT INTO act_adds (work, call, n, item) VALUES (?1, ?2, ?3, ?4)";
+
+/// Whether the batch a work's call asked for was made, where the store kept it.
+const BATCH_MADE: &str = "SELECT made FROM act_batches WHERE work = ?1 AND call = ?2";
+
+/// The items the adds of the batch a work's call asked for gave, in the order of the adds.
+const BATCH_ADDS: &str = "SELECT item FROM act_adds WHERE work = ?1 AND call = ?2 ORDER BY n";
 
 /// Why the store did not do what it was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -750,14 +771,14 @@ pub trait Storage {
     /// earliest first, each with its closes in the order asked; none in a store that never kept one.
     fn pull_closings(&self) -> Result<Vec<PullClosing>, Fault>;
 
-    /// Keeps the number each add of a batch of the tool `act` gave its item, in the order of the adds, under the call
-    /// `call` of the work `work` that asked for the batch, in one transaction, which joins a scope that is open: kept
-    /// with the batch, so that what it added is known by its call. The same call kept already is refused.
-    fn keep_adds(&mut self, work: WorkNumber, call: HaltId, items: &[ItemNumber]) -> Result<(), Fault>;
+    /// Keeps what came of a batch of the tool `act` the engine answered, under the call `call` of the work `work` that
+    /// asked for it, in one transaction, which joins a scope that is open: kept with the batch made, or with the
+    /// answer of one refused, so that what it did is known by its call. The same call kept already is refused.
+    fn keep_batch_outcome(&mut self, work: WorkNumber, call: HaltId, outcome: &BatchOutcome) -> Result<(), Fault>;
 
-    /// The number each add of the batch the call asked for gave its item, in the order of the adds; none of a batch that
-    /// added nothing or was refused, and none of one kept before the store kept these.
-    fn adds_of(&self, work: WorkNumber, call: HaltId) -> Result<Vec<ItemNumber>, Fault>;
+    /// What came of each batch the work's calls `calls` asked for, by the call, read in one read of the store, each by
+    /// the primary keys; a call whose batch was answered before the store kept these, or was not answered, has none.
+    fn batch_outcomes(&self, work: WorkNumber, calls: &[HaltId]) -> Result<BTreeMap<HaltId, BatchOutcome>, Fault>;
 }
 
 /// How long a connection of the store's waits for another that holds the file before it gives up.
@@ -1434,26 +1455,35 @@ impl Storage for Store {
         })
     }
 
-    fn keep_adds(&mut self, work: WorkNumber, call: HaltId, items: &[ItemNumber]) -> Result<(), Fault> {
+    fn keep_batch_outcome(&mut self, work: WorkNumber, call: HaltId, outcome: &BatchOutcome) -> Result<(), Fault> {
         self.write(|db| {
-            for (n, item) in (1u64..).zip(items) {
-                execute(
-                    db,
-                    "INSERT INTO act_adds (work, call, n, item) VALUES (?1, ?2, ?3, ?4)",
-                    rusqlite::params![work.0, call.0, n, item.0],
-                )?;
+            execute(
+                db,
+                BATCH_KEPT,
+                rusqlite::params![work.0, call.0, i64::from(outcome.made)],
+            )?;
+            for (n, item) in (1u64..).zip(&outcome.adds) {
+                execute(db, ADD_KEPT, rusqlite::params![work.0, call.0, n, item.0])?;
             }
             Ok(())
         })
     }
 
-    fn adds_of(&self, work: WorkNumber, call: HaltId) -> Result<Vec<ItemNumber>, Fault> {
-        let mut query = cached(
-            &self.db,
-            "SELECT item FROM act_adds WHERE work = ?1 AND call = ?2 ORDER BY n",
-        )?;
-        let rows = query.query_map(rusqlite::params![work.0, call.0], |row| Ok(ItemNumber(row.get(0)?)))?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    fn batch_outcomes(&self, work: WorkNumber, calls: &[HaltId]) -> Result<BTreeMap<HaltId, BatchOutcome>, Fault> {
+        let mut outcomes = BTreeMap::new();
+        for call in calls {
+            let made: Option<i64> = cached(&self.db, BATCH_MADE)?
+                .query_row(rusqlite::params![work.0, call.0], |row| row.get(0))
+                .optional()?;
+            let Some(made) = made else {
+                continue;
+            };
+            let mut query = cached(&self.db, BATCH_ADDS)?;
+            let rows = query.query_map(rusqlite::params![work.0, call.0], |row| Ok(ItemNumber(row.get(0)?)))?;
+            let adds = rows.collect::<Result<Vec<_>, _>>()?;
+            outcomes.insert(*call, BatchOutcome { made: made == 1, adds });
+        }
+        Ok(outcomes)
     }
 
     fn pull_closings(&self) -> Result<Vec<PullClosing>, Fault> {

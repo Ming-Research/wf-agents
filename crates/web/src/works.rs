@@ -2836,6 +2836,22 @@ pub struct Refusal {
     pub kept: Option<bool>,
 }
 
+/// What a work's summary says of what the work did, where its card shows it (`@did`): the place of its latest change,
+/// and the part as new where its latest doing stands after what the owner read of an item they follow; neither where
+/// the card does not show it, so that no other work's summary changes.
+pub(crate) fn did_of(kept: &Kept<'_>, detail: &driver::history::Detail) -> (Option<u64>, Option<Region>) {
+    let card = driver::news::card_of(kept);
+    let did = flow::CardPart::Did;
+    if !card.contains(&flow::CardEntry::Part(did)) {
+        return (None, None);
+    }
+    let latest = detail.did.last().map(|(at, _)| *at);
+    let new = driver::news::part_is_new(kept.work, &card, did, latest).then(|| Region::Part {
+        part: did.name().trim_start_matches(flow::CardPart::MARK).to_string(),
+    });
+    (detail.did_changed.map(|at| at.0), new)
+}
+
 /// What a work's records name and the work does not hold, in words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Broken(pub String);
@@ -3144,14 +3160,7 @@ impl Summary {
             .collect();
         let ahead = QuestionPage::ahead(&QuestionPage::all(&kept)?, &waits);
         let news = driver::news::of_work(&kept);
-        // What the work did, where its card shows it: where its latest change is, and whether its latest doing is new.
-        let card = driver::news::card_of(&kept);
-        let did = flow::CardPart::Did;
-        let shows_did = card.contains(&flow::CardEntry::Part(did));
-        let detail = tally.detail();
-        let did_changed = (detail.did_changed).filter(|_| shows_did).map(|at| at.0);
-        let latest_doing = detail.did.last().map(|(at, _)| *at);
-        let did_new = driver::news::part_is_new(work, &card, did, latest_doing);
+        let (did_changed, did_new) = did_of(&kept, tally.detail());
         let state = State::of(&now, &waits, &cells);
         let drawn = bar(kept, &every.held, tally, when);
         Ok(Summary {
@@ -3169,11 +3178,7 @@ impl Summary {
             waits,
             ahead,
             followed: news.followed,
-            news: (news.sections.iter().map(Region::section))
-                .chain(did_new.then(|| Region::Part {
-                    part: did.name().trim_start_matches(flow::CardPart::MARK).to_string(),
-                }))
-                .collect(),
+            news: (news.sections.iter().map(Region::section)).chain(did_new).collect(),
             unread_messages: (news.unread.iter())
                 .map(|heard| Region::message(heard, &work.records))
                 .collect::<Result<Vec<_>, _>>()?,

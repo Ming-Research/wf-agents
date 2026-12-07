@@ -280,19 +280,19 @@ pub struct FlowFile {
 /// card names it by [`CardPart::MARK`] and a word, and names no other part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CardPart {
+    /// What the work did: its runs that did something, newest first, each with what woke it and what it did.
+    Did,
     /// What the work does now: the round under way and what it deals with, or what the work waits for.
     Now,
     /// The rounds the work ran, each with what it did.
     Rounds,
-    /// What the work did: its runs that did something, newest first, each with what woke it and what it did.
-    Did,
     /// The item's talk between the owner and the architect.
     Talk,
 }
 
 impl CardPart {
     /// Every part, in the order of their names.
-    pub const ALL: [CardPart; 4] = [CardPart::Now, CardPart::Rounds, CardPart::Did, CardPart::Talk];
+    pub const ALL: [CardPart; 4] = [CardPart::Did, CardPart::Now, CardPart::Rounds, CardPart::Talk];
 
     /// What a name on the card begins with where it names a part: one that begins with it is read as a part, never as
     /// a datum.

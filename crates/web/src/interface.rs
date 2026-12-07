@@ -551,17 +551,21 @@ async fn did(
         Ok(Some(Ok(Some(part)))) => part,
         other => return found(other, number, format!("There is no work {number}.")),
     };
-    for (item, message, text) in part.talks() {
-        let item = store::ItemNumber(item);
-        // A message the talk does not hold is said by its item and number alone, with no words.
-        match talks.message(item, message).await {
-            Ok(said) => *text = said.map(|said| crate::did::Cut::of(&said, crate::did::TEXT_CHARS)),
-            Err(fault) => {
-                let words =
-                    format!("It cannot be shown: message {message} of the talk of {item} cannot be read: {fault}.");
-                return fail(StatusCode::INTERNAL_SERVER_ERROR, words);
-            }
+    // The messages the talks' entries of the page name, read in one read of the talks.
+    let asked: Vec<(store::ItemNumber, u64)> = (part.talks())
+        .map(|(item, message, _)| (store::ItemNumber(item), message))
+        .collect();
+    let said = match talks.messages(asked).await {
+        Ok(said) => said,
+        Err(fault) => {
+            let words = format!("It cannot be shown: the messages of the talks it names cannot be read: {fault}.");
+            return fail(StatusCode::INTERNAL_SERVER_ERROR, words);
         }
+    };
+    for (item, message, text) in part.talks() {
+        // A message the talk does not hold is said by its item and number alone, with no words.
+        let text_said = said.get(&(store::ItemNumber(item), message));
+        *text = text_said.map(|said| crate::did::Cut::of(said, crate::did::TEXT_CHARS));
     }
     Json(part).into_response()
 }
