@@ -7,7 +7,7 @@ use super::*;
 
 /// The work the test lives through: a plan, a build and its review, with a limit of two sends back, a side cell that runs
 /// only while a person says so, and the merge.
-fn work() -> World {
+pub(super) fn work() -> World {
     World::with_gate(vec![
         cell("plan", &["request"], &["plan"]),
         with_limit(2, cell("build", &["plan", "opinions"], &["code"])),
@@ -21,7 +21,7 @@ fn work() -> World {
 /// and given; questions asked, answered and withdrawn; a version put in; a cell sent back to its limit and let go on;
 /// a version handed in as changing nothing; and a run abandoned when its cell stopped applying. Every cell that a block
 /// runs deals with it before the work rests again.
-fn time_round(w: &mut World) {
+pub(super) fn time_round(w: &mut World) {
     w.person_writes("request");
     w.start("plan");
     w.fails("plan", "the round failed");
@@ -83,7 +83,8 @@ fn time_round(w: &mut World) {
 /// whole history so far, so building it takes time in the square of the times round (50 took about a second).
 const TIMES: usize = 8;
 
-/// What the work decides after these last steps, and how many entries the walk read to decide it.
+/// What the work decides after these last steps, and how many entries were read to decide it: those the index kept
+/// with the records was brought up by, and those the walk read through it.
 fn decided_after(w: &World, last: fn(&mut World)) -> (Decision, u64) {
     let mut w = w.clone();
     last(&mut w);

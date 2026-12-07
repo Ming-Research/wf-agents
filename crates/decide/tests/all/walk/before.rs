@@ -16,7 +16,7 @@ use super::*;
 /// letting on; a cancel; a question the finished run asked and the owner's answer to it; the release of what the work
 /// held; a round told to hand in what it has; a call held until a wait of the engine's; a reopen; the end of the
 /// work's item as merged outside the engine; and a merge request and its answer.
-fn every_kind() -> Records {
+pub(super) fn every_kind() -> Records {
     let (a, b) = (RunId(1), RunId(2));
     Records {
         started: vec![
@@ -198,6 +198,7 @@ fn every_kind() -> Records {
             pull: 559,
             why: Some("done in a session".to_string()),
         }],
+        index: decide::KeptIndex::default(),
     }
 }
 
@@ -266,7 +267,10 @@ fn reversed(r: &Records) -> Records {
         read_marks,
         merge_sent,
         merge_settled,
+        index,
     } = &mut r;
+    // Every entry is moved in place: the index kept of the records read before reads them anew.
+    *index = decide::KeptIndex::default();
     started.reverse();
     rounds.reverse();
     returned.reverse();

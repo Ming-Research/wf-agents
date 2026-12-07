@@ -78,7 +78,7 @@ pub fn followed<'a>(records: &'a Records, answer: &Answer, about: &[Option<Seq>]
 }
 
 /// Where the entries of one question are in the lists of the records.
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Entries {
     /// Its versions, by their positions, in the order of the list.
     pub(crate) versions: Vec<usize>,
@@ -89,6 +89,35 @@ pub(crate) struct Entries {
 }
 
 impl Entries {
+    /// A question first asked by its version at this position of the list.
+    pub(crate) fn first(i: usize) -> Entries {
+        Entries {
+            versions: vec![i],
+            latest: i,
+            answer: None,
+        }
+    }
+
+    /// Takes in its version at this position of the list, which is its latest where it is at a later place than the
+    /// latest so far: an answer to an earlier version is then no answer to it.
+    pub(crate) fn version(&mut self, i: usize, records: &Records) {
+        self.versions.push(i);
+        if records.questions[i].at > records.questions[self.latest].at {
+            self.latest = i;
+            self.answer = None;
+        }
+    }
+
+    /// Takes in the answer at this position of the list, where it answers its latest version and is at a place no
+    /// earlier than the answer it has.
+    pub(crate) fn answered(&mut self, i: usize, records: &Records) {
+        let a = &records.answers[i];
+        let to_latest = records.questions[self.latest].at == a.version;
+        if to_latest && self.answer.is_none_or(|j| a.at >= records.answers[j].at) {
+            self.answer = Some(i);
+        }
+    }
+
     /// The question as it stands, read from the records these positions are in.
     pub(crate) fn standing<'a>(&self, records: &'a Records) -> Standing<'a> {
         Standing {
@@ -104,29 +133,15 @@ pub(crate) fn entries(records: &Records) -> BTreeMap<&str, Entries> {
     let mut entries: BTreeMap<&str, Entries> = BTreeMap::new();
     for (i, q) in records.questions.iter().enumerate() {
         match entries.get_mut(q.name.as_str()) {
-            Some(question) => {
-                question.versions.push(i);
-                if q.at > records.questions[question.latest].at {
-                    question.latest = i;
-                }
-            }
+            Some(question) => question.version(i, records),
             None => {
-                let question = Entries {
-                    versions: vec![i],
-                    latest: i,
-                    answer: None,
-                };
-                entries.insert(q.name.as_str(), question);
+                entries.insert(q.name.as_str(), Entries::first(i));
             }
         }
     }
     for (i, a) in records.answers.iter().enumerate() {
-        let Some(question) = entries.get_mut(a.question.as_str()) else {
-            continue;
-        };
-        let to_latest = records.questions[question.latest].at == a.version;
-        if to_latest && question.answer.is_none_or(|j| a.at >= records.answers[j].at) {
-            question.answer = Some(i);
+        if let Some(question) = entries.get_mut(a.question.as_str()) {
+            question.answered(i, records);
         }
     }
     entries

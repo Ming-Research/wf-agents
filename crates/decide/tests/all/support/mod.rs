@@ -345,6 +345,8 @@ impl World {
             samples: 30,
             whole_flow,
         });
+        // The entry is changed in place, which the index kept of the records cannot see: it is read anew.
+        self.records.index = decide::KeptIndex::default();
     }
 
     /// The round under way of the cell's run ends, and its run rests at a call: one the engine makes (`None`), as a
@@ -467,6 +469,8 @@ impl World {
         let at = self.run(cell, writes);
         let finished = (self.records.finished.iter_mut()).find(|f| f.at == at);
         finished.expect("the run finished").waits_for = Some(block.into());
+        // The entry is changed in place, which the index kept of the records cannot see: it is read anew.
+        self.records.index = decide::KeptIndex::default();
         at
     }
 

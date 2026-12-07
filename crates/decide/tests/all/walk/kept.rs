@@ -1,0 +1,287 @@
+//! The index kept with the records between readings: a reading through it gives what the same reading through an
+//! index built anew gives, at every place of a work, of works that went on in order and of records at fault, and after
+//! a reading that renames entries in place. Built with debug assertions, as the tests are, every reading also holds the
+//! kept index to the one built anew, and its check to the whole check.
+
+use decide::{Answered, Finished, Halted, KeptIndex, Reading, Records, Room, decide_in, streaks, told, view};
+
+use super::*;
+
+/// Every entry of the records, as the number of its list, its position there and its place, in the order of their
+/// places; at one place, in the order of the lists.
+fn entries(r: &Records) -> Vec<(usize, usize, Seq)> {
+    let lists: [Vec<Seq>; 24] = [
+        r.started.iter().map(|e| e.at).collect(),
+        r.rounds.iter().map(|e| e.at).collect(),
+        r.returned.iter().map(|e| e.at).collect(),
+        r.halted.iter().map(|e| e.at).collect(),
+        r.done.iter().map(|e| e.at).collect(),
+        r.held.iter().map(|e| e.at).collect(),
+        r.finished.iter().map(|e| e.at).collect(),
+        r.abandoned.iter().map(|e| e.at).collect(),
+        r.put_in.iter().map(|e| e.at).collect(),
+        r.hurried.iter().map(|e| e.at).collect(),
+        r.written.iter().map(|e| e.at).collect(),
+        r.questions.iter().map(|e| e.at).collect(),
+        r.answers.iter().map(|e| e.at).collect(),
+        r.let_go.iter().map(|e| e.at).collect(),
+        r.pauses.iter().map(|e| e.at).collect(),
+        r.follows.iter().map(|e| e.at).collect(),
+        r.clears.iter().map(|e| e.at).collect(),
+        r.read_marks.iter().map(|e| e.at).collect(),
+        r.merge_sent.iter().map(|e| e.at).collect(),
+        r.merge_settled.iter().map(|e| e.at).collect(),
+        r.cancels.clone(),
+        r.reopens.clone(),
+        r.outside_merges.iter().map(|e| e.at).collect(),
+        r.releases.clone(),
+    ];
+    let mut all: Vec<(usize, usize, Seq)> = Vec::new();
+    for (list, places) in lists.iter().enumerate() {
+        all.extend(places.iter().enumerate().map(|(i, at)| (list, i, *at)));
+    }
+    all.sort_by_key(|&(_, _, at)| at);
+    all
+}
+
+/// Adds to `grown` the entry of `full` at this position of the list of this number ([`entries`]).
+fn add(grown: &mut Records, full: &Records, list: usize, i: usize) {
+    match list {
+        0 => grown.started.push(full.started[i].clone()),
+        1 => grown.rounds.push(full.rounds[i].clone()),
+        2 => grown.returned.push(full.returned[i].clone()),
+        3 => grown.halted.push(full.halted[i].clone()),
+        4 => grown.done.push(full.done[i].clone()),
+        5 => grown.held.push(full.held[i].clone()),
+        6 => grown.finished.push(full.finished[i].clone()),
+        7 => grown.abandoned.push(full.abandoned[i].clone()),
+        8 => grown.put_in.push(full.put_in[i].clone()),
+        9 => grown.hurried.push(full.hurried[i].clone()),
+        10 => grown.written.push(full.written[i].clone()),
+        11 => grown.questions.push(full.questions[i].clone()),
+        12 => grown.answers.push(full.answers[i].clone()),
+        13 => grown.let_go.push(full.let_go[i].clone()),
+        14 => grown.pauses.push(full.pauses[i].clone()),
+        15 => grown.follows.push(full.follows[i].clone()),
+        16 => grown.clears.push(full.clears[i].clone()),
+        17 => grown.read_marks.push(full.read_marks[i].clone()),
+        18 => grown.merge_sent.push(full.merge_sent[i].clone()),
+        19 => grown.merge_settled.push(full.merge_settled[i].clone()),
+        20 => grown.cancels.push(full.cancels[i]),
+        21 => grown.reopens.push(full.reopens[i]),
+        22 => grown.outside_merges.push(full.outside_merges[i].clone()),
+        23 => grown.releases.push(full.releases[i]),
+        _ => unreachable!("the records hold 24 lists"),
+    }
+}
+
+/// Builds the records up entry by entry in the order of their places, reading them through their kept index after
+/// each entry, and holds each reading to the same reading through an index built anew: the decision, the view, the rows
+/// of runs that only ask for calls, and of each run what it was told, its rounds and whether it is open.
+fn grows_alike(flow: &Flow, full: &Records) {
+    let mut grown = Records::default();
+    for (list, i, at) in entries(full) {
+        add(&mut grown, full, list, i);
+        let mut anew = grown.clone();
+        anew.index = KeptIndex::default();
+        let what = format!("with the entry at {at:?}");
+        assert_eq!(
+            decide_in(flow, &grown, Room::FREE),
+            decide_in(flow, &anew, Room::FREE),
+            "the decision {what}"
+        );
+        assert_eq!(view(flow, &grown), view(flow, &anew), "the view {what}");
+        assert_eq!(streaks(&grown), streaks(&anew), "the rows of runs {what}");
+        for run in grown.started.iter().map(|s| s.run).collect::<Vec<_>>() {
+            assert_eq!(
+                told(flow, &grown, run),
+                told(flow, &anew, run),
+                "what {run:?} was told {what}"
+            );
+            assert_eq!(
+                grown.rounds_of(run),
+                anew.rounds_of(run),
+                "the rounds of {run:?} {what}"
+            );
+            assert_eq!(
+                grown.run_open(run),
+                anew.run_open(run),
+                "whether {run:?} is open {what}"
+            );
+        }
+    }
+}
+
+#[test]
+fn records_with_their_kept_index_can_be_read_from_any_thread() {
+    fn read_anywhere<T: Send + Sync>() {}
+    read_anywhere::<Records>();
+}
+
+// A work that went round twice, holding every kind of entry the walk reads, read after each of its entries: fails
+// where bringing the index up by an entry gives another index than building it anew.
+#[test]
+fn the_kept_index_reads_as_one_built_anew_at_every_place_of_a_work() {
+    let mut w = super::bounded::work();
+    super::bounded::time_round(&mut w);
+    super::bounded::time_round(&mut w);
+    grows_alike(&w.flow, &w.records);
+    // Records with an entry of every kind each list can hold.
+    let w = World::with_gate(vec![cell("a", &["p", "words"], &["q"]), cell("b", &[], &[])]);
+    grows_alike(&w.flow, &super::before::every_kind());
+}
+
+/// A work whose cell `a` ran once, its round having come back and its run finished writing `q`: the run and the place
+/// of its finish.
+fn ran_once() -> (World, RunId) {
+    let mut w = World::with_gate(vec![cell("a", &["p"], &["q"])]);
+    w.person_writes("p");
+    let run = w.start("a");
+    w.returns("a");
+    w.finish("a", &[("q", Matters)]);
+    (w, run)
+}
+
+/// Adds an entry at fault to a work, given the run of it that finished.
+type AddFault = fn(&mut World, RunId);
+
+// Records whose last entry is at fault, of each kind the check of the entries added looks for, read after each entry:
+// fails where the check of the entries added misses a fault or names another than the whole check.
+#[test]
+fn the_check_of_the_entries_added_finds_what_the_whole_check_finds_at_every_place() {
+    let faults: Vec<(&str, AddFault)> = vec![
+        ("a round of a run that never started", |w, _| {
+            let at = w.tick();
+            w.records.rounds.push(Round { run: RunId(99), at });
+        }),
+        ("a return with no round", |w, run| {
+            let at = w.tick();
+            w.records.returned.push(Returned {
+                run,
+                at,
+                calls_line: None,
+            });
+        }),
+        ("a run started twice", |w, _| {
+            let mut again = w.records.started[0].clone();
+            again.at = w.tick();
+            w.records.started.push(again);
+        }),
+        ("a run finished twice", |w, run| {
+            let at = w.tick();
+            w.records.finished.push(Finished {
+                run,
+                at,
+                writes: Vec::new(),
+                dealt_with: None,
+                waits_for: None,
+            });
+        }),
+        ("a run finished and abandoned", |w, run| {
+            let at = w.tick();
+            w.records.abandoned.push(Abandoned { run, at });
+        }),
+        ("the result of a call never made", |w, _| {
+            let at = w.tick();
+            w.records.done.push(Done { halt: HaltId(77), at });
+        }),
+        ("a call made after its run finished", |w, run| {
+            let at = w.tick();
+            w.records.halted.push(Halted {
+                halt: HaltId(78),
+                run,
+                on: None,
+                at,
+            });
+        }),
+        ("a version put in that is no version", |w, run| {
+            let at = w.tick();
+            w.records.put_in.push(PutIn {
+                run,
+                block: "p".into(),
+                version: Seq(999),
+                at,
+            });
+        }),
+        ("an answer to no question", |w, _| {
+            let at = w.tick();
+            w.records.answers.push(Answered {
+                question: "none".to_string(),
+                version: Seq(1),
+                option: 1,
+                why: None,
+                at,
+            });
+        }),
+        ("a reopen with no cancel", |w, _| {
+            let at = w.tick();
+            w.records.reopens.push(at);
+        }),
+        ("two entries at one place", |w, _| {
+            let at = w.records.started[0].at;
+            w.records.cancels.push(at);
+        }),
+        ("a finish writing one block twice", |w, _| {
+            w.person_writes("p");
+            let again = w.start("a");
+            let write = Write {
+                block: "q".into(),
+                meaning_unchanged: false,
+                value: None,
+                empty: false,
+            };
+            let at = w.tick();
+            w.records.finished.push(Finished {
+                run: again,
+                at,
+                writes: vec![write.clone(), write],
+                dealt_with: None,
+                waits_for: None,
+            });
+        }),
+        ("a finish dealing with a block it was never given", |w, _| {
+            w.person_writes("p");
+            let again = w.start("a");
+            let at = w.tick();
+            w.records.finished.push(Finished {
+                run: again,
+                at,
+                writes: Vec::new(),
+                dealt_with: Some(vec!["r".into()]),
+                waits_for: None,
+            });
+        }),
+    ];
+    for (what, fault) in faults {
+        let (mut w, run) = ran_once();
+        fault(&mut w, run);
+        assert!(
+            matches!(decide_in(&w.flow, &w.records, Room::FREE), Decision::Fault(_)),
+            "{what} is a fault"
+        );
+        grows_alike(&w.flow, &w.records);
+    }
+}
+
+// Records read, then read through a reading that renames one of their cells in place, as a work's records are when it
+// is put on a later version of its flow: fails where the kept index still names the cell as it was.
+#[test]
+fn records_read_through_a_reading_that_renames_a_cell_decide_as_records_read_anew() {
+    let (mut w, _) = ran_once();
+    w.person_writes("p");
+    assert!(matches!(w.decide(), Decision::Run { .. }), "{:?}", w.decide());
+    let renamed = World::with_gate(vec![cell("b", &["p"], &["q"])]);
+    let reading = Reading {
+        cells: [("a".into(), "b".into())].into(),
+        blocks: Default::default(),
+    };
+    let at = w.tick();
+    reading.read(&mut w.records, at);
+    let mut anew = w.records.clone();
+    anew.index = KeptIndex::default();
+    assert_eq!(
+        decide_in(&renamed.flow, &w.records, Room::FREE),
+        decide_in(&renamed.flow, &anew, Room::FREE)
+    );
+    assert_eq!(view(&renamed.flow, &w.records), view(&renamed.flow, &anew));
+}

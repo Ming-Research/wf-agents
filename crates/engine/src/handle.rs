@@ -1915,27 +1915,24 @@ fn told_of(work: &Work, run: RunId, block: &BlockId) -> Option<Seq> {
     records.told(started, block, None)
 }
 
-/// Whether the run has neither finished nor been abandoned.
+/// Whether the run started and has neither finished nor been abandoned, as the index kept of the records finds it.
 fn open(work: &Work, run: RunId) -> bool {
-    let r = &work.records;
-    r.started.iter().any(|s| s.run == run)
-        && !r.finished.iter().any(|f| f.run == run)
-        && !r.abandoned.iter().any(|a| a.run == run)
+    work.records.run_open(run)
 }
 
-/// How many rounds of the run began.
+/// How many rounds of the run began, as the index kept of the records finds them.
 fn began(work: &Work, run: RunId) -> usize {
-    work.records.rounds.iter().filter(|r| r.run == run).count()
+    work.records.rounds_of(run).0
 }
 
-/// How many rounds of the run ended.
+/// How many rounds of the run ended, as the index kept of the records finds them.
 fn ended(work: &Work, run: RunId) -> usize {
-    work.records.returned.iter().filter(|r| r.run == run).count()
+    work.records.rounds_of(run).1
 }
 
-/// When the call had its result, if it has one.
+/// When the call had its result, if it has one, as the index kept of the records finds it.
 fn done(work: &Work, halt: HaltId) -> Option<decide::Seq> {
-    work.records.done.iter().find(|d| d.halt == halt).map(|d| d.at)
+    work.records.done_at(halt)
 }
 
 /// The result of a call that has its result already. Of a call whose result the work does not hold and a run still open

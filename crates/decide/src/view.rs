@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use crate::flow::{BlockId, CellId, Flow};
-use crate::index::{Index, Indexed, Raw, check};
+use crate::index::{Indexed, Raw};
 use crate::records::{Cause, Outsider, Records, RunId, Seq};
 use crate::room::Room;
 use crate::walk::{Decision, Meanings, Walk, decide_on};
@@ -98,63 +98,64 @@ pub fn view(flow: &Flow, records: &Records) -> View {
 
 /// The work as it is now, in the room the engine leaves it.
 pub fn view_in(flow: &Flow, records: &Records, room: Room) -> View {
-    let index = Index::of(records);
-    let walk = Walk::new(flow, Indexed::new(records, &index));
-    let cells = (flow.cells().iter().enumerate())
-        .map(|(i, cell)| {
-            let record = walk.record(&cell.id);
-            let open = (walk.ix().open()).find(|r| r.started.cell == cell.id).map(|r| OpenRun {
-                run: r.started.run,
-                under_way: r.under_way(),
-            });
-            let needs = walk.needs(i);
-            let runs_on = (cell.runs_on.iter())
-                .map(|block| {
-                    let (consumed, new) = walk.new_to(&cell.id, block);
-                    InputView {
-                        block: block.clone(),
-                        current: walk.current(block).map(|v| v.at),
-                        consumed,
-                        worked: walk.worked(&cell.id, block),
-                        new_versions: new.iter().map(|v| v.at).collect(),
-                    }
-                })
-                .collect();
-            CellView {
-                cell: cell.id.clone(),
-                applies: walk.applies(i),
-                record: record.map(|r| r.started.run),
-                open,
-                needs,
-                runs_on,
-            }
-        })
-        .collect();
-    // The records that are no work's are shown all the same, and what they decide is their fault.
-    let decision = match check(records, &index) {
-        Err(fault) => Decision::Fault(fault),
-        Ok(()) => decide_on(&walk, room),
-    };
-    View {
-        decision,
-        cells,
-        blocks: shown(&walk.meanings, |block, v| walk.ruled(block, v)),
-    }
+    records.with_index(|index, checked, _| {
+        let walk = Walk::new(flow, Indexed::new(records, index));
+        let cells = (flow.cells().iter().enumerate())
+            .map(|(i, cell)| {
+                let record = walk.record(&cell.id);
+                let open = (walk.ix().open()).find(|r| r.started.cell == cell.id).map(|r| OpenRun {
+                    run: r.started.run,
+                    under_way: r.under_way(),
+                });
+                let needs = walk.needs(i);
+                let runs_on = (cell.runs_on.iter())
+                    .map(|block| {
+                        let (consumed, new) = walk.new_to(&cell.id, block);
+                        InputView {
+                            block: block.clone(),
+                            current: walk.current(block).map(|v| v.at),
+                            consumed,
+                            worked: walk.worked(&cell.id, block),
+                            new_versions: new.iter().map(|v| v.at).collect(),
+                        }
+                    })
+                    .collect();
+                CellView {
+                    cell: cell.id.clone(),
+                    applies: walk.applies(i),
+                    record: record.map(|r| r.started.run),
+                    open,
+                    needs,
+                    runs_on,
+                }
+            })
+            .collect();
+        // The records that are no work's are shown all the same, and what they decide is their fault.
+        let decision = match checked.result().clone() {
+            Err(fault) => Decision::Fault(fault),
+            Ok(()) => decide_on(&walk, room),
+        };
+        View {
+            decision,
+            cells,
+            blocks: shown(&walk.meanings, |block, v| walk.ruled(block, v)),
+        }
+    })
 }
 
 /// Every version of every block that has one, in the order they were written, read from the records alone, with no
 /// flow.
 pub fn versions(records: &Records) -> BTreeMap<BlockId, Vec<VersionView>> {
-    let index = Index::of(records);
-    shown(&Meanings::new(Indexed::new(records, &index), None), |_, _| false)
+    records.with_index(|index, _, _| shown(&Meanings::new(Indexed::new(records, index), None), |_, _| false))
 }
 
 /// The versions of each block as the walk reads them by the flow, each judge's point the owner ruled on marked, as
 /// what reads which versions are new to a cell must take them.
 pub fn ruled_versions(flow: &Flow, records: &Records) -> BTreeMap<BlockId, Vec<VersionView>> {
-    let index = Index::of(records);
-    let walk = Walk::new(flow, Indexed::new(records, &index));
-    shown(&walk.meanings, |block, v| walk.ruled(block, v))
+    records.with_index(|index, _, _| {
+        let walk = Walk::new(flow, Indexed::new(records, index));
+        shown(&walk.meanings, |block, v| walk.ruled(block, v))
+    })
 }
 
 /// Every version of every block, with the meaning each has, for whoever shows them; `ruled` says which are a judge's

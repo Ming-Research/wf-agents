@@ -18,7 +18,8 @@
 //! - [`view`](mod@view): a work as it is now, for whoever shows it.
 //!
 //! The walk and the view read the records through their index (`index`), which says where each entry is, so that what
-//! they read of a work grows with what is not settled in it rather than with its history.
+//! they read of a work grows with what is not settled in it rather than with its history. The index is kept with the
+//! records between readings ([`KeptIndex`]), and each reading brings it up by the entries added since.
 
 pub mod flow;
 mod index;
@@ -33,6 +34,7 @@ pub mod walk;
 pub use flow::{
     Answer, BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsiders, Test, TestKind, TestName, Verdict,
 };
+pub use index::KeptIndex;
 pub use reading::Reading;
 pub use records::{
     Abandoned, Answered, CallsLine, Cause, Cleared, Done, Finished, Follow, FollowCause, HaltId, Halted, Heard, Held,
@@ -45,5 +47,5 @@ pub use view::{CellView, InputView, OpenRun, VersionView, View, Writer, ruled_ve
 pub use walk::{
     Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, calls_line, decide,
     decide_and_count, decide_in, ended, ended_at, engine_hold, hold, hold_in, judges, keeping, lettings_on, new_to,
-    owed, pause, paused, reached, skipped, stopping, streaks, stuck_blocks, told,
+    owed, pause, paused, reached, skipped, stopping, streaks, streaks_after, stuck_blocks, told,
 };

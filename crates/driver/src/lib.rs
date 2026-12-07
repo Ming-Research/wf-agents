@@ -861,13 +861,11 @@ struct Held {
     stalled: bool,
     /// What the work's rounds come to, each worked out once as it comes back: its rounds that are history, which later
     /// rounds of every work on its flow are judged by; its rounds that came back, which the line a round of an engine
-    /// act is stopped at is drawn from ([`history::act_line`]); and what it spent and how long its rounds took in all,
-    /// which the works of its flow are judged by. Caught up each time the work grows, and started over where its records
-    /// are read again ([`history::Tally`]).
+    /// act is stopped at is drawn from ([`history::act_line`]); its rows of runs that each asked for calls and dealt
+    /// with nothing, which the limit of calls of every work on its flow is drawn from ([`history::calls_line`]); and
+    /// what it spent and how long its rounds took in all, which the works of its flow are judged by. Caught up each time
+    /// the work grows, and started over where its records are read again ([`history::Tally`]).
     tally: history::Tally,
-    /// The work's rows of runs that each asked for calls and dealt with nothing, which the limit of calls of every work
-    /// on its flow is drawn from ([`history::calls_line`]). Worked out again each time the work grows.
-    streaks: Vec<history::Streaked>,
     /// How the work stands as to the turn of its project to check and merge. Worked out again each time the work grows.
     turned: Turned,
     /// The work's rounds as the waits every work shares read them, on the version it is on ([`outage::Rounds`]). Worked
@@ -3146,7 +3144,7 @@ impl Driver {
         let (policy, held) = (self.policy.as_ref()?, self.works.get(&work)?);
         let rows: Vec<&history::Streaked> = (self.works.values())
             .filter(|other| other.head.flow == held.head.flow)
-            .flat_map(|other| other.streaks.iter())
+            .flat_map(|other| other.tally.streaks().iter())
             .collect();
         history::calls_line(&rows, cell, policy.samples)
     }
@@ -5117,7 +5115,6 @@ impl Held {
             standing: Standing::Going,
             stalled: false,
             tally: history::Tally::default(),
-            streaks: Vec::new(),
             turned: Turned::default(),
             rounds: outage::Rounds::default(),
             warm: Vec::new(),
@@ -5219,7 +5216,6 @@ impl Held {
             None => standing_of(&self.flow, &self.work),
         };
         self.tally_up(policy);
-        self.streaks = history::streaks_read(&self.work, &|cell| cell_now(&self.flow, &self.on, cell));
         self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work)?;
         if self.on.installed() {
             self.turned

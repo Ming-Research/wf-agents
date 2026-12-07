@@ -300,6 +300,9 @@ struct ListsRead {
     sessions: ListRead,
     pinged: ListRead,
     forked: ListRead,
+    halted: ListRead,
+    finished: ListRead,
+    let_go: ListRead,
 }
 
 /// What the rounds of a line's session of one number worked out so far, and its pings read so far, say of the context
@@ -362,6 +365,8 @@ pub struct Tally {
     worked: Option<usize>,
     samples: Vec<Sample>,
     act_rounds: Vec<ActRound>,
+    /// The rows of runs that each asked for calls and dealt with nothing, ended so far, in the order of their ends.
+    streaks: Vec<Streaked>,
     /// What the work spent in all, in millionths of a dollar.
     spent: u64,
     /// How long its rounds took in all, in milliseconds.
@@ -409,6 +414,12 @@ impl Tally {
         &self.act_rounds
     }
 
+    /// The work's rows of runs that each asked for calls and dealt with nothing, which the limit of calls of every work
+    /// on its flow is drawn from ([`calls_line`]), in the order of their ends.
+    pub fn streaks(&self) -> &[Streaked] {
+        &self.streaks
+    }
+
     /// What the work has spent in all, in millionths of a dollar, and how long its rounds have taken in all, in
     /// milliseconds ([`totals`]).
     pub fn totals(&self) -> (f64, f64) {
@@ -433,6 +444,9 @@ impl Tally {
             && m.sessions.goes_on(&work.sessions, |e| e.at)
             && m.pinged.goes_on(&work.pinged, |e| e.at)
             && m.forked.goes_on(&work.forked, |e| e.at)
+            && m.halted.goes_on(&r.halted, |e| e.at)
+            && m.finished.goes_on(&r.finished, |e| e.at)
+            && m.let_go.goes_on(&r.let_go, |e| e.at)
     }
 
     /// Reads the entries after those read and works out the rounds they complete; false where an entry is placed at or
@@ -455,6 +469,14 @@ impl Tally {
         let sessions = &work.sessions[m.sessions.len..];
         let pinged = &work.pinged[m.pinged.len..];
         let forked = &work.forked[m.forked.len..];
+        // The calls, finishes and lettings go of the runs, which the rows of runs that only ask for calls are read from,
+        // from the place of the last finish read.
+        let finished_after = m.finished.last;
+        let (halted, finished, let_go) = (
+            &r.halted[m.halted.len..],
+            &r.finished[m.finished.len..],
+            &r.let_go[m.let_go.len..],
+        );
         let places: Vec<decide::Seq> = (moments.iter().map(|e| e.from))
             .chain(started.iter().map(|e| e.at))
             .chain(rounds.iter().map(|e| e.at))
@@ -464,6 +486,9 @@ impl Tally {
             .chain(sessions.iter().map(|e| e.at))
             .chain(pinged.iter().map(|e| e.at))
             .chain(forked.iter().map(|e| e.at))
+            .chain(halted.iter().map(|e| e.at))
+            .chain(finished.iter().map(|e| e.at))
+            .chain(let_go.iter().map(|e| e.at))
             .collect();
         if let Some(latest) = self.latest
             && places.iter().any(|at| *at <= latest)
@@ -539,6 +564,16 @@ impl Tally {
         for (i, run, number) in complete {
             self.work_out(work, (i, run, number), line_of, now, model_of);
         }
+        // The rows of runs that only ask for calls ended by the runs that finished since: read from the cells of those
+        // runs alone.
+        if !finished.is_empty() {
+            let streaks = decide::streaks_after(r, finished_after);
+            self.streaks.extend(streaks.into_iter().map(|streak| Streaked {
+                at: streak.at,
+                cell: now(&streak.cell),
+                runs: streak.runs,
+            }));
+        }
         self.read = ListsRead {
             moments: ListRead::of(&work.moments, |e| e.from),
             started: ListRead::of(&r.started, |e| e.at),
@@ -549,6 +584,9 @@ impl Tally {
             sessions: ListRead::of(&work.sessions, |e| e.at),
             pinged: ListRead::of(&work.pinged, |e| e.at),
             forked: ListRead::of(&work.forked, |e| e.at),
+            halted: ListRead::of(&r.halted, |e| e.at),
+            finished: ListRead::of(&r.finished, |e| e.at),
+            let_go: ListRead::of(&r.let_go, |e| e.at),
         };
         self.latest = self.latest.max(places.into_iter().max());
         true
@@ -689,8 +727,10 @@ pub struct Streaked {
 }
 
 /// The rows of runs of a work that are history, as the limit of calls counts them ([`decide::streaks`]), each row's
-/// cell as `now` reads it on the flow installed.
-pub fn streaks_read(work: &Work, now: &dyn Fn(&CellId) -> Option<CellId>) -> Vec<Streaked> {
+/// cell as `now` reads it on the flow installed, read from the whole of its records. The driver reads them from its
+/// [`Tally`] of the work; this reading of the whole is what the tests hold the tally to.
+#[cfg(test)]
+pub(crate) fn streaks_read(work: &Work, now: &dyn Fn(&CellId) -> Option<CellId>) -> Vec<Streaked> {
     (decide::streaks(&work.records).into_iter())
         .map(|streak| Streaked {
             at: streak.at,
@@ -1562,6 +1602,38 @@ mod tests {
             }
         }
 
+        /// The run asks for a call, as its round comes back.
+        fn call(&mut self, run: u64) {
+            let at = self.next();
+            self.work.records.halted.push(decide::Halted {
+                halt: decide::HaltId(self.place),
+                run: RunId(run),
+                on: None,
+                at,
+            });
+        }
+
+        /// The run finishes, having dealt with nothing, or with everything it began from.
+        fn finish(&mut self, run: u64, nothing: bool) {
+            let at = self.next();
+            self.work.records.finished.push(decide::Finished {
+                run: RunId(run),
+                at,
+                writes: Vec::new(),
+                dealt_with: nothing.then(Vec::new),
+                waits_for: None,
+            });
+        }
+
+        /// The owner lets the cell go on.
+        fn let_go(&mut self, cell: &str) {
+            let at = self.next();
+            self.work.records.let_go.push(decide::LetGo {
+                cell: CellId::from(cell),
+                at,
+            });
+        }
+
         fn session(&mut self, line: &str, why: work::Why) {
             let at = self.next();
             self.work.sessions.push(work::Session {
@@ -1643,6 +1715,11 @@ mod tests {
             tally.unpriced(),
             has_unpriced(work),
             "whether a cost is not known, {what}"
+        );
+        assert_eq!(
+            tally.streaks(),
+            streaks_read(work, now).as_slice(),
+            "the rows of runs that only ask for calls, {what}"
         );
     }
 
@@ -1793,6 +1870,45 @@ mod tests {
             last.at = decide::Seq(last.at.0 + 100);
         }
         check(&grown, "a list whose last entry read moved");
+    }
+
+    // The rows of runs of a cell that each asked for calls and dealt with nothing are read from the runs that finished
+    // since, the row a finish ends counted back through the runs before it: fails where a row is counted only from the
+    // runs that finished in the same step, or a letting go does not part the runs before it from those after.
+    #[test]
+    fn the_rows_of_runs_that_only_ask_for_calls_are_read_as_their_runs_finish() {
+        let now = |cell: &CellId| Some(cell.clone());
+        let mut grown = Grown::default();
+        let mut tally = Tally::default();
+        let mut run = 0;
+        let mut next_run = |grown: &mut Grown, asks: bool| {
+            run += 1;
+            grown.start(run, "build");
+            grown.round(run, "opus", Some(measures(3, 500, 2_000)));
+            grown.back(run, Some(spent_of(1_000, Some(2_500))), Some(back_of(true)));
+            if asks {
+                grown.call(run);
+            }
+            grown.finish(run, asks);
+        };
+        let steps: [&[bool]; 4] = [&[true, true], &[true, false], &[false, true, true, true], &[false]];
+        for (n, step) in steps.iter().enumerate() {
+            for asks in *step {
+                next_run(&mut grown, *asks);
+            }
+            agrees(&mut tally, &grown.work, "1", &now, &format!("after step {n}"));
+        }
+        assert_eq!(
+            tally.streaks().iter().map(|s| s.runs).collect::<Vec<_>>(),
+            vec![3, 3],
+            "a row of three ended by the run that dealt with something in step 1, and one of three in step 3"
+        );
+        // A letting go parts the rows: the runs after it are counted apart.
+        next_run(&mut grown, true);
+        grown.let_go("build");
+        next_run(&mut grown, true);
+        next_run(&mut grown, false);
+        agrees(&mut tally, &grown.work, "1", &now, "after a letting go");
     }
 
     // One more round reads the entries it adds and no others, however many rounds came before: fails where catching
