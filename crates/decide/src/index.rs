@@ -532,6 +532,12 @@ impl Index {
             .map(|v| v.at)
     }
 
+    /// The pauses and lettings on, by their positions, in the order of their places; at one place, in the order of the
+    /// list.
+    pub(crate) fn pauses(&self) -> &[usize] {
+        &self.pauses
+    }
+
     /// Whether the records can be read as they stood before a place through this index ([`Index::orderly`]).
     pub(crate) fn orderly(&self) -> bool {
         self.orderly
