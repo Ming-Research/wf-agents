@@ -411,7 +411,7 @@ fn entered(
             work.given.get(&(run, k))
         } else {
             // A round that failed is given again by the next, which tells what it was given.
-            let failed = matches!(work.back.get(&(run, k)), Some(Back::Failed { .. }));
+            let failed = matches!(work.back.get(&(run, k)).map(|b| &**b), Some(Back::Failed { .. }));
             work.given.get(&(run, k)).filter(|_| !failed)
         };
         match given {
@@ -598,7 +598,8 @@ pub fn named_items(flow: &Compiled, work: &Work, run: RunId, number: usize) -> B
 /// the work keeps no content of is left as it is: a round is not given one.
 pub fn with_items(work: &Work, given_as: &mut Changes, items: &BTreeMap<(BlockId, Seq), String>) {
     for (version, item) in items {
-        let Some(given) = given_as.get(version).or_else(|| work.contents.get(version)) else {
+        let given = (given_as.get(version).map(String::as_str)).or_else(|| work.contents.get(version).map(|c| &**c));
+        let Some(given) = given else {
             continue;
         };
         let with = format!("{}\n\n{}", given.trim_end_matches('\n'), item.trim_end_matches('\n'));
@@ -696,10 +697,12 @@ fn numbered<'b>(records: &Records, datum: impl IntoIterator<Item = &'b BlockId>,
 /// in some other way returning nothing. The run's fold reads such a return so ([`decide::run::carried`]), and the round
 /// is told to give it whole.
 fn gives_whole(work: &Work, run: RunId, number: usize) -> bool {
-    let returned = (1..number).rev().find_map(|round| match work.back.get(&(run, round)) {
-        Some(Back::Failed { failure, .. }) if *failure != decide::run::Failure::Unreadable => None,
-        back => Some(back),
-    });
+    let returned = (1..number)
+        .rev()
+        .find_map(|round| match work.back.get(&(run, round)).map(|back| &**back) {
+            Some(Back::Failed { failure, .. }) if *failure != decide::run::Failure::Unreadable => None,
+            back => Some(back),
+        });
     match returned.flatten() {
         Some(Back::Asked(_)) => true,
         Some(Back::Returned { asks, .. }) => !asks.is_empty(),
@@ -738,7 +741,7 @@ fn standing(work: &Work, carried: &Carried<'_>, block: &BlockId, at: Seq) -> Res
 
 /// The content of a version of a block; why not, where the work keeps none: a round is not given a version as empty.
 fn content<'a>(work: &'a Work, block: &BlockId, at: Seq) -> Result<&'a str, String> {
-    (work.contents.get(&(block.clone(), at)).map(String::as_str))
+    (work.contents.get(&(block.clone(), at)).map(|c| &**c))
         .ok_or_else(|| format!("the work keeps no content of {} at place {}", block.as_str(), at.0))
 }
 
@@ -1053,7 +1056,7 @@ fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, number: usize, beg
                 taken.push((w.block.clone(), f.at));
             }
         }
-        let returned = !matches!(work.back.get(&(*r, *k)), Some(Back::Failed { .. }) | None);
+        let returned = !matches!(work.back.get(&(*r, *k)).map(|b| &**b), Some(Back::Failed { .. }) | None);
         if returned && *ended >= top && last.as_ref().is_none_or(|(at, _)| at < ended) {
             last = Some((*ended, taken));
         }

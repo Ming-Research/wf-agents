@@ -237,14 +237,14 @@ impl W {
     fn entries(&self, block: &str) -> Vec<String> {
         (self.work.records.written.iter())
             .filter(|e| e.block.as_str() == block && e.by == Outsider::Outside)
-            .map(|e| self.work.contents[&(BlockId::from(block), e.at)].clone())
+            .map(|e| self.work.contents[&(BlockId::from(block), e.at)].to_string())
             .collect()
     }
 
     /// The value and the words of the latest version of `asked`; none where it was never written.
     pub(super) fn asked(&self) -> Option<(String, String)> {
         let latest = (self.work.records.written.iter()).rfind(|w| w.block.as_str() == "asked")?;
-        let content = self.work.contents[&(BlockId::from("asked"), latest.at)].clone();
+        let content = self.work.contents[&(BlockId::from("asked"), latest.at)].to_string();
         Some((latest.value.clone().expect("a choice"), content))
     }
 }

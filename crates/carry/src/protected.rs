@@ -461,7 +461,7 @@ pub(crate) mod tests {
                 protected: Default::default(),
                 expected: Default::default(),
             };
-            work.back.insert((run, 1), back);
+            work.back.insert((run, 1), back.into());
         }
         work
     }

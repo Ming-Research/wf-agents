@@ -22,7 +22,13 @@ impl W {
 fn versions(w: &W, block: &str) -> Vec<(Outsider, bool, String)> {
     (w.work.records.written.iter())
         .filter(|v| v.block.as_str() == block)
-        .map(|v| (v.by, v.matters, w.work.contents[&(BlockId::from(block), v.at)].clone()))
+        .map(|v| {
+            (
+                v.by,
+                v.matters,
+                w.work.contents[&(BlockId::from(block), v.at)].to_string(),
+            )
+        })
         .collect()
 }
 

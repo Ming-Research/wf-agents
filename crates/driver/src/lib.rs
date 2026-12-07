@@ -2277,7 +2277,11 @@ impl Driver {
         let content = timed::render(&facts, &declared.writes);
         let block = block.clone();
         let current = decide::latest_version(&held.work.records, &block, None);
-        if current.and_then(|at| held.work.contents.get(&(block.clone(), at))) == Some(&content) {
+        if current
+            .and_then(|at| held.work.contents.get(&(block.clone(), at)))
+            .map(|c| &**c)
+            == Some(content.as_str())
+        {
             return Ok(());
         }
         let from = Source::OutsideWrite { block: block.clone() };
@@ -3986,7 +3990,7 @@ impl Driver {
             if writing == Writing::Now {
                 let current = decide::latest_version(&held.work.records, &block, None);
                 let says = current.and_then(|at| held.work.contents.get(&(block.clone(), at)));
-                if says == Some(&text) {
+                if says.map(|c| &**c) == Some(text.as_str()) {
                     continue;
                 }
             }
@@ -5076,10 +5080,10 @@ fn block_waiting(flow: &Compiled, waited: &[ItemNumber], work: &Work) -> Option<
     let says = current.as_ref().map(|version| {
         (
             version.value.as_deref(),
-            work.contents.get(&(block.clone(), version.at)),
+            work.contents.get(&(block.clone(), version.at)).map(|c| &**c),
         )
     });
-    if says == Some((Some(value), Some(&content))) {
+    if says == Some((Some(value), Some(content.as_str()))) {
         return None;
     }
     Some(Event::Wrote {
@@ -6688,7 +6692,7 @@ mod tests {
             held.work.halts.insert(HaltId(call), tool(name));
             held.work
                 .results
-                .insert(HaltId(call), format!("what call {call} came to"));
+                .insert(HaltId(call), format!("what call {call} came to").into());
         }
         held.work.brought.insert(HaltId(903));
         held.stored.insert(HaltId(904));

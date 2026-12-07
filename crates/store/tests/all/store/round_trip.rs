@@ -32,7 +32,7 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
         given.iter().any(|g| matches!(g, Given::SentBack(_))),
         "nothing sent back"
     );
-    let back: Vec<&Back> = w.back.values().collect();
+    let back: Vec<&Back> = w.back.values().map(|b| &**b).collect();
     assert!(
         back.iter()
             .any(|b| matches!(b, Back::Returned { asks, .. } if !asks.is_empty())),
@@ -115,7 +115,7 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
         "no call on the owner"
     );
     assert_eq!(r.done.len(), w.results.len());
-    assert!(w.results.values().any(|v| v == "withdrawn"), "no call withdrawn");
+    assert!(w.results.values().any(|v| &**v == "withdrawn"), "no call withdrawn");
 
     let every = [
         (Outsider::Person, false),
@@ -267,7 +267,7 @@ fn a_write_said_to_a_cell_loads_back_said_to_it() {
     let mut work = Work::default();
     for said_to in [Some("judge"), None] {
         let at = work.tick();
-        (work.contents).insert(("discussion".into(), at), "The owner:\n\nShorter.".to_string());
+        (work.contents).insert(("discussion".into(), at), "The owner:\n\nShorter.".into());
         work.records.written.push(Written {
             block: "discussion".into(),
             by: Outsider::Outside,
@@ -328,7 +328,7 @@ fn the_reasons_a_return_gave_for_expected_files_are_kept_with_it_and_load_back()
     new.back.remove(&(RunId(1), 1));
     new.back.insert(
         (RunId(1), 1),
-        Back::Returned {
+        std::sync::Arc::new(Back::Returned {
             dealt_with: vec![],
             handed: vec![],
             asks: vec![],
@@ -346,7 +346,7 @@ fn the_reasons_a_return_gave_for_expected_files_are_kept_with_it_and_load_back()
                     told: "{\"lines\":\"1\"}".to_string(),
                 },
             )]),
-        },
+        }),
     );
     let db = Db::new();
     let mut store = db.open();
@@ -387,7 +387,7 @@ fn a_question_kept_with_its_tree_mark_loads_back_without_it_and_its_row_stays_as
     new.back.remove(&(RunId(1), 1));
     new.back.insert(
         (RunId(1), 1),
-        Back::Returned {
+        std::sync::Arc::new(Back::Returned {
             dealt_with: vec![],
             handed: vec![],
             asks: vec![],
@@ -402,7 +402,7 @@ fn a_question_kept_with_its_tree_mark_loads_back_without_it_and_its_row_stays_as
             seen: vec![],
             protected: BTreeMap::new(),
             expected: BTreeMap::new(),
-        },
+        }),
     );
     let db = Db::new();
     let mut store = db.open();
@@ -694,7 +694,7 @@ fn a_round_the_host_kept_from_running_keeps_what_kept_it_and_one_kept_before_rea
     d.answer();
     assert!(
         d.work.back.values().any(|b| matches!(
-            b,
+            &**b,
             Back::Failed { failure: Failure::Held, hindrance: Some(h), .. } if *h == kept
         )),
         "the round kept from running keeps what kept it"

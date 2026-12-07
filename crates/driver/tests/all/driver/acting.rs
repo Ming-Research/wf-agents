@@ -270,7 +270,10 @@ fn a_batch_adds_items_named_by_their_place_and_says_the_number_each_got() {
         .expect("the letting on keeps the batch's reason");
     assert_eq!(resumed.by, architect);
     let kept = h.d().work(keeper).expect("the root").work;
-    assert_eq!(kept.results.get(&call), Some(&format!("{batched:?}")));
+    assert_eq!(
+        kept.results.get(&call).map(|r| r.to_string()),
+        Some(format!("{batched:?}"))
+    );
 }
 
 // A batch with an act that is refused makes nothing: not even the acts before it. Every act refused is said at once,
@@ -320,7 +323,10 @@ fn a_refused_batch_makes_nothing_and_says_every_refusal() {
         .collect();
     assert_eq!(others_after, others_before);
     let kept = h.d().work(keeper).expect("the root").work;
-    assert_eq!(kept.results.get(&call), Some(&format!("{batched:?}")));
+    assert_eq!(
+        kept.results.get(&call).map(|r| r.to_string()),
+        Some(format!("{batched:?}"))
+    );
 }
 
 // A call whose batch was made is answered in the same write as the batch: after a stop it is not given again, its
@@ -345,7 +351,10 @@ fn a_call_answered_before_a_stop_is_not_given_again_and_its_batch_is_not_made_tw
     );
     assert_eq!(h.d().works().count(), items);
     let kept = h.d().work(keeper).expect("the root").work;
-    assert_eq!(kept.results.get(&call), Some(&format!("{batched:?}")));
+    assert_eq!(
+        kept.results.get(&call).map(|r| r.to_string()),
+        Some(format!("{batched:?}"))
+    );
     let refused = h.refused(|driver, now| {
         driver
             .act_batch(now, (keeper, call), "again", acts, |_| String::new())
@@ -1076,7 +1085,10 @@ fn an_observation_taken_into_an_item_a_later_act_cancels_is_refused_and_the_driv
     assert!(h.d().fault().is_none(), "the driver stopped: {:?}", h.d().fault());
     assert_eq!(untaken(&h), [a], "a refused batch took the observation in");
     let kept = h.d().work(keeper).expect("the root").work;
-    assert_eq!(kept.results.get(&call), Some(&format!("{batched:?}")));
+    assert_eq!(
+        kept.results.get(&call).map(|r| r.to_string()),
+        Some(format!("{batched:?}"))
+    );
 }
 
 // A change of an observation the store still refuses as the batch is kept refuses the batch: nothing of it is kept,
@@ -1101,7 +1113,10 @@ fn a_change_of_an_observation_the_store_refuses_as_the_batch_is_kept_refuses_the
     assert!(h.d().works().all(|kept| kept.head.item < first), "the add was kept");
     assert_eq!(untaken(&h), [a], "the observation was deleted");
     let kept = h.d().work(keeper).expect("the root").work;
-    assert_eq!(kept.results.get(&call), Some(&format!("{batched:?}")));
+    assert_eq!(
+        kept.results.get(&call).map(|r| r.to_string()),
+        Some(format!("{batched:?}"))
+    );
 }
 
 // A stop in the batch's write keeps nothing of it: the store fails as it keeps the pull requests the batch closes, the

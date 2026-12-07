@@ -116,7 +116,7 @@ pub(crate) fn adopted(flow: &Compiled, work: &Work, run: RunId, words: &Adopt) -
     };
     let (number, option) = (number.to_string(), taken.option.to_string());
     let places = [
-        ("text", text.as_str()),
+        ("text", &**text),
         ("question", answer.question.as_str()),
         ("version", number.as_str()),
         ("option", option.as_str()),
@@ -319,7 +319,7 @@ why = " Why: {why}"
         fn latest(&self, block: &str) -> Option<String> {
             let block = BlockId::from(block);
             let at = self.latest_written(&block)?;
-            self.work.contents.get(&(block, at)).cloned()
+            self.work.contents.get(&(block, at)).map(|c| c.to_string())
         }
     }
 

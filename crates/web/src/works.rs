@@ -3251,7 +3251,7 @@ fn merge_wrote(kept: &Kept<'_>) -> Option<String> {
     let records = &kept.work.records;
     let merged = records.finished.iter().max_by_key(|f| f.at)?;
     let write = merged.writes.first()?;
-    kept.work.contents.get(&(write.block.clone(), merged.at)).cloned()
+    kept.work.contents.get(&(write.block.clone(), merged.at)).map(|c| c.to_string())
 }
 
 /// The level a work's rounds run at, the level of the cell it stands at, how far that cell really runs above its level
@@ -4226,7 +4226,7 @@ impl WordsPart {
                     .ok_or_else(|| Broken(format!("the version of {block} at {} has no content", version.at.0)))?;
                 Ok(WordsVersion {
                     version: version_of(kept, &told, block, version)?,
-                    content: content.clone(),
+                    content: content.to_string(),
                 })
             })
             .collect::<Result<_, Broken>>()?;
@@ -4623,7 +4623,7 @@ impl VersionPage {
         Some(VersionPage {
             block: block.to_string(),
             number,
-            content: content.clone(),
+            content: content.to_string(),
         })
     }
 }
@@ -4645,7 +4645,7 @@ impl RoundPage {
                 .collect::<Result<_, Broken>>()?,
             GivenOf::Task | GivenOf::SentBack(_) => Vec::new(),
         };
-        let handed = match work.back.get(&(run, number)) {
+        let handed = match work.back.get(&(run, number)).map(|back| &**back) {
             Some(BackOf::HandedIn(handed) | BackOf::Returned { handed, .. }) => (handed.iter())
                 .map(|h| HandedContent {
                     block: h.block.to_string(),
@@ -4965,7 +4965,7 @@ fn ran_a_round(work: &Work) -> bool {
 /// Whether the run's last round that ended failed.
 fn failed(work: &Work, run: RunId) -> bool {
     let ended = work.records.returned.iter().filter(|r| r.run == run).count();
-    matches!(work.back.get(&(run, ended)), Some(BackOf::Failed { .. }))
+    matches!(work.back.get(&(run, ended)).map(|back| &**back), Some(BackOf::Failed { .. }))
 }
 
 /// The cell the run is of.
@@ -4986,7 +4986,7 @@ fn outside(work: &Work, source: &str, run: RunId, block: &BlockId) -> Result<Wai
     Ok(Waited::Outside {
         source: source.to_string(),
         cell: cell_of(work, run)?,
-        why: why.clone(),
+        why: why.to_string(),
     })
 }
 
@@ -5024,7 +5024,7 @@ fn wait_obstacle(work: &Work, wait: HaltId) -> Option<Obstacle> {
     let ended = (work.records.returned.iter())
         .filter(|returned| returned.run == called.run && returned.at < called.at)
         .count();
-    match work.back.get(&(called.run, ended)) {
+    match work.back.get(&(called.run, ended)).map(|back| &**back) {
         Some(BackOf::Failed {
             failure: FailureOf::Held,
             hindrance: Some(hindrance),
@@ -5301,7 +5301,7 @@ fn run_of(kept: Kept<'_>, started: &decide::Started, of: OfRun<'_>) -> Result<Ru
             None => return Err(Broken(format!("round {number} of run {} was given nothing", run.0))),
         };
         // A return asks for calls or does the cell's work, and is shown as one that asked or one that handed in.
-        let back = work.back.get(&(run, number)).map(|back| match back {
+        let back = work.back.get(&(run, number)).map(|back| match &**back {
             BackOf::Asked(asks) => Back::Asked {
                 asks: asks.iter().map(Ask::of).collect(),
             },
@@ -6292,7 +6292,8 @@ pub(crate) mod tests {
                 seen: Vec::new(),
                 protected: BTreeMap::new(),
                 expected: BTreeMap::new(),
-            },
+            }
+            .into(),
         );
     }
 
@@ -6577,7 +6578,7 @@ pub(crate) mod tests {
         }
         for write in &written {
             work.contents
-                .insert((write.block.clone(), write.at), "Words.".to_string());
+                .insert((write.block.clone(), write.at), "Words.".into());
         }
         work.records.written = written;
         work
@@ -6725,7 +6726,7 @@ pub(crate) mod tests {
         }
         for write in &written {
             work.contents
-                .insert((write.block.clone(), write.at), "Words.".to_string());
+                .insert((write.block.clone(), write.at), "Words.".into());
         }
         work.records.written = written;
         work
@@ -8427,7 +8428,7 @@ pub(crate) mod tests {
             BTreeMap::from([(HaltId(1), first)]),
             "no try was given 3"
         );
-        work.results.insert(HaltId(1), "rows".to_string());
+        work.results.insert(HaltId(1), "rows".into());
         assert_eq!(sent_in(&work, &asked), BTreeMap::new(), "the work holds it");
     }
 
@@ -8452,12 +8453,12 @@ pub(crate) mod tests {
             at: Seq(at),
         };
         let mut written = vec![wrote("request", Outsider::Person, 1)];
-        work.contents.insert(("request".into(), Seq(1)), "Write.".to_string());
+        work.contents.insert(("request".into(), Seq(1)), "Write.".into());
         for n in 0..runs {
             let place = 2 + 3 * n;
             written.push(wrote("write_words", Outsider::Outside, place));
             work.contents
-                .insert(("write_words".into(), Seq(place)), format!("Words {n}."));
+                .insert(("write_words".into(), Seq(place)), format!("Words {n}.").into());
             let empty = n % 5 == 4;
             work.records.started.push(Started {
                 run: RunId(n + 1),
@@ -8479,7 +8480,7 @@ pub(crate) mod tests {
                 waits_for: None,
             });
             let answer = if empty { String::new() } else { format!("Answer {n}.") };
-            work.contents.insert(("write_words".into(), Seq(place + 2)), answer);
+            work.contents.insert(("write_words".into(), Seq(place + 2)), answer.into());
         }
         work.records.written = written;
         work

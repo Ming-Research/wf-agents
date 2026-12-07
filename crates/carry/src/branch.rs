@@ -136,7 +136,9 @@ impl Looking {
             .filter_map(|(block, declared)| {
                 let datum = Datum::of(declared.writers.outside.as_deref()?)?;
                 let latest = decide::latest_version(&work.records, block, None);
-                let last = latest.and_then(|at| work.contents.get(&(block.clone(), at))).cloned();
+                let last = latest
+                    .and_then(|at| work.contents.get(&(block.clone(), at)))
+                    .map(|c| c.to_string());
                 Some(Kept {
                     block: block.clone(),
                     datum,
@@ -439,7 +441,7 @@ pub(crate) async fn changes(
 pub(crate) fn reviewed(flow: &Compiled, work: &Work, check: &decide::CellId) -> Option<Vec<Option<String>>> {
     let (block, _) = (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(head::HEAD))?;
     let judges = decide::judges(&flow.flow, &work.records, check, block);
-    let said = |at| work.contents.get(&(block.clone(), at)).cloned();
+    let said = |at| work.contents.get(&(block.clone(), at)).map(|c| c.to_string());
     Some(judges.into_iter().map(|judge| judge.consumed.and_then(said)).collect())
 }
 

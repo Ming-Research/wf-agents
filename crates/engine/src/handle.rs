@@ -497,7 +497,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             }
             let at = work.tick();
             let empty = decide::holds_nothing(value.as_deref(), &content);
-            work.contents.insert((block.clone(), at), content);
+            work.contents.insert((block.clone(), at), content.into());
             work.records.written.push(Written {
                 block,
                 by,
@@ -677,7 +677,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                     protected: came.protected,
                     expected: came.expected,
                 };
-                work.back.insert((run, number), back);
+                work.back.insert((run, number), back.into());
                 asked::tell(flow, work);
             }
         }
@@ -713,7 +713,8 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                         failure,
                         resets,
                         hindrance,
-                    },
+                    }
+                    .into(),
                 );
                 // default: told is none only for a run never started, which a round under way rules out.
                 let told = told(&flow.flow, &work.records, run).unwrap_or_default();
@@ -936,7 +937,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             // before it could be.
             let at = work.tick();
             work.records.done.push(Done { halt, at });
-            work.results.insert(halt, result);
+            work.results.insert(halt, result.into());
         }
         // Taken as the same result would be, and marked as one whose text the work's records keep.
         Event::Brought { halt, result } => {
@@ -1426,7 +1427,7 @@ fn finish(
     let mut waits = None;
     let mut read = Vec::new();
     let round = ended(work, run);
-    let (asks, handed) = match work.back.get(&(run, round)) {
+    let (asks, handed) = match work.back.get(&(run, round)).map(|back| &**back) {
         Some(Back::Returned {
             asks,
             waits_for,
@@ -1468,14 +1469,14 @@ fn finish(
     }
     let at = work.tick();
     for h in handed {
-        let content = spoken::entry(flow, &h.block, &h.content).into_owned();
+        let content = spoken::entry(flow, &h.block, &h.content).into();
         work.contents.insert((h.block, at), content);
     }
     // What the round committed, as the carrier read it of the branch as the round ended, is among what the run writes
     // where the deciding code took it, which it does where the block does not say it already (decision
     // a-version-read-at-a-rounds-end-is-that-rounds).
     for r in read.into_iter().filter(|r| writes.iter().any(|w| w.block == r.block)) {
-        work.contents.entry((r.block, at)).or_insert(r.content);
+        work.contents.entry((r.block, at)).or_insert(r.content.into());
     }
     let cell = (work.records.started.iter())
         .find(|s| s.run == run)
@@ -1509,7 +1510,7 @@ fn finish(
 /// The block as the latest return of the run up to this round that wrote it handed it in: what a return sent back, and
 /// completed by later ones, wrote of it that they did not write again stands.
 fn latest_handed(work: &Work, run: RunId, round: usize, block: &BlockId) -> Option<work::Handed> {
-    (1..=round).rev().find_map(|n| match work.back.get(&(run, n))? {
+    (1..=round).rev().find_map(|n| match &**work.back.get(&(run, n))? {
         Back::Returned { handed, .. } | Back::HandedIn(handed) => handed.iter().find(|h| &h.block == block).cloned(),
         _ => None,
     })
@@ -1834,7 +1835,7 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
     };
     let rounds = (0..began(work, run))
         .map(|i| run::Round {
-            returned: work.back.get(&(run, i + 1)).map(|b| returned(i, b)),
+            returned: work.back.get(&(run, i + 1)).map(|b| returned(i, &**b)),
             // What the round after it was told it was sent back for (`Given::SentBack`), which is what the returns after
             // it complete.
             sent_back: match work.given.get(&(run, i + 2)) {
@@ -1914,7 +1915,7 @@ fn says_already(flow: &Compiled, work: &Work, block: &BlockId, content: &str) ->
 /// What the latest version of the block says, where it has one, found through the index kept of the records.
 fn says_now<'a>(work: &'a Work, block: &BlockId) -> Option<&'a str> {
     let latest = decide::latest_version(&work.records, block, None)?;
-    work.contents.get(&(block.clone(), latest)).map(String::as_str)
+    work.contents.get(&(block.clone(), latest)).map(|c| &**c)
 }
 
 /// The latest version of the block the run's round was told of: the one it started from, or one put in to it since,
@@ -1953,7 +1954,7 @@ fn answered_again(work: &mut Work, halt: HaltId, result: String) -> Result<(), R
     if work.lacks(halt) {
         let at = work.tick();
         work.made_again.push(work::MadeAgain { at, halt });
-        work.results.insert(halt, result);
+        work.results.insert(halt, result.into());
         return Ok(());
     }
     if work.made_again.iter().any(|m| m.halt == halt) {
@@ -2085,7 +2086,8 @@ mod tests {
                 failure: Failure::Passing,
                 resets: None,
                 hindrance: None,
-            },
+            }
+            .into(),
         );
         work
     }

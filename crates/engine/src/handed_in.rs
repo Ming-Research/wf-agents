@@ -35,7 +35,7 @@ pub(crate) fn tell(flow: &Compiled, work: &mut Work, cell: &CellId) {
     }
     let content = flow.blocks[block].writes.must(crate::TEXT).to_string();
     let at = work.tick();
-    work.contents.insert((block.clone(), at), content);
+    work.contents.insert((block.clone(), at), content.into());
     work.records.written.push(Written {
         block: block.clone(),
         by: Outsider::Outside,

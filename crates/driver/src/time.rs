@@ -162,7 +162,7 @@ pub fn held_waits(work: &Work, now: Time) -> Vec<(Time, Time, Went)> {
             failure: Failure::Held,
             hindrance: Some(hindrance),
             ..
-        } = back
+        } = &**back
         else {
             continue;
         };
@@ -2071,8 +2071,8 @@ mod tests {
             hindrance: Some(Hindrance { obstacle, retry: None }),
         };
         work.back = BTreeMap::from([
-            ((RunId(2), 1), held_back(Obstacle::NoRunner)),
-            ((RunId(3), 1), held_back(Obstacle::Network)),
+            ((RunId(2), 1), std::sync::Arc::new(held_back(Obstacle::NoRunner))),
+            ((RunId(3), 1), std::sync::Arc::new(held_back(Obstacle::Network))),
         ])
         .into();
         work.moments = [

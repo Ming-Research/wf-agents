@@ -9,6 +9,7 @@
 extern crate test_support;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use decide::run::{Failure, Limit, Unmet};
 use decide::{BlockId, CellId, HaltId, Hindrance, Records, RunId, Seq, Who};
@@ -48,8 +49,9 @@ pub use timed::{Reading, Short, ShortHow, ShortOfTime, Source, Timed};
 pub struct Work {
     /// What the deciding code reads.
     pub records: Records,
-    /// The content of each version of each block; the version is named by the place of the entry that wrote it.
-    pub contents: BTreeMap<(BlockId, Seq), String>,
+    /// The content of each version of each block; the version is named by the place of the entry that wrote it. Each
+    /// text is held once, and a copy of the work shares it (research/work-copies-measured.md).
+    pub contents: BTreeMap<(BlockId, Seq), Arc<str>>,
     /// What each round that began was given, by its run and its number in the run, the first being one, in the order
     /// the rounds began ([`Keyed`]). Rows a store kept before it kept that order come back in the order of their keys
     /// within each save that kept them.
@@ -61,8 +63,8 @@ pub struct Work {
     /// What came back at the end of each round that ended while its run was open, by its run and its number in the
     /// run, the first being one, in the order the rounds ended ([`Keyed`]); rows a store kept before it kept that order
     /// come back in the order of their keys within each save that kept them. A round that ended after its run was
-    /// abandoned has none: what came back was dropped.
-    pub back: Keyed<(RunId, usize), Back>,
+    /// abandoned has none: what came back was dropped. Each is held once, and a copy of the work shares it.
+    pub back: Keyed<(RunId, usize), Arc<Back>>,
     /// What the engine asked the owner as a run finished, by the place of the version of the question it is: the
     /// question a test of an answer names, in the words the test gave as it was asked, which no return holds. What it
     /// asks as a round ends is kept with what came back from the round.
@@ -73,8 +75,9 @@ pub struct Work {
     /// The result of each halt that has one, but of a call of a tool whose results are not kept once the work was read
     /// from the store again: the records keep no text of those, which is held here only from the call's answer on, for
     /// the rounds given it (module [`made_again`]); in the order the halts had their results ([`Keyed`]). Rows a store
-    /// kept before it kept that order come back in the order of their keys within each save that kept them.
-    pub results: Keyed<HaltId, String>,
+    /// kept before it kept that order come back in the order of their keys within each save that kept them. Each text
+    /// is held once, and a copy of the work shares it.
+    pub results: Keyed<HaltId, Arc<str>>,
     /// Each call that had its result and was made again, because the work did not hold its result, in order (module
     /// [`made_again`]).
     pub made_again: Vec<MadeAgain>,
@@ -768,7 +771,7 @@ impl Work {
         if let Some(asked) = self.asked_at_finish.get(&version.at) {
             return Some(asked);
         }
-        match self.back.get(&(version.run, round))? {
+        match &**self.back.get(&(version.run, round))? {
             Back::Returned { engine, .. } => engine.iter().rev().find(|q| q.name() == version.name),
             _ => None,
         }
@@ -778,7 +781,7 @@ impl Work {
     /// withdrew it wrote it: what a return sent back wrote of it, and the returns completing it did not write again,
     /// stands.
     pub fn asked_by(&self, run: RunId, round: usize, name: &str) -> Option<&Question> {
-        (1..=round).rev().find_map(|n| match self.back.get(&(run, n))? {
+        (1..=round).rev().find_map(|n| match &**self.back.get(&(run, n))? {
             Back::Returned { said, .. } => said.questions.iter().rev().find(|q| q.name() == name),
             _ => None,
         })

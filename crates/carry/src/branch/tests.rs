@@ -126,7 +126,7 @@ async fn the_tree_and_the_head_are_read_in_one_step_each_a_version_only_where_it
     // A look begun from the work as it is kept starts from what its latest versions say.
     let mut work = Work::default();
     for (at, (block, content)) in [(1, ("head", built.clone())), (2, ("tree", String::from("x -")))] {
-        work.contents.insert((BlockId::from(block), Seq(at)), content);
+        work.contents.insert((BlockId::from(block), Seq(at)), content.into());
         work.records.written.push(Written {
             block: BlockId::from(block),
             by: Outsider::Outside,
@@ -253,7 +253,7 @@ async fn a_round_is_given_what_changed_from_each_earlier_version_of_the_tree_and
     for commit in [&first, &second, &third] {
         for (block, content) in [("tree", of_tree(commit)), ("head", commit.to_string())] {
             at += 1;
-            work.contents.insert((BlockId::from(block), Seq(at)), content);
+            work.contents.insert((BlockId::from(block), Seq(at)), content.into());
             work.records.written.push(Written {
                 block: BlockId::from(block),
                 by: Outsider::Outside,
@@ -581,7 +581,7 @@ async fn a_merge_driver_named_before_a_round_refuses_the_look_at_what_the_head_c
     let now = run(dir, &["rev-parse", "HEAD"]);
     let mut work = Work::default();
     for (at, content) in [(1, was), (2, now)] {
-        work.contents.insert((BlockId::from("head"), Seq(at)), content);
+        work.contents.insert((BlockId::from("head"), Seq(at)), content.into());
         work.records.written.push(Written {
             block: BlockId::from("head"),
             by: Outsider::Outside,

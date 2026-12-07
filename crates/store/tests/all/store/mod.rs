@@ -416,7 +416,7 @@ impl Driver {
             .rfind(|(of, _)| *of == run)
             .expect("what came back of the round");
         let mut back = self.work.back.remove(&round).expect("what came back of the round");
-        if let engine::Back::Returned { asks, .. } = &mut back
+        if let engine::Back::Returned { asks, .. } = std::sync::Arc::make_mut(&mut back)
             && let Some(last) = asks.last_mut()
         {
             *last = question.clone();
@@ -893,7 +893,7 @@ impl Building {
         let at = self.w.tick();
         (self.w.contents).insert(
             (block.into(), at),
-            format!("the {block}, as the owner wrote it at {}", at.0),
+            format!("the {block}, as the owner wrote it at {}", at.0).into(),
         );
         self.w.records.written.push(Written {
             block: block.into(),
@@ -1016,7 +1016,7 @@ impl Building {
     fn finishes(&mut self, run: RunId, writes: &[(&str, bool, Option<&str>)], dealt_with: &[&str]) -> Seq {
         let at = self.w.tick();
         for (block, _, _) in writes {
-            (self.w.contents).insert(((*block).into(), at), format!("the {block}, of run {}", run.0));
+            (self.w.contents).insert(((*block).into(), at), format!("the {block}, of run {}", run.0).into());
         }
         self.w.records.finished.push(Finished {
             run,
@@ -1059,6 +1059,8 @@ impl Building {
     fn answered(&mut self, call: HaltId, tool: &str) {
         let at = self.w.tick();
         self.w.records.done.push(Done { halt: call, at });
-        self.w.results.insert(call, format!("the whole result of {tool}"));
+        self.w
+            .results
+            .insert(call, format!("the whole result of {tool}").into());
     }
 }

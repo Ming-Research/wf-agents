@@ -125,7 +125,7 @@ pub async fn given(
             }
             Some(Gave::Said(said)) => (said, None),
             // A call the engine ended itself, as one withdrawn, or answered as no tool it has, has those words.
-            None => (result.clone(), None),
+            None => (result.to_string(), None),
         };
         // A version is measured as a message measures it, by its content alone: one no longer than the bound is given
         // whole, and one longer is cut after the bound's bytes of its content, its heading and its fence's opening line

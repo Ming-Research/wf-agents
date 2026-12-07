@@ -1263,9 +1263,9 @@ fn kept_at_17(inverse: bool) -> Work {
         value: Some("no".to_string()),
         empty: false,
     });
-    work.contents.insert(("text".into(), at), content(false));
-    work.contents.insert(("request".into(), at), content(true));
-    work.contents.insert(("verdict".into(), at), String::new());
+    work.contents.insert(("text".into(), at), content(false).into());
+    work.contents.insert(("request".into(), at), content(true).into());
+    work.contents.insert(("verdict".into(), at), "".into());
     work
 }
 

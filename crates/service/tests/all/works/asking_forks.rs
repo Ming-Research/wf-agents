@@ -59,7 +59,7 @@ fn fork_call(work: &Work) -> (HaltId, Option<String>) {
             matches!(what, Halt::Asked(Ask::Tool { name, .. }) if name == driver::timed::FORK).then_some(*call)
         })
         .expect("the work asked for the tool fork");
-    (call, work.results.get(&call).cloned())
+    (call, work.results.get(&call).map(|r| r.to_string()))
 }
 
 /// What a fork that answered wrote, in the block `found`.
@@ -226,7 +226,7 @@ async fn a_fork_asked_by_a_tool_is_cut_where_the_work_that_asked_is_cancelled() 
     while !trial.work(second).results.contains_key(&call) {
         trial.step().await.expect("the fork is cut and the call answered");
     }
-    assert_eq!(trial.work(second).results[&call], Scripted::halts().withdrawn);
+    assert_eq!(*trial.work(second).results[&call], *Scripted::halts().withdrawn);
     while trial.work(first).forked.is_empty() {
         trial.step().await.expect("what the cut fork took is kept");
     }

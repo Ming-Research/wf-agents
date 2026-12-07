@@ -259,7 +259,7 @@ fn the_work_is_paused_from_its_first_entry_and_holds_its_dependencies_block_and_
         .expect("written")
         .at;
     let content = kept.work.contents.get(&(block("request"), request));
-    assert_eq!(content.map(String::as_str), Some("request, as first written"));
+    assert_eq!(content.map(|c| &**c), Some("request, as first written"));
 }
 
 #[test]

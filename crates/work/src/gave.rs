@@ -48,9 +48,9 @@ impl Work {
         let result = self.results.get(&call)?;
         let of_version = matches!(self.halts.get(&call), Some(Halt::Asked(Ask::Tool { name, .. })) if name == VERSION);
         match of_version.then(|| Gave::read(result)).flatten() {
-            Some(Gave::Version { block, at }) => (self.contents.get(&(block, at))).map(|c| Cow::Borrowed(c.as_str())),
+            Some(Gave::Version { block, at }) => (self.contents.get(&(block, at))).map(|c| Cow::Borrowed(&**c)),
             Some(Gave::Said(said)) => Some(Cow::Owned(said)),
-            None => Some(Cow::Borrowed(result.as_str())),
+            None => Some(Cow::Borrowed(&**result)),
         }
     }
 }
@@ -67,9 +67,9 @@ mod tests {
             input: String::new(),
         };
         work.halts.insert(HaltId(1), Halt::Asked(ask));
-        work.results.insert(HaltId(1), result.to_string());
+        work.results.insert(HaltId(1), result.into());
         work.contents
-            .insert((BlockId::from("plan"), Seq(4)), "The plan.".to_string());
+            .insert((BlockId::from("plan"), Seq(4)), "The plan.".into());
         work
     }
 

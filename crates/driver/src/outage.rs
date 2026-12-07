@@ -517,7 +517,7 @@ impl Rounds {
                 let time = time_of(*at)?;
                 served.began.push(time);
                 let end = match ends.get(i) {
-                    Some(end) => Some((time_of(*end)?, *end, work.back.get(&key))),
+                    Some(end) => Some((time_of(*end)?, *end, work.back.get(&key).map(|back| &**back))),
                     None => None,
                 };
                 match end {
@@ -1310,7 +1310,7 @@ mod tests {
                 calls_line: None,
             });
             if let Some(back) = back {
-                self.work.back.insert((run, round), back);
+                self.work.back.insert((run, round), back.into());
             }
         }
     }
@@ -1432,7 +1432,7 @@ mod tests {
                     let account = (work.ran.iter().rev())
                         .find(|ran| ran.run == started.run && ran.round == i + 1)
                         .and_then(|ran| ran.on.account.clone());
-                    let back = work.back.get(&(started.run, i + 1)).cloned();
+                    let back = work.back.get(&(started.run, i + 1)).map(|back| Back::clone(back));
                     rounds.push(Plain {
                         work: *number,
                         run: started.run,
