@@ -514,6 +514,11 @@ fn system_said(system: &System, going: &[Going], days: u64, limit: usize) -> Str
                                 .map(|f| figure_said("its context has grown by", &f, |n| format!("{n} tokens"))),
                             g.per_call
                                 .map(|f| figure_said("and by", &f, |n| format!("{n} tokens a call after the first"))),
+                            g.per_thousand_chars.map(|f| {
+                                figure_said("and by", &f, |n| {
+                                    format!("{n} tokens for each thousand characters of its message")
+                                })
+                            }),
                             g.cost.map(|f| figure_said("its calls cost", &f, dollars)),
                         ];
                         let said: Vec<String> = said.into_iter().flatten().collect();
@@ -1365,6 +1370,7 @@ mod tests {
             context: Some(12_000),
             added: Some(figure(4_000, Some(line(3_000)), true)),
             per_call: Some(figure(2_000, Some(line(2_500)), false)),
+            per_thousand_chars: Some(figure(20_000, Some(line(10_000)), true)),
             cost: Some(figure(250_000, None, false)),
         }];
         let said = system_said(&system, &going, 7, 10);
@@ -1374,7 +1380,9 @@ mod tests {
             lines[0].ends_with(
                 "; its context is 12000 tokens, its context has grown by 4000 tokens, past the line of 3000 tokens \
                  that 5 rounds of its cell give, and by 2000 tokens a call after the first, within the line of 2500 \
-                 tokens a call after the first that 5 rounds of its cell give, its calls cost $0.25, no line yet"
+                 tokens a call after the first that 5 rounds of its cell give, and by 20000 tokens for each thousand \
+                 characters of its message, past the line of 10000 tokens for each thousand characters of its message \
+                 that 5 rounds of its cell give, its calls cost $0.25, no line yet"
             ),
             "{}",
             lines[0]

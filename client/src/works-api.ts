@@ -634,6 +634,10 @@ export interface Version {
   reply?: boolean;
   /// Whether the owner has read it. Absent from an engine that does not give it yet, as not read.
   read?: boolean;
+  /// Whether it is the owner's words to a cell that the cell has been told, by a run that started from it or a later
+  /// version, or that had it put into its round, as the engine says. Absent from an engine that does not give it yet,
+  /// as not taken.
+  taken?: boolean;
 }
 
 export interface Block {

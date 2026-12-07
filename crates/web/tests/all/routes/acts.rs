@@ -382,6 +382,18 @@ fn trial_with_words_and_card(card: &str) -> (flow::Compiled, service::Script) {
     (flow, script)
 }
 
+/// Whether the engine says each version of the plan's words is taken, in the order the versions were written: the
+/// owner's words, then the plan's reply.
+async fn taken_words(router: &axum::Router) -> Vec<bool> {
+    let page = get_json(router, "/api/v1/works/2").await;
+    let block = (page["blocks"].as_array().unwrap().iter())
+        .find(|b| b["name"] == "plan_words")
+        .unwrap_or_else(|| panic!("no plan_words: {page}"));
+    (block["versions"].as_array().unwrap().iter())
+        .map(|v| v["taken"].as_bool().unwrap_or_else(|| panic!("no taken: {v}")))
+        .collect()
+}
+
 /// The kinds of the areas of the card the summary of the first item says are new, in order.
 fn news_kinds(work: &Value) -> Vec<String> {
     kinds_of(&work["news"])
@@ -507,6 +519,8 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
         post(router, ACTS, &say).await,
         (StatusCode::OK, json!({ "reached": "plan" }))
     );
+    // The work is paused, so no run of the plan has been told the words: the page says they are not taken.
+    assert_eq!(taken_words(router).await, [false]);
     assert_eq!(post(router, ACTS, &json!({ "kind": "resume" })).await, done);
     let mut work = Value::Null;
     for _ in 0..100 {
@@ -516,6 +530,8 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
             break;
         }
     }
+    // A run of the plan has begun from the words, and the engine says so.
+    assert_eq!(taken_words(router).await, [true, false]);
     assert_eq!(news_kinds(&work), ["section"], "{work}");
     assert_eq!(unread_kinds(&work), ["reply"], "{work}");
     assert_eq!(work["news"][0]["block"], json!("plan"));

@@ -48,7 +48,7 @@ export type Message = {
   to: (Who | MessageCell)[];
   quote: string | null;
   text: string;
-  /// Of the owner's words to a cell: whether a run of that cell has begun with them; of any other message, none.
+  /// Of the owner's words to a cell: whether a run of that cell was told them, as the engine says; of any other message, none.
   taken?: boolean;
   /// Of a reply of a cell that the engine counts as one: the block, the number of the version that holds it and the
   /// place of the entry that wrote it, by which the engine names it among what is new; of any other message, none.

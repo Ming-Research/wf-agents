@@ -48,17 +48,18 @@ request = "Reply with the single word ok."
 
 # Why the run guard stopped a round, as the round's failure says it, in sentences: `stopped` that it stopped the round,
 # or `again` where it stopped the run's round before too, in the new session its line was given; then, after `then`,
-# what it measured, `growth` where its context grew past the line of its history both in all and for each call,
-# `jump` where its first prompt rose past the session's last by more than the line both in all and for each character
-# of the message it was given. Filled in a run: `{value}` and `{line}` the first measure and its line, `{per}` and
-# `{per_line}` the second; `{from}` how many values gave the lines and of what, in `from` below, `{scope}` one of
-# `[guard.scope]`; `{tools}` the last tools the round used, each as `tool`, `between` between two, and `no_tools` where
-# it used none.
+# what it measured, `growth` where its context grew past the line of its history in all, for each call and for each
+# thousand characters of the message it was given, `jump` where its first prompt rose past the session's last by more
+# than the line both in all and for each character of the message it was given. Filled in a run: `{value}` and
+# `{line}` the first measure and its line, `{per}` and `{per_line}` the second, `{per_thousand_chars}` and
+# `{per_thousand_chars_line}` the third of `growth`; `{from}` how many values gave the lines and of what, in `from`
+# below, `{scope}` one of `[guard.scope]`; `{tools}` the last tools the round used, each as `tool`, `between` between
+# two, and `no_tools` where it used none.
 [guard]
 stopped = "The run guard stopped the round."
 again = "The run guard stopped the round again, in the new session its line was given."
 then = " "
-growth = "Its context grew by {value} tokens, past the limit of {line}, and by {per} a call, past the limit of {per_line}. The limits come from {from}. Its last tools: {tools}."
+growth = "Its context grew by {value} tokens, past the limit of {line}, by {per} a call, past the limit of {per_line}, and by {per_thousand_chars} for each thousand characters of its message, past the limit of {per_thousand_chars_line}. The limits come from {from}. Its last tools: {tools}."
 jump = "Its first prompt was {value} tokens larger than its session's last prompt, past the limit of {line}, and {per} larger for each character of its message, past the limit of {per_line}. The limits come from {from}. Its last tools: {tools}."
 from = "{samples} rounds {scope}"
 tool = "{tool} {on}"

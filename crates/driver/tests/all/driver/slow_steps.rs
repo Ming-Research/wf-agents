@@ -1,9 +1,10 @@
-//! The steps of the fast runs, and of the readings of main a nightly workflow made, that became slower, judged by the history of the same step on the same machine: runs are
-//! grouped by the commit of main they stood on, a group's value is the median of its runs, and a step is slower from
-//! the earliest group from which every group, two at least, is past the line of the groups before it. The expectations
-//! come from that rule as the plan and the decision state it (19 groups before, the median of a group, the fast runs
-//! alone, one name for a rise however it is looked at) and from the definition of a median, never from the code's own
-//! output.
+//! The steps of the fast runs, and of the readings of main a nightly workflow made, that became slower, judged by the
+//! history of the same step on the same machine: runs are grouped by the commit of main they stood on, a group's value
+//! is the median of its runs, and a step is slower from the earliest group from which every group, two at least, is
+//! past the line of the groups before it, drawn from their medians and from every run of them, whichever is larger. The
+//! expectations come from that rule as the plan and the decision state it (19 groups before, the median of a group, the
+//! fast runs alone, one name for a rise however it is looked at) and from the definition of a median, never from the
+//! code's own output; the recorded runs are the engine's own, read from its store.
 
 use driver::timed::{self, StepSlower};
 use work::timed::{Base, Reading, Source, Step};
@@ -245,4 +246,139 @@ fn a_reading_of_main_is_judged_on_the_steps_it_has_alone() {
         timed::steps_slower(readings.iter().map(|r| (Some("p"), r)), Some((Some("p"), &own))).len(),
         1
     );
+}
+
+/// `groups` commits `c000`, `c001`, ... of main, five runs each, whose runs swing as a busy machine's do: the usual
+/// commits took 300, 700, 1,000, 1,400 and 1,800 milliseconds, the commits from `rises` on took the five of `then`, whose
+/// middle one is the median of a commit's runs.
+fn swinging(groups: u64, rises: u64, then: [u64; 5]) -> Vec<Reading> {
+    let mut readings = Vec::new();
+    for n in 0..groups {
+        let runs = if n < rises {
+            [300, 700, 1_000, 1_400, 1_800]
+        } else {
+            then
+        };
+        for took in runs {
+            readings.push(run(Source::Fast, &format!("c{n:03}"), n, "carry", took + n % 3));
+        }
+    }
+    readings
+}
+
+// A rise of the commits' medians that a single run reaches on the usual commits is no slower step: the median of the
+// runs of a commit moved from 1,000 to 1,150 milliseconds, where runs of 1,800 went before. Fails where the line is
+// drawn from the commits' medians alone, which stand within a few milliseconds of each other and put the line at 1,000.
+#[test]
+fn a_rise_of_the_medians_inside_the_swing_of_a_single_run_is_not_named() {
+    assert_eq!(slower(&swinging(34, 30, [300, 700, 1_150, 1_400, 1_800])), Vec::new());
+}
+
+// A rise past the swing of a single run is named, at the commit it began at, with the line of the runs before it: the
+// line is `2 * 1,800 - 1,000` there, past the median of the commits, so that it is not the commits' own. Fails where
+// the line of the runs keeps a rise from being named whatever its size.
+#[test]
+fn a_rise_of_the_medians_past_the_swing_of_a_single_run_is_named_with_the_line_of_the_runs() {
+    let named = slower(&swinging(34, 30, [2_600, 2_800, 3_000, 3_200, 3_400]));
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert_eq!(named[0].base, "c030");
+    assert_eq!(named[0].before.round(), 1_001.0);
+    assert!(named[0].line > 2_500.0 && named[0].line < named[0].after, "{named:?}");
+}
+
+// A small rise inside the swing, which is no slower step, does not take the name of the jump after it: the jump is
+// named at the commit it began at. Fails where the commits' medians alone draw the line: the small rise, past that
+// line, is named in the jump's place, as every group after it is past the line too.
+#[test]
+fn a_jump_after_a_rise_inside_the_swing_is_named_at_the_jump() {
+    let mut readings = swinging(40, 30, [300, 700, 1_150, 1_400, 1_800]);
+    for n in 40..46u64 {
+        for took in [2_600, 2_800, 3_000, 3_200, 3_400] {
+            readings.push(run(Source::Fast, &format!("c{n:03}"), n, "carry", took + n % 3));
+        }
+    }
+    let named = slower(&readings);
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert_eq!(named[0].base, "c040");
+}
+
+/// The runs the engine recorded of two steps of one machine, each in the order it was kept: the step `format` of the
+/// command `lint` and the step `linking` of the command `rust` for the unit `driver all`, each run with the commit of
+/// main it stood on, the order the runs came in and the milliseconds it took, as the rows of
+/// `slow_steps_recorded.csv`, in the order of the commits.
+fn recorded(step: &str) -> Vec<(String, u64, u64)> {
+    include_str!("slow_steps_recorded.csv")
+        .lines()
+        .skip(1)
+        .filter_map(|row| {
+            let mut cells = row.split(',');
+            let (name, commit) = (cells.next()?, cells.next()?);
+            let reading: u64 = cells.next()?.parse().ok()?;
+            let millis: u64 = cells.next()?.parse().ok()?;
+            (name == step).then(|| (commit.to_string(), reading, millis))
+        })
+        .collect()
+}
+
+// The steps of the engine's own records that it said were slower, three times in a day, on runs that swung from 25 to
+// 2,897 milliseconds on one commit: the format of the lint, from `c56d4fd66` and from `643b205cf`, and the linking of
+// `driver all`, from `9bda2ed16`, where the median of the commits went from 0.4 s to 0.4 s with a line at 0.4 s. Each
+// run is given as the engine gets it, in the order the runs came, to be judged on its own steps, and none of the three is
+// said. Fails where the commits' medians alone draw the line: it says each of them, at the figures of the three
+// observations.
+#[test]
+fn the_steps_the_engine_said_slower_in_error_on_its_own_records_are_not_said() {
+    for (step, command, unit) in [("format", "lint", ""), ("linking", "rust", "driver all")] {
+        let runs = recorded(step);
+        assert!(runs.len() > 100, "{step}: {} runs", runs.len());
+        // The commits of main in the order of the file, as the time each was made at.
+        let mut commits: Vec<&str> = Vec::new();
+        for (commit, _, _) in &runs {
+            if !commits.contains(&commit.as_str()) {
+                commits.push(commit);
+            }
+        }
+        let mut by_arrival: Vec<(u64, Reading)> = (runs.iter())
+            .map(|(commit, reading, millis)| {
+                let time = commits.iter().position(|c| c == commit).expect("a commit") as u64;
+                let mut one = run(Source::Fast, commit, time, unit, *millis);
+                one.steps[0].command = command.to_string();
+                one.steps[0].step = step.to_string();
+                (*reading, one)
+            })
+            .collect();
+        by_arrival.sort_by_key(|(reading, _)| *reading);
+        for at in 0..by_arrival.len() {
+            let kept: Vec<&Reading> = by_arrival[..=at].iter().map(|(_, one)| one).collect();
+            let named = timed::steps_slower(kept.iter().map(|r| (Some("p"), *r)), Some((Some("p"), kept[at])));
+            assert_eq!(named, Vec::new(), "{step}: after the run {}", by_arrival[at].0);
+        }
+    }
+}
+
+// A step said slower is told to the architect in figures that show the difference: the median before, the median since
+// and the line are given to the millisecond, so that 0.359, 0.424 and 0.413 do not all read 0.4. Fails where seconds
+// are given to a tenth.
+#[test]
+fn a_step_said_slower_gives_its_seconds_to_the_millisecond() {
+    let words = flow::agents::ObservedWords {
+        slower_title: "slower {step}".to_string(),
+        slower_text: "before {before}, after {after}, line {line}".to_string(),
+        slower_text_unowned: "before {before}, after {after}, line {line}".to_string(),
+        ..Default::default()
+    };
+    let slower = StepSlower {
+        project: None,
+        base: "c040".to_string(),
+        work: None,
+        command: "rust".to_string(),
+        step: "linking".to_string(),
+        unit: "driver all".to_string(),
+        machine: "m".to_string(),
+        before: 359.0,
+        after: 424.0,
+        line: 413.0,
+    };
+    let (_, text) = timed::say_slower(&words, &slower, None);
+    assert_eq!(text, "before 0.359, after 0.424, line 0.413");
 }

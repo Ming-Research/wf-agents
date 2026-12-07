@@ -19,7 +19,8 @@ A round of a cell that takes a slot, an agent's unless its file says `takes_slot
 - replaced: One number of slots for every project was on main; the owner changed it, because the projects then competed for the slots, and with a number for each project none waits for another's.
 
 ### decision one-work-checks-and-merges-at-a-time
-The works of a project take turns at the cells that say they take it: a work holds the turn from its round of one while its walk stays at them, and the next is the work that came to want it first.
+The works of a project take turns at the cells that take it: a work holds it from its round of one while its walk stays at them or at an engine act; the next is the work that wanted it first.
+- replaced: A hold ending as the walk stood at any cell that takes no turn, the engine's own acts included, was on main; the owner changed it, because a check that had passed was done again when main moving sent the walk to an act before the merge and the turn went to the next work.
 - replaced: A turn kept in the acts' memory, in the order the checks began to wait, let go fifteen minutes after a check that passed, was on main; the owner changed it, because its wait was drawn as the check running, was lost when the engine restarted, and was out of the flow's sight.
 - rejected: an agent proposed two records beside that memory, one as a check began to wait and one as its turn came; the owner rejected it, because the wait would stay outside the flow and be lost at a restart, the records saying again what the memory holds.
 - rejected: an agent proposed bringing each branch that is behind main up to date with it and checking it again, with the works side by side; the owner rejected it, because one pull request was brought up to date with main four times in an hour while main broke twice.

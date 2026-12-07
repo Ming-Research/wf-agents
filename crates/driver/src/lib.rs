@@ -60,10 +60,10 @@
 //!
 //! The works of a project take turns to check and merge, one at a time ([`turn`]). Whose turn it is in a project is
 //! worked out from the records of its works: the work that holds the turn, which it does from a round of a cell that
-//! takes it while its walk stays at such cells; else the work that has wanted it longest, the lower number first where
-//! two began to want it at one time. A work whose turn it is not waits for it in its walk, as for a slot; the work
-//! whose turn it is, where it has no round under way, is looked at each time something was kept, as the free slots are
-//! given, so that it begins its round the moment the work before it lets go.
+//! takes it while its walk stays at such cells or at the engine's own acts; else the work that has wanted it longest,
+//! the lower number first where two began to want it at one time. A work whose turn it is not waits for it in its walk,
+//! as for a slot; the work whose turn it is, where it has no round under way, is looked at each time something was
+//! kept, as the free slots are given, so that it begins its round the moment the work before it lets go.
 //!
 //! What happens to one work also reaches every other where a round of an agent failed for a cause outside every work,
 //! such as the account's usage limit: no agent's round of any work begins while that wait stands ([`outage`]). It is

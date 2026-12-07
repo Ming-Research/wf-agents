@@ -278,9 +278,10 @@ export function fixtureUnderWay(): Going[] {
             context: 182_400,
             added: figure(96_000, line(60_000, 12), true),
             perCall: figure(3_000, line(5_000, 12), false),
+            perThousandChars: figure(1_500, line(5_000, 12), false),
             cost: figure(310_000, null, false),
           }
-        : { ...round, context: null, added: null, perCall: null, cost: null },
+        : { ...round, context: null, added: null, perCall: null, perThousandChars: null, cost: null },
   );
 }
 

@@ -39,14 +39,25 @@
 //! gives it ([`Room`]): where no slot is free, a cell that takes one waits for it before it runs, a run that answers a
 //! note as much as any other; where it is not the work's turn, a cell that takes the turn waits for it, and the turn is
 //! asked after the pause and before the slot.
+//!
+//! The walk reads the records through their index ([`crate::index`]), built in one pass for each decision, and asks it
+//! only for what the rules read: the runs not ended, the halts with no result, the questions with no answer and the one
+//! a test of an answer names, each cell's runs since the owner last let it go on or since its last run that went
+//! forward, and, for each cell and each block that runs it, the versions written since the cell last dealt with the
+//! block. Of a block's versions it reads back from the latest and stops where what is left cannot change the answer, by
+//! the order the index sorted them in, never by an order the records are only expected to have. So what it reads grows
+//! with what is not settled, not with the work's history; but a cell that never finishes dealing with a block, as a
+//! cell whose finish ends the work, or a cell held at a precondition, is read every version of that block at each
+//! decision, as the rule says.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use crate::flow::{BlockId, Cell, CellId, Condition, Flow, Test, TestKind, TestName};
-use crate::questions::{self, Standing as Question};
+use crate::index::{Fin, Index, Indexed, Raw, RunView, Runs, RunsRead, Versions, check};
+use crate::questions;
 use crate::records::{
-    CallsLine, Cause, Finished, HaltId, Halted, Outsider, Pause, Pauser, PutIn, RecordFault, Records, RunId, Seq,
-    Started, Who, Write,
+    CallsLine, Cause, Finished, HaltId, Halted, Outsider, Pause, Pauser, RecordFault, Records, RunId, Seq, Who, Write,
 };
 use crate::room::{Room, TurnWait};
 use crate::run::{Asked, Hold, Standing, Told};
@@ -229,21 +240,25 @@ pub fn decide(flow: &Flow, records: &Records) -> Decision {
 /// a-work-is-ended-only-when-no-round-of-it-is-under-way and a-landed-merge-ends-the-work-as-merged). With no cell that
 /// ends it, a work ends only by its cancel or its merge outside the engine.
 pub fn ended(ending: &[CellId], records: &Records) -> Option<End> {
-    let finished = |run| records.finished.iter().any(|f| f.run == run);
-    if !ending.is_empty() && (records.started.iter()).any(|s| ending.contains(&s.cell) && finished(s.run)) {
+    let runs = Runs::of(records);
+    ended_in(ending, &RunsRead::new(records, &runs))
+}
+
+/// How the work ended ([`ended`]), read through where its runs are.
+fn ended_in(ending: &[CellId], ix: &RunsRead<'_>) -> Option<End> {
+    if ending.iter().any(|cell| ix.ended_here(cell)) {
         return Some(End::Merged);
     }
-    let abandoned = |run| records.abandoned.iter().any(|a| a.run == run);
-    let open = (records.started.iter()).any(|s| !finished(s.run) && !abandoned(s.run));
-    if open {
+    if ix.open().next().is_some() {
         return None;
     }
     // Only a work that was stopped, or whose merge landed, is asked whether a round of it is still under way: it has
     // ended once the round being stopped, or the merge round that is to return, has. A merge round that returned
     // finishing nothing leaves the work merged all the same: the merge is on main.
-    if round_under_way(records) {
+    if ix.any_unended() {
         return None;
     }
+    let records = ix.records();
     records
         .merge_landed()
         .map(|_| End::Merged)
@@ -307,22 +322,34 @@ pub fn ended_at(end: End, records: &Records) -> Option<Seq> {
 /// What the work does next, in the room the engine leaves it: where it is not the work's turn a cell that takes the
 /// turn waits for it, and where no slot is free a cell that takes one waits for it.
 pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
-    if let Err(fault) = check(records) {
-        return Decision::Fault(fault);
+    decide_and_count(flow, records, room).0
+}
+
+/// What the work does next ([`decide_in`]), with how many entries of the records the walk read through their index to
+/// decide it; none where the records are at fault. A test holds by it that a work with a long history is decided on as
+/// many entries as one with a short history that ends the same.
+#[doc(hidden)]
+pub fn decide_and_count(flow: &Flow, records: &Records, room: Room) -> (Decision, u64) {
+    let index = Index::of(records);
+    if let Err(fault) = check(records, &index) {
+        return (Decision::Fault(fault), 0);
     }
-    decide_on(&Walk::new(flow, records), room)
+    let walk = Walk::new(flow, Indexed::new(records, &index));
+    let decision = decide_on(&walk, room);
+    (decision, walk.ix().read())
 }
 
 /// What the work does next on a walk already made of its records, which the records are not at fault for: the same as
 /// [`decide_in`] on them, for whoever has the walk for another reason as well.
 pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
-    let (flow, records) = (walk.flow, walk.records);
+    let (flow, ix) = (walk.flow, walk.ix());
+    let records = ix.records();
     let cells = flow.cells();
-    if let Some(end) = ended(flow.ending(), records) {
+    if let Some(end) = ended_in(flow.ending(), ix) {
         return Decision::Ended(end);
     }
     if let Some(stopped) = records.stopped()
-        && let Some(run) = walk.runs.values().find(|r| r.open())
+        && let Some(run) = ix.open().next()
     {
         // Nothing of a stopped work goes on: each run that is still open is abandoned, whatever it is doing.
         let outside = records.merged_outside().is_some_and(|outside| outside.at == stopped);
@@ -339,7 +366,7 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
     // A work whose merge landed has nothing more to run: each run of it that is open with no round under way is
     // abandoned, and its calls are withdrawn with it. A round under way is the merge round, which is left to return.
     if records.merge_landed().is_some()
-        && let Some(run) = walk.runs.values().find(|r| r.at_rest())
+        && let Some(run) = ix.open().find(|r| r.at_rest())
     {
         return Decision::Abandon {
             cell: run.started.cell.clone(),
@@ -348,15 +375,15 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
         };
     }
     // One round of a work at a time: a round being stopped is under way until it has ended, and nothing else begins.
-    if let Some(run) = walk.runs.values().find(|r| r.began > r.ended && !r.open()) {
+    if let Some(run) = ix.unended().find(|r| !r.open()) {
         return Decision::Busy {
             cell: run.started.cell.clone(),
             run: run.started.run,
         };
     }
     // A round under way is dealt with only for a cell before it that the owner turned to.
-    if let Some(run) = walk.runs.values().find(|r| r.under_way()) {
-        if let Some((turned_to, block, version)) = walk.stopping(run) {
+    if let Some(run) = ix.open().find(|r| r.under_way()) {
+        if let Some((turned_to, block, version)) = walk.stopping(&run) {
             // An agent's round is told to hand in what it has, and its cell runs again later, whether or not it takes
             // a slot and wherever it stands in the order. An act of the engine's has nothing to be told, and the finish
             // of a cell that ends the work would end it, with no later run: each is stopped.
@@ -368,8 +395,7 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
                     because: Abandoning::Stopped { cell: turned_to, block },
                 };
             }
-            let told =
-                (records.hurried.iter()).any(|h| h.run == run.started.run && h.block == block && h.version == version);
+            let told = (ix.hurried_of(run.started.run)).any(|h| h.block == block && h.version == version);
             if !told {
                 return Decision::Hurry {
                     cell: run.started.cell.clone(),
@@ -387,7 +413,7 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
     }
     // A run at rest of a cell that no longer applies is abandoned before anything else: its next round, or the answer
     // to its call, would be for nothing.
-    for run in walk.runs.values().filter(|r| r.at_rest()) {
+    for run in ix.open().filter(|r| r.at_rest()) {
         if (walk.flow.place(&run.started.cell)).is_none_or(|i| !walk.applies(i)) {
             return Decision::Abandon {
                 cell: run.started.cell.clone(),
@@ -419,8 +445,8 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
             }
             walk.waiting(i, on)
         };
-        if let Some(run) = walk.runs.values().find(|r| r.at_rest() && r.started.cell == cell.id) {
-            let mut on = walk.open_calls(run);
+        if let Some(run) = ix.open().find(|r| r.at_rest() && r.started.cell == cell.id) {
+            let mut on = walk.open_calls(&run);
             on.extend(gates);
             if !on.is_empty() || !held.is_empty() {
                 return wait(on);
@@ -448,7 +474,7 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
         }
         // A pause holds back the run, unless it is for a note a person wrote or the owner turning to the cell:
         // everything before this is decided whether or not the work is paused.
-        if paused(records) && !walk.for_a_note(i, &because, None) {
+        if walk.paused() && !walk.for_a_note(i, &because, None) {
             return Decision::Paused { cell: cell.id.clone() };
         }
         if let Some(turn) = room.turn.filter(|_| cell.turn) {
@@ -589,8 +615,10 @@ fn leaves_to_cells(decision: &Decision) -> bool {
 /// What the round of the run was told, and how the blocks its cell may write stand now: what its return may name as
 /// dealt with, and what it would write over ([`Told`]). `None` where the run never started.
 pub fn told(flow: &Flow, records: &Records, run: RunId) -> Option<Told> {
-    let walk = Walk::new(flow, records);
-    let r = walk.runs.get(&run)?;
+    let index = Index::of(records);
+    let walk = Walk::new(flow, Indexed::new(records, &index));
+    let ix = walk.ix();
+    let r = ix.run(run)?;
     let cell = flow.place(&r.started.cell).map(|i| &flow.cells()[i]);
     let mut ran_by: Vec<BlockId> = Vec::new();
     for cause in &r.started.because {
@@ -609,7 +637,7 @@ pub fn told(flow: &Flow, records: &Records, run: RunId) -> Option<Told> {
     // A version put in runs the round only where its block runs the cell, as the owner's words do; one of a block the
     // cell writes, put in so that the round does not write over it, is told of and runs nothing (design document
     // `data-and-context`, 12).
-    for p in records.put_in.iter().filter(|p| p.run == run) {
+    for p in ix.put_in_of(run) {
         if cell.is_some_and(|c| c.runs_on.contains(&p.block)) && !ran_by.contains(&p.block) {
             ran_by.push(p.block.clone());
         }
@@ -627,7 +655,8 @@ pub fn told(flow: &Flow, records: &Records, run: RunId) -> Option<Told> {
     // And one entered while a question of its cell waited for its answer (36): as the work stood when the run began,
     // which is what its round was entered for, whatever is answered while it runs.
     let before = records.before(r.started.at);
-    let began = Walk::new(flow, &before);
+    let before_index = Index::of(&before);
+    let began = Walk::new(flow, Indexed::new(&before, &before_index));
     // Of the dialogues the cell holds as the maker, each in which a point was new to it as its run began, while the
     // dialogue was open: a version written since the one the cell consumed by a run of the other side, a cell that
     // holds the dialogue as no maker; open while the verdict the flow pairs with the dialogue does not pass, or, of a
@@ -635,8 +664,8 @@ pub fn told(flow: &Flow, records: &Records, run: RunId) -> Option<Told> {
     // Another maker's answer is no point.
     let maker =
         |id: &CellId, block: &BlockId| (flow.place(id)).is_some_and(|i| flow.cells()[i].dialogues.contains_key(block));
-    let other_side = |v: &Version<'_>, block: &BlockId| {
-        (v.by.and_then(|run| began.runs.get(&run))).is_some_and(|w| !maker(&w.started.cell, block))
+    let other_side = |v: &Raw<'_>, block: &BlockId| {
+        (v.by.and_then(|run| began.ix().run(run))).is_some_and(|w| !maker(&w.started.cell, block))
     };
     let points = (r.started.because.iter())
         .filter_map(|cause| match cause {
@@ -644,14 +673,19 @@ pub fn told(flow: &Flow, records: &Records, run: RunId) -> Option<Told> {
             _ => None,
         })
         .filter(|&(block, was)| {
-            let point = (began.versions(block).iter())
-                .any(|v| Some(v.at) > was && v.meaning == Some(v.at) && !v.ruled && other_side(v, block));
+            let point = began.ix().block(block).is_some_and(|b| {
+                (0..b.count())
+                    .rev()
+                    .map(|k| (k, began.ix().raw(b, k)))
+                    .take_while(|(_, v)| Some(v.at) > was)
+                    .any(|(k, v)| !began.ruled(block, &v) && other_side(&v, block) && began.changes(block, b, k))
+            });
             let paired = (flow.cells().iter())
                 .flat_map(|c| &c.verdicts)
                 .find(|(_, of)| &of.dialogue == block);
             let open = match paired {
                 Some((verdict, of)) => began.current(verdict).and_then(|v| v.value) == Some(of.fails.as_str()),
-                None => began.current(block).is_some_and(|v| other_side(v, block)),
+                None => began.current(block).is_some_and(|v| other_side(&v, block)),
             };
             point && open
         })
@@ -675,21 +709,23 @@ pub fn told(flow: &Flow, records: &Records, run: RunId) -> Option<Told> {
         .is_some_and(|i| walk.owed(i).0.iter().any(|c| !given.contains(c)) || !began.held(i).is_empty());
     // The round was given, after it began, a version of a block the owner writes to turn to a cell, which does not run
     // its own cell: it was told to hand in what it has now.
-    let began_at = records.rounds.iter().filter(|x| x.run == run).map(|x| x.at).max();
-    let hurried = (records.put_in.iter()).any(|p| {
-        p.run == run
-            && Some(p.at) > began_at
-            && flow.interrupts(&p.block)
-            && !cell.is_some_and(|c| c.runs_on.contains(&p.block))
+    let began_at = ix.last_round(run);
+    let hurried = ix.put_in_of(run).any(|p| {
+        Some(p.at) > began_at && flow.interrupts(&p.block) && !cell.is_some_and(|c| c.runs_on.contains(&p.block))
     });
     let outputs = (cell.into_iter().flat_map(|c| &c.outputs))
         .map(|block| {
             let latest = walk.current(block);
-            let told = walk.told(r, block);
+            let meaning = walk.latest_meaning(block);
+            let told = ix.told(&r, block);
             // The round saw the meaning of the latest version where the version it was told of has it.
             let saw = told
-                .and_then(|at| walk.versions(block).iter().find(|v| v.at == at))
-                .is_some_and(|v| Some(v.meaning) == latest.map(|l| l.meaning));
+                .and_then(|at| {
+                    let b = ix.block(block)?;
+                    let k = ix.first_at(b, at, b.count())?;
+                    Some(walk.meanings.meaning(block, b, k))
+                })
+                .is_some_and(|m| latest.is_some() && m == meaning);
             let standing = Standing {
                 told,
                 latest: latest.map(|v| v.at),
@@ -701,7 +737,7 @@ pub fn told(flow: &Flow, records: &Records, run: RunId) -> Option<Told> {
             (block.clone(), standing)
         })
         .collect();
-    let questions = (walk.questions.iter())
+    let questions = (questions::questions(records).iter())
         .map(|(name, q)| {
             let asked = Asked {
                 own: q.latest.cell == r.started.cell && !q.latest.engine,
@@ -727,35 +763,43 @@ pub fn told(flow: &Flow, records: &Records, run: RunId) -> Option<Told> {
 /// at; else the one whose run started last; none where no run of any of them started and the work stands at none of
 /// them (design document `data-and-context`, 32). Which cells count, as those the owner's words run, the caller says.
 pub fn reached(flow: &Flow, records: &Records, cells: &[CellId]) -> Option<CellId> {
-    let walk = Walk::new(flow, records);
-    let of_line = |r: &&RunView| cells.contains(&r.started.cell);
-    let open = (walk.runs.values()).filter(of_line).filter(|r| r.open());
+    let index = Index::of(records);
+    let walk = Walk::new(flow, Indexed::new(records, &index));
+    let ix = walk.ix();
+    let open = ix.open().filter(|r| cells.contains(&r.started.cell));
     if let Some(run) = open.max_by_key(|r| r.started.at) {
         return Some(run.started.cell.clone());
     }
-    let at = match decide(flow, records) {
+    let decision = match check(records, &index) {
+        Err(fault) => Decision::Fault(fault),
+        Ok(()) => decide_on(&walk, Room::FREE),
+    };
+    let at = match decision {
         Decision::Wait { at, .. } | Decision::Stalled { at, .. } => Some(at),
         _ => None,
     };
     if let Some(at) = at.filter(|at| cells.contains(at)) {
         return Some(at);
     }
-    (walk.runs.values().filter(of_line))
-        .max_by_key(|r| r.started.at)
+    (cells.iter())
+        .filter_map(|cell| ix.runs_of(cell).next_back())
+        .max_by_key(|r| (r.started.at, r.started.run))
         .map(|r| r.started.cell.clone())
 }
 
 /// Whether the cell's condition is met now, so that what runs it would run it; false of a cell the flow does not
 /// have.
 pub fn applies(flow: &Flow, records: &Records, cell: &CellId) -> bool {
-    let walk = Walk::new(flow, records);
+    let index = Index::of(records);
+    let walk = Walk::new(flow, Indexed::new(records, &index));
     flow.place(cell).is_some_and(|i| walk.applies(i))
 }
 
 /// Of each cell that does not apply now, the keys of its condition that do not hold, which keep it from applying; a
 /// cell that applies has none. All of them are worked out in one walk of the records.
 pub fn skipped(flow: &Flow, records: &Records) -> BTreeMap<CellId, Vec<Condition>> {
-    let walk = Walk::new(flow, records);
+    let index = Index::of(records);
+    let walk = Walk::new(flow, Indexed::new(records, &index));
     (flow.cells().iter().enumerate())
         .map(|(i, cell)| (cell.id.clone(), walk.skipped_on(i)))
         .filter(|(_, on)| !on.is_empty())
@@ -765,7 +809,8 @@ pub fn skipped(flow: &Flow, records: &Records) -> BTreeMap<CellId, Vec<Condition
 /// The blocks that keep this key of the cell's preconditions from holding now, by the value each has: a write of any of
 /// them can make it hold. None where it holds, or where the flow has no such cell.
 pub fn keeping(flow: &Flow, records: &Records, cell: &CellId, key: &Condition) -> Vec<BlockId> {
-    let walk = Walk::new(flow, records);
+    let index = Index::of(records);
+    let walk = Walk::new(flow, Indexed::new(records, &index));
     // default: a cell the flow does not have keeps nothing, as the doc says.
     (flow.place(cell)).map_or_else(Vec::new, |i| walk.keeping(key, i).into_iter().cloned().collect())
 }
@@ -783,7 +828,8 @@ pub struct Judge {
 /// now, in the order of the walk, the version of `by` it consumed: what the check before the merge holds the work's
 /// head to, the judges being found by the flow's graph alone. None where the flow has no cell `of`.
 pub fn judges(flow: &Flow, records: &Records, of: &CellId, by: &BlockId) -> Vec<Judge> {
-    let walk = Walk::new(flow, records);
+    let index = Index::of(records);
+    let walk = Walk::new(flow, Indexed::new(records, &index));
     let Some(i) = flow.place(of) else {
         return Vec::new();
     };
@@ -809,7 +855,8 @@ pub fn judges(flow: &Flow, records: &Records, of: &CellId, by: &BlockId) -> Vec<
 /// runs asked for, as their returns were taken, that no run of it that finished since was given. A cell that is skipped
 /// now waits for nothing: it is entered for them only if it applies again.
 pub fn owed(flow: &Flow, records: &Records) -> BTreeMap<CellId, Vec<HaltId>> {
-    let walk = Walk::new(flow, records);
+    let index = Index::of(records);
+    let walk = Walk::new(flow, Indexed::new(records, &index));
     (0..flow.cells().len())
         .filter(|&i| walk.applies(i))
         .filter_map(|i| {
@@ -822,7 +869,8 @@ pub fn owed(flow: &Flow, records: &Records) -> BTreeMap<CellId, Vec<HaltId>> {
 /// The blocks that run the cell and have a version new to it now, in the order the cell names them, for which the walk
 /// enters it again once nothing holds it back; none where the flow has no such cell, or where it is skipped now.
 pub fn new_to(flow: &Flow, records: &Records, cell: &CellId) -> Vec<BlockId> {
-    let walk = Walk::new(flow, records);
+    let index = Index::of(records);
+    let walk = Walk::new(flow, Indexed::new(records, &index));
     let Some(i) = flow.place(cell).filter(|&i| walk.applies(i)) else {
         return Vec::new();
     };
@@ -846,8 +894,9 @@ pub fn hold(flow: &Flow, records: &Records, run: RunId) -> Hold {
 /// and it is not the work's, or takes a slot and none is free; otherwise what the pause of the work would hold back
 /// ([`hold`]), where the work is paused.
 pub fn hold_in(flow: &Flow, records: &Records, run: RunId, room: Room) -> Hold {
-    let walk = Walk::new(flow, records);
-    let Some(r) = walk.runs.get(&run) else {
+    let index = Index::of(records);
+    let walk = Walk::new(flow, Indexed::new(records, &index));
+    let Some(r) = walk.ix().run(run) else {
         return Hold::Rounds;
     };
     if room.turn.is_some() && (flow.place(&r.started.cell)).is_some_and(|i| flow.cells()[i].turn) {
@@ -856,12 +905,12 @@ pub fn hold_in(flow: &Flow, records: &Records, run: RunId, room: Room) -> Hold {
     if !room.slot && (flow.place(&r.started.cell)).is_none_or(|i| flow.cells()[i].slot) {
         return Hold::Rounds;
     }
-    if !paused(records) {
+    if !walk.paused() {
         return Hold::Nothing;
     }
     match flow.place(&r.started.cell) {
         Some(i) if walk.for_a_note(i, &r.started.because, Some(r.started.at)) => {
-            if paused_by_its_failure(records, run) {
+            if walk.paused_by_its_failure(&r) {
                 Hold::Retry
             } else {
                 Hold::Nothing
@@ -869,22 +918,6 @@ pub fn hold_in(flow: &Flow, records: &Records, run: RunId, room: Room) -> Hold {
         }
         _ => Hold::Rounds,
     }
-}
-
-/// Whether the engine paused the work since the run's last round, which has ended, began, and the work was not let on
-/// since: as it does where the round's failure pauses it, or where the round took the work over its budget, which its
-/// carrier says before the round's end. The engine's pause of the works going on as it starts is none of these.
-fn paused_by_its_failure(records: &Records, run: RunId) -> bool {
-    let began = (records.rounds.iter()).filter(|r| r.run == run).map(|r| r.at).max();
-    let ended = records.returned.iter().filter(|r| r.run == run).count();
-    let begun = records.rounds.iter().filter(|r| r.run == run).count();
-    let let_on = (records.pauses.iter()).filter(|p| !p.paused).map(|p| p.at).max();
-    let Some(began) = began.filter(|_| ended == begun) else {
-        return false;
-    };
-    // default: where the last round has not ended or none began, the engine did not pause the work for it.
-    let after = let_on.map_or(began, |at| at.max(began));
-    (records.pauses.iter()).any(|p| p.paused && p.by == Pauser::Engine && p.batch.is_none() && p.at > after)
 }
 
 /// Whether the work is paused: the latest of its pauses and lettings on is a pause.
@@ -936,14 +969,14 @@ pub fn lettings_on(records: &Records) -> Vec<&Pause> {
 /// The line for the runs of the cell that only ask for calls, as its latest run that finished was given it as its last
 /// round returned: none where the history gave none then, and the flow's limit of calls stands.
 pub fn calls_line(records: &Records, cell: &CellId) -> Option<CallsLine> {
-    let of_cell = |run: RunId| records.started.iter().any(|s| s.run == run && s.cell == *cell);
-    let latest = (records.finished.iter())
-        .filter(|f| of_cell(f.run))
-        .max_by_key(|f| f.at)?;
-    (records.returned.iter())
-        .filter(|r| r.run == latest.run)
-        .max_by_key(|r| r.at)?
-        .calls_line
+    let runs = Runs::of(records);
+    calls_line_in(&RunsRead::new(records, &runs), cell)
+}
+
+/// The line for the runs of the cell that only ask for calls ([`calls_line`]), read through where the runs are.
+fn calls_line_in(ix: &RunsRead<'_>, cell: &CellId) -> Option<CallsLine> {
+    let latest = ix.finished_of(cell).next_back()?;
+    ix.last_return(latest.run.started.run)?.calls_line
 }
 
 /// A row of runs of one cell that each asked for calls and dealt with nothing, which a run that did not end.
@@ -961,29 +994,20 @@ pub struct Streak {
 /// asked for nothing or dealt with something. A row the owner let the cell go on after, because it reached its limit,
 /// and one still going are not here: neither ended by itself.
 pub fn streaks(records: &Records) -> Vec<Streak> {
-    let runs = read_runs(records);
-    let mut by_cell: BTreeMap<&CellId, Vec<(Seq, &RunView<'_>)>> = BTreeMap::new();
-    for run in runs.values() {
-        if let Some(finished) = run.finished {
-            by_cell.entry(&run.started.cell).or_default().push((finished.at, run));
-        }
-    }
+    let index = Index::of(records);
+    let ix = Indexed::new(records, &index);
     let mut found = Vec::new();
-    for (cell, mut of_cell) in by_cell {
-        of_cell.sort_by_key(|(finished, _)| *finished);
-        let lets: Vec<Seq> = (records.let_go.iter())
-            .filter(|l| l.cell == *cell)
-            .map(|l| l.at)
-            .collect();
+    for cell in ix.cells() {
+        let lets = ix.lettings_go(cell);
         let (mut count, mut after) = (0u32, 0usize);
-        for (finished, run) in of_cell {
+        for run in ix.finished_of(cell) {
             // The runs that started after a letting go are counted apart from those before it, as the limit counts
             // them.
-            let since = lets.iter().filter(|at| **at < run.started.at).count();
+            let since = lets.partition_point(|at| *at < run.run.started.at);
             if since != after {
                 (count, after) = (0, since);
             }
-            if asks_only(records, run) {
+            if asks_only(&ix, &run) {
                 count += 1;
                 continue;
             }
@@ -991,7 +1015,7 @@ pub fn streaks(records: &Records) -> Vec<Streak> {
                 found.push(Streak {
                     cell: cell.clone(),
                     runs: count,
-                    at: finished,
+                    at: run.finish.at,
                 });
             }
             count = 0;
@@ -1001,229 +1025,139 @@ pub fn streaks(records: &Records) -> Vec<Streak> {
     found
 }
 
-/// Whether the records can be those of a work.
-pub(crate) fn check(records: &Records) -> Result<(), RecordFault> {
-    let mut runs = BTreeSet::new();
-    for s in &records.started {
-        if !runs.insert(s.run) {
-            return Err(RecordFault::RunTwice(s.run));
+/// The versions of a work's blocks with the meaning of each the walk reads, each worked out once and kept for the rest
+/// of the reading.
+pub(crate) struct Meanings<'a> {
+    pub(crate) ix: Indexed<'a>,
+    /// The flow, which says which blocks are records of entries; none where the versions are read without it.
+    flow: Option<&'a Flow>,
+    /// Of each version whose meaning was worked out, by its block's number and its position, whether it gives its
+    /// block a meaning of its own.
+    gives: RefCell<BTreeMap<(usize, usize), bool>>,
+}
+
+impl<'a> Meanings<'a> {
+    pub(crate) fn new(ix: Indexed<'a>, flow: Option<&'a Flow>) -> Self {
+        Self {
+            ix,
+            flow,
+            gives: RefCell::new(BTreeMap::new()),
         }
     }
-    let named = (records.rounds.iter().map(|r| r.run))
-        .chain(records.returned.iter().map(|r| r.run))
-        .chain(records.halted.iter().map(|c| c.run))
-        .chain(records.finished.iter().map(|f| f.run))
-        .chain(records.abandoned.iter().map(|a| a.run))
-        .chain(records.put_in.iter().map(|d| d.run))
-        .chain(records.hurried.iter().map(|h| h.run))
-        .chain(records.questions.iter().map(|q| q.run));
-    for run in named {
-        if !runs.contains(&run) {
-            return Err(RecordFault::UnknownRun(run));
+
+    /// Whether the version at position `k` gives its block a meaning of its own (the one reading of meaning,
+    /// [`gives_meaning`]). Of a choice, where it or the version before has a value, where the value is another than the
+    /// one before; of any other block, where it matters, or where its writer did not see the meaning it would keep. A
+    /// person's write matters; the outside always saw the meaning; a run saw it where the version it was told of before
+    /// it wrote has the meaning of the version before. A first version that does not matter, and a write that
+    /// [`says_nothing`], give none (design document `data-and-context`, 9).
+    pub(crate) fn gives(&self, block: &BlockId, b: Versions<'a>, k: usize) -> bool {
+        if let Some(&gives) = self.gives.borrow().get(&(b.n, k)) {
+            return gives;
         }
+        let v = self.ix.raw(b, k);
+        let over = k.checked_sub(1).map(|j| self.ix.raw(b, j));
+        let saw = v.by.is_none() || v.matters || (over.is_some() && self.saw(block, b, k, &v));
+        let adds = self.flow.is_some_and(|flow| flow.adds_entries(block));
+        let nothing = says_nothing(v.empty, over.map(|o| o.empty), adds);
+        let gives = gives_meaning(v.value, over.map(|o| o.value), v.matters, saw, nothing);
+        self.gives.borrow_mut().insert((b.n, k), gives);
+        gives
     }
-    let mut finished = BTreeSet::new();
-    for f in &records.finished {
-        if !finished.insert(f.run) {
-            return Err(RecordFault::FinishedTwice(f.run));
-        }
-        let mut blocks = BTreeSet::new();
-        if !f.writes.iter().all(|w| blocks.insert(&w.block)) {
-            return Err(RecordFault::WroteTwice(f.run));
-        }
-    }
-    if let Some(a) = records.abandoned.iter().find(|a| finished.contains(&a.run)) {
-        return Err(RecordFault::FinishedAndAbandoned(a.run));
-    }
-    for run in &runs {
-        let began = records.rounds.iter().filter(|r| r.run == *run).count();
-        let ended = records.returned.iter().filter(|r| r.run == *run).count();
-        if ended > began {
-            return Err(RecordFault::ReturnedWithoutRound(*run));
-        }
-    }
-    let mut done = BTreeSet::new();
-    for d in &records.done {
-        if !records.halted.iter().any(|c| c.halt == d.halt) {
-            return Err(RecordFault::UnknownHalt(d.halt));
-        }
-        if !done.insert(d.halt) {
-            return Err(RecordFault::DoneTwice(d.halt));
-        }
-    }
-    for h in &records.held {
-        for halt in [h.halt, h.wait] {
-            if !records.halted.iter().any(|c| c.halt == halt) {
-                return Err(RecordFault::UnknownHalt(halt));
-            }
-        }
-    }
-    let places = records.entry_places();
-    let mut seen = BTreeSet::new();
-    for at in places {
-        if !seen.insert(at) {
-            return Err(RecordFault::PlaceTwice(at));
-        }
-    }
-    for p in &records.put_in {
-        put_in_fault(records, p)?;
-    }
-    for a in &records.answers {
-        let asked = (records.questions.iter())
-            .any(|q| q.name == a.question && q.at == a.version && !q.withdrawn && q.at < a.at);
-        if !asked {
-            return Err(RecordFault::AnswerNoVersion(a.at));
-        }
-    }
-    // A reopen and the cancel before it come in turn: each reopen has a cancel after the reopen before it.
-    for reopen in &records.reopens {
-        let before = (records.reopens.iter()).filter(|at| *at < reopen).max();
-        let cancelled = (records.cancels.iter()).any(|at| at < reopen && before.is_none_or(|before| at > before));
-        if !cancelled {
-            return Err(RecordFault::ReopenedNotCancelled(*reopen));
-        }
-    }
-    for c in &records.halted {
-        // The engine's wait for a call held is made as the call is held, which is after the run that asked for it has
-        // finished.
-        let waits = records.held.iter().any(|h| h.wait == c.halt);
-        let ended = (records.finished.iter().filter(|f| f.run == c.run).map(|f| f.at))
-            .chain(records.abandoned.iter().filter(|a| a.run == c.run).map(|a| a.at))
-            .any(|at| at < c.at);
-        if ended && !waits {
-            return Err(RecordFault::HaltedAfterEnd(c.halt));
-        }
-    }
-    for f in &records.finished {
-        let Some(dealt_with) = &f.dealt_with else {
-            continue;
+
+    /// Whether the run that wrote the version at position `k`, which has a version before it, saw the meaning of that
+    /// version: the version it was told of before it wrote is one of the block's before `k`, and has that meaning.
+    fn saw(&self, block: &BlockId, b: Versions<'a>, k: usize, v: &Raw<'a>) -> bool {
+        let Some(from) = v.by.and_then(|run| self.ix.told_before(run, block, v.at)) else {
+            return false;
         };
-        let basis = (records.started.iter().find(|s| s.run == f.run)).map(|s| &s.basis);
-        let mut named = BTreeSet::new();
-        for block in dealt_with {
-            if !named.insert(block) {
-                return Err(RecordFault::DealtWithTwice(f.run));
-            }
-            let began_with = basis.is_some_and(|b| b.contains_key(block));
-            let put_in = (records.put_in.iter()).any(|p| p.run == f.run && &p.block == block);
-            if !began_with && !put_in {
-                return Err(RecordFault::DealtWithUnknown(f.run));
+        let Some(p) = self.ix.first_at(b, from, k) else {
+            return false;
+        };
+        self.same_meaning(block, b, p, k - 1)
+    }
+
+    /// Whether the versions at positions `p` and `q`, `p` not after `q`, have one meaning: no version after `p` up to
+    /// `q` gives one of its own, or the latest that does is at the place of the meaning `p` has.
+    fn same_meaning(&self, block: &BlockId, b: Versions<'a>, p: usize, q: usize) -> bool {
+        for j in (p + 1..=q).rev() {
+            if self.gives(block, b, j) {
+                let at = self.ix.raw(b, j).at;
+                return self.ix.raw(b, p).at == at && self.meaning(block, b, p) == Some(at);
             }
         }
-    }
-    Ok(())
-}
-
-/// What is wrong with a version put into a round: it is no version of its block, it was written at the place it was
-/// put in or after, or its run had no round under way there, between a round's beginning and its end, and before the
-/// run finished. A run abandoned has its round under way until that round ends, and what was given it meanwhile, as
-/// the owner's words its hook gave it, is put in all the same: its session holds them.
-fn put_in_fault(records: &Records, p: &PutIn) -> Result<(), RecordFault> {
-    if !records.wrote(&p.block, p.version) {
-        return Err(RecordFault::PutInNoVersion(p.at));
-    }
-    if p.version >= p.at {
-        return Err(RecordFault::PutInBeforeWritten(p.at));
-    }
-    let mut began: Vec<Seq> = (records.rounds.iter())
-        .filter(|r| r.run == p.run)
-        .map(|r| r.at)
-        .collect();
-    let mut ended: Vec<Seq> = (records.returned.iter())
-        .filter(|r| r.run == p.run)
-        .map(|r| r.at)
-        .collect();
-    began.sort();
-    ended.sort();
-    let in_round = (began.iter().enumerate()).any(|(i, b)| *b < p.at && ended.get(i).is_none_or(|e| *e > p.at));
-    let gone = (records.finished.iter()).any(|f| f.run == p.run && f.at <= p.at);
-    if !in_round || gone {
-        return Err(RecordFault::PutInNoRound(p.at));
-    }
-    Ok(())
-}
-
-/// A run, with what the records say became of it.
-pub(crate) struct RunView<'a> {
-    pub(crate) started: &'a Started,
-    finished: Option<&'a Finished>,
-    abandoned: bool,
-    /// How many of its rounds began, and how many ended.
-    pub(crate) began: usize,
-    pub(crate) ended: usize,
-}
-
-impl RunView<'_> {
-    /// Whether the run has neither finished nor been abandoned.
-    pub(crate) fn open(&self) -> bool {
-        self.finished.is_none() && !self.abandoned
+        true
     }
 
-    /// Whether a round of the run is under way.
-    pub(crate) fn under_way(&self) -> bool {
-        self.open() && self.began > self.ended
+    /// The place of the version at which the meaning of the version at position `k` last changed: the latest at or
+    /// before it that gives one; none where none does, as of a first version handed in as changing nothing.
+    pub(crate) fn meaning(&self, block: &BlockId, b: Versions<'a>, k: usize) -> Option<Seq> {
+        (0..=k)
+            .rev()
+            .find(|&j| self.gives(block, b, j))
+            .map(|j| self.ix.raw(b, j).at)
     }
 
-    /// Whether the run is at rest: open, with no round under way.
-    fn at_rest(&self) -> bool {
-        self.open() && self.began == self.ended
+    /// Whether the version at position `k` changes its block's meaning: the meaning it has is its own.
+    pub(crate) fn changes(&self, block: &BlockId, b: Versions<'a>, k: usize) -> bool {
+        if self.gives(block, b, k) {
+            return true;
+        }
+        // A meaning of an earlier version is at an earlier place, unless two versions share the place.
+        let at = self.ix.raw(b, k).at;
+        k > 0 && self.ix.raw(b, k - 1).at == at && self.meaning(block, b, k) == Some(at)
     }
 }
 
-/// A version of a block: the write that made it.
-pub(crate) struct Version<'a> {
-    /// The place of the entry that wrote it, which names it.
-    pub(crate) at: Seq,
-    /// The run that wrote it; `None` for a person or the outside.
-    pub(crate) by: Option<RunId>,
-    /// Which of a person and the outside wrote it, where no run did.
-    pub(crate) outsider: Option<Outsider>,
-    /// The version at which the meaning it has last changed; none where the block has said nothing yet, as of a first
-    /// version handed in as changing nothing.
-    pub(crate) meaning: Option<Seq>,
-    /// The block's value, where it has one.
-    pub(crate) value: Option<&'a str>,
-    /// Whether it holds nothing.
-    pub(crate) empty: bool,
-    /// A judge's point in its dialogue that the owner ruled on: written before a version of the judge's verdict a
-    /// person wrote in its place, it is new to no cell from then on (design document `data-and-context`, 39).
-    pub(crate) ruled: bool,
-}
-
-/// A write of a block, by a run as it finished or by a person or the outside.
-struct Written<'a> {
-    block: &'a BlockId,
-    at: Seq,
-    by: Option<RunId>,
-    outsider: Option<Outsider>,
-    matters: bool,
-    value: Option<&'a str>,
-    empty: bool,
-}
-
-/// One walk of a work: the flow, the records, and what is worked out of them once.
+/// One walk of a work: the flow, and the records read through their index.
 pub(crate) struct Walk<'a> {
     flow: &'a Flow,
-    records: &'a Records,
-    pub(crate) runs: BTreeMap<RunId, RunView<'a>>,
-    /// The versions of each block, in the order they were written.
-    pub(crate) versions: BTreeMap<&'a BlockId, Vec<Version<'a>>>,
-    /// Each question of the work as it stands, by its name.
-    questions: BTreeMap<&'a str, Question<'a>>,
+    pub(crate) meanings: Meanings<'a>,
 }
 
 impl<'a> Walk<'a> {
-    pub(crate) fn new(flow: &'a Flow, records: &'a Records) -> Self {
-        let runs = read_runs(records);
-        let mut versions = read_versions(records, &runs, Some(flow));
-        rule(flow, &runs, &mut versions);
+    pub(crate) fn new(flow: &'a Flow, ix: Indexed<'a>) -> Self {
         Self {
             flow,
-            records,
-            runs,
-            versions,
-            questions: questions::questions(records),
+            meanings: Meanings::new(ix, Some(flow)),
         }
+    }
+
+    /// The records, as the walk reads them.
+    pub(crate) fn ix(&self) -> &Indexed<'a> {
+        &self.meanings.ix
+    }
+
+    /// Whether the version at position `k` of the block changes its meaning ([`Meanings::changes`]).
+    fn changes(&self, block: &BlockId, b: Versions<'a>, k: usize) -> bool {
+        self.meanings.changes(block, b, k)
+    }
+
+    /// Whether a run of the cell wrote the version.
+    fn own(&self, cell: &CellId, v: &Raw<'_>) -> bool {
+        (v.by.and_then(|run| self.ix().run(run))).is_some_and(|r| &r.started.cell == cell)
+    }
+
+    /// Whether the version is a judge's point in its dialogue that the owner ruled on: written by a run of a judge
+    /// whose verdict the flow pairs with the dialogue, before a version of that verdict a person wrote. It is new to no
+    /// cell from then on (design document `data-and-context`, 39).
+    pub(crate) fn ruled(&self, block: &BlockId, v: &Raw<'_>) -> bool {
+        let Some(run) = v.by else {
+            return false;
+        };
+        let mut judges = (self.flow.cells().iter())
+            .flat_map(|judge| judge.verdicts.iter().map(move |(verdict, of)| (judge, verdict, of)))
+            .filter(|(_, _, of)| &of.dialogue == block)
+            .peekable();
+        if judges.peek().is_none() {
+            return false;
+        }
+        let Some(writer) = self.ix().run(run) else {
+            return false;
+        };
+        judges.any(|(judge, verdict, _)| {
+            writer.started.cell == judge.id && self.ix().person(verdict).is_some_and(|ruling| v.at < ruling)
+        })
     }
 
     /// The questions of the cell at this place that hold the work there, each the owner's answer to it waited for, in
@@ -1233,10 +1167,9 @@ impl<'a> Walk<'a> {
             return Vec::new();
         }
         let cell = &self.flow.cells()[i].id;
-        (self.questions.iter())
-            .filter(|(_, q)| &q.latest.cell == cell && q.holds())
-            .map(|(name, _)| Waited::Answer {
-                question: name.to_string(),
+        (self.ix().held(cell))
+            .map(|q| Waited::Answer {
+                question: q.name.clone(),
             })
             .collect()
     }
@@ -1286,7 +1219,7 @@ impl<'a> Walk<'a> {
                 (_, None) => false,
                 // A block never written has its default, which no cell wrote and so stands.
                 (kind, Some(is)) => match v {
-                    Some(v) => v.value == Some(is) && (kind != TestKind::NoneStanding || self.stands(v, i)),
+                    Some(v) => v.value == Some(is) && (kind != TestKind::NoneStanding || self.stands(&v, i)),
                     None => self.flow.default_of(block) == Some(is),
                 },
             }
@@ -1313,7 +1246,8 @@ impl<'a> Walk<'a> {
             return reads();
         };
         let about: Vec<Option<Seq>> = (test.reads.iter()).map(|b| self.current(b).map(|v| v.at)).collect();
-        match questions::asked_about(self.records, answer, &about) {
+        let asked = (self.ix().question(&answer.question)).filter(|standing| standing.asks_about(answer, &about));
+        match asked {
             Some(standing) if standing.answer.is_some_and(|a| a.option == answer.option) => Vec::new(),
             Some(_) => vec![&answer.questions],
             None => reads(),
@@ -1325,9 +1259,9 @@ impl<'a> Walk<'a> {
     /// and so does a version the cell wrote itself, as the only writer of a choice its condition reads, or one written
     /// by a cell that does not stand before it (one taken out of the flow, or moved after it, as only a changed flow
     /// gives).
-    fn stands(&self, v: &Version<'a>, i: usize) -> bool {
+    fn stands(&self, v: &Raw<'a>, i: usize) -> bool {
         let writer = (v.by)
-            .and_then(|run| self.runs.get(&run))
+            .and_then(|run| self.ix().run(run))
             .and_then(|r| self.flow.place(&r.started.cell));
         match writer {
             Some(j) if j < i => self.applies(j),
@@ -1336,72 +1270,68 @@ impl<'a> Walk<'a> {
     }
 
     /// The cell's record: its latest finished run.
-    pub(crate) fn record(&self, cell: &CellId) -> Option<&RunView<'a>> {
-        (self.runs.values())
-            .filter(|r| &r.started.cell == cell)
-            .filter_map(|r| r.finished.map(|f| (f.at, r)))
-            .max_by_key(|(at, _)| *at)
-            .map(|(_, r)| r)
-    }
-
-    fn versions(&self, block: &BlockId) -> &[Version<'a>] {
-        // default: a block never written has no versions.
-        self.versions.get(block).map_or(&[], Vec::as_slice)
+    pub(crate) fn record(&self, cell: &CellId) -> Option<RunView<'a>> {
+        self.ix().finished_of(cell).next_back().map(|f| f.run)
     }
 
     /// The current version of the block: the latest written.
-    pub(crate) fn current(&self, block: &BlockId) -> Option<&Version<'a>> {
-        self.versions(block).last()
+    pub(crate) fn current(&self, block: &BlockId) -> Option<Raw<'a>> {
+        let b = self.ix().block(block)?;
+        let k = b.count().checked_sub(1)?;
+        Some(self.ix().raw(b, k))
     }
 
-    /// The latest version of the block the run's round was told of: the one it started from, or one put in to it
-    /// since.
-    pub(crate) fn told(&self, run: &RunView<'a>, block: &BlockId) -> Option<Seq> {
-        let began = run.started.basis.get(block).copied().flatten();
-        let put_in = (self.records.put_in.iter())
-            .filter(|p| p.run == run.started.run && &p.block == block)
-            .map(|p| p.version);
-        began.into_iter().chain(put_in).max()
-    }
-
-    /// Whether the finished run dealt with the block: its return named it, or, of a run whose return did not say, the
-    /// run began from it.
-    fn dealt_with(&self, run: &RunView<'a>, block: &BlockId) -> bool {
-        match run.finished.and_then(|f| f.dealt_with.as_ref()) {
-            Some(named) => named.contains(block),
-            None => run.finished.is_some() && run.started.basis.contains_key(block),
-        }
+    /// The place of the version at which the meaning of the block's current version last changed.
+    fn latest_meaning(&self, block: &BlockId) -> Option<Seq> {
+        let b = self.ix().block(block)?;
+        let k = b.count().checked_sub(1)?;
+        self.meanings.meaning(block, b, k)
     }
 
     /// The version of the block the cell consumed: of its runs that finished dealing with the block, the latest
     /// version one of them was told of; `None` where none did (design document `data-and-context`, 9).
     pub(crate) fn consumed(&self, cell: &CellId, block: &BlockId) -> Option<Seq> {
-        (self.runs.values())
-            .filter(|r| &r.started.cell == cell && self.dealt_with(r, block))
-            .filter_map(|r| self.told(r, block))
-            .max()
+        self.ix().consumed(cell, block)
     }
 
     /// The version of the block the cell last worked from: the latest of the one it consumed, one a run of it wrote,
     /// and one the owner ruled on, a cell's own version being no change to it and a point the owner ruled on being new
     /// to no cell (design document `data-and-context`, 10). A message to the cell names it, and a cause records it.
     pub(crate) fn worked(&self, cell: &CellId, block: &BlockId) -> Option<Seq> {
-        let own = |v: &Version<'a>| (v.by.and_then(|run| self.runs.get(&run))).is_some_and(|r| &r.started.cell == cell);
-        let latest = (self.versions(block).iter())
-            .filter(|v| own(v) || v.ruled)
-            .map(|v| v.at)
-            .max();
-        self.consumed(cell, block).max(latest)
+        let consumed = self.consumed(cell, block);
+        let Some(b) = self.ix().block(block) else {
+            return consumed;
+        };
+        // Of the versions after the one consumed, the latest the cell wrote or the owner ruled on: one at or before it
+        // could not be later than it.
+        let latest = (0..b.count())
+            .rev()
+            .map(|k| self.ix().raw(b, k))
+            .take_while(|v| Some(v.at) > consumed)
+            .find(|v| self.own(cell, v) || self.ruled(block, v))
+            .map(|v| v.at);
+        consumed.max(latest)
     }
 
-    /// The versions of the block that are new to the cell: later than the one it consumed, changing the block's
-    /// meaning, and not written by a run of the cell itself (design document `data-and-context`, 6 and 10).
-    pub(crate) fn new_to(&self, cell: &CellId, block: &BlockId) -> (Option<Seq>, Vec<&Version<'a>>) {
+    /// The versions of the block that are new to the cell, the earliest first: later than the one it consumed,
+    /// changing the block's meaning, and not written by a run of the cell itself (design document `data-and-context`,
+    /// 6 and 10).
+    pub(crate) fn new_to(&self, cell: &CellId, block: &BlockId) -> (Option<Seq>, Vec<Raw<'a>>) {
         let was = self.consumed(cell, block);
-        let own = |v: &Version<'a>| (v.by.and_then(|run| self.runs.get(&run))).is_some_and(|r| &r.started.cell == cell);
-        let new = (self.versions(block).iter())
-            .filter(|v| Some(v.at) > was && v.meaning == Some(v.at) && !own(v) && !v.ruled)
-            .collect();
+        let Some(b) = self.ix().block(block) else {
+            return (was, Vec::new());
+        };
+        let mut new = Vec::new();
+        for k in (0..b.count()).rev() {
+            let v = self.ix().raw(b, k);
+            if Some(v.at) <= was {
+                break;
+            }
+            if !self.own(cell, &v) && !self.ruled(block, &v) && self.changes(block, b, k) {
+                new.push(v);
+            }
+        }
+        new.reverse();
         (was, new)
     }
 
@@ -1414,9 +1344,8 @@ impl<'a> Walk<'a> {
 
     /// The calls the run rests at that have no result yet.
     fn open_calls(&self, run: &RunView<'a>) -> Vec<Waited> {
-        let records = self.records;
-        let mut open: Vec<_> = (records.halted.iter())
-            .filter(|c| c.run == run.started.run && !records.done.iter().any(|d| d.halt == c.halt))
+        let mut open: Vec<&Halted> = (self.ix().halts_of(run.started.run))
+            .filter(|c| !self.ix().done(c.halt))
             .collect();
         // In the order the calls were made, however the records list them.
         open.sort_by_key(|c| c.at);
@@ -1434,7 +1363,7 @@ impl<'a> Walk<'a> {
     /// The second holds what only a source outside the work can make hold, of a cell the work has passed, a run of
     /// which finished: it holds back the run the walk comes to after the cell and does not stop the walk at it.
     fn unmet(&self, i: usize) -> (Vec<Waited>, Vec<Waited>) {
-        let passed = (self.runs.values()).any(|r| r.started.cell == self.flow.cells()[i].id && r.finished.is_some());
+        let passed = self.ix().has_finished(&self.flow.cells()[i].id);
         let (mut gates, mut held) = (Vec::new(), Vec::new());
         for key in &self.flow.cells()[i].requires {
             let keeping = self.keeping(key, i);
@@ -1475,10 +1404,7 @@ impl<'a> Walk<'a> {
     /// waits for a new version of a block a source outside the work writes, and none is new to the cell yet: the wait
     /// for that source. None where the run waits for nothing, or where what it waits for has come.
     fn waits_for(&self, cell: &CellId, keeping: &[&BlockId]) -> Option<Waited> {
-        let latest = (self.runs.values())
-            .filter(|r| &r.started.cell == cell)
-            .filter_map(|r| r.finished)
-            .max_by_key(|f| f.at)?;
+        let latest = self.ix().finished_of(cell).next_back()?.finish;
         let waits = latest.waits_for.as_ref()?;
         let source = self.flow.outsiders(waits)?.outside.clone()?;
         if !self.new_to(cell, waits).1.is_empty() {
@@ -1597,7 +1523,7 @@ impl<'a> Walk<'a> {
     /// what its source writes changes only as the owner acts; else the source outside the work where one does; and each
     /// cell that has one among its outputs.
     fn makers(&self, blocks: &[&BlockId]) -> Vec<Maker> {
-        let mut makers = BTreeSet::new();
+        let mut makers = std::collections::BTreeSet::new();
         for block in blocks {
             if let Some(outsiders) = self.flow.outsiders(block) {
                 if outsiders.people || outsiders.by_owner {
@@ -1633,8 +1559,8 @@ impl<'a> Walk<'a> {
     }
 
     /// Whether the version was written by a run of a cell after the one at this place.
-    fn later(&self, v: &Version<'a>, i: usize) -> bool {
-        (v.by.and_then(|run| self.runs.get(&run)))
+    fn later(&self, v: &Raw<'a>, i: usize) -> bool {
+        (v.by.and_then(|run| self.ix().run(run)))
             .and_then(|r| self.flow.place(&r.started.cell))
             .is_some_and(|j| j > i)
     }
@@ -1653,21 +1579,24 @@ impl<'a> Walk<'a> {
         let held = self.held(i);
         if !open.is_empty() || !held.is_empty() {
             let cell = &self.flow.cells()[i].id;
+            // The latest version of the block a run of the cell that was not abandoned was told of: of those that
+            // finished, as the index keeps it, and of those still open.
             let seen = |block: &BlockId| {
-                (self.runs.values())
-                    .filter(|r| &r.started.cell == cell && !r.abandoned)
-                    .filter_map(|r| self.told(r, block))
-                    .max()
+                let open = (self.ix().open())
+                    .filter(|r| &r.started.cell == cell)
+                    .filter_map(|r| self.ix().told(&r, block))
+                    .max();
+                self.ix().seen(cell, block).max(open)
             };
             let results = open.is_empty() && !calls.is_empty();
             // The latest version the cell did not write itself: a dialogue the cell answers in holds its own answer
             // after what it was told, which is never new to it.
             let others = |block: &BlockId| {
-                (self.versions(block).iter().rev())
-                    .find(|v| {
-                        !v.by
-                            .is_some_and(|run| self.runs.get(&run).is_some_and(|r| &r.started.cell == cell))
-                    })
+                let b = self.ix().block(block)?;
+                (0..b.count())
+                    .rev()
+                    .map(|k| self.ix().raw(b, k))
+                    .find(|v| !self.own(cell, v))
                     .map(|v| v.at)
             };
             because.retain(|cause| {
@@ -1695,35 +1624,15 @@ impl<'a> Walk<'a> {
     /// round ended and before it finished, and no run of the cell that finished since was given it.
     fn owed(&self, i: usize) -> (Vec<HaltId>, Vec<Waited>) {
         let cell = &self.flow.cells()[i];
-        let records = self.records;
-        let given: BTreeSet<HaltId> = (self.runs.values())
-            .filter(|r| r.started.cell == cell.id && r.finished.is_some())
-            .flat_map(|r| &r.started.because)
-            .flat_map(|cause| match cause {
-                Cause::Results { halts: calls } => calls.as_slice(),
-                _ => &[],
-            })
-            .copied()
-            .collect();
-        let mut owed: Vec<&Halted> = (self.runs.values())
-            .filter(|r| r.started.cell == cell.id)
-            .flat_map(|r| self.asked(r))
-            .filter(|c| !given.contains(&c.halt))
-            .collect();
-        owed.sort_by_key(|c| c.at);
+        let owed: Vec<&Halted> = self.ix().owed(&cell.id).collect();
         let open = (owed.iter())
-            .filter(|c| !records.done.iter().any(|d| d.halt == c.halt))
+            .filter(|c| !self.ix().done(c.halt))
             .map(|c| Waited::Halt {
                 halt: c.halt,
                 on: c.on.clone(),
             })
             .collect();
         (owed.into_iter().map(|c| c.halt).collect(), open)
-    }
-
-    /// The calls the run asked for as its return was taken ([`asked_by`]).
-    fn asked<'r>(&'r self, r: &'r RunView<'a>) -> impl Iterator<Item = &'a Halted> + 'r {
-        asked_by(self.records, r)
     }
 
     /// The cell before the run's that the owner turned to and that is to run, with the block by which the owner turned
@@ -1733,10 +1642,10 @@ impl<'a> Walk<'a> {
     /// and that has no run at rest of its own.
     fn stopping(&self, run: &RunView<'a>) -> Option<(CellId, BlockId, Seq)> {
         let place = self.flow.place(&run.started.cell)?;
-        let paused = paused(self.records);
+        let paused = self.paused();
         (0..place).filter(|&j| self.applies(j)).find_map(|j| {
             let cell = &self.flow.cells()[j];
-            if self.runs.values().any(|r| r.open() && r.started.cell == cell.id) {
+            if self.ix().open().any(|r| r.started.cell == cell.id) {
                 return None;
             }
             let (because, _) = self.entering(j);
@@ -1749,11 +1658,12 @@ impl<'a> Walk<'a> {
                 || self.at_limit(cell, &because).is_some()
                 || (paused && !self.for_a_note(j, &because, None));
             // The latest version of the block that the cell did not write itself: what the owner turned to it by.
-            let theirs = |v: &&Version<'a>| {
-                !v.by
-                    .is_some_and(|run| self.runs.get(&run).is_some_and(|r| r.started.cell == cell.id))
-            };
-            let version = self.versions(&block).iter().rev().find(theirs)?.at;
+            let b = self.ix().block(&block)?;
+            let version = (0..b.count())
+                .rev()
+                .map(|k| self.ix().raw(b, k))
+                .find(|v| !self.own(&cell.id, v))?
+                .at;
             (!held).then(|| (cell.id.clone(), block, version))
         })
     }
@@ -1767,28 +1677,31 @@ impl<'a> Walk<'a> {
     fn for_a_note(&self, i: usize, because: &[Cause], before: Option<Seq>) -> bool {
         let cell = &self.flow.cells()[i];
         let earlier = |at: Seq| before.is_none_or(|before| at < before);
-        let of_cell = || (self.runs.values()).filter(|r| r.started.cell == cell.id && earlier(r.started.at));
         // A run that only asked for calls dealt with nothing: the cell has not run for anything by it.
         let dealt = |f: &Finished| f.dealt_with.as_ref().is_none_or(|d| !d.is_empty());
-        let record = (of_cell())
-            .filter_map(|r| {
-                r.finished
-                    .filter(|f| earlier(f.at) && dealt(f))
-                    .map(|f| (f.at, r.started.at))
-            })
-            .max();
-        let Some(since) = record
-            .map(|(_, at)| at)
-            .or_else(|| of_cell().map(|r| r.started.at).min())
-        else {
-            return false;
+        let record = (self.ix().finished_of(&cell.id).rev())
+            .find(|f| earlier(f.run.started.at) && earlier(f.finish.at) && dealt(f.finish))
+            .map(|f| f.run.started.at);
+        let since = match record {
+            Some(since) => since,
+            None => match self.ix().runs_of(&cell.id).next() {
+                Some(first) if earlier(first.started.at) => first.started.at,
+                _ => return false,
+            },
         };
         let owners = |block: &BlockId, was: Option<Seq>| {
-            (self.versions(block).iter()).any(|v| {
-                let theirs = (self.flow.is_note(block) && v.outsider == Some(Outsider::Person))
-                    || (self.flow.interrupts(block) && v.by.is_none());
-                theirs && v.meaning == Some(v.at) && v.at > since && Some(v.at) > was && earlier(v.at)
-            })
+            let Some(b) = self.ix().block(block) else {
+                return false;
+            };
+            (0..b.count())
+                .rev()
+                .map(|k| (k, self.ix().raw(b, k)))
+                .take_while(|(_, v)| v.at > since && Some(v.at) > was)
+                .any(|(k, v)| {
+                    let theirs = (self.flow.is_note(block) && v.outsider == Some(Outsider::Person))
+                        || (self.flow.interrupts(block) && v.by.is_none());
+                    theirs && earlier(v.at) && self.changes(block, b, k)
+                })
         };
         because.iter().any(|cause| match cause {
             Cause::NoRecord => cell.runs_on.iter().any(|block| owners(block, None)),
@@ -1797,35 +1710,61 @@ impl<'a> Walk<'a> {
         })
     }
 
+    /// Whether the work is paused: the latest of its pauses and lettings on is a pause.
+    fn paused(&self) -> bool {
+        self.ix().latest_pause().is_some_and(|p| p.paused)
+    }
+
+    /// Whether the engine paused the work since the run's last round, which has ended, began, and the work was not let
+    /// on since: as it does where the round's failure pauses it, or where the round took the work over its budget,
+    /// which its carrier says before the round's end. The engine's pause of the works going on as it starts is none of
+    /// these.
+    fn paused_by_its_failure(&self, run: &RunView<'a>) -> bool {
+        // default: where the last round has not ended or none began, the engine did not pause the work for it.
+        let Some(began) = self.ix().last_round(run.started.run).filter(|_| run.ended == run.began) else {
+            return false;
+        };
+        let let_on = self.ix().pauses_back().find(|p| !p.paused).map(|p| p.at);
+        // default: a work never let on since its pauses is read from the round's beginning.
+        let after = let_on.map_or(began, |at| at.max(began));
+        (self.ix().pauses_back())
+            .take_while(|p| p.at > after)
+            .any(|p| p.paused && p.by == Pauser::Engine && p.batch.is_none())
+    }
+
     /// The wait for the owner where the run these causes call for would be one too many: a way round, where a cell
     /// that wrote what is new to the cell has sent it back as many times in a row as the cell's limit allows (plan,
     /// D2); or an entering for the results of its calls, after as many of its runs in a row each asked for calls and
     /// dealt with nothing as its limit of calls allows (plan, D1). Both count since the owner last let the cell go on.
     fn at_limit(&self, cell: &Cell, because: &[Cause]) -> Option<Waited> {
-        let let_go = (self.records.let_go.iter())
-            .filter(|l| l.cell == cell.id)
-            .map(|l| l.at)
-            .max();
-        let mut finished: Vec<(&Finished, &RunView<'a>)> = (self.runs.values())
-            .filter(|r| r.started.cell == cell.id && let_go.is_none_or(|at| r.started.at > at))
-            .filter_map(|r| r.finished.map(|f| (f, r)))
-            .collect();
-        finished.sort_by_key(|(f, _)| f.at);
+        let let_go = self.ix().let_go(&cell.id);
         if way_round(because)
-            && let Some(waited) = self.sent_back_to_the_limit(cell, because, let_go, &finished)
+            && let Some(waited) = self.sent_back_to_the_limit(cell, because, let_go)
         {
             return Some(waited);
         }
         if because.iter().any(|c| matches!(c, Cause::Results { .. })) {
-            let runs = (finished.iter().rev())
-                .take_while(|(_, r)| asks_only(self.records, r))
-                .count();
+            // The cell's runs that finished, from the latest back, those that started at or before the letting go
+            // passed over: where none before a run started after it, the count stops there.
+            let mut runs = 0usize;
+            for f in self.ix().finished_of(&cell.id).rev() {
+                if let_go.is_some_and(|at| f.highest <= at) {
+                    break;
+                }
+                if let_go.is_some_and(|at| f.run.started.at <= at) {
+                    continue;
+                }
+                if !asks_only(self.ix(), &f) {
+                    break;
+                }
+                runs += 1;
+            }
             // The flow's limit is the number of such runs at which the cell stops. A line is the most such runs in a
             // row that its history holds as usual, so the cell stops at the first run past it, and a row as long as
             // the line is let end.
             // default: a cell whose latest run was given no line, the history having too few rows or the run having
             // been kept before lines were, stops at the number the flow writes.
-            let stops_at = calls_line(self.records, &cell.id).map_or(cell.calls, |line| line.allowed + 1);
+            let stops_at = calls_line_in(self.ix(), &cell.id).map_or(cell.calls, |line| line.allowed + 1);
             if runs >= stops_at as usize {
                 return Some(Waited::Calls { runs: runs as u32 });
             }
@@ -1839,24 +1778,31 @@ impl<'a> Walk<'a> {
     /// count anew, and a run that dealt with nothing is passed over. Only runs after the cut count: the owner's last
     /// letting the cell go on, and the start of the cell's latest run with a reason from before it. Of several
     /// senders at the limit, the one with the longest row, the first in the order of the flow where they tie.
-    fn sent_back_to_the_limit(
-        &self,
-        cell: &Cell,
-        because: &[Cause],
-        let_go: Option<Seq>,
-        finished: &[(&Finished, &RunView<'a>)],
-    ) -> Option<Waited> {
-        let forward = (finished.iter())
-            .filter(|(_, r)| r.started.because.iter().any(Cause::forward))
-            .map(|(_, r)| r.started.at)
-            .max();
-        let cut = forward.max(let_go);
-        // The runs that sent a cell back through a block that runs this one.
-        let sending: BTreeSet<RunId> = (cell.runs_on.iter())
-            .flat_map(|block| self.versions(block))
-            .filter(|v| v.meaning == Some(v.at) && !v.ruled)
-            .filter_map(|v| v.by)
-            .collect();
+    fn sent_back_to_the_limit(&self, cell: &Cell, because: &[Cause], let_go: Option<Seq>) -> Option<Waited> {
+        // The latest start of a finished run with a reason from before the cell is the latest after the letting go
+        // too, where one is after it; where none is, the letting go is the cut either way.
+        let cut = self.ix().forward(&cell.id).max(let_go);
+        // Whether the run sent a cell back through a block that runs this one: it wrote a version of such a block that
+        // changes its meaning and is no point the owner ruled on.
+        let sends = |run: &RunView<'a>| {
+            let Some(f) = run.finished else {
+                return false;
+            };
+            (f.writes.iter()).filter(|w| cell.runs_on.contains(&w.block)).any(|w| {
+                let Some(b) = self.ix().block(&w.block) else {
+                    return false;
+                };
+                let Some(first) = self.ix().first_at(b, f.at, b.count()) else {
+                    return false;
+                };
+                (first..b.count())
+                    .map(|k| (k, self.ix().raw(b, k)))
+                    .take_while(|(_, v)| v.at == f.at)
+                    .any(|(k, v)| {
+                        v.by == Some(run.started.run) && self.changes(&w.block, b, k) && !self.ruled(&w.block, &v)
+                    })
+            })
+        };
         // The cells whose runs wrote the versions that are the reasons of this run, in the order of the flow.
         let mut senders: Vec<(usize, &CellId)> = (because.iter())
             .filter_map(|cause| match cause {
@@ -1864,25 +1810,28 @@ impl<'a> Walk<'a> {
                 _ => None,
             })
             .flatten()
-            .filter_map(|v| v.by.and_then(|run| self.runs.get(&run)))
+            .filter_map(|v| v.by.and_then(|run| self.ix().run(run)))
             .filter_map(|r| self.flow.place(&r.started.cell).map(|place| (place, &r.started.cell)))
             .collect();
         senders.sort();
         senders.dedup();
         (senders.into_iter())
             .map(|(place, sender)| {
-                let mut runs: Vec<(Seq, &RunView<'a>)> = (self.runs.values())
-                    .filter(|r| &r.started.cell == sender)
-                    .filter_map(|r| r.finished.map(|f| (f, r)))
-                    .filter(|(f, _)| cut.is_none_or(|at| f.at > at))
-                    // A run that dealt with nothing is passed over.
-                    .filter(|(f, _)| f.dealt_with.as_ref().is_none_or(|d| !d.is_empty()))
-                    .map(|(f, r)| (f.at, r))
-                    .collect();
-                runs.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-                let row = (runs.iter())
-                    .take_while(|(_, r)| sending.contains(&r.started.run))
-                    .count() as u32;
+                // The sender's runs that finished after the cut, from the latest back, while each sent the cell back;
+                // a run that dealt with nothing is passed over.
+                let mut row = 0u32;
+                for f in self.ix().finished_of(sender).rev() {
+                    if cut.is_some_and(|at| f.finish.at <= at) {
+                        break;
+                    }
+                    if f.finish.dealt_with.as_ref().is_some_and(Vec::is_empty) {
+                        continue;
+                    }
+                    if !sends(&f.run) {
+                        break;
+                    }
+                    row += 1;
+                }
                 (row, place, sender)
             })
             .filter(|(row, ..)| *row >= cell.limit)
@@ -1894,49 +1843,25 @@ impl<'a> Walk<'a> {
     }
 }
 
-/// The calls the run asked for as its return was taken: those made after its last round ended and before it finished;
-/// none of a run that has not finished. The one reading of a run's calls that the calls a cell is owed and the limit of
-/// calls share, and by which the history of the limit is counted ([`streaks`]).
-fn asked_by<'a, 'r>(records: &'a Records, r: &'r RunView<'a>) -> impl Iterator<Item = &'a Halted> + 'r
-where
-    'a: 'r,
-{
-    let ended = (records.returned.iter())
-        .filter(|e| e.run == r.started.run)
-        .map(|e| e.at)
-        .max();
-    let (run, finished) = (r.started.run, r.finished);
-    (records.halted.iter())
-        .filter(move |c| finished.is_some_and(|f| c.run == run && ended.is_none_or(|e| c.at > e) && c.at < f.at))
+/// The calls the run, which finished so, asked for as its return was taken: those made after its last round ended and
+/// before it finished. The one reading of a run's calls that the calls a cell is owed and the limit of calls share, and
+/// by which the history of the limit is counted ([`streaks`]).
+fn asked_by<'a>(ix: &Indexed<'a>, run: RunId, finish: &'a Finished) -> impl Iterator<Item = &'a Halted> {
+    let ended = ix.last_return(run).map(|r| r.at);
+    ix.halts_of(run)
+        .filter(move |c| ended.is_none_or(|e| c.at > e) && c.at < finish.at)
 }
 
 /// Whether the run asked for calls and dealt with nothing, as the limit of calls counts a run.
-fn asks_only(records: &Records, r: &RunView<'_>) -> bool {
-    r.finished
-        .is_some_and(|f| f.dealt_with.as_ref().is_some_and(Vec::is_empty))
-        && asked_by(records, r).next().is_some()
+fn asks_only(ix: &Indexed<'_>, run: &Fin<'_>) -> bool {
+    run.finish.dealt_with.as_ref().is_some_and(Vec::is_empty)
+        && asked_by(ix, run.run.started.run, run.finish).next().is_some()
 }
 
 /// Whether a run for these reasons is a way round: something new runs it, and every new version was written by a cell
 /// after it.
 fn way_round(because: &[Cause]) -> bool {
     because.iter().any(|c| matches!(c, Cause::Changed { .. })) && !because.iter().any(Cause::forward)
-}
-
-/// The runs of the records, each as the walk reads it.
-pub(crate) fn read_runs(records: &Records) -> BTreeMap<RunId, RunView<'_>> {
-    let mut runs = BTreeMap::new();
-    for started in &records.started {
-        let view = RunView {
-            started,
-            finished: records.finished.iter().find(|f| f.run == started.run),
-            abandoned: records.abandoned.iter().any(|a| a.run == started.run),
-            began: records.rounds.iter().filter(|r| r.run == started.run).count(),
-            ended: records.returned.iter().filter(|r| r.run == started.run).count(),
-        };
-        runs.insert(started.run, view);
-    }
-    runs
 }
 
 /// Whether a write gives its block a meaning of its own, the one reading of meaning (design document
@@ -1967,113 +1892,4 @@ pub(crate) fn gives_meaning(
 /// record, which replace none, wherever it stands. An empty text over content is a clearing, and says something.
 pub(crate) fn says_nothing(empty: bool, over_empty: Option<bool>, adds_entries: bool) -> bool {
     empty && (adds_entries || over_empty.is_none_or(|e| e))
-}
-
-/// Every version of every block, each with its meaning. A block that has a value in this version or the one before, a
-/// choice, keeps the meaning of the version before when the two values are the same, and has its own when they are
-/// not, whatever its writer says; its first version has its own. Of any other block, a person's write has its own
-/// meaning, and so does a write that matters; a write that does not matter keeps the meaning of the version before it,
-/// provided its writer saw that meaning: the outside always did, and a run did when the version it started from has
-/// it. A run that did not, because the block's meaning was changed after it started, has a meaning of its own for what
-/// it wrote. A first version handed in as not mattering has none: it says nothing, and is new to no cell (design
-/// document `data-and-context`, 9). The check of a return sends such a return back, and one that names a dialogue's
-/// block as not mattering too; a version already recorded so is read as it ran, so that the records replay. So has a write that holds nothing where it says nothing
-/// ([`says_nothing`]); read without the flow, which says what blocks are records of entries, an empty entry over
-/// content is taken to say something.
-pub(crate) fn read_versions<'a>(
-    records: &'a Records,
-    runs: &BTreeMap<RunId, RunView<'a>>,
-    flow: Option<&Flow>,
-) -> BTreeMap<&'a BlockId, Vec<Version<'a>>> {
-    let by_people = (records.written.iter()).map(|w| Written {
-        block: &w.block,
-        at: w.at,
-        by: None,
-        outsider: Some(w.by),
-        matters: w.matters || w.by == Outsider::Person,
-        value: w.value.as_deref(),
-        empty: w.empty,
-    });
-    let by_runs = records.finished.iter().flat_map(|f| {
-        f.writes.iter().map(|w| Written {
-            block: &w.block,
-            at: f.at,
-            by: Some(f.run),
-            outsider: None,
-            matters: !w.meaning_unchanged,
-            value: w.value.as_deref(),
-            empty: w.empty,
-        })
-    });
-    let mut writes: Vec<Written<'a>> = by_people.chain(by_runs).collect();
-    writes.sort_by_key(|w| w.at);
-    let mut versions: BTreeMap<&'a BlockId, Vec<Version<'a>>> = BTreeMap::new();
-    for w in writes {
-        let of_block = versions.entry(w.block).or_default();
-        let over = of_block.last();
-        // A run saw what it writes over when the version it was told of has the meaning of the version before; that
-        // matters only to a write that says it changes nothing in meaning, the others being read the same either way.
-        let saw = w.by.is_none()
-            || w.matters
-            || over.is_some_and(|over| {
-                // The latest version the run was told of before it wrote: the one it started from, or one put in to its
-                // round.
-                let from = (w.by.and_then(|run| runs.get(&run))).and_then(|r| {
-                    let began = r.started.basis.get(w.block).copied().flatten();
-                    let put_in = (records.put_in.iter())
-                        .filter(|p| p.run == r.started.run && &p.block == w.block && p.at < w.at)
-                        .map(|p| p.version);
-                    began.into_iter().chain(put_in).max()
-                });
-                of_block.iter().find(|v| Some(v.at) == from).map(|v| v.meaning) == Some(over.meaning)
-            });
-        let nothing = says_nothing(
-            w.empty,
-            over.map(|v| v.empty),
-            flow.is_some_and(|flow| flow.adds_entries(w.block)),
-        );
-        let meaning = match over {
-            _ if gives_meaning(w.value, over.map(|v| v.value), w.matters, saw, nothing) => Some(w.at),
-            Some(v) => v.meaning,
-            None => None,
-        };
-        of_block.push(Version {
-            at: w.at,
-            by: w.by,
-            outsider: w.outsider,
-            meaning,
-            value: w.value,
-            empty: w.empty,
-            ruled: false,
-        });
-    }
-    versions
-}
-
-/// Marks each judge's point the owner ruled on: of each verdict a cell hands in as a judge, the versions of its
-/// dialogue a run of the judge wrote before a version of the verdict a person wrote (design document
-/// `data-and-context`, 39).
-pub(crate) fn rule(
-    flow: &Flow,
-    runs: &BTreeMap<RunId, RunView<'_>>,
-    versions: &mut BTreeMap<&BlockId, Vec<Version<'_>>>,
-) {
-    for judge in flow.cells() {
-        for (verdict, of) in &judge.verdicts {
-            let ruling = (versions.get(verdict).into_iter().flatten())
-                .filter(|v| v.outsider == Some(Outsider::Person))
-                .map(|v| v.at)
-                .max();
-            let Some(ruling) = ruling else {
-                continue;
-            };
-            let by_judge =
-                |v: &Version<'_>| (v.by.and_then(|run| runs.get(&run))).is_some_and(|r| r.started.cell == judge.id);
-            for v in versions.get_mut(&of.dialogue).into_iter().flatten() {
-                if v.at < ruling && by_judge(v) {
-                    v.ruled = true;
-                }
-            }
-        }
-    }
 }

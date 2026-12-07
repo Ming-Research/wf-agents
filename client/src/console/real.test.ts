@@ -49,7 +49,7 @@ const version = (
   by: Version['by'],
   chars: number,
   saidTo: string | null = null,
-  said: { reply?: boolean; read?: boolean } = {},
+  said: { reply?: boolean; read?: boolean; taken?: boolean } = {},
   engine: { empty?: boolean; value?: string } = {},
 ): Version => ({
   at,
@@ -65,6 +65,8 @@ const version = (
   // What the engine says of the version as a reply and as read: a run's version in a words block is a reply unless told.
   reply: said.reply ?? by.kind === 'run',
   read: said.read ?? false,
+  // What the engine says of whether the cell the words are said to was told them.
+  taken: said.taken ?? false,
 });
 
 describe("the item's body, read from the data the flow's card names", () => {
@@ -288,8 +290,9 @@ describe("the messages of a work, read from each cell's own words", () => {
     expect(ended).toEqual(body);
   });
 
-  it("say of the owner's words whether a run of their cell has begun with them, or with a later version", async () => {
+  it("say of the owner's words whether the engine says their cell was told them, whatever the basis of its runs", async () => {
     const item = fixtureItems().items[0];
+    // A run that began with the first version only: the second was put into its round, which its basis does not say.
     const ran = (run: number, version: number): Step =>
       ({
         kind: 'run',
@@ -313,7 +316,7 @@ describe("the messages of a work, read from each cell's own words", () => {
           rounds: 0,
         },
       }) as Step;
-    const page: WorkPage = {
+    const page = (taken: [boolean, boolean, boolean]): WorkPage => ({
       summary: { ...item.work, number: item.work.number + 2 },
       title: item.title,
       level: item.level,
@@ -326,18 +329,29 @@ describe("the messages of a work, read from each cell's own words", () => {
       blocks: [
         {
           name: 'implement_words',
-          versions: [version(5, 1, { kind: 'owner' }, 25), version(8, 2, { kind: 'owner' }, 25)],
+          versions: [
+            version(5, 1, { kind: 'owner' }, 25, null, { taken: taken[0] }),
+            version(8, 2, { kind: 'owner' }, 25, null, { taken: taken[1] }),
+            version(11, 3, { kind: 'owner' }, 25, null, { taken: taken[2] }),
+          ],
         },
       ],
-      // A run began with the first version, and none yet with the second.
       steps: [ran(6, 1)],
-    };
+    });
     const load = (_: number, block: string, number: number): Promise<VersionPage> =>
       Promise.resolve({ block, number, content: `The owner:\n\nSaid ${number}.` });
-    const body = await readBody(page, load);
-    expect(body.messages.map((m) => [m.text, m.taken])).toEqual([
+    // The second version was put into the round of the run, so the engine says it taken though the run's basis is the
+    // first; the third was told to no run.
+    expect((await readBody(page([true, true, false]), load)).messages.map((m) => [m.text, m.taken])).toEqual([
       ['Said 1.', true],
-      ['Said 2.', false],
+      ['Said 2.', true],
+      ['Said 3.', false],
+    ]);
+    // The page keeps no reading of the basis of its own: with none taken by the engine's word, none is shown taken.
+    expect((await readBody(page([false, false, false]), load)).messages.map((m) => m.taken)).toEqual([
+      false,
+      false,
+      false,
     ]);
   });
 

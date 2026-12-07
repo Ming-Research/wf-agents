@@ -152,12 +152,6 @@ export async function readBody(page: WorkPage, load: LoadVersion): Promise<Body>
     const block = c.words === null ? undefined : { name: c.words.block, writes: c.words.writes };
     return block === undefined ? [] : versionsOf(page, block.name).map((v) => ({ v, block, cell: c.id }));
   });
-  // Whether a run of the cell has begun with this version of the block it is said in, or a later one.
-  const takenBy = (cell: string, block: string, version: number): boolean =>
-    page.steps.some(
-      // default: a step with no basis on the block has taken no version of it.
-      (s) => s.kind === 'run' && s.cell === cell && (s.basis.find((b) => b.block === block)?.version ?? 0) >= version,
-    );
   const said = await Promise.all([
     ...words.map(async ({ v, block, cell }): Promise<Message & { place: number }> => {
       const entry = await contentOf(load, work, block.name, v.number);
@@ -170,7 +164,8 @@ export async function readBody(page: WorkPage, load: LoadVersion): Promise<Body>
       }
       // default: an entry that does not read as the places of the text is shown whole.
       const { quote, text: said } = quoted(placesOf(entry, text('owner'))?.get('words') ?? entry);
-      const taken = takenBy(cell, block.name, v.number);
+      // default: an engine that does not say whether the cell was told it says it was not.
+      const taken = v.taken ?? false;
       return { who: 'owner', at: v.time, to: [cell], quote, text: said, taken, place: v.at };
     }),
   ]);

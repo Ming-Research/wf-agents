@@ -1911,11 +1911,8 @@ fn says_now<'a>(work: &'a Work, block: &BlockId) -> Option<&'a str> {
 /// The latest version of the block the run's round was told of: the one it started from, or one put in to it since.
 fn told_of(work: &Work, run: RunId, block: &BlockId) -> Option<Seq> {
     let records = &work.records;
-    let began = (records.started.iter().find(|s| s.run == run)).and_then(|s| s.basis.get(block).copied().flatten());
-    let put_in = (records.put_in.iter())
-        .filter(|p| p.run == run && &p.block == block)
-        .map(|p| p.version);
-    began.into_iter().chain(put_in).max()
+    let started = records.started.iter().find(|s| s.run == run)?;
+    records.told(started, block, None)
 }
 
 /// Whether the run has neither finished nor been abandoned.

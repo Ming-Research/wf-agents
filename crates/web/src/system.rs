@@ -983,6 +983,9 @@ pub struct Going {
     pub added: Option<Figure>,
     /// The tokens the context has grown by for each call after the first, from the second call.
     pub per_call: Option<Figure>,
+    /// The tokens the context has grown by over the round for each thousand characters of the message the round was
+    /// given.
+    pub per_thousand_chars: Option<Figure>,
     /// What the calls cost so far, in millionths of a dollar, priced from the calls.
     pub cost: Option<Figure>,
 }
@@ -1018,6 +1021,7 @@ impl Going {
                 context: going.context,
                 added: going.added.as_ref().map(Figure::of),
                 per_call: going.per_call.as_ref().map(Figure::of),
+                per_thousand_chars: going.per_thousand_chars.as_ref().map(Figure::of),
                 cost: going.cost.as_ref().map(Figure::of),
             })
             .collect();

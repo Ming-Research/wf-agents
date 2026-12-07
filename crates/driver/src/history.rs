@@ -359,7 +359,9 @@ pub struct Lines {
     /// The rise of its first call's prompt over the session's last before the round.
     pub jump: Option<Line>,
     /// That rise for each character of the message the round was given.
-    pub ratio: Option<Line>,
+    pub jump_per_char: Option<Line>,
+    /// The tokens its context grows by over the round, for each thousand characters of the message the round was given.
+    pub added_per_thousand_chars: Option<Line>,
     /// What it costs, in millionths of a dollar, among rounds on the same model.
     pub cost: Option<Line>,
     /// How long it takes, in milliseconds.
@@ -420,7 +422,8 @@ impl Lines {
             added: whole(&|s| Some(s.measures.added as f64)),
             rate: whole(&|s| s.measures.rate().map(|r| r as f64)),
             jump: whole(&|s| s.jump().map(|j| j as f64)),
-            ratio: whole(&Sample::ratio),
+            jump_per_char: whole(&Sample::jump_per_char),
+            added_per_thousand_chars: whole(&Sample::added_per_thousand_chars),
             cost: judged(&on_model(&own), &on_model(&every), least, Scope::Cell, Scope::Flow),
             time: whole(&|s| s.ms.map(|ms| ms as f64)),
             work_spent: None,
@@ -473,9 +476,15 @@ impl Sample {
     }
 
     /// The rise for each character of its message.
-    fn ratio(&self) -> Option<f64> {
+    fn jump_per_char(&self) -> Option<f64> {
         let jump = self.jump()? as f64;
         (self.measures.given > 0).then(|| jump / self.measures.given as f64)
+    }
+
+    /// The growth of its context over the round for each thousand characters of its message; none where it was given
+    /// none.
+    fn added_per_thousand_chars(&self) -> Option<f64> {
+        (self.measures.given > 0).then(|| self.measures.added as f64 * 1_000.0 / self.measures.given as f64)
     }
 }
 
@@ -968,6 +977,19 @@ mod tests {
         assert_eq!(line(20, 3), Some(400.0), "3 of 23");
     }
 
+    // A round given no message has no growth for each character, so it gives no value to that line.
+    #[test]
+    fn a_round_given_no_message_gives_no_growth_per_character() {
+        let mut none = sample("plan", "opus", 3, 100, 10);
+        none.measures.given = 0;
+        assert_eq!(none.added_per_thousand_chars(), None);
+        assert_eq!(none.jump_per_char(), None);
+        let history: Vec<Sample> = (0..19).map(|_| none.clone()).collect();
+        let lines = Lines::of(&history, &CellId::from("plan"), "opus", 19);
+        assert!(lines.added.is_some(), "the line of growth stands");
+        assert_eq!(lines.added_per_thousand_chars, None);
+    }
+
     #[test]
     fn a_rounds_lines_are_its_cells_and_its_cost_is_judged_among_rounds_on_its_model() {
         let history = vec![
@@ -987,7 +1009,19 @@ mod tests {
         );
         let jump = lines.jump.expect("a line of the jump");
         assert_eq!(jump.value, 100.0);
-        assert_eq!(lines.ratio.expect("a line of the jump per character").value, 2.0);
+        assert_eq!(
+            lines.jump_per_char.expect("a line of the jump per character").value,
+            2.0
+        );
+        // Their growth over 50 characters of message each is 2,000, 4,000 and 6,000 for a thousand characters: the line
+        // stands at 4,000.
+        assert_eq!(
+            lines
+                .added_per_thousand_chars
+                .expect("a line of the growth per thousand characters")
+                .value,
+            4_000.0
+        );
         // A cell with too few rounds of its own is judged by the flow's.
         let build = Lines::of(&history, &CellId::from("build"), "opus", 3);
         assert_eq!(build.added.expect("the flow's line").scope, Scope::Flow);

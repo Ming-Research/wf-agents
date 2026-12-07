@@ -8,6 +8,7 @@ use crate::support;
 
 mod answered;
 mod before;
+mod bounded;
 mod changed_flow;
 mod ending;
 mod failing;

@@ -16,8 +16,12 @@
 //! - [`run`]: what a run that goes on does next.
 //! - [`room`]: what the engine as a whole leaves a work room for: the slots and the turn of a project.
 //! - [`view`](mod@view): a work as it is now, for whoever shows it.
+//!
+//! The walk and the view read the records through their index (`index`), which says where each entry is, so that what
+//! they read of a work grows with what is not settled in it rather than with its history.
 
 pub mod flow;
+mod index;
 pub mod questions;
 pub mod reading;
 pub mod records;
@@ -39,7 +43,7 @@ pub use records::{
 pub use room::{Holder, Room, TurnWait, begun, comes_to_turn, keeps_turn, taking_slot};
 pub use view::{CellView, InputView, OpenRun, VersionView, View, Writer, ruled_versions, versions, view, view_in};
 pub use walk::{
-    Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, calls_line, decide, decide_in,
-    ended, ended_at, engine_hold, hold, hold_in, judges, keeping, lettings_on, new_to, owed, pause, paused, reached,
-    skipped, stopping, streaks, stuck_blocks, told,
+    Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, calls_line, decide,
+    decide_and_count, decide_in, ended, ended_at, engine_hold, hold, hold_in, judges, keeping, lettings_on, new_to,
+    owed, pause, paused, reached, skipped, stopping, streaks, stuck_blocks, told,
 };

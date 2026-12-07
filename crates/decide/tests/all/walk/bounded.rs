@@ -1,0 +1,172 @@
+//! What the walk reads to decide: as many entries of a work with a long history as of one with a short history that
+//! ends the same, since it reads its records through their index and asks it only for what is not settled.
+
+use decide::{Held, Obstacle, Room, decide_and_count};
+
+use super::*;
+
+/// The work the test lives through: a plan, a build and its review, with a limit of two sends back, a side cell that runs
+/// only while a person says so, and the merge.
+fn work() -> World {
+    World::with_gate(vec![
+        cell("plan", &["request"], &["plan"]),
+        with_limit(2, cell("build", &["plan", "opinions"], &["code"])),
+        cell("review", &["code"], &["opinions"]),
+        when("mode", "on", cell("side", &["code"], &[])),
+    ])
+}
+
+/// One time round, from the work resting at the merge back to it, holding every kind of entry the walk reads: a round
+/// that failed and went on after the engine paused the work and the owner let it on; a call asked, held by the host
+/// and given; questions asked, answered and withdrawn; a version put in; a cell sent back to its limit and let go on;
+/// a version handed in as changing nothing; and a run abandoned when its cell stopped applying. Every cell that a block
+/// runs deals with it before the work rests again.
+fn time_round(w: &mut World) {
+    w.person_writes("request");
+    w.start("plan");
+    w.fails("plan", "the round failed");
+    w.resume();
+    w.go_on("plan");
+    let call = w.asks("plan", None);
+    let asker = w.records.halted.last().expect("the call was made").run;
+    let wait = HaltId(w.id());
+    let at = w.tick();
+    w.records.halted.push(decide::Halted {
+        halt: wait,
+        run: asker,
+        on: None,
+        at,
+    });
+    let at = w.tick();
+    w.records.held.push(Held {
+        halt: call,
+        wait,
+        at,
+        obstacle: Obstacle::Limit,
+    });
+    w.done(wait);
+    w.done(call);
+    w.start("plan");
+    let asked = w.questions("plan", "scope", false);
+    w.answers("scope", asked, 1);
+    w.questions("plan", "aside", false);
+    w.withdraws("plan", "aside");
+    let plan = w.finish("plan", &[("plan", Matters)]);
+    w.start("build");
+    w.given_the_hurry("build", "plan", plan);
+    w.finish("build", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    w.run("build", &[("code", Matters)]);
+    w.run("review", &[("opinions", Matters)]);
+    assert!(
+        matches!(w.decide(), Decision::Wait { ref on, .. } if matches!(on[..], [Waited::Limit { runs: 2, .. }])),
+        "the build is at its limit: {:?}",
+        w.decide()
+    );
+    w.let_go("build");
+    w.run("build", &[("code", Matters)]);
+    w.run("review", &[("opinions", DoesNotMatter)]);
+    w.person_sets("mode", "on");
+    w.start("side");
+    w.returns("side");
+    w.person_sets("mode", "off");
+    assert_eq!(w.abandon(), Abandoning::NoLongerApplies);
+    w.person_sets("mode", "on");
+    w.run("side", &[]);
+    w.person_sets("mode", "off");
+    assert_eq!(w.decide(), resting());
+}
+
+/// How many times round the long history goes, against one for the short. The two counts must be equal exactly, and
+/// every list the walk reads gains entries each time round, so a read of a whole list reads more after two times round
+/// than after one. Eight give a margin over that. More would add only time: every step of the history decides on the
+/// whole history so far, so building it takes time in the square of the times round (50 took about a second).
+const TIMES: usize = 8;
+
+/// What the work decides after these last steps, and how many entries the walk read to decide it.
+fn decided_after(w: &World, last: fn(&mut World)) -> (Decision, u64) {
+    let mut w = w.clone();
+    last(&mut w);
+    decide_and_count(&w.flow, &w.records, Room::FREE)
+}
+
+/// The same last steps after one time round and after [`TIMES`], which give that many times the history: the walk reads
+/// as many entries for both, and decides alike.
+fn reads_alike(short: &World, long: &World, last: fn(&mut World)) -> Decision {
+    let (short, read_short) = decided_after(short, last);
+    let (long, read_long) = decided_after(long, last);
+    assert_eq!(
+        std::mem::discriminant(&short),
+        std::mem::discriminant(&long),
+        "{short:?} against {long:?}"
+    );
+    assert!(read_short > 0, "the walk read nothing");
+    assert_eq!(
+        read_long, read_short,
+        "entries read after {TIMES} times round and after one"
+    );
+    long
+}
+
+#[test]
+fn the_walk_reads_as_many_entries_of_a_long_history_as_of_a_short_one_that_ends_alike() {
+    let mut short = work();
+    time_round(&mut short);
+    let mut long = work();
+    for _ in 0..TIMES {
+        time_round(&mut long);
+    }
+    let (short, long) = (&short, &long);
+    // Resting at the merge.
+    assert_eq!(reads_alike(short, long, |_| {}), resting());
+    // A new version for the first cell.
+    let new = reads_alike(short, long, |w| {
+        w.person_writes("request");
+    });
+    assert!(
+        matches!(new, Decision::Run { ref cell, .. } if cell.as_str() == "plan"),
+        "{new:?}"
+    );
+    // A run at rest.
+    let at_rest = reads_alike(short, long, |w| {
+        w.person_writes("request");
+        w.start("plan");
+        w.returns("plan");
+    });
+    assert!(
+        matches!(at_rest, Decision::GoOn { ref cell, .. } if cell.as_str() == "plan"),
+        "{at_rest:?}"
+    );
+    // A cell owed the result of a call.
+    let owed = reads_alike(short, long, |w| {
+        w.person_writes("request");
+        w.start("plan");
+        w.asks("plan", None);
+    });
+    assert!(
+        matches!(owed, Decision::Wait { ref at, ref on } if at.as_str() == "plan" && matches!(on[..], [Waited::Halt { .. }])),
+        "{owed:?}"
+    );
+    // A cell at its limit.
+    let limit = reads_alike(short, long, |w| {
+        w.person_writes("request");
+        w.run("plan", &[("plan", Matters)]);
+        w.run("build", &[("code", Matters)]);
+        w.run("review", &[("opinions", Matters)]);
+        w.run("build", &[("code", Matters)]);
+        w.run("review", &[("opinions", Matters)]);
+    });
+    assert!(
+        matches!(limit, Decision::Wait { ref at, ref on } if at.as_str() == "build" && matches!(on[..], [Waited::Limit { runs: 2, .. }])),
+        "{limit:?}"
+    );
+    // A work paused.
+    let paused = reads_alike(short, long, |w| {
+        w.person_writes("request");
+        w.pause();
+    });
+    assert!(
+        matches!(paused, Decision::Paused { ref cell } if cell.as_str() == "plan"),
+        "{paused:?}"
+    );
+}
