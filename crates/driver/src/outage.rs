@@ -497,8 +497,8 @@ struct Read {
     runs: BTreeMap<RunId, RunRead>,
 }
 
-/// What was read of a run: its starts, the places its rounds began at, and the places they ended at, with what came
-/// back.
+/// What was read of a run: its starts, the places its rounds began at, and the places they ended at, with whether each
+/// came back.
 #[derive(Clone, Debug, Default)]
 struct RunRead {
     /// Each start of the run whose cell the version of the work's flow has: its position in the list of starts, and
@@ -506,8 +506,9 @@ struct RunRead {
     starts: Vec<(usize, bool)>,
     /// Where each round began, in the order of their numbers.
     began: Vec<Seq>,
-    /// Where each round ended, in the order of their numbers, with what came back; none where it was dropped.
-    ended: Vec<(Seq, Option<Arc<Back>>)>,
+    /// Where each round ended, in the order of their numbers, with whether it came back. What came back is read from
+    /// the work where a round is placed, so that what is kept of a failed round is the work's own.
+    ended: Vec<(Seq, bool)>,
 }
 
 /// Whether what came back says the round came back: it asked for something, or handed something in, and did not fail.
@@ -567,6 +568,9 @@ impl Rounds {
                 self.read.by = Some(by);
                 Ok(())
             }
+            // A work whose records give a round no time is refused, and then held at fault, whose rounds are read whole
+            // again and come to none ([`crate::Held`]'s `hold_at_fault`): emptied at once, a wait reads none of them in
+            // between either.
             Err(refused) => {
                 *self = Rounds::default();
                 Err(refused)
@@ -619,14 +623,14 @@ impl Rounds {
             for (i, began_at) in run.began.iter().enumerate() {
                 let account = read.accounts.get(&(s.run, i + 1)).cloned().flatten();
                 let round = (number, s.run, start.0, i + 1);
-                served.add(work, round, *began_at, account, run.ended.get(i))?;
+                served.add(work, round, *began_at, account, run.ended.get(i).map(|(at, _)| *at))?;
             }
         }
         for t in ran {
             let account = t.on.account.clone();
             if let Some(run) = read.runs.get(&t.run) {
                 let ended = t.round.checked_sub(1).and_then(|i| run.ended.get(i));
-                if ended.is_some_and(|(_, back)| came_back(back.as_deref())) {
+                if ended.is_some_and(|(_, came)| *came) {
                     return Ok(false);
                 }
                 for &(start, agent) in &run.starts {
@@ -650,21 +654,21 @@ impl Rounds {
                     (number, b.run, start, n),
                     b.at,
                     account.clone(),
-                    run.ended.get(n - 1),
+                    run.ended.get(n - 1).map(|(at, _)| *at),
                 )?;
             }
         }
         for e in returned {
             let run = read.runs.entry(e.run).or_default();
             let n = run.ended.len() + 1;
-            let back = work.back.get(&(e.run, n)).cloned();
-            run.ended.push((e.at, back));
+            run.ended
+                .push((e.at, came_back(work.back.get(&(e.run, n)).map(|back| &**back))));
             if n > run.began.len() {
                 continue;
             }
             for &(start, agent) in &run.starts {
                 let served = if agent { &mut *agents } else { &mut *host };
-                served.end(work, e.run, (start, n), &run.ended[n - 1])?;
+                served.end(work, e.run, (start, n), e.at)?;
             }
         }
         read.started = ListRead::of(&r.started, |e| e.at);
@@ -673,6 +677,14 @@ impl Rounds {
         read.ran = ListRead::of(&work.ran, |e| e.at);
         read.latest = read.latest.max(places.into_iter().max());
         Ok(true)
+    }
+
+    /// What came back of each round that failed, as the rounds keep it, by its run and its number in the run.
+    #[cfg(test)]
+    pub(crate) fn failed(&self) -> Vec<(RunId, usize, &Arc<Back>)> {
+        (self.agents.open.values().chain(self.host.open.values()))
+            .filter_map(|taken| Some((taken.run, taken.number, taken.ended.as_ref()?.2.as_ref()?)))
+            .collect()
     }
 
     /// The rounds of the cells the service serves.
@@ -695,20 +707,21 @@ fn time_of(work: &Work, run: RunId, place: Seq) -> Result<Time, Refused> {
 
 impl Served {
     /// Places a round of the work, by its work's number, its run, the position of its run's start and its number in
-    /// the run, that began at this place, under this account, and ended as `ended` says, where it ended.
+    /// the run, that began at this place, under this account, and ended at the place `ended` says, where it ended, with
+    /// what came back as the work holds it.
     fn add(
         &mut self,
         work: &Work,
         (number, run, start, n): (WorkNumber, RunId, usize, usize),
         began_at: Seq,
         account: Option<String>,
-        ended: Option<&(Seq, Option<Arc<Back>>)>,
+        ended: Option<Seq>,
     ) -> Result<(), Refused> {
         let began = time_of(work, run, began_at)?;
         let i = self.began.partition_point(|time| *time <= began);
         self.began.insert(i, began);
         let ended = match ended {
-            Some((at, back)) => Some((time_of(work, run, *at)?, *at, back.clone())),
+            Some(at) => Some((time_of(work, run, at)?, at, work.back.get(&(run, n)).cloned())),
             None => None,
         };
         match ended {
@@ -731,22 +744,17 @@ impl Served {
         Ok(())
     }
 
-    /// Ends the round placed by the position of its run's start and its number in the run, at the place and with what
-    /// came back that `ended` says: one that came back leaves the rounds that did not.
-    fn end(
-        &mut self,
-        work: &Work,
-        run: RunId,
-        key: (usize, usize),
-        (at, back): &(Seq, Option<Arc<Back>>),
-    ) -> Result<(), Refused> {
-        let time = time_of(work, run, *at)?;
-        if came_back(back.as_deref()) {
-            if let Some(taken) = self.open.remove(&key) {
+    /// Ends the round placed by the position of its run's start and its number in the run, at this place, with what
+    /// came back as the work holds it: one that came back leaves the rounds that did not.
+    fn end(&mut self, work: &Work, run: RunId, (start, n): (usize, usize), at: Seq) -> Result<(), Refused> {
+        let time = time_of(work, run, at)?;
+        let back = work.back.get(&(run, n));
+        if came_back(back.map(|back| &**back)) {
+            if let Some(taken) = self.open.remove(&(start, n)) {
                 self.came_back(taken.account, taken.began, taken.began_at);
             }
-        } else if let Some(taken) = self.open.get_mut(&key) {
-            taken.ended = Some((time, *at, back.clone()));
+        } else if let Some(taken) = self.open.get_mut(&(start, n)) {
+            taken.ended = Some((time, at, back.cloned()));
         }
         Ok(())
     }
@@ -1512,15 +1520,17 @@ mod tests {
     /// Works whose rounds began and ended at times of one clock, often at the same time as another's; of the agent's
     /// cell, of the act and of a cell their version does not have; each try under an account drawn, the last try of a
     /// round under another than the one before at times; each round come back, failed for a cause of any kind, dropped
-    /// with its run, or under way; and one work in five on no version kept.
+    /// with its run, or under way, a round of another run of the same work at times under way beside it; and one work
+    /// in five on no version kept.
     fn drawn(draw: &mut Draw) -> Vec<(WorkNumber, Option<Outline>, Work)> {
         let count = 1 + draw.below(4) as usize;
-        let mut works: Vec<(Growing, Option<(RunId, usize)>)> = (0..count).map(|_| Default::default()).collect();
+        let mut works: Vec<(Growing, Vec<(RunId, usize)>)> = (0..count).map(|_| Default::default()).collect();
         let mut clock = 1_000;
         for _ in 0..draw.below(60) {
             clock += draw.below(3);
             let (work, under_way) = &mut works[draw.below(count as u64) as usize];
-            match under_way.take() {
+            let ends = !under_way.is_empty() && draw.below(3) != 0;
+            match ends.then(|| under_way.remove(draw.below(under_way.len() as u64) as usize)) {
                 Some((run, round)) => {
                     let back = match draw.below(6) {
                         0 => Some(Back::HandedIn(Vec::new())),
@@ -1537,14 +1547,18 @@ mod tests {
                     work.end(run, round, back, clock);
                 }
                 None => {
-                    let runs: Vec<RunId> = work.work.records.started.iter().map(|s| s.run).collect();
+                    // A run has one round under way at a time.
+                    let runs: Vec<RunId> = (work.work.records.started.iter())
+                        .map(|s| s.run)
+                        .filter(|run| under_way.iter().all(|(busy, _)| busy != run))
+                        .collect();
                     let run = match runs.is_empty() || draw.below(3) == 0 {
                         true => work.start(draw.pick(&["a", "a", "e", "x"]), clock),
                         false => draw.pick(&runs),
                     };
                     let tries: Vec<Option<&str>> = (0..=draw.below(2)).map(|_| draw.pick(&ACCOUNTS)).collect();
                     let round = work.begin(run, &tries, clock);
-                    *under_way = Some((run, round));
+                    under_way.push((run, round));
                 }
             }
         }
@@ -2012,6 +2026,70 @@ mod tests {
             .expect("the rounds are timed");
         assert_eq!(kept, whole(&growing.work, &other), "another version");
         assert_eq!(kept.agents, Served::default());
+        // The records read through one more reading, which names the cell otherwise: a cell the version does not have.
+        // The version is the same, and every list goes on as it was read.
+        let at = growing.place(1_004);
+        let reading = decide::Reading {
+            cells: BTreeMap::from([("a".into(), "x".into())]),
+            blocks: BTreeMap::new(),
+        };
+        growing.work.read(at, reading);
+        kept.catch_up(WorkNumber(1), Some("2"), Some(&other), &growing.work)
+            .expect("the rounds are timed");
+        assert_eq!(kept, whole(&growing.work, &other), "one more reading");
+        assert_eq!(kept, Rounds::default(), "no round is of a cell the version has");
+        // A list that no longer goes on as it was read: the round read last is now at a later place, of a later time.
+        let mut growing = Growing::default();
+        let run = growing.start("a", 1_000);
+        growing.begin(run, &[None], 1_001);
+        kept.catch_up(WorkNumber(1), Some("1"), Some(&outline()), &growing.work)
+            .expect("the rounds are timed");
+        let at = growing.place(1_005);
+        growing.work.records.rounds.last_mut().expect("a round").at = at;
+        kept.catch_up(WorkNumber(1), Some("1"), Some(&outline()), &growing.work)
+            .expect("the rounds are timed");
+        assert_eq!(kept, whole(&growing.work, &outline()), "a list that no longer goes on");
+        assert_eq!(kept.agents.began, [Time(1_005)]);
+    }
+
+    // Microseconds, nothing run: in records the engine does not write, a round read before its run's start and the end of
+    // a round read before the round began are each placed as a whole reading places them. Fails where a round read before
+    // its run's start is left out, or an end read before its round is lost.
+    #[test]
+    fn a_round_read_before_its_start_and_an_end_before_its_round_are_placed_as_read_whole() {
+        let mut growing = Growing::default();
+        let mut kept = Rounds::default();
+        let mut caught_up = |work: &Work, what: &str| {
+            kept.catch_up(WorkNumber(1), None, Some(&outline()), work)
+                .expect("the rounds are timed");
+            let whole = Rounds::of(WorkNumber(1), Some(&outline()), work).expect("the rounds are timed");
+            assert_eq!(kept, whole, "{what}");
+            kept.agents.clone()
+        };
+        let run = RunId(1);
+        let at = growing.place(1_000);
+        growing.work.records.rounds.push(decide::Round { run, at });
+        caught_up(&growing.work, "a round before its start");
+        growing.start("a", 1_001);
+        let placed = caught_up(&growing.work, "its start");
+        assert_eq!(placed.open.len(), 1, "the round read before its start is placed");
+        let at = growing.place(1_002);
+        growing.work.records.returned.push(decide::Returned {
+            run,
+            at,
+            calls_line: None,
+        });
+        let at = growing.place(1_003);
+        growing.work.records.returned.push(decide::Returned {
+            run,
+            at,
+            calls_line: None,
+        });
+        caught_up(&growing.work, "an end before its round began");
+        growing.begin(run, &[None], 1_004);
+        let placed = caught_up(&growing.work, "the round the end was read before");
+        let ended: Vec<Option<Seq>> = (placed.open.values()).map(|r| r.end().map(|(_, at, _)| at)).collect();
+        assert_eq!(ended, [Some(Seq(3)), Some(Seq(4))]);
     }
 
     // Microseconds, nothing run: one more round, its try and its end read as many entries of a work of a thousand rounds

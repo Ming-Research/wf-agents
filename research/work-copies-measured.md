@@ -22,12 +22,15 @@ branch of its own, deleted after; none of it is in the code that is kept.
 - **The work measured.** The test `copies_measured::what_a_copy_of_a_work_costs_against_sharing_it` builds a work round
   by round in the proportions of the largest work of the owner's store, work 672, as the query
   `work-copies-measured/work-sizes.sql` read them on 2026-12-07: 3,796 entries of its records, 4,284 moments, 590
-  returns whose texts hold 1,806,522 bytes, 1,349 versions of blocks holding 3,274,103 bytes, 354 call results holding
-  1,092,088 bytes and 77 pings. Each round of the test has a start, the round, a try and its measures, a spend, a return
-  that hands in 3,062 bytes, what it was given, and a finish that writes 2,427 bytes. Six rounds in ten make a call
-  with a result of 3,085 bytes. Each round has one version written from outside, and three rounds in ten a second, of
-  2,427 bytes each. One round in eight has a ping, and every entry has a moment. That is about 6.5 entries of the
-  records a round, as in work 672 (3,796 entries for 590 returns).
+  returns whose texts hold 1,806,522 characters (2,046,875 bytes), 1,349 versions of blocks holding 3,274,103
+  characters (3,501,844 bytes), 354 call results holding 1,092,088 characters (1,094,062 bytes) and 77 pings. Each
+  round of the test has a start, the round, a try and its measures, a spend, a return that hands in 3,062 bytes, what
+  it was given, and a finish that writes 2,427 bytes. Six rounds in ten make a call with a result of 3,085 bytes. Each
+  round has one version written from outside, and three rounds in ten a second, of 2,427 bytes each. One round in
+  eight has a ping, and every entry has a moment. That is about 6.5 entries of the records a round, as in work 672
+  (3,796 entries for 590 returns). The texts' sizes were taken from the characters the query first counted, not the
+  bytes: the test's texts are 7% smaller than work 672's versions in bytes and 12% smaller than its returns, and what
+  a copy of the texts costs here is low by about as much.
 - **The build.** The fast CI builds the tests with the profile `ci`, which does not optimise the project's own crates.
   The patch builds the crates `work` and `decide`, where a copy runs, as the release profile does: optimised at level
   3, with no debug assertions, no overflow checks and 16 code units. Crates from outside are optimised already.
@@ -212,5 +215,5 @@ The parts of the work after, in ms for each run, with their MiB:
 - A copy still copies whole two things the study's work does not hold at their real size: the readings of the CI
   (`Work.timed`), each of which holds the unit and the name of every test the run reported, and the input of each call
   (`Work.halts`). Read from the store on 2026-12-07 (`work-copies-measured/work-sizes.sql`): work 709's readings hold
-  40,474 tests, whose units and names come to 4,553,632 bytes; work 672's calls are kept in 585,533 bytes, each as the
+  40,474 tests, whose units and names come to 4,555,012 bytes; work 672's calls are kept in 585,533 bytes, each as the
   call's name and input. What a copy of either takes in memory was not measured.

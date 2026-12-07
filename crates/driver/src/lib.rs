@@ -5434,6 +5434,8 @@ fn reload(store: &mut dyn Storage, held: &mut Held, policy: Option<&Policy>) -> 
     held.stored = kept.results.keys().copied().collect();
     held.work = kept;
     held.tally = history::Tally::default();
+    // Read whole again, so that what the rounds keep of a failed round is the work's as read again, not a second copy.
+    held.rounds = outage::Rounds::default();
     held.update(policy).map_err(StepFailed::Refused)?;
     Ok(())
 }
@@ -6649,6 +6651,24 @@ mod tests {
             (page_short, 1),
             "entries read for the misses of the latest run after two requests and after one"
         );
+    }
+
+    // Read again from the store, as where the store does not take what the driver holds, a work's rounds as the waits
+    // read them keep what came back of each failed round as the work read again holds it. Fails where they keep what the
+    // work held before it was read again: every such return then in memory twice, for as long as the process runs.
+    #[test]
+    fn the_rounds_of_a_work_read_again_share_what_came_back_with_it() {
+        let mut now = Time(1_800_000_000_000);
+        let (mut driver, work) = endless_work(&mut now);
+        one_more(&mut driver, &mut now, work);
+        let mut held = driver.works[&work].clone();
+        reload(driver.store.as_mut(), &mut held, None).expect("the work is read again");
+        let failed = held.rounds.failed();
+        assert!(!failed.is_empty(), "the run guard stopped a round");
+        for (run, number, back) in failed {
+            let kept = &held.work.back[&(run, number)];
+            assert!(Arc::ptr_eq(back, kept), "round {number} of run {}", run.0);
+        }
     }
 
     /// A driver on a store of its own file, with two works added and let on, and the directory the file is in, which

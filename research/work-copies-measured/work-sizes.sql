@@ -16,13 +16,13 @@ WITH per AS (
     (SELECT count(*) FROM ran s WHERE s.work = w.number) AS ran,
     (SELECT count(*) FROM measured s WHERE s.work = w.number) AS measured,
     (SELECT count(*) FROM contents s WHERE s.work = w.number) AS contents,
-    (SELECT coalesce(sum(length(content)), 0) FROM contents s WHERE s.work = w.number) AS content_bytes,
+    (SELECT coalesce(sum(length(CAST(content AS BLOB))), 0) FROM contents s WHERE s.work = w.number) AS content_bytes,
     (SELECT count(*) FROM results s WHERE s.work = w.number) AS results,
-    (SELECT coalesce(sum(length(result)), 0) FROM results s WHERE s.work = w.number) AS result_bytes,
+    (SELECT coalesce(sum(length(CAST(result AS BLOB))), 0) FROM results s WHERE s.work = w.number) AS result_bytes,
     (SELECT count(*) FROM back s WHERE s.work = w.number) AS backs,
-    (SELECT coalesce(sum(length(back)), 0) FROM back s WHERE s.work = w.number) AS back_bytes,
+    (SELECT coalesce(sum(length(CAST(back AS BLOB))), 0) FROM back s WHERE s.work = w.number) AS back_bytes,
     (SELECT count(*) FROM given s WHERE s.work = w.number) AS given,
-    (SELECT coalesce(sum(length(given)), 0) FROM given s WHERE s.work = w.number) AS given_bytes,
+    (SELECT coalesce(sum(length(CAST(given AS BLOB))), 0) FROM given s WHERE s.work = w.number) AS given_bytes,
     (SELECT count(*) FROM spent s WHERE s.work = w.number) AS spent,
     (SELECT count(*) FROM pinged s WHERE s.work = w.number) AS pinged
   FROM works w
@@ -37,9 +37,9 @@ SELECT (max(time) - min(time)) / 86400000.0 AS days,
 FROM moments WHERE work = 672;
 
 -- The works whose readings of the CI hold the most tests, with the bytes of the tests' units and names.
-SELECT t.work, count(*) AS tests, sum(length(n.unit) + length(n.name)) AS name_bytes
+SELECT t.work, count(*) AS tests, sum(length(CAST(n.unit AS BLOB)) + length(CAST(n.name AS BLOB))) AS name_bytes
 FROM timed_tests t JOIN test_names n ON n.test = t.test
 GROUP BY t.work ORDER BY tests DESC LIMIT 3;
 
 -- The works whose calls are kept in the most bytes, each as the call's name and input.
-SELECT work, count(*) AS calls, sum(length(what)) AS bytes FROM halts GROUP BY work ORDER BY bytes DESC LIMIT 3;
+SELECT work, count(*) AS calls, sum(length(CAST(what AS BLOB))) AS bytes FROM halts GROUP BY work ORDER BY bytes DESC LIMIT 3;
