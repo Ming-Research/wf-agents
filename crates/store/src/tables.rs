@@ -2,6 +2,7 @@
 //! list or the map has.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound::{Excluded, Included, Unbounded};
 
 use decide::{
     Abandoned, Answered, BlockId, CallsLine, CellId, Cleared, Done, Finished, Follow, FollowCause, HaltId, Halted,
@@ -14,7 +15,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work::timed::{Base, Job, Picked, Reading, Short, ShortHow, ShortOfTime, Source, Step, Test};
 use work::{
-    Acted, Ask, BeganOn, Filled, ForkBegan, Forked, Halt, KeptTime, LaunchId, LeftBehind, MadeAgain, Measured,
+    Acted, Ask, BeganOn, Filled, ForkBegan, Forked, Halt, KeptTime, Keyed, LaunchId, LeftBehind, MadeAgain, Measured,
     Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn, Remark, SaidSession, Session, Spent,
     Talked, Time, Timed, Took, Work,
 };
@@ -31,23 +32,117 @@ macro_rules! took_columns {
 
 /// Everything kept of the work.
 pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
+    read(db, work, Part::Whole)
+}
+
+/// Which rows of a work a read takes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    /// Every row.
+    Whole,
+    /// The rows where each table of the work ends in the store ([`End`]): of a table kept by place, the row of its
+    /// latest place; of a map kept in the order its keys came, the row kept last; of the rows that belong to a row of
+    /// another table, those of that table's row where it ends. Each is found by a search of an index, so that what is
+    /// read does not grow with the work.
+    Ends,
+}
+
+impl Part {
+    /// The query of the rows of this part: the query of the whole, or that query also asking, after its first
+    /// condition, which is on the work (`?1`), for the rows where the table ends.
+    fn of(self, query: &str, end: End) -> String {
+        match self {
+            Part::Whole => query.to_string(),
+            Part::Ends => query.replacen("?1", &format!("?1 AND {}", end.condition()), 1),
+        }
+    }
+}
+
+/// Where the rows of a table of a work end, as a read of [`Part::Ends`] takes them.
+#[derive(Clone, Copy)]
+enum End {
+    /// The rows whose `column` holds what that column holds in the row of `table` with the latest value of `by`.
+    Row {
+        column: &'static str,
+        table: &'static str,
+        by: &'static str,
+    },
+    /// The latest message of the talk of the work's item.
+    Talk,
+}
+
+impl End {
+    /// The row of the latest place of the table, its column `at`.
+    fn at(table: &'static str) -> End {
+        End::Row {
+            column: "at",
+            table,
+            by: "at",
+        }
+    }
+
+    /// The row of the latest value of this column of the table.
+    fn latest(table: &'static str, column: &'static str) -> End {
+        End::Row {
+            column,
+            table,
+            by: column,
+        }
+    }
+
+    /// The rows that belong to the latest row of the table by place, by this column, which both hold.
+    fn of(column: &'static str, table: &'static str) -> End {
+        End::Row {
+            column,
+            table,
+            by: "at",
+        }
+    }
+
+    /// The condition of a query that takes the rows where the table ends: the latest row is found by a search of the
+    /// index of the table that orders the work's rows by `by`, as one row.
+    fn condition(self) -> String {
+        match self {
+            End::Row { column, table, by } => {
+                format!("{column} = (SELECT {column} FROM {table} WHERE work = ?1 ORDER BY {by} DESC LIMIT 1)")
+            }
+            End::Talk => {
+                "t.place = (SELECT place FROM item_talk WHERE item = w.item ORDER BY place DESC LIMIT 1)".to_string()
+            }
+        }
+    }
+}
+
+/// What the store keeps of the work, as the part says: the whole, or where each of its tables ends.
+fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     let w = work.0;
     let mut out = Work::default();
     let r = &mut out.records;
 
     let mut basis: BTreeMap<RunId, BTreeMap<BlockId, Option<Seq>>> = BTreeMap::new();
-    for (run, block, version) in rows(db, "SELECT run, block, version FROM basis WHERE work = ?1", w, |row| {
-        Ok((
-            RunId(row.get(0)?),
-            BlockId(row.get(1)?),
-            row.get::<_, Option<u64>>(2)?.map(Seq),
-        ))
-    })? {
+    for (run, block, version) in rows(
+        db,
+        &part.of(
+            "SELECT run, block, version FROM basis WHERE work = ?1",
+            End::of("run", "started"),
+        ),
+        w,
+        |row| {
+            Ok((
+                RunId(row.get(0)?),
+                BlockId(row.get(1)?),
+                row.get::<_, Option<u64>>(2)?.map(Seq),
+            ))
+        },
+    )? {
         basis.entry(run).or_default().insert(block, version);
     }
     let started = rows(
         db,
-        "SELECT at, run, cell, because FROM started WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, run, cell, because FROM started WHERE work = ?1 ORDER BY at",
+            End::at("started"),
+        ),
         w,
         |row| {
             Ok((
@@ -69,15 +164,26 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
         });
     }
 
-    r.rounds = rows(db, "SELECT at, run FROM rounds WHERE work = ?1 ORDER BY at", w, |row| {
-        Ok(Round {
-            at: Seq(row.get(0)?),
-            run: RunId(row.get(1)?),
-        })
-    })?;
+    r.rounds = rows(
+        db,
+        &part.of(
+            "SELECT at, run FROM rounds WHERE work = ?1 ORDER BY at",
+            End::at("rounds"),
+        ),
+        w,
+        |row| {
+            Ok(Round {
+                at: Seq(row.get(0)?),
+                run: RunId(row.get(1)?),
+            })
+        },
+    )?;
     r.returned = rows(
         db,
-        "SELECT at, run, calls_allowed, calls_samples, calls_whole_flow FROM returned WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, run, calls_allowed, calls_samples, calls_whole_flow FROM returned WHERE work = ?1 ORDER BY at",
+            End::at("returned"),
+        ),
         w,
         |row| {
             let allowed: Option<u32> = row.get(2)?;
@@ -101,7 +207,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
 
     let called = rows(
         db,
-        "SELECT at, halt, run, who FROM halted WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, halt, run, who FROM halted WHERE work = ?1 ORDER BY at",
+            End::at("halted"),
+        ),
         w,
         |row| {
             Ok((
@@ -122,16 +231,24 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
         });
     }
 
-    r.done = rows(db, "SELECT at, halt FROM done WHERE work = ?1 ORDER BY at", w, |row| {
-        Ok(Done {
-            at: Seq(row.get(0)?),
-            halt: HaltId(row.get(1)?),
-        })
-    })?;
+    r.done = rows(
+        db,
+        &part.of("SELECT at, halt FROM done WHERE work = ?1 ORDER BY at", End::at("done")),
+        w,
+        |row| {
+            Ok(Done {
+                at: Seq(row.get(0)?),
+                halt: HaltId(row.get(1)?),
+            })
+        },
+    )?;
 
     let held = rows(
         db,
-        "SELECT at, halt, wait, obstacle FROM held WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, halt, wait, obstacle FROM held WHERE work = ?1 ORDER BY at",
+            End::at("held"),
+        ),
         w,
         |row| {
             Ok((
@@ -155,7 +272,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     let mut writes: BTreeMap<RunId, Vec<Write>> = BTreeMap::new();
     for (run, write) in rows(
         db,
-        "SELECT run, block, matters, value, empty FROM writes WHERE work = ?1 ORDER BY run, n",
+        &part.of(
+            "SELECT run, block, matters, value, empty FROM writes WHERE work = ?1 ORDER BY run, n",
+            End::of("run", "finished"),
+        ),
         w,
         |row| {
             let write = Write {
@@ -171,7 +291,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     }
     let finished = rows(
         db,
-        "SELECT at, run, dealt_with, waits_for FROM finished WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, run, dealt_with, waits_for FROM finished WHERE work = ?1 ORDER BY at",
+            End::at("finished"),
+        ),
         w,
         |row| {
             Ok((
@@ -197,7 +320,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
 
     r.abandoned = rows(
         db,
-        "SELECT at, run FROM abandoned WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, run FROM abandoned WHERE work = ?1 ORDER BY at",
+            End::at("abandoned"),
+        ),
         w,
         |row| {
             Ok(Abandoned {
@@ -209,7 +335,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
 
     r.put_in = rows(
         db,
-        "SELECT at, run, block, version FROM put_in WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, run, block, version FROM put_in WHERE work = ?1 ORDER BY at",
+            End::at("put_in"),
+        ),
         w,
         |row| {
             Ok(PutIn {
@@ -223,7 +352,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
 
     r.hurried = rows(
         db,
-        "SELECT at, run, block, version FROM hurried WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, run, block, version FROM hurried WHERE work = ?1 ORDER BY at",
+            End::at("hurried"),
+        ),
         w,
         |row| {
             Ok(Hurried {
@@ -237,7 +369,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
 
     let written = rows(
         db,
-        "SELECT at, block, writer, matters, value, said_to, empty FROM written WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, block, writer, matters, value, said_to, empty FROM written WHERE work = ?1 ORDER BY at",
+            End::at("written"),
+        ),
         w,
         |row| {
             Ok((
@@ -265,7 +400,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
 
     r.questions = rows(
         db,
-        "SELECT at, name, cell, run, engine, waits, withdrawn FROM questions WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, name, cell, run, engine, waits, withdrawn FROM questions WHERE work = ?1 ORDER BY at",
+            End::at("questions"),
+        ),
         w,
         |row| {
             Ok(Questioned {
@@ -281,7 +419,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     r.answers = rows(
         db,
-        "SELECT at, question, version, option, why FROM answers WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, question, version, option, why FROM answers WHERE work = ?1 ORDER BY at",
+            End::at("answers"),
+        ),
         w,
         |row| {
             Ok(Answered {
@@ -296,7 +437,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
 
     r.let_go = rows(
         db,
-        "SELECT at, cell FROM let_go WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, cell FROM let_go WHERE work = ?1 ORDER BY at",
+            End::at("let_go"),
+        ),
         w,
         |row| {
             Ok(LetGo {
@@ -307,7 +451,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     let follows = rows(
         db,
-        "SELECT at, followed, cause, why, baseline FROM follows WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, followed, cause, why, baseline FROM follows WHERE work = ?1 ORDER BY at",
+            End::at("follows"),
+        ),
         w,
         |row| {
             Ok((
@@ -341,7 +488,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     }
     let clears = rows(
         db,
-        "SELECT at, upto, reaches FROM clears WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, upto, reaches FROM clears WHERE work = ?1 ORDER BY at",
+            End::at("clears"),
+        ),
         w,
         |row| Ok((Seq(row.get(0)?), Seq(row.get(1)?), row.get::<_, String>(2)?)),
     )?;
@@ -363,7 +513,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     }
     let marks = rows(
         db,
-        "SELECT at, kind, block, reply_at, talk, read FROM read_marks WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, kind, block, reply_at, talk, read FROM read_marks WHERE work = ?1 ORDER BY at",
+            End::at("read_marks"),
+        ),
         w,
         |row| {
             Ok((
@@ -394,7 +547,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     }
     let pauses = rows(
         db,
-        "SELECT at, paused, pauser, why, batch FROM pauses WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, paused, pauser, why, batch FROM pauses WHERE work = ?1 ORDER BY at",
+            End::at("pauses"),
+        ),
         w,
         |row| {
             Ok((
@@ -408,7 +564,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     let waits = rows(
         db,
-        "SELECT at, item FROM pause_waits WHERE work = ?1 ORDER BY at, item",
+        &part.of(
+            "SELECT at, item FROM pause_waits WHERE work = ?1 ORDER BY at, item",
+            End::at("pauses"),
+        ),
         w,
         |row| Ok((Seq(row.get(0)?), row.get::<_, u64>(1)?)),
     )?;
@@ -427,7 +586,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     }
     let cancels = rows(
         db,
-        "SELECT at, why FROM cancelled WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, why FROM cancelled WHERE work = ?1 ORDER BY at",
+            End::at("cancelled"),
+        ),
         w,
         |row| Ok((Seq(row.get(0)?), row.get::<_, Option<String>>(1)?)),
     )?;
@@ -439,7 +601,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     }
     r.outside_merges = rows(
         db,
-        "SELECT at, pull, why FROM merged_outside WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, pull, why FROM merged_outside WHERE work = ?1 ORDER BY at",
+            End::at("merged_outside"),
+        ),
         w,
         |row| {
             Ok(OutsideMerge {
@@ -451,7 +616,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     let reopens = rows(
         db,
-        "SELECT at, why FROM reopened WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, why FROM reopened WHERE work = ?1 ORDER BY at",
+            End::at("reopened"),
+        ),
         w,
         |row| Ok((Seq(row.get(0)?), row.get::<_, String>(1)?)),
     )?;
@@ -459,27 +627,47 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
         r.reopens.push(at);
         out.why_reopened.insert(at, why);
     }
-    r.releases = rows(db, "SELECT at FROM released WHERE work = ?1 ORDER BY at", w, |row| {
-        Ok(Seq(row.get(0)?))
-    })?;
+    r.releases = rows(
+        db,
+        &part.of(
+            "SELECT at FROM released WHERE work = ?1 ORDER BY at",
+            End::at("released"),
+        ),
+        w,
+        |row| Ok(Seq(row.get(0)?)),
+    )?;
 
     out.contents = rows(
         db,
-        "SELECT block, version, content FROM contents WHERE work = ?1",
+        &part.of(
+            "SELECT block, version, content FROM contents WHERE work = ?1",
+            End::latest("contents", "version"),
+        ),
         w,
         |row| Ok(((BlockId(row.get(0)?), Seq(row.get(1)?)), row.get(2)?)),
     )?
     .into_iter()
     .collect();
 
-    for (round, given) in rows(db, "SELECT run, round, given FROM given WHERE work = ?1", w, |row| {
-        Ok(((RunId(row.get(0)?), row.get(1)?), row.get::<_, String>(2)?))
-    })? {
+    // The maps a work keeps in the order their keys came are read in the order the store kept them, which is that order
+    // ([`work::Keyed`]): what a save writes after is found where the store holds the key it kept last.
+    for (round, given) in rows(
+        db,
+        &part.of(
+            "SELECT run, round, given FROM given WHERE work = ?1 ORDER BY rowid",
+            End::latest("given", "rowid"),
+        ),
+        w,
+        |row| Ok(((RunId(row.get(0)?), row.get(1)?), row.get::<_, String>(2)?)),
+    )? {
         out.given.insert(round, parse("given", &given)?);
     }
     let filled = rows(
         db,
-        "SELECT at, run, round, attempt, filled FROM filled WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, run, round, attempt, filled FROM filled WHERE work = ?1 ORDER BY at",
+            End::at("filled"),
+        ),
         w,
         |row| {
             Ok((
@@ -500,33 +688,57 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
             fills: parse("filled", &fills)?,
         });
     }
-    for (round, back) in rows(db, "SELECT run, round, back FROM back WHERE work = ?1", w, |row| {
-        Ok(((RunId(row.get(0)?), row.get(1)?), row.get::<_, String>(2)?))
-    })? {
+    for (round, back) in rows(
+        db,
+        &part.of(
+            "SELECT run, round, back FROM back WHERE work = ?1 ORDER BY rowid",
+            End::latest("back", "rowid"),
+        ),
+        w,
+        |row| Ok(((RunId(row.get(0)?), row.get(1)?), row.get::<_, String>(2)?)),
+    )? {
         out.back.insert(round, parse("back", &back)?);
     }
     for (at, question) in rows(
         db,
-        "SELECT at, question FROM asked_at_finish WHERE work = ?1",
+        &part.of(
+            "SELECT at, question FROM asked_at_finish WHERE work = ?1",
+            End::at("asked_at_finish"),
+        ),
         w,
         |row| Ok((Seq(row.get(0)?), row.get::<_, String>(1)?)),
     )? {
         out.asked_at_finish.insert(at, parse("asked_at_finish", &question)?);
     }
 
-    for (call, what) in rows(db, "SELECT halt, what FROM halts WHERE work = ?1", w, |row| {
-        Ok((HaltId(row.get(0)?), row.get::<_, String>(1)?))
-    })? {
+    for (call, what) in rows(
+        db,
+        &part.of(
+            "SELECT halt, what FROM halts WHERE work = ?1 ORDER BY rowid",
+            End::latest("halts", "rowid"),
+        ),
+        w,
+        |row| Ok((HaltId(row.get(0)?), row.get::<_, String>(1)?)),
+    )? {
         out.halts.insert(call, parse("halts", &what)?);
     }
-    out.results = rows(db, "SELECT halt, result FROM results WHERE work = ?1", w, |row| {
-        Ok((HaltId(row.get(0)?), row.get(1)?))
-    })?
+    out.results = rows(
+        db,
+        &part.of(
+            "SELECT halt, result FROM results WHERE work = ?1 ORDER BY rowid",
+            End::latest("results", "rowid"),
+        ),
+        w,
+        |row| Ok((HaltId(row.get(0)?), row.get(1)?)),
+    )?
     .into_iter()
     .collect();
     out.made_again = rows(
         db,
-        "SELECT at, halt FROM made_again WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, halt FROM made_again WHERE work = ?1 ORDER BY at",
+            End::at("made_again"),
+        ),
         w,
         |row| {
             Ok(MadeAgain {
@@ -538,10 +750,13 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
 
     out.spent = rows(
         db,
-        concat!(
-            "SELECT run, round, ",
-            took_columns!(),
-            ", context_tokens, compactions FROM spent WHERE work = ?1"
+        &part.of(
+            concat!(
+                "SELECT run, round, ",
+                took_columns!(),
+                ", context_tokens, compactions FROM spent WHERE work = ?1 ORDER BY rowid"
+            ),
+            End::latest("spent", "rowid"),
         ),
         w,
         |row| {
@@ -558,7 +773,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
 
     out.sessions = rows(
         db,
-        "SELECT at, line, why FROM sessions WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, line, why FROM sessions WHERE work = ?1 ORDER BY at",
+            End::at("sessions"),
+        ),
         w,
         |row| Ok((Seq(row.get(0)?), row.get::<_, String>(1)?, row.get::<_, String>(2)?)),
     )?
@@ -573,8 +791,11 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     .collect::<Result<_, Fault>>()?;
     out.ran = rows(
         db,
-        "SELECT at, run, round, attempt, level, model, effort, directory, account, program FROM ran WHERE work = ?1 \
-         ORDER BY at",
+        &part.of(
+            "SELECT at, run, round, attempt, level, model, effort, directory, account, program FROM ran \
+             WHERE work = ?1 ORDER BY at",
+            End::at("ran"),
+        ),
         w,
         |row| {
             Ok(Ran {
@@ -595,9 +816,12 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     for (measured, before) in rows(
         db,
-        "SELECT at, run, round, attempt, input_tokens, cache_read_tokens, cache_written_tokens, thinking_tokens, turns, \
-         model_calls, first_read, first_context, added, given, before, received, crossed, priced, compacted_first \
-         FROM measured WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, run, round, attempt, input_tokens, cache_read_tokens, cache_written_tokens, thinking_tokens, \
+             turns, model_calls, first_read, first_context, added, given, before, received, crossed, priced, \
+             compacted_first FROM measured WHERE work = ?1 ORDER BY at",
+            End::at("measured"),
+        ),
         w,
         |row| {
             let measures = Measures {
@@ -633,7 +857,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     }
     out.said_sessions = rows(
         db,
-        "SELECT at, run, round, attempt, id FROM said_sessions WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, run, round, attempt, id FROM said_sessions WHERE work = ?1 ORDER BY at",
+            End::at("said_sessions"),
+        ),
         w,
         |row| {
             Ok(SaidSession {
@@ -647,7 +874,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     for (at, of, processes) in rows(
         db,
-        "SELECT at, of, processes FROM left_behind WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, of, processes FROM left_behind WHERE work = ?1 ORDER BY at",
+            End::at("left_behind"),
+        ),
         w,
         |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?, row.get::<_, usize>(2)?)),
     )? {
@@ -659,10 +889,13 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     }
     out.pinged = rows(
         db,
-        concat!(
-            "SELECT at, line, session, ",
-            took_columns!(),
-            ", context_tokens, compactions, failed FROM pinged WHERE work = ?1 ORDER BY at"
+        &part.of(
+            concat!(
+                "SELECT at, line, session, ",
+                took_columns!(),
+                ", context_tokens, compactions, failed FROM pinged WHERE work = ?1 ORDER BY at"
+            ),
+            End::at("pinged"),
         ),
         w,
         |row| {
@@ -681,7 +914,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     out.fork_began = rows(
         db,
-        "SELECT at, run, round, n FROM fork_began WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, run, round, n FROM fork_began WHERE work = ?1 ORDER BY at",
+            End::at("fork_began"),
+        ),
         w,
         |row| {
             Ok(ForkBegan {
@@ -694,7 +930,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     out.began_on = rows(
         db,
-        "SELECT at, run, round, head FROM began_on WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, run, round, head FROM began_on WHERE work = ?1 ORDER BY at",
+            End::at("began_on"),
+        ),
         w,
         |row| {
             Ok(BeganOn {
@@ -707,10 +946,13 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     out.forked = rows(
         db,
-        concat!(
-            "SELECT at, run, round, ",
-            took_columns!(),
-            " FROM forked WHERE work = ?1 ORDER BY at"
+        &part.of(
+            concat!(
+                "SELECT at, run, round, ",
+                took_columns!(),
+                " FROM forked WHERE work = ?1 ORDER BY at"
+            ),
+            End::at("forked"),
         ),
         w,
         |row| {
@@ -724,7 +966,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     out.merges = rows(
         db,
-        "SELECT at, checked, commit_id FROM merges WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, checked, commit_id FROM merges WHERE work = ?1 ORDER BY at",
+            End::at("merges"),
+        ),
         w,
         |row| {
             Ok(Merged {
@@ -736,7 +981,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     out.records.merge_sent = rows(
         db,
-        "SELECT at, pull, checked FROM merge_sent WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, pull, checked FROM merge_sent WHERE work = ?1 ORDER BY at",
+            End::at("merge_sent"),
+        ),
         w,
         |row| {
             Ok(MergeSent {
@@ -748,7 +996,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     out.records.merge_settled = rows(
         db,
-        "SELECT at, sent, landed FROM merge_settled WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, sent, landed FROM merge_settled WHERE work = ?1 ORDER BY at",
+            End::at("merge_settled"),
+        ),
         w,
         |row| {
             Ok(MergeSettled {
@@ -760,7 +1011,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     out.pulls = rows(
         db,
-        "SELECT at, number, url FROM pulls WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, number, url FROM pulls WHERE work = ?1 ORDER BY at",
+            End::at("pulls"),
+        ),
         w,
         |row| {
             Ok(Pulled {
@@ -772,8 +1026,11 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     let runs = rows(
         db,
-        "SELECT at, asking, source, commit_id, workflow, again, base_commit, base_time, base_work, measure, \
-         picked_machine, picked_why, slice FROM timed WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, asking, source, commit_id, workflow, again, base_commit, base_time, base_work, measure, \
+             picked_machine, picked_why, slice FROM timed WHERE work = ?1 ORDER BY at",
+            End::at("timed"),
+        ),
         w,
         |row| {
             Ok((
@@ -794,8 +1051,11 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     let mut jobs: BTreeMap<Seq, Vec<Job>> = BTreeMap::new();
     for (at, job) in rows(
         db,
-        "SELECT at, name, millis, queued_millis, passed, named_check, machine, runner, created_at FROM timed_jobs \
-         WHERE work = ?1 ORDER BY at, name",
+        &part.of(
+            "SELECT at, name, millis, queued_millis, passed, named_check, machine, runner, created_at FROM timed_jobs \
+             WHERE work = ?1 ORDER BY at, name",
+            End::at("timed"),
+        ),
         w,
         |row| {
             Ok((
@@ -818,9 +1078,12 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     let mut tests: BTreeMap<Seq, Vec<Test>> = BTreeMap::new();
     for (at, test) in rows(
         db,
-        "SELECT t.at, n.unit, n.name, t.passed, t.millis, m.name, t.over_line FROM timed_tests t \
-         JOIN test_names n ON n.test = t.test LEFT JOIN machines m ON m.machine = t.machine \
-         WHERE t.work = ?1 ORDER BY t.at, n.unit, n.name",
+        &part.of(
+            "SELECT t.at, n.unit, n.name, t.passed, t.millis, m.name, t.over_line FROM timed_tests t \
+             JOIN test_names n ON n.test = t.test LEFT JOIN machines m ON m.machine = t.machine \
+             WHERE t.work = ?1 ORDER BY t.at, n.unit, n.name",
+            End::at("timed"),
+        ),
         w,
         |row| {
             Ok((
@@ -841,9 +1104,12 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     let mut steps: BTreeMap<Seq, Vec<Step>> = BTreeMap::new();
     for (at, step) in rows(
         db,
-        "SELECT r.at, t.command, t.step, t.unit, m.name, t.millis FROM timed_steps t \
-         JOIN timed r ON r.reading = t.reading LEFT JOIN machines m ON m.machine = t.machine \
-         WHERE r.work = ?1 ORDER BY r.at, t.command, t.step, t.unit, m.name",
+        &part.of(
+            "SELECT r.at, t.command, t.step, t.unit, m.name, t.millis FROM timed_steps t \
+             JOIN timed r ON r.reading = t.reading LEFT JOIN machines m ON m.machine = t.machine \
+             WHERE r.work = ?1 ORDER BY r.at, t.command, t.step, t.unit, m.name",
+            End::at("timed"),
+        ),
         w,
         |row| {
             Ok((
@@ -893,7 +1159,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     let mut short: BTreeMap<Seq, Vec<Short>> = BTreeMap::new();
     for (at, name, how, millis) in rows(
         db,
-        "SELECT at, name, how, millis FROM short_tests WHERE work = ?1 ORDER BY at, n",
+        &part.of(
+            "SELECT at, name, how, millis FROM short_tests WHERE work = ?1 ORDER BY at, n",
+            End::at("short_of_time"),
+        ),
         w,
         |row| {
             Ok((
@@ -912,7 +1181,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     }
     out.short_of_time = rows(
         db,
-        "SELECT at, call, budget FROM short_of_time WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, call, budget FROM short_of_time WHERE work = ?1 ORDER BY at",
+            End::at("short_of_time"),
+        ),
         w,
         |row| {
             Ok(ShortOfTime {
@@ -929,7 +1201,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     }
     out.flows = rows(
         db,
-        "SELECT at, version FROM on_flow WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, version FROM on_flow WHERE work = ?1 ORDER BY at",
+            End::at("on_flow"),
+        ),
         w,
         |row| {
             Ok(OnFlow {
@@ -940,7 +1215,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     )?;
     let kept_time = rows(
         db,
-        "SELECT at, stretches, turn, separated FROM kept_time WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, stretches, turn, separated FROM kept_time WHERE work = ?1 ORDER BY at",
+            End::at("kept_time"),
+        ),
         w,
         |row| {
             Ok((
@@ -962,7 +1240,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
 
     out.moments = rows(
         db,
-        "SELECT place, time, launch FROM moments WHERE work = ?1 ORDER BY place",
+        &part.of(
+            "SELECT place, time, launch FROM moments WHERE work = ?1 ORDER BY place",
+            End::latest("moments", "place"),
+        ),
         w,
         |row| {
             Ok(Moment {
@@ -975,7 +1256,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     // Who did each thing a person did, by the place its moment begins at.
     let acted = rows(
         db,
-        "SELECT place, by, why FROM acted WHERE work = ?1 ORDER BY place",
+        &part.of(
+            "SELECT place, by, why FROM acted WHERE work = ?1 ORDER BY place",
+            End::latest("acted", "place"),
+        ),
         w,
         |row| {
             Ok((
@@ -997,8 +1281,11 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     // The messages of the talk of the work's item, which are entries of the work's.
     let talked = rows(
         db,
-        "SELECT t.place, t.n, t.who, t.after, t.text FROM item_talk t JOIN works w ON w.item = t.item \
-         WHERE w.number = ?1 ORDER BY t.n",
+        &part.of(
+            "SELECT t.place, t.n, t.who, t.after, t.text FROM item_talk t JOIN works w ON w.item = t.item \
+             WHERE w.number = ?1 ORDER BY t.n",
+            End::Talk,
+        ),
         w,
         |row| {
             Ok((
@@ -1021,7 +1308,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     }
     out.remarks = rows(
         db,
-        "SELECT at, question, version, text FROM remarks WHERE work = ?1 ORDER BY at",
+        &part.of(
+            "SELECT at, question, version, text FROM remarks WHERE work = ?1 ORDER BY at",
+            End::at("remarks"),
+        ),
         w,
         |row| {
             Ok(Remark {
@@ -1035,7 +1325,10 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     // In the order they were kept, which their numbers keep.
     out.observed = rows(
         db,
-        "SELECT run, round, n FROM observations WHERE work = ?1 ORDER BY number",
+        &part.of(
+            "SELECT run, round, n FROM observations WHERE work = ?1 ORDER BY number",
+            End::latest("observations", "number"),
+        ),
         w,
         |row| {
             Ok(Observed {
@@ -1046,8 +1339,11 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
         },
     )?;
     // Every entry has a time, as readers of the work take it: where one has none, it would be read as when nothing
-    // happened or as now.
-    if let Some(at) = out.untimed() {
+    // happened or as now. Where each table ends, each entry is the latest of its table, and the moment that covers it
+    // may be an earlier one.
+    if part == Part::Whole
+        && let Some(at) = out.untimed()
+    {
         return Err(Fault::Value {
             table: "moments",
             message: format!("the entry at place {} of {work} has no moment that covers it", at.0),
@@ -1058,100 +1354,97 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
 
 /// Keeps what the given work has that the store does not hold yet, but the text of a result of a call of a tool that
 /// `not_kept` names that brought in nothing the records hold nowhere else, which the work holds in memory alone (crate
-/// `work`, module `made_again`); or, where what the store holds is not where the given work begins, keeps nothing and
-/// says where. Everything is checked before anything is written.
-pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work, not_kept: &BTreeSet<String>) -> Result<(), Fault> {
+/// `work`, module `made_again`); or, where the given work lacks the entry a table of the store ends with or holds it
+/// otherwise, keeps nothing and says where. Everything is checked before anything is written.
+///
+/// Of what the store holds it reads only where each table of the work ends ([`Part::Ends`]), and of the given work only
+/// what comes after that, so that a work that never ends is saved at the same cost however long its history (principle
+/// what-grows-is-read-in-bounded-parts): of a list kept by place, what comes after the entry of the table's latest
+/// place; of a map kept by place, after that place; of a map whose keys are no place, which the work keeps in the order
+/// its keys came ([`work::Keyed`]), after the key the store kept last. The given work only adds to what it held, so
+/// that what comes after where the store ends is all it has that the store lacks, and an entry before then is not
+/// looked at (decision a-save-writes-what-comes-after-where-the-store-ends): in memory the engine changes no entry once
+/// added; a reading of a move of the flow renames the cells and blocks entries name, and the store is read through the
+/// same readings; and the results the driver takes out of a work are those the store never keeps.
+///
+/// Says whether it kept a cancel or a reopen, which may change which dependency is the main one.
+pub(crate) fn save(
+    db: &Connection,
+    work: WorkNumber,
+    given: &Work,
+    not_kept: &BTreeSet<String>,
+) -> Result<bool, Fault> {
     let w = work.0;
-    // What the store holds is read as the given work was, through the readings of its moves, so that like is compared
-    // with like: the store keeps every name as it was recorded.
-    let mut held = load(db, work)?;
+    // What the store holds where each table ends is read as the given work was, through the readings of its moves, so
+    // that like is compared with like: the store keeps every name as it was recorded.
+    let mut held = read(db, work, Part::Ends)?;
     held.read_through(&given.readings);
     let (h, g) = (&held.records, &given.records);
 
-    let started = grown("started", &h.started, &g.started, |e| Entry::At(e.at))?;
-    let rounds = grown("rounds", &h.rounds, &g.rounds, |e| Entry::At(e.at))?;
-    let returned = grown("returned", &h.returned, &g.returned, |e| Entry::At(e.at))?;
-    let called = grown("halted", &h.halted, &g.halted, |e| Entry::At(e.at))?;
-    let done = grown("done", &h.done, &g.done, |e| Entry::At(e.at))?;
-    let held_calls = grown("held", &h.held, &g.held, |e| Entry::At(e.at))?;
-    let finished = grown("finished", &h.finished, &g.finished, |e| Entry::At(e.at))?;
-    let abandoned = grown("abandoned", &h.abandoned, &g.abandoned, |e| Entry::At(e.at))?;
-    let put_in = grown("put_in", &h.put_in, &g.put_in, |e| Entry::At(e.at))?;
-    let hurried = grown("hurried", &h.hurried, &g.hurried, |e| Entry::At(e.at))?;
-    let written = grown("written", &h.written, &g.written, |e| Entry::At(e.at))?;
-    let questions = grown("questions", &h.questions, &g.questions, |e| Entry::At(e.at))?;
-    let answers = grown("answers", &h.answers, &g.answers, |e| Entry::At(e.at))?;
-    let let_go = grown("let_go", &h.let_go, &g.let_go, |e| Entry::At(e.at))?;
-    let pauses = grown("pauses", &h.pauses, &g.pauses, |e| Entry::At(e.at))?;
-    let follows = grown("follows", &h.follows, &g.follows, |e| Entry::At(e.at))?;
-    let clears = grown("clears", &h.clears, &g.clears, |e| Entry::At(e.at))?;
-    let read_marks = grown("read_marks", &h.read_marks, &g.read_marks, |e| Entry::At(e.at))?;
-    let outside_merges = grown("merged_outside", &h.outside_merges, &g.outside_merges, |e| {
-        Entry::At(e.at)
-    })?;
+    let started = after("started", &h.started, &g.started, |e| e.at)?;
+    let rounds = after("rounds", &h.rounds, &g.rounds, |e| e.at)?;
+    let returned = after("returned", &h.returned, &g.returned, |e| e.at)?;
+    let called = after("halted", &h.halted, &g.halted, |e| e.at)?;
+    let done = after("done", &h.done, &g.done, |e| e.at)?;
+    let held_calls = after("held", &h.held, &g.held, |e| e.at)?;
+    let finished = after("finished", &h.finished, &g.finished, |e| e.at)?;
+    let abandoned = after("abandoned", &h.abandoned, &g.abandoned, |e| e.at)?;
+    let put_in = after("put_in", &h.put_in, &g.put_in, |e| e.at)?;
+    let hurried = after("hurried", &h.hurried, &g.hurried, |e| e.at)?;
+    let written = after("written", &h.written, &g.written, |e| e.at)?;
+    let questions = after("questions", &h.questions, &g.questions, |e| e.at)?;
+    let answers = after("answers", &h.answers, &g.answers, |e| e.at)?;
+    let let_go = after("let_go", &h.let_go, &g.let_go, |e| e.at)?;
+    let pauses = after("pauses", &h.pauses, &g.pauses, |e| e.at)?;
+    let follows = after("follows", &h.follows, &g.follows, |e| e.at)?;
+    let clears = after("clears", &h.clears, &g.clears, |e| e.at)?;
+    let read_marks = after("read_marks", &h.read_marks, &g.read_marks, |e| e.at)?;
+    let outside_merges = after("merged_outside", &h.outside_merges, &g.outside_merges, |e| e.at)?;
     // A cancel and a reopen are kept with why, which is theirs as much as their place.
-    let with_why = |places: &[Seq], why: &BTreeMap<Seq, String>| -> Vec<(Seq, Option<String>)> {
-        places.iter().map(|at| (*at, why.get(at).cloned())).collect()
-    };
-    let (held_cancels, given_cancels) = (
-        with_why(&h.cancels, &held.why_cancelled),
-        with_why(&g.cancels, &given.why_cancelled),
-    );
-    let cancels = grown("cancelled", &held_cancels, &given_cancels, |(at, _)| Entry::At(*at))?;
-    let (held_reopens, given_reopens) = (
-        with_why(&h.reopens, &held.why_reopened),
-        with_why(&g.reopens, &given.why_reopened),
-    );
-    let reopens = grown("reopened", &held_reopens, &given_reopens, |(at, _)| Entry::At(*at))?;
-    let releases = grown("released", &h.releases, &g.releases, |at| Entry::At(*at))?;
-    let contents = gained("contents", &held.contents, &given.contents, |(block, at)| {
-        Entry::Version {
-            block: block.clone(),
-            at: *at,
-        }
-    })?;
-    let given_rounds = gained("given", &held.given, &given.given, round_entry)?;
-    let filled = grown("filled", &held.filled, &given.filled, |f| Entry::At(f.at))?;
-    let back = gained("back", &held.back, &given.back, round_entry)?;
-    let asked_at_finish = gained("asked_at_finish", &held.asked_at_finish, &given.asked_at_finish, |at| {
-        Entry::At(*at)
-    })?;
-    let calls = gained("halts", &held.halts, &given.halts, |c| Entry::Halt(*c))?;
-    let results = gained("results", &held.results, &given.results, |c| Entry::Halt(*c))?;
+    let cancels = with_why(
+        "cancelled",
+        (&h.cancels, &held.why_cancelled),
+        (&g.cancels, &given.why_cancelled),
+    )?;
+    let reopens = with_why(
+        "reopened",
+        (&h.reopens, &held.why_reopened),
+        (&g.reopens, &given.why_reopened),
+    )?;
+    let cancelled_or_reopened = !cancels.is_empty() || !reopens.is_empty();
+    let releases = after("released", &h.releases, &g.releases, |at| *at)?;
+    let contents = contents_after(&held.contents, &given.contents)?;
+    let given_rounds = after_key("given", &held.given, &given.given, round_entry)?;
+    let filled = after("filled", &held.filled, &given.filled, |f| f.at)?;
+    let back = after_key("back", &held.back, &given.back, round_entry)?;
+    let asked_at_finish = placed_after("asked_at_finish", &held.asked_at_finish, &given.asked_at_finish)?;
+    let calls = after_key("halts", &held.halts, &given.halts, |c| Entry::Halt(*c))?;
+    let results = after_key("results", &held.results, &given.results, |c| Entry::Halt(*c))?;
     let results = (results.into_iter()).filter(|(call, _)| !of_tool_not_kept(given, **call, not_kept));
-    let made_again = grown("made_again", &held.made_again, &given.made_again, |m| Entry::At(m.at))?;
-    let spent = gained("spent", &held.spent, &given.spent, round_entry)?;
-    let moments = grown("moments", &held.moments, &given.moments, |m| Entry::At(m.from))?;
-    let acted = gained("acted", &held.acted, &given.acted, |place| Entry::At(*place))?;
-    let sessions = grown("sessions", &held.sessions, &given.sessions, |s| Entry::At(s.at))?;
-    let ran = grown("ran", &held.ran, &given.ran, |r| Entry::At(r.at))?;
-    let observed = grown("observations", &held.observed, &given.observed, |o| Entry::Round {
-        run: o.run,
-        round: o.round,
-    })?;
-    let measured = grown("measured", &held.measured, &given.measured, |m| Entry::At(m.at))?;
-    let left_behind = grown("left_behind", &held.left_behind, &given.left_behind, |l| {
-        Entry::At(l.at)
-    })?;
-    let said_sessions = grown("said_sessions", &held.said_sessions, &given.said_sessions, |s| {
-        Entry::At(s.at)
-    })?;
-    let pinged = grown("pinged", &held.pinged, &given.pinged, |p| Entry::At(p.at))?;
-    let fork_began = grown("fork_began", &held.fork_began, &given.fork_began, |f| Entry::At(f.at))?;
-    let began_on = grown("began_on", &held.began_on, &given.began_on, |b| Entry::At(b.at))?;
-    let forked = grown("forked", &held.forked, &given.forked, |f| Entry::At(f.at))?;
-    let pulls = grown("pulls", &held.pulls, &given.pulls, |p| Entry::At(p.at))?;
-    let merges = grown("merges", &held.merges, &given.merges, |m| Entry::At(m.at))?;
-    let merge_sent = grown("merge_sent", &h.merge_sent, &g.merge_sent, |m| Entry::At(m.at))?;
-    let merge_settled = grown("merge_settled", &h.merge_settled, &g.merge_settled, |m| Entry::At(m.at))?;
-    let timed = grown("timed", &held.timed, &given.timed, |t| Entry::At(t.at))?;
-    let short_of_time = grown("short_of_time", &held.short_of_time, &given.short_of_time, |s| {
-        Entry::At(s.at)
-    })?;
-    let on_flow = grown("on_flow", &held.flows, &given.flows, |f| Entry::At(f.at))?;
-    let kept_time = grown("kept_time", &held.kept_time, &given.kept_time, |k| Entry::At(k.at))?;
-    let remarks = grown("remarks", &held.remarks, &given.remarks, |r| Entry::At(r.at))?;
-    let talked = grown("item_talk", &held.talked, &given.talked, |t| Entry::At(t.at))?;
+    let made_again = after("made_again", &held.made_again, &given.made_again, |m| m.at)?;
+    let spent = after_key("spent", &held.spent, &given.spent, round_entry)?;
+    let moments = after("moments", &held.moments, &given.moments, |m| m.from)?;
+    let acted = placed_after("acted", &held.acted, &given.acted)?;
+    let sessions = after("sessions", &held.sessions, &given.sessions, |s| s.at)?;
+    let ran = after("ran", &held.ran, &given.ran, |r| r.at)?;
+    let observed = observed_after(&held.observed, &given.observed)?;
+    let measured = after("measured", &held.measured, &given.measured, |m| m.at)?;
+    let left_behind = after("left_behind", &held.left_behind, &given.left_behind, |l| l.at)?;
+    let said_sessions = after("said_sessions", &held.said_sessions, &given.said_sessions, |s| s.at)?;
+    let pinged = after("pinged", &held.pinged, &given.pinged, |p| p.at)?;
+    let fork_began = after("fork_began", &held.fork_began, &given.fork_began, |f| f.at)?;
+    let began_on = after("began_on", &held.began_on, &given.began_on, |b| b.at)?;
+    let forked = after("forked", &held.forked, &given.forked, |f| f.at)?;
+    let pulls = after("pulls", &held.pulls, &given.pulls, |p| p.at)?;
+    let merges = after("merges", &held.merges, &given.merges, |m| m.at)?;
+    let merge_sent = after("merge_sent", &h.merge_sent, &g.merge_sent, |m| m.at)?;
+    let merge_settled = after("merge_settled", &h.merge_settled, &g.merge_settled, |m| m.at)?;
+    let timed = after("timed", &held.timed, &given.timed, |t| t.at)?;
+    let short_of_time = after("short_of_time", &held.short_of_time, &given.short_of_time, |s| s.at)?;
+    let on_flow = after("on_flow", &held.flows, &given.flows, |f| f.at)?;
+    let kept_time = after("kept_time", &held.kept_time, &given.kept_time, |k| k.at)?;
+    let remarks = after("remarks", &held.remarks, &given.remarks, |r| r.at)?;
+    let talked = after("item_talk", &held.talked, &given.talked, |t| t.at)?;
     // A message was said at the time of the thing that happened its place belongs to, and is kept in the talk of the
     // work's item.
     let talked: Vec<(&Talked, Time)> = (talked.iter())
@@ -1786,7 +2079,7 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work, not_kept: &B
             params![w, place.0, by, acted.why],
         )?;
     }
-    Ok(())
+    Ok(cancelled_or_reopened)
 }
 
 /// The [`Took`] in the six columns of a row from this one on ([`took_columns`]).
@@ -1825,38 +2118,137 @@ fn rows<T>(
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// The entries of the given list after those held, where the held ones are where the list begins.
-fn grown<'a, T: PartialEq>(
+/// The entries of the given list after the one the store holds where its table ends (`held`, which holds that one or
+/// none), found from the list's end, as entries are added in the order of their places: what the save writes. Every
+/// entry where the store holds none. Refused where the list holds no entry at that place, or one that differs.
+fn after<'a, T: PartialEq>(
     table: &'static str,
     held: &[T],
     given: &'a [T],
-    entry: impl Fn(&T) -> Entry,
+    place: impl Fn(&T) -> Seq,
 ) -> Result<&'a [T], Fault> {
-    for (i, h) in held.iter().enumerate() {
-        match given.get(i) {
-            Some(g) if g == h => {}
-            Some(_) => return Err(diverged(table, entry(h), Divergence::Changed)),
-            None => return Err(diverged(table, entry(h), Divergence::Missing)),
-        }
+    let Some(end) = held.last() else {
+        return Ok(given);
+    };
+    let at = place(end);
+    match given.iter().rposition(|entry| place(entry) <= at) {
+        Some(i) if place(&given[i]) == at && given[i] == *end => Ok(&given[i + 1..]),
+        Some(i) if place(&given[i]) == at => Err(diverged(table, Entry::At(at), Divergence::Changed)),
+        _ => Err(diverged(table, Entry::At(at), Divergence::Missing)),
     }
-    Ok(&given[held.len()..])
 }
 
-/// The entries of the given map whose keys are not held, where every held entry is in it as it is held.
-fn gained<'a, K: Ord, V: PartialEq>(
+/// The cancels or the reopens of the given work after the one the store holds where its table ends, each with why
+/// (`why`), which is the entry's as much as its place: refused where the given work lacks that one, or says another why
+/// of it.
+fn with_why(
     table: &'static str,
-    held: &BTreeMap<K, V>,
-    given: &'a BTreeMap<K, V>,
-    entry: impl Fn(&K) -> Entry,
-) -> Result<Vec<(&'a K, &'a V)>, Fault> {
-    for (k, h) in held {
-        match given.get(k) {
-            Some(g) if g == h => {}
-            Some(_) => return Err(diverged(table, entry(k), Divergence::Changed)),
-            None => return Err(diverged(table, entry(k), Divergence::Missing)),
+    (held, held_why): (&[Seq], &BTreeMap<Seq, String>),
+    (given, why): (&[Seq], &BTreeMap<Seq, String>),
+) -> Result<Vec<(Seq, Option<String>)>, Fault> {
+    let places = after(table, held, given, |at| *at)?;
+    if let Some(end) = held.last()
+        && held_why.get(end) != why.get(end)
+    {
+        return Err(diverged(table, Entry::At(*end), Divergence::Changed));
+    }
+    Ok(places.iter().map(|at| (*at, why.get(at).cloned())).collect())
+}
+
+/// The entries of the given map kept by place after the one the store holds where its table ends (`held`): a range of
+/// the map. Refused where the map holds no entry at that place, or one that differs.
+fn placed_after<'a, V: PartialEq>(
+    table: &'static str,
+    held: &BTreeMap<Seq, V>,
+    given: &'a BTreeMap<Seq, V>,
+) -> Result<Vec<(&'a Seq, &'a V)>, Fault> {
+    let Some((at, value)) = held.last_key_value() else {
+        return Ok(given.iter().collect());
+    };
+    match given.get(at) {
+        None => Err(diverged(table, Entry::At(*at), Divergence::Missing)),
+        Some(kept) if kept != value => Err(diverged(table, Entry::At(*at), Divergence::Changed)),
+        Some(_) => Ok(given.range((Excluded(*at), Unbounded)).collect()),
+    }
+}
+
+/// Versions of blocks, each by its block and the place of the entry that wrote it, with its content.
+type Versions<'a> = Vec<(&'a (BlockId, Seq), &'a String)>;
+
+/// The versions of the given contents written after the latest the store holds (`held`, the versions of every block
+/// written then): each version is named by the place of the entry that wrote it, so they are those of a later place,
+/// read block by block, a range of each. Refused where the given contents lack a version the store holds there, or hold
+/// it otherwise.
+fn contents_after<'a>(
+    held: &BTreeMap<(BlockId, Seq), String>,
+    given: &'a BTreeMap<(BlockId, Seq), String>,
+) -> Result<Versions<'a>, Fault> {
+    for (key, content) in held {
+        let entry = || Entry::Version {
+            block: key.0.clone(),
+            at: key.1,
+        };
+        match given.get(key) {
+            None => return Err(diverged("contents", entry(), Divergence::Missing)),
+            Some(kept) if kept != content => return Err(diverged("contents", entry(), Divergence::Changed)),
+            Some(_) => {}
         }
     }
-    Ok(given.iter().filter(|(k, _)| !held.contains_key(k)).collect())
+    let from = held.keys().map(|(_, at)| *at).max();
+    let mut found = Vec::new();
+    let mut block = given.keys().next().map(|(block, _)| block.clone());
+    while let Some(name) = block {
+        let last = (name.clone(), Seq(u64::MAX));
+        let later = match from {
+            Some(from) => (Excluded((name, from)), Included(last.clone())),
+            None => (Included((name, Seq(0))), Included(last.clone())),
+        };
+        found.extend(given.range(later));
+        block = given
+            .range((Excluded(last), Unbounded))
+            .next()
+            .map(|((block, _), _)| block.clone());
+    }
+    Ok(found)
+}
+
+/// The entries of the given map, which keeps the order its keys came in ([`work::Keyed`]), after the key the store kept
+/// last (`held`, which holds that key's entry or none): the store numbers a table's rows in the order they are kept, so
+/// that its last is the last of the work's keys it holds. Every entry where the store holds none. Refused where the map
+/// does not hold that key, or holds it otherwise.
+fn after_key<'a, K: Ord + Clone, V: PartialEq>(
+    table: &'static str,
+    held: &Keyed<K, V>,
+    given: &'a Keyed<K, V>,
+    entry: impl Fn(&K) -> Entry,
+) -> Result<Vec<(&'a K, &'a V)>, Fault> {
+    let Some((key, value)) = held.last_came() else {
+        return Ok(given.in_order().collect());
+    };
+    match (given.get(key), given.after(key)) {
+        (Some(kept), Some(later)) if kept == value => Ok(later.collect()),
+        (Some(_), _) => Err(diverged(table, entry(key), Divergence::Changed)),
+        (None, _) => Err(diverged(table, entry(key), Divergence::Missing)),
+    }
+}
+
+/// The observations the given work kept after the one the store numbered last of it (`held`, which holds that one or
+/// none), found from the list's end. Refused where the list does not hold that one.
+fn observed_after<'a>(held: &[Observed], given: &'a [Observed]) -> Result<&'a [Observed], Fault> {
+    let Some(last) = held.last() else {
+        return Ok(given);
+    };
+    match given.iter().rposition(|o| o == last) {
+        Some(i) => Ok(&given[i + 1..]),
+        None => Err(diverged(
+            "observations",
+            Entry::Round {
+                run: last.run,
+                round: last.round,
+            },
+            Divergence::Missing,
+        )),
+    }
 }
 
 /// Whether the call is of a tool whose results are not kept, one of the names in `not_kept`, and its result brought in

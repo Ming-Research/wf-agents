@@ -227,8 +227,8 @@ fn a_cancel_and_a_reopen_keep_their_reasons_and_a_work_is_cancelled_and_reopened
     assert_eq!(loaded, d.work);
     // The same cancel with another reason is not what the store holds.
     let mut other = d.work.clone();
-    let first = other.records.cancels[0];
-    other.why_cancelled.insert(first, "no longer wanted".into());
+    let latest = *other.records.cancels.last().expect("a cancel");
+    other.why_cancelled.insert(latest, "no longer wanted".into());
     assert!(matches!(
         store.save(work, &other),
         Err(Fault::Diverged { table: "cancelled", .. })

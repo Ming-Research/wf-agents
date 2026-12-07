@@ -423,7 +423,7 @@ fn the_heads_rounds_began_on_read_back_as_written_and_are_only_added_to() {
 
     let kept = d.work;
     let changes: [Change; 1] = [|w| {
-        let b = &mut w.began_on[0];
+        let b = w.began_on.last_mut().expect("a head");
         b.head = Some("4567def".to_string());
         ("began_on", Entry::At(b.at))
     }];
@@ -485,22 +485,22 @@ fn a_work_changed_at_or_lacking_an_entry_of_its_moves_its_time_or_its_forks_is_r
 
     let changes: [Change; 4] = [
         |w| {
-            let on = &mut w.flows[0];
-            on.version = Some("b".to_string());
+            let on = w.flows.last_mut().expect("a move");
+            on.version = Some("a".to_string());
             ("on_flow", Entry::At(on.at))
         },
         |w| {
-            let k = &mut w.kept_time[0];
+            let k = w.kept_time.last_mut().expect("a time kept");
             k.stretches.pop();
             ("kept_time", Entry::At(k.at))
         },
         |w| {
-            let f = &mut w.forked[0];
+            let f = w.forked.last_mut().expect("a fork");
             f.took.usd_micros += 1;
             ("forked", Entry::At(f.at))
         },
         |w| {
-            let f = &mut w.fork_began[0];
+            let f = w.fork_began.last_mut().expect("a fork that began");
             f.n += 1;
             ("fork_began", Entry::At(f.at))
         },

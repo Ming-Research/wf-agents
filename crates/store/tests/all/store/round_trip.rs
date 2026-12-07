@@ -324,6 +324,8 @@ fn a_run_that_finished_waiting_for_a_block_loads_back_waiting_for_it() {
 #[test]
 fn the_reasons_a_return_gave_for_expected_files_are_kept_with_it_and_load_back() {
     let mut new = of_the_new_form();
+    // What came back of the round is taken out and put in again otherwise: a key is inserted once.
+    new.back.remove(&(RunId(1), 1));
     new.back.insert(
         (RunId(1), 1),
         Back::Returned {
@@ -381,6 +383,8 @@ fn a_question_kept_with_its_tree_mark_loads_back_without_it_and_its_row_stays_as
         reasons: BTreeMap::new(),
     };
     let mut new = of_the_new_form();
+    // What came back of the round is taken out and put in again otherwise: a key is inserted once.
+    new.back.remove(&(RunId(1), 1));
     new.back.insert(
         (RunId(1), 1),
         Back::Returned {

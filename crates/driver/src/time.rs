@@ -2073,7 +2073,8 @@ mod tests {
         work.back = BTreeMap::from([
             ((RunId(2), 1), held_back(Obstacle::NoRunner)),
             ((RunId(3), 1), held_back(Obstacle::Network)),
-        ]);
+        ])
+        .into();
         work.moments = [
             (1, 1000),
             (3, 5000),

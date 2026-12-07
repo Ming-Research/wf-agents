@@ -130,6 +130,7 @@ fn a_run_kept_resting_at_its_calls_from_before_a_return_that_asks_ended_its_run_
     // The work as an engine kept it before: the return that asked was taken without ending its run, its calls made
     // after its round ended, and the run rests at them.
     w.work.records.finished.retain(|f| f.run != write);
+    w.work.back.remove(&(write, 1));
     w.work.back.insert((write, 1), engine::Back::Asked(asks));
     assert_eq!(w.done(calls[0]), vec![]);
     let effects = w.done(calls[1]);
@@ -161,6 +162,7 @@ fn a_run_kept_resting_at_the_owners_word_at_the_old_limit_of_calls_makes_what_it
     r.finished.retain(|f| f.run != write);
     r.halted.retain(|c| c.run != write);
     w.work.halts.clear();
+    w.work.back.remove(&(write, 1));
     w.work.back.insert((write, 1), engine::Back::Asked(asks.clone()));
     let limit = HaltId(w.work.name());
     let at = w.work.tick();

@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::{Connection, params};
 use work::Time;
 
-use crate::{Fault, Item, ItemNumber, WorkNumber, cached, execute, items};
+use crate::{Fault, Item, ItemNumber, cached, execute, items};
 
 /// The main dependency of each item that some item depends on: by that item, the item whose dependency on it is the
 /// main one.
@@ -231,16 +231,6 @@ fn settle_over(
         keep(db, *of, None, at)?;
     }
     Ok(())
-}
-
-/// How many cancels and how many reopens the store keeps of the work: a save that adds to either may change which
-/// dependency is the main one.
-pub(crate) fn ends(db: &Connection, work: WorkNumber) -> Result<(u64, u64), Fault> {
-    Ok(cached(
-        db,
-        "SELECT (SELECT count(*) FROM cancelled WHERE work = ?1), (SELECT count(*) FROM reopened WHERE work = ?1)",
-    )?
-    .query_row([work.0], |row| Ok((row.get(0)?, row.get(1)?)))?)
 }
 
 /// Marks the main dependency of each item some item depends on, as the store first keeps them: each chosen as the

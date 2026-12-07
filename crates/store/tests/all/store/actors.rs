@@ -86,9 +86,9 @@ fn what_a_person_did_to_a_work_is_read_back_with_who_did_it_and_what_the_engine_
         (Some(Pauser::Person), Some(Pauser::Engine))
     );
 
-    // A thing kept with its maker is kept so: another maker for it is not what the store holds.
+    // A thing kept with its maker is kept so: another maker for the latest is not what the store holds.
     let mut other = d.work.clone();
-    other.acted.insert(paused, Acted::by(Actor::Owner));
+    other.acted.insert(wrote, Acted::by(Actor::Owner));
     assert!(matches!(
         store.save(work, &other),
         Err(store::Fault::Diverged { table: "acted", .. })
