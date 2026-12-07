@@ -673,16 +673,12 @@ fn carried_on(
             }
         }
     }
-    let carried = (
-        carried_spans(kept, tally, taking, read.latest, true)?,
-        carried_spans(kept, tally, running, read.latest, false)?,
-    );
-    let (taking, running) = match carried {
-        (Some(taking), Some(running)) => (taking, running),
+    let (taking, running) = match carried_spans(kept, tally, (taking, running), read.latest)? {
+        Some(spans) => spans,
         // A work on a version not kept has none: the version does not tell which of its cells takes a slot.
-        _ if kept.on.outline().is_none() => (None, None),
+        None if kept.on.outline().is_none() => (None, None),
         // Stretches that cannot be carried on are worked out from every run, once for both.
-        _ => held_slots(kept, &crate::works::runs(kept, tally)?),
+        None => held_slots(kept, &crate::works::runs(kept, tally)?),
     };
     Ok((runs, placed, taking, running))
 }
@@ -740,30 +736,36 @@ fn part_run(kept: Kept<'_>, tally: &Tally, run: &Run, withdrawn: bool) -> PartRu
     }
 }
 
-/// The stretches the work held a slot in (`agents`), or ran in, carried on from those of the part before: all but the
-/// last stay, as each ended before anything added since began, and the last is worked out again with every round and
-/// call that reaches into it, from its start on; where the part before had none, from the time of its latest moment on.
-/// Read so only where the records can be read from a time on ([`driver::time::reaching`]), and the version the work is
-/// on is known; else none, for its caller to work them out from every run.
+/// The stretches the work held a slot in, and those it ran in, carried on from those of the part before: all but the
+/// last of each stay, as each ended before anything added since began, and the last is worked out again with every
+/// round and call that reaches into it, from its start on; where the part before had none, from the time of its latest
+/// moment on. What reaches into either is read once, from the earlier of the two starts. Read so only where the records
+/// can be read from a time on ([`driver::time::reaching`]), and the version the work is on is known; else none, for its
+/// caller to work them out from every run.
 fn carried_spans(
     kept: Kept<'_>,
     tally: &Tally,
-    before: Spans,
+    before: (Spans, Spans),
     latest: Option<Time>,
-    agents: bool,
-) -> Result<Option<Spans>, Broken> {
-    let Some(mut spans) = before.filter(|_| kept.on.outline().is_some()) else {
+) -> Result<Option<(Spans, Spans)>, Broken> {
+    let (Some(mut taking), Some(mut running)) = before else {
         return Ok(None);
     };
+    if kept.on.outline().is_none() {
+        return Ok(None);
+    }
+    // Where the last stretch of each began, or, with none, the time of the latest moment read.
+    let start = |spans: &mut Vec<(u64, Option<u64>)>| spans.pop().map(|(from, _)| from).or(latest.map(|at| at.0));
     // default: with no stretch before and no moment read, everything reaches into the stretch from the first time.
-    let since = (spans.pop().map(|(from, _)| Time(from))).or(latest).unwrap_or(Time(0));
-    let Some((rounds, calls)) = driver::time::reaching(kept.work, tally, since) else {
+    let (since_taking, since_running) = (start(&mut taking).unwrap_or(0), start(&mut running).unwrap_or(0));
+    let Some((rounds, calls)) = driver::time::reaching(kept.work, tally, Time(since_taking.min(since_running))) else {
         return Ok(None);
     };
     count_detail_read(rounds.len() + calls.len());
     let work = kept.work;
     let end = |at: Option<decide::Seq>| at.map(|at| time(work, at)).transpose();
-    let mut reach: Vec<(u64, Option<u64>)> = Vec::new();
+    // Each round and call of a tool that reaches into the stretch, whether it is a round of an agent's cell.
+    let mut reach: Vec<(u64, Option<u64>, bool)> = Vec::new();
     for (run, number) in rounds {
         let Some(began) = tally.began_at(run, number) else {
             continue;
@@ -771,21 +773,23 @@ fn carried_spans(
         let agent = (tally.cell(run))
             .and_then(|cell| kept.cell(cell))
             .is_some_and(|cell| cell.agent);
-        if agent || !agents {
-            reach.push((time(work, began)?, end(tally.returned_at(run, number))?));
+        reach.push((time(work, began)?, end(tally.returned_at(run, number))?, agent));
+    }
+    for call in calls {
+        let tool = matches!(work.halts.get(&call), Some(work::Halt::Asked(work::Ask::Tool { .. })));
+        if let (true, Some((_, made))) = (tool, tally.made(call)) {
+            reach.push((time(work, made)?, end(tally.done(call))?, false));
         }
     }
-    if !agents {
-        for call in calls {
-            let tool = matches!(work.halts.get(&call), Some(work::Halt::Asked(work::Ask::Tool { .. })));
-            if let (true, Some((_, made))) = (tool, tally.made(call)) {
-                reach.push((time(work, made)?, end(tally.done(call))?));
-            }
-        }
-    }
-    reach.retain(|(_, until)| until.is_none_or(|until| until >= since.0));
-    spans.extend(joined(reach));
-    Ok(Some(Some(spans)))
+    let from = |since: u64, agents: bool| {
+        (reach.iter())
+            .filter(|(_, until, agent)| (*agent || !agents) && until.is_none_or(|until| until >= since))
+            .map(|(from, until, _)| (*from, *until))
+            .collect::<Vec<_>>()
+    };
+    taking.extend(joined(from(since_taking, true)));
+    running.extend(joined(from(since_running, false)));
+    Ok(Some((Some(taking), Some(running))))
 }
 
 /// What a work stopped for, in order, from what it kept as it ended where it kept it since it was last reopened, else
