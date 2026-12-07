@@ -346,10 +346,13 @@ mod tests {
         let mut asked = db
             .prepare(&format!("EXPLAIN QUERY PLAN {query}"))
             .expect("the plan is asked for");
-        let steps = asked
-            .query_map([], |row| row.get::<_, String>(3))
-            .expect("the plan is read");
-        steps.map(|step| step.expect("a step of the plan")).collect()
+        // The plan is asked for with no value bound to the query's parameters: it does not depend on them.
+        let mut rows = asked.raw_query();
+        let mut steps = Vec::new();
+        while let Some(row) = rows.next().expect("the plan is read") {
+            steps.push(row.get::<_, String>(3).expect("a step of the plan"));
+        }
+        steps
     }
 
     // Each read of a talk finds its rows by an index of the table, never by reading the table through: what `wait`,
