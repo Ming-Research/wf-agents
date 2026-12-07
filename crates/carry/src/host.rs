@@ -89,6 +89,16 @@ impl Asking {
             Asking::Round(run, round) => format!("run/{}/round/{round}", run.0),
         }
     }
+
+    /// What names the runs it asks the host for, so that the host finds them again: `call/<call>`, or `run/<run>`. A run
+    /// of the check asks once on a commit however many rounds it takes, so each round of it gives the host this same name,
+    /// and a round tried again finds the runs the round before it asked for.
+    pub fn call_name(&self) -> String {
+        match self {
+            Asking::Call(call) => format!("call/{}", call.0),
+            Asking::Round(run, _) => format!("run/{}", run.0),
+        }
+    }
 }
 
 /// Why the host did not do what it was asked, with the kind of its cause where the host's answer, or what the host

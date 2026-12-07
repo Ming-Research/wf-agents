@@ -29,6 +29,7 @@ fn run() -> Reading {
         measure: String::new(),
         base: None,
         steps: Vec::new(),
+        run: None,
         picked: None,
         jobs: Vec::new(),
         tests: vec![
@@ -311,4 +312,32 @@ fn a_file_before_the_slices_were_kept_is_migrated_and_then_keeps_two_slices_of_o
         count(&old.path, "SELECT count(*) FROM timed WHERE measure = 'rust-build'"),
         2
     );
+}
+
+// Reference: the migration's own words (db/migrations/202612061400-keep-the-number-github-gives-each-run.sql): a file
+// made before it holds readings of runs with no number; opened, they read as they were, with none, and the file has the
+// column a new file has, so that a reading with the number GitHub gave its run is kept and read back, beside the one
+// with none. Fails where the migration loses a reading or makes the column otherwise, or where the number is not kept.
+#[test]
+fn a_file_before_the_numbers_of_runs_were_kept_is_migrated_and_then_keeps_the_number_of_a_run() {
+    let mut d = Driver::new();
+    d.on(Event::Timed { reading: run() });
+    let (old, new) = kept_in("202612061400", &d.work);
+    assert_eq!(done(&old.path), done_before("202612061400"));
+    let mut store = old.open();
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(shape(&old.path), shape(&new.path));
+    assert_eq!(store.load(WorkNumber(1)), Ok(d.work.clone()));
+    d.on(Event::Timed {
+        reading: Reading {
+            asking: "run/1/round/2".to_string(),
+            run: Some(47_698_709_896),
+            ..run()
+        },
+    });
+    store.save(WorkNumber(1), &d.work).expect("the work is saved");
+    let kept = old.open().load(WorkNumber(1)).expect("the work loads");
+    assert_eq!(kept, d.work);
+    let numbers: Vec<Option<u64>> = kept.timed.iter().map(|t| t.reading.run).collect();
+    assert_eq!(numbers, [None, Some(47_698_709_896)]);
 }

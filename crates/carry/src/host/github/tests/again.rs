@@ -270,6 +270,124 @@ async fn a_check_given_again_whose_full_runs_were_cancelled_asks_for_another_of_
     assert_eq!((ci.count(), slow.count()), (2, 2), "{workflows:?}");
 }
 
+/// The round after this one of the same run of the check: the check tried again.
+fn next_round(round: Asking) -> Asking {
+    match round {
+        Asking::Round(run, number) => Asking::Round(run, number + 1),
+        call => panic!("{call:?} is no round of the check"),
+    }
+}
+
+/// How many runs of this workflow GitHub was asked for.
+fn asked_of(hub: &Hub, workflow: &str) -> usize {
+    (hub.dispatched().into_iter())
+        .filter(|asked| matches!(asked, Asked::Dispatch { workflow: w, .. } if w == workflow))
+        .count()
+}
+
+// A round of the check ended with a fault of GitHub's on one workflow while the other workflow's run went on to its end:
+// the round tried again on the same commit asks for no run of the workflow that ended, and asks for the one that was
+// refused. Reference: decision `the-check-before-the-merge-is-the-full-workflows-once` (each workflow once) and
+// principle `keep-what-was-paid-for`. Fails where each round asks for runs of its own: then the second round asks for
+// both workflows again.
+#[tokio::test]
+async fn a_round_tried_again_after_a_fault_on_one_workflow_asks_only_for_the_workflow_it_did_not_get() {
+    let hub = Hub::new().with(two_full);
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.github().runs_go_on();
+    hub.github()
+        .refuse_dispatch_of("ci.yml", "HTTP 503: GitHub is down for ci.yml");
+    let first_round = hub.round();
+    let ending = async {
+        asked_for(&hub, 2).await;
+        hub.github().finish_workflow("slow.yml");
+    };
+    let (failed, ()) = tokio::join!(hub.judged(&head, first_round), ending);
+    let failed = failed.expect_err("the refused workflow fails the round");
+    assert!(failed.contains("GitHub is down for ci.yml"), "{failed}");
+    assert_eq!((asked_of(&hub, "ci.yml"), asked_of(&hub, "slow.yml")), (1, 1));
+    hub.github().allow_dispatch_of("ci.yml");
+    let again = next_round(first_round);
+    let finishing = async {
+        asked_for(&hub, 3).await;
+        hub.github().finish_runs();
+    };
+    let (verdict, ()) = tokio::join!(hub.judged(&head, again), finishing);
+    let verdict = verdict.unwrap().expect("nothing stopped it");
+    assert_eq!(verdict.failed, None);
+    assert_eq!(
+        (asked_of(&hub, "ci.yml"), asked_of(&hub, "slow.yml")),
+        (2, 1),
+        "the run of slow.yml is read, not asked for again: {:?}",
+        hub.dispatched()
+    );
+    // What the verdict is of: the run of slow.yml the first round asked for (1000) and the run of ci.yml just asked for.
+    let by = verdict.by.expect("the runs are said");
+    for run in ["runs/1000", "runs/1001"] {
+        assert!(by.contains(run), "{by}");
+    }
+}
+
+// A round of the check ended with its runs going on, as the engine's own stop leaves them: the round after it, of the
+// same run, on the same commit, waits for those runs and asks for no other. Fails where each round asks for runs of its
+// own: then the second round asks for two more.
+#[tokio::test]
+async fn a_round_tried_again_while_the_runs_of_the_round_before_go_on_waits_for_them_and_asks_for_no_other() {
+    let hub = Hub::new().with(two_full);
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.github().runs_go_on();
+    let first = hub.round();
+    cut_off_after(&hub, hub.judged(&head, first), 2).await;
+    let (verdict, ()) = tokio::join!(hub.judged(&head, next_round(first)), hub.finished_after_a_while(2));
+    let verdict = verdict.unwrap().expect("nothing stopped it");
+    assert_eq!(verdict.failed, None);
+    let by = verdict.by.expect("the runs are said");
+    for run in ["runs/1000", "runs/1001"] {
+        assert!(by.contains(run), "{by}");
+    }
+    assert_eq!(hub.dispatched().len(), 2);
+}
+
+// A round of another run of the check on the same commit, and a round tried again whose runs were cancelled, ask for runs
+// of their own: a check is no older run's verdict, and a cancelled run judged nothing. Reference: decision
+// `the-check-before-the-merge-is-the-full-workflows-once`.
+#[tokio::test]
+async fn another_run_of_the_check_and_a_round_whose_earlier_runs_were_cancelled_ask_for_runs_of_their_own() {
+    let hub = Hub::new().with(two_full);
+    let head = hub.committed().await;
+    hub.green(&head);
+    hub.github().runs_go_on();
+    let first = hub.round();
+    cut_off_after(&hub, hub.judged(&head, first), 2).await;
+    hub.github().cancel_runs();
+    let other_run = hub.round();
+    assert_ne!(other_run, first);
+    let finishing = async {
+        asked_for(&hub, 4).await;
+        passed_and_looked_again(&hub, Duration::ZERO).await;
+        hub.github().finish_runs();
+    };
+    let (verdict, ()) = tokio::join!(hub.judged(&head, other_run), finishing);
+    let verdict = verdict.unwrap().expect("nothing stopped it");
+    assert_eq!(verdict.failed, None);
+    assert_eq!(hub.dispatched().len(), 4, "a run of each workflow for the other run");
+    // The first run's own next round finds only cancelled runs of its own, and asks for the two again.
+    let finishing = async {
+        asked_for(&hub, 6).await;
+        passed_and_looked_again(&hub, Duration::ZERO).await;
+        hub.github().finish_runs();
+    };
+    let (verdict, ()) = tokio::join!(hub.judged(&head, next_round(first)), finishing);
+    assert_eq!(verdict.unwrap().expect("nothing stopped it").failed, None);
+    assert_eq!(
+        hub.dispatched().len(),
+        6,
+        "a run of each workflow, the earlier ones being cancelled"
+    );
+}
+
 // The check told to stop while one full run has ended and the other goes on ends with no verdict, asks for no other run
 // and cancels none. Reference: acceptance 6. It differs from the test with both runs going on in that one of the two
 // waits has ended when the stop is told.
@@ -522,8 +640,9 @@ async fn a_request_given_again_that_finds_no_run_of_its_own_asks_for_one() {
     );
 }
 
-// The value a run's name holds is worked out whole from the request: the same for the same call or round, workflow and
-// commit of the same work, whenever it is worked out, and another for any other, or for another installation.
+// The value a run's name holds is worked out whole from the request: the same for the same call or run of the check,
+// whatever its round, workflow and commit of the same work, whenever it is worked out, and another for any other, or for
+// another installation.
 #[test]
 fn the_value_of_a_run_is_its_requests_own_and_the_same_whenever_it_is_worked_out() {
     let hub = Hub::new();
@@ -546,12 +665,21 @@ fn the_value_of_a_run_is_its_requests_own_and_the_same_whenever_it_is_worked_out
         hub.host.call(request(1, Asking::Call(HaltId(4)), "c0ffee"), "ci.yml"),
         hub.host.call(request(1, round, "c0ffee"), "ci.yml"),
         hub.host
-            .call(request(1, Asking::Round(RunId(3), 2), "c0ffee"), "ci.yml"),
+            .call(request(1, Asking::Round(RunId(4), 1), "c0ffee"), "ci.yml"),
+        hub.host.call(request(1, round, "beef"), "ci.yml"),
         hub.host.call(request(1, call, "beef"), "ci.yml"),
         hub.host.call(request(1, call, "c0ffee"), "fast.yml"),
     ] {
         assert_ne!(value, other);
     }
+    // A run of the check asks for each workflow once on a commit, whichever round of it asks: the round tried again
+    // works out the value the round before it did, and finds the runs that round asked for.
+    let of_round = |number: usize| {
+        hub.host
+            .call(request(1, Asking::Round(RunId(3), number), "c0ffee"), "ci.yml")
+    };
+    assert_eq!(of_round(1), of_round(2));
+    assert_eq!(of_round(2), of_round(7));
     // A request of tests and measurements asks for two runs, each with a value of its own.
     assert_ne!(
         hub.host.call(request(1, call, "c0ffee"), "fast.yml"),

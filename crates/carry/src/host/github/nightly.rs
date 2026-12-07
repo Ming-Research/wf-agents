@@ -646,6 +646,7 @@ impl<A: Api> GitHub<A> {
                         work,
                     }),
                     steps,
+                    run: None,
                     picked: None,
                 }
                 .normalised()

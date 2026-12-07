@@ -34,6 +34,7 @@ fn run(source: Source, commit: &str, time: u64, unit: &str, millis: u64) -> Read
         }],
         jobs: Vec::new(),
         tests: Vec::new(),
+        run: None,
         picked: None,
     }
 }

@@ -101,6 +101,7 @@ pub(super) fn reading(asking: &str) -> Reading {
         measure: String::new(),
         base: None,
         steps: Vec::new(),
+        run: None,
         picked: None,
         jobs: Vec::new(),
         tests: vec![Test {
@@ -204,6 +205,7 @@ fn a_host_that_gives_no_time_is_said_so_and_a_call_that_read_none_says_none_read
         measure: String::new(),
         base: None,
         steps: Vec::new(),
+        run: None,
         picked: None,
         jobs: Vec::new(),
         tests: Vec::new(),
@@ -373,6 +375,7 @@ fn nightly(run: u64, from: u64, groups: u64, merged: Option<u64>, steps: &[(&str
             .collect(),
         jobs: Vec::new(),
         tests: Vec::new(),
+        run: None,
         picked: None,
     };
     store::MainReadings {

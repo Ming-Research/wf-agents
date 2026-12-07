@@ -882,7 +882,10 @@ CREATE TABLE machines (
 -- and it had an idle runner; `first`, the first machine declared that was open and had an idle runner; `queued`, none had
 -- an idle runner, so the run queued on the machine of the work's build or the first open; `only`, the one machine
 -- declared; `from_title`, a run asked for before the engine started again was on it already, which its title says); both are null for a host's
--- command, for a reading of main, and for a run kept before they were. `timed_jobs.machine` is where a job really ran.
+-- command, for a reading of main, and for a run kept before they were. `run_id` is the number GitHub gives the run, which
+-- tells a run from every other: a round of the check tried again reads the runs of the round before it, each under an
+-- asking of its own, and every reading of one run has its number; it is null for a host's command, for a reading of main
+-- and for a run kept before it was. `timed_jobs.machine` is where a job really ran.
 CREATE TABLE timed (
     reading INTEGER PRIMARY KEY,
     work INTEGER REFERENCES works (number),
@@ -900,6 +903,7 @@ CREATE TABLE timed (
     slice INTEGER NOT NULL DEFAULT 0,
     picked_machine TEXT,
     picked_why TEXT CHECK (picked_why IN ('build_here', 'first', 'queued', 'only', 'from_title')),
+    run_id INTEGER,
     UNIQUE (work, at),
     UNIQUE (project, workflow, asking, commit_id),
     CHECK (

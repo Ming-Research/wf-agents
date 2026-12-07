@@ -817,6 +817,7 @@ fn the_commit_a_run_stood_on_and_the_seconds_of_its_steps_load_back_as_they_were
         steps,
         jobs: Vec::new(),
         tests: Vec::new(),
+        run: None,
         picked: None,
     };
     let base = |work| work::timed::Base {
@@ -898,6 +899,7 @@ fn the_machine_a_run_was_placed_on_and_why_load_back_as_they_were_kept() {
         jobs: Vec::new(),
         tests: Vec::new(),
         picked,
+        run: None,
     };
     let reasons = ["build_here", "first", "queued", "only", "from_title"];
     for (n, why) in reasons.iter().enumerate() {
@@ -920,6 +922,40 @@ fn the_machine_a_run_was_placed_on_and_why_load_back_as_they_were_kept() {
         .chain([None])
         .collect();
     assert_eq!(kept, want);
+}
+
+// The number GitHub gives a run is kept with its reading and loads back as it was, a number above what a 32-bit integer
+// holds as GitHub's are, and none for a run that has none: what tells two readings of one run apart is what the store
+// gives back. The driver saves after each event and compares what it loads, so a column that is not written or not read
+// fails here.
+#[test]
+fn the_number_github_gave_a_run_loads_back_as_it_was_kept() {
+    let mut d = Driver::saved();
+    let reading = |n: usize, run: Option<u64>| work::Reading {
+        asking: format!("run/1/round/{n}"),
+        source: work::Source::Full,
+        commit: "0123abc".to_string(),
+        workflow: "gate.yml".to_string(),
+        again: 0,
+        slice: 0,
+        measure: String::new(),
+        base: None,
+        steps: Vec::new(),
+        jobs: Vec::new(),
+        tests: Vec::new(),
+        picked: None,
+        run,
+    };
+    for (n, run) in [Some(47_698_709_896), Some(47_698_709_896), None]
+        .into_iter()
+        .enumerate()
+    {
+        d.on(Event::Timed {
+            reading: reading(n + 1, run),
+        });
+    }
+    let kept: Vec<Option<u64>> = d.work.timed.iter().map(|t| t.reading.run).collect();
+    assert_eq!(kept, [Some(47_698_709_896), Some(47_698_709_896), None]);
 }
 
 // Reference: the records a store keeps are what the work's tables give back whole (principle state-from-records), so a
@@ -1068,6 +1104,7 @@ fn a_run_again_of_a_commit_and_a_test_judged_over_the_line_load_back_as_kept() {
         measure: String::new(),
         base: None,
         steps: Vec::new(),
+        run: None,
         picked: None,
         jobs: Vec::new(),
         tests: vec![work::timed::Test {
@@ -1133,6 +1170,7 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
         measure: String::new(),
         base: None,
         steps: Vec::new(),
+        run: None,
         picked: None,
         jobs: vec![
             // Where each job ran: a runner of the machine `14900k`, GitHub's own machine, and none the host said.

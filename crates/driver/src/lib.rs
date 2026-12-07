@@ -4170,15 +4170,12 @@ impl Driver {
 
     /// Every run whose steps are judged, each with the project it is of: those of the works' and those of main.
     fn step_readings(&self) -> impl Iterator<Item = (Option<&str>, &work::timed::Reading)> {
-        let works = self.works.values().flat_map(|held| {
-            let project = held.item.project.as_deref();
-            held.work.timed.iter().map(move |t| (project, &t.reading))
-        });
-        let mains = self
-            .main_readings
-            .iter()
-            .map(|(project, reading)| (Some(project.as_str()), reading));
-        works.chain(mains)
+        timed::step_readings(
+            self.works
+                .values()
+                .map(|held| (held.item.project.as_deref(), &held.work)),
+            (self.main_readings.iter()).map(|(project, reading)| (Some(project.as_str()), reading)),
+        )
     }
 
     /// Says each step in `slower` that was not said before, in one observation of the engine's own project for each, and
@@ -5505,6 +5502,7 @@ mod tests {
             measure: String::new(),
             base: None,
             steps: Vec::new(),
+            run: None,
             picked: None,
             jobs: Vec::new(),
             tests: vec![work::timed::Test {

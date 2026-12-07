@@ -207,6 +207,7 @@ fn the_lines_of_an_engines_round_hold_the_machine_of_the_works_build_and_an_agen
         placed,
         Event::Timed {
             reading: Reading {
+                run: None,
                 picked: Some(Picked {
                     machine: "nuc".to_string(),
                     why: "build_here".to_string(),

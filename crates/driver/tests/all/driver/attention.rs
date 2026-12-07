@@ -788,6 +788,7 @@ fn read_test(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, co
         measure: String::new(),
         base: None,
         steps: Vec::new(),
+        run: None,
         picked: None,
         jobs: Vec::new(),
         tests: vec![work::timed::Test {
@@ -1304,6 +1305,7 @@ fn read_tests(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, c
         measure: String::new(),
         base: None,
         steps: Vec::new(),
+        run: None,
         picked: None,
         jobs: Vec::new(),
         tests: (tests.iter())
@@ -1394,6 +1396,7 @@ fn read_lint(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, co
         measure: String::new(),
         base: None,
         steps: Vec::new(),
+        run: None,
         picked: None,
         jobs: vec![work::timed::Job {
             name: "lint".to_string(),

@@ -2301,6 +2301,7 @@ mod tests {
                 measure: String::new(),
                 base: None,
                 steps: Vec::new(),
+                run: None,
                 picked: None,
                 jobs: Vec::new(),
                 tests: Vec::new(),

@@ -179,6 +179,8 @@ async fn the_agents_run_says_how_long_its_jobs_and_tests_took_as_the_fast_workfl
                 work: None,
             }),
             steps: Vec::new(),
+            // The fake numbers the runs from 1000, and this is the first it made.
+            run: Some(1000),
             // The tests' project runs its workflows on GitHub's own machines, the one machine its declaration names.
             picked: Some(work::timed::Picked {
                 machine: "github".to_string(),

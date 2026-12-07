@@ -772,6 +772,7 @@ fn measure_reading(ran: &Ran<Table>, measuring: &Measuring<'_>, request: Request
         jobs: jobs_read(&ran.jobs, &ran.machine, &[]),
         tests: Vec::new(),
         picked: Some(picked_of(ran)),
+        run: Some(ran.run.id),
     }
     .normalised()
 }
@@ -836,6 +837,7 @@ fn reading(
         jobs,
         tests,
         picked: Some(picked_of(ran)),
+        run: Some(ran.run.id),
     }
     .normalised()
 }
@@ -1849,13 +1851,14 @@ impl<A: Api> GitHub<A> {
     }
 
     /// The value the run of the workflow asked for by the request holds in its name: a name-based UUID (version 5) of
-    /// the work, the request, the workflow and the commit, in the namespace of this installation, so that the request
-    /// given again works out the same, and no other request, of this installation or another, has it.
+    /// the work, what the request asks ([`Asking::call_name`]: a call, or a run of the check whatever its round), the
+    /// workflow and the commit, in the namespace of this installation, so that the request given again, a round of the
+    /// check tried again included, works out the same, and no other request, of this installation or another, has it.
     pub(super) fn call(&self, request: Request<'_>, workflow: &str) -> String {
         let mut name = format!(
             "work/{}/{}/workflow/{workflow}/commit/{}",
             request.work.0,
-            request.asking.name(),
+            request.asking.call_name(),
             request.commit
         );
         // The first run of the tests on the commit is named as it was before a run could be asked for again.

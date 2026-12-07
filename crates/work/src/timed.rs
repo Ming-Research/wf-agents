@@ -198,7 +198,9 @@ pub struct Step {
 pub struct Reading {
     /// What asked for the run, as the host names it (`call/<call>` or `run/<run>/round/<round>`): the same asking
     /// given again after the engine started again reads the same run, and is kept once. The asking of the check before
-    /// a merge runs every full workflow, each a run of its own, so a run is told apart by its workflow too.
+    /// a merge runs every full workflow, each a run of its own, so a run is told apart by its workflow too. A round of
+    /// the check tried again reads the runs of the round before it under its own asking, so one run may be read under
+    /// several ([`each_run_once`]).
     pub asking: String,
     pub source: Source,
     /// The commit the run ran on.
@@ -233,6 +235,12 @@ pub struct Reading {
     /// was.
     #[serde(default)]
     pub picked: Option<Picked>,
+    /// The number GitHub gives the run, which tells a run from every other however many readings read it: a round of
+    /// the check tried again reads the runs of the round before it, each as a reading of its own asking, and all of them
+    /// have this number. None for a host's own command, which is no run of GitHub's, and for a reading kept before it
+    /// was, which cannot read a run twice, as every round then asked for runs of its own.
+    #[serde(default)]
+    pub run: Option<u64>,
 }
 
 /// Where the engine placed a run among the machines its workflow may run on, and why.
@@ -289,6 +297,23 @@ impl Reading {
     }
 }
 
+/// The readings with each run once, the first reading of it kept: a round of the check before a merge that is tried
+/// again reads the runs the round before it asked for, so the run is read under both rounds, and what is counted of the
+/// runs that were made must not count it twice. A reading with no number of a run ([`Reading::run`]) is kept.
+pub fn each_run_once<'a>(readings: impl Iterator<Item = &'a Reading>) -> impl Iterator<Item = &'a Reading> {
+    each_run_once_by(readings, |reading| reading)
+}
+
+/// [`each_run_once`] of entries that hold a reading, `reading_of` giving it, where what is counted needs more of the
+/// entry than its reading, as the place it was kept at.
+pub fn each_run_once_by<'a, T: 'a>(
+    entries: impl Iterator<Item = &'a T>,
+    reading_of: impl Fn(&'a T) -> &'a Reading,
+) -> impl Iterator<Item = &'a T> {
+    let mut read = std::collections::HashSet::new();
+    entries.filter(move |entry| reading_of(entry).run.is_none_or(|run| read.insert(run)))
+}
+
 /// How long a test took, from the `time` its results give, in seconds with a fraction: in milliseconds, to the nearest.
 /// An empty time is none; a time that is no number of seconds, is negative, or is more milliseconds than the store's
 /// signed 64-bit integers keep, is why it is none.
@@ -336,6 +361,7 @@ mod tests {
             base: None,
             steps: Vec::new(),
             picked: None,
+            run: None,
             jobs: vec![
                 Job {
                     name: "b".to_string(),
@@ -392,6 +418,7 @@ mod tests {
             base: None,
             steps: Vec::new(),
             picked: None,
+            run: None,
             jobs: Vec::new(),
             tests: Vec::new(),
         };
@@ -414,6 +441,7 @@ mod tests {
             base: None,
             steps: Vec::new(),
             picked: None,
+            run: None,
             jobs: Vec::new(),
             tests: Vec::new(),
         };
@@ -438,6 +466,7 @@ mod tests {
             base: None,
             steps: Vec::new(),
             picked: None,
+            run: None,
             jobs: Vec::new(),
             tests: Vec::new(),
         };
@@ -460,6 +489,49 @@ mod tests {
         ] {
             assert_eq!(Source::named(source.as_str()), Some(source));
         }
+    }
+
+    // The run a round of the check tried again read once more is counted once: the readings of the two rounds have the
+    // number GitHub gave the run, a run asked for afresh has another number, even on the same commit and workflow, and a
+    // reading with no number is kept.
+    #[test]
+    fn a_run_read_under_two_rounds_is_one_run_and_a_run_made_afresh_is_another() {
+        let reading = |asking: &str, workflow: &str, run: Option<u64>| Reading {
+            asking: asking.to_string(),
+            source: Source::Full,
+            commit: "c".to_string(),
+            workflow: workflow.to_string(),
+            again: 0,
+            slice: 0,
+            measure: String::new(),
+            base: None,
+            steps: Vec::new(),
+            picked: None,
+            run,
+            jobs: Vec::new(),
+            tests: Vec::new(),
+        };
+        let all = [
+            reading("run/1/round/1", "gate.yml", Some(7)),
+            reading("run/1/round/2", "gate.yml", Some(7)),
+            reading("run/1/round/2", "proof.yml", Some(8)),
+            reading("run/1/round/3", "gate.yml", Some(9)),
+            reading("run/1/round/1", "io.yml", None),
+            reading("run/1/round/2", "io.yml", None),
+        ];
+        let kept: Vec<(&str, &str)> = each_run_once(all.iter())
+            .map(|r| (r.asking.as_str(), r.workflow.as_str()))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                ("run/1/round/1", "gate.yml"),
+                ("run/1/round/2", "proof.yml"),
+                ("run/1/round/3", "gate.yml"),
+                ("run/1/round/1", "io.yml"),
+                ("run/1/round/2", "io.yml"),
+            ]
+        );
     }
 
     // A time is read to the millisecond, and one that is no time is refused rather than read as nothing.

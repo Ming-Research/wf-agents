@@ -312,6 +312,11 @@ impl Fake {
         (self.kept().refuses_workflow).insert(workflow.to_string(), why.to_string());
     }
 
+    /// Stops refusing the runs by hand of this workflow that [`Fake::refuse_dispatch_of`] refused.
+    pub(crate) fn allow_dispatch_of(&self, workflow: &str) {
+        self.kept().refuses_workflow.remove(workflow);
+    }
+
     /// Refuses to give what a run uploaded, with these words, until it is told otherwise.
     pub(crate) fn refuse_artifact(&self, why: Option<&str>) {
         self.kept().refuses_artifact = why.map(str::to_string);

@@ -7,6 +7,7 @@ use decide::{CellId, Decision, End, HaltId, RunId};
 use driver::{Driver, Kept};
 use store::WorkNumber;
 use work::Time;
+use work::timed::each_run_once_by;
 
 use super::{LeftOf, RanOn, WaitReason};
 use crate::outside::{self, MergedBy};
@@ -298,19 +299,7 @@ impl Part {
             .filter(|(_, ended)| *ended)
             .map(|(stretch, _)| (stretch.from.0, stretch.until.0))
             .collect();
-        let queued = (kept.work.timed.iter())
-            .filter_map(|timed| {
-                let at = kept.work.time_of(timed.at)?.0;
-                Some(
-                    timed
-                        .reading
-                        .jobs
-                        .iter()
-                        .filter_map(move |job| Some((at, job.queued_millis?))),
-                )
-            })
-            .flatten()
-            .collect();
+        let queued = queued_of(kept.work);
         let runs = (runs.iter())
             .map(|run| PartRun {
                 run: run.run,
@@ -578,6 +567,18 @@ impl Parts {
     }
 }
 
+/// How long each job the work's runs of the project's CI had waited for a runner when it started, in milliseconds, each
+/// with the time the run was read at. A run read under two rounds of the check waited once.
+fn queued_of(work: &work::Work) -> Vec<(u64, u64)> {
+    each_run_once_by(work.timed.iter(), |timed| &timed.reading)
+        .filter_map(|timed| {
+            let at = work.time_of(timed.at)?.0;
+            Some((timed.reading.jobs.iter()).filter_map(move |job| Some((at, job.queued_millis?))))
+        })
+        .flatten()
+        .collect()
+}
+
 /// What a work took in all, whenever it was: what its runs' rounds took, and its calls beside its rounds, its keep-warm
 /// pings and its forks, counted in no round.
 fn spent_in_all(runs: &[Run], work: &work::Work) -> Result<Spent, Broken> {
@@ -677,6 +678,55 @@ mod tests {
             ),
             (320_000, 23, 102, 18_100, 0)
         );
+    }
+
+    // The waits of a work's runs for a runner are each job's once: a run the check read under two rounds counts once, a
+    // run made afresh counts again, and each is placed at the time it was read at. Fails where each reading counts its
+    // jobs.
+    #[test]
+    fn a_run_read_under_two_rounds_of_the_check_waited_once() {
+        use work::timed::{Job, Reading, Source, Timed};
+        let mut work = Work::default();
+        for (from, at) in [(1, 1_000), (5, 2_000), (9, 3_000)] {
+            work.moments.push(work::Moment {
+                from: decide::Seq(from),
+                at: Time(at),
+                launch: None,
+            });
+        }
+        let read = |place: u64, asking: &str, number: u64, queued: u64| Timed {
+            at: decide::Seq(place),
+            reading: Reading {
+                asking: asking.to_string(),
+                source: Source::Full,
+                commit: "c".to_string(),
+                workflow: "gate.yml".to_string(),
+                again: 0,
+                slice: 0,
+                measure: String::new(),
+                base: None,
+                steps: Vec::new(),
+                run: Some(number),
+                picked: None,
+                jobs: vec![Job {
+                    name: "gate".to_string(),
+                    millis: Some(5),
+                    queued_millis: Some(queued),
+                    passed: Some(true),
+                    named_check: false,
+                    machine: None,
+                    runner: None,
+                    created_at: Some(number),
+                }],
+                tests: Vec::new(),
+            },
+        };
+        work.timed = vec![
+            read(2, "run/1/round/1", 10, 4_000),
+            read(6, "run/1/round/2", 10, 4_000),
+            read(10, "run/1/round/3", 50, 7_000),
+        ];
+        assert_eq!(queued_of(&work), [(1_000, 4_000), (3_000, 7_000)]);
     }
 
     /// The work, with a process left behind by this, kept at the place 2 which a moment covers, and one that covers none

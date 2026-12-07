@@ -3425,6 +3425,7 @@ mod tests {
                 }],
                 jobs: Vec::new(),
                 tests: Vec::new(),
+                run: None,
                 picked: None,
             },
         }

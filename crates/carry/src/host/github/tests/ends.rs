@@ -160,6 +160,8 @@ async fn the_check_says_how_long_the_jobs_and_tests_of_its_run_took_as_the_full_
             measure: String::new(),
             base: None,
             steps: Vec::new(),
+            // The fake numbers the runs from 1000, and this is the first it made.
+            run: Some(1000),
             // The tests' project runs its workflows on GitHub's own machines, the one machine its declaration names.
             picked: Some(work::timed::Picked {
                 machine: "github".to_string(),

@@ -33,6 +33,14 @@ The engine finds the run it dispatched among the latest runs of the workflow, el
 - replaced: Reading only the latest 100 runs of the workflow was on main; the owner changed it, because 100 newer runs push a run out of them, and the engine, finding none, could not tell its own run from one never made.
 - rejected: an agent proposed having GitHub return the new run's number at the dispatch, so a wait reads it by number from the start; the owner rejected it, because it is a second way beside the list read, which a 204 answer and a restarted engine still need, and the gap it closes is a few seconds.
 
+### decision a-round-tried-again-reads-the-runs-the-round-before-asked-for
+A round of the check tried again reads the runs the check's earlier rounds asked for on the commit and asks only for workflows with none; a run is named by its work, check run, workflow and commit.
+- replaced: Each round of the check asking for runs of its own was on main; the owner changed it, because a round tried again redispatched every workflow, whether the runs the round before asked for were still going or had passed, and so held the merge turn longer.
+
+### decision a-fault-on-a-look-at-a-run-ends-the-round
+A fault of GitHub's on any look at a run ends that workflow's wait and so the round, which the engine tries again after a wait.
+- rejected: an agent proposed retrying the look a few times inside the wait before the round ends; the owner rejected it, because the retries would happen where the chart cannot show them, and it is one more mechanism to keep.
+
 ### decision a-red-the-change-did-not-make-is-not-sent-back
 Where only tests and checks run by name failed, or new tests ran over the limit, the check reruns them: a failed one that passes is flaky, one red on main too holds the work as main's red, else fails.
 - replaced: Any red in the check holding the work until the owner let it go was on main; the owner changed it, because a red the change did not cause, such as a test that sometimes hangs, held every work it met for the owner.

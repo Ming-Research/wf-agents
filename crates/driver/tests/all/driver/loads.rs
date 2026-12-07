@@ -640,6 +640,7 @@ fn a_call_of_run_tests_is_given_the_machine_of_the_works_build_and_a_call_of_ano
         a,
         Event::Timed {
             reading: Reading {
+                run: None,
                 picked: Some(Picked {
                     machine: "nuc".to_string(),
                     why: "first".to_string(),
@@ -670,6 +671,7 @@ fn the_machine_of_a_works_build_is_where_its_latest_fast_or_full_run_was_placed(
     assert_eq!(h.d().built_on(a), None, "no run has been placed");
     let placed = |asking: &str, source: Source, machine: Option<&str>| Reading {
         source,
+        run: None,
         picked: machine.map(|machine| Picked {
             machine: machine.to_string(),
             why: "first".to_string(),
