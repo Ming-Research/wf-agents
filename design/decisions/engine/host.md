@@ -68,7 +68,7 @@ A measurement on a machine the installation names engine-only closes it and wait
 - rejected: an agent proposed closing and emptying every machine and watching for a job beside the measurement, with no setting; the owner rejected it, because on the 14900K, where other jobs run too, each measurement would hold back fast requests and report gated runners as jobs beside it.
 
 ### decision the-engine-places-each-run-on-a-machine-its-workflow-may-run-on
-The engine places each fast, full and measurement run on a declared machine: the work's build machine if it has an idle runner, else the first declared with one, else the build machine.
+The engine places each fast, full and measurement run on a declared machine: the work's build machine, never GitHub's own, if it has an idle runner, else the first declared with one, else the build's.
 - rejected: an agent proposed one label that every machine's runners share, GitHub giving each job to any idle runner; the owner rejected it, because GitHub does not prefer the machine where the work's build is, and the engine could not know what runs on each machine.
 - rejected: an agent proposed the fast workflow on the 14900K, then the NUC where the 14900K has no idle runner; the owner rejected it, because a wait of 2 s at the median costs less than twice the run time and a first build from nothing (data: `research/nuc-fast-check-measured.md`).
 

@@ -39,6 +39,7 @@ use store::{HoldEnd, MachineHold, WorkNumber};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use work::Time;
 
+use super::fast::HOSTED;
 use crate::held::Stop;
 use crate::host::Failed;
 
@@ -141,17 +142,20 @@ pub(crate) struct Candidate<'a> {
     pub idle: Option<u32>,
 }
 
-/// The machine a run is placed on, the work's build on `built_on` where it is: among the machines declared that are
-/// not closed, the one the work's build is on where it has an idle runner, else the first with an idle runner; where
-/// none has one, the one the work's build is on where it is open, else the first open. The place in `declared` and
-/// why; none where every machine is closed.
+/// The machine a run is placed on, `built_on` being the machine of the work's latest run: among the machines declared
+/// that are not closed, the one the work's build is on where it has an idle runner, else the first with an idle runner;
+/// where none has one, the one the work's build is on where it is open, else the first open. GitHub's own machines
+/// (`github`) keep no build between runs, so a work whose latest run was there has no build machine: its run goes to
+/// the first with an idle runner, which is a machine of the owner's again as soon as one declared before `github` has
+/// an idle runner. The place in `declared` and why; none where every machine is closed.
 pub(crate) fn choose(declared: &[Candidate<'_>], built_on: Option<&str>) -> Option<(usize, Why)> {
     let open: Vec<usize> = (0..declared.len()).filter(|&n| !declared[n].closed).collect();
     let first = *open.first()?;
     if declared.len() == 1 {
         return Some((first, Why::Only));
     }
-    let built = built_on.and_then(|machine| open.iter().copied().find(|&n| declared[n].machine == machine));
+    let built = (built_on.filter(|machine| *machine != HOSTED))
+        .and_then(|machine| open.iter().copied().find(|&n| declared[n].machine == machine));
     let idle = |n: &usize| declared[*n].idle.is_none_or(|idle| idle > 0);
     if let Some(built) = built.filter(|n| idle(n)) {
         return Some((built, Why::BuildHere));
@@ -1014,8 +1018,9 @@ mod tests {
     }
 
     // Where the machines are chosen from: the work's build first where it has an idle runner, else the first that has
-    // one; where none has one the run queues on the work's build, else on the first; a closed machine is never chosen,
-    // and where every one is closed there is none. Pure, so each rule is one case; the one test of the rule.
+    // one; where none has one the run queues on the work's build, else on the first; GitHub's own machines are never
+    // the work's build; a closed machine is never chosen, and where every one is closed there is none. Pure, so each
+    // rule is one case; the one test of the rule.
     #[test]
     fn a_run_is_placed_on_the_machine_of_the_works_build_that_has_an_idle_runner_else_the_first_that_has_one() {
         let (a, b) = ("a", "b");
@@ -1041,6 +1046,16 @@ mod tests {
         assert_eq!(
             choose(&[open(a, Some(0)), open(b, Some(0))], None),
             Some((0, Why::Queued))
+        );
+        // The work's latest run was on GitHub's own machines, which keep no build and, with no limit, are always idle:
+        // the first with an idle runner takes the run, so the owner's machine where it has one, else GitHub's own.
+        assert_eq!(
+            choose(&[open(a, Some(1)), open(HOSTED, None)], Some(HOSTED)),
+            Some((0, Why::First))
+        );
+        assert_eq!(
+            choose(&[open(a, Some(0)), open(HOSTED, None)], Some(HOSTED)),
+            Some((1, Why::First))
         );
         // A closed machine is never chosen, the work's build or not.
         let closed = Candidate {

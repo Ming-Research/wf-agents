@@ -219,7 +219,9 @@ On such a machine the engine does what the gate does elsewhere, and no job waits
   workflows take the input.
 - The engine places a run on the machine where the work's build is, if that machine has an idle runner, else on the
   first machine declared that has one, else, where none has, on the machine of the build, where it waits for a runner.
-  Each placement and why is kept with the run's reading (`timed.picked_machine`, `timed.picked_why`).
+  GitHub's own machines (`github`) keep no build between runs, so a work whose latest run was there has no build
+  machine, and its next run goes to the first machine declared that has an idle runner. Each placement and why is kept
+  with the run's reading (`timed.picked_machine`, `timed.picked_why`).
 - Each slice of a measurement closes the machine from the moment it asks for its turn, so that no new run is placed
   there; it waits until the runs the engine placed there have ended and no runner of the machine is busy, and only then
   dispatches. The machine opens again when the slice's run has been read, or has failed or been stopped, so that between
