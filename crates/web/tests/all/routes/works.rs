@@ -189,6 +189,7 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
             "blocks": [
                 {
                     "name": "dependencies",
+                    "count": 1,
                     "versions": [{
                         "at": 2,
                         "number": 1,
@@ -208,6 +209,7 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                 },
                 {
                     "name": "request",
+                    "count": 1,
                     "versions": [{
                         "at": 3,
                         "number": 1,
@@ -227,20 +229,9 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                 },
             ],
             "steps": [
-                // What the add wrote for the owner is kept as the owner's, and what the outside's block holds is no person's.
+                // What the add wrote for the owner is a step, kept as the owner's; what it wrote of the outside's block,
+                // the dependencies at place 2, is a version of that block and no step.
                 { "kind": "paused", "at": 1, "time": START, "by": "owner", "why": null, "actor": "Owner" },
-                {
-                    "kind": "wrote",
-                    "at": 2,
-                    "time": START,
-                    "block": "dependencies",
-                    "by": { "kind": "outside" },
-                    "changed": true,
-                    "value": "merged",
-                    "chars": 42,
-                    "actor": null,
-                    "why": null,
-                },
                 {
                     "kind": "wrote",
                     "at": 3,
@@ -273,6 +264,8 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                     "spent": spent(3),
                 },
             ],
+            // The whole history is given: nothing comes before it.
+            "earlier": null,
             // No question of the work's own is asked.
             "questions": [],
             // No cell of the trial flow has words of its own.
@@ -290,6 +283,33 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
             ],
         })
     );
+}
+
+// A part of a work's history is read by its own route: the latest, or the steps before a place, with what comes
+// before them, and the same steps as the work's page gives where the work is short; a request it cannot read, or of a
+// work there is none of, is refused. Fails where the route gives other steps than the page, or a step after the place.
+#[tokio::test(start_paused = true)]
+async fn a_part_of_a_works_history_is_read_by_its_own_route() {
+    let running = running();
+    let router = &running.router;
+    greeted(router).await;
+    let page = get_json(router, "/api/v1/works/2").await;
+    let latest = get_json(router, "/api/v1/works/2/steps").await;
+    assert_eq!(latest["steps"], page["steps"]);
+    assert_eq!(latest["earlier"], Value::Null);
+    let places = |part: &Value| -> Vec<u64> {
+        (part["steps"].as_array().unwrap().iter())
+            .map(|step| step["at"].as_u64().unwrap())
+            .collect()
+    };
+    let before = get_json(router, "/api/v1/works/2/steps?before=4").await;
+    assert_eq!(places(&before), [1, 3]);
+    assert_eq!(before["earlier"], Value::Null);
+    assert_eq!(
+        refused(router, "/api/v1/works/2/steps?after=4").await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(refused(router, "/api/v1/works/9/steps").await.0, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test(start_paused = true)]

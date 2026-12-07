@@ -5,8 +5,8 @@ use std::net::SocketAddr;
 use flow::agents::sentence;
 use hyper::Method;
 use web::works::{
-    Act, Back, CellState, Dependency, Halt, ItemHistory, Items, Message, Now, Pauser, QuestionPage, Region, Run, Said,
-    SessionWhy, SpokenTo, Step, VersionPage, Warned, WorkPage, Writer,
+    Act, Back, CellState, Dependency, Earlier, Halt, ItemHistory, Items, Message, Now, Pauser, QuestionPage, Region,
+    Run, Said, SessionWhy, SpokenTo, Step, StepsPart, VersionPage, Warned, WorkPage, Writer,
 };
 
 use super::present;
@@ -37,21 +37,128 @@ pub(super) async fn ask_text(
     Ok(text_said(item, &page, &texts, whole, block.is_some()))
 }
 
-/// One work, or one part of it.
+/// One work, or one part of it. The work's history is read from the engine a part at a time: as far back as the latest
+/// [`SHOWN`] runs, or, for its runs or its sessions alone, the [`LISTED`] before the place asked for or the latest, each
+/// read stopping after [`PARTS_READ`] parts.
 pub(super) async fn ask_show(
     address: SocketAddr,
     work: u64,
     part: Option<Part>,
     from: Option<usize>,
+    before: Option<u64>,
     whole: bool,
 ) -> Result<String, String> {
-    let page: WorkPage = send(address, Method::GET, &format!("/api/v1/works/{work}"), None::<&()>).await?;
-    Ok(match part {
-        None if whole => show_as(&page, clock(), Fit::Whole),
-        None => show(&page, clock()),
-        // default: `from` is optional on the command line and the first row is where none is given.
-        Some(part) => show_part(&page, part, from.unwrap_or(1)),
-    })
+    match (part, from, before) {
+        (Some(Part::Runs | Part::Sessions), Some(_), _) => {
+            return Err(
+                "The runs and the sessions of a work are given back from a place, the latest first: use `--before \
+                 PLACE`, not `--from`."
+                    .to_string(),
+            );
+        }
+        (Some(Part::History | Part::Questions), _, Some(_)) => {
+            return Err(
+                "The history and the questions of a work are given from a place counted from the first: use `--from \
+                 N`, not `--before`."
+                    .to_string(),
+            );
+        }
+        _ => {}
+    }
+    let fetch = move |before: u64| async move {
+        let path = format!("/api/v1/works/{work}/steps?before={before}");
+        send::<StepsPart, ()>(address, Method::GET, &path, None).await
+    };
+    let path = format!("/api/v1/works/{work}");
+    // default: `from` is optional on the command line and the first row is where none is given.
+    let from = from.unwrap_or(1);
+    match part {
+        Some(Part::Runs) => back_from(address, work, Placed::Runs, before, fetch).await,
+        Some(Part::Sessions) => back_from(address, work, Placed::Sessions, before, fetch).await,
+        Some(Part::History) => {
+            let page: WorkPage = send(address, Method::GET, &path, None::<&()>).await?;
+            Ok(show_part(
+                work,
+                Part::History,
+                &history_entries(&page, Fit::Within(work)),
+                from,
+            ))
+        }
+        Some(Part::Questions) => {
+            let page: WorkPage = send(address, Method::GET, &path, None::<&()>).await?;
+            Ok(show_part(work, Part::Questions, &question_entries(&page), from))
+        }
+        None => {
+            let mut page: WorkPage = send(address, Method::GET, &path, None::<&()>).await?;
+            let first = StepsPart {
+                steps: std::mem::take(&mut page.steps),
+                earlier: page.earlier.take(),
+            };
+            let read = read_back(first, |steps| placed_of(steps, Placed::Runs) >= SHOWN, fetch).await?;
+            (page.steps, page.earlier) = (read.steps, read.earlier);
+            Ok(match whole {
+                true => show_as(&page, clock(), Fit::Whole),
+                false => show(&page, clock()),
+            })
+        }
+    }
+}
+
+/// The runs or the sessions of a work given back from before a place, or its latest, read back by `fetch` as far as
+/// [`LISTED`] of them.
+async fn back_from<F, R>(
+    address: SocketAddr,
+    work: u64,
+    back: Placed,
+    before: Option<u64>,
+    fetch: F,
+) -> Result<String, String>
+where
+    F: FnMut(u64) -> R,
+    R: std::future::Future<Output = Result<StepsPart, String>>,
+{
+    let path = match before {
+        Some(before) => format!("/api/v1/works/{work}/steps?before={before}"),
+        None => format!("/api/v1/works/{work}/steps"),
+    };
+    let first: StepsPart = send(address, Method::GET, &path, None::<&()>).await?;
+    let read = read_back(first, |steps| placed_of(steps, back) >= LISTED, fetch).await?;
+    Ok(show_steps(work, back, &read.steps, read.earlier.as_ref(), before))
+}
+
+/// The most parts of a work's history one command reads: a work with few runs or sessions among many other steps is
+/// not read back to its start for them, and what was not read is said with the command that reads on.
+const PARTS_READ: usize = 10;
+
+/// The work's history read from this part back, a part before the oldest read at a time as `fetch` reads the part
+/// before a place, until `enough` holds of what was read, nothing comes before it, or [`PARTS_READ`] parts were read:
+/// the steps, each once, in the order of their places, a run still open read twice kept as the first read gave it, that
+/// of the later part of the history; and what comes before the oldest part read.
+async fn read_back<F, R>(first: StepsPart, enough: impl Fn(&[Step]) -> bool, mut fetch: F) -> Result<StepsPart, String>
+where
+    F: FnMut(u64) -> R,
+    R: std::future::Future<Output = Result<StepsPart, String>>,
+{
+    let mut read = first;
+    for _ in 1..PARTS_READ {
+        let Some(before) = read.earlier.as_ref().map(|earlier| earlier.before) else {
+            break;
+        };
+        if enough(&read.steps) {
+            break;
+        }
+        let part = fetch(before).await?;
+        let mut steps: Vec<Step> = (part.steps.into_iter())
+            .filter(|step| !read.steps.iter().any(|held| held.at() == step.at()))
+            .collect();
+        steps.append(&mut read.steps);
+        steps.sort_by_key(Step::at);
+        read = StepsPart {
+            steps,
+            earlier: part.earlier,
+        };
+    }
+    Ok(read)
 }
 
 /// Acts on a work.
@@ -280,9 +387,9 @@ pub enum Part {
     History,
     /// Each question put to the owner, as it stands, in the order of their names.
     Questions,
-    /// Each run of a cell, in the order they started.
+    /// Each run of a cell, in the order they started, the latest back from a place of the work's history.
     Runs,
-    /// Each new session of a line, in the order they began.
+    /// Each new session of a line, in the order they began, the latest back from a place of the work's history.
     Sessions,
 }
 
@@ -317,7 +424,7 @@ pub(super) fn show(page: &WorkPage, now: u64) -> String {
 fn show_as(page: &WorkPage, now: u64, fit: Fit) -> String {
     let summary = &page.summary;
     let work = summary.number;
-    let happened = entries(page, Part::History, fit);
+    let happened = history_entries(page, fit);
     let (named_work, named_item) = (work_number(work), item_number(summary.item));
     let mut lines = vec![
         format!(
@@ -401,7 +508,7 @@ fn show_as(page: &WorkPage, now: u64, fit: Fit) -> String {
         let Some(latest) = block.versions.last() else {
             continue;
         };
-        let count = block.versions.len();
+        let count = block.count;
         let what = match &latest.value {
             Some(value) => value.clone(),
             None => format!("{} characters", latest.chars),
@@ -433,13 +540,130 @@ fn show_as(page: &WorkPage, now: u64, fit: Fit) -> String {
         }
     }
     lines.push("Runs:".to_string());
-    latest(&mut lines, &entries(page, Part::Runs, fit), work, Part::Runs);
-    let sessions = entries(page, Part::Sessions, fit);
+    lines.extend(latest_placed(
+        &page.steps,
+        page.earlier.as_ref(),
+        work,
+        Placed::Runs,
+        SHOWN,
+    ));
+    let sessions = latest_placed(&page.steps, page.earlier.as_ref(), work, Placed::Sessions, SHOWN);
     if !sessions.is_empty() {
         lines.push("Sessions:".to_string());
-        latest(&mut lines, &sessions, work, Part::Sessions);
+        lines.extend(sessions);
     }
     lines.join("\n")
+}
+
+/// A part of a work given back from a place of its history, the latest first: its runs, or its sessions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Placed {
+    Runs,
+    Sessions,
+}
+
+impl Placed {
+    /// The part it is.
+    fn part(self) -> Part {
+        match self {
+            Placed::Runs => Part::Runs,
+            Placed::Sessions => Part::Sessions,
+        }
+    }
+
+    /// Whether the step is one of its entries: a run, or a new session.
+    fn holds(self, step: &Step) -> bool {
+        match self {
+            Placed::Runs => matches!(step, Step::Run(_)),
+            Placed::Sessions => matches!(step, Step::Session { .. }),
+        }
+    }
+
+    /// How many of its entries come before what comes before a part says it begins at.
+    fn before(self, earlier: &Earlier) -> u64 {
+        match self {
+            Placed::Runs => earlier.runs,
+            Placed::Sessions => earlier.sessions,
+        }
+    }
+}
+
+/// How many of these steps are entries of the part.
+fn placed_of(steps: &[Step], back: Placed) -> usize {
+    steps.iter().filter(|step| back.holds(step)).count()
+}
+
+/// The lines of an entry of a part given back from a place: a run, or a new session; none of another step.
+fn placed_said(step: &Step) -> Vec<String> {
+    match step {
+        Step::Run(run) => run_said(run),
+        Step::Session { at, line, why, .. } => vec![format!("  {line} at {at}: {}", session_why(why))],
+        _ => Vec::new(),
+    }
+}
+
+/// The latest `most` entries of the part among the steps read, in their order, each its lines, after how many come
+/// before them, where any do, with the command that gives those back from a place. The place is the oldest given among
+/// those at or after where the oldest part read begins, so that a run still open read with the latest part from before
+/// that skips none; where fewer were read than `most`, it is where the oldest part read begins. How many come before
+/// it, and are not given, are those what comes before the oldest part read counts, less the runs still open from before
+/// it that are given, and the entries read from where that part begins to the place.
+fn latest_placed(steps: &[Step], earlier: Option<&Earlier>, work: u64, back: Placed, most: usize) -> Vec<String> {
+    let all: Vec<&Step> = steps.iter().filter(|step| back.holds(step)).collect();
+    let shown = &all[all.len().saturating_sub(most)..];
+    // default: with nothing before the parts read, they reach back to the work's first step.
+    let begins = earlier.map_or(0, |earlier| earlier.before);
+    let from = match shown.len() == most {
+        true => (shown.iter().map(|step| step.at()))
+            .find(|at| *at >= begins)
+            // default: where every entry given is a run still open from before the parts read, they are read back from
+            // where the oldest part read begins.
+            .or(earlier.map(|earlier| earlier.before)),
+        false => earlier.map(|earlier| earlier.before),
+    };
+    let mut lines = Vec::new();
+    if let Some(from) = from {
+        // default: with nothing before the parts read, no entry is counted before them.
+        let before = earlier.map_or(0, |earlier| back.before(earlier));
+        let given = shown.iter().filter(|step| step.at() < begins).count() as u64;
+        let unread = before.saturating_sub(given);
+        let read = (all.iter()).filter(|step| (begins..from).contains(&step.at())).count() as u64;
+        if unread + read > 0 {
+            lines.push(format!(
+                "  And {} earlier: wf-agents show {work} {} --before {from}",
+                unread + read,
+                back.part().name()
+            ));
+        }
+    }
+    lines.extend(shown.iter().flat_map(|step| placed_said(step)));
+    lines
+}
+
+/// A part of a work given back from a place, its runs or its sessions: at most [`LISTED`] entries before the place,
+/// or the latest where none is given, in their order, with how many come before them and the command that gives those.
+fn show_steps(number: u64, back: Placed, steps: &[Step], earlier: Option<&Earlier>, before: Option<u64>) -> String {
+    let (work, said) = (work_number(number), back.part().said());
+    let held: Vec<Step> = (steps.iter())
+        .filter(|step| before.is_none_or(|before| step.at() < before))
+        .cloned()
+        .collect();
+    let place = match before {
+        Some(before) => format!(" before place {before}"),
+        None => String::new(),
+    };
+    let lines = latest_placed(&held, earlier, number, back, LISTED);
+    let given = placed_of(&held, back).min(LISTED);
+    if given == 0 && lines.is_empty() {
+        return format!("Work {work}, {said}{place}: none.");
+    }
+    let head = match given {
+        0 => format!("Work {work}, {said}{place}: none read."),
+        n => format!("Work {work}, {said}{place}, the latest {n}:"),
+    };
+    let mut said_lines = vec![head];
+    said_lines.extend(lines);
+    said_lines.join("\n")
 }
 
 /// What the work waits on the owner for, each by what names it and why as `fit` gives the reason: the lines of `list`
@@ -474,12 +698,11 @@ fn dependencies(with: &[Dependency]) -> String {
     each.join(", ")
 }
 
-/// One part of a work alone: at most [`LISTED`] of its entries in their order, from the one at this place, the first
-/// being one, with how many more there are and the command that gives them.
-fn show_part(page: &WorkPage, part: Part, from: usize) -> String {
-    let (number, said) = (page.summary.number, part.said());
+/// One part of a work alone, its history or its questions, of these entries: at most [`LISTED`] of them in their
+/// order, from the one at this place, the first being one, with how many more there are and the command that gives them.
+fn show_part(number: u64, part: Part, all: &[Vec<String>], from: usize) -> String {
+    let said = part.said();
     let work = work_number(number);
-    let all = entries(page, part, Fit::Within(number));
     let from = from.max(1);
     if all.is_empty() {
         return format!("Work {work}, {said}: none.");
@@ -530,126 +753,119 @@ fn because(why: Option<&str>, fit: Fit) -> String {
     why.map_or_else(String::new, |why| format!(", because {}", fit.quoted(why)))
 }
 
-/// The entries of a part of a work, in their order, each its lines, each free text of the history as `fit` gives it.
-fn entries(page: &WorkPage, part: Part, fit: Fit) -> Vec<Vec<String>> {
-    match part {
-        Part::History => {
-            // What was changed of the item, each cancel and reopen of it, and each thing a person did to its work, each at
-            // its time and by whom.
-            let mut happened: Vec<(u64, String)> = (page.history.changes.iter())
-                .map(|change| {
-                    let why = because(change.why.as_deref(), fit);
-                    let line = format!(
-                        "  {}: {}, by {}{why}",
-                        utc(change.time),
-                        item_changed(&change.what),
-                        who(change.by.as_ref())
-                    );
-                    (change.time, line)
-                })
-                .collect();
-            let reopened: Vec<u64> = (page.steps.iter())
-                .filter_map(|step| match step {
-                    Step::Reopened { time, .. } => Some(*time),
-                    _ => None,
-                })
-                .collect();
-            for step in &page.steps {
-                match step {
-                    Step::Cancelled { time, why, actor, .. } => {
-                        // default: a cancel with no reason is said as `no reason being given`.
-                        let why = (why.as_deref()).map_or_else(
-                            || ", no reason being given".to_string(),
-                            |why| format!(", because {}", fit.quoted(why)),
-                        );
-                        happened.push((
-                            *time,
-                            format!("  {}: cancelled, by {}{why}", utc(*time), who(actor.as_ref())),
-                        ));
-                    }
-                    Step::MergedOutside { time, why, actor, .. } => {
-                        // default: a merge outside with no reason is said as `no reason being given`.
-                        let why = (why.as_deref()).map_or_else(
-                            || ", no reason being given".to_string(),
-                            |why| format!(", because {}", fit.quoted(why)),
-                        );
-                        happened.push((
-                            *time,
-                            format!(
-                                "  {}: merged outside the engine, by {}{why}",
-                                utc(*time),
-                                who(actor.as_ref())
-                            ),
-                        ));
-                    }
-                    Step::Reopened { time, why, actor, .. } => {
-                        happened.push((
-                            *time,
-                            format!(
-                                "  {}: reopened, by {}, because {}",
-                                utc(*time),
-                                who(actor.as_ref()),
-                                fit.quoted(why)
-                            ),
-                        ));
-                    }
-                    // A pause of the engine's own is the engine's, and says no person; and the pause that comes with a
-                    // reopen, in the moment of it, is the reopen's and is said with it.
-                    Step::Paused {
-                        time,
-                        by: Pauser::Owner,
-                        why,
-                        actor,
-                        ..
-                    } if !reopened.contains(time) => {
-                        let why = because(why.as_deref(), fit);
-                        happened.push((
-                            *time,
-                            format!("  {}: paused, by {}{why}", utc(*time), who(actor.as_ref())),
-                        ));
-                    }
-                    Step::Resumed { time, actor, why, .. } => {
-                        let why = because(why.as_deref(), fit);
-                        happened.push((
-                            *time,
-                            format!("  {}: let on, by {}{why}", utc(*time), who(actor.as_ref())),
-                        ));
-                    }
-                    Step::LetGo { time, cell, actor, .. } => {
-                        happened.push((
-                            *time,
-                            format!("  {}: let {cell} go on, by {}", utc(*time), who(actor.as_ref())),
-                        ));
-                    }
-                    Step::Wrote {
-                        time,
-                        block,
-                        by: Writer::Owner,
-                        actor,
-                        why,
-                        ..
-                    } => {
-                        let why = because(why.as_deref(), fit);
-                        happened.push((
-                            *time,
-                            format!("  {}: wrote {block}, by {}{why}", utc(*time), who(actor.as_ref())),
-                        ));
-                    }
-                    _ => {}
-                }
+/// The entries of a work's history, in their order, each its lines, each free text as `fit` gives it.
+fn history_entries(page: &WorkPage, fit: Fit) -> Vec<Vec<String>> {
+    // What was changed of the item, each cancel and reopen of it, and each thing a person did to its work, each at
+    // its time and by whom.
+    let mut happened: Vec<(u64, String)> = (page.history.changes.iter())
+        .map(|change| {
+            let why = because(change.why.as_deref(), fit);
+            let line = format!(
+                "  {}: {}, by {}{why}",
+                utc(change.time),
+                item_changed(&change.what),
+                who(change.by.as_ref())
+            );
+            (change.time, line)
+        })
+        .collect();
+    let reopened: Vec<u64> = (page.steps.iter())
+        .filter_map(|step| match step {
+            Step::Reopened { time, .. } => Some(*time),
+            _ => None,
+        })
+        .collect();
+    for step in &page.steps {
+        match step {
+            Step::Cancelled { time, why, actor, .. } => {
+                // default: a cancel with no reason is said as `no reason being given`.
+                let why = (why.as_deref()).map_or_else(
+                    || ", no reason being given".to_string(),
+                    |why| format!(", because {}", fit.quoted(why)),
+                );
+                happened.push((
+                    *time,
+                    format!("  {}: cancelled, by {}{why}", utc(*time), who(actor.as_ref())),
+                ));
             }
-            happened.sort_by_key(|(time, _)| *time);
-            happened.into_iter().map(|(_, line)| vec![line]).collect()
+            Step::MergedOutside { time, why, actor, .. } => {
+                // default: a merge outside with no reason is said as `no reason being given`.
+                let why = (why.as_deref()).map_or_else(
+                    || ", no reason being given".to_string(),
+                    |why| format!(", because {}", fit.quoted(why)),
+                );
+                happened.push((
+                    *time,
+                    format!(
+                        "  {}: merged outside the engine, by {}{why}",
+                        utc(*time),
+                        who(actor.as_ref())
+                    ),
+                ));
+            }
+            Step::Reopened { time, why, actor, .. } => {
+                happened.push((
+                    *time,
+                    format!(
+                        "  {}: reopened, by {}, because {}",
+                        utc(*time),
+                        who(actor.as_ref()),
+                        fit.quoted(why)
+                    ),
+                ));
+            }
+            // A pause of the engine's own is the engine's, and says no person; and the pause that comes with a
+            // reopen, in the moment of it, is the reopen's and is said with it.
+            Step::Paused {
+                time,
+                by: Pauser::Owner,
+                why,
+                actor,
+                ..
+            } if !reopened.contains(time) => {
+                let why = because(why.as_deref(), fit);
+                happened.push((
+                    *time,
+                    format!("  {}: paused, by {}{why}", utc(*time), who(actor.as_ref())),
+                ));
+            }
+            Step::Resumed { time, actor, why, .. } => {
+                let why = because(why.as_deref(), fit);
+                happened.push((
+                    *time,
+                    format!("  {}: let on, by {}{why}", utc(*time), who(actor.as_ref())),
+                ));
+            }
+            Step::LetGo { time, cell, actor, .. } => {
+                happened.push((
+                    *time,
+                    format!("  {}: let {cell} go on, by {}", utc(*time), who(actor.as_ref())),
+                ));
+            }
+            Step::Wrote {
+                time,
+                block,
+                by: Writer::Owner,
+                actor,
+                why,
+                ..
+            } => {
+                let why = because(why.as_deref(), fit);
+                happened.push((
+                    *time,
+                    format!("  {}: wrote {block}, by {}{why}", utc(*time), who(actor.as_ref())),
+                ));
+            }
+            _ => {}
         }
-        Part::Questions => page.questions.iter().map(|q| question(q, true)).collect(),
-        Part::Runs => runs(page).map(run_said).collect(),
-        Part::Sessions => (page.steps.iter())
-            .filter_map(|step| match step {
-                Step::Session { at, line, why, .. } => Some(vec![format!("  {line} at {at}: {}", session_why(why))]),
-                _ => None,
-            })
-            .collect(),
     }
+    happened.sort_by_key(|(time, _)| *time);
+    happened.into_iter().map(|(_, line)| vec![line]).collect()
+}
+
+/// The entries of a work's questions, in the order of their names, each its lines.
+fn question_entries(page: &WorkPage) -> Vec<Vec<String>> {
+    page.questions.iter().map(|q| question(q, true)).collect()
 }
 
 /// How a round missed its session's cache and why: what differed from the call before, that nothing did, which is a
@@ -959,6 +1175,17 @@ mod tests {
     use super::*;
     use web::works::{Continues, ItemChanged, Waited};
 
+    /// A work's history given alone, from its first entry.
+    fn history_said(page: &WorkPage) -> String {
+        let number = page.summary.number;
+        show_part(number, Part::History, &history_entries(page, Fit::Within(number)), 1)
+    }
+
+    /// A work's questions given alone, from the entry at this place.
+    fn questions_said(page: &WorkPage, from: usize) -> String {
+        show_part(page.summary.number, Part::Questions, &question_entries(page), from)
+    }
+
     use crate::talk::fixtures::{item, long_text, paused_for, texted, work};
     use crate::talk::said::SHOWN_TEXT;
 
@@ -1050,7 +1277,10 @@ mod tests {
         let runs: Vec<&str> = lines.iter().copied().filter(|l| l.starts_with("  run ")).collect();
         assert_eq!(runs.len(), SHOWN, "{shown}");
         assert!(runs[0].starts_with("  run 16 of plan: ") && runs[9].starts_with("  run 25 of plan: "));
-        assert!(lines.contains(&"  And 15 earlier: wf-agents show 1 runs"), "{shown}");
+        assert!(
+            lines.contains(&"  And 15 earlier: wf-agents show 1 runs --before 16"),
+            "{shown}"
+        );
         // The latest of the item's history: the third change on, each with who made it where that was kept.
         let history = format!(
             "; changed since:\n  And 2 earlier: wf-agents show 1 history\n  {}: tagged t3, by someone who was not kept\n  {}: tagged t4, by the session architect\n",
@@ -1060,7 +1290,10 @@ mod tests {
         assert!(shown.contains(&history), "{shown}");
         let sessions = lines.iter().filter(|l| l.starts_with("  engineer at ")).count();
         assert_eq!(sessions, SHOWN, "{shown}");
-        assert!(lines.contains(&"  And 3 earlier: wf-agents show 1 sessions"), "{shown}");
+        assert!(
+            lines.contains(&"  And 3 earlier: wf-agents show 1 sessions --before 4"),
+            "{shown}"
+        );
         // The questions not answered come first: of the twelve, ten are shown, and the four left out are said with how
         // many of them are not answered.
         let asked = lines.iter().filter(|l| l.contains(": Which way, ")).count();
@@ -1079,8 +1312,14 @@ mod tests {
         );
         let long = show(&work(1000, 400, 300, 200, 150), 0);
         assert_eq!(long.lines().count(), lines.len(), "{long}");
-        assert!(long.contains("  And 990 earlier: wf-agents show 1 runs\n"), "{long}");
-        assert!(long.contains("  And 390 earlier: wf-agents show 1 sessions"), "{long}");
+        assert!(
+            long.contains("  And 990 earlier: wf-agents show 1 runs --before 991\n"),
+            "{long}"
+        );
+        assert!(
+            long.contains("  And 390 earlier: wf-agents show 1 sessions --before 391"),
+            "{long}"
+        );
         assert!(long.contains("  And 190 more, 140 of them not answered: wf-agents show 1 questions"));
         // Fewer than the bound are each shown, and nothing is said of more.
         let few = show(&work(3, 3, 0, 1, 1), 0);
@@ -1249,9 +1488,9 @@ mod tests {
         let mut page = work(0, 0, 0, 1, 1);
         page.questions[0].remark = remark_of(Some(1), "Take 1.\nIt is short.");
         assert!(
-            show_part(&page, Part::Questions, 1).ends_with(":\n      Take 1.\n      It is short."),
+            questions_said(&page, 1).ends_with(":\n      Take 1.\n      It is short."),
             "{}",
-            show_part(&page, Part::Questions, 1)
+            questions_said(&page, 1)
         );
         assert!(show(&page, 0).contains(": Take 1. (cut: wf-agents show <work> questions)\n"));
     }
@@ -1311,28 +1550,198 @@ mod tests {
         );
     }
 
-    // A part given alone comes a hundred entries at a time, from the place asked, each answer saying how to ask for the
-    // next.
+    // The runs or the sessions of a work given alone come a hundred at a time, the latest first, each answer saying how
+    // many are before them and the place to give those back from; the history and the questions come from a place counted
+    // from the first. Fails where an answer gives more than a hundred, or says nothing of what is before it.
     #[test]
     fn a_part_of_a_work_is_given_alone_a_hundred_at_a_time_from_the_place_asked() {
         let page = work(250, 0, 0, 0, 0);
-        let first = show_part(&page, Part::Runs, 1);
-        let lines: Vec<&str> = first.lines().collect();
-        assert_eq!(lines[0], "Work W1, its runs, 1 to 100 of 250:");
+        let latest = show_steps(1, Placed::Runs, &page.steps, None, None);
+        let lines: Vec<&str> = latest.lines().collect();
+        assert_eq!(lines[0], "Work W1, its runs, the latest 100:");
+        assert_eq!(lines[1], "  And 150 earlier: wf-agents show 1 runs --before 151");
         assert_eq!(lines.len(), LISTED + 2);
-        assert!(lines[1].starts_with("  run 1 of plan: ") && lines[LISTED].starts_with("  run 100 of plan: "));
-        assert_eq!(lines[LISTED + 1], "And 150 more: wf-agents show 1 runs --from 101");
-        let last = show_part(&page, Part::Runs, 201);
+        assert!(lines[2].starts_with("  run 151 of plan: ") && lines[LISTED + 1].starts_with("  run 250 of plan: "));
+        let before = show_steps(1, Placed::Runs, &page.steps, None, Some(151));
         assert!(
-            last.starts_with("Work W1, its runs, 201 to 250 of 250:\n  run 201 of plan: "),
-            "{last}"
+            before.starts_with("Work W1, its runs before place 151, the latest 100:\n  And 50 earlier: wf-agents show 1 runs --before 51\n  run 51 of plan: "),
+            "{before}"
         );
-        assert_eq!(last.lines().count(), 51, "the last answer says nothing more: {last}");
+        let first = show_steps(1, Placed::Runs, &page.steps, None, Some(51));
+        assert!(
+            first.starts_with("Work W1, its runs before place 51, the latest 50:\n  run 1 of plan: "),
+            "{first}"
+        );
+        assert_eq!(first.lines().count(), 51, "the first answer says nothing more: {first}");
         assert_eq!(
-            show_part(&page, Part::Runs, 251),
-            "Work W1, its runs: 250, fewer than 251."
+            show_steps(1, Placed::Runs, &page.steps, None, Some(1)),
+            "Work W1, its runs before place 1: none."
         );
-        assert_eq!(show_part(&page, Part::Sessions, 1), "Work W1, its sessions: none.");
+        assert_eq!(
+            show_steps(1, Placed::Sessions, &page.steps, None, None),
+            "Work W1, its sessions: none."
+        );
+        let asked = work(0, 0, 0, 250, 0);
+        assert!(
+            questions_said(&asked, 101).starts_with("Work W1, its questions, 101 to 200 of 250:"),
+            "{}",
+            questions_said(&asked, 101)
+        );
+    }
+
+    // What was read of a work's history is a part of it: the runs before the place given back from are those what comes
+    // before the oldest part read counts, and those read from where it begins; the place is the oldest given among those
+    // from where the oldest part read begins, never a run still open read with the latest part from before it, which
+    // would skip every run between; where fewer runs were read than are given, the earlier ones are given back from where
+    // the oldest part read begins, those left out counted, the open run given already not among them. Fails where an open
+    // run read from before is taken for the place, where a run read twice is counted twice, or where what was not read
+    // is left uncounted.
+    #[test]
+    fn the_runs_given_back_from_a_place_are_counted_and_skip_none_where_an_open_run_was_read_from_before() {
+        // Steps 41 to 60 read, runs at each, and run 3, still open, read with the latest part from before them.
+        let page = work(60, 0, 0, 0, 0);
+        let mut steps: Vec<Step> = page.steps.iter().filter(|step| step.at() > 40).cloned().collect();
+        steps.insert(0, page.steps[2].clone());
+        let earlier = Earlier {
+            before: 41,
+            runs: 40,
+            sessions: 0,
+        };
+        let shown = latest_placed(&steps, Some(&earlier), 1, Placed::Runs, SHOWN);
+        assert_eq!(shown[0], "  And 50 earlier: wf-agents show 1 runs --before 51");
+        assert!(shown[1].starts_with("  run 51 of plan: "), "{shown:?}");
+        // Fewer read than given: all are given, run 3 among them, and the 39 left out from where the part begins.
+        let few = latest_placed(&steps, Some(&earlier), 1, Placed::Runs, 100);
+        assert_eq!(few[0], "  And 39 earlier: wf-agents show 1 runs --before 41");
+        assert!(few[1].starts_with("  run 3 of plan: "), "{few:?}");
+        // A hundred given, run 3 the oldest of them: the place is the oldest of those the parts read in their order.
+        let page = work(200, 0, 0, 0, 0);
+        let mut steps: Vec<Step> = page.steps.iter().filter(|step| step.at() >= 102).cloned().collect();
+        steps.insert(0, page.steps[2].clone());
+        let earlier = Earlier {
+            before: 102,
+            runs: 101,
+            sessions: 0,
+        };
+        let hundred = latest_placed(&steps, Some(&earlier), 1, Placed::Runs, LISTED);
+        assert_eq!(hundred[0], "  And 100 earlier: wf-agents show 1 runs --before 102");
+        assert!(
+            hundred[1].starts_with("  run 3 of plan: ") && hundred[2].starts_with("  run 102 of plan: "),
+            "{hundred:?}"
+        );
+    }
+
+    // The sessions before the parts read are those what comes before the oldest part read counts: four sessions read,
+    // and nine before them. Fails where the sessions not read are left out.
+    #[test]
+    fn the_sessions_not_read_are_counted_as_what_comes_before_the_part_read_says() {
+        let page = work(0, 13, 0, 0, 0);
+        let steps: Vec<Step> = page.steps.iter().filter(|step| step.at() >= 10).cloned().collect();
+        let earlier = Earlier {
+            before: 10,
+            runs: 0,
+            sessions: 9,
+        };
+        let shown = latest_placed(&steps, Some(&earlier), 1, Placed::Sessions, SHOWN);
+        assert_eq!(shown[0], "  And 9 earlier: wf-agents show 1 sessions --before 10");
+        assert_eq!(shown.len(), 5, "{shown:?}");
+    }
+
+    /// The part of the history of [`work`] of `runs` runs before a place, of fifty runs, as the engine gives it, with its
+    /// run 3 still open where it is the latest part, and a copy of run 3 marked by a run of no cell where it is not.
+    fn engine_part(runs: u64, before: Option<u64>) -> StepsPart {
+        let page = work(runs, 0, 0, 0, 0);
+        // default: the latest part is of the steps before none.
+        let below: Vec<Step> = (page.steps.into_iter())
+            .filter(|step| step.at() < before.unwrap_or(u64::MAX))
+            .collect();
+        let from = below.len().saturating_sub(50);
+        let mut steps = below[from..].to_vec();
+        if before.is_none() && from > 2 {
+            steps.insert(0, below[2].clone());
+        }
+        if before.is_some()
+            && from <= 2
+            && below.len() > 2
+            && let Step::Run(run) = &mut steps[2 - from]
+        {
+            run.cell = String::new();
+        }
+        let earlier = (from > 0).then(|| Earlier {
+            before: below[from].at(),
+            runs: from as u64,
+            sessions: 0,
+        });
+        StepsPart { steps, earlier }
+    }
+
+    // A work's history is read back a part at a time until what is read is enough, nothing comes before it, or ten parts
+    // were read, and a run still open read twice is kept once, as the first read gave it. Fails where the reading goes on
+    // past what is enough or past ten parts, or keeps a run twice or the later copy.
+    #[tokio::test]
+    async fn a_works_history_is_read_back_a_part_at_a_time_to_a_bound() {
+        let fetched = std::cell::RefCell::new(Vec::new());
+        let fetch = |runs: u64| {
+            let fetched = &fetched;
+            move |before: u64| {
+                fetched.borrow_mut().push(before);
+                std::future::ready(Ok(engine_part(runs, Some(before))))
+            }
+        };
+        // Enough once a hundred runs are read: the latest part and one before it.
+        let read = read_back(
+            engine_part(1000, None),
+            |steps| placed_of(steps, Placed::Runs) >= 100,
+            fetch(1000),
+        )
+        .await
+        .expect("read");
+        assert_eq!(fetched.borrow().as_slice(), [951]);
+        assert_eq!(placed_of(&read.steps, Placed::Runs), 101);
+        // Never enough: ten parts are read, the first and nine before it, and what comes before the oldest is said.
+        fetched.borrow_mut().clear();
+        let read = read_back(engine_part(1000, None), |_| false, fetch(1000))
+            .await
+            .expect("read");
+        assert_eq!(fetched.borrow().len(), PARTS_READ - 1);
+        assert_eq!(read.earlier.map(|earlier| earlier.before), Some(501));
+        // Back to the first step of a short work: run 3, open, read with the latest part and again with the first, is
+        // kept once, as the latest part gave it.
+        fetched.borrow_mut().clear();
+        let read = read_back(engine_part(120, None), |_| false, fetch(120))
+            .await
+            .expect("read");
+        assert_eq!(fetched.borrow().as_slice(), [71, 21]);
+        assert_eq!(read.earlier, None);
+        let threes: Vec<&Step> = read.steps.iter().filter(|step| step.at() == 3).collect();
+        assert!(
+            matches!(threes.as_slice(), [Step::Run(run)] if run.cell == "plan"),
+            "{threes:?}"
+        );
+        assert_eq!(placed_of(&read.steps, Placed::Runs), 120);
+    }
+
+    // The runs and the sessions are given back from a place with `--before`, and the history and the questions from a
+    // place counted from the first with `--from`: the other flag is refused before anything is read. Fails where a flag
+    // of the other kind is taken.
+    #[tokio::test]
+    async fn the_flag_of_the_other_kind_of_part_is_refused_before_anything_is_read() {
+        // Nothing listens at this address: a command that reads anything fails to reach the engine instead.
+        let nowhere = SocketAddr::from(([127, 0, 0, 1], 9));
+        let runs = ask_show(nowhere, 1, Some(Part::Runs), Some(1), None, false).await;
+        assert_eq!(
+            runs,
+            Err("The runs and the sessions of a work are given back from a place, the latest first: use `--before PLACE`, \
+                 not `--from`."
+                .to_string())
+        );
+        let history = ask_show(nowhere, 1, Some(Part::History), None, Some(5), false).await;
+        assert_eq!(
+            history,
+            Err("The history and the questions of a work are given from a place counted from the first: use `--from N`, \
+                 not `--before`."
+                .to_string())
+        );
     }
 
     // What happened to an item is one history in the order it happened: the changes made to it, the cancels and reopens
@@ -1367,7 +1776,7 @@ mod tests {
             why: None,
             actor: Some(service::Actor::Owner),
         });
-        let said = show_part(&page, Part::History, 1);
+        let said = history_said(&page);
         let lines = [
             "Work W1, what happened to its item, 1 to 5 of 5:".to_string(),
             format!("  {}: tagged t1, by someone who was not kept", utc(10)),
@@ -1443,24 +1852,15 @@ mod tests {
             .join("\n")
         };
         let session = Some(service::Actor::Session("assistant".to_string()));
-        assert_eq!(
-            show_part(&page(session), Part::History, 1),
-            lines("the session assistant")
-        );
-        assert_eq!(
-            show_part(&page(Some(service::Actor::Owner)), Part::History, 1),
-            lines("the owner")
-        );
-        assert_eq!(
-            show_part(&page(None), Part::History, 1),
-            lines("someone who was not kept")
-        );
+        assert_eq!(history_said(&page(session)), lines("the session assistant"));
+        assert_eq!(history_said(&page(Some(service::Actor::Owner))), lines("the owner"));
+        assert_eq!(history_said(&page(None)), lines("someone who was not kept"));
         // The architect of a project, as the engine's interface gives it.
         let architect: service::Actor =
             serde_json::from_str(r#"{"Architect":{"project":"wf-agents","work":1,"run":4,"call":9}}"#)
                 .expect("the architect is read");
         assert_eq!(
-            show_part(&page(Some(architect)), Part::History, 1),
+            history_said(&page(Some(architect))),
             lines("the architect of wf-agents")
         );
     }
@@ -1494,6 +1894,7 @@ mod tests {
         };
         let written = |name: &str, at: u64, by: Writer| Block {
             name: name.to_string(),
+            count: 1,
             versions: vec![Version {
                 at,
                 number: 1,

@@ -226,8 +226,8 @@ async fn a_text_written_to_an_item_says_why_and_a_value_alone_needs_no_reason() 
     }
     assert_eq!(
         steps(router, 2, "wrote").await.len(),
-        2,
-        "only the add's own writes are kept"
+        1,
+        "only the add's own write of the request is kept, its write of the dependencies being no step"
     );
     let done = (StatusCode::NO_CONTENT, Value::Null);
     assert_eq!(

@@ -40,12 +40,14 @@ pub enum Asked {
     Add(NewItem),
     /// The items a listing gives.
     List(Listing),
-    /// A work; or one part of it alone, from the entry at this place, the first being one. Each free text of a work
-    /// is given up to [`said::SHOWN_TEXT`] characters, unless `whole`.
+    /// A work; or one part of it alone: its history or its questions from the entry at this place, the first being one;
+    /// its runs or its sessions back from before this place of its history, or its latest. Each free text of a work is
+    /// given up to [`said::SHOWN_TEXT`] characters, unless `whole`.
     Show {
         work: u64,
         part: Option<Part>,
         from: Option<usize>,
+        before: Option<u64>,
         whole: bool,
     },
     /// How the system ran over this many days until now, at most this many of each kind of thing listed.
@@ -202,8 +204,9 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 work,
                 part,
                 from,
+                before,
                 whole,
-            } => works::ask_show(address, work, part, from, whole).await,
+            } => works::ask_show(address, work, part, from, before, whole).await,
             Asked::System { days, limit } => system::ask_system(address, days, limit).await,
             Asked::Fork {
                 work,

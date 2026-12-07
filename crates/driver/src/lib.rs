@@ -3108,6 +3108,19 @@ impl Driver {
             .collect()
     }
 
+    /// The rounds of these runs of the work, each given with how many rounds it has, that missed their session's prompt
+    /// cache ([`cache::misses_of`]); none for a work the driver does not hold, or where the agents' program keeps no
+    /// cache.
+    pub fn misses_of(&self, work: WorkNumber, runs: &[(decide::RunId, usize)]) -> Vec<cache::Miss> {
+        let life = (self.policy.as_ref())
+            .and_then(|policy| policy.warm.as_ref())
+            .map(|warm| warm.life_ms);
+        match (life, self.works.get(&work)) {
+            (Some(life), Some(held)) => cache::misses_of(&held.line_of(), &held.work, life, runs),
+            _ => Vec::new(),
+        }
+    }
+
     /// The rounds of the work that missed their session's prompt cache ([`cache`]); none for a work the driver does not
     /// hold, or where the agents' program keeps no cache.
     pub fn misses(&self, work: WorkNumber) -> Vec<cache::Miss> {
@@ -4547,6 +4560,17 @@ impl Driver {
     /// This is the form for a reader of one work: what holds every work at once is worked out for it.
     pub fn view(&self, number: WorkNumber) -> Option<View> {
         self.view_at(number, &self.at_once())
+    }
+
+    /// The versions of each block of the work of this number, as its view gives them ([`Driver::view_at`]), read without
+    /// walking its cells: what a part of its history is drawn with. None for a work the driver does not hold.
+    pub fn versions_of(&self, number: WorkNumber) -> Option<BTreeMap<decide::BlockId, Vec<decide::VersionView>>> {
+        let kept = self.work(number)?;
+        Some(match kept.on.end() {
+            // A work no flow decides now has ended: its blocks' versions are read from its records alone, as its view's.
+            Some(_) => decide::versions(&kept.work.records),
+            None => decide::ruled_versions(&kept.flow.flow, &kept.work.records),
+        })
     }
 
     /// The work as it is now ([`Driver::view`]), in the room what holds every work at once leaves it.

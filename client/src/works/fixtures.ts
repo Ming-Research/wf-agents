@@ -241,10 +241,14 @@ class History {
     return v;
   }
 
+  /// A write of the block, a version of it; the owner's is a step of the work's history as well, and the outside's is
+  /// none, as the engine gives a work's history.
   wrote(block: string, by: 'owner' | 'outside', content: string, value: string | null = null, minutes = 5) {
     const at = this.next(minutes);
     const v = this.version(block, { kind: by }, content, value, true);
-    this.steps.push({ kind: 'wrote', at, time: this.time, block, by: { kind: by }, changed: v.meaning === v.number, value, chars: v.chars });
+    if (by === 'owner') {
+      this.steps.push({ kind: 'wrote', at, time: this.time, block, by: { kind: by }, changed: v.meaning === v.number, value, chars: v.chars });
+    }
   }
 
   did(kind: 'paused' | 'resumed' | 'cancelled', minutes = 5) {

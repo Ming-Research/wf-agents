@@ -17,6 +17,9 @@
 //   given there (`TalkAdded`); what the owner says follows the item.
 // - `GET  /api/v1/projects`: the projects the installation names, in order of their names (`Projects`).
 // - `GET  /api/v1/works/{work}`: one work, as it is now and step by step from its start (`WorkPage`).
+// - `GET  /api/v1/works/{work}/steps[?before=…]`: a part of a work's history (`StepsPart`): its latest 50 runs and every
+//   other step from the oldest of them on, at most 200 steps, with each run still open from before them, or the same
+//   before a place; with what comes before the part. The command line reads it; the page will.
 // - `GET  /api/v1/works/{work}/versions/{block}/{version}`: the content of a version of a block, by its number
 //   (`VersionPage`).
 // - `GET  /api/v1/works/{work}/runs/{run}/rounds/{number}`: one round in full (`RoundPage`).
@@ -646,6 +649,9 @@ export interface Version {
 
 export interface Block {
   name: string;
+  /// How many versions it has, those the page is not given among them. Absent from made-up data, which gives every
+  /// version; the page reads the versions it is given.
+  count?: number;
   versions: Version[];
 }
 
@@ -925,14 +931,34 @@ export interface WorkPage {
   cells: CellDetail[];
   /// Every block that has a version, by name.
   blocks: Block[];
-  /// In the order it happened.
+  /// In the order it happened; a write from outside the work is no step, but a version of its block.
   steps: Step[];
+  /// What comes before the steps given, where they are a part of the work's history and anything does; none while the
+  /// whole history is given. Absent from made-up data, which gives the whole history.
+  earlier?: Earlier | null;
   /// Where the owner's words would go now, as the engine chooses it: to each line of the flow, then about each question
   /// that stands; absent from an engine that does not give it.
   speaking?: Speaking[];
   /// Each question put to the owner, as it stands, in the order of their names; absent from an engine that does not
   /// give them.
   questions?: Question[];
+}
+
+/// What comes before a part of a work's history: the place where it begins, of the oldest of its 50 runs, or of its
+/// oldest step where it holds 200 steps first, never of a run still open the latest part holds from before them, before
+/// which the part before it is read; how many runs started before it, the runs still open the latest part holds from
+/// before it among them; and how many new sessions of a line began before it.
+export interface Earlier {
+  before: number;
+  runs: number;
+  sessions: number;
+}
+
+/// A part of a work's history: its steps, in the order of their places, each run still open from before them first in
+/// the latest part; and what comes before it, where anything does.
+export interface StepsPart {
+  steps: Step[];
+  earlier: Earlier | null;
 }
 
 /// The dependencies between an item and the others, both ways: `on` the items it depends on, `by` those that depend on

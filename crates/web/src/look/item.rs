@@ -337,7 +337,7 @@ fn blocks(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
                 "block_line",
                 &[
                     ("block", &block.name),
-                    ("versions", &block.versions.len().to_string()),
+                    ("versions", &block.count.to_string()),
                     ("chars", &latest.chars.to_string()),
                     ("by", &writer(said, kept, &latest.by, latest.at)),
                     ("at", &said.moment(latest.time)),
