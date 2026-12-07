@@ -822,8 +822,8 @@ struct Made<'a> {
 
 /// Keeps what a batch made in one scope of the store: each item added, with its work and the items it stands under, in
 /// the order of the adds, and the number each got under the call that asked for the batch; then the changes of items,
-/// in the order made, with the works the acts reached and the work that asked; then the observations added and changed, the changes for the batch's reason; and last the batch as it
-/// waits for the host to close pull requests. All of it is kept; or none of it, where the store refuses a change of an
+/// in the order made, with the works the acts reached and the work that asked; then the observations added and changed,
+/// the changes for the batch's reason; and last the batch as it waits for the host to close pull requests. All of it is kept; or none of it, where the store refuses a change of an
 /// observation, which is given with why, or where a write fails or the store numbers an item otherwise than the driver
 /// did, which is the fault given.
 fn write_batch(
