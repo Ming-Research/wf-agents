@@ -119,32 +119,48 @@ fn grows_alike(flow: &Flow, full: &Records) {
 /// and what the walk reads of its cell and of the blocks the cell runs on or writes; and, before the last of them, the
 /// places of each block's versions. Built with debug assertions, as the tests are, each of these readings holds itself
 /// to the same reading of a copy of the records with only the entries before the place ([`told_before`], [`seen_by`],
-/// [`version_places`]), so that each place is read once here.
+/// [`version_places`]), so that each place is read once here; built without, the test holds each to the copy itself.
 fn read_before_alike(flow: &Flow, full: &Records, places: impl IntoIterator<Item = Seq>) {
-    assert!(
-        cfg!(debug_assertions),
-        "the readings hold themselves to a copy only with debug assertions"
-    );
     let mut last = None;
     for before in places {
+        let copy = (!cfg!(debug_assertions)).then(|| full.before(before));
         let ended = |run: RunId| {
             (full.finished.iter()).any(|f| f.run == run && f.at < before)
                 || (full.abandoned.iter()).any(|a| a.run == run && a.at < before)
         };
         let open = (full.started.iter()).filter(|s| s.at < before && !ended(s.run));
         for started in open {
-            told_before(flow, full, started.run, before);
+            let what = format!("before {before:?}, of {:?}", started.run);
+            let read = told_before(flow, full, started.run, before);
+            if let Some(copy) = &copy {
+                assert_eq!(read, told(flow, copy, started.run), "what the run was told {what}");
+            }
             let cell = (flow.cells().iter()).find(|c| c.id == started.cell);
             let blocks: Vec<&BlockId> = cell
                 .into_iter()
                 .flat_map(|c| c.runs_on.iter().chain(&c.outputs))
                 .collect();
-            seen_by(flow, full, &started.cell, &blocks, Some(before));
+            let seen = seen_by(flow, full, &started.cell, &blocks, Some(before));
+            if let Some(copy) = &copy {
+                assert_eq!(
+                    seen,
+                    seen_by(flow, copy, &started.cell, &blocks, None),
+                    "what the walk reads {what}"
+                );
+            }
         }
         last = Some(before);
     }
+    let copy = last.filter(|_| !cfg!(debug_assertions)).map(|last| full.before(last));
     for block in versions(full).keys() {
-        version_places(full, block, last);
+        let places = version_places(full, block, last);
+        if let Some(copy) = &copy {
+            assert_eq!(
+                places,
+                version_places(copy, block, None),
+                "the places of {block}'s versions"
+            );
+        }
     }
 }
 
