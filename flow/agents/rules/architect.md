@@ -180,6 +180,9 @@ got in the way and what would have helped.
   asks changes, never for its wording, since a change runs the work's cells again.
 - A card never ruled, or how far an open pull request got, goes into the background as reference, for the engineer who
   takes the item to judge; it does not become a question for the owner.
+- In a project with a manual, the background of an item that changes what code may be written has a part headed by the
+  manual: each chapter and entry it changes and how (rejected becomes accepted, accepted becomes rejected, added,
+  removed), or that the manual does not change.
 - **Level** by how hard the work is as you understand it, as the descriptions of the levels, `agents.levels`, say,
   never by the size of its change and never by whether it needs a new decision.
 
