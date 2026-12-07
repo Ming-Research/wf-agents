@@ -157,8 +157,9 @@ fn the_owners_cancel_tells_the_architect_who_cancelled_and_why() {
     );
 }
 
-// The owner cancels an item of the project, then says something in its talk, which changes its records and not its
-// end, then reopens it and cancels it again: the architect is told of each cancel once, and of nothing between them.
+// The owner cancels an item of the project, its work lets go of what it held and the owner says something in its talk,
+// which change its records and not its end, then the owner reopens it and cancels it again: the architect is told of
+// each cancel once, and of nothing between them.
 // Fails where the words in the talk of an item whose end was told tell its end again, or where the second cancel, after
 // the reopening, is not told.
 #[test]
@@ -166,9 +167,11 @@ fn an_item_cancelled_reopened_and_cancelled_again_tells_the_architect_of_each_ca
     let mut h = harness(SLOTS);
     let (top, ours, by) = architect(&mut h);
     let (a, wa) = h.add_by(under(top, "a", "plain"), &by);
-    h.changes_by(vec![(a, Asked::Cancel)], "It is not needed now.", &Actor::Owner);
+    let todos = h.changes_by(vec![(a, Asked::Cancel)], "It is not needed now.", &Actor::Owner);
     let first = cancelled(a, "a", "the owner", "It is not needed now.");
-    assert_eq!(told(&h, ours), [first.clone()]);
+    assert_eq!(told(&h, ours), std::slice::from_ref(&first));
+    // What the work held outside is let go of, which changes its records and not its end.
+    h.released(todos);
     h.on(
         wa,
         Event::Talked {
@@ -178,9 +181,13 @@ fn an_item_cancelled_reopened_and_cancelled_again_tells_the_architect_of_each_ca
         },
     );
     h.outside("main", "Main is at 2.");
-    assert_eq!(told(&h, ours), [first.clone()], "words in its talk tell nothing");
+    assert_eq!(
+        told(&h, ours),
+        std::slice::from_ref(&first),
+        "words in its talk tell nothing"
+    );
     h.changes_by(vec![(a, Asked::Reopen)], "It is needed after all.", &Actor::Owner);
-    assert_eq!(told(&h, ours), [first.clone()], "a reopening is no entry");
+    assert_eq!(told(&h, ours), std::slice::from_ref(&first), "a reopening is no entry");
     h.changes_by(vec![(a, Asked::Cancel)], "Not needed again.", &Actor::Owner);
     let second = cancelled(a, "a", "the owner", "Not needed again.");
     assert_eq!(told(&h, ours), [first, second]);
