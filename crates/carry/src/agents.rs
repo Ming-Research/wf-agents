@@ -1722,7 +1722,7 @@ impl Inner {
     /// a-work-that-never-ends-is-held-to-no-budget): each counts over a life that has no end, and the work's project's
     /// root card shows what it spent over the last 24 hours instead.
     fn to_wait(&self, round: &Round, spent: &Spent) -> Option<String> {
-        if round.flow.flow.ending().is_empty() {
+        if round.flow.flow.never_ends() {
             return None;
         }
         let (spent_past, time_past) = self.past_history(round, spent);
@@ -6311,7 +6311,7 @@ mod tests {
         let mut endless = (*round.flow).clone();
         endless.flow = decide::Flow::new(vec![decide::Cell::new("keep")], Default::default(), Default::default())
             .expect("a flow of one cell");
-        assert!(endless.flow.ending().is_empty(), "no cell of it ends a work");
+        assert!(endless.flow.never_ends(), "no cell of it ends a work");
         let round = Round {
             flow: Arc::new(endless),
             ..round

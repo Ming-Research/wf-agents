@@ -104,6 +104,7 @@ import { StepTab } from '../works/StepPanel';
 import { UsageTab } from '../works/Usage';
 import { type Wait, actOf, aheadOf, drawnInBody, waitsOf } from '../works/waiting';
 import {
+  BAR_WORDS,
   CANCEL_DOES,
   CANCEL_WHY,
   CANCELLED_WHY,
@@ -159,7 +160,7 @@ import {
 } from './real';
 import { answeredNow, nextRead, reachBack, type TalkHeld, took } from './talk';
 import { nextWordsRead, reachBackWords, tookWords, type WordsHeld } from './words-paged';
-import { barOf, barSpans, TimeTrack } from './track';
+import { barSpans, TimeTrack } from './track';
 import {
   type Body,
   type BodySection,
@@ -181,6 +182,14 @@ import {
 } from './window';
 
 const ago = (at: number) => age(Date.now() - at).label;
+
+/// How many milliseconds a day holds.
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/// What the track says of the span of a work's bar where it lays out only the latest days of a work that never ends:
+/// the days, as many as the engine laid out, and how long ago they begin and end.
+const spanWords = (span: { since: number; until: number }): string =>
+  BAR_WORDS.span(Math.round((span.until - span.since) / DAY_MS), ago(span.since), ago(span.until));
 
 export const STANDING_WORDS: Record<ItemStanding, string> = { open: 'Open', done: 'Done', cancelled: 'Cancelled' };
 
@@ -1690,7 +1699,7 @@ function ItemView({
             />
           }
         >
-          <Progress w={work} page={read} />
+          <Progress w={work} />
         </ItemLine>
         <WorkLine w={work} page={read} />
         {/* default: a work with no batch is in none. */}
@@ -1865,7 +1874,7 @@ function ItemLine({
 
 /// How far the work has come and where its time went, together at the right end of the item's line, which its own
 /// line, holding the cell's title, has no room left for: the cell it stands at, by its id, before the strip.
-function Progress({ w, page }: { w: Summary; page: WorkPage | null }) {
+function Progress({ w }: { w: Summary }) {
   const { cell } = stateOf(w);
   return (
     <span className="cw-progress">
@@ -1874,8 +1883,11 @@ function Progress({ w, page }: { w: Summary; page: WorkPage | null }) {
         <Strip work={w} />
       </span>
       <span className="cw-track">
-        {/* default: a work with no bar has the bar its page gives, or none. */}
-        <TimeTrack spans={barSpans(w.bar ?? (page === null ? '' : barOf(page)))} />
+        <TimeTrack
+          // default: made-up data that gives no bar draws an empty track, and the engine always gives one.
+          spans={barSpans(w.bar ?? '')}
+          note={w.barSpan === undefined ? undefined : spanWords(w.barSpan)}
+        />
       </span>
     </span>
   );

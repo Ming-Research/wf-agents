@@ -425,8 +425,12 @@ impl<'a> Waits<'a> {
         now: Time,
     ) -> Waits<'a> {
         let (flow, work) = (kept.flow, kept.work);
+        // Each run's cell, read once: a run is looked up for each of its rounds, and a work that never ends has many.
+        let cells: BTreeMap<RunId, &decide::CellId> = (work.records.started.iter())
+            .map(|started| (started.run, &started.cell))
+            .collect();
         let agent = |run: RunId| {
-            let cell = work.records.started.iter().find(|s| s.run == run).map(|s| &s.cell);
+            let cell = cells.get(&run).copied();
             (flow.cells.iter()).any(|spec| Some(&spec.id) == cell && spec.act.is_none())
         };
         let ran = ran(work, &agent, now);

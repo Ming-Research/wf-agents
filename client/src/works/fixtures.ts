@@ -552,6 +552,7 @@ class History {
         waits: o.waits ?? [],
         spent: runs.reduce((s, r) => add(s, r.spent), nothing()),
         last: this.steps.length > 0 ? this.time : null,
+        bar: barOf(this.steps, this.time),
         level: '2',
         cellLevel: agentAt ? '2' : null,
       },
@@ -573,6 +574,38 @@ class History {
 
 /// The item of a made-up work as it was added, at level 2 and depending on nothing, and changed since in nothing.
 const firstOf = (title: string): ItemHistory => ({ first: { title, level: '2', dependsOn: [] }, changes: [] });
+
+/// How many equal cells a work's bar is cut into, as the engine cuts it.
+const BAR_CELLS = 96;
+
+/// A made-up work's bar, by the engine's rule (`Summary.bar`) on what ran: a round of an agent's cell is a model's; a
+/// round of an engine cell, and a tool's call from when it was made to when it was done, are the tools'; the one under
+/// way is counted to `now`. What the work waited for between is made up as nothing that says, `.`.
+function barOf(steps: Step[], now: number): string {
+  const agent = new Set(FLOW.cells.filter((c) => c.kind === 'agent').map((c) => c.id));
+  const stretches: [number, number, boolean][] = [];
+  for (const s of steps) {
+    if (s.kind !== 'run') continue;
+    for (const r of s.rounds) stretches.push([r.began, Math.max(r.began, r.ended ?? now), agent.has(s.cell)]);
+    for (const c of s.halts) if (c.what.kind === 'tool') stretches.push([c.made, Math.max(c.made, c.done ?? now), false]);
+  }
+  if (stretches.length === 0) return '';
+  const from = Math.min(...stretches.map(([start]) => start));
+  const until = Math.max(...stretches.map(([, end]) => end));
+  const span = until - from;
+  if (span <= 0) return '';
+  const cells = Array.from({ length: BAR_CELLS }, () => [0, 0]);
+  for (const [a, b, model] of stretches) {
+    const [s, e] = [(a - from) * BAR_CELLS, (b - from) * BAR_CELLS];
+    const first = Math.min(BAR_CELLS - 1, Math.floor(s / span));
+    const last = Math.min(BAR_CELLS - 1, Math.floor(Math.max(0, e - BAR_CELLS) / span));
+    for (let i = first; i <= last; i++) {
+      const lo = span * i;
+      cells[i][model ? 0 : 1] += Math.max(0, Math.min(e, lo + span) - Math.max(s, lo));
+    }
+  }
+  return cells.map(([m, t]) => ((m + t) * 2 < span ? '.' : m >= t ? 'm' : 't')).join('');
+}
 
 /// The content of a plan, a solution or code, long enough to look like one.
 function prose(head: string, lines: string[]): string {

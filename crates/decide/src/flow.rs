@@ -286,6 +286,13 @@ impl Flow {
     pub fn ending(&self) -> &[CellId] {
         &self.ending
     }
+
+    /// Whether a work on the flow never ends by a run: no cell of it ends the work, as none of a project's architect's
+    /// does. The one definition of a work that never ends, by which what it is held to and what the pages show of its
+    /// time and spend are read.
+    pub fn never_ends(&self) -> bool {
+        self.ending.is_empty()
+    }
 }
 
 /// A cell, as far as the walk reads it.

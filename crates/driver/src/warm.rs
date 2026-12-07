@@ -119,7 +119,7 @@ pub fn of_records(
     let decision = decide(&flow.flow, &work.records);
     let stopped = work.records.stopped().is_some();
     // A work whose flow never ends is held to no budget (decision a-work-that-never-ends-is-held-to-no-budget).
-    let budgeted = !flow.flow.ending().is_empty();
+    let budgeted = !flow.flow.never_ends();
     if stopped
         || matches!(decision, Decision::Ended(_) | Decision::Fault(_))
         || (budgeted && over_budget(work, warm, spent))

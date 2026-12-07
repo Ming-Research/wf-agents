@@ -3104,7 +3104,7 @@ impl Driver {
     /// spends is judged from as many past days as the policy judges a line by; with no policy, it is not judged.
     pub fn spent_lately(&self, work: WorkNumber, now: Time) -> Option<history::Lately> {
         let held = self.works.get(&work)?;
-        if !held.flow.flow.ending().is_empty() {
+        if !held.flow.flow.never_ends() {
             return None;
         }
         let least = self.policy.as_ref().map(|policy| policy.samples);
