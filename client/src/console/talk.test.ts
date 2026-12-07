@@ -69,6 +69,26 @@ describe("the window's reads of the talk", () => {
     expect(numbers(held)).toEqual(range(59, 158));
   });
 
+  it("holds as many as the owner's own reads of the pages before made it hold as messages come, and goes back to the most a page holds where the latest page replaces it", () => {
+    const opened = took(null, talkPageOf(talk(200)), 'latest');
+    const read = took(
+      took(opened, talkPageOf(talk(200), { before: 193, count: TALK_MOST }), 'before'),
+      talkPageOf(talk(200), { before: 93, count: 42 }),
+      'before',
+    );
+    expect([numbers(read), read.most]).toEqual([range(51, 200), 150]);
+    // A message comes: it is added at the bottom, and only one goes from the top, past the most the owner's reads made.
+    const next = nextRead(read, 7, 201);
+    if (next === null) throw new Error('nothing is read');
+    const one = took(read, talkPageOf(talk(201), next.asked), next.how);
+    expect([numbers(one), one.most]).toEqual([range(52, 201), 150]);
+    // The latest page in place of what is held, as where more than a page holds came, holds the most a page holds again.
+    const again = took(one, talkPageOf(talk(400)), 'latest');
+    expect(again.most).toBe(TALK_MOST);
+    // So does another item's talk.
+    expect(took(read, { ...talkPageOf(talk(30)), item: 8 }, 'before').most).toBe(TALK_MOST);
+  });
+
   it('adds a page before the oldest held where it ends right below it, and drops one read before what is held was replaced', () => {
     const held = took(null, talkPageOf(talk(30)), 'latest');
     const earlier = talkPageOf(talk(30), { before: 23 });

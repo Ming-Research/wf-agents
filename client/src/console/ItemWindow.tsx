@@ -622,10 +622,10 @@ function ItemView({
   }, [followAsked, mock.followed]);
   // The item's talk with the architect, read a page at a time (`talk.ts`): the latest page as the window opens the item,
   // then what is said in it, only when the number of the talk's latest message changes, added after what is held, the
-  // oldest going from the top past `TALK_MOST`; a page before the oldest held where the owner asks for it, or where `m`
-  // needs it to reach a message the owner has not read. None until it is read, and why where it could not be, with the
-  // latest place of the work then: the read is made again at the work's next change. What the owner said in it from
-  // this window stands under it until a read holds it, by its number.
+  // oldest going from the top past `TALK_MOST`, or past as many as the owner's own reads made it hold; a page before the
+  // oldest held where the owner asks for it, or where `m` needs it to reach a message the owner has not read. None until
+  // it is read, and why where it could not be, with the latest place of the work then: the read is made again at the
+  // work's next change. What the owner said in it from this window stands under it until a read holds it, by its number.
   const [talk, setTalk] = useState<TalkHeld | null>(null);
   const talkNow = useRef(talk);
   useEffect(() => {
