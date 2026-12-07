@@ -106,7 +106,8 @@ fn next(state: &mut u64) -> u64 {
 // states it as written, for each message, whether some later message of the other side read up to it, is taken as the
 // oracle: the store works it out as the furthest `after`, and a count, an oldest or a newest of it that differs shows
 // in a talk it does not look for. 90 messages said by random sides and as having read random lengths, in three items.
-// Fails where `whole` or `standing` says of a message, its count, its first or its last something other than the model.
+// Fails where a page of the whole talk (`part`) or `standing` says of a message, its count, its first or its last
+// something other than the model.
 #[test]
 fn what_is_unanswered_is_what_a_model_that_asks_each_message_whether_the_other_side_read_it_says() {
     let db = Db::new();
@@ -159,12 +160,31 @@ fn what_is_unanswered_is_what_a_model_that_asks_each_message_whether_the_other_s
     for (item, talk) in model.iter().enumerate() {
         let talk = talk.as_slice();
         let whole = talks
-            .whole(ItemNumber(item as u64 + 1))
+            .part(ItemNumber(item as u64 + 1), None, u64::MAX)
             .expect("read")
             .expect("the item is there");
         let seen: Vec<bool> = whole.messages.iter().map(|m| m.answered).collect();
         let wanted: Vec<bool> = (0..talk.len()).map(|m| answered(talk, m)).collect();
         assert_eq!(seen, wanted, "item {}", item + 1);
+        // Read a page of 8 at a time from the latest back, the talk is the same, each page marked as the whole is.
+        let mut paged = Vec::new();
+        let mut before = None;
+        loop {
+            let page = talks
+                .part(ItemNumber(item as u64 + 1), before, 8)
+                .expect("read")
+                .expect("the item is there");
+            assert_eq!(page.latest, talk.len() as u64, "item {}", item + 1);
+            assert!(page.messages.len() <= 8);
+            let Some(first) = page.messages.first() else {
+                break;
+            };
+            before = Some(first.n);
+            let mut earlier = page.messages;
+            earlier.extend(paged);
+            paged = earlier;
+        }
+        assert_eq!(paged, whole.messages, "item {}", item + 1);
         let of = |who: Who| -> Option<Unanswered> {
             let open: Vec<u64> = (0..talk.len())
                 .filter(|m| talk[*m].0 == who && !answered(talk, *m))
@@ -234,11 +254,14 @@ fn the_talks_are_read_while_the_store_adds_items_and_keeps_messages() {
         writing.join().expect("the items and messages are kept");
         reading.join().expect("the talks are read");
     });
-    let whole = talks.whole(ItemNumber(1)).expect("read").expect("the item is there");
+    let whole = talks
+        .part(ItemNumber(1), None, u64::MAX)
+        .expect("read")
+        .expect("the item is there");
     assert_eq!(whole.messages.len(), 20);
     assert_eq!(talks.listed().expect("listed").len(), 1);
     assert!(
-        talks.whole(ItemNumber(21)).expect("read").is_some(),
+        talks.part(ItemNumber(21), None, u64::MAX).expect("read").is_some(),
         "an item added while the talks were read is not there"
     );
 }
@@ -304,7 +327,10 @@ fn a_file_before_the_merges_outside_or_the_places_of_messages_is_migrated_with_e
             assert_eq!(store.load(WorkNumber(3)), Ok(placed));
         }
         let talks = Talks::open(&old.path).expect("the talks open");
-        let whole = talks.whole(ItemNumber(1)).expect("read").expect("the item is there");
+        let whole = talks
+            .part(ItemNumber(1), None, u64::MAX)
+            .expect("read")
+            .expect("the item is there");
         let said: Vec<(u64, Who, &str)> = (whole.messages.iter()).map(|m| (m.n, m.who, m.text.as_str())).collect();
         assert_eq!(
             said,

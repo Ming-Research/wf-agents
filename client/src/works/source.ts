@@ -38,6 +38,7 @@ import type {
   Said,
   SystemPage,
   TalkAdded,
+  TalkAsked,
   TalkPage,
   ToldPage,
   VersionPage,
@@ -69,9 +70,9 @@ export interface Source {
   /// What the owner does to a work: words said answer with the cell the engine gave them to, every other act with
   /// nothing.
   act(work: number, what: Act): Promise<Said | null>;
-  /// The item's talk between the owner and the architect, whole; and what is said in it, which answers with the number
-  /// it was given there.
-  loadTalk(item: number): Promise<TalkPage>;
+  /// A page of the item's talk between the owner and the architect; and what is said in it, which answers with the
+  /// number it was given there.
+  loadTalk(item: number, asked?: TalkAsked): Promise<TalkPage>;
   sayInTalk(item: number, said: NewTalkMessage): Promise<TalkAdded | null>;
   /// How the engine stands as a whole, and the works paused together; a source that has no engine has neither.
   loadEngine?(): Promise<Engine>;
@@ -171,12 +172,12 @@ export const fixturesOf = (projects: number | null, states = false): Source => (
     console.info(`works/${work}/acts`, what);
     return null;
   },
-  loadTalk: async (item) => {
+  loadTalk: async (item, asked) => {
     if (states && (await stateItems()).some((i) => i.number === item)) {
-      return (await statesSource()).loadTalk(item);
+      return (await statesSource()).loadTalk(item, asked);
     }
     // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
-    return (await import('./fixtures')).fixtureTalk(item, projects ?? undefined);
+    return (await import('./fixtures')).fixtureTalk(item, projects ?? undefined, asked);
   },
   // What is said is only logged, as an act is, and given the number after the last one read, which no read holds.
   sayInTalk: async (item, said) => {

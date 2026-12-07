@@ -386,9 +386,9 @@ fn standing(engine: &Engine) -> String {
     format!("{paused}; {}.", slots_said(&engine.slots))
 }
 
-/// The most items `list` gives in one answer, the most pull requests `pulls` gives in one, and the most entries of a part
-/// of a work `show` gives alone.
-const LISTED: usize = 100;
+/// The most items `list` gives in one answer, the most pull requests `pulls` gives in one, the most entries of a part
+/// of a work `show` gives alone, and the most items `talks` gives.
+pub(crate) const LISTED: usize = 100;
 
 /// What a message says, from the words given or from a file, one of them; what it is called where it is neither.
 pub fn words_of(text: Option<String>, file: Option<&std::path::Path>, what: &str) -> Result<String, String> {

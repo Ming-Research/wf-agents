@@ -17,7 +17,8 @@
 // Discuss; and last, each block the owner may write that keeps the work from going on, drawn as such a question is, its
 // values the options, with a button that writes the one picked), what each section the engine says is new to the owner holds on the ground of what is new, the word New by
 // its title; under the body, Architect, the item's talk with the architect, which no agent is given: its messages, the
-// owner's and the architect's, and a box to say something to the architect, which keeps what is typed until the engine
+// owner's and the architect's, a page of the latest first and the earlier a press away, and a box to say something to
+// the architect, which keeps what is typed until the engine
 // takes it, saying it follows the item; and under it Agents, the messages of the owner and the work's cells: the
 // owner's and the replies, what the owner said from the window standing under them until a read of the work brings
 // it, and a box to write one to a line of the work's flow, picked above it among those on which the engine has a cell
@@ -88,7 +89,9 @@ import {
   type Speaking,
   type SpokenTo,
   type Summary,
+  TALK_PAGE,
   type TalkAdded,
+  type TalkAsked,
   type TalkMessage,
   type TalkPage,
   type WorkPage,
@@ -151,6 +154,7 @@ import {
   type Ruling,
   workTierOf,
 } from './real';
+import { answeredNow, nextRead, reachBack, type TalkHeld, took } from './talk';
 import { barOf, barSpans, TimeTrack } from './track';
 import {
   type Body,
@@ -350,9 +354,9 @@ export type ItemPanelProps = {
   act: (work: number, what: Act) => Promise<unknown>;
   /// Reads the content of a version of a block of its work, for its body and messages.
   loadVersion?: LoadVersion;
-  /// Reads the item's talk with the architect, whole; and says something in it, which answers with the number it was
+  /// Reads a page of the item's talk with the architect; and says something in it, which answers with the number it was
   /// given there.
-  loadTalk: (item: number) => Promise<TalkPage>;
+  loadTalk: (item: number, asked?: TalkAsked) => Promise<TalkPage>;
   sayInTalk: (item: number, said: NewTalkMessage) => Promise<TalkAdded | null>;
   /// Whether the window is out, which lets F follow the item.
   open?: boolean;
@@ -401,19 +405,25 @@ const replyKey = (r: { block: string; version: number }): string => `${r.block}/
 /// architect, which m and M walk. What is new in the card is lit but not walked.
 const UNREAD_MESSAGE = '[data-unread]';
 
-/// What of the page shows an element drawn in the window: the nearest ancestor that scrolls, that is, whose content is
-/// taller than it and which scrolls it, else the page's own view, each cut to the screen. The window stands in the
-/// console's panel, which scrolls it, and on a work's page, where the page does.
-function viewOf(el: HTMLElement): { top: number; bottom: number } {
-  const screen = { top: 0, bottom: window.innerHeight };
+/// The nearest ancestor of an element drawn in the window that scrolls it, that is, whose content is taller than it and
+/// which scrolls it; none where the page's own view does. The window stands in the console's panel, which scrolls it,
+/// and on a work's page, where the page does.
+function scrollerOf(el: HTMLElement): HTMLElement | null {
   for (let up = el.parentElement; up !== null; up = up.parentElement) {
     const flow = getComputedStyle(up).overflowY;
-    if ((flow === 'auto' || flow === 'scroll') && up.scrollHeight > up.clientHeight) {
-      const box = up.getBoundingClientRect();
-      return { top: Math.max(box.top, screen.top), bottom: Math.min(box.bottom, screen.bottom) };
-    }
+    if ((flow === 'auto' || flow === 'scroll') && up.scrollHeight > up.clientHeight) return up;
   }
-  return screen;
+  return null;
+}
+
+/// What of the page shows an element drawn in the window: what scrolls it (`scrollerOf`), else the page's own view,
+/// each cut to the screen.
+function viewOf(el: HTMLElement): { top: number; bottom: number } {
+  const screen = { top: 0, bottom: window.innerHeight };
+  const up = scrollerOf(el);
+  if (up === null) return screen;
+  const box = up.getBoundingClientRect();
+  return { top: Math.max(box.top, screen.top), bottom: Math.min(box.bottom, screen.bottom) };
 }
 
 /// The stops of a work as the window draws them, in its order from the top: each card of what the work waits on the
@@ -598,21 +608,29 @@ function ItemView({
   useEffect(() => {
     if (followAsked === mock.followed) setFollowAsked(null);
   }, [followAsked, mock.followed]);
-  // The item's talk with the architect, read as the window opens the item and again each time the item's work has a
-  // new latest place, which each message said in the talk is: none until it is read, and why where it could not be.
-  // What the owner said in it from this window stands under it until a read holds it, by its number.
-  const [talk, setTalk] = useState<TalkMessage[] | null>(null);
+  // The item's talk with the architect, read a page at a time (`talk.ts`): the latest page as the window opens the item,
+  // and again only when the number of the talk's latest message changes, which each message said in it does; a page
+  // before the oldest held where the owner asks for it, or where `m` needs it to reach a message the owner has not read.
+  // None until it is read, and why where it could not be. What the owner said in it from this window stands under it
+  // until a read holds it, by its number.
+  const [talk, setTalk] = useState<TalkHeld | null>(null);
+  const talkNow = useRef(talk);
+  useEffect(() => {
+    talkNow.current = talk;
+  });
   const [talkFailed, setTalkFailed] = useState<string | null>(null);
   const [talkSaid, setTalkSaid] = useState<TalkMessage[]>([]);
-  // default: an item not read yet has seen nothing, so its latest is the work's own or 0.
-  const latest = Math.max(read?.summary.seen ?? 0, work.seen ?? 0);
+  // default: an item not read yet, or made-up data that says no number, has said nothing in its talk, so 0.
+  const talked = Math.max(read?.summary.talked ?? 0, work.talked ?? 0);
   useEffect(() => {
+    const next = nextRead(talkNow.current, item.number, talked);
+    if (next === null) return;
     let alive = true;
-    // default: the failure of the read is said by `setTalkFailed`, and no talk is shown in its place.
-    loadTalk(item.number).then(
+    // default: the failure of the read is said by `setTalkFailed`, and the talk held stays as it was.
+    loadTalk(item.number, next.asked).then(
       (t) => {
         if (!alive) return;
-        setTalk(t.messages);
+        setTalk((was) => took(was, t, next.how));
         setTalkSaid((was) => was.filter((m) => !t.messages.some((x) => x.n === m.n)));
         setTalkFailed(null);
       },
@@ -621,10 +639,16 @@ function ItemView({
     return () => {
       alive = false;
     };
-  }, [loadTalk, item.number, latest]);
-  const talkShown =
-    talk === null ? talkSaid : [...talk, ...talkSaid.filter((m) => !talk.some((x) => x.n === m.n))];
-  const talkRead = talk !== null || talkFailed !== null;
+  }, [loadTalk, item.number, talked]);
+  // The talk held of this item, each message marked answered as the latest read says.
+  const talkHere = talk !== null && talk.item === item.number ? talk : null;
+  const talkHeld = talkHere === null ? [] : talkHere.messages.map((m) => answeredNow(m, talkHere.answered));
+  const talkShown = [...talkHeld, ...talkSaid.filter((m) => !talkHeld.some((x) => x.n === m.n))];
+  // default: a talk not read yet counts what the owner said in it from this window.
+  const talkCount = Math.max(talkHere?.latest ?? 0, talkShown.at(-1)?.n ?? 0);
+  // default: a talk not read yet has nothing before the oldest held.
+  const talkOldest = talkHere?.messages[0]?.n ?? null;
+  const talkRead = talkHere !== null || talkFailed !== null;
   // The window is drawn once the body and the talk are read, or could not be: until then it is not as the owner reads it.
   const drawn = (bodyRead || bodyFailed !== null) && talkRead;
   const drawnTold = useRef(onDrawn);
@@ -677,6 +701,39 @@ function ItemView({
   const box = useRef<HTMLTextAreaElement>(null);
   const agents = useRef<HTMLElement>(null);
   const talkSection = useRef<HTMLElement>(null);
+  // Reads the page of the talk before the oldest message held, of this many messages; the oldest drawn stays where it
+  // stands on the screen once the page is drawn above it (principle owner-keeps-their-place).
+  const talkAnchor = useRef<{ n: number; top: number } | null>(null);
+  const talkBefore = useCallback(
+    (count: number) => {
+      const held = talkNow.current;
+      const oldest = held !== null && held.item === item.number ? held.messages[0]?.n : undefined;
+      if (oldest === undefined || oldest <= 1) return;
+      const drawn = inner.current?.querySelector<HTMLElement>(`[data-talk="${oldest}"]`);
+      talkAnchor.current = drawn == null ? null : { n: oldest, top: drawn.getBoundingClientRect().top };
+      // default: the failure of the read is said by `setTalkFailed`, and the talk held stays as it was.
+      loadTalk(item.number, { before: oldest, count }).then(
+        (t) => {
+          setTalk((was) => took(was, t, 'before'));
+          setTalkFailed(null);
+        },
+        (e: unknown) => setTalkFailed(refusal(e)),
+      );
+    },
+    [loadTalk, item.number],
+  );
+  useLayoutEffect(() => {
+    const anchor = talkAnchor.current;
+    if (anchor === null || talkOldest === null || talkOldest >= anchor.n) return;
+    talkAnchor.current = null;
+    const drawn = inner.current?.querySelector<HTMLElement>(`[data-talk="${anchor.n}"]`);
+    if (drawn == null) return;
+    const moved = drawn.getBoundingClientRect().top - anchor.top;
+    if (moved === 0) return;
+    const scroller = scrollerOf(drawn);
+    if (scroller === null) window.scrollBy(0, moved);
+    else scroller.scrollTop += moved;
+  }, [talkOldest]);
   useEffect(() => {
     if (discussed === 0) return;
     const head = agents.current?.querySelector<HTMLButtonElement>('.cw-fold-head[aria-expanded="false"]');
@@ -909,6 +966,12 @@ function ItemView({
   const [redrawn, setRedrawn] = useState(0);
   const unreadReplies = unread.filter((r) => r.kind === 'reply').length;
   const unreadTalk = unread.filter((r) => r.kind === 'talk').length;
+  // The page before the oldest message of the talk held that the walk needs, to reach a message of the architect's the
+  // owner has not read that is older: none where every one is held.
+  const talkReach = reachBack(talkHere, unread.flatMap((r) => (r.kind === 'talk' ? [r.n] : [])));
+  const reachBefore = talkReach === null ? null : talkReach.before;
+  const reachCount = talkReach === null ? 0 : talkReach.count;
+  const reached = useRef<number | null>(null);
   useEffect(() => {
     if (area === undefined || shownArea.current === area.seq) return;
     if (tab !== 'item') {
@@ -928,6 +991,15 @@ function ItemView({
       opened.current = area.seq;
       folded.forEach((head) => head.click());
       setRedrawn((n) => n + 1);
+      return;
+    }
+    // A message of the architect's the owner has not read that is older than the oldest held is read first, a page
+    // before the oldest at a time, so that m and M reach every one the blue number counts.
+    if (reachBefore !== null && talkFailed === null) {
+      if (reached.current !== reachBefore) {
+        reached.current = reachBefore;
+        talkBefore(reachCount);
+      }
       return;
     }
     // default: no element yet has no unread messages.
@@ -951,7 +1023,22 @@ function ItemView({
     const view = viewOf(to);
     to.scrollIntoView({ block: to.getBoundingClientRect().height > view.bottom - view.top ? 'start' : 'center' });
     onArea?.(true);
-  }, [area, tab, chosenTab, setOwnTab, bodyRead, talkRead, unreadReplies, unreadTalk, redrawn, onArea]);
+  }, [
+    area,
+    tab,
+    chosenTab,
+    setOwnTab,
+    bodyRead,
+    talkRead,
+    unreadReplies,
+    unreadTalk,
+    redrawn,
+    onArea,
+    reachBefore,
+    reachCount,
+    talkFailed,
+    talkBefore,
+  ]);
   // The sections of text the card of the version the work runs on names: as read, or, until the body is read, each with
   // nothing in it yet.
   const sections: BodySection[] = bodyRead
@@ -1168,7 +1255,11 @@ function ItemView({
       section={talkSection}
       {...folds(WINDOW_SECTIONS.talk, shut.talk)}
       messages={talkShown}
-      read={talk !== null}
+      count={talkCount}
+      // default: a talk not read yet has nothing before the oldest held.
+      earlier={(talkOldest ?? 1) - 1}
+      onEarlier={() => talkBefore(TALK_PAGE)}
+      read={talkHere !== null}
       failed={talkFailed}
       isUnread={(m) => m.from === 'architect' && talkIsUnread(unread, m.n)}
       followed={followed}
@@ -2486,16 +2577,22 @@ const talkDraftKey = (item: number) => `wf-agents.console-talk.${item}`;
 /// each message a block across the window, its writer and when on its first line, the owner's on the accent's tint
 /// with a clock until the architect has answered it, then a tick; the architect's as a cell's reply is, on the ground
 /// of what is unread with the word Unread after its writer while the engine says it is unread, with a clock until the
-/// owner marks it read, a click on the mark turning it either way, then a tick. Under them, the box to say something to
-/// the architect (`TalkBox`).
-function Talk({ section, shut, onTurn, messages, read, failed, isUnread, followed, mark, children }: {
+/// owner marks it read, a click on the mark turning it either way, then a tick. The fold counts every message of the
+/// talk; above the oldest held, a button reads the page before it. Under them, the box to say something to the architect
+/// (`TalkBox`).
+function Talk({ section, shut, onTurn, messages, count, earlier, onEarlier, read, failed, isUnread, followed, mark, children }: {
   /// The section's element, for the one that opens it where the owner is taken to a message in it.
   section: RefObject<HTMLElement | null>;
   /// Whether it is drawn folded at first, and what is told of each press of its head (`Fold`).
   shut: boolean;
   onTurn: (open: boolean) => void;
-  /// In the order they were said.
+  /// Those held, in the order they were said.
   messages: TalkMessage[];
+  /// How many messages the talk holds, those not held among them.
+  count: number;
+  /// How many were said before the oldest held, which a press reads a page at a time.
+  earlier: number;
+  onEarlier: () => void;
   /// Whether the talk was read; and why it could not be, where it could not.
   read: boolean;
   failed: string | null;
@@ -2508,12 +2605,17 @@ function Talk({ section, shut, onTurn, messages, read, failed, isUnread, followe
   children: ReactNode;
 }) {
   return (
-    <Fold title={WINDOW_SECTIONS.talk} count={messages.length} section={section} shut={shut} onTurn={onTurn}>
+    <Fold title={WINDOW_SECTIONS.talk} count={count} section={section} shut={shut} onTurn={onTurn}>
       {failed !== null ? (
         <p className="failed small">{TALK_WORDS.unreadable(failed)}</p>
       ) : !read && messages.length === 0 ? (
         <p className="muted">{TALK_WORDS.reading}</p>
       ) : null}
+      {earlier > 0 && (
+        <button type="button" className="link small cw-earlier-above" onClick={onEarlier}>
+          {PART_WORDS.earlier(Math.min(TALK_PAGE, earlier))}
+        </button>
+      )}
       {messages.map((m) => {
         const unreadNow = isUnread(m);
         return (

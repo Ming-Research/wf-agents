@@ -1065,6 +1065,12 @@
   margin-top: var(--space-8);
 }
 
+/* Above the oldest message of a talk held, the button that reads the page before it, as far from the first message as
+   the button under a list is from its last row. */
+.cw-earlier-above {
+  margin-bottom: var(--space-8);
+}
+
 /* Under a datum's section, the version shown, who wrote it and when, and the button for its earlier versions; then
    those versions, each as a message is. A part after it stands as far from it as one part from another. */
 .cw-earlier {

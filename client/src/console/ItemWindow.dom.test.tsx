@@ -14,6 +14,7 @@ import {
   CANCELLED_WHY,
   MESSAGE_BOX,
   NEW_WORD,
+  PART_WORDS,
   NO_LEVEL,
   REMARK_WORDS,
   REPLY_READ,
@@ -36,6 +37,7 @@ import type {
   Speaking,
   Step,
   TalkAdded,
+  TalkAsked,
   TalkMessage,
   TalkPage,
   Version,
@@ -46,6 +48,7 @@ import type {
 import type { Block, Flow } from '../api';
 import { FLOW, fixtureItems } from './fixtures';
 import { ItemPanel, type PageState } from './ItemWindow';
+import { pageOf, talkOf } from './talk';
 
 let root: Root | undefined;
 let container: HTMLElement;
@@ -127,15 +130,17 @@ const answered =
     return Promise.resolve(answer);
   };
 
-/// An item's talk with the architect that holds these messages, as the engine gives it; what the owner says in it is
-/// kept in `said`, each answered with the number after the last, or held until the test lets it go where `held`.
+/// An item's talk with the architect that holds these messages, a page of it read as the engine gives it; what the owner
+/// says in it is kept in `said`, each answered with the number after the last, or held until the test lets it go where
+/// `held`.
 function talking(messages: TalkMessage[] = [], held = false) {
   const said: [number, NewTalkMessage][] = [];
   const answers: { yes: () => void; no: (why: string) => void }[] = [];
   return {
     said,
     answers,
-    loadTalk: (item: number): Promise<TalkPage> => Promise.resolve({ item, title: '', project: null, messages }),
+    loadTalk: (item: number, asked?: TalkAsked): Promise<TalkPage> =>
+      Promise.resolve(pageOf(talkOf(item, '', null, messages), asked)),
     sayInTalk: (item: number, m: NewTalkMessage): Promise<TalkAdded> => {
       said.push([item, m]);
       const n = { n: messages.length + said.length };
@@ -2149,24 +2154,112 @@ describe('the talk with the architect in the window', () => {
     expect(architect(failed.el).querySelector('textarea')).not.toBeNull();
   });
 
-  it('reads the talk again each time the work has a new latest place, as each message said in it is, and not otherwise', async () => {
+  it('reads the talk again only when the number of its latest message changes, and not for any other entry of the work', async () => {
     let reads = 0;
     const counting: Talking = {
       ...talking(TALK),
-      loadTalk: (item) => {
+      loadTalk: (item, asked) => {
         reads += 1;
-        return talking(reads === 1 ? TALK.slice(0, 2) : TALK).loadTalk(item);
+        return talking(reads === 1 ? TALK.slice(0, 2) : TALK).loadTalk(item, asked);
       },
     };
     const { el, render, item } = await talkPanel({ talk: counting });
     expect(talkMessages(el)).toHaveLength(2);
     render(item);
     await act(async () => undefined);
-    expect(reads).toBe(1);
+    // A new entry of the work that is no message of the talk reads nothing.
     render({ ...item, work: { ...item.work, seen: 31 } });
+    await act(async () => undefined);
+    expect(reads).toBe(1);
+    render({ ...item, work: { ...item.work, seen: 32, talked: 3 } });
     await act(async () => undefined);
     expect(reads).toBe(2);
     expect(talkMessages(el)).toHaveLength(3);
+  });
+
+  /// A talk of this many messages, the owner's odd and the architect's even, each said a minute after the one before
+  /// and having read it.
+  const long = (count: number): TalkMessage[] =>
+    Array.from({ length: count }, (_, i) => ({
+      n: i + 1,
+      at: Date.now() - (count - i) * MIN,
+      from: i % 2 === 0 ? ('owner' as const) : ('architect' as const),
+      after: i,
+      text: `message ${i + 1}`,
+      answered: false,
+    }));
+  /// The numbers of the messages of the talk the window draws, in order.
+  const drawnNumbers = (el: HTMLElement) => talkMessages(el).map((m) => Number(m.getAttribute('data-talk')));
+  const numbers = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+  it('draws the latest page of a long talk, counts every message, and reads the page before the oldest drawn at a press', async () => {
+    const asked: (TalkAsked | undefined)[] = [];
+    const t: Talking = {
+      ...talking(long(30)),
+      loadTalk: (item, a) => {
+        asked.push(a);
+        return talking(long(30)).loadTalk(item, a);
+      },
+    };
+    const { el } = await talkPanel({ talk: t });
+    expect(drawnNumbers(el)).toEqual(numbers(23, 30));
+    expect(text(el, '.drawer-body > .cw-fold > .cw-fold-head')[0]).toBe('Architect 30');
+    await act(async () => button(architect(el), PART_WORDS.earlier(8)).click());
+    expect(drawnNumbers(el)).toEqual(numbers(15, 30));
+    expect(asked).toEqual([{ count: 8 }, { before: 23, count: 8 }]);
+    // The last page before the first holds what is left, and then no button stands.
+    await act(async () => button(architect(el), PART_WORDS.earlier(8)).click());
+    await act(async () => button(architect(el), PART_WORDS.earlier(6)).click());
+    expect(drawnNumbers(el)).toEqual(numbers(1, 30));
+    expect(button(architect(el), PART_WORDS.earlier(8))).toBeUndefined();
+    // Each message is marked answered as the latest read says: the architect read up to 29, the owner up to 28.
+    expect(marks(el).slice(-3)).toEqual([REPLY_READ.read, TALK_WORDS.answered, REPLY_READ.read]);
+  });
+
+  it('replaces the latest page as messages come while the owner holds no earlier one, adds what came after the newest held where the owner does, and leaves no gap', async () => {
+    let talk = long(10);
+    let reads = 0;
+    const t: Talking = {
+      ...talking(),
+      loadTalk: (item, asked) => {
+        reads += 1;
+        return talking(talk).loadTalk(item, asked);
+      },
+    };
+    const { el, render, item } = await talkPanel({ talk: t });
+    expect(drawnNumbers(el)).toEqual(numbers(3, 10));
+    // Twenty more came between two reads: the latest page is drawn in place of the one held, which holds no more.
+    talk = long(30);
+    render({ ...item, work: { ...item.work, talked: 30 } });
+    await act(async () => undefined);
+    expect(drawnNumbers(el)).toEqual(numbers(23, 30));
+    // The owner reads the page before: ten more that come are added after the newest held, with no gap.
+    await act(async () => button(architect(el), PART_WORDS.earlier(8)).click());
+    talk = long(40);
+    render({ ...item, work: { ...item.work, talked: 40 } });
+    await act(async () => undefined);
+    expect(drawnNumbers(el)).toEqual(numbers(15, 40));
+    // More than a page holds came: the latest page is drawn again, rather than a gap left.
+    talk = long(200);
+    render({ ...item, work: { ...item.work, talked: 200 } });
+    await act(async () => undefined);
+    expect(drawnNumbers(el)).toEqual(numbers(193, 200));
+    expect(reads).toBe(5);
+  });
+
+  it('reads the pages before the oldest drawn until m reaches a message of the architect the owner has not read', async () => {
+    const scrolled: string[] = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolled.push(this.getAttribute('data-talk') ?? '');
+    });
+    const told: boolean[] = [];
+    const { el, render, item } = await talkPanel({ unread: [{ kind: 'talk', n: 4 }], talk: talking(long(30)), told });
+    expect(drawnNumbers(el)).toEqual(numbers(23, 30));
+    render(item, { way: 1, begin: true, seq: 1 });
+    for (let i = 0; i < 4; i++) await act(async () => undefined);
+    expect(drawnNumbers(el)).toEqual(numbers(4, 30));
+    expect(scrolled).toEqual(['4']);
+    expect(told).toEqual([true]);
   });
 
   it('brings a message of the architect not read into view as m walks, opening the section where the owner folded it', async () => {

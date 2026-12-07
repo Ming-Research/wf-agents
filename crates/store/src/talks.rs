@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use work::Time;
 
 pub use work::talk::Who;
@@ -92,13 +92,38 @@ pub struct TalkListed {
     pub project: Option<String>,
 }
 
-/// An item's talk, whole, with the item's title as it stands and the project it belongs to.
+/// A page of an item's talk, with the item's title as it stands and the project it belongs to: the messages asked for,
+/// how many the talk holds and how far each side's messages are answered, so that a page read earlier can be marked
+/// answered by a later one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Talk {
     pub item: ItemNumber,
     pub title: String,
     pub project: Option<String>,
+    /// The number of the talk's latest message, which is how many it holds, the messages being numbered from one with
+    /// no gap; none, 0.
+    pub latest: u64,
+    pub answered: Answered,
+    /// The messages asked for, in the order they were said.
     pub messages: Vec<Message>,
+}
+
+/// How far each side's messages are answered: those numbered this or lower, as the other side had read the talk at the
+/// furthest; none, 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Answered {
+    pub owner: u64,
+    pub architect: u64,
+}
+
+impl Answered {
+    /// How far the messages of this side are answered.
+    pub fn of(&self, who: Who) -> u64 {
+        match who {
+            Who::Owner => self.owner,
+            Who::Architect => self.architect,
+        }
+    }
 }
 
 /// The talks of the installation's items, read through connections of their own to the store's file.
@@ -107,27 +132,55 @@ pub struct Talks {
     path: PathBuf,
 }
 
-/// A row of the table: the message's number, when it was said, who said it and how far it had read.
-type Row = (u64, Time, Who, u64);
+/// The items that have a talk, in the order of their numbers: from the lowest, each next one found in the table's index
+/// of items, so that no message is read.
+const TALKED_ITEMS: &str = "WITH RECURSIVE talked(item) AS (
+    SELECT MIN(item) FROM item_talk
+    UNION ALL
+    SELECT (SELECT MIN(item) FROM item_talk WHERE item > talked.item) FROM talked WHERE talked.item IS NOT NULL
+) SELECT item FROM talked WHERE item IS NOT NULL";
 
-/// How far into the talk the other side's messages had read, the furthest of them: the messages of this side numbered
-/// this or lower are answered, and none is where the other side has said nothing.
-fn covered(rows: &[Row], who: Who) -> u64 {
-    (rows.iter())
-        .filter(|(_, _, by, _)| *by == who.other())
-        .map(|(_, _, _, after)| *after)
-        .max()
-        // default: where the other side has said nothing, no message is answered, so 0; the doc says so.
-        .unwrap_or(0)
+/// The item's latest message: its number, when it was said and who said it.
+const LATEST: &str = "SELECT n, at, who FROM item_talk WHERE item = ?1 ORDER BY n DESC LIMIT 1";
+
+/// How far into the item's talk one side's messages had read, the furthest of them, by the index of what each side
+/// read (`item_talk_read`): none where the side said nothing.
+const FURTHEST: &str = "SELECT MAX(after) FROM item_talk WHERE item = ?1 AND who = ?2";
+
+/// The item's messages numbered past this, in the order they were said: what is said after the furthest read of a side.
+const AFTER: &str = "SELECT n, at, who FROM item_talk WHERE item = ?1 AND n > ?2 ORDER BY n";
+
+/// The latest messages of the item numbered below this, at most so many, the latest first.
+const PAGE: &str = "SELECT n, at, who, after, text FROM item_talk WHERE item = ?1 AND n < ?2 ORDER BY n DESC LIMIT ?3";
+
+/// A number as SQLite takes it: one past the largest SQLite holds is taken as that largest, which no message's number
+/// reaches.
+fn sql(n: u64) -> i64 {
+    // default: a number past SQLite's largest is taken as the largest, which no message is numbered at or past.
+    i64::try_from(n).unwrap_or(i64::MAX)
 }
 
-/// The messages of one side that the other has not answered: those numbered higher than the furthest any of the
-/// other's messages had read.
-fn unanswered(rows: &[Row], who: Who) -> Option<Unanswered> {
-    let answered = covered(rows, who);
-    let said: Vec<Time> = (rows.iter())
-        .filter(|(n, _, by, _)| *by == who && *n > answered)
-        .map(|(_, at, _, _)| *at)
+/// How far into the item's talk the messages of this side had read, the furthest of them; none, 0.
+fn furthest(db: &Connection, item: u64, who: Who) -> Result<u64, Fault> {
+    let read: Option<u64> = db.query_row(FURTHEST, params![sql(item), kept(who)], |row| row.get(0))?;
+    // default: where the side has said nothing it has read nothing, so 0; the doc says so.
+    Ok(read.unwrap_or(0))
+}
+
+/// How far each side's messages in the item's talk are answered.
+fn answered(db: &Connection, item: u64) -> Result<Answered, Fault> {
+    Ok(Answered {
+        owner: furthest(db, item, Who::Architect)?,
+        architect: furthest(db, item, Who::Owner)?,
+    })
+}
+
+/// The messages of one side that the other has not answered, out of the messages said after the furthest read of
+/// either side: those of this side numbered past how far they are answered.
+fn unanswered(after: &[(u64, Time, Who)], who: Who, answered: u64) -> Option<Unanswered> {
+    let said: Vec<Time> = (after.iter())
+        .filter(|(n, _, by)| *by == who && *n > answered)
+        .map(|(_, at, _)| *at)
         .collect();
     Some(Unanswered {
         count: said.len() as u64,
@@ -136,35 +189,46 @@ fn unanswered(rows: &[Row], who: Who) -> Option<Unanswered> {
     })
 }
 
-/// How a talk of these messages, the first being the oldest, stands.
-fn standing_of(item: ItemNumber, rows: &[Row]) -> Option<TalkStanding> {
-    let last = rows.last()?;
-    Some(TalkStanding {
-        item,
-        messages: rows.len() as u64,
-        last_at: last.1,
-        last_who: last.2,
-        owner: unanswered(rows, Who::Owner),
-        architect: unanswered(rows, Who::Architect),
-    })
+/// How the item's talk stands, none where it has no message: read from its latest message, how far each side had read
+/// and the messages said after the nearer of the two, so that no message both sides had read is read.
+fn standing_at(db: &Connection, item: u64) -> Result<Option<TalkStanding>, Fault> {
+    let latest = db
+        .query_row(LATEST, params![sql(item)], |row| {
+            Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?, row.get::<_, String>(2)?))
+        })
+        .optional()?;
+    let Some((n, at, who)) = latest else {
+        return Ok(None);
+    };
+    let answered = answered(db, item)?;
+    let mut query = db.prepare(AFTER)?;
+    let rows = query.query_map(params![sql(item), sql(answered.owner.min(answered.architect))], |row| {
+        Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?, row.get::<_, String>(2)?))
+    })?;
+    let mut after = Vec::new();
+    for row in rows {
+        let (n, at, who) = row?;
+        after.push((n, Time(at), who_of(&who)?));
+    }
+    Ok(Some(TalkStanding {
+        item: ItemNumber(item),
+        messages: n,
+        last_at: Time(at),
+        last_who: who_of(&who)?,
+        owner: unanswered(&after, Who::Owner, answered.owner),
+        architect: unanswered(&after, Who::Architect, answered.architect),
+    }))
 }
 
-/// Every row of the table, the messages of each item in the order they were said.
-fn rows(db: &Connection) -> Result<BTreeMap<u64, Vec<Row>>, Fault> {
-    let mut found: BTreeMap<u64, Vec<Row>> = BTreeMap::new();
-    let mut query = db.prepare("SELECT item, n, at, who, after FROM item_talk ORDER BY item, n")?;
-    let rows = query.query_map([], |row| {
-        Ok((
-            row.get::<_, u64>(0)?,
-            row.get::<_, u64>(1)?,
-            row.get::<_, u64>(2)?,
-            row.get::<_, String>(3)?,
-            row.get::<_, u64>(4)?,
-        ))
-    })?;
-    for row in rows {
-        let (item, n, at, who, after) = row?;
-        found.entry(item).or_default().push((n, Time(at), who_of(&who)?, after));
+/// How each item's talk stands, for the items that have one, in the order of their numbers.
+fn standings(db: &Connection) -> Result<Vec<TalkStanding>, Fault> {
+    let mut query = db.prepare(TALKED_ITEMS)?;
+    let items = query.query_map([], |row| row.get::<_, u64>(0))?;
+    let mut found = Vec::new();
+    for item in items {
+        if let Some(standing) = standing_at(db, item?)? {
+            found.push(standing);
+        }
     }
     Ok(found)
 }
@@ -188,34 +252,29 @@ impl Talks {
 
     /// How each item's talk stands, for the items that have one, in the order of their numbers.
     pub fn standing(&self) -> Result<Vec<TalkStanding>, Fault> {
-        let db = self.connect()?;
-        Ok(rows(&db)?
-            .into_iter()
-            .filter_map(|(item, rows)| standing_of(ItemNumber(item), &rows))
-            .collect())
+        standings(&self.connect()?)
     }
 
     /// How each item's talk stands, with the item's title and project, for the items that have one, in the order of
     /// their numbers. Only the rows of the items that have a talk are read of the items.
     pub fn listed(&self) -> Result<Vec<TalkListed>, Fault> {
         let db = self.connect()?;
-        let talks = rows(&db)?;
-        let numbers: Vec<u64> = talks.keys().copied().collect();
+        let talks = standings(&db)?;
+        let numbers: Vec<u64> = talks.iter().map(|standing| standing.item.0).collect();
         let items: BTreeMap<ItemNumber, (String, Option<String>)> = (crate::items::items_of(&db, Some(&numbers))?
             .into_iter())
         .map(|item| (item.number, (item.title, item.project)))
         .collect();
         let mut listed = Vec::new();
-        for (item, rows) in talks {
-            let number = ItemNumber(item);
-            let Some((title, project)) = items.get(&number) else {
+        for standing in talks {
+            let Some((title, project)) = items.get(&standing.item) else {
                 return Err(Fault::Value {
                     table: "item_talk",
-                    message: format!("the talk of item {item} is of an item the store does not hold"),
+                    message: format!(
+                        "the talk of item {} is of an item the store does not hold",
+                        standing.item.0
+                    ),
                 });
-            };
-            let Some(standing) = standing_of(number, &rows) else {
-                continue;
             };
             listed.push(TalkListed {
                 standing,
@@ -226,14 +285,22 @@ impl Talks {
         Ok(listed)
     }
 
-    /// An item's talk, whole; none where there is no item of this number. An item with no message has a talk of none.
-    pub fn whole(&self, item: ItemNumber) -> Result<Option<Talk>, Fault> {
+    /// A page of an item's talk: its latest messages numbered below `before` (all where none), at most `count` of them,
+    /// in the order they were said; none where there is no item of this number. An item with no message has a talk of
+    /// none.
+    pub fn part(&self, item: ItemNumber, before: Option<u64>, count: u64) -> Result<Option<Talk>, Fault> {
         let db = self.connect()?;
         let Some(found) = crate::items::items_of(&db, Some(&[item.0]))?.into_iter().next() else {
             return Ok(None);
         };
-        let mut query = db.prepare("SELECT n, at, who, after, text FROM item_talk WHERE item = ?1 ORDER BY n")?;
-        let kept = query.query_map(params![item.0], |row| {
+        let latest: Option<u64> = db
+            .query_row(LATEST, params![sql(item.0)], |row| row.get(0))
+            .optional()?;
+        let answered = answered(&db, item.0)?;
+        let mut query = db.prepare(PAGE)?;
+        // default: with no `before` the page is of the latest messages, which no number reaches past.
+        let below = before.map_or(i64::MAX, sql);
+        let kept = query.query_map(params![sql(item.0), below, sql(count)], |row| {
             Ok((
                 row.get::<_, u64>(0)?,
                 row.get::<_, u64>(1)?,
@@ -242,35 +309,69 @@ impl Talks {
                 row.get::<_, String>(4)?,
             ))
         })?;
-        let mut said = Vec::new();
+        let mut messages = Vec::new();
         for row in kept {
             let (n, at, who, after, text) = row?;
-            said.push(((n, Time(at), who_of(&who)?, after), text));
+            let who = who_of(&who)?;
+            messages.push(Message {
+                n,
+                at: Time(at),
+                who,
+                after,
+                text,
+                answered: n <= answered.of(who),
+            });
         }
-        let rows: Vec<Row> = said.iter().map(|(row, _)| *row).collect();
-        let (owner, architect) = (covered(&rows, Who::Owner), covered(&rows, Who::Architect));
-        let messages = said
-            .into_iter()
-            .map(|((n, at, who, after), text)| {
-                let answered = match who {
-                    Who::Owner => owner,
-                    Who::Architect => architect,
-                };
-                Message {
-                    n,
-                    at,
-                    who,
-                    after,
-                    text,
-                    answered: n <= answered,
-                }
-            })
-            .collect();
+        messages.reverse();
         Ok(Some(Talk {
             item,
             title: found.title,
             project: found.project,
+            // default: a talk with no message has latest number 0, documented as none.
+            latest: latest.unwrap_or(0),
+            answered,
             messages,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What SQLite plans for a query on the schema: each step of the plan, in words.
+    fn plan(query: &str) -> Vec<String> {
+        let db = Connection::open_in_memory().expect("a database in memory");
+        db.execute_batch(crate::SCHEMA).expect("the schema is made");
+        let mut asked = db
+            .prepare(&format!("EXPLAIN QUERY PLAN {query}"))
+            .expect("the plan is asked for");
+        let steps = asked
+            .query_map([], |row| row.get::<_, String>(3))
+            .expect("the plan is read");
+        steps.map(|step| step.expect("a step of the plan")).collect()
+    }
+
+    // Each read of a talk finds its rows by an index of the table, never by reading the table through: what `wait`,
+    // `talks` and the page read of the talks then does not grow with what was said in them. Fails where a query reads
+    // the whole table, as the reading of every row did, or where the index of what each side read is missing, which
+    // makes the furthest read of a side read all its messages.
+    #[test]
+    fn every_read_of_a_talk_searches_an_index_and_reads_no_table_through() {
+        for query in [TALKED_ITEMS, LATEST, FURTHEST, AFTER, PAGE] {
+            let steps = plan(query);
+            assert!(
+                steps.iter().any(|step| step.starts_with("SEARCH item_talk")),
+                "{query} searches the table: {steps:?}"
+            );
+            assert!(
+                !steps.iter().any(|step| step.starts_with("SCAN item_talk")),
+                "{query} reads no table through: {steps:?}"
+            );
+        }
+        assert!(
+            plan(FURTHEST).iter().any(|step| step.contains("item_talk_read")),
+            "the furthest read of a side is found by the index of what each side read"
+        );
     }
 }

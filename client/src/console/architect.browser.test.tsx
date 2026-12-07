@@ -17,6 +17,7 @@ import { INTERFACE, type Source, SourceContext } from '../works/source';
 import { WINDOW_SECTIONS } from '../works/words';
 import { BATCH_ANSWER, CONTENTS, architectPage, letOnItem } from './architect.fixtures';
 import { ItemPanel } from './ItemWindow';
+import { talkOf } from './talk';
 
 let root: Root | undefined;
 let host: HTMLElement | undefined;
@@ -47,7 +48,7 @@ const SOURCE: Source = {
   loadDiff: () => never(),
 };
 
-const TALK = (item: number): Promise<TalkPage> => Promise.resolve({ item, title: '', project: null, messages: [] });
+const TALK = (item: number): Promise<TalkPage> => Promise.resolve(talkOf(item, '', null, []));
 
 /// Draws the window of this item, as wide as the console's window stands, in the look of the console.
 function draw(item: Item, page: WorkPage): HTMLElement {

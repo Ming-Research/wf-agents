@@ -494,6 +494,10 @@ pub struct Summary {
     /// it, and what is written after they looked stays new.
     #[serde(default)]
     pub seen: u64,
+    /// The number of the latest message of the item's talk, which is how many it holds; none, 0. The item window reads
+    /// the talk again when it changes, and only then: the talk of a project's root grows for as long as it runs.
+    #[serde(default)]
+    pub talked: u64,
     /// The level its rounds run at, by the rule that gives a round its level ([`Levels::of_round`]): its item's, or
     /// the default where its item has none; none where that rule refuses it, the item's level being none an item may
     /// be at.
@@ -2918,6 +2922,7 @@ impl Summary {
                 .map(|heard| Region::message(heard, &work.records))
                 .collect::<Result<Vec<_>, _>>()?,
             seen: news.seen.0,
+            talked: work::talk::latest(work),
             now,
             state,
             cells,
@@ -2981,6 +2986,7 @@ impl Summary {
             news: Vec::new(),
             unread_messages: Vec::new(),
             seen: 0,
+            talked: work::talk::latest(work),
             level,
             cell_level,
             raise,

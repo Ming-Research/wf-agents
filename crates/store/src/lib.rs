@@ -101,7 +101,7 @@ pub use observations::{
     SlowStep, TagCount,
 };
 pub use samples::{RouteSample, Sample, Sampled, SampledDay, SampledRoute, Samples};
-pub use talks::{Message, Talk, TalkListed, TalkStanding, Talks, Unanswered, Who};
+pub use talks::{Answered, Message, Talk, TalkListed, TalkStanding, Talks, Unanswered, Who};
 
 /// How a measurement's turn on a machine ended, as the table `machine_holds` says it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

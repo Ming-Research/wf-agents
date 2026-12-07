@@ -1270,6 +1270,10 @@ CREATE TABLE item_talk (
     UNIQUE (item, place)
 );
 
+-- How far each side of an item's talk had read, the furthest of its messages: what is answered is worked out of it, by
+-- this index, without reading the messages of a talk that grows for as long as its item lives.
+CREATE INDEX item_talk_read ON item_talk (item, who, after);
+
 -- A copy of the database was taken, under this name, at `taken`. `seq` is the order the copies were recorded in, which
 -- a clock that jumped cannot change: the copies kept are the newest by it. The rows are only added, so the number of a
 -- row is one more than the newest's. A copy belongs to no work.
