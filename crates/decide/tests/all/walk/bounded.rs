@@ -183,7 +183,7 @@ fn told_after(w: &World, last: fn(&mut World)) -> (bool, u64) {
     (told.is_some(), read)
 }
 
-/// The same last steps after one time round and after [`TIMES`]: what the run that started last was told is read of as
+/// The same last steps after two times round and after [`TIMES`]: what the run that started last was told is read of as
 /// many entries for both, with no copy of the records as they stood when it began, which would read every entry before
 /// it.
 fn told_alike(short: &World, long: &World, last: fn(&mut World)) {
@@ -193,13 +193,17 @@ fn told_alike(short: &World, long: &World, last: fn(&mut World)) {
     assert!(read_short > 0, "nothing was read");
     assert_eq!(
         read_long, read_short,
-        "entries read to say what the run was told after {TIMES} times round and after one"
+        "entries read to say what the run was told after {TIMES} times round and after two"
     );
 }
 
 #[test]
 fn what_a_run_was_told_is_read_of_as_many_entries_of_a_long_history_as_of_a_short_one() {
+    // Two times round, so that the latest version of each block the run may write has one before it, as in the long
+    // history: after one, it is the block's first, and whether it gives the block a meaning is read with no version
+    // before it, one entry fewer.
     let mut short = work();
+    time_round(&mut short);
     time_round(&mut short);
     let mut long = work();
     for _ in 0..TIMES {
