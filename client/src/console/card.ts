@@ -4,7 +4,7 @@
 // cell (principle engine-knows-no-cell); and what it draws of those parts and of the item's record of changes, worked
 // out here from the work's page. Pure, so that the window and its tests read the same.
 
-import type { Actor, HaltRow, Question, RecordPart, Run, Step, Version, WorkPage } from '../works-api';
+import type { Actor, HaltRow, Question, RecordPart, Run, Version, WorkPage } from '../works-api';
 import { type ChangePiece, ADDED_PIECES, changedPieces, steppedPieces } from '../works/words';
 import type { HistoryRow } from '../works/placing';
 
