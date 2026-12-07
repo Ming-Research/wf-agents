@@ -1,19 +1,19 @@
-//! What a work used, worked out by the engine from its history in one pass over its rounds and calls, by the rules the
-//! Usage tab drew by: over the work's whole life, what it spent and on what (its models at the level and effort its
-//! rounds recorded, its cells, its tools); over the recent span, the work's whole time or, of a work whose flow never
-//! ends, its latest [`RECENT_MS`] to now, where its time went, the line of its time and each round's context; and its
-//! sessions, newest first, a page at a time. A round under way counts to `now`.
+//! What a work used, worked out by the engine from its runs, by the rules the Usage tab drew by: over the work's whole
+//! life, what it spent and on what (its models at the level and effort its rounds recorded, its cells, its tools); over
+//! the recent span ([`works::recent_span`]), where its time went, the line of its time and each round's context; and
+//! its sessions, newest first, a page at a time. A round under way counts to `now`. The runs are read as the work's
+//! summary reads them ([`works::runs`]), and what they leave out, each round's session and what its last try ran on,
+//! in one pass over the records each ([`Placed`]), so that a read is linear in the work's rounds and calls.
 
 use std::collections::BTreeMap;
 
+use decide::RunId;
 use driver::{Driver, Kept};
 use serde::{Deserialize, Serialize};
 use store::WorkNumber;
 use work::Time;
 
-use crate::works::{
-    self, Beside, Broken, Cut, Given, Halt, RECENT_MS, RanOn, RoundSession, SessionWhy, Spent, Step, StepsPart,
-};
+use crate::works::{self, Beside, Broken, Given, Halt, RanOn, RoundSession, Run, SessionWhy, Spent};
 
 /// How many sessions a page of a work's usage holds where no other number is asked for, as the window's other lists do.
 pub const SESSIONS: usize = 10;
@@ -190,6 +190,62 @@ struct RoundOf<'s> {
     sent_back: bool,
 }
 
+/// What [`works::runs`] leaves out of each round that the usage reads, by the round's run and number: the session of its
+/// line it ran in, as the records count them ([`work::sessions::of_round`]), and what its last try ran on.
+#[derive(Debug, Default)]
+struct Placed {
+    sessions: BTreeMap<(u64, usize), RoundSession>,
+    ran: BTreeMap<(u64, usize), RanOn>,
+}
+
+impl Placed {
+    /// Each round's session and what its last try ran on, each worked out in one pass over the records: the rounds and
+    /// the new sessions in the order of their places, a round counting the sessions with an id of their own its line
+    /// recorded before it began; and the tries in the order recorded, the last of a round's standing.
+    fn of(kept: Kept<'_>) -> Placed {
+        let work = kept.work;
+        let records = &work.records;
+        // The line of each run's cell, where the version the work is on puts it on one.
+        let lines: BTreeMap<RunId, &str> = (records.started.iter())
+            .filter_map(|started| {
+                let line = kept.cell(&started.cell).and_then(|cell| cell.line.as_deref())?;
+                Some((started.run, line))
+            })
+            .collect();
+        let mut own: BTreeMap<&str, u32> = BTreeMap::new();
+        let mut numbered: BTreeMap<RunId, usize> = BTreeMap::new();
+        let mut recorded = work.sessions.iter().peekable();
+        let mut sessions = BTreeMap::new();
+        for round in &records.rounds {
+            while let Some(session) = recorded.next_if(|session| session.at < round.at) {
+                if session.why.own_id() {
+                    *own.entry(session.line.as_str()).or_default() += 1;
+                }
+            }
+            let number = numbered.entry(round.run).or_default();
+            *number += 1;
+            if let Some(line) = lines.get(&round.run) {
+                let session = RoundSession {
+                    line: line.to_string(),
+                    // default: a line that recorded no session with an id of its own before the round is in its first.
+                    number: own.get(line).copied().unwrap_or(0),
+                };
+                sessions.insert((round.run.0, *number), session);
+            }
+        }
+        let mut ran = BTreeMap::new();
+        for tried in &work.ran {
+            let on = RanOn {
+                level: tried.on.level.clone(),
+                model: tried.on.model.clone(),
+                effort: tried.on.effort.clone(),
+            };
+            ran.insert((tried.run.0, tried.round), on);
+        }
+        Placed { sessions, ran }
+    }
+}
+
 impl RoundOf<'_> {
     fn used(&self) -> UsedRound {
         UsedRound {
@@ -221,47 +277,46 @@ impl UsagePage {
         let Some(kept) = driver.work(number) else {
             return Ok(None);
         };
-        let blocks = (driver.versions_of(number))
-            .ok_or_else(|| Broken(format!("the driver shows {number} and has no versions of it")))?;
-        let judged = driver::judged::Judged::default();
-        let StepsPart { steps, .. } = works::history(kept, &blocks, Cut::Whole, &|_| Vec::new(), &judged)?;
+        let runs = works::runs(kept)?;
         let beside = works::spent_beside_rounds(kept.work, &|_| true)?;
-        Ok(Some(UsagePage::from_steps(kept, &steps, beside, now.0, before, count)))
+        let placed = Placed::of(kept);
+        Ok(Some(UsagePage::from_runs(
+            kept, &runs, &placed, beside, now.0, before, count,
+        )))
     }
 
-    /// What a work used, from every step of its history and what it spent beside its rounds.
-    fn from_steps(
+    /// What a work used, from every run of it, what its rounds ran on and in, and what it spent beside its rounds.
+    fn from_runs(
         kept: Kept<'_>,
-        steps: &[Step],
+        runs: &[Run],
+        placed: &Placed,
         beside: Beside,
         now: u64,
         before: Option<usize>,
         count: usize,
     ) -> UsagePage {
         let outline = kept.on.outline();
-        // Whether a cell is an agent's, by the version of the flow the work runs on; a cell the version does not have,
-        // or a version not kept, is taken for one where a try of its rounds was recorded.
-        let agent = |cell: &str, tried: bool| {
-            let found = outline.and_then(|outline| outline.cells.iter().find(|c| c.id.as_str() == cell));
-            // default: a cell no outline names is an agent's where a try of its rounds was recorded.
-            found.map_or(tried, |c| c.agent)
-        };
         let mut rounds: Vec<RoundOf<'_>> = Vec::new();
         let mut calls: Vec<CallOf<'_>> = Vec::new();
-        for step in steps {
-            let Step::Run(run) = step else { continue };
+        for run in runs {
+            // Whether its cell is an agent's, by the version of the flow the work runs on; a cell the version does not
+            // have, or a version not kept, is taken for one where a try of its rounds was recorded.
+            let cell = outline.and_then(|outline| outline.cells.iter().find(|c| c.id.as_str() == run.cell));
             for round in &run.rounds {
+                let key = (run.run, round.number);
+                let ran = placed.ran.get(&key);
                 rounds.push(RoundOf {
                     cell: &run.cell,
-                    agent: agent(&run.cell, !round.tries.is_empty()),
+                    // default: a cell no outline names is an agent's where a try of its rounds was recorded.
+                    agent: cell.map_or(ran.is_some(), |cell| cell.agent),
                     began: round.began,
                     // default: a round with no end yet ends now.
                     ended: round.ended.unwrap_or(now).max(round.began),
                     spent: round.spent,
                     context: round.context,
                     compactions: round.compactions,
-                    session: round.session.as_ref(),
-                    ran: round.tries.last().map(|try_| &try_.ran),
+                    session: placed.sessions.get(&key),
+                    ran,
                     sent_back: matches!(round.given, Given::SentBack { .. }),
                 });
             }
@@ -287,7 +342,7 @@ impl UsagePage {
         let of_rounds = (rounds.iter())
             .filter_map(|round| round.spent)
             .fold(Spent::default(), Spent::with);
-        let sessions = sessions(steps, &rounds);
+        let sessions = sessions(kept.work, &rounds);
         // default: no place asked for is the latest page.
         let below = before.unwrap_or(sessions.len()).min(sessions.len());
         let from = below.saturating_sub(count);
@@ -314,19 +369,20 @@ impl UsagePage {
     }
 }
 
-/// Where the time went over the recent span: the work's whole time, or, of a work whose flow never ends, its latest
-/// [`RECENT_MS`] to now, where it began earlier.
+/// Where the time went over the recent span ([`works::recent_span`]).
 fn recent(kept: Kept<'_>, rounds: &[RoundOf<'_>], calls: &[CallOf<'_>], start: u64, end: u64, now: u64) -> Recent {
-    let never = kept.flow.flow.never_ends() && !rounds.is_empty();
-    let until = if never { end.max(now) } else { end };
-    let since = never
-        .then(|| until.saturating_sub(RECENT_MS))
-        .filter(|since| *since > start);
+    // A work with no round has no time to draw, and no span reaches now.
+    let (since, until) = if rounds.is_empty() {
+        (None, end)
+    } else {
+        works::recent_span(kept, start, end, now)
+    };
     // default: a work that ends, or one whose time is shorter than the recent days, shows its whole time.
     let from = since.unwrap_or(start);
     let (time, stretches) = split(rounds, calls, from, until);
     let within: Vec<&RoundOf<'_>> = rounds.iter().filter(|round| round.ended >= from).collect();
     let mut context: Vec<ContextLine> = Vec::new();
+    let mut lines: BTreeMap<(&str, u32), usize> = BTreeMap::new();
     for (at, round) in within.iter().enumerate() {
         let (Some(session), Some(ended_with)) = (round.session, round.context) else {
             continue;
@@ -337,14 +393,15 @@ fn recent(kept: Kept<'_>, rounds: &[RoundOf<'_>], calls: &[CallOf<'_>], start: u
             compacted: round.compactions > 0,
             round: round.used(),
         };
-        match (context.iter_mut()).find(|line| line.line == session.line && line.number == session.number) {
-            Some(line) => line.points.push(point),
-            None => context.push(ContextLine {
+        let line = *lines.entry((session.line.as_str(), session.number)).or_insert_with(|| {
+            context.push(ContextLine {
                 line: session.line.clone(),
                 number: session.number,
-                points: vec![point],
-            }),
-        }
+                points: Vec::new(),
+            });
+            context.len() - 1
+        });
+        context[line].points.push(point);
     }
     Recent {
         start: from,
@@ -494,45 +551,34 @@ fn tools(calls: &[CallOf<'_>]) -> Vec<ToolRow> {
 }
 
 /// Each session of a line, in the order their first rounds began, with why it began: the line's sessions after its
-/// first are its new sessions of an id of their own, in order; a session lost and begun again, or compacted, goes on as
-/// the one it was.
-fn sessions(steps: &[Step], rounds: &[RoundOf<'_>]) -> Vec<SessionRow> {
-    let whys = |line: &str| -> Vec<&SessionWhy> {
-        (steps.iter())
-            .filter_map(|step| match step {
-                Step::Session { line: of, why, .. }
-                    if of == line && !matches!(why, SessionWhy::Lost | SessionWhy::Compacted) =>
-                {
-                    Some(why)
-                }
-                _ => None,
-            })
-            .collect()
-    };
+/// first are its new sessions of an id of their own, in the order recorded; a session lost and begun again, or
+/// compacted, goes on as the one it was.
+fn sessions(work: &work::Work, rounds: &[RoundOf<'_>]) -> Vec<SessionRow> {
+    let mut whys: BTreeMap<&str, Vec<&work::Why>> = BTreeMap::new();
+    for session in work.sessions.iter().filter(|session| session.why.own_id()) {
+        whys.entry(session.line.as_str()).or_default().push(&session.why);
+    }
     let mut rows: Vec<SessionRow> = Vec::new();
+    let mut at: BTreeMap<(&str, u32), usize> = BTreeMap::new();
     for round in rounds {
         let Some(session) = round.session else { continue };
-        let at = match rows
-            .iter()
-            .position(|row| row.line == session.line && row.number == session.number)
-        {
-            Some(at) => at,
-            None => {
-                // The line's first session began with the line; a later one whose reason the steps do not hold says none.
-                let why = (session.number.checked_sub(1))
-                    .and_then(|earlier| whys(&session.line).get(earlier as usize).copied().cloned());
-                rows.push(SessionRow {
-                    line: session.line.clone(),
-                    number: session.number,
-                    why,
-                    spent: Spent::default(),
-                    context: None,
-                    compactions: 0,
-                });
-                rows.len() - 1
-            }
-        };
-        let row = &mut rows[at];
+        let row = *at.entry((session.line.as_str(), session.number)).or_insert_with(|| {
+            // The line's first session began with the line; a later one whose reason the records do not hold says none.
+            let why = (session.number.checked_sub(1))
+                .and_then(|earlier| whys.get(session.line.as_str())?.get(earlier as usize))
+                .copied()
+                .map(SessionWhy::of);
+            rows.push(SessionRow {
+                line: session.line.clone(),
+                number: session.number,
+                why,
+                spent: Spent::default(),
+                context: None,
+                compactions: 0,
+            });
+            rows.len() - 1
+        });
+        let row = &mut rows[row];
         if let Some(spent) = round.spent {
             row.spent = row.spent.with(spent);
         }

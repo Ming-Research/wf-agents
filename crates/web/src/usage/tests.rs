@@ -1,9 +1,12 @@
-//! What a work used, on histories made by hand: the rules the Usage tab drew by, moved to the engine with their cases,
-//! and the recent span of a work that never ends.
+//! What a work used, on runs made by hand: the rules the Usage tab drew by, moved to the engine with their cases, and
+//! the recent span of a work that never ends; and each round's session and model, worked out in one pass over records
+//! made by hand.
+
+use decide::Seq;
 
 use super::*;
 use crate::works::tests::{Stored, endless, flow};
-use crate::works::{HaltRow, Judged, Round, RoundTry, Run};
+use crate::works::{HaltRow, Judged, Round, RoundTry};
 
 const MINUTE: u64 = 60_000;
 const DAY: u64 = 24 * 60 * MINUTE;
@@ -60,8 +63,8 @@ fn round(number: usize, from: u64, to: u64, usd_micros: u64) -> Round {
 }
 
 /// A run of this cell with these rounds and calls.
-fn run(number: u64, cell: &str, rounds: Vec<Round>, halts: Vec<HaltRow>) -> Step {
-    Step::Run(Run {
+fn run(number: u64, cell: &str, rounds: Vec<Round>, halts: Vec<HaltRow>) -> Run {
+    Run {
         run: number,
         cell: cell.to_string(),
         at: number,
@@ -72,13 +75,13 @@ fn run(number: u64, cell: &str, rounds: Vec<Round>, halts: Vec<HaltRow>) -> Step
         halts,
         end: None,
         spent: Spent::default(),
-    })
+    }
 }
 
-/// A work of the plain writer ([`flow`]) whose writer ran a round, was sent back and ran another in its line's first
-/// session; whose line then began a session for its context; whose writer ran again in it on another model and called
-/// a tool; and whose merge, an act of the engine's, ran.
-fn steps() -> Vec<Step> {
+/// The runs of a work of the plain writer ([`flow`]) whose writer ran a round, was sent back and ran another in its
+/// line's first session; whose line then began a session for its context ([`limited`]); whose writer ran again in it
+/// on another model and called a tool; and whose merge, an act of the engine's, ran.
+fn runs() -> Vec<Run> {
     let mut sent_back = round(2, 20, 25, 1_000_000);
     sent_back.given = Given::SentBack { unmet: Vec::new() };
     sent_back.context = Some(800);
@@ -106,34 +109,67 @@ fn steps() -> Vec<Step> {
     (merge.session, merge.tries, merge.context) = (None, Vec::new(), None);
     vec![
         run(1, "write", vec![round(1, 0, 10, 1_000_000), sent_back], Vec::new()),
-        Step::Session {
-            at: 9,
-            time: 26 * MINUTE,
-            line: "engineer".to_string(),
-            why: SessionWhy::Limit {
-                context: 900,
-                limit: 500,
-            },
-        },
         run(2, "write", vec![later], vec![call]),
         run(3, "merge", vec![merge], Vec::new()),
     ]
 }
 
-/// What the work used, as of `now`, with these pings and forks beside its rounds, its sessions' latest page.
-fn used(steps: &[Step], beside: Beside, now: u64) -> UsagePage {
+/// The records of the work of [`runs`] that the usage reads beside its runs: the new session its line began for its
+/// context.
+fn limited() -> work::Work {
+    let mut work = work::Work::default();
+    work.sessions.push(work::Session {
+        at: Seq(9),
+        line: "engineer".to_string(),
+        why: work::Why::Limit {
+            context: 900,
+            limit: 500,
+        },
+    });
+    work
+}
+
+/// What [`works::runs`] leaves out of the runs, read here from the rounds made by hand: each round's session, and what
+/// its last try ran on.
+fn placed(runs: &[Run]) -> Placed {
+    let mut placed = Placed::default();
+    for run in runs {
+        for round in &run.rounds {
+            if let Some(session) = &round.session {
+                placed.sessions.insert((run.run, round.number), session.clone());
+            }
+            if let Some(tried) = round.tries.last() {
+                placed.ran.insert((run.run, round.number), tried.ran.clone());
+            }
+        }
+    }
+    placed
+}
+
+/// What the work of these runs and records, on this flow, used as of `now`, with no ping or fork, its sessions' page
+/// before the place asked for, or the latest.
+fn on_flow(flow: &flow::Compiled, runs: &[Run], work: &work::Work, now: u64, before: Option<usize>) -> UsagePage {
+    let stored = Stored::new(&flow.name);
+    let on = driver::On::installed_flow(flow);
+    let kept = stored.kept(flow, &on, work);
+    UsagePage::from_runs(kept, runs, &placed(runs), Beside::default(), now, before, SESSIONS)
+}
+
+/// What the work of these runs used, as of `now`, with these pings and forks beside its rounds, its sessions' latest page.
+fn used(runs: &[Run], beside: Beside, now: u64) -> UsagePage {
     let flow = flow();
     let stored = Stored::new(&flow.name);
     let on = driver::On::installed_flow(&flow);
-    let work = work::Work::default();
-    UsagePage::from_steps(stored.kept(&flow, &on, &work), steps, beside, now, None, SESSIONS)
+    let work = limited();
+    let kept = stored.kept(&flow, &on, &work);
+    UsagePage::from_runs(kept, runs, &placed(runs), beside, now, None, SESSIONS)
 }
 
 // What a work used over its life: what its rounds took, its rounds, those of agents' cells, those sent back and its
 // compactions, and how long it ran from its first round to its last. Fails where a round is counted twice or left out.
 #[test]
 fn what_a_work_used_sums_its_rounds_and_its_time_from_its_first_round_to_its_last() {
-    let u = used(&steps(), Beside::default(), 0);
+    let u = used(&runs(), Beside::default(), 0);
     assert_eq!((u.rounds, u.agent_rounds, u.sent_back, u.compactions), (4, 3, 1, 1));
     assert_eq!((u.spent.usd_micros, u.spent.cached_tokens), (5_000_000, 1200));
     assert_eq!((u.start, u.end), (0, 52 * MINUTE));
@@ -154,8 +190,8 @@ fn what_a_work_used_counts_its_pings_and_forks_in_what_it_spent_and_not_among_it
             ..spent(300_000, 0)
         },
     };
-    let u = used(&steps(), beside, 0);
-    let alone = used(&steps(), Beside::default(), 0);
+    let u = used(&runs(), beside, 0);
+    let alone = used(&runs(), Beside::default(), 0);
     assert_eq!(
         (u.spent.usd_micros, u.spent.cached_tokens, u.spent.rounds),
         (5_800_000, 1800, 4)
@@ -168,7 +204,7 @@ fn what_a_work_used_counts_its_pings_and_forks_in_what_it_spent_and_not_among_it
 // round under way counts to now. Fails where a stretch is left out, or a gap is drawn where something ran.
 #[test]
 fn what_a_work_used_cuts_its_time_into_models_tools_the_engine_and_what_nothing_ran_in() {
-    let u = used(&steps(), Beside::default(), 0);
+    let u = used(&runs(), Beside::default(), 0);
     let time = TimeSplit {
         model: 25 * MINUTE,
         tool: 5 * MINUTE,
@@ -193,10 +229,8 @@ fn what_a_work_used_cuts_its_time_into_models_tools_the_engine_and_what_nothing_
             "Tool 50-52"
         ]
     );
-    let mut open = steps();
-    if let Step::Run(merge) = &mut open[3] {
-        (merge.rounds[0].ended, merge.rounds[0].spent) = (None, None);
-    }
+    let mut open = runs();
+    (open[2].rounds[0].ended, open[2].rounds[0].spent) = (None, None);
     let u = used(&open, Beside::default(), 60 * MINUTE);
     assert_eq!((u.end, u.recent.time.engine), (60 * MINUTE, 10 * MINUTE));
 }
@@ -205,7 +239,7 @@ fn what_a_work_used_cuts_its_time_into_models_tools_the_engine_and_what_nothing_
 // tool says how long it ran and how often it was called. Fails where two models are one row or a cell is left out.
 #[test]
 fn what_a_work_used_groups_its_rounds_by_model_and_its_cost_by_cell_the_dearest_first() {
-    let u = used(&steps(), Beside::default(), 0);
+    let u = used(&runs(), Beside::default(), 0);
     let models: Vec<(String, String, Option<String>, usize, u64)> = (u.models.iter())
         .map(|m| {
             let ran = m.ran.clone().expect("each round recorded what it ran on");
@@ -245,7 +279,7 @@ fn what_a_work_used_groups_its_rounds_by_model_and_its_cost_by_cell_the_dearest_
 // the chart has each round's context by session. Fails where a session says the reason of another, or a point is lost.
 #[test]
 fn what_a_work_used_gives_each_session_why_it_began_and_the_context_after_each_round() {
-    let u = used(&steps(), Beside::default(), 0);
+    let u = used(&runs(), Beside::default(), 0);
     let why: Vec<(u32, Option<SessionWhy>)> = u.sessions.iter().map(|s| (s.number, s.why.clone())).collect();
     let limit = SessionWhy::Limit {
         context: 900,
@@ -276,16 +310,12 @@ fn what_a_work_used_gives_its_sessions_a_page_at_a_time_newest_first() {
             one
         })
         .collect();
-    let steps = vec![run(1, "write", rounds, Vec::new())];
-    let flow = flow();
-    let stored = Stored::new(&flow.name);
-    let on = driver::On::installed_flow(&flow);
-    let work = work::Work::default();
-    let kept = stored.kept(&flow, &on, &work);
+    let runs = vec![run(1, "write", rounds, Vec::new())];
+    let (flow, work) = (flow(), work::Work::default());
     let mut read: Vec<u32> = Vec::new();
     let mut before = None;
     loop {
-        let page = UsagePage::from_steps(kept, &steps, Beside::default(), 0, before, SESSIONS);
+        let page = on_flow(&flow, &runs, &work, 0, before);
         assert_eq!(page.session_count, 25);
         read.extend(page.sessions.iter().map(|s| s.number));
         if page.earlier == 0 {
@@ -311,21 +341,9 @@ fn what_a_work_that_never_ends_used_has_its_time_over_its_latest_days_and_its_to
             one
         })
         .collect();
-    let steps = vec![run(1, "write", rounds, Vec::new())];
-    let on_flow = |flow: &flow::Compiled| {
-        let stored = Stored::new(&flow.name);
-        let on = driver::On::installed_flow(flow);
-        let work = work::Work::default();
-        UsagePage::from_steps(
-            stored.kept(flow, &on, &work),
-            &steps,
-            Beside::default(),
-            32 * DAY,
-            None,
-            SESSIONS,
-        )
-    };
-    let u = on_flow(&endless());
+    let runs = vec![run(1, "write", rounds, Vec::new())];
+    let work = work::Work::default();
+    let u = on_flow(&endless(), &runs, &work, 32 * DAY, None);
     assert_eq!(
         (u.rounds, u.spent.usd_micros, u.start, u.end),
         (3, 3_000_000, 0, 30 * DAY)
@@ -350,10 +368,86 @@ fn what_a_work_that_never_ends_used_has_its_time_over_its_latest_days_and_its_to
     assert_eq!(u.recent.rounds, 2);
     let at: Vec<usize> = u.recent.context[0].points.iter().map(|p| p.at).collect();
     assert_eq!(at, [0, 1]);
-    let ends = on_flow(&flow());
+    let ends = on_flow(&flow(), &runs, &work, 32 * DAY, None);
     assert_eq!(
         (ends.recent.start, ends.recent.end, ends.recent.since),
         (0, 30 * DAY, None)
     );
     assert_eq!((ends.recent.time.model, ends.recent.rounds), (4 * DAY, 3));
+}
+
+// Each round's session is worked out in one pass over the records, as the records count it for one round: of the
+// writer's line `main`, run 1's round in its first session; the owner's new session, then run 2's two rounds in it, the
+// session compacted between them, which counts no new one; a session begun for a flagged round, then the merge's round,
+// on no line, and run 4's round in that session. What a round ran on is its last try's. Fails where a session with no
+// id of its own is counted, a round takes a session recorded after it began, or a round takes an earlier try's model.
+#[test]
+fn each_rounds_session_and_model_are_worked_out_in_one_pass_as_the_records_count_them() {
+    use decide::{Round as Began, RunId, Started};
+
+    let flow = flow();
+    let mut work = work::Work::default();
+    let started = |run: u64, cell: &str, at: u64| Started {
+        run: RunId(run),
+        cell: cell.into(),
+        at: Seq(at),
+        because: Vec::new(),
+        basis: BTreeMap::new(),
+    };
+    work.records.started = vec![
+        started(1, "write", 1),
+        started(2, "write", 4),
+        started(3, "merge", 9),
+        started(4, "write", 11),
+    ];
+    work.records.rounds = [(1, 2), (2, 5), (2, 7), (3, 10), (4, 12)]
+        .into_iter()
+        .map(|(run, at)| Began {
+            run: RunId(run),
+            at: Seq(at),
+        })
+        .collect();
+    for (at, why) in [
+        (3, work::Why::Owner),
+        (6, work::Why::Compacted),
+        (8, work::Why::Flagged),
+    ] {
+        work.sessions.push(work::Session {
+            at: Seq(at),
+            line: "main".to_string(),
+            why,
+        });
+    }
+    let tried = |run: u64, round: usize, attempt: usize, model: &str| work::Ran {
+        at: Seq(0),
+        run: RunId(run),
+        round,
+        attempt,
+        on: work::RanOn {
+            program: "claude".to_string(),
+            level: "2".to_string(),
+            model: model.to_string(),
+            effort: None,
+            directory: None,
+            account: None,
+        },
+    };
+    work.ran = vec![tried(2, 1, 1, "claude-sonnet-5-5"), tried(2, 1, 2, "claude-opus-5-5")];
+    let stored = Stored::new(&flow.name);
+    let on = driver::On::installed_flow(&flow);
+    let placed = Placed::of(stored.kept(&flow, &on, &work));
+    let on_line = |run: RunId| run.0 != 3;
+    for (run, number) in [(1, 1), (2, 1), (2, 2), (4, 1)] {
+        let counted = work::sessions::of_round(&work, "main", on_line, RunId(run), number).0;
+        let found = placed.sessions.get(&(run, number)).map(|session| session.number);
+        assert_eq!(found, Some(counted), "round {number} of run {run}");
+    }
+    let numbers: Vec<((u64, usize), u32)> = (placed.sessions.iter())
+        .map(|(key, session)| (*key, session.number))
+        .collect();
+    assert_eq!(numbers, [((1, 1), 0), ((2, 1), 1), ((2, 2), 1), ((4, 1), 2)]);
+    let models: Vec<((u64, usize), &str)> = (placed.ran.iter())
+        .map(|(key, ran)| (*key, ran.model.as_str()))
+        .collect();
+    assert_eq!(models, [((2, 1), "claude-opus-5-5")]);
 }

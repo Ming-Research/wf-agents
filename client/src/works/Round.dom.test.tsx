@@ -408,4 +408,64 @@ describe('what a work used', () => {
     expect(fold.querySelector('.cw-earlier-rows')).toBeNull();
     expect(asked).toEqual([{ count: 10 }, { before: 15, count: 10 }, { before: 5, count: 10 }]);
   });
+
+  // The tab reads the work's usage again as a round of the work ends, and not as anything else happens to it, and the
+  // sessions a press read stay held under the latest. Fails where the tab reads at every moment of the work, or drops
+  // what the owner read further back.
+  it('reads again as a round ends, keeping the sessions read at a press', async () => {
+    const asked: UsageAsked[] = [];
+    let sessionCount = 25;
+    const base = usagePageOf(fixtureWork(41), Date.now());
+    const loadUsage = async (_: number, a: UsageAsked = {}): Promise<UsagePage> => {
+      asked.push(a);
+      const below = a.before ?? sessionCount;
+      const from = Math.max(0, below - (a.count ?? USAGE_SESSIONS));
+      const sessions = Array.from({ length: below - from }, (_, i) => ({
+        line: 'engineer',
+        number: below - 1 - i,
+        why: null,
+        spent: base.spent,
+        context: null,
+        compactions: 0,
+      }));
+      return { ...base, sessions, sessionCount, earlier: from };
+    };
+    const source = sourceOf({ loadUsage });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const draw = (p: WorkPage) =>
+      act(() =>
+        root.render(
+          <SourceContext.Provider value={source}>
+            <WorkScreen page={p} onActed={() => undefined} />
+          </SourceContext.Provider>,
+        ),
+      );
+    unmounts.push(() => act(() => root.unmount()));
+    const page = fixtureWork(41);
+    draw(page);
+    await settle();
+    const window = container.querySelector('aside') as HTMLElement;
+    await click(button(window, 'Usage'));
+    const panel = window.querySelector('.drawer-body') as HTMLElement;
+    const fold = () => [...panel.querySelectorAll('section.cw-fold')][3];
+    const numbers = () =>
+      [...fold().querySelectorAll('li.list-row > span:nth-child(2) > span:last-child')].map((n) => Number(n.textContent));
+    const down = (from: number, to: number) => Array.from({ length: from - to + 1 }, (_, i) => from - i);
+    await click(button(fold(), 'Show 10 earlier'));
+    expect(numbers()).toEqual(down(24, 5));
+    // Something happens to the work that ends no round: nothing is read.
+    draw({ ...page, summary: { ...page.summary, last: (page.summary.last ?? 0) + 1000 } });
+    await settle();
+    expect(asked).toHaveLength(2);
+    // A round ends, and began a new session: the latest are read again, as many as are held, and the earliest held stay.
+    sessionCount = 26;
+    const spent = { ...page.summary.spent, rounds: page.summary.spent.rounds + 1 };
+    draw({ ...page, summary: { ...page.summary, spent } });
+    await settle();
+    expect(asked.at(-1)).toEqual({ count: 20 });
+    expect(numbers()).toEqual(down(25, 5));
+    expect(button(fold(), 'Show 5 earlier')).toBeDefined();
+  });
 });

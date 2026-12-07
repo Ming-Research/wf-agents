@@ -4,8 +4,8 @@
 // level and effort its rounds recorded; the cost by cell; each session of a line with why it began, a page at a time,
 // and the context after each round; and how long each tool ran. The totals cover the work's whole life; the time and
 // the context, of a work that never ends, its latest days, which the tab says. Every mark says what it is on pointing
-// at it. It is the Usage of the item's window on the work's page, read from the engine as it is shown and again each
-// time something happens to the work.
+// at it. It is the Usage of the item's window on the work's page, read from the engine as it is shown and again as a
+// round of the work ends or what it spent changes.
 
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
 
@@ -265,11 +265,20 @@ function latestAsked(held: UsageHeld | null, work: number): UsageAsked {
   return { count: Math.min(USAGE_MOST, Math.max(USAGE_SESSIONS, held.sessions.length)) };
 }
 
-/// What the tab holds once a page read so is taken: the latest page replaces what was held; a page of the sessions
-/// before those held, which a press asks for, is added under them where it was asked before those held now, and is
-/// dropped where what was held was replaced while it was read.
+/// What the tab holds once a page read so is taken: the latest page replaces what was held of the latest sessions, and
+/// the sessions held before those it reaches, which presses read, stay under them; a page of the sessions before those
+/// held, which a press asks for, is added under them where it was asked before those held now, and is dropped where
+/// what was held was replaced while it was read.
 function tookUsage(held: UsageHeld | null, work: number, page: UsagePage, asked: UsageAsked): UsageHeld | null {
-  if (asked.before === undefined) return { work, page, sessions: page.sessions, earlier: page.earlier };
+  if (asked.before === undefined) {
+    const latest = { work, page, sessions: page.sessions, earlier: page.earlier };
+    // The sessions are placed by how many come before each, the oldest held having `held.earlier` before it; where more
+    // came than the latest page reaches, those held are let go rather than drawn with a gap above them.
+    if (held === null || held.work !== work || page.earlier > held.earlier + held.sessions.length) return latest;
+    const before = Math.max(0, page.earlier - held.earlier);
+    const kept = held.sessions.slice(held.sessions.length - before);
+    return { work, page, sessions: [...page.sessions, ...kept], earlier: Math.min(page.earlier, held.earlier) };
+  }
   if (held === null || held.work !== work || held.earlier !== asked.before) return held;
   return { ...held, sessions: [...held.sessions, ...page.sessions], earlier: page.earlier };
 }
@@ -279,11 +288,11 @@ const why = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/// What the work of this page used, read from the engine as the tab opens and again each time something happens to the
-/// work, the sessions before those held a press away.
+/// What the work of this page used, read from the engine as the tab opens and again as a round of the work ends or what
+/// it spent changes, the sessions before those held a press away.
 export function UsageTab({ page }: { page: WorkPage }) {
   const work = page.summary.number;
-  const last = page.summary.last;
+  const { rounds: ended, usdMicros: spent } = page.summary.spent;
   const source = useSource();
   const [held, setHeld] = useState<UsageHeld | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -315,7 +324,7 @@ export function UsageTab({ page }: { page: WorkPage }) {
     return () => {
       alive = false;
     };
-  }, [work, last]);
+  }, [work, ended, spent]);
   const failedLine = failed === null ? null : <p className="failed small">{USAGE_WORDS.unreadable(failed)}</p>;
   if (held === null || held.work !== work) {
     return failed === null ? <p className="muted small">{USAGE_WORDS.reading}</p> : failedLine;

@@ -3,8 +3,14 @@
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
+use service::Scripted;
+use store::Store;
 
-use crate::routes::{START, get_json, greeted, refused, running};
+use crate::routes::{
+    START, add_item, get_json, greeted, pass, post, projects, refused, running, running_flow, trial_flow, trial_script,
+};
+
+const DAY: u64 = 24 * 60 * 60 * 1000;
 
 // The greeted work's usage: its plan's three rounds of a second and a half, two of them sent back, from its letting on
 // to its limit, all of them a model's time in the engineer's first session, which recorded no context; what it spent
@@ -87,4 +93,55 @@ async fn a_works_usage_is_worked_out_by_the_engine_with_a_page_of_its_sessions()
     ] {
         assert_eq!(refused(router, path).await.0, status, "{path}");
     }
+}
+
+// Of a work whose flow never ends, the time and the context are drawn over its latest seven days to now, and its totals
+// over its whole life: the trial flow's merge made an act that ends no work, the work's three rounds ran on its first
+// day, and eight days later its line of time is the seven days to now, all of them not running, with no round in them,
+// while what it spent and its rounds are those of its whole life. Fails where a work that never ends draws its whole
+// life, or its span does not reach now.
+#[tokio::test(start_paused = true)]
+async fn a_works_usage_draws_a_work_that_never_ends_over_its_latest_days() {
+    let mut flow = trial_flow();
+    let merge = flow::act_file("merge");
+    let act = (flow.files.get(&merge).expect("the trial flow's merge act")).replacen(
+        "ends_work = true",
+        "ends_work = false",
+        1,
+    );
+    flow.files.insert(merge, act);
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let carriers = Scripted::new(trial_script()).carriers(&projects());
+    let running = running_flow(Box::new(store), dir, carriers, &flow);
+    let router = &running.router;
+    let item = json!({
+        "title": "Endless",
+        "dependsOn": [],
+        "project": "trial",
+        "flow": "trial",
+        "writes": [{ "block": "request", "content": "Go on.", "value": null }],
+    });
+    assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
+    assert_eq!(
+        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    pass(60_000).await;
+    pass(8 * DAY).await;
+    let page = get_json(router, "/api/v1/works/2").await;
+    let usage = get_json(router, "/api/v1/works/2/usage").await;
+    assert_eq!(usage["spent"], page["summary"]["spent"]);
+    assert_eq!(usage["rounds"], json!(3));
+    let recent = &usage["recent"];
+    let (since, end) = (recent["since"].as_u64().unwrap(), recent["end"].as_u64().unwrap());
+    assert!(end >= START + 8 * DAY, "the span reaches now: {recent}");
+    assert_eq!((end - since, &recent["start"]), (7 * DAY, &json!(since)));
+    assert_eq!(
+        recent["time"],
+        json!({ "model": 0, "tool": 0, "engine": 0, "notRunning": 7 * DAY })
+    );
+    assert_eq!((&recent["rounds"], &recent["context"]), (&json!(0), &json!([])));
 }

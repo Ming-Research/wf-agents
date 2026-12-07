@@ -16,9 +16,6 @@ import {
   USAGE_SESSIONS,
 } from '../works-api';
 
-/// The span a work that never ends draws its time and context over, as the engine's `RECENT_MS`.
-const RECENT_MS = 7 * 24 * 60 * 60 * 1000;
-
 /// A round of the work, with what the usage reads of it.
 interface RoundOf {
   cell: string;
@@ -142,12 +139,12 @@ export function usagePageOf(page: WorkPage, now: number, asked: UsageAsked = {})
   const end = rounds.length > 0 ? Math.max(...rounds.map((r) => r.ended)) : 0;
   const [life] = split(rounds, calls, start, end);
 
-  // The recent span: the whole time, or of a work that never ends, as the page tells one by what it spent lately, its
-  // latest days to now.
-  const never = page.summary.lately != null && rounds.length > 0;
-  const until = never ? Math.max(end, now) : end;
-  const since = never && until - RECENT_MS > start ? until - RECENT_MS : null;
-  // default: a work that ends, or one whose time is shorter than the recent days, shows its whole time.
+  // The recent span is the one the engine draws the work's bar over (`works::recent_span`), where the bar lays out only
+  // the latest days of a work that never ends; else the work's whole time.
+  const span = page.summary.barSpan;
+  const since = span === undefined ? null : span.since;
+  const until = span === undefined ? end : span.until;
+  // default: a work whose bar lays out its whole time shows its whole time.
   const from = since ?? start;
   const [time, stretches] = split(rounds, calls, from, until);
   const within = rounds.filter((r) => r.ended >= from);
