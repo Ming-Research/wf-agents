@@ -7067,7 +7067,7 @@ pub(crate) mod tests {
                 because: Vec::new(),
                 basis: BTreeMap::new(),
             });
-            if n % 5 == 0 {
+            if n.is_multiple_of(5) {
                 let at = next(&mut work);
                 work.sessions.push(work::Session {
                     at,
@@ -7181,7 +7181,7 @@ pub(crate) mod tests {
                 assert_eq!((run.rounds[0].tries.len(), run.halts.len()), (1, 1));
             }
             let began: Vec<&Step> = one.sessions.iter().collect();
-            assert_eq!(began.len(), usize::from(runs % 5 == 0), "{began:?}");
+            assert_eq!(began.len(), usize::from(runs.is_multiple_of(5)), "{began:?}");
             (read_part, read_one)
         };
         assert_eq!(visited(60), visited(2_000));
