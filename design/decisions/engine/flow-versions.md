@@ -23,6 +23,10 @@ As a work ends, the engine keeps what its time went to as its version reads it, 
 - rejected: an agent proposed reading again at each engine start the time of each work ended on the installed version, keeping it once more where it differs; the owner rejected it, because each start would take longer by a reading of each (data: `research/flow-versions/start-pass-cost.md`).
 - rejected: an agent proposed keeping in each kept time the version of the reading that made it, and at a start reading again only the works kept by an older version; the owner rejected it, because it needs a new field, a migration and a version number kept by hand.
 
+### decision the-bar-of-a-work-that-never-ends-shows-its-latest-days
+The time bar of a work whose flow never ends lays out its latest seven days, and says where they begin; every other work's lays out its whole time.
+- replaced: Laying out every work's whole time in the bar was on main; the owner changed it, because a work that never ends would show its whole life in the bar's 96 cells.
+
 ### decision the-time-bar-looks-at-the-ends-of-a-run
 The time bar finds what a work waited for by looking at the two ends of a run of times and, where they differ, at the middle again, so a wait that came and went between two looks is not drawn.
 - replaced: Deciding what a work waited for at every time of its span was on main; the owner changed it, because the bar is only for a rough look at where the time went and needs no exactness, and the reading grew with the square of the records (data: `research/reading-the-records-measured.md`).

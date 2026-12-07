@@ -713,6 +713,12 @@ export const ADDED_PIECES: ChangePiece[] = ['Added it'];
 /// whole.
 export const FOLD_WORDS = { fold: 'Fold it', show: 'Show it all' } as const;
 
+/// What the time track in an item's line says on pointing at it where it lays out only the latest days of a work that
+/// never ends, by how long ago they begin.
+export const BAR_WORDS = {
+  since: (ago: string): string => `The latest seven days, from ${ago} ago: a work that never ends shows no more`,
+} as const;
+
 /// Whether the page runs on a Mac, whose keyboard has the Command key that others lack.
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
 

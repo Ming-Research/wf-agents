@@ -59,6 +59,7 @@ pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str])
             last: None,
             from: None,
             bar: String::new(),
+            bar_since: None,
             sent_back: 0,
             waits: Vec::new(),
             ahead: 0,

@@ -1,11 +1,10 @@
 // Where a work's time went, as the item window draws it: one block for each stretch of a model or of the tools, and one
 // for each stretch no round ran between them in the colour of what the work waited for, from the first time the owner
-// let the work on, or its first round where that came first, to its last round, on a muted ground. The stretches waited
-// through are the engine's (`Summary.bar`).
+// let the work on, or its first round where that came first, to its last round, on a muted ground; of a work that never
+// ends, its latest seven days. The bar is the engine's (`Summary.bar`), and the page works none out of its own.
 
 import type { CSSProperties } from 'react';
 
-import type { WorkPage } from '../works-api';
 import { failureWords, obstacleWords, STATE } from '../works/words';
 
 /// What a stretch of a work's time was: a model at work, the tools running, or no round running while the work waited
@@ -78,10 +77,11 @@ export function TrackBlock({ kind, style }: { kind: BarKind; style?: CSSProperti
 }
 
 /// A work's time laid out from its first round's start to its last round's end, each block at least two pixels wide,
-/// each saying what it is on pointing at it.
-export function TimeTrack({ spans }: { spans: TrackSpan[] }) {
+/// each saying what it is on pointing at it; the track itself says `title` on pointing at it, where it is given, as
+/// where it lays out only a work's latest days.
+export function TimeTrack({ spans, title }: { spans: TrackSpan[]; title?: string }) {
   return (
-    <div className="us-track">
+    <div className="us-track" title={title}>
       {spans.map((s) => (
         <TrackBlock key={s.key} kind={s.kind} style={{ left: `${s.left}%`, width: `max(${s.width}%, 2px)` }} />
       ))}
@@ -110,43 +110,4 @@ export function barSpans(bar: string): TrackSpan[] {
     i = j + 1;
   }
   return spans;
-}
-
-/// How many equal cells a work's bar is cut into, as the engine cuts it.
-const BAR_CELLS = 96;
-
-/// A work's bar worked out from its page, by the engine's own rule (`Summary.bar`), for an engine that does not give
-/// it: a round of an agent's cell is a model's; a round of an engine cell, and a tool's call from when it was made to
-/// when it was done, are the tools'; the one under way is counted to `now`. What the work waited for is the engine's to
-/// say, and a stretch nothing ran in is `.` here.
-export function barOf(page: WorkPage, now = Date.now()): string {
-  const agent = new Set(page.outline.cells.filter((c) => c.agent).map((c) => c.id));
-  const stretches: [number, number, boolean][] = [];
-  for (const s of page.steps) {
-    if (s.kind !== 'run') continue;
-    // default: a round with no end is still under way and is counted to now.
-    for (const r of s.rounds) stretches.push([r.began, Math.max(r.began, r.ended ?? now), agent.has(s.cell)]);
-    for (const c of s.halts)
-      // default: a call with no end is still under way and is counted to now.
-      if (c.what.kind === 'tool') stretches.push([c.made, Math.max(c.made, c.done ?? now), false]);
-  }
-  const rounds = page.steps.flatMap((s) => (s.kind === 'run' ? s.rounds : []));
-  if (rounds.length === 0) return '';
-  const from = Math.min(...rounds.map((r) => r.began));
-  const until = Math.max(...stretches.map(([, end]) => end));
-  const span = until - from;
-  if (span <= 0) return '';
-  const cells = Array.from({ length: BAR_CELLS }, () => [0, 0]);
-  for (const [a, b, model] of stretches) {
-    const [start, stop] = [Math.min(until, Math.max(from, a)), Math.min(until, Math.max(from, b))];
-    if (stop <= start) continue;
-    const [s, e] = [(start - from) * BAR_CELLS, (stop - from) * BAR_CELLS];
-    const first = Math.min(BAR_CELLS - 1, Math.floor(s / span));
-    const last = Math.min(BAR_CELLS - 1, Math.floor(Math.max(0, e - BAR_CELLS) / span));
-    for (let i = first; i <= last; i++) {
-      const lo = span * i;
-      cells[i][model ? 0 : 1] += Math.max(0, Math.min(e, lo + span) - Math.max(s, lo));
-    }
-  }
-  return cells.map(([m, t]) => ((m + t) * 2 < span ? '.' : m >= t ? 'm' : 't')).join('');
 }

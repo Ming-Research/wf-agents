@@ -12,6 +12,7 @@ import { cellNowWords } from '../works/marks';
 import { INTERFACE, type Source, SourceContext } from '../works/source';
 import { cellRunState, pulses } from '../works/state-marks';
 import {
+  BAR_WORDS,
   CANCELLED_WHY,
   MESSAGE_BOX,
   NEW_WORD,
@@ -48,6 +49,7 @@ import type {
 } from '../works-api';
 import type { Block, Flow } from '../api';
 import { FLOW, fixtureItems } from './fixtures';
+import { age } from './items';
 import { ItemPanel, type PageState } from './ItemWindow';
 import { talkOf, talkPageOf } from './talk';
 
@@ -742,6 +744,22 @@ function drawAsking(
 }
 
 describe("the work's state line, one part for every state", () => {
+  // The bar in the item's line is the engine's alone: of a work whose flow never ends it lays out the latest seven days,
+  // which the track says on pointing at it; and none is worked out of the work's page where the engine gives none.
+  // Fails where the track of a work that never ends does not say it shows only its latest days, or where the page draws
+  // a bar of its own.
+  it('draws the bar the engine gives, saying on the track where a work that never ends has it begin', () => {
+    const i = itemOf(2);
+    const since = Date.now() - 7 * 24 * 3_600_000;
+    const el = draw({ ...i, work: { ...i.work, bar: 'mm..tt', barSince: since } }, answered([]));
+    const track = el.querySelector('.cw-track .us-track') as HTMLElement;
+    expect(track.title).toBe(BAR_WORDS.since(age(Date.now() - since).label));
+    expect(track.querySelectorAll('.us-block').length).toBeGreaterThan(0);
+    const bare = draw({ ...i, work: { ...i.work, bar: undefined, barSince: undefined } }, answered([]));
+    expect(bare.querySelector('.cw-track .us-track')?.getAttribute('title')).toBeNull();
+    expect(bare.querySelectorAll('.cw-track .us-block')).toHaveLength(0);
+  });
+
   const MIN = 60_000;
   /// Each cell of the fixture's flow, at rest but this one, which stands so.
   const cellsAt = (cell: string, state: CellNow['state']): CellNow[] =>
