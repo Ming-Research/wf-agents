@@ -65,11 +65,11 @@ function Timeline({ spans, start, end }: { spans: Span[]; start: number; end: nu
 
 /// How long models ran, the tools and the engine's acts, and how long nothing did, as one bar with its legend; the
 /// tools and the engine's acts in one colour, as the line of time and the console's track draw them.
-function TimeBar({ time }: { time: { model: number; tool: number; engine: number; idle: number } }) {
+function TimeBar({ time }: { time: { model: number; tool: number; engine: number; notRunning: number } }) {
   const parts = [
     { kind: 'model', name: 'Models', ms: time.model },
     { kind: 'tool', name: "Tools and the engine's steps", ms: time.tool + time.engine },
-    { kind: 'gap', name: 'Not running', ms: time.idle },
+    { kind: 'gap', name: 'Not running', ms: time.notRunning },
   ].filter((p) => p.ms > 0);
   const whole = parts.reduce((n, p) => n + p.ms, 0);
   return (

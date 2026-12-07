@@ -234,11 +234,11 @@ pub enum Line {
         others: Vec<u64>,
     },
     /// The work waits for these items, none of which is going on.
-    Idle {
+    ItemsNotGoingOn {
         of: Of,
         since: u64,
         now: Now,
-        items: Vec<Idle>,
+        items: Vec<NotGoingOn>,
     },
     /// The owner said something in the item's talk that the architect has not answered, since this time: so many
     /// messages, the oldest said then. The talk is no work's: the item's work may be going on, paused or ended.
@@ -293,7 +293,7 @@ pub struct Unremarked {
 /// An item waited for that is not going on, and why.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Idle {
+pub struct NotGoingOn {
     pub item: u64,
     pub why: Stuck,
 }
@@ -309,7 +309,7 @@ pub enum Stuck {
     /// Its work is stalled.
     Stalled,
     /// Its work waits in turn for items none of which is going on.
-    Idle,
+    ItemsNotGoingOn,
     /// Its work's records cannot be those of a work.
     Fault,
 }
@@ -320,7 +320,7 @@ impl Stuck {
             of::Stuck::Paused => Stuck::Paused,
             of::Stuck::ForAPerson => Stuck::ForAPerson,
             of::Stuck::Stalled => Stuck::Stalled,
-            of::Stuck::Idle => Stuck::Idle,
+            of::Stuck::ItemsNotGoingOn => Stuck::ItemsNotGoingOn,
             of::Stuck::Fault => Stuck::Fault,
         }
     }
@@ -329,9 +329,10 @@ impl Stuck {
 /// A place in what was given: the time of the read an answer was made from, what came to stand after which is new to
 /// the next answer; when what stands is next given whole; where an answer giving what stands whole was cut, how many of
 /// it, from the most pressing, were given, so that the next gives the rest, else nought; where an answer was cut before
-/// a work that ended or came to be idle, that one, by when it did and its number, else none, the next giving those
-/// after the read; and the things given that came to stand in the very millisecond of the read, by their keys
-/// ([`Line::key`]), which are not new to the next answer though what comes in that millisecond after the read is.
+/// a work that ended or came to wait for items none of which is going on, that one, by when it did and its number, else
+/// none, the next giving those after the read; and the things given that came to stand in the very millisecond of the
+/// read, by their keys ([`Line::key`]), which are not new to the next answer though what comes in that millisecond
+/// after the read is.
 /// Written as those numbers joined by dots, the two of the work only where there is one, then each key as eight hex
 /// digits after a dash: `1800000000000.1800000300000.0`, `1800000000000.1800000000000.20.1799999000000.7-0f3a29c1`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -402,8 +403,8 @@ impl Mark {
         thing.came > self.read || (thing.came == self.read && !self.seen.contains(&thing.line.key()))
     }
 
-    /// Whether the work that ended or came to be idle is new to the answer to this mark: from where an answer was cut
-    /// before such works, where one was, else as any thing is.
+    /// Whether the work that ended or came to wait for items none of which is going on is new to the answer to this
+    /// mark: from where an answer was cut before such works, where one was, else as any thing is.
     fn gives_told(&self, thing: &Thing) -> bool {
         match self.told {
             Some(from) => (thing.came, thing.work) >= from,
@@ -462,7 +463,7 @@ impl Line {
             Line::Unexplained { of, .. } => (11, of.work, ""),
             Line::Slots { project, .. } => (12, 0, project.as_str()),
             Line::Roots { .. } => (13, 0, ""),
-            Line::Idle { of, .. } => (14, of.work, ""),
+            Line::ItemsNotGoingOn { of, .. } => (14, of.work, ""),
             Line::Ended { of, .. } => (15, of.work, ""),
             Line::Machine { of, machine, .. } => (16, of.work, machine.as_str()),
             Line::Talk { of, .. } => (17, of.work, ""),
@@ -497,7 +498,7 @@ impl Line {
             | Line::Unexplained { since, .. }
             | Line::Slots { since, .. }
             | Line::Roots { since, .. }
-            | Line::Idle { since, .. }
+            | Line::ItemsNotGoingOn { since, .. }
             | Line::Talk { since, .. }
             | Line::Unremarked { since, .. }
             | Line::Ended { since, .. } => *since,
@@ -746,16 +747,16 @@ pub(crate) fn gather(
                 };
                 things.push(thing(line, 5, since, work.0));
             }
-            Heed::Idle { work, items } => {
+            Heed::ItemsNotGoingOn { work, items } => {
                 let item = item_of(&by_work, work.0)?;
-                let line = Line::Idle {
+                let line = Line::ItemsNotGoingOn {
                     of: of_item(item),
                     since: since.0,
                     now: item.work.now.clone(),
                     items: (items.iter())
-                        .map(|idle| Idle {
-                            item: idle.item.0,
-                            why: Stuck::of(idle.why),
+                        .map(|on| NotGoingOn {
+                            item: on.item.0,
+                            why: Stuck::of(on.why),
                         })
                         .collect(),
                 };

@@ -1133,7 +1133,7 @@ export type DrawnStrip = {
 /// round runs, or a call the engine carries out runs); yellow where it waits its turn and will go on by itself (for a
 /// slot, the project's turn to merge, a runner or a machine for its call, a retry, a usage limit's reset, the outside,
 /// the engine starting again); grey where it does not move by itself (not let on, or paused); green where it is done.
-/// An item whose work waits for the items under it moves as they do.
+/// An item whose work waits for the items under it, or stands idle at its last cell, moves as they do.
 export type Tone = 'red' | 'blue' | 'yellow' | 'grey' | 'green';
 
 /// The tones that move, in the order an item takes them from the items under it: blue first, since while anything
@@ -1163,7 +1163,7 @@ export function tonesOf(roots: Shown[]): { tone: Map<Shown, Tone>; moves: Set<Sh
 }
 
 /// The tone of item `s` itself, from where its own flow stands, whatever flow it runs on; `under` where its flow waits
-/// for the items it depends on, or it has no work, so that it takes theirs.
+/// for the items it depends on, or stands idle at its last cell, or it has no work, so that it takes theirs.
 function toneOf(s: Shown): Tone | 'under' {
   if (s.shadow || s.standing === 'cancelled') return 'grey';
   if (s.standing === 'done') return 'green';
@@ -1179,6 +1179,7 @@ function toneOf(s: Shown): Tone | 'under' {
     case 'waiting':
       return waitsItsTurn(s.stands) ? 'yellow' : 'blue';
     case 'items':
+    case 'idle':
       return 'under';
     case 'merged':
       return 'green';

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import type { Spent, Summary, Wait } from '../works-api';
+import type { Spent, Summary, Wait, Waited } from '../works-api';
 import { keyed } from '../testing';
 import { fixtureItems } from '../works/fixtures';
 import { atOnce, changeables, problem, unquoted } from './SettingsView';
@@ -69,6 +69,14 @@ describe('where a work stands', () => {
     // A work held for main to move waits for what the owner does not give.
     const main = { kind: 'outside', source: 'main', cell: 'M1', why: 'What fails also fails on main.' } as const;
     expect(standingOf(work({ kind: 'waits', at: 'M2', on: [main] }))).toBe('others');
+    // A work at its last cell that nothing new runs waits for no one: it is idle, in a tile of its own named as its
+    // state is, which says what that is on pointing at it.
+    const talks: Waited = { kind: 'new', block: 'talks', by: [{ kind: 'outside', source: 'talks' }] };
+    expect(standingOf(work({ kind: 'waits', at: 'K1', on: [talks] }))).toBe('idle');
+    expect(STANDING_WORDS.idle.name).toBe('Idle');
+    expect(STANDING_WORDS.idle.title).toBe(
+      'Nothing new to do: the work stands at its last cell until something new comes',
+    );
     const stalled = { kind: 'stalled', at: 'M2', on: [{ test: 'checked = yes', words: 'checked = yes' }], by: [{ cell: 'M1', why: { kind: 'nothingNew' } }] } as const;
     // A stalled work is shown as a fault is.
     expect(standingOf(work({ ...stalled, on: [...stalled.on], by: [...stalled.by], why: 'x' }))).toBe('stuck');

@@ -442,6 +442,9 @@ export const STATE = {
   turn: 'Waiting for its turn to check and merge',
   /// Waiting, where nothing the engine gives names who gives it.
   waiting: 'Waiting',
+  /// The work stands at its last cell and nothing new runs it: it has nothing to do until something new comes, and
+  /// waits for no one.
+  idle: 'Idle',
 } as const;
 
 /// When a round that is to be given again is given: once the work is let on, or, while its pause holds it, once that
@@ -716,14 +719,14 @@ export const TALK_WORDS = {
 export const REMARK_WORDS = { before: 'on what was asked before' } as const;
 
 /// Who gives what a work waits for that is not the owner's: the engine for a call it makes, a slot and the wait every
-/// work shares, the source outside the work, or else the cells, for a
-/// precondition only they make hold, the source a work waits on, and the work that holds the project's turn. None for
-/// what waits on the owner, which the engine's list says.
+/// work shares, the source outside the work, or else the cells, for a precondition only they make hold, any one of
+/// them as it writes a block the precondition reads, the source a work waits on, and the work that holds the project's
+/// turn. None for what waits on the owner, which the engine's list says, and for a new version of what runs the last
+/// cell, which a work waits for only where it is idle and waits for no one.
 function whoGives(w: Waited): string | null {
   switch (w.kind) {
     case 'halt':
       return w.who === null ? 'the engine' : null;
-    case 'new':
     case 'precondition': {
       const sources = w.by.flatMap((m) => (m.kind === 'outside' ? [m.source] : []));
       const cells = w.by.flatMap((m) => (m.kind === 'cell' ? [m.cell] : []));
@@ -743,6 +746,7 @@ function whoGives(w: Waited): string | null {
     case 'limit':
     case 'calls':
     case 'answer':
+    case 'new':
       return null;
   }
 }
@@ -885,8 +889,8 @@ export type StateKey = keyof typeof STATE | 'calling';
 /// work out is broken; a pause of the work, by itself or in a batch, is a pause, or not started where no round of
 /// the work has begun; an agent's round under way is running; the calls of tools the engine carries out for a
 /// cell, and the act of an engine cell under way, which the engine carries out as it does a call and marks its cell so,
-/// are waited for, each by its tool and where it runs, in the yellow of a call, and are neither running nor done;
-/// anything else waits for whoever gives it.
+/// are waited for, each by its tool and where it runs, in the yellow of a call, and are neither running nor done; a
+/// work at its last cell that nothing new runs is idle; anything else waits for whoever gives it.
 export function stateOf(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, time = Date.now()): WorkState {
   const now = s.now;
   const cell =
@@ -910,6 +914,8 @@ export function stateOf(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, t
       const who = [...new Set((now.kind === 'waits' ? now.on : []).flatMap((w) => whoGives(w) ?? []))];
       return { tone: 'quiet', word: who.length > 0 ? waitingFor(who.join(' and ')) : STATE.waiting, which, cell };
     }
+    case 'idle':
+      return { tone: 'quiet', word: STATE.idle, which, cell };
     case 'paused':
       return { tone: 'quiet', word: STATE.paused, which, cell };
     case 'notStarted':
@@ -927,12 +933,13 @@ export function stateOf(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, t
 
 /// The states the list of works tells apart, in the order of its column of states and of the buttons that filter it:
 /// waiting for the owner, stuck (a state that cannot be worked out with it), running, waiting for another (the calls
-/// of tools among it), paused, not started, merged and cancelled. Each is a key of the catalogue, which names it.
+/// of tools among it), idle, paused, not started, merged and cancelled. Each is a key of the catalogue, which names it.
 export const LISTED_STATES = [
   'owner',
   'stuck',
   'running',
   'waiting',
+  'idle',
   'paused',
   'notStarted',
   'merged',
@@ -948,7 +955,7 @@ export function listedState(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'
   if (tone === 'failed') return 'stuck';
   if (tone === 'running') return 'running';
   if (tone === 'done') return 'merged';
-  if (which === 'cancelled' || which === 'notStarted' || which === 'paused') return which;
+  if (which === 'cancelled' || which === 'notStarted' || which === 'paused' || which === 'idle') return which;
   return 'waiting';
 }
 
@@ -959,6 +966,7 @@ export const LISTED_TONES: Record<ListedState, Tone> = {
   stuck: 'failed',
   running: 'running',
   waiting: 'quiet',
+  idle: 'quiet',
   paused: 'quiet',
   notStarted: 'quiet',
   merged: 'done',
@@ -1020,8 +1028,9 @@ export const ORDER_WORDS: Record<OrderBy, Record<Way, string>> = {
   item: { descending: 'Order by item, the newest first', ascending: 'Order by item, the oldest first' },
   title: { ascending: 'Order by title, from A to Z', descending: 'Order by title, from Z to A' },
   state: {
-    ascending: 'Order by state: waiting for you, stuck, running, waiting, paused, not started, merged, cancelled',
-    descending: 'Order by state: cancelled, merged, not started, paused, waiting, running, stuck, waiting for you',
+    ascending: 'Order by state: waiting for you, stuck, running, waiting, idle, paused, not started, merged, cancelled',
+    descending:
+      'Order by state: cancelled, merged, not started, paused, idle, waiting, running, stuck, waiting for you',
   },
   level: {
     descending: 'Order by level, the highest first, those with none last',
@@ -1074,7 +1083,8 @@ export function stateWords(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>
 
 /// What a work does now, in its view's line: its state's words, and why: for what waits on the owner, the engine's
 /// reasons, each a sentence; for a fault, a state that cannot be worked out or a stall, what is wrong, a stall as the
-/// engine says it; for what waits on another, what it waits for, but the calls of tools, which its state's words say.
+/// engine says it; for what waits on another, what it waits for, but the calls of tools, which its state's words say;
+/// and for an idle work nothing, as it waits for no one.
 export function nowWords(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, time = Date.now()): string {
   const now = s.now;
   const waits = waitsOf(s);
@@ -1089,7 +1099,7 @@ export function nowWords(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, 
           ? now.words
           : now.kind === 'stalled'
             ? now.why
-            : now.kind === 'waits'
+            : now.kind === 'waits' && s.state !== 'idle'
               ? now.on.filter((w) => !engineToolCall(w)).map(waitedWords).join('; ')
               : null;
   return [stateWords(s, time), why === null ? null : plain(why)].filter((x) => x !== null && x !== '').join(' · ');

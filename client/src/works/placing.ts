@@ -367,7 +367,7 @@ export const wayOf = (order: Order): Way =>
   (FIRST_WAY[order.by] === 'ascending') !== order.turned ? 'ascending' : 'descending';
 
 /// Where a work's state stands in the order of states: waiting for the owner, stuck, running, waiting for another,
-/// paused, not started, merged, cancelled (`LISTED_STATES`).
+/// idle, paused, not started, merged, cancelled (`LISTED_STATES`).
 const stateRank = (work: Summary): number => LISTED_STATES.indexOf(listedState(work));
 
 /// A level as the engine orders the levels: by number where it is one, by name otherwise, a name below every number;

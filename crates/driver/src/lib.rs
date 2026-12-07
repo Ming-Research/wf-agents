@@ -6178,7 +6178,7 @@ mod tests {
         assert_eq!(
             first.len(),
             works - 1,
-            "every work but the foot, which the owner has not let on, is idle: {first:?}"
+            "every work but the foot, which the owner has not let on, waits for items not going on: {first:?}"
         );
         assert!(
             decisions <= works + moments,
@@ -6196,7 +6196,7 @@ mod tests {
         let (written, (decisions, _)) = read(&driver);
         assert_eq!(written, first);
         assert_eq!(decisions, 3, "the one work that changed, and only what came since");
-        // The owner lets it on, and it goes on: no work is idle.
+        // The owner lets it on, and it goes on: no work waits for items none of which is going on.
         now.0 += 1_000;
         driver.happened(now, paused, Event::Resumed).expect("it is let on");
         let (let_on, (decisions, _)) = read(&driver);

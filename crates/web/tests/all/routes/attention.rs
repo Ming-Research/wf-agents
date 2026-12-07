@@ -231,7 +231,7 @@ async fn a_pause_with_no_reason_and_slots_free_while_items_could_be_let_on_are_g
     let whole = get_json(router, "/api/v1/attention").await;
     assert_eq!(kinds(&whole), ["unexplained", "slots"], "{whole}");
     let since = get_json(router, &format!("/api/v1/attention?since={marked}")).await;
-    assert_eq!(kinds(&since), ["idle"], "{since}");
+    assert_eq!(kinds(&since), ["itemsNotGoingOn"], "{since}");
     assert_eq!(
         (&standing(&since)[0]["of"]["work"], &standing(&since)[0]["since"]),
         (&json!(4), &json!(START + 2000))

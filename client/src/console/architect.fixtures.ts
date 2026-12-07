@@ -3,14 +3,16 @@
 // with the runs of its work, each of the architect's cells once: one that learned the project, one that drafted the
 // policy, the engine's adopting it, one that kept the items and asked for a batch of acts, and one under way; P1's
 // question on the draft, answered, or asked again on a new draft and waiting; the owner's words to P1 and P1's reply;
-// and an item of the project the architect let on in that batch, whose record of changes says so. The contents of the
-// versions and the engine's answer to the batch are kept here, as the interface would give them.
+// and an item of the project the architect let on in that batch, whose record of changes says so; and the root's work
+// as it stands idle once K1's last run has ended. The contents of the versions and the engine's answer to the batch are
+// kept here, as the interface would give them.
 
 import type {
   Actor,
   CellNow,
   HaltRow,
   Item,
+  Now,
   Outline,
   Question,
   Round,
@@ -453,4 +455,28 @@ export function letOnItem(base: Item, start: number): { item: Item; steps: Step[
     { kind: 'paused', at: 70, time: t(4 * 60), by: 'engine', why: 'The engine stopped.', actor: null },
   ];
   return { item, steps };
+}
+
+/// What the root's work does once K1's last run has ended and nothing new runs K1: it is idle at K1, and a new version
+/// of any block K1 watches would run it, each written by its source outside the work, and `policy` by P2.
+export const IDLE_AT_K1: Now = {
+  kind: 'waits',
+  at: 'K1',
+  on: [
+    { kind: 'new', block: 'happened', by: [{ kind: 'outside', source: 'happened' }] },
+    { kind: 'new', block: 'talks', by: [{ kind: 'outside', source: 'talks' }] },
+    { kind: 'new', block: 'architects', by: [{ kind: 'outside', source: 'architects' }] },
+    { kind: 'new', block: 'policy', by: [{ kind: 'cell', cell: 'P2' }] },
+  ],
+};
+
+/// The project's root item with its work idle at K1 ([`IDLE_AT_K1`]): K1's run under way at `start` has ended, and no
+/// round is under way.
+export function idleRoot(start: number): Item {
+  const { item } = architectPage(start);
+  const cells = item.work.cells.map(
+    (c): CellNow => (c.cell === 'K1' ? { ...c, state: 'done', finished: 2, record: 8, open: null } : c),
+  );
+  const now = IDLE_AT_K1;
+  return { ...item, work: { ...item.work, now, cells, state: stateKeyOf({ now, cells, waits: [] }) } };
 }

@@ -87,7 +87,7 @@ export interface Usage {
   start: number;
   end: number;
   /// How long models, the tools and the engine's acts ran, and how long nothing did, in that span.
-  time: { model: number; tool: number; engine: number; idle: number };
+  time: { model: number; tool: number; engine: number; notRunning: number };
   /// The work's time in stretches, in order, each gap between two that ran a stretch of its own.
   spans: Span[];
   models: ModelRow[];
@@ -199,7 +199,7 @@ export function usageOf(page: WorkPage, now: number): Usage {
     model: rounds.filter((r) => r.agent).reduce((n, r) => n + (r.ended - r.began), 0),
     engine: rounds.filter((r) => !r.agent).reduce((n, r) => n + (r.ended - r.began), 0),
     tool: spans.filter((s) => s.call !== null).reduce((n, s) => n + length(s), 0),
-    idle: spans.filter((s) => s.kind === 'gap').reduce((n, s) => n + length(s), 0),
+    notRunning: spans.filter((s) => s.kind === 'gap').reduce((n, s) => n + length(s), 0),
   };
 
   const models = new Map<string, ModelRow>();

@@ -118,7 +118,7 @@ describe('what a work used', () => {
 
   it('cuts its time into the models, the tools, the engine and the stretches nothing ran in', () => {
     const u = usageOf(work(), 0);
-    expect(u.time).toEqual({ model: 25 * MINUTE, tool: 5 * MINUTE, engine: 2 * MINUTE, idle: 20 * MINUTE });
+    expect(u.time).toEqual({ model: 25 * MINUTE, tool: 5 * MINUTE, engine: 2 * MINUTE, notRunning: 20 * MINUTE });
     expect(u.spans.map((s) => `${s.kind} ${s.start / MINUTE}-${s.end / MINUTE}`)).toEqual([
       'model 0-10',
       'gap 10-20',

@@ -318,7 +318,7 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
             let waited = duration(now.saturating_sub(*since));
             (of, format!("waits for the owner{at} for {waited}: {}", why.join(" ")))
         }
-        Line::Idle {
+        Line::ItemsNotGoingOn {
             of,
             since,
             now: is,
@@ -329,13 +329,13 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
                 _ => String::new(),
             };
             let why: Vec<String> = (items.iter())
-                .map(|idle| format!("{} {}", item_number(idle.item), stuck(idle.why)))
+                .map(|on| format!("{} {}", item_number(on.item), stuck(on.why)))
                 .collect();
             let none = match items.len() {
                 1 => "which is not going on",
                 _ => "none of which is going on",
             };
-            let items = numbers(&items.iter().map(|idle| idle.item).collect::<Vec<_>>());
+            let items = numbers(&items.iter().map(|on| on.item).collect::<Vec<_>>());
             let waited = duration(now.saturating_sub(*since));
             (
                 of,
@@ -550,7 +550,7 @@ fn stuck(why: Stuck) -> &'static str {
         Stuck::Paused => "paused",
         Stuck::ForAPerson => "waiting for the owner",
         Stuck::Stalled => "stalled",
-        Stuck::Idle => "waiting in turn for items none of which is going on",
+        Stuck::ItemsNotGoingOn => "waiting in turn for items none of which is going on",
         Stuck::Fault => "unable to go on",
     }
 }

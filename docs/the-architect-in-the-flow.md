@@ -396,8 +396,8 @@ is not one change gets an Item tab fit for it. The engineer's and the study's It
 
 The project's root item opens like any item, and its Item tab shows, in this order:
 
-1. **What it does now**: the round under way and what it deals with, or, between rounds, that it waits for something
-   new, or what it waits on the owner for.
+1. **What it does now**: the round under way and what it deals with, or, between rounds, that it is idle at its last
+   cell until something new comes, or what it waits on the owner for.
 2. **What it did**: its rounds, newest first, one line each: what it dealt with and what it did, each act with the item
    it changed as a link and the reason it gave. What it said to another project's architect, and what that architect
    said to it, stands in the round that dealt with it. A line opens to the round as the Step tab shows it.

@@ -58,6 +58,7 @@ export type StateOf =
   | 'calling'
   | 'items'
   | 'waiting'
+  | 'idle'
   | 'paused'
   | 'notStarted'
   | 'stuck'

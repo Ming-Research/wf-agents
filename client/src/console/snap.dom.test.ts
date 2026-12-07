@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { keyed } from '../testing';
 import type { CellNow, Now } from '../works-api';
 import { stateOf } from '../works/words';
+import { idleRoot } from './architect.fixtures';
 import { age, type Shown } from './items';
 import { indexTree } from './tree';
 import {
@@ -376,6 +377,25 @@ describe('who moves an item next, as its card says', () => {
       true,
       true,
     ]);
+  });
+
+  // A project's architect stands idle at its last cell for most of its life. Fails where its root is drawn as waiting
+  // its turn or lit as moving of its own, rather than taking the tone of the items under it.
+  it('gives a root whose work is idle the most pressing tone under it, grey where none moves, and no light', () => {
+    const { state, now, cells } = idleRoot(0).work;
+    expect(stateOf({ state, now, cells, waits: [] }).which).toBe('idle');
+    const root = (id: number, children: Shown[]): Shown => ({
+      ...shown(id, null, children),
+      stands: { state, now, cells, waits: [] },
+    });
+    const going = root(90, [shown(2, round), shown(3, turn)]);
+    const waiting = root(91, [shown(4, turn), shown(5, paused)]);
+    const still = root(92, [shown(6, paused)]);
+    const alone = root(93, []);
+    const roots = [going, waiting, still, alone];
+    const { tone, moves } = tonesOf(roots);
+    expect(roots.map((r) => tone.get(r))).toEqual(['blue', 'yellow', 'grey', 'grey']);
+    expect(roots.filter((r) => moves.has(r))).toEqual([]);
   });
 });
 

@@ -16,6 +16,7 @@ import {
   isWayRound,
   itemName,
   itemsWords,
+  listedState,
   nowTone,
   nowWords,
   outageWords,
@@ -35,6 +36,7 @@ import {
   waitCount,
   waitCounted,
   waitedWords,
+  waitsItsTurn,
   workName,
 } from './words';
 
@@ -150,6 +152,27 @@ describe('what a work does now, in words', () => {
     expect(nowWords(doing({ kind: 'next', cell: 'plan' }))).toBe('Running · plan');
   });
 
+  // A work at its last cell that nothing new runs waits for no one: the engine says it is idle, and every view says
+  // Idle, in the quiet tone, at its cell, with no reason after it. Fails where it is said to wait for those who write
+  // what runs the cell, or to wait its turn.
+  it('says Idle of a work at its last cell that nothing new runs, with its cell and nothing after it', () => {
+    const idle = doing({
+      kind: 'waits',
+      at: 'K1',
+      on: [
+        { kind: 'new', block: 'talks', by: [{ kind: 'outside', source: 'talks' }] },
+        { kind: 'new', block: 'policy', by: [{ kind: 'cell', cell: 'P2' }] },
+      ],
+    });
+    expect(idle.state).toBe('idle');
+    expect(STATE.idle).toBe('Idle');
+    expect(stateOf(idle)).toEqual({ tone: 'quiet', word: STATE.idle, which: 'idle', cell: 'K1' });
+    expect(stateWords(idle)).toBe('Idle · K1');
+    expect(nowWords(idle)).toBe('Idle · K1');
+    expect(listedState(idle)).toBe('idle');
+    expect(waitsItsTurn(idle)).toBe(false);
+  });
+
   it('names the cell a work is stopped at, for the owner or by the engine, and none while it is not so stopped', () => {
     expect(stoppedAt(doing({ kind: 'waits', at: 'merge', on: [precondition] }, [limit]))).toBe('merge');
     expect(stoppedAt(doing({ kind: 'stalled', at: 'I1', on: [], by: [], why: 'x' }))).toBe('I1');
@@ -230,6 +253,7 @@ describe('what a work does now, in words', () => {
     expect(at('owner', { kind: 'cancelled', time: 5000 }).which).toBe('owner');
     expect(at('notStarted', { kind: 'next', cell: 'plan' }).word).toBe(STATE.notStarted);
     expect(at('items', { kind: 'next', cell: 'plan' }).word).toBe(STATE.items);
+    expect(at('idle', { kind: 'next', cell: 'plan' }).word).toBe(STATE.idle);
   });
 
   // A work added to the engine is paused and has run no round: that is its state, which the page reads from the engine

@@ -418,9 +418,10 @@ fn a_work_whose_merge_landed_and_whose_round_failed_for_good_after_it_is_read_as
         end: End::Merged
     }));
     let of_work = |heed: &Heed| match heed {
-        Heed::ForAPerson { work } | Heed::Stalled { work } | Heed::PauseOver { work, .. } | Heed::Idle { work, .. } => {
-            *work == wa
-        }
+        Heed::ForAPerson { work }
+        | Heed::Stalled { work }
+        | Heed::PauseOver { work, .. }
+        | Heed::ItemsNotGoingOn { work, .. } => *work == wa,
         _ => false,
     };
     assert!(!heeds.iter().any(of_work), "{heeds:?}");

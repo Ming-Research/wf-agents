@@ -318,7 +318,8 @@ export function stateKeyOf(s: Pick<Summary, 'now' | 'cells' | 'waits'>): StateOf
       return 'running';
     case 'waits':
       if (callsWaited(s).length > 0) return 'calling';
-      return now.on.length > 0 && now.on.every((w) => w.kind === 'items') ? 'items' : 'waiting';
+      if (now.on.length > 0 && now.on.every((w) => w.kind === 'items')) return 'items';
+      return now.on.length > 0 && now.on.every((w) => w.kind === 'new') ? 'idle' : 'waiting';
     case 'paused':
       return now.ran ? 'paused' : 'notStarted';
     case 'fault':

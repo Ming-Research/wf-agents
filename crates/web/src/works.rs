@@ -2710,6 +2710,10 @@ pub enum State {
     Items,
     /// The work waits for whoever gives it what it waits for.
     Waiting,
+    /// The work stands at its last cell and nothing new runs it: it has nothing to do until something new comes. A
+    /// work stands so only where its last cell watches what a person or a source outside the work writes; where only
+    /// cells write it, the work is stalled instead.
+    Idle,
     /// A pause holds a work that has begun a round.
     Paused,
     /// A pause holds a work that has begun no round.
@@ -2732,20 +2736,22 @@ impl State {
             State::Calling => 2,
             State::Items => 3,
             State::Waiting => 4,
-            State::Paused => 5,
-            State::NotStarted => 6,
-            State::Stuck => 7,
-            State::Broken => 8,
-            State::Merged => 9,
-            State::Cancelled => 10,
+            State::Idle => 5,
+            State::Paused => 6,
+            State::NotStarted => 7,
+            State::Stuck => 8,
+            State::Broken => 9,
+            State::Merged => 10,
+            State::Cancelled => 11,
         }
     }
 
     /// The state of a work that does `now`, waits on the owner for `waits` and has these `cells`, the first of these
     /// that is so: a wait on the owner is `Owner`; a round under way or about to begin is `Calling` where the cell it
-    /// stands at carries out a call, else `Running`; a wait is `Calling` where it is for the result of a tool the engine
-    /// runs, `Items` where it is for items alone, else `Waiting`; a pause is `Paused` where a round of the work has begun,
-    /// else `NotStarted`; a fault and a stalled work are `Stuck`; and the rest by their names.
+    /// stands at carries out a call, else `Running`; a wait is `Calling` where it is for the result of a tool the
+    /// engine runs, `Items` where it is for items alone, `Idle` where it is for a new version of what runs the last
+    /// cell alone, else `Waiting`; a pause is `Paused` where a round of the work has begun, else `NotStarted`; a fault
+    /// and a stalled work are `Stuck`; and the rest by their names.
     pub(crate) fn of(now: &Now, waits: &[Wait], cells: &[CellNow]) -> State {
         if !waits.is_empty() {
             return State::Owner;
@@ -2774,6 +2780,8 @@ impl State {
                     State::Calling
                 } else if !on.is_empty() && on.iter().all(|waited| matches!(waited, Waited::Items { .. })) {
                     State::Items
+                } else if !on.is_empty() && on.iter().all(|waited| matches!(waited, Waited::New { .. })) {
+                    State::Idle
                 } else {
                     State::Waiting
                 }
@@ -4897,8 +4905,8 @@ pub(crate) mod tests {
 
     // Reference: the page's own cases of its state, which the engine now works out once (`words.test.ts`: an owner wait
     // beats everything, a round whose cell carries out a call waits for it, a pause that has begun no round is not
-    // started, a fault and a stall are stuck, and what waits for items alone is told from what waits for another). Fails where
-    // a state is another, or the order of the cases is.
+    // started, a fault and a stall are stuck, and what waits for items alone, or for something new at the last cell
+    // alone, is told from what waits for another). Fails where a state is another, or the order of the cases is.
     #[test]
     fn a_works_state_is_worked_out_once_in_the_order_the_page_held() {
         let round = |cell: &str| Now::Round {
@@ -4976,6 +4984,23 @@ pub(crate) mod tests {
             held: None,
         };
         assert_eq!(at(&waits(vec![person]), &[]), State::Waiting);
+        // A work at its last cell that nothing new runs is idle: a new version of a block that runs the cell, which
+        // the owner, a source outside the work or another cell may write, is all it waits for.
+        let new = |block: &str, by: Maker| Waited::New {
+            block: block.to_string(),
+            by: vec![by],
+        };
+        let idle = vec![
+            new(
+                "talks",
+                Maker::Outside {
+                    source: "talks".to_string(),
+                },
+            ),
+            new("policy", Maker::Cell { cell: "P2".to_string() }),
+            new("words", Maker::Owner),
+        ];
+        assert_eq!(at(&waits(idle), &[]), State::Idle);
         // A pause that has begun no round is not started, whoever paused it; one that has begun a round is paused.
         assert_eq!(at(&paused(false), &[]), State::NotStarted);
         assert_eq!(at(&paused(true), &[]), State::Paused);
@@ -4997,13 +5022,14 @@ pub(crate) mod tests {
     #[test]
     fn a_state_is_given_by_the_name_the_page_reads() {
         let said = |state: State| serde_json::to_value(state).expect("the state is given as JSON");
-        // Each of the eleven, as the page's `StateOf` names it.
+        // Each of the twelve, as the page's `StateOf` names it.
         for (state, name) in [
             (State::Owner, "owner"),
             (State::Running, "running"),
             (State::Calling, "calling"),
             (State::Items, "items"),
             (State::Waiting, "waiting"),
+            (State::Idle, "idle"),
             (State::Paused, "paused"),
             (State::NotStarted, "notStarted"),
             (State::Stuck, "stuck"),
