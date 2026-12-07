@@ -22,6 +22,10 @@
 //   before a place; with what comes before the part. The command line reads it; the page will.
 // - `GET  /api/v1/works/{work}/versions/{block}/{version}`: the content of a version of a block, by its number
 //   (`VersionPage`).
+// - `GET  /api/v1/works/{work}/blocks/{block}/versions[?before=…][&count=…]`: a page of a block's versions that hold
+//   something, the latest numbered below `before`, ten or `count`, with how many come before them (`VersionsPart`).
+// - `GET  /api/v1/works/{work}/words/{block}[?before=…][&count=…]`: a page of a cell's words, its latest messages among
+//   the versions numbered below `before`, at most `count` of them, each with what it holds (`WordsPart`).
 // - `GET  /api/v1/works/{work}/runs/{run}/rounds/{number}`: one round in full (`RoundPage`).
 // - `GET  /api/v1/works/{work}/runs/{run}/rounds/{number}/told`: what the round was told and what came back of it, as
 //   its carrier kept them (`ToldPage`); no try where it kept nothing.
@@ -699,7 +703,42 @@ export interface Block {
   /// How many versions it has, those the page is not given among them. Absent from made-up data, which gives every
   /// version; the page reads the versions it is given.
   count?: number;
+  /// How many of its versions hold something, those the page is not given among them. Absent from made-up data, which
+  /// gives every version.
+  held?: number;
+  /// The cell whose runs wrote every version of it that holds something, where one cell alone did; none where the
+  /// owner or the outside wrote one, or two cells did. Absent from made-up data, which gives every version to tell it.
+  writer?: string | null;
   versions: Version[];
+}
+
+/// A page of a block's versions that hold something: the latest numbered below the number asked for, or the latest of
+/// all, in the order they were written; and how many that hold something come before them.
+export interface VersionsPart {
+  versions: Version[];
+  earlier: number;
+}
+
+/// A version of a cell's words that is a message of the item's conversation, with what it holds.
+export interface WordsVersion {
+  version: Version;
+  content: string;
+}
+
+/// A page of a cell's words: its latest messages among the versions numbered below the number asked for, at most as
+/// many as asked, in the order written, each with what it holds; how many messages the words hold; and how many come
+/// before those given. A message is the owner's words that say something, or the cell's reply.
+export interface WordsPart {
+  versions: WordsVersion[];
+  messages: number;
+  earlier: number;
+}
+
+/// The page of a cell's words asked for: its latest messages among the versions numbered below `before`, the latest
+/// where none is given, at most `count` of them, `TALK_PAGE` where none is given.
+export interface WordsAsked {
+  before?: number;
+  count?: number;
 }
 
 /// Why what came back does not meet what the flow requires: the key its words have in `[faults]` of
@@ -1441,6 +1480,22 @@ export const loadCopies = () => read<Copies>('/api/v1/backup');
 export const loadItems = (since?: string) =>
   read<ItemsRead>(since === undefined ? '/api/v1/items' : `/api/v1/items?since=${encodeURIComponent(since)}`);
 export const loadWork = (work: number) => read<WorkPage>(`/api/v1/works/${work}`);
+export const loadVersions = (work: number, block: string, before?: number, count?: number) => {
+  const query = [
+    ...(before === undefined ? [] : [`before=${before}`]),
+    ...(count === undefined ? [] : [`count=${count}`]),
+  ].join('&');
+  return read<VersionsPart>(
+    `/api/v1/works/${work}/blocks/${encodeURIComponent(block)}/versions${query === '' ? '' : `?${query}`}`,
+  );
+};
+export const loadWords = (work: number, block: string, asked: WordsAsked = {}) => {
+  const query = [
+    ...(asked.before === undefined ? [] : [`before=${asked.before}`]),
+    ...(asked.count === undefined ? [] : [`count=${asked.count}`]),
+  ].join('&');
+  return read<WordsPart>(`/api/v1/works/${work}/words/${encodeURIComponent(block)}${query === '' ? '' : `?${query}`}`);
+};
 export const loadVersion = (work: number, block: string, version: number) =>
   read<VersionPage>(`/api/v1/works/${work}/versions/${encodeURIComponent(block)}/${version}`);
 export const loadRound = (work: number, run: number, round: number) =>

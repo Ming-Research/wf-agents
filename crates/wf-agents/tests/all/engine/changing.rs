@@ -419,6 +419,9 @@ fn the_plan_is_read_by_what_changed_the_candidates_a_search_a_walk_and_the_text_
             .refuses(&["text", "2", "nothing"])
             .starts_with("#2 has no version of nothing")
     );
+    // An item that is not there is said so, as the item's graph says it: the list of every item is not read for one.
+    let none = engine.refuses(&["text", "9"]);
+    assert!(none.contains("There is no item #9."), "{none}");
     // What changed: each item added with its home, which comes to depend on it, then nothing more, then a change, with why.
     let first = engine.says(&["changes"]);
     assert!(

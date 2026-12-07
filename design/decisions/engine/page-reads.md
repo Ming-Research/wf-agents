@@ -19,3 +19,8 @@ The engine looks at what a work changed once for each new record of the work, co
 ### decision a-write-from-outside-a-work-is-no-step-of-its-history
 A work's history, as the engine gives it to the page and the command line, holds no write from outside the work as a step: such a write is a version of its block.
 - replaced: Every write of a block being a step of the work's history, a write from outside the work too, was on main; the owner changed it, because nothing read those steps, and the work of a project's root would have them as most of its history.
+
+### decision a-sections-versions-and-a-cells-words-on-the-card-are-read-a-page-at-a-time
+The page reads a section's earlier versions, and the words of a cell the card names, a page at a time, the latest first; `m` and `M` read back to a reply not read.
+- replaced: Reading every version of a section, and every version of the words of a cell the card names, each by a request of its own at each read of the work, was on main; the owner changed it, because what a work that never ends writes grows for as long as it runs.
+- rejected: an agent proposed reading every cell's words a page at a time, those Agents draws too; the owner rejected it, because an ordinary item's words do not grow without end, and its Agents section stays as it is.

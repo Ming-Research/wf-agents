@@ -5,7 +5,8 @@
 // question on the draft, answered, or asked again on a new draft and waiting; the owner's words to P1 and P1's reply;
 // and an item of the project the architect let on in that batch, whose record of changes says so; and the root's work
 // as it stands idle once K1's last run has ended. The contents of the versions and the engine's answer to the batch are
-// kept here, as the interface would give them.
+// kept here, as the interface would give them, and the pages of a block's versions and of a cell's words worked out of
+// them (`pagesOf`).
 
 import type {
   Actor,
@@ -28,6 +29,8 @@ import type {
 import { recordPartOf } from '../works/record';
 import type { Watch } from '../api';
 import { stateKeyOf } from '../testing';
+import { versionsPartOf, wordsPartOf } from '../works/pages';
+import type { Source } from '../works/source';
 
 const MINUTE = 60_000;
 
@@ -84,6 +87,43 @@ export const CONTENTS: Record<string, string> = {
   'p1_words/1': `The owner:\n\n${OWNER_TO_P1}`,
   'p1_words/2': `An agent:\n\n${P1_REPLIED}`,
 };
+
+/// The pages of a block's versions and of a cell's words of this work's page, as the engine would give them, with the
+/// contents kept here or those given, each by its block and number as `CONTENTS` keeps them.
+export function pagesOf(
+  page: WorkPage,
+  contents: Record<string, string> = CONTENTS,
+): { loadVersions: NonNullable<Source['loadVersions']>; loadWords: NonNullable<Source['loadWords']> } {
+  // default: a block the page does not hold has no version.
+  const versions = (block: string) => page.blocks.find((b) => b.name === block)?.versions ?? [];
+  return {
+    loadVersions: (_work, block, before, count) => Promise.resolve(versionsPartOf(versions(block), before, count)),
+    loadWords: (_work, block, asked) =>
+      // default: a version the fixtures keep no content of holds nothing.
+      Promise.resolve(wordsPartOf(versions(block), (n) => contents[`${block}/${n}`] ?? '', asked)),
+  };
+}
+
+/// P1's words of the made-up architect's work drawn with a question waiting, `count` messages long: the owner's words
+/// and P1's replies in turn, each a few lines, the first the owner's; with the contents of each version, by its block and
+/// number as `CONTENTS` keeps them. The last message was written a minute ago, each before it a minute earlier.
+export function longWords(
+  page: WorkPage,
+  count: number,
+  now: number,
+): { page: WorkPage; contents: Record<string, string> } {
+  const contents: Record<string, string> = { ...CONTENTS };
+  const versions = Array.from({ length: count }, (_, i): Version => {
+    const number = i + 1;
+    const owner = i % 2 === 0;
+    const said = `Message ${number}.\n\nA second paragraph, so that each message takes some room on the screen.`;
+    contents[`p1_words/${number}`] = owner ? `The owner:\n\n${said}` : `An agent:\n\n${said}`;
+    const writer: Writer = owner ? { kind: 'owner' } : { kind: 'run', run: 4, cell: 'P1' };
+    return version(number, 1000 + number, now - (count - i) * 60_000, writer, !owner);
+  });
+  const blocks = page.blocks.map((b) => (b.name === 'p1_words' ? { name: b.name, versions } : b));
+  return { page: { ...page, blocks }, contents };
+}
 
 const NOTHING: Spent = {
   usdMicros: 0,

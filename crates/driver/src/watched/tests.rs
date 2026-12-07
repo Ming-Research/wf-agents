@@ -621,7 +621,8 @@ fn checked(asking: &str, full: bool, commit: &str) -> work::timed::Reading {
 // root, a thousand works, of which eight hundred and fifty have ended and a hundred and fifty are paused, a third of
 // those waiting for an item that has not ended and having run the check before a merge, its readings of fifty tests on
 // its commit and on the head of main. In each call one work changed, as one thing happened to it: only that work is
-// worked out again, whether main is red is not, and nothing is told, as nothing came to be. Then a work merges, which
+// worked out again, whether main is red is not, nothing is told, as nothing came to be, and the set is worked out of
+// the hundred and fifty works going on alone, the ends having been told by the first call. Then a work merges, which
 // whether main is red is read from: it is worked out again once. The time a call takes, and the time of the call in
 // which whether main is red is worked out again, are printed (run the test with `--no-capture` to read them); no time
 // fails it, as a shared machine's time says nothing of the code, and a cost that grows with the works shows as more
@@ -630,7 +631,7 @@ fn checked(asking: &str, full: bool, commit: &str) -> work::timed::Reading {
 // would: the hundred calls the test made at first took about 230 ms at that rate (worked out, not measured), past the
 // limit for one test run before every merge (`test_too_long` of the declaration, 200 ms). Fails where more than the one
 // work that changed is worked out again in a call, or whether main is red is worked out again where nothing it is read
-// from changed, or not once where something did.
+// from changed, or not once where something did, or where the set is worked out of a work whose end was told.
 #[test]
 fn working_out_what_an_architect_watches_reads_again_only_the_work_that_changed() {
     let dir = tempfile::tempdir().expect("a directory for the store");
@@ -683,6 +684,7 @@ fn working_out_what_an_architect_watches_reads_again_only_the_work_that_changed(
         driver.works.get_mut(&changed).expect("the work is held").revision = crate::next_revision();
         WORKED_OUT.with(|worked_out| worked_out.set(0));
         RED_WORKED_OUT.with(|worked_out| worked_out.set(0));
+        SET_READ.with(|read| read.set(0));
         let began = std::time::Instant::now();
         driver.notice(now, &mut todos).expect("the call works the set out");
         let took = began.elapsed();
@@ -696,6 +698,11 @@ fn working_out_what_an_architect_watches_reads_again_only_the_work_that_changed(
             RED_WORKED_OUT.with(|worked_out| worked_out.get()),
             0,
             "whether main is red, where nothing it is read from changed"
+        );
+        assert_eq!(
+            SET_READ.with(|read| read.get()),
+            (WORKS - ENDED) as usize,
+            "the works going on, and none whose end was told"
         );
     }
     assert_eq!(todos, Vec::new(), "nothing came to be, and nothing is told");
@@ -720,5 +727,179 @@ fn working_out_what_an_architect_watches_reads_again_only_the_work_that_changed(
         "working out what the architect watches of {WORKS} works: {:?} a call on average, {longest:?} at most; \
          {red_took:?} in the call that works out again whether main is red",
         total / CALLS as u32
+    );
+}
+
+/// The work held as the driver holds it, now at this standing, as a step of it would leave it: a new revision.
+fn stands(driver: &mut Driver, work: WorkNumber, standing: Standing) {
+    let held = driver.works.get_mut(&work).expect("the work is held");
+    held.standing = standing;
+    held.revision = crate::next_revision();
+}
+
+/// What a call of the driver tells the architect of the project `one`, the work 1, as [`Driver::notice`] works it out
+/// ([`Driver::told_now`]), the entries not written, since the works are held behind the store's back.
+fn call(driver: &mut Driver, now: Time) -> Vec<Happened> {
+    (driver.told_now(now).into_iter())
+        .find(|(work, _)| *work == WorkNumber(1))
+        .map(|(_, found)| found)
+        .unwrap_or_default()
+}
+
+// A work whose end was told is kept apart from the works the sets are worked out of, and is read for whether it ended
+// alone: its records changing while it ends as it did, as by words in its talk, tells nothing; reopened and ended
+// again, it is told again, with the pause over and the slot free that follow, and what was told of it before, its
+// observation, is not; while it is kept apart, an item of the project paused to wait for it reads it as ended, and one
+// of another project that depends on it reads it as cancelled. Fails where an end is told twice with no reopening
+// between, is not told after a reopening, an observation told before is told again, an end kept apart is not read as
+// an end, or a change of its records that the sets do not read works it out again.
+#[test]
+fn a_work_whose_end_was_told_is_kept_apart_and_told_again_only_once_it_ended_again() {
+    let dir = tempfile::tempdir().expect("a directory for the store");
+    let now = Time(1_800_000_000_000);
+    let mut driver = opened(&dir, now);
+    let (keeping, items) = (installed(&driver, "keeper"), installed(&driver, "plain"));
+    let mut observing = Work::default();
+    observing.observed.push(work::Observed {
+        run: RunId(1),
+        round: 1,
+        n: 1,
+    });
+    let mut elsewhere = held(&items, 4, vec![ItemNumber(2)], paused(Vec::new()), None);
+    elsewhere.item.project = Some("two".to_string());
+    let works = vec![
+        held(&keeping, 1, vec![ItemNumber(2), ItemNumber(3)], Work::default(), None),
+        held(&items, 2, Vec::new(), observing, None),
+        held(&items, 3, Vec::new(), paused(vec![2]), None),
+        elsewhere,
+    ];
+    hold(&mut driver, works);
+    assert_eq!(call(&mut driver, now), [], "a project watched for the first time");
+    stands(&mut driver, WorkNumber(2), Standing::Ended(End::Cancelled));
+    let cancel = vec![
+        Happened::Ended {
+            item: item(2),
+            end: End::Cancelled,
+        },
+        Happened::PauseOver { item: item(3) },
+        Happened::SlotFree,
+    ];
+    assert_eq!(call(&mut driver, now), cancel);
+    assert!(driver.beside_watched.told_ended.contains_key(&WorkNumber(2)));
+    assert!(
+        !driver.of_works.contains_key(&WorkNumber(2)),
+        "the sets are worked out without it"
+    );
+    assert!(driver.item_ended(&item(2)), "kept apart, it is read as ended");
+    let of = driver.of_works.clone();
+    let (two, _) = driver.watched_of("two", &BTreeSet::new(), &of);
+    assert_eq!(
+        two.cancelled_elsewhere,
+        BTreeSet::from([(item(4), item(2))]),
+        "an item of another project reads it as cancelled"
+    );
+    // Its records change, as by words in its talk, and it ends as it did: its pause over stands, nothing is new, and
+    // nothing of it is worked out again.
+    stands(&mut driver, WorkNumber(2), Standing::Ended(End::Cancelled));
+    WORKED_OUT.with(|worked_out| worked_out.set(0));
+    assert_eq!(call(&mut driver, now), [], "nothing new");
+    assert_eq!(
+        WORKED_OUT.with(|worked_out| worked_out.get()),
+        0,
+        "a change the sets do not read"
+    );
+    assert!(driver.watched["one"].pauses_over.iter().any(|(of, _)| *of == item(3)));
+    // Reopened, it comes back, its observation told before; ended again, it is told again.
+    stands(&mut driver, WorkNumber(2), Standing::Going);
+    assert_eq!(
+        call(&mut driver, now),
+        [],
+        "a reopening is no entry, and the observation was told"
+    );
+    stands(&mut driver, WorkNumber(2), Standing::Ended(End::Cancelled));
+    assert_eq!(call(&mut driver, now), cancel, "told again, as the first time");
+}
+
+// A work kept apart as an end told that takes a reading of the checks after its end, as one can come in just after a
+// cancel, comes back for the call: whether main is red is worked out again, as the readings of every work are read
+// for it, and nothing is told of its end again; then it is kept apart again, and a call with nothing changed works out
+// nothing. Fails where a reading of an ended work leaves whether main is red as it was, where the work's end is told
+// again, or where it is not kept apart again.
+#[test]
+fn a_reading_taken_by_a_work_kept_apart_works_out_again_whether_main_is_red() {
+    let dir = tempfile::tempdir().expect("a directory for the store");
+    let now = Time(1_800_000_000_000);
+    let mut driver = opened(&dir, now);
+    let (keeping, items) = (installed(&driver, "keeper"), installed(&driver, "plain"));
+    let works = vec![
+        held(&keeping, 1, vec![ItemNumber(2)], Work::default(), None),
+        held(&items, 2, Vec::new(), Work::default(), None),
+    ];
+    hold(&mut driver, works);
+    assert_eq!(call(&mut driver, now), []);
+    stands(&mut driver, WorkNumber(2), Standing::Ended(End::Cancelled));
+    let told = call(&mut driver, now);
+    assert!(
+        told.contains(&Happened::Ended {
+            item: item(2),
+            end: End::Cancelled
+        }),
+        "{told:?}"
+    );
+    assert!(driver.beside_watched.told_ended.contains_key(&WorkNumber(2)));
+    let ended = driver.works.get_mut(&WorkNumber(2)).expect("the work is held");
+    let reading = checked("run/2/round/1", true, &format!("{:040x}", 2));
+    ended.work.timed.push(work::timed::Timed { at: Seq(9), reading });
+    ended.revision = crate::next_revision();
+    RED_WORKED_OUT.with(|worked_out| worked_out.set(0));
+    assert_eq!(call(&mut driver, now), [], "its end is not told again");
+    assert_eq!(
+        RED_WORKED_OUT.with(|worked_out| worked_out.get()),
+        1,
+        "whether main is red, once"
+    );
+    assert!(
+        driver.beside_watched.told_ended.contains_key(&WorkNumber(2)),
+        "kept apart again"
+    );
+    RED_WORKED_OUT.with(|worked_out| worked_out.set(0));
+    WORKED_OUT.with(|worked_out| worked_out.set(0));
+    assert_eq!(call(&mut driver, now), []);
+    assert_eq!(
+        RED_WORKED_OUT.with(|worked_out| worked_out.get()),
+        0,
+        "nothing changed since"
+    );
+    assert_eq!(
+        WORKED_OUT.with(|worked_out| worked_out.get()),
+        0,
+        "nothing changed since"
+    );
+}
+
+// What was told of a work kept apart is put into the set the call compares with as it comes back: its end, its count of
+// observations and its rounds past their lines, so that none of it is new. Fails where any of them is left out.
+#[test]
+fn what_was_told_of_a_work_kept_apart_is_put_into_the_set_it_comes_back_to() {
+    let dir = tempfile::tempdir().expect("a directory for the store");
+    let mut driver = opened(&dir, Time(1_800_000_000_000));
+    driver.watched.insert("one".to_string(), Watched::default());
+    let told = ToldEnd {
+        revision: 1,
+        item: item(2),
+        project: Some("one".to_string()),
+        end: End::Merged,
+        main: (0, 0, None, true),
+        rounds_ended: 2,
+        observed: 3,
+        past: vec![(RunId(4), 2, true, false)],
+    };
+    driver.told_before(&told);
+    let set = &driver.watched["one"];
+    assert_eq!(set.ended, BTreeMap::from([(item(2), End::Merged)]));
+    assert_eq!(set.observed, BTreeMap::from([(item(2), 3)]));
+    assert_eq!(
+        set.past_lines,
+        BTreeMap::from([((item(2), RunId(4), 2), (true, false))])
     );
 }

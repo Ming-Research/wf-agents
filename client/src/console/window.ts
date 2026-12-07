@@ -53,6 +53,9 @@ export type Message = {
   /// Of a reply of a cell that the engine counts as one: the block, the number of the version that holds it and the
   /// place of the entry that wrote it, by which the engine names it among what is new; of any other message, none.
   reply?: { block: string; version: number; at: number };
+  /// The version of a cell's words that holds it, by which the window keys it, so that a page read above it moves no
+  /// key; none of what the owner said from the window that no read holds yet, and of made-up messages.
+  of?: ReadVersion;
 };
 
 /// A version of a block of the work, by its block and its number among the block's versions, as the engine names it.
@@ -139,10 +142,20 @@ export const messagesAbout = (messages: Message[], c: Choice): number[] =>
 /// A text of the window that may hold a question it points to: by a key of where it stands, and what it says.
 export type Pointing = { key: string; text: string };
 
-/// Where each question that a text points to is drawn: at the first pointer to it, the texts read in the order given;
-/// by the question's name, the key of the text that holds it. A pointer to none of `names` holds nothing.
-export function heldAt(texts: Pointing[], names: ReadonlySet<string>): Map<string, string> {
+/// Where each question that a text points to is drawn: where it was drawn before (`was`), while that text is still
+/// drawn and still points to it, so that a page of messages read above it, or a text that comes to point to it, does
+/// not move it (principle owner-keeps-their-place); else at the first pointer to it, the texts read in the order given.
+/// By the question's name, the key of the text that holds it. A pointer to none of `names` holds nothing.
+export function heldAt(
+  texts: Pointing[],
+  names: ReadonlySet<string>,
+  was: ReadonlyMap<string, string> = new Map(),
+): Map<string, string> {
   const at = new Map<string, string>();
+  for (const [name, key] of was) {
+    const still = texts.find((t) => t.key === key);
+    if (names.has(name) && still !== undefined && pointersIn(still.text).includes(name)) at.set(name, key);
+  }
   for (const t of texts) {
     for (const name of pointersIn(t.text)) if (names.has(name) && !at.has(name)) at.set(name, t.key);
   }

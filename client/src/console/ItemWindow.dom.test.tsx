@@ -9,6 +9,7 @@ import { ItemTitlesProvider } from '../itemNumbers';
 import { levelWords } from '../marks';
 import { keyed, outlineOf } from '../testing';
 import { cellNowWords } from '../works/marks';
+import { INTERFACE, type Source, SourceContext } from '../works/source';
 import { cellRunState, pulses } from '../works/state-marks';
 import {
   CANCELLED_WHY,
@@ -1507,6 +1508,54 @@ describe('what is new to the owner, and what the owner has not read, in the wind
     const allFold = all.el.querySelector('.cw-body .cw-fold-new') as HTMLElement;
     expect(allFold.classList.contains('cw-fold-edits')).toBe(false);
     expect(allFold.querySelectorAll('.cw-md-edit')).toHaveLength(0);
+  });
+
+  // Only the words of a cell the card names are read a page at a time: an engineer's item, whose card names none, draws
+  // its research's words in Agents as they are read with the body, though its source gives pages of words, and Agents
+  // has no button that reads earlier messages. Fails where an ordinary item's Agents section is read or drawn by page.
+  it("reads an engineer item's words whole with the body and draws Agents as it was, though the source gives pages of words", async () => {
+    const asked: string[] = [];
+    const source: Source = {
+      ...INTERFACE,
+      loadWords: (work, block) => {
+        asked.push(`${work} ${block}`);
+        return Promise.reject(new Error('no page of words is read'));
+      },
+    };
+    const { item, page } = spoken(NEWS, true, undefined, UNREAD);
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const r = root;
+    act(() =>
+      r.render(
+        <SourceContext.Provider value={source}>
+          <ItemTitlesProvider items={null}>
+            <ItemPanel
+              item={item}
+              page={page}
+              act={answered([])}
+              loadVersion={load}
+              loadTalk={SILENT.loadTalk}
+              sayInTalk={SILENT.sayInTalk}
+            />
+          </ItemTitlesProvider>
+        </SourceContext.Provider>,
+      ),
+    );
+    for (let i = 0; i < 3; i += 1) await act(async () => undefined);
+    expect(asked).toEqual([]);
+    const messages = [...agents(container).querySelectorAll<HTMLElement>('.cw-message')];
+    expect(messages.map((m) => m.getAttribute('data-message'))).toEqual([
+      'message research_words/1',
+      'message research_words/2',
+      'message research_words/3',
+      'message research_words/4',
+    ]);
+    expect(agents(container).querySelector('.cw-fold-count')?.textContent).toBe('4');
+    expect([...agents(container).querySelectorAll('button')].filter((b) => b.textContent?.includes('earlier'))).toEqual(
+      [],
+    );
   });
 
   it("draws each reply the engine says the owner has not read across the window with the word Unread and a clock, the others with a tick, and the owner's words with neither", async () => {
