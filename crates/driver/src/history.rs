@@ -677,7 +677,8 @@ impl Tally {
         now: &dyn Fn(&CellId) -> Option<CellId>,
         model_of: ModelOf<'_>,
     ) -> bool {
-        let (m, r) = (&self.read, &work.records);
+        // How far each list was read, kept apart from the tally, which the reading below changes.
+        let (m, r) = (self.read.clone(), &work.records);
         let moments = &work.moments[m.moments.len..];
         let started = &r.started[m.started.len..];
         let rounds = &r.rounds[m.rounds.len..];
