@@ -34,7 +34,7 @@ async fn a_work_goes_through_its_cells_round_the_objection_to_the_merge() {
     );
     trial.let_go_on(work);
     let kept = trial.work(work);
-    assert_eq!(kept.results[&HaltId(2)], service::GO_ON);
+    assert_eq!(*kept.results[&HaltId(2)], *service::GO_ON);
 
     // The build asks for the CI, which the tool answers.
     trial
@@ -55,7 +55,7 @@ async fn a_work_goes_through_its_cells_round_the_objection_to_the_merge() {
         }]
     );
     trial.step().await.unwrap();
-    assert_eq!(trial.work(work).results[&HaltId(4)], "Every check passed.");
+    assert_eq!(*trial.work(work).results[&HaltId(4)], *"Every check passed.");
 
     let end = trial.until(work, |d| matches!(d, Decision::Ended(_))).await;
     assert_eq!(end, Decision::Ended(End::Merged));

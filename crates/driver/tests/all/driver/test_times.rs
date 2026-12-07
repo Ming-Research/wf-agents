@@ -125,7 +125,7 @@ fn versions(h: &H, work: WorkNumber) -> Vec<String> {
     let block = BlockId::from("times");
     (kept.records.written.iter())
         .filter(|w| w.block == block)
-        .map(|w| kept.contents[&(block.clone(), w.at)].clone())
+        .map(|w| kept.contents[&(block.clone(), w.at)].to_string())
         .collect()
 }
 

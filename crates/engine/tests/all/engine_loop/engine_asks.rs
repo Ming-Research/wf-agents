@@ -141,7 +141,7 @@ fn latest_questions(w: &W) -> (String, bool) {
     let latest = (w.work.records.written.iter())
         .rfind(|v| v.block.as_str() == "draft_questions")
         .expect("a version of the drafting cell's questions");
-    let content = w.work.contents[&(latest.block.clone(), latest.at)].clone();
+    let content = w.work.contents[&(latest.block.clone(), latest.at)].to_string();
     (content, latest.matters)
 }
 

@@ -620,7 +620,7 @@ fn told_by(driver: &Driver, work: WorkNumber) -> Vec<String> {
     (versions.get(&HAPPENED.into()).into_iter().flatten())
         .map(|v| {
             (kept.work.contents.get(&(HAPPENED.into(), v.at)))
-                .cloned()
+                .map(|c| c.to_string())
                 .expect("each version has its text")
         })
         .collect()

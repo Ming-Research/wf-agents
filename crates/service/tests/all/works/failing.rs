@@ -50,7 +50,7 @@ async fn a_round_that_fails_pauses_its_work_with_the_reason_and_hands_out_nothin
     let kept = trial.work(work);
     let plan = answering(&kept);
     assert_eq!(
-        kept.back.get(&(plan, 4)),
+        kept.back.get(&(plan, 4)).map(|b| &**b),
         Some(&Back::Failed {
             why: WHY.to_string(),
             failure: decide::run::Failure::Other,
@@ -236,7 +236,7 @@ async fn the_wait_before_a_failed_round_is_tried_again_ends_with_the_result_the_
     let wait = (kept.halts.iter())
         .find_map(|(id, call)| matches!(call, Halt::Wait { .. }).then_some(*id))
         .expect("the round's failure made a wait");
-    assert_eq!(kept.results[&wait], halts.waited);
+    assert_eq!(*kept.results[&wait], *halts.waited);
 }
 
 // A stop after any step of a work whose round fails in passing, the engine making a wait before it is tried again,

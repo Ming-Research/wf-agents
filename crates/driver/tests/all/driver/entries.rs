@@ -87,7 +87,7 @@ pub(super) fn entries(h: &H, work: WorkNumber, block: &str) -> Vec<String> {
     (versions.get(&block.into()).into_iter().flatten())
         .map(|v| {
             (kept.work.contents.get(&(block.into(), v.at)))
-                .cloned()
+                .map(|c| c.to_string())
                 .expect("each version has its text")
         })
         .collect()

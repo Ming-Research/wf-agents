@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Included, Unbounded};
+use std::sync::Arc;
 
 use decide::{
     Abandoned, Answered, BlockId, CallsLine, CellId, Cleared, Done, Finished, Follow, FollowCause, HaltId, Halted,
@@ -697,7 +698,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         w,
         |row| Ok(((RunId(row.get(0)?), row.get(1)?), row.get::<_, String>(2)?)),
     )? {
-        out.back.insert(round, parse("back", &back)?);
+        out.back.insert(round, Arc::new(parse::<work::Back>("back", &back)?));
     }
     for (at, question) in rows(
         db,
@@ -1729,7 +1730,7 @@ pub(crate) fn save(
         execute(
             db,
             "INSERT INTO back (work, run, round, back) VALUES (?1, ?2, ?3, ?4)",
-            params![w, run.0, round, json("back", what)?],
+            params![w, run.0, round, json("back", &**what)?],
         )?;
     }
     // Each observation after what came back, which it names, and numbered by the store as it is kept.
@@ -2173,15 +2174,15 @@ fn placed_after<'a, V: PartialEq>(
 }
 
 /// Versions of blocks, each by its block and the place of the entry that wrote it, with its content.
-type Versions<'a> = Vec<(&'a (BlockId, Seq), &'a String)>;
+type Versions<'a> = Vec<(&'a (BlockId, Seq), &'a Arc<str>)>;
 
 /// The versions of the given contents written after the latest the store holds (`held`, the versions of every block
 /// written then): each version is named by the place of the entry that wrote it, so they are those of a later place,
 /// read block by block, a range of each. Refused where the given contents lack a version the store holds there, or hold
 /// it otherwise.
 fn contents_after<'a>(
-    held: &BTreeMap<(BlockId, Seq), String>,
-    given: &'a BTreeMap<(BlockId, Seq), String>,
+    held: &BTreeMap<(BlockId, Seq), Arc<str>>,
+    given: &'a BTreeMap<(BlockId, Seq), Arc<str>>,
 ) -> Result<Versions<'a>, Fault> {
     for (key, content) in held {
         let entry = || Entry::Version {

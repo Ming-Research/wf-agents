@@ -410,7 +410,7 @@ fn values(number: WorkNumber, work: &Work, samples: &[Sample], cells: &BTreeMap<
             continue;
         };
         let handed = matches!(
-            work.back.get(&(run, number_in_run)),
+            work.back.get(&(run, number_in_run)).map(|back| &**back),
             Some(Back::HandedIn(_) | Back::Returned { .. })
         );
         if let (true, Some(took), Some(at)) = (handed, ms(began, ended), work.time_of(ended)) {

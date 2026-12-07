@@ -38,7 +38,7 @@ fn a_round_that_failed_in_passing_waits_from_its_end_and_is_then_given_again() {
     let (call, until, failed) = wait_of(&effects);
     assert_eq!((until, failed), (Time(failed_at + FIRST_WAIT), 1));
     assert_eq!(
-        w.work.back.get(&(write, 1)),
+        w.work.back.get(&(write, 1)).map(|b| &**b),
         Some(&Back::Failed {
             why: "it failed: Passing".to_string(),
             failure: Failure::Passing,
@@ -365,7 +365,7 @@ fn a_round_the_host_kept_from_running_waits_until_the_host_says_and_no_number_of
     }
     // What kept the host from running the act is kept with the round, beside its kind.
     assert!(matches!(
-        w.work.back.get(&(write, 1)),
+        w.work.back.get(&(write, 1)).map(|b| &**b),
         Some(Back::Failed { failure: Failure::Held, hindrance: Some(kept), .. }) if *kept == hour
     ));
     // The failures in passing that follow are counted from the first.

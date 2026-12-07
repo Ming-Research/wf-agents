@@ -252,7 +252,7 @@ fn entry(writes: &flow::Texts, question: &Question, version: u64, was: Option<u6
 fn write(work: &mut Work, block: &BlockId, content: String, matters: bool) {
     let at = work.tick();
     let empty = decide::holds_nothing(None, &content);
-    work.contents.insert((block.clone(), at), content);
+    work.contents.insert((block.clone(), at), content.into());
     work.records.written.push(Written {
         block: block.clone(),
         by: Outsider::Outside,
@@ -390,14 +390,17 @@ pub(crate) fn tell(flow: &Compiled, work: &mut Work) {
         .filter(|w| &w.block == block)
         .max_by_key(|w| w.at);
     let says = match latest {
-        Some(w) => w.value.as_deref() == Some(value) && work.contents.get(&(block.clone(), w.at)) == Some(&content),
+        Some(w) => {
+            w.value.as_deref() == Some(value)
+                && work.contents.get(&(block.clone(), w.at)).map(|c| &**c) == Some(content.as_str())
+        }
         None => declared.default.as_deref() == Some(value),
     };
     if says {
         return;
     }
     let at = work.tick();
-    work.contents.insert((block.clone(), at), content);
+    work.contents.insert((block.clone(), at), content.into());
     work.records.written.push(Written {
         block: block.clone(),
         by: Outsider::Outside,

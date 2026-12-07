@@ -192,7 +192,7 @@ pub(crate) fn hurry(work: &mut Work, run: RunId, block: BlockId, version: Seq, e
     });
     // The version is one the walk read among the writes of the block, so its content and its number are kept.
     let entry = (work.contents.get(&(block.clone(), version)))
-        .cloned()
+        .map(|c| c.to_string())
         .expect("the content of a version written is kept");
     let number = (work.records.number([&block], version)).expect("a version written has a number among its block's");
     let telling = Telling {
@@ -255,7 +255,7 @@ pub(crate) fn heard(
 fn write(work: &mut Work, block: &BlockId, content: String) -> Seq {
     let at = work.tick();
     let empty = decide::holds_nothing(None, &content);
-    work.contents.insert((block.clone(), at), content);
+    work.contents.insert((block.clone(), at), content.into());
     work.records.written.push(Written {
         block: block.clone(),
         by: Outsider::Outside,

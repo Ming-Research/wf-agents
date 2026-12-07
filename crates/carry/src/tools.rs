@@ -285,14 +285,14 @@ pub fn given(work: &work::Work, tools: &BTreeMap<String, Tool>, dir: &Path) -> B
             if name == VERSION {
                 return None;
             }
-            let result = work.results.get(call)?;
+            let result: &str = work.results.get(call)?;
             let tool = tools.get(name);
             let file = file_of(dir, *call).display().to_string();
             let given = match tool.and_then(|t| t.given_bytes) {
                 Some(bytes) if name == QUERY => Querying::cut(result.trim_end(), input, bytes, &file),
                 _ => {
                     let shown = shortened(result, tool);
-                    let each_cut = shown != result.as_str();
+                    let each_cut = shown != result;
                     cut(
                         &shown,
                         result.len(),
@@ -352,8 +352,8 @@ pub fn wholes<'a>(work: &'a work::Work, tools: &BTreeMap<String, Tool>, dir: &Pa
             let work::Halt::Asked(work::Ask::Tool { name, .. }) = asked else {
                 return None;
             };
-            let result = (name != VERSION).then(|| work.results.get(call)).flatten()?;
-            is_cut(name, result, tools.get(name)).then(|| (file_of(dir, *call), result.as_str()))
+            let result: &str = (name != VERSION).then(|| work.results.get(call)).flatten()?;
+            is_cut(name, result, tools.get(name)).then(|| (file_of(dir, *call), result))
         })
         .collect()
 }
@@ -824,8 +824,8 @@ pub(crate) mod tests {
             "the file the words name holds the whole result"
         );
         assert_eq!(
-            work.results[&HaltId(1)],
-            one,
+            *work.results[&HaltId(1)],
+            *one,
             "the records hold what each test said whole"
         );
         // A result in which no test said more than the words allow is given as it is, and has no file.
@@ -874,8 +874,8 @@ pub(crate) mod tests {
         let mut work = work::Work::default();
         work.halts.insert(HaltId(1), ask(RUN_TESTS, "{}"));
         work.halts.insert(HaltId(2), ask(QUERY, "{\"sql\": \"SELECT 1\"}"));
-        work.results.insert(HaltId(1), tests.to_string());
-        work.results.insert(HaltId(2), query.to_string());
+        work.results.insert(HaltId(1), tests.to_string().into());
+        work.results.insert(HaltId(2), query.to_string().into());
         work
     }
 

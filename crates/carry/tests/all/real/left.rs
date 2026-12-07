@@ -99,7 +99,7 @@ async fn a_round_whose_program_took_its_message_in_before_its_engine_ended_fails
         "no second try was told it"
     );
     let kept = real.work(work);
-    match kept.back.get(&(plan, 1)) {
+    match kept.back.get(&(plan, 1)).map(|b| &**b) {
         Some(Back::Failed {
             failure: Failure::Passing,
             ..
@@ -194,7 +194,7 @@ async fn a_return_printed_before_its_engine_ended_is_taken_though_its_item_s_lev
     real.until(|real| real.failures == 1).await;
     assert_eq!(real.calls().len(), 1, "no program ran again");
     let kept = real.work(work);
-    let Some(Back::Returned { handed, .. }) = kept.back.get(&(plan, 1)) else {
+    let Some(Back::Returned { handed, .. }) = kept.back.get(&(plan, 1)).map(|b| &**b) else {
         panic!("the plan's round handed nothing in: {:?}", kept.back);
     };
     let handed: Vec<(&str, &str)> = (handed.iter())
@@ -347,7 +347,7 @@ async fn a_return_written_before_its_engine_ended_with_no_result_is_not_taken_an
     real.restart();
     real.until(|real| real.failures == 1).await;
     let kept = real.work(work);
-    match kept.back.get(&(plan, 1)) {
+    match kept.back.get(&(plan, 1)).map(|b| &**b) {
         Some(Back::Failed {
             failure: Failure::Passing,
             ..
@@ -402,7 +402,7 @@ async fn a_return_printed_before_its_engine_ended_is_taken_and_its_round_not_run
         "no second try was told it"
     );
     let kept = real.work(work);
-    let Some(Back::Returned { handed, .. }) = kept.back.get(&(plan, 1)) else {
+    let Some(Back::Returned { handed, .. }) = kept.back.get(&(plan, 1)).map(|b| &**b) else {
         panic!("the plan's round handed nothing in: {:?}", kept.back);
     };
     let handed: Vec<(&str, &str)> = (handed.iter())

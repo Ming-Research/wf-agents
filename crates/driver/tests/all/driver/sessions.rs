@@ -719,7 +719,7 @@ fn session_said(s: &S) -> Vec<String> {
     let work = s.kept();
     (work.records.written.iter())
         .filter(|written| written.block.0 == driver::SESSION)
-        .map(|written| work.contents[&(written.block.clone(), written.at)].clone())
+        .map(|written| work.contents[&(written.block.clone(), written.at)].to_string())
         .collect()
 }
 

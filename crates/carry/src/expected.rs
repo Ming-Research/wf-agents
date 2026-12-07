@@ -34,7 +34,7 @@ pub(crate) struct Looked {
 /// The reason the latest return of the work that gave one for this file gave, where it gave it for the file's change as
 /// it is: none where no return gave one, or the latest gave it for another change of the file, which holds no longer.
 fn standing(work: &Work, file: &File) -> Option<String> {
-    let latest = (work.back.values().rev()).find_map(|back| match back {
+    let latest = (work.back.values().rev()).find_map(|back| match &**back {
         Back::Returned { expected, .. } => expected.get(&file.path),
         _ => None,
     })?;
@@ -212,7 +212,8 @@ mod tests {
                 seen: Vec::new(),
                 protected: Default::default(),
                 expected: looked.explained.clone(),
-            },
+            }
+            .into(),
         );
         work
     }

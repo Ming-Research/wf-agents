@@ -35,7 +35,7 @@ async fn a_failed_round_pauses_the_work_with_the_reason_and_the_next_round_runs_
     let plan_run = kept.records.started[0].run;
     assert_eq!(kept.records.rounds.len(), 1);
     assert_eq!(kept.records.returned.len(), 1, "the plan's round has ended");
-    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(plan_run, 1)) else {
+    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(plan_run, 1)).map(|b| &**b) else {
         panic!("the plan's round did not fail: {:?}", kept.back);
     };
     assert_eq!(*failure, Failure::PromptTooLong);
@@ -82,7 +82,7 @@ async fn a_round_the_safety_check_flagged_is_given_again_at_once_in_a_new_sessio
     let kept = real.work(work);
     let plan_run = kept.records.started[0].run;
     assert!(matches!(
-        kept.back.get(&(plan_run, 1)),
+        kept.back.get(&(plan_run, 1)).map(|b| &**b),
         Some(Back::Failed {
             failure: Failure::Flagged,
             ..
@@ -223,7 +223,7 @@ async fn a_failed_round_whose_result_says_what_it_cost_is_charged_it_and_the_nex
     real.until(|real| real.failures == 1).await;
     let kept = real.work(work);
     let plan_run = kept.records.started[0].run;
-    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(plan_run, 1)) else {
+    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(plan_run, 1)).map(|b| &**b) else {
         panic!("the plan's round did not fail: {:?}", kept.back);
     };
     assert!(why.contains(crate::real::GAVE_UP), "{why}");
@@ -301,7 +301,7 @@ async fn a_return_the_command_line_gave_up_on_is_rebuilt_from_its_stream_and_tak
     assert_eq!(real.calls().len(), 3, "the plan's program was run once");
     let kept = real.work(work);
     let plan_run = kept.records.started[0].run;
-    let Some(Back::Returned { handed, .. }) = kept.back.get(&(plan_run, 1)) else {
+    let Some(Back::Returned { handed, .. }) = kept.back.get(&(plan_run, 1)).map(|b| &**b) else {
         panic!("the plan's round handed nothing in: {:?}", kept.back);
     };
     let handed: Vec<(&str, &str)> = (handed.iter())
@@ -355,7 +355,7 @@ async fn a_round_of_a_line_that_may_change_the_work_whose_branch_cannot_be_read_
     real.until(|real| real.failures == 1).await;
     let kept = real.work(work);
     let build = real.run_of(work, "build");
-    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(build, 1)) else {
+    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(build, 1)).map(|b| &**b) else {
         panic!("the build's round did not fail: {:?}", kept.back);
     };
     assert_eq!(*failure, Failure::Other);
@@ -380,7 +380,7 @@ async fn a_round_of_a_line_that_may_change_the_work_whose_protected_paths_cannot
     real.until(|real| real.failures == 1).await;
     let kept = real.work(work);
     let build = real.run_of(work, "build");
-    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(build, 1)) else {
+    let Some(Back::Failed { why, failure, .. }) = kept.back.get(&(build, 1)).map(|b| &**b) else {
         panic!("the build's round did not fail: {:?}", kept.back);
     };
     assert_eq!(*failure, Failure::Other);

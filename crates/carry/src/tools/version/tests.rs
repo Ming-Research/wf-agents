@@ -140,7 +140,7 @@ async fn given_of(sim: &Sim, result: &str, dir: &Path) -> String {
         input: String::new(),
     };
     work.halts.insert(HaltId(900), Halt::Asked(ask));
-    work.results.insert(HaltId(900), result.to_string());
+    work.results.insert(HaltId(900), result.to_string().into());
     let given = super::given(&sim.flow, &beside(), &work, dir)
         .await
         .expect("the results are given");
