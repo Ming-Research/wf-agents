@@ -7417,6 +7417,7 @@ pub(crate) mod tests {
                 run,
                 at,
                 calls_line: None,
+                ended: decide::Ending::CameBack,
             });
             self.work.spent.insert((run, 1), work::Spent::NOTHING);
         }
@@ -8229,6 +8230,7 @@ pub(crate) mod tests {
                 run: RunId(run),
                 at: Seq(begun + 1),
                 calls_line: None,
+                ended: decide::Ending::CameBack,
             });
         }
         work.moments = [0, 2500, 2000, 3000]

@@ -2771,6 +2771,7 @@ mod tests {
                 run,
                 at: returned,
                 calls_line: None,
+                ended: decide::Ending::CameBack,
             });
             work.spent.insert((run, 1), Spent::NOTHING);
             let begun = at(&mut work, start + 5 * hour);
@@ -2789,6 +2790,7 @@ mod tests {
                 run: merge,
                 at: returned,
                 calls_line: None,
+                ended: decide::Ending::CameBack,
             });
             work.spent.insert((merge, 1), Spent::NOTHING);
             work.back.insert(
@@ -2813,6 +2815,7 @@ mod tests {
                     run: merge,
                     at: returned,
                     calls_line: None,
+                    ended: decide::Ending::CameBack,
                 });
                 work.spent.insert((merge, 2), Spent::NOTHING);
             }

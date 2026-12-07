@@ -2737,10 +2737,11 @@ mod tests {
         /// The run is abandoned.
         fn abandon(&mut self, run: u64) {
             let at = self.next();
-            self.work
-                .records
-                .abandoned
-                .push(decide::Abandoned { run: RunId(run), at });
+            self.work.records.abandoned.push(decide::Abandoned {
+                run: RunId(run),
+                at,
+                guarded: false,
+            });
         }
 
         /// The run finishes, having dealt with nothing, or with everything it began from.
