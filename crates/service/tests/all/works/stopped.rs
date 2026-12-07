@@ -288,6 +288,14 @@ impl Storage for Failing {
         self.store.pull_closings()
     }
 
+    fn keep_adds(&mut self, work: WorkNumber, call: decide::HaltId, items: &[ItemNumber]) -> Result<(), store::Fault> {
+        self.store.keep_adds(work, call, items)
+    }
+
+    fn adds_of(&self, work: WorkNumber, call: decide::HaltId) -> Result<Vec<ItemNumber>, store::Fault> {
+        self.store.adds_of(work, call)
+    }
+
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), store::Fault> {
         let refused = self.refuse.lock().expect("the contents refused");
         if given

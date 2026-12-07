@@ -403,3 +403,44 @@ fn a_scope_whose_transaction_the_database_ended_writes_nothing_more_and_does_not
     add(&mut store, "alone").expect("the item is added alone");
     assert_eq!(titles(&store), ["alone"]);
 }
+
+// The number each add of a batch of the tool `act` gave its item reads back by the call that asked for the batch, in the
+// order of the adds, and only that call's: another call of the same work, and a call whose batch added nothing, read
+// none. The read searches the table's primary key, which orders the adds, and sorts nothing (no step of its plan but
+// the search). A call kept already is refused, as its adds were kept with its batch. Fails where the adds come back out
+// of order or mixed with another call's, where the read scans or sorts, or where a call's adds are kept twice.
+// Milliseconds, in memory.
+#[test]
+fn the_items_a_batchs_adds_gave_read_back_by_its_call_in_order_through_the_primary_key() {
+    let mut store = Store::in_memory().expect("the store opens");
+    let (_, work) =
+        (store.add(&item("the root"), "a flow", Time(1), &grown(3), Dependents::default())).expect("the root is added");
+    let mut added = Vec::new();
+    for title in ["first", "second", "third"] {
+        let (item, _) = (store.add(&item(title), "a flow", Time(2), &Work::default(), Dependents::default()))
+            .expect("an item is added");
+        added.push(item);
+    }
+    store
+        .keep_adds(work, HaltId(1), &[added[2], added[0]])
+        .expect("the first call's adds are kept");
+    store
+        .keep_adds(work, HaltId(2), &[added[1]])
+        .expect("the second call's adds are kept");
+    assert_eq!(store.adds_of(work, HaltId(1)).expect("they read"), [added[2], added[0]]);
+    assert_eq!(store.adds_of(work, HaltId(2)).expect("they read"), [added[1]]);
+    assert!(store.adds_of(work, HaltId(3)).expect("they read").is_empty());
+    assert!(
+        store.keep_adds(work, HaltId(2), &[added[1]]).is_err(),
+        "a call's adds are kept twice"
+    );
+    let steps = plan(
+        &store,
+        "SELECT item FROM act_adds WHERE work = ?1 AND call = ?2 ORDER BY n",
+    );
+    // A table whose primary key is of several columns keeps it as an index of its own, which SQLite names.
+    assert!(
+        steps.iter().all(|(step, _)| step.starts_with("SEARCH act_adds USING ")),
+        "{steps:?}"
+    );
+}

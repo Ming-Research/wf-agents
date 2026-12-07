@@ -749,6 +749,15 @@ pub trait Storage {
     /// The batches of the tool `act` that asked to close pull requests and whose calls have no result yet, the
     /// earliest first, each with its closes in the order asked; none in a store that never kept one.
     fn pull_closings(&self) -> Result<Vec<PullClosing>, Fault>;
+
+    /// Keeps the number each add of a batch of the tool `act` gave its item, in the order of the adds, under the call
+    /// `call` of the work `work` that asked for the batch, in one transaction, which joins a scope that is open: kept
+    /// with the batch, so that what it added is known by its call. The same call kept already is refused.
+    fn keep_adds(&mut self, work: WorkNumber, call: HaltId, items: &[ItemNumber]) -> Result<(), Fault>;
+
+    /// The number each add of the batch the call asked for gave its item, in the order of the adds; none of a batch that
+    /// added nothing or was refused, and none of one kept before the store kept these.
+    fn adds_of(&self, work: WorkNumber, call: HaltId) -> Result<Vec<ItemNumber>, Fault>;
 }
 
 /// How long a connection of the store's waits for another that holds the file before it gives up.
@@ -1423,6 +1432,28 @@ impl Storage for Store {
             }
             Ok(())
         })
+    }
+
+    fn keep_adds(&mut self, work: WorkNumber, call: HaltId, items: &[ItemNumber]) -> Result<(), Fault> {
+        self.write(|db| {
+            for (n, item) in (1u64..).zip(items) {
+                execute(
+                    db,
+                    "INSERT INTO act_adds (work, call, n, item) VALUES (?1, ?2, ?3, ?4)",
+                    rusqlite::params![work.0, call.0, n, item.0],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    fn adds_of(&self, work: WorkNumber, call: HaltId) -> Result<Vec<ItemNumber>, Fault> {
+        let mut query = cached(
+            &self.db,
+            "SELECT item FROM act_adds WHERE work = ?1 AND call = ?2 ORDER BY n",
+        )?;
+        let rows = query.query_map(rusqlite::params![work.0, call.0], |row| Ok(ItemNumber(row.get(0)?)))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     fn pull_closings(&self) -> Result<Vec<PullClosing>, Fault> {

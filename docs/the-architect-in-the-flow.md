@@ -356,13 +356,13 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, 
   leaves, the batch judges so too, whatever the order of its acts: an observation taken into an item the batch cancels
   is refused, and so is a close of a pull request that an item the batch adds continues. A change the store still
   refuses as the batch is kept refuses the batch, nothing being kept, and does not stop the engine.
-- The loop carries a batch out in one step, as it does `fork`, and keeps the batch and its result under the call that
-  asked for it, in the same store transaction as its changes, so that a call given again after a stop gets the same
-  result and nothing is done twice (principle effects-known-as-done). A batch that closes pull requests is kept in that
-  transaction with what its result says of it and the pull requests to close, keyed by the call; the host is asked
-  after the transaction, and the call is answered once the host has said what came of each close, so that the result
-  says only what is known. After a stop the call is given again, its batch is not made again, and the host is asked
-  again; it finds closed what it closed.
+- The loop carries a batch out in one step, as it does `fork`, and keeps the batch and its result, with the number
+  each of its adds gave its item, under the call that asked for it, in the same store transaction as its changes, so
+  that a call given again after a stop gets the same result and nothing is done twice (principle
+  effects-known-as-done). A batch that closes pull requests is kept in that transaction with what its result says of
+  it and the pull requests to close, keyed by the call; the host is asked after the transaction, and the call is
+  answered once the host has said what came of each close, so that the result says only what is known. After a stop
+  the call is given again, its batch is not made again, and the host is asked again; it finds closed what it closed.
 - An act reaches only the project's own items. On the root it may only say something in the talk and add or remove the
   deliver items under it; pausing, cancelling or writing the root's background is refused. Of another project's item it
   may only make an item of its own depend on it, never take it as that item's main dependent: a dependency the store
