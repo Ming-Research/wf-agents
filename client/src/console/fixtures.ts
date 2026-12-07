@@ -23,8 +23,8 @@ import type {
   Spent,
   Summary,
   TalkMessage,
+  TalkAsked,
   TalkPage,
-  TalkSide,
   Wait,
   Waited,
   WorkPage,
@@ -33,6 +33,7 @@ import { outlineOf, stateKeyOf } from '../testing';
 import { itemName, workName } from '../works/words';
 import { MOCK_REPLY, MOCK_SECTIONS } from './mock';
 import type { Source } from './source';
+import { talkOf, talkPageOf } from './talk';
 
 const LIMITS: Limits = { runs: 3, returns: 2, calls: 40 };
 
@@ -980,6 +981,8 @@ export function stateItems(start = Date.now()): {
     },
     { n: 2, at: ago(20), from: 'owner', after: 1, text: '那个已经合并了，可以放行了吗？' },
   ]);
+  // Each summary says the number of its talk's latest message, as the engine's does.
+  for (const [n, said] of talks) (items.find((i) => i.number === n) as Item).work.talked = said.length;
   const [, , plan] = MOCK_SECTIONS;
   over('跟进的条目', [
     follow(
@@ -1162,17 +1165,13 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
     if (found !== undefined) return found;
     throw new Error(`There is no item ${itemName(item)}.`);
   };
-  // The talk of an item whole, each message answered where the other side has said something since, having read it.
-  const talkOf = (item: number): TalkPage => {
+  // The page asked for of an item's talk, each message answered where the other side has said something since, having
+  // read it, as the engine gives it.
+  const talkPage = (item: number, asked?: TalkAsked): TalkPage => {
     const found = itemFound(item);
+    // default: an item nothing was said of has a talk of no message.
     const said = talks.get(item) ?? [];
-    const read = (side: TalkSide) => Math.max(0, ...said.filter((m) => m.from === side).map((m) => m.after));
-    return {
-      item,
-      title: found.title,
-      project: found.project,
-      messages: said.map((m) => ({ ...m, answered: m.n <= read(m.from === 'owner' ? 'architect' : 'owner') })),
-    };
+    return talkPageOf(talkOf(item, found.title, found.project, said), asked);
   };
   // The projects named: those of the items, and with more than one asked, one more that has no item yet.
   const named = [...new Set(data.items.flatMap((i) => (i.project === null ? [] : [i.project])))];
@@ -1311,9 +1310,9 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
         return Promise.reject(e instanceof Error ? e : new Error(String(e)));
       }
     },
-    loadTalk: (item) => {
+    loadTalk: (item, asked) => {
       try {
-        return Promise.resolve(talkOf(item));
+        return Promise.resolve(talkPage(item, asked));
       } catch (e) {
         return Promise.reject(e instanceof Error ? e : new Error(String(e)));
       }
@@ -1332,6 +1331,8 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
           );
         const n = kept.length + 1;
         talks.set(item, [...kept, { n, at: Date.now(), from: 'owner', after: said.after, text: said.text }]);
+        s.talked = n;
+        // default: a made-up work with no place seen yet has seen none, 0.
         s.seen = (s.seen ?? 0) + 1;
         if (s.followed !== true) {
           s.followed = true;

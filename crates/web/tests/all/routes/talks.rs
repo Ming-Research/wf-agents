@@ -59,11 +59,11 @@ fn items_of(page: &Value) -> Vec<u64> {
 }
 
 // An item whose work has not begun has a talk: what each side says is kept in order with its number, who said it and how
-// far it had read, listed with how the talk stands and read whole with which messages the other side has answered.
+// far it had read, listed with how the talk stands and read a page at a time with which messages the other side has answered.
 // Fails where a talk needs a work that goes on, or where an answer that read less than the talk holds answers the
 // rest.
 #[tokio::test(start_paused = true)]
-async fn an_item_with_no_work_going_on_has_a_talk_that_is_said_listed_and_read_whole() {
+async fn an_item_with_no_work_going_on_has_a_talk_that_is_said_listed_and_read_by_page() {
     let running = running();
     let router = &running.router;
     let item = added(router, "Greet the user", "trial").await;
@@ -105,6 +105,8 @@ async fn an_item_with_no_work_going_on_has_a_talk_that_is_said_listed_and_read_w
             "item": 2,
             "title": "Greet the user",
             "project": "trial",
+            "latest": 3,
+            "answered": { "owner": 1, "architect": 0 },
             "messages": [
                 { "n": 1, "at": START + 1000, "from": "owner", "after": 0, "text": "Why is it paused?", "answered": true },
                 { "n": 2, "at": START + 2000, "from": "owner", "after": 0, "text": "And the title?", "answered": false },
@@ -112,6 +114,26 @@ async fn an_item_with_no_work_going_on_has_a_talk_that_is_said_listed_and_read_w
             ],
         })
     );
+    // A page holds the latest messages below the number asked for, with how many the talk holds and how far each side
+    // is answered; a page past the most is refused, as is a request the route cannot read.
+    let numbers = |page: &Value| -> Vec<u64> {
+        (page["messages"].as_array().unwrap().iter())
+            .map(|m| m["n"].as_u64().unwrap())
+            .collect()
+    };
+    let latest = get_json(router, "/api/v1/items/2/talk?count=2").await;
+    assert_eq!((numbers(&latest), &latest["latest"]), (vec![2, 3], &json!(3)));
+    let earlier = get_json(router, "/api/v1/items/2/talk?before=2").await;
+    assert_eq!(numbers(&earlier), [1]);
+    assert_eq!(earlier["answered"], json!({ "owner": 1, "architect": 0 }));
+    for asked in [
+        "/api/v1/items/2/talk?count=101",
+        "/api/v1/items/2/talk?before=first",
+        "/api/v1/items/2/talk?from=1",
+    ] {
+        let (status, words) = refused(router, asked).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{asked}: {words}");
+    }
     let row = &get_json(router, "/api/v1/talks").await["talks"][0];
     assert_eq!(
         row["owner"],
@@ -121,6 +143,30 @@ async fn an_item_with_no_work_going_on_has_a_talk_that_is_said_listed_and_read_w
         row["architect"],
         json!({ "count": 1, "first": START + 3000, "last": START + 3000 })
     );
+}
+
+// A page of a talk asked with nothing holds its latest eight messages, four exchanges of the owner's and the
+// architect's, with how many the talk holds; the page before them holds the rest. Fails where the page is of another
+// size, or of the earliest messages.
+#[tokio::test(start_paused = true)]
+async fn a_talks_page_asked_with_nothing_is_its_latest_eight_messages() {
+    let running = running();
+    let router = &running.router;
+    let item = added(router, "Greet the user", "trial").await;
+    for n in 1..=10u64 {
+        let (status, body) = says(router, item, "owner", 0, &format!("message {n}")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let numbers = |page: &Value| -> Vec<u64> {
+        (page["messages"].as_array().unwrap().iter())
+            .map(|m| m["n"].as_u64().unwrap())
+            .collect()
+    };
+    let latest = get_json(router, &format!("/api/v1/items/{item}/talk")).await;
+    assert_eq!(numbers(&latest), (3..=10).collect::<Vec<u64>>());
+    assert_eq!(latest["latest"], json!(10));
+    let before = get_json(router, &format!("/api/v1/items/{item}/talk?before=3")).await;
+    assert_eq!(numbers(&before), [1, 2]);
 }
 
 // The list is read in the order the architect reads it: the items whose owner's words are unanswered first, the one that
@@ -287,6 +333,7 @@ async fn the_architects_message_is_unread_in_a_followed_item_and_the_owners_mark
         json!([]),
         "the owner's own word is unread: {work}"
     );
+    assert_eq!(work["talked"], json!(1), "{work}");
     let waits = work["waits"].clone();
     let cursor = first["cursor"].as_str().unwrap().to_string();
     assert_eq!(
@@ -301,6 +348,8 @@ async fn the_architects_message_is_unread_in_a_followed_item_and_the_owners_mark
     assert_eq!(given, [item], "the page's next read leaves the item out: {since}");
     let work = &since["items"][0]["work"];
     assert_eq!(work["unreadMessages"], json!([{ "kind": "talk", "n": 2 }]), "{work}");
+    // The summary says the number of the talk's latest message, by which the page knows to read the talk again.
+    assert_eq!(work["talked"], json!(2), "{work}");
     assert_eq!(
         work["news"],
         json!([]),

@@ -126,6 +126,8 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                 "news": [],
                 "unreadMessages": [],
                 "seen": seen,
+                // No one has said anything in the item's talk.
+                "talked": 0,
                 // Its rounds run at its item's level, and the plan's line raises it no higher.
                 "level": "2",
                 "cellLevel": "2",

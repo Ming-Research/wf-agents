@@ -11,7 +11,8 @@
 // - `POST /api/v1/items/changes`: changes items, several at once for one reason, all or none (`ItemChanges`), and says
 //   whether each changed its item (`ItemsChanged`).
 //   Both say, where they left an item with more open children than the installation's warning, what they say of each.
-// - `GET  /api/v1/items/{item}/talk`: the item's talk between the owner and the architect, whole (`TalkPage`).
+// - `GET  /api/v1/items/{item}/talk[?before=…][&count=…]`: a page of the item's talk between the owner and the architect,
+//   its latest messages numbered below `before`, at most `count` of them (`TalkPage`).
 // - `POST /api/v1/items/{item}/talk`: says something in the item's talk (`NewTalkMessage`), and gives the number it was
 //   given there (`TalkAdded`); what the owner says follows the item.
 // - `GET  /api/v1/projects`: the projects the installation names, in order of their names (`Projects`).
@@ -388,6 +389,9 @@ export interface Summary {
   /// card up to it (`{ kind: 'clear', upto: seen }`), and what is written after they looked stays new. Absent from an
   /// engine that does not give it yet.
   seen?: number;
+  /// The number of the latest message of the item's talk, which is how many it holds; none, 0. The item's window reads
+  /// the talk again when it changes, and only then. Absent from made-up data, as none.
+  talked?: number;
   /// The level its rounds run at, by the engine's rule that gives a round its level: its item's, or the default where
   /// its item has none; none where the rule refuses it, the item's level being none an item may be at. Absent from
   /// made-up data, as none.
@@ -1157,14 +1161,38 @@ export interface Said {
 /// Who says something in an item's talk between the owner and the architect.
 export type TalkSide = 'owner' | 'architect';
 
-/// An item's talk between the owner and the architect, whole: its messages in the order they were said, none where
-/// nothing was said in it yet. No agent is given it.
+/// A page of an item's talk between the owner and the architect: the messages asked for, in the order they were said,
+/// none where nothing was said in it yet; the number of its latest message, which is how many it holds, the messages
+/// being numbered from one with no gap; and how far each side's messages are answered. No agent is given it.
 export interface TalkPage {
   item: number;
   title: string;
   project: string | null;
+  latest: number;
+  answered: TalkAnswered;
   messages: TalkMessage[];
 }
+
+/// How far each side's messages in a talk are answered: those numbered this or lower, as the other side had read the
+/// talk at the furthest; none, 0.
+export interface TalkAnswered {
+  owner: number;
+  architect: number;
+}
+
+/// The page of a talk asked for: its latest messages numbered below `before`, the latest where none is given, at most
+/// `count` of them, `TALK_PAGE` where none is given.
+export interface TalkAsked {
+  before?: number;
+  count?: number;
+}
+
+/// How many messages of a talk a page holds where none is asked for, as the engine gives it: four exchanges of the
+/// owner's and the architect's.
+export const TALK_PAGE = 8;
+
+/// The most messages of a talk one page holds, as the engine gives it.
+export const TALK_MOST = 100;
 
 /// A message of an item's talk: its number there, the first being 1; when it was said; who said it; how far into the
 /// talk they had read, the other side's messages up to this number being what it answers; its words; and whether the
@@ -1376,7 +1404,13 @@ export const loadSystem = (work: number, line: string, session: number) =>
 export const loadHalt = (work: number, halt: number) => read<HaltPage>(`/api/v1/works/${work}/halts/${halt}`);
 export const loadProjects = () => read<Projects>('/api/v1/projects');
 export const act = (work: number, what: Act) => send<Said>(`/api/v1/works/${work}/acts`, what);
-export const loadTalk = (item: number) => read<TalkPage>(`/api/v1/items/${item}/talk`);
+export const loadTalk = (item: number, asked: TalkAsked = {}) => {
+  const query = [
+    ...(asked.before === undefined ? [] : [`before=${asked.before}`]),
+    ...(asked.count === undefined ? [] : [`count=${asked.count}`]),
+  ].join('&');
+  return read<TalkPage>(`/api/v1/items/${item}/talk${query === '' ? '' : `?${query}`}`);
+};
 export const sayInTalk = (item: number, said: NewTalkMessage) => send<TalkAdded>(`/api/v1/items/${item}/talk`, said);
 export const addItem = (item: NewItem) => send<Added>('/api/v1/items', item);
 export const changeItems = (changes: ItemChanges) => send<ItemsChanged>('/api/v1/items/changes', changes);

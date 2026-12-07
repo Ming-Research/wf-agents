@@ -17,6 +17,7 @@ import { FIXTURES, SourceContext } from '../works/source';
 import type { Item, WorkPage } from '../works-api';
 import { FLOW, fixtureItems } from './fixtures';
 import { ItemPanel } from './ItemWindow';
+import { talkOf } from './talk';
 
 let unmount: (() => void) | undefined;
 afterEach(() => {
@@ -56,7 +57,7 @@ function draw(lookFailed: string | null): HTMLElement {
             item={item}
             page={{ page }}
             act={async () => null}
-            loadTalk={async (n) => ({ item: n, title: '', project: null, messages: [] })}
+            loadTalk={async (n) => talkOf(n, '', null, [])}
             sayInTalk={async () => null}
             onTitle={() => undefined}
           />

@@ -458,14 +458,18 @@ enum Command {
     /// the architect has not answered first, the one that waited longest first, then the others, the newest talk first;
     /// an item that is not followed is left out. Each is a line with the item, its title, how many messages its talk
     /// holds, who spoke last and when, and what is unanswered; the architect's first step in a session is to read it and
-    /// answer what the owner said. At most twenty are given; the line after them says how many more there are and the
-    /// command that gives them.
+    /// answer what the owner said. Twenty are given, or as many as asked up to a hundred; the line after them says how
+    /// many more there are and the command that gives them.
     Talks {
         /// The number in the list to give from, the first being one; the first where none is given.
         #[arg(long, value_name = "NUMBER")]
         from: Option<usize>,
-        /// The most items to give.
-        #[arg(long, default_value_t = 20)]
+        /// The most items to give, at most a hundred.
+        #[arg(
+            long,
+            default_value_t = 20,
+            value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(0..=talk::LISTED as u64)
+        )]
         limit: usize,
         /// Only the items of this project.
         #[arg(long)]
@@ -475,15 +479,20 @@ enum Command {
     },
     /// One item's talk between the owner and the architect: each message with its number, who said it, when, how far into
     /// the talk its speaker had read, whether the other side has answered it, and its text, the first 2,000 characters
-    /// of it where it is longer, with the command that gives it whole. The latest twenty messages are given; the line
-    /// before them says how many earlier there are and the command that gives them.
+    /// of it where it is longer, with the command that gives it whole. The latest twenty messages are given, or as many
+    /// as asked up to a hundred, read from the engine a page at a time; the line before them says how many earlier there
+    /// are and the command that gives them.
     Talk {
         item: u64,
         /// The number of the message to give from, going on to the latest.
         #[arg(long, value_name = "NUMBER")]
         from: Option<u64>,
-        /// The most messages to give.
-        #[arg(long, default_value_t = 20)]
+        /// The most messages to give, at most a hundred, as one page of a talk holds.
+        #[arg(
+            long,
+            default_value_t = 20,
+            value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(0..=web::talks::MOST)
+        )]
         limit: usize,
         /// Each message whole, however long.
         #[arg(long)]

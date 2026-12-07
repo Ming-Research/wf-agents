@@ -22,6 +22,7 @@ import {
   letOnItem,
 } from './architect.fixtures';
 import { ItemPanel } from './ItemWindow';
+import { talkOf } from './talk';
 
 let root: Root | undefined;
 let container: HTMLElement;
@@ -55,15 +56,12 @@ const SOURCE: Source = {
 
 /// The root's talk: the owner asked, and the architect answered.
 const TALK = (item: number): Promise<TalkPage> =>
-  Promise.resolve({
-    item,
-    title: '',
-    project: 'wf-agents',
-    messages: [
-      { n: 1, at: Date.now() - 600_000, from: 'owner', after: 0, text: 'Why is #44 paused?', answered: true },
-      { n: 2, at: Date.now() - 500_000, from: 'architect', after: 1, text: 'It waits for #43.', answered: false },
-    ],
-  });
+  Promise.resolve(
+    talkOf(item, '', 'wf-agents', [
+      { n: 1, at: Date.now() - 600_000, from: 'owner', after: 0, text: 'Why is #44 paused?' },
+      { n: 2, at: Date.now() - 500_000, from: 'architect', after: 1, text: 'It waits for #43.' },
+    ]),
+  );
 
 /// Draws the window of this item with its work's page, as the console does, and lets what it reads come in; what the
 /// owner does in it is told to `acted`, and the engine answers that it took it, giving the words to P1.
