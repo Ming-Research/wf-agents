@@ -834,6 +834,8 @@ function ItemView({
   // The round asked for from outside (`round`), which Step shows until the page or the owner chooses another row: its
   // run read by its number, the round open and lit, and its name above it, which the owner can copy.
   const [runAsked, setRunAsked] = useState<NamedRound | null>(null);
+  // The round the work's page names by its address, which Step shows open and lit where no round is asked from outside.
+  const namedByPage = useContext(ChosenRound);
   useEffect(() => setRunAsked(null), [row]);
   const setTabNow = useRef(setTab);
   useEffect(() => {
@@ -1944,7 +1946,7 @@ function ItemView({
             read === null ? (
               <WorkNotRead page={page} />
             ) : (
-              <ChosenRound.Provider value={runAsked}>
+              <ChosenRound.Provider value={runAsked ?? namedByPage}>
                 {runAsked !== null && (
                   <p className="small">
                     <a href={hashOf({ view: 'work', work: work.number, run: runAsked.run, round: runAsked.round })}>

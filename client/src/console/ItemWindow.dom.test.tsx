@@ -9,7 +9,7 @@ import { ItemTitlesProvider } from '../itemNumbers';
 import { levelWords } from '../marks';
 import { hashOf } from '../route';
 import { keyed, outlineOf } from '../testing';
-import { fixtureWork } from '../works/fixtures';
+import { fixtureDoing, fixtureWork } from '../works/fixtures';
 import { cellNowWords } from '../works/marks';
 import { runPageOf } from '../works/pages';
 import { INTERFACE, type Source, SourceContext } from '../works/source';
@@ -2550,6 +2550,9 @@ describe('a round asked for from outside the window', () => {
         asked.push(n);
         return runPageOf(whole, n);
       },
+      // The round asked for is drawn open, and what its agent did read or followed.
+      loadDoing: async (n, run, round) => fixtureDoing(n, run, round),
+      followDoing: () => () => undefined,
     };
     const item = ITEMS.items.find((i) => i.work != null);
     if (item?.work == null) throw new Error('no item has a work');
