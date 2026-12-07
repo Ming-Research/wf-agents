@@ -5,6 +5,7 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { reloadIfServedAnew } from './served';
 import type { Changed } from './works-api';
 
 /// What the stream says: something happened, or, when it opens again after it was cut, that anything may have, since
@@ -106,8 +107,13 @@ function setLost(now: boolean) {
 }
 
 /// Listens to the page's one stream of changes, opening it for the first that listens and closing it after the last;
-/// gives what stops it. Where there are no server-sent events, as in a test drawn without a browser, nothing is heard.
-export function listenShared(on: (heard: Heard) => void): () => void {
+/// gives what stops it. Each time the stream opens, the first time too, the page checks that the engine serves the page
+/// it runs (`check`): an install starts the engine again, which cuts the stream. Where there are no server-sent events,
+/// as in a test drawn without a browser, nothing is heard.
+export function listenShared(
+  on: (heard: Heard) => void,
+  check: () => Promise<unknown> = () => reloadIfServedAnew(),
+): () => void {
   if (typeof EventSource === 'undefined') return () => undefined;
   listening.add(on);
   if (stop === null) {
@@ -115,7 +121,10 @@ export function listenShared(on: (heard: Heard) => void): () => void {
       (heard) => [...listening].forEach((l) => l(heard)),
       '/api/v1/changes',
       undefined,
-      (open) => setLost(!open),
+      (open) => {
+        setLost(!open);
+        if (open) void check();
+      },
     );
   }
   return () => {
