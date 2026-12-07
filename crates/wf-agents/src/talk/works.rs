@@ -1658,10 +1658,12 @@ mod tests {
         if before.is_none() && from > 2 {
             steps.insert(0, below[2].clone());
         }
-        if before.is_some() && from <= 2 && below.len() > 2 {
-            if let Step::Run(run) = &mut steps[2 - from] {
-                run.cell = String::new();
-            }
+        if before.is_some()
+            && from <= 2
+            && below.len() > 2
+            && let Step::Run(run) = &mut steps[2 - from]
+        {
+            run.cell = String::new();
         }
         let earlier = (from > 0).then(|| Earlier {
             before: below[from].at(),
