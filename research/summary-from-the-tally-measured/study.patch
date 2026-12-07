@@ -1,0 +1,323 @@
+diff --git a/crates/web/src/works.rs b/crates/web/src/works.rs
+index 028d01659..552459ae8 100644
+--- a/crates/web/src/works.rs
++++ b/crates/web/src/works.rs
+@@ -8951,4 +8951,318 @@ pub(crate) mod tests {
+         let none = Block::of(&block, vec![version(1, run("plan"), true)]);
+         assert_eq!((none.held, none.writer), (0, None));
+     }
++
++    /// Times the reading of what a work's summary gives of its whole life, the old reading (every run, and every call
++    /// beside the rounds) against the new (the tally), for a work of 1,000 rounds and one of 10,000, and fails on
++    /// purpose to say what it read: the reading of the research note on the summary's whole life. Not kept in the
++    /// tests.
++    #[allow(
++        clippy::useless_conversion,
++        reason = "the texts are converted so that the patch also applies where the work shares them"
++    )]
++    mod whole_life_timed {
++        use std::time::Instant;
++
++        use super::*;
++
++        /// A text of this many bytes.
++        fn text(bytes: usize) -> String {
++            let mut text = String::new();
++            while text.len() < bytes {
++                text.push_str("the work's text, as a round writes it; ");
++            }
++            text.truncate(bytes);
++            text
++        }
++
++        /// A work of the flow that never ends ([`endless`]) grown round by round in the proportions of the largest work
++        /// of the owner's store, as research/work-copies-measured.md grows it: for each round a run's start from the
++        /// latest request, the round, a try and its measures, six rounds in ten a call made and its result, the return
++        /// with its spend and what it handed in, what the round was given, the finish writing the text, a version of
++        /// the request written from outside and a second in three rounds of ten, a keep-warm ping in one round of
++        /// eight, and a moment for each entry.
++        struct Growing {
++            work: Work,
++            place: u64,
++            rounds: u64,
++            request: Seq,
++            handed: String,
++            written: String,
++            result: String,
++        }
++
++        impl Growing {
++            fn new() -> Growing {
++                let mut growing = Growing {
++                    work: Work::default(),
++                    place: 0,
++                    rounds: 0,
++                    request: Seq(0),
++                    handed: text(3_062),
++                    written: text(2_427),
++                    result: text(3_085),
++                };
++                growing.request();
++                growing
++            }
++
++            /// The next place, with a moment a second after the one before.
++            fn next(&mut self) -> Seq {
++                self.place += 1;
++                self.work.moments.push(work::Moment {
++                    from: Seq(self.place),
++                    at: Time(1_800_000_000_000 + 1_000 * self.place),
++                    launch: None,
++                });
++                Seq(self.place)
++            }
++
++            /// A version of the request written from outside.
++            fn request(&mut self) {
++                let at = self.next();
++                self.work.records.written.push(Written {
++                    block: "request".into(),
++                    by: Outsider::Outside,
++                    matters: true,
++                    value: None,
++                    empty: false,
++                    said_to: None,
++                    at,
++                });
++                let content = self.written.clone();
++                self.work.contents.insert(("request".into(), at), content.into());
++                self.request = at;
++            }
++
++            /// One more round, of a run of its own.
++            fn round(&mut self) {
++                let k = self.rounds;
++                self.rounds += 1;
++                let run = RunId(k + 1);
++                let at = self.next();
++                self.work.records.started.push(decide::Started {
++                    run,
++                    cell: "write".into(),
++                    at,
++                    because: Vec::new(),
++                    basis: BTreeMap::from([
++                        (BlockId::from("request"), Some(self.request)),
++                        (BlockId::from("text"), None),
++                    ]),
++                });
++                let at = self.next();
++                self.work.records.rounds.push(decide::Round { run, at });
++                self.work.ran.push(work::Ran {
++                    at,
++                    run,
++                    round: 1,
++                    attempt: 1,
++                    on: work::RanOn {
++                        program: "claude".to_string(),
++                        level: "2".to_string(),
++                        model: "opus".to_string(),
++                        effort: None,
++                        directory: None,
++                        account: None,
++                    },
++                });
++                self.work.measured.push(work::Measured {
++                    at,
++                    run,
++                    round: 1,
++                    attempt: 1,
++                    measures: work::Measures {
++                        model_calls: 3,
++                        added: 2_000,
++                        first_context: Some(40_000),
++                        given: 8_000,
++                        received: true,
++                        ..work::Measures::default()
++                    },
++                });
++                if k % 10 < 6 {
++                    let halt = HaltId(k + 1);
++                    let at = self.next();
++                    self.work.records.halted.push(decide::Halted {
++                        halt,
++                        run,
++                        on: None,
++                        at,
++                    });
++                    self.work.halts.insert(
++                        halt,
++                        HaltOf::Asked(work::Ask::Tool {
++                            name: "look".to_string(),
++                            input: "the items".to_string(),
++                        }),
++                    );
++                    let at = self.next();
++                    self.work.records.done.push(decide::Done { halt, at });
++                    let result = self.result.clone();
++                    self.work.results.insert(halt, result.into());
++                }
++                let at = self.next();
++                self.work.records.returned.push(decide::Returned {
++                    run,
++                    at,
++                    calls_line: None,
++                });
++                self.work.spent.insert(
++                    (run, 1),
++                    work::Spent {
++                        took: work::Took {
++                            usd_micros: 50_000,
++                            uncached_tokens: 1_000,
++                            cache_written_tokens: Some(400),
++                            cached_tokens: 40_000,
++                            output_tokens: 2_000,
++                            ..work::Took::NOTHING
++                        },
++                        context_tokens: Some(42_000),
++                        ..work::Spent::NOTHING
++                    },
++                );
++                let back = BackOf::Returned {
++                    dealt_with: vec!["request".into()],
++                    handed: vec![work::Handed {
++                        block: "text".into(),
++                        content: self.handed.clone(),
++                        matters: true,
++                        value: None,
++                    }],
++                    asks: Vec::new(),
++                    found: Vec::new(),
++                    said: Default::default(),
++                    engine: Vec::new(),
++                    waits_for: None,
++                    read: Vec::new(),
++                    seen: Vec::new(),
++                    protected: Default::default(),
++                    expected: Default::default(),
++                };
++                self.work.back.insert((run, 1), back.into());
++                self.work.given.insert((run, 1), GivenOf::Task);
++                let at = self.next();
++                self.work.records.finished.push(decide::Finished {
++                    run,
++                    at,
++                    writes: vec![decide::Write {
++                        block: "text".into(),
++                        meaning_unchanged: false,
++                        value: None,
++                        empty: false,
++                    }],
++                    dealt_with: Some(vec!["request".into()]),
++                    waits_for: None,
++                });
++                let content = self.written.clone();
++                self.work.contents.insert(("text".into(), at), content.into());
++                for _ in 0..(1 + u64::from(k % 10 < 3)) {
++                    self.request();
++                }
++                if k.is_multiple_of(8) {
++                    let at = self.next();
++                    self.work.pinged.push(work::Pinged {
++                        at,
++                        line: "main".to_string(),
++                        session: 0,
++                        spent: work::Spent::NOTHING,
++                        failed: None,
++                    });
++                }
++            }
++
++            /// How many entries the work's records hold.
++            fn entries(&self) -> usize {
++                let r = &self.work.records;
++                r.started.len()
++                    + r.rounds.len()
++                    + r.returned.len()
++                    + r.halted.len()
++                    + r.done.len()
++                    + r.finished.len()
++                    + r.written.len()
++            }
++        }
++
++        /// The milliseconds since this began.
++        fn ms(began: Instant) -> f64 {
++            began.elapsed().as_secs_f64() * 1_000.0
++        }
++
++        /// The median and the samples, in the order taken, of these times in milliseconds, in words.
++        fn said(times: &[f64]) -> String {
++            let mut sorted = times.to_vec();
++            sorted.sort_by(f64::total_cmp);
++            let samples: Vec<String> = times.iter().map(|ms| format!("{ms:.3}")).collect();
++            format!("median {:.3} ms ({})", sorted[sorted.len() / 2], samples.join(", "))
++        }
++
++        /// What one reading took, `repeats` times, in milliseconds.
++        fn timed<T>(repeats: usize, read: impl Fn() -> T) -> Vec<f64> {
++            (0..repeats)
++                .map(|_| {
++                    let began = Instant::now();
++                    std::hint::black_box(read());
++                    ms(began)
++                })
++                .collect()
++        }
++
++        #[test]
++        fn what_a_summarys_whole_life_takes_by_each_reading_is_timed() {
++            let flow = endless();
++            let stored = Stored::new(&flow.name);
++            let on = driver::On::installed_flow(&flow);
++            let mut lines = Vec::new();
++            for (rounds, old_repeats) in [(1_000, 7), (10_000, 3)] {
++                let mut growing = Growing::new();
++                for _ in 0..rounds {
++                    growing.round();
++                }
++                let (entries, moments) = (growing.entries(), growing.work.moments.len());
++                let (whole, old, beside, new, mut tally) = {
++                    let kept = stored.kept(&flow, &on, &growing.work);
++                    // The tally read from the first entry, as the driver reads it once as it starts.
++                    let began = Instant::now();
++                    let tally = tally_of(kept);
++                    let whole = ms(began);
++                    let read = WholeLife::of(&tally, kept.work).expect("the tally reads the whole life");
++                    assert_eq!(Ok(&read), whole_life_read(kept).as_ref(), "{rounds} rounds");
++                    assert_eq!(read.spent.rounds as u64, rounds);
++                    let old = timed(old_repeats, || whole_life_read(kept));
++                    let beside = timed(7, || spent_beside_rounds(kept.work, &|_| true));
++                    let new = timed(7, || WholeLife::of(&tally, kept.work));
++                    (whole, old, beside, new, tally)
++                };
++                // One more round, and the tally caught up with it, as the driver does at each change; and, of what the
++                // catching up reads, the rows of runs that only ask for calls ended by the run that finished since, read
++                // alone on the same records.
++                let (mut more, mut streaks) = (Vec::new(), Vec::new());
++                for _ in 0..7 {
++                    let finished = growing.work.records.finished.last().map(|f| f.at);
++                    growing.round();
++                    let kept = stored.kept(&flow, &on, &growing.work);
++                    let by = (kept.on.version(), kept.work.readings.len());
++                    let began = Instant::now();
++                    tally.catch_up(by, kept.work, &|_| None, &|cell| Some(cell.clone()), &|_, model| {
++                        model.to_string()
++                    });
++                    more.push(ms(began));
++                    streaks.extend(timed(1, || decide::streaks_after(&kept.work.records, finished)));
++                }
++                lines.push(format!(
++                    "{rounds} rounds, {entries} entries, {moments} moments: old reading {}; of it the calls beside the \
++                     rounds {}; new reading {}; tally caught up with one more round {}; of it the rows of runs \
++                     that only ask for calls {}; tally read from the first entry {whole:.3} ms",
++                    said(&old),
++                    said(&beside),
++                    said(&new),
++                    said(&more),
++                    said(&streaks),
++                ));
++            }
++            panic!("whole life timing: {}", lines.join(" | "));
++        }
++    }
+ }
