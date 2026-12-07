@@ -823,6 +823,18 @@ mod tests {
             });
         }
 
+        /// Run `run` of `keep` starts, saying no cause, as a run started before the engine kept causes does.
+        fn start_unwoken(&mut self, run: u64) {
+            let at = self.next();
+            self.work.records.started.push(decide::Started {
+                run: RunId(run),
+                cell: "keep".into(),
+                at,
+                because: vec![Cause::NoRecord],
+                basis: BTreeMap::new(),
+            });
+        }
+
         /// The run calls a tool with this input, and the engine answers where `answer` says.
         fn calls(&mut self, run: u64, tool: &str, input: &str, answer: Option<&str>) -> HaltId {
             let at = self.next();
@@ -1118,18 +1130,25 @@ mod tests {
         assert_eq!(said(&keeping(), &grown.work), (None, None), "a card that shows it not");
     }
 
-    /// A work of `runs` runs of `keep`, each woken by four entries of what happened, of which it is told every one,
-    /// asking for a batch the engine answers and finishing having written its notes; the owner follows the item and has
-    /// read everything.
+    /// A work of `runs` runs of `keep`, each after four entries of what happened, asking for a batch the engine answers
+    /// and finishing having written its notes; the owner follows the item and has read everything. The latest
+    /// [`READ_FIRST`] and [`PAGE`] runs, which the pages of the test read, were woken by the four entries before them, of
+    /// which each was told every one; the runs before them say no cause, as runs started before the engine kept causes
+    /// do, since a build with its checks on builds the records' index anew for each cause the tally reads, which would
+    /// make the long work slow to read without changing what a page visits.
     fn long_work(runs: u64) -> Work {
         let mut grown = Grown::default();
         let mut last = None;
+        let read = (READ_FIRST + PAGE) as u64;
         for run in 1..=runs {
             let entries: Vec<Seq> = (0..4)
                 .map(|n| grown.entry("happened", &format!("Entry {n} of run {run}.")))
                 .collect();
             let to = *entries.last().expect("four entries");
-            grown.start(run, "happened", last, to);
+            match run + read > runs {
+                true => grown.start(run, "happened", last, to),
+                false => grown.start_unwoken(run),
+            }
             last = Some(to);
             grown.calls(run, "look", "{}", Some("Nothing."));
             grown.calls(run, driver::batch::ACT, BATCH, Some("Every act was made."));
