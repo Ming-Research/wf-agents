@@ -1044,20 +1044,25 @@ pub fn paused(records: &Records) -> bool {
 /// The pause that holds the work, with who paused it and why: the latest of its pauses and lettings on, where it is a
 /// pause.
 pub fn pause(records: &Records) -> Option<&Pause> {
-    (records.pauses.iter()).max_by_key(|p| p.at).filter(|p| p.paused)
+    latest_pause(records).filter(|p| p.paused)
+}
+
+/// The latest of the work's pauses and lettings on, the last of the list where two share a place, as the index kept of
+/// the records finds it: whether the work is paused, or was let on, now.
+pub fn latest_pause(records: &Records) -> Option<&Pause> {
+    records.with_index(|index, _, _| Indexed::new(records, index).latest_pause())
 }
 
 /// The engine's pause that holds the work, beneath any pause made after it: of the pauses since the work was last let
 /// on, the latest the engine made. None where the engine made none since. A letting on lifts every pause that stands,
-/// and only a person lets a work on, so a person's pause over the engine's leaves the engine's hold in force.
+/// and only a person lets a work on, so a person's pause over the engine's leaves the engine's hold in force. Read back
+/// from the latest through the index kept of the records, as far as the last letting on.
 pub fn engine_hold(records: &Records) -> Option<&Pause> {
-    let mut all: Vec<&Pause> = records.pauses.iter().collect();
-    all.sort_by_key(|p| p.at);
-    let since = match all.iter().rposition(|p| !p.paused) {
-        Some(let_on) => let_on + 1,
-        None => 0,
-    };
-    all[since..].iter().rev().find(|p| p.by == Pauser::Engine).copied()
+    records.with_index(|index, _, _| {
+        let ix = Indexed::new(records, index);
+        let mut since = ix.pauses_back().take_while(|p| p.paused);
+        since.find(|p| p.by == Pauser::Engine)
+    })
 }
 
 /// The lettings on of the work's own pauses: each letting on that lifts a pause not written in a batch, or that lifts none

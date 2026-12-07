@@ -130,3 +130,31 @@ fn the_steps_moment_is_recorded_before_what_follows_reads_the_work_and_once() {
     assert_eq!(w.work.moments.len(), moments + 1, "the step records one moment");
     assert_eq!(latest(&w.work), Some(now), "what follows added is of the step's moment");
 }
+
+// A step whose event adds nothing, where only what follows from outside adds an entry: the step's moment is recorded at
+// its end, once, and what was added is of it. Fails where such a step records no moment, or two.
+#[test]
+fn a_steps_moment_is_recorded_at_its_end_where_only_what_follows_adds_an_entry() {
+    let (mut w, ..) = W::requested();
+    let moments = w.work.moments.len();
+    let now = w.tick();
+    let before = w.work.tick();
+    let mut then = |_: &Compiled, _: &Work| vec![wrote("main", Outsider::Outside, true, None)];
+    handle_then(
+        &w.flow,
+        &mut w.work,
+        now.into(),
+        Event::Look,
+        Room::FREE,
+        Gate::Open,
+        &mut then,
+    )
+    .expect("taken");
+    assert!(w.work.tick() > before, "what follows added an entry");
+    assert_eq!(w.work.moments.len(), moments + 1, "the step records one moment");
+    assert_eq!(
+        w.work.time_of(Seq(w.work.tick().0 - 1)),
+        Some(now),
+        "what follows added is of the step's moment"
+    );
+}

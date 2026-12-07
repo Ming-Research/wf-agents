@@ -174,6 +174,7 @@ impl Records {
     pub(crate) fn with_index<T>(&self, read: impl FnOnce(&Index, &Checked<'_>, u64) -> T) -> T {
         let taken = self.index.slot().take();
         let (kept, caught) = brought_up(taken, self);
+        super::count_entries(caught);
         let checked = Checked {
             kept: &kept.checked,
             records: self,

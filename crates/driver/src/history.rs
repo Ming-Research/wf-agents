@@ -2161,6 +2161,24 @@ mod tests {
                 );
             }
         }
+        let r = &work.records;
+        let ended = |run: RunId| r.finished.iter().any(|f| f.run == run) || r.abandoned.iter().any(|a| a.run == run);
+        let mut open: Vec<RunId> = (r.started.iter()).filter(|s| !ended(s.run)).map(|s| s.run).collect();
+        open.sort();
+        open.dedup();
+        assert_eq!(r.open_runs(), open, "the runs open, {what}");
+        for run in r.started.iter().map(|s| s.run) {
+            assert_eq!(
+                tally.returns_of(run),
+                r.returned.iter().filter(|e| e.run == run).count(),
+                "the returns of {run:?}, {what}"
+            );
+            assert_eq!(
+                tally.last_began(run),
+                r.rounds.iter().filter(|e| e.run == run).map(|e| e.at).max(),
+                "where the last round of {run:?} began, {what}"
+            );
+        }
         let mut counted: BTreeMap<RunId, usize> = BTreeMap::new();
         for round in &work.records.rounds {
             let number = counted.entry(round.run).or_default();
@@ -2350,6 +2368,15 @@ mod tests {
             tally.samples()
         );
         assert!(tally.unpriced(), "a round whose cost is not known");
+        assert!(
+            !crate::cache::misses(&line_of_cell, &grown.work, &tally, LIFE_MS).is_empty(),
+            "a round that missed its session's cache"
+        );
+        assert_eq!(
+            tally.tried_anew("engineer"),
+            Some(work::Why::TooLong),
+            "the round too long for the model, which no session followed yet, is tried again"
+        );
         // On another version a cell the flow installed lacks is the flow's alone: the tally starts over.
         let renamed = |cell: &CellId| (cell.as_str() != "plan").then(|| cell.clone());
         agrees(&mut tally, &grown.work, "2", &renamed, "on another version");
