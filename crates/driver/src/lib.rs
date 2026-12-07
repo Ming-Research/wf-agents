@@ -623,9 +623,9 @@ pub struct Driver {
     /// The works whose records the engine refused as it started, which it holds at fault, with what it refused: the
     /// observations that say it are added once the engine's own project is known ([`Driver::note_unreadable`]).
     unreadable: Vec<(WorkNumber, Refused)>,
-    /// The looped sessions noted in this process, by work, line and session ([`Driver::note_looped`]), which are not
-    /// looked at again.
-    loops_said: BTreeSet<(WorkNumber, String, u32)>,
+    /// Of each work and line, the latest looped session noted in this process ([`Driver::note_looped`]): it and the
+    /// sessions before it are not looked at again. A line's looped sessions are found in the order of their numbers.
+    loops_said: BTreeMap<(WorkNumber, String), u32>,
     /// What the architect of each project watches, by the project's name, as it stood when the last call that kept
     /// something ended ([`watched`]): each such call works it out again and tells the architect of each difference.
     /// Worked out of the records as the driver opens, before the opening's own steps, and kept only in memory.
@@ -1342,7 +1342,7 @@ impl Driver {
             stood: RefCell::default(),
             children: None,
             unreadable: Vec::new(),
-            loops_said: BTreeSet::new(),
+            loops_said: BTreeMap::new(),
             watched: BTreeMap::new(),
             of_works: BTreeMap::new(),
             beside_watched: watched::Beside::default(),
@@ -4417,7 +4417,9 @@ impl Driver {
             return Vec::new();
         };
         let mut found = sessions::looped(&held.flow, &held.work, &held.tally);
-        found.retain(|looped| !self.loops_said.contains(&(work, looped.line.clone(), looped.session)));
+        found.retain(|looped| {
+            (self.loops_said.get(&(work, looped.line.clone()))).is_none_or(|&said| said < looped.session)
+        });
         found
     }
 
@@ -4434,17 +4436,17 @@ impl Driver {
         looped: &sessions::Looped,
         system: Option<usize>,
     ) -> Result<usize, Fault> {
-        self.loops_said.insert((work, looped.line.clone(), looped.session));
+        self.loops_said.insert((work, looped.line.clone()), looped.session);
         let Some(held) = self.works.get(&work) else {
             return Ok(0);
         };
         let words = &held.flow.waits.observed;
         // default: a number not known is said not to be known, in the words for it.
         let known = |n: Option<u64>| n.map_or_else(|| words.looped_unknown.clone(), |n| n.to_string());
-        let (work_said, session, rounds, loaded, limit, system) = (
+        let (work_said, session, turns, loaded, limit, system) = (
             work.to_string(),
             looped.session.to_string(),
-            looped.rounds.to_string(),
+            looped.turns.to_string(),
             known(looped.loaded),
             looped.limit.to_string(),
             // default: a size past what a `u64` holds is no system prompt's, and is said not to be known.
@@ -4454,7 +4456,7 @@ impl Driver {
             ("work", work_said.as_str()),
             ("line", looped.line.as_str()),
             ("session", session.as_str()),
-            ("rounds", rounds.as_str()),
+            ("turns", turns.as_str()),
             ("loaded", loaded.as_str()),
             ("limit", limit.as_str()),
             ("system", system.as_str()),

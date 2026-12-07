@@ -961,6 +961,13 @@ impl Tally {
         Some(began.1)
     }
 
+    /// The number in its run of the run's round that began at this place, where one began there.
+    pub fn number_began_at(&self, run: RunId, at: decide::Seq) -> Option<usize> {
+        let began = self.began.get(&run)?;
+        let i = began.partition_point(|&(_, b)| b < at);
+        (began.get(i)?.1 == at).then_some(i + 1)
+    }
+
     /// Where the run's latest round began, where one began.
     pub fn last_began(&self, run: RunId) -> Option<decide::Seq> {
         self.began.get(&run)?.last().map(|began| began.1)

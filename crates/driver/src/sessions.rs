@@ -42,7 +42,7 @@
 
 #[cfg(test)]
 use decide::run::Failure;
-use decide::{CellId, Decision, Outsider, RunId, decide};
+use decide::{Cause, CellId, Decision, Outsider, RunId, decide};
 use engine::Event;
 use flow::agents::fill;
 use flow::{CellSpec, Compiled, Texts};
@@ -317,17 +317,19 @@ fn at_limit(
 }
 
 /// A session of a line whose file says `anew_at_limit` that was begun anew because the session before it reached the
-/// line's limit, and that reached the limit too after at most one round of a cell of the line that is not its load (a
-/// cell given a block of [`SESSION`], as [`at_limit`] finds it): what the line begins each session with leaves no room
-/// for its work, and the line goes round, beginning session after session. A fault of the line, which needs no
-/// threshold. `session` is the looped session's number, `rounds` its rounds after its load, `loaded` the context it
-/// held once its load ended, as the load's first try told it (a later try goes on with an earlier one's turns), none
-/// where it did not tell one, and `limit` the line's limit.
+/// line's limit, and that reached the limit too after at most one turn of work after its load: what the line begins
+/// each session with leaves no room for its work, and the line goes round, beginning session after session. A turn of
+/// work is a run of a cell of the line that is not its load (a cell given a block of [`SESSION`], as [`at_limit`] finds
+/// it), with all its rounds, those tried again or sent back among them; a run started only for the results of the calls
+/// an earlier run asked for goes on with that run's turn. A fault of the line, which needs no threshold. `session` is
+/// the looped session's number, `turns` its turns of work after its load, `loaded` the context it held once its load
+/// ended, as the latest try of the load's latest round told it (the first call of a later try already holds the earlier
+/// tries' turns), none where it did not tell one, and `limit` the line's limit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Looped {
     pub line: String,
     pub session: u32,
-    pub rounds: usize,
+    pub turns: usize,
     pub loaded: Option<u64>,
     pub limit: u64,
 }
@@ -339,9 +341,18 @@ fn loads(flow: &Compiled, cell: &CellId) -> bool {
         .any(|b| b.readers.cells.contains(cell))
 }
 
+/// Whether the run was started only for the results of the calls its cell's earlier runs asked for: it goes on with
+/// the turn they began.
+fn for_results(work: &Work, run: RunId) -> bool {
+    (work.records.started_of(run)).is_some_and(|started| {
+        !started.because.is_empty() && (started.because.iter()).all(|cause| matches!(cause, Cause::Results { .. }))
+    })
+}
+
 /// The looped session ([`Looped`]) that each line's latest session with an id of its own ended, where it ended one:
-/// the latest session was begun anew at the limit, and so was the session before it, which held at most one round
-/// after its load. Reads the work's sessions and the rounds of the looped session alone, from the end.
+/// the latest session was begun anew at the limit, and so was the session before it, which held at most one turn of
+/// work after its load. Finds the rounds of the looped session by their places, and reads them from the end only until
+/// a second turn of work.
 pub fn looped(flow: &Compiled, work: &Work, tally: &Tally) -> Vec<Looped> {
     let mut found = Vec::new();
     for line in lines(flow).filter(|line| flow.lines.get(*line).is_some_and(|l| l.anew_at_limit)) {
@@ -352,32 +363,39 @@ pub fn looped(flow: &Compiled, work: &Work, tally: &Tally) -> Vec<Looped> {
         let (Why::Limit { limit, .. }, Why::Limit { .. }) = (&latest.why, &ended.why) else {
             continue;
         };
-        // The rounds of the line that began in the looped session, the latest first.
-        let rounds = (work.records.rounds.iter().rev())
-            .skip_while(|round| round.at >= latest.at)
-            .take_while(|round| round.at > ended.at)
-            .filter_map(|round| tally.cell_of(round.run).map(|cell| (round.run, cell)))
-            .filter(|(_, cell)| line_of_cell(flow, cell.as_str()) == Some(line));
-        let (mut after, mut load) = (0, None);
-        for (run, cell) in rounds {
-            if !loads(flow, cell) {
-                after += 1;
-            } else if load.is_none() {
-                load = Some(run);
+        // The rounds that began in the looped session, all rounds being in the order of their places.
+        let rounds = &work.records.rounds;
+        let from = rounds.partition_point(|round| round.at <= ended.at);
+        let to = from + rounds[from..].partition_point(|round| round.at < latest.at);
+        let (mut turns, mut load) = (Vec::new(), None);
+        for round in rounds[from..to].iter().rev() {
+            let Some(cell) = tally.cell_of(round.run) else {
+                continue;
+            };
+            if line_of_cell(flow, cell.as_str()) != Some(line) {
+                continue;
+            }
+            if loads(flow, cell) {
+                load.get_or_insert((round.run, round.at));
+            } else if !turns.contains(&round.run) && !for_results(work, round.run) {
+                turns.push(round.run);
+                if turns.len() > 1 {
+                    break;
+                }
             }
         }
-        if after > 1 {
+        if turns.len() > 1 {
             continue;
         }
-        // What the session held once its load ended: the last call's prompt of the load's first try.
-        let loaded = load.and_then(|run| {
-            let first = (work.measured.iter().rev()).find(|m| m.run == run && m.attempt == 1)?;
-            Some(first.measures.first_context? + first.measures.added)
+        // What the session held once its load ended: the last call's prompt of the latest try of the load's round.
+        let loaded = load.and_then(|(run, at)| {
+            let measures = tally.measures(work, run, tally.number_began_at(run, at)?)?;
+            Some(measures.first_context? + measures.added)
         });
         found.push(Looped {
             line: line.to_string(),
             session: tally.number_at(line, latest.at),
-            rounds: after,
+            turns: turns.len(),
             loaded,
             limit: *limit,
         });
