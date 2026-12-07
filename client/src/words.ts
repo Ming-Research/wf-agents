@@ -232,6 +232,8 @@ export function faultWords(fault: Fault): string {
       return `${w.block} gives words the owner's page says of it, but they are empty.`;
     case 'pageWordsPlace':
       return `${w.block} gives words the owner's page says of it that hold {${w.place}}, a place their key does not fill.`;
+    case 'pageWordsUnshown':
+      return `${w.block} gives words for a section of the card, but no section of the card draws it.`;
     case 'writtenByNoCell':
       return `${w.block} gives words for the owner's page to show of a run's write of it, but no cell writes it.`;
     case 'notQuestions':

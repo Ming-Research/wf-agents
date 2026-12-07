@@ -280,12 +280,13 @@ export function Who({ by }: { by: ChangeDone['by'] }) {
 }
 
 /// The line of the version of a datum a section of the card shows, over its text: who wrote it and when, or the words
-/// its block's file gives in their place (`[page] version`), `{age}` how long ago it was written.
-export function VersionLine({ version, words }: { version: Version; words: BlockPage }) {
+/// its block's file gives in their place (`[page] version`), `{age}` how long ago it was written; muted over the first
+/// datum, as every line of who wrote what is, and over a later one the head of its frame.
+export function VersionLine({ version, words, muted }: { version: Version; words: BlockPage; muted: boolean }) {
   return (
     <div className="status-line cw-version-line">
       {words.version !== undefined ? (
-        <span>{pageWords(words.version, { age: ago(version.time) })}</span>
+        <span className={muted ? 'muted' : undefined}>{pageWords(words.version, { age: ago(version.time) })}</span>
       ) : (
         <>
           <span className="mono muted">{VERSION_WORDS.version(version.number)}</span>

@@ -1144,6 +1144,12 @@ function ItemView({
   const [redrawn, setRedrawn] = useState(0);
   const unreadReplies = unread.filter((r) => r.kind === 'reply').length;
   const unreadTalk = unread.filter((r) => r.kind === 'talk').length;
+  // Each words datum the card names with a reply the owner has not read, as `block:count`, so that the walk opens the
+  // fold that holds it, a section of the card among them, as it opens Agents and the talk.
+  const unreadOnCard = data
+    .filter((d) => d.kind === 'words')
+    .map((d) => `${d.block}:${unread.filter((r) => r.kind === 'reply' && r.block === d.block).length}`)
+    .join(' ');
   // The page before the oldest message of the talk held that the walk needs, to reach a message of the architect's the
   // owner has not read that is older: none where every one is held.
   const talkReach = reachBack(talkHere, unread.flatMap((r) => (r.kind === 'talk' ? [r.n] : [])));
@@ -1170,9 +1176,14 @@ function ItemView({
       return;
     }
     if (!bodyRead || (unreadTalk > 0 && !talkRead)) return;
+    const onCard = (unreadOnCard.split(' ').filter((pair) => pair !== '')).map((pair) => {
+      const [block, count] = pair.split(':');
+      return { drawn: `[data-reply][data-block="${block}"]`, count: Number(count), section: wordsRefOf(block).section };
+    });
     const folded = [
       { drawn: '[data-reply]', count: unreadReplies, section: agents },
       { drawn: '[data-talk]', count: unreadTalk, section: talkSection },
+      ...onCard,
     ]
       // default: no element yet has nothing drawn.
       .filter((s) => s.count > 0 && (inner.current?.querySelectorAll(s.drawn).length ?? 0) === 0)
@@ -1231,6 +1242,8 @@ function ItemView({
     bodyRead,
     talkRead,
     unreadReplies,
+    unreadOnCard,
+    wordsRefOf,
     unreadTalk,
     redrawn,
     onArea,
@@ -1358,6 +1371,10 @@ function ItemView({
     entries.some(
       (e) => (e.kind === 'datum' && e.block === last.title) || (e.kind === 'section' && e.data.includes(last.title)),
     );
+  // Whether the last section drawn stands in a section of the card that starts folded: the questions no text places
+  // and the rulings, which it would hold, then stand in view at the end of the body instead, not folded away.
+  const lastFolded =
+    last !== undefined && entries.some((e) => e.kind === 'section' && e.folded && e.data.includes(last.title));
   const runs = useMemo(() => (read === null ? [] : runsDone(read, rows)), [read, rows]);
   const doing = read === null ? null : nowDoing(read, rows);
   // A press on an option of a question after the last section's own parts, by its place.
@@ -1429,9 +1446,9 @@ function ItemView({
   };
   // Of a datum in a section of the card, the line of the version it shows, in the words its block's file gives where
   // it gives them.
-  const versionLineOf = (block: string): ReactNode => {
+  const versionLineOf = (block: string, muted: boolean): ReactNode => {
     const shown = versionsShown(read, block).at(-1);
-    return shown === undefined ? null : <VersionLine version={shown} words={pageOf(block)} />;
+    return shown === undefined ? null : <VersionLine version={shown} words={pageOf(block)} muted={muted} />;
   };
   const sectionOf = (s: BodySection, titled = true) => (
     <Section
@@ -1480,6 +1497,31 @@ function ItemView({
       }
     />
   );
+  // The questions no text places and the rulings, at the end of the body, where the last section drawn stands in a
+  // section of the card that starts folded.
+  const unplaced = (
+    <Section
+      key="unplaced"
+      parts={after}
+      keep={rulings.length > 0}
+      choose={(at, option) => {
+        const q = after[at];
+        if (q !== undefined) pickQuestion(q, option);
+      }}
+      discuss={discuss}
+      about={about}
+      jump={jump}
+      links={pointersOf(null)}
+      askedBy={askedBy}
+      after={
+        <>
+          {rulings.map((r) => (
+            <RulingBox key={r.key} ruling={r} act={send} links={pointersOf(null)} />
+          ))}
+        </>
+      }
+    />
+  );
   // The item's talk with the architect, where the card puts it, else under the body.
   const talkPart = (
     <Talk
@@ -1518,11 +1560,14 @@ function ItemView({
   // words keeps it, to say so.
   const outlineRead = read?.outline;
   const speaks = (c: { words: unknown; line: string | null }) => c.words !== null && c.line !== null;
+  // Until the work's page is read whether anything is left for it is not known, and nothing is drawn that would go
+  // again once it is; where the page could not be read, it says why.
   const agentsDrawn =
-    outlineRead === undefined ||
-    !outlineRead.cells.some(speaks) ||
-    outlineRead.cells.some((c) => speaks(c) && !wordsCells.includes(c.id)) ||
-    messages.some((_, i) => !elsewhere.has(i));
+    page !== null &&
+    (outlineRead === undefined ||
+      !outlineRead.cells.some(speaks) ||
+      outlineRead.cells.some((c) => speaks(c) && !wordsCells.includes(c.id)) ||
+      messages.some((_, i) => !elsewhere.has(i)));
   // How many messages of a cell's words held a page at a time come before the oldest held; none of words read whole.
   // default: words read whole, or not read yet, hold every message read.
   const wordsEarlier = (block: string): number => words.get(block)?.earlier ?? 0;
@@ -1643,7 +1688,9 @@ function ItemView({
     );
   };
   // A datum drawn in a section of the card, with no fold of its own: a text with the questions no text places where it
-  // is the last section drawn, a cell's questions, or a cell's words.
+  // is the last section drawn and stands in view, a cell's questions, or a cell's words. A text the engine says is new
+  // and that holds nothing the owner read stands whole on the ground of what is new, as the section's fold lights only
+  // what changed in each of its data.
   const inSection = (d: CardDatum, boxTitle?: string): ReactNode => {
     if (d.kind === 'questions') return questionsOf(d, false);
     if (d.kind === 'words') {
@@ -1651,14 +1698,31 @@ function ItemView({
     }
     const s = shownSections.find((x) => x.title === d.block);
     if (s === undefined) return null;
-    return s === last ? <Fragment key={d.block}>{lastSectionOf(false)}</Fragment> : sectionOf(s, false);
+    const drawn = s === last && !lastFolded ? lastSectionOf(false) : sectionOf(s, false);
+    return wholly(sectionIsNew(news, s.title), s.before, textOf(s)) ? (
+      <div key={d.block} className="cw-section-whole-new">
+        {drawn}
+      </div>
+    ) : (
+      <Fragment key={d.block}>{drawn}</Fragment>
+    );
+  };
+  // Whether a text is new as a whole: new, and holding nothing of the text it is lit against, or with none to light it
+  // against.
+  const wholly = (isNew: boolean, before: string | undefined, text: string | undefined): boolean =>
+    isNew && text !== undefined && (before === undefined || changedSince(before, text) === null);
+  // The text of a section of the body, where it holds one.
+  const textOf = (s: BodySection): string | undefined => {
+    const part = s.parts.find((p) => p.kind === 'text');
+    return part?.kind === 'text' ? part.text : undefined;
   };
   // A section of the card: its title as the flow writes it, folded at first where the card says so or where nothing
-  // in it is new while something else in the item is; the first datum's text under the line of its version, which
-  // its block's file may word; each later text that stands in a frame of its own, under its version's line, lit
-  // against the first datum's latest text, with its cell's questions and words, the box under the title its block's
-  // file gives; the words of a cell whose text does not stand, while they stand, under the first datum; and the
-  // first datum's earlier versions a press away, last.
+  // in it is new while something else in the item is, and lighting only what changed in each of its data; the first
+  // datum's text under the line of its version, which its block's file may word; each later text that stands in a frame
+  // of its own, its head the line of its version, its text lit against the first datum's latest text, with its cell's
+  // questions and words, the box under the title its block's file gives; the words of a cell whose text does not
+  // stand, while they stand, under the first datum, the box under the title the first datum's file gives; and the
+  // earlier versions a press away, last.
   const sectionPartOf = (e: Extract<CardEntry, { kind: 'section' }>, at: number): ReactNode => {
     const of = e.data.flatMap((block) => data.filter((d) => d.block === block));
     const [first, ...later] = of;
@@ -1667,12 +1731,8 @@ function ItemView({
     const inFrame = (d: CardDatum) => d.kind !== 'text' && frames.some((f) => f.cell !== null && f.cell === d.cell);
     const loose = later.filter((d) => d.kind !== 'text' && d.stands && !inFrame(d));
     // The text of the version of the first datum shown, which a later text is lit against.
-    // default: a first datum with no text drawn lights nothing in a later one.
-    const firstText = shownSections.find((x) => x.title === first.block)?.parts.find((p) => p.kind === 'text');
-    const against = firstText?.kind === 'text' ? firstText.text : undefined;
-    // The words box of a cell takes the title the block's file of the cell's text in this section gives it.
-    const boxOf = (cell: string | null): string | undefined =>
-      later.flatMap((d) => (d.kind === 'text' && d.cell !== null && d.cell === cell ? [pageOf(d.block).box] : []))[0];
+    const firstShown = shownSections.find((x) => x.title === first.block);
+    const against = firstShown === undefined ? undefined : textOf(firstShown);
     const fresh = e.data.some((b) => sectionIsNew(news, b) || unread.some((r) => r.kind === 'reply' && r.block === b));
     const spoken = of.find((d) => d.kind === 'words');
     return (
@@ -1680,33 +1740,39 @@ function ItemView({
         key={at}
         title={e.title}
         isNew={e.data.some((b) => sectionIsNew(news, b))}
+        edits
         section={spoken === undefined ? undefined : wordsRefOf(spoken.block).section}
         {...folds(e.title, e.folded || (shut.anyFolded && !fresh))}
         note={e.folded ? foldedNote(first.block) : undefined}
       >
-        {versionLineOf(first.block)}
+        {versionLineOf(first.block, true)}
         {inSection(first)}
-        {loose.map((d) => inSection(d, boxOf(d.cell)))}
+        {loose.map((d) => inSection(d, pageOf(first.block).box))}
         {frames.map((f) => {
           const s = shownSections.find((x) => x.title === f.block);
+          const text = s === undefined ? undefined : textOf(s);
+          const drawn =
+            s === undefined ? null : s === last && !lastFolded ? (
+              lastSectionOf(false, against)
+            ) : (
+              <Section
+                parts={s.parts}
+                isNew={against !== undefined}
+                before={against}
+                pointers={(i) => pointersOf(partKey(s.title, i))}
+                links={pointersOf(null)}
+                askedBy={askedBy}
+              />
+            );
           return (
-            <div key={f.block} className="cw-section-frame">
-              {versionLineOf(f.block)}
-              {s === undefined ? null : s === last ? (
-                lastSectionOf(false, against)
-              ) : (
-                <Section
-                  parts={s.parts}
-                  isNew={against !== undefined}
-                  before={against}
-                  pointers={(i) => pointersOf(partKey(s.title, i))}
-                  links={pointersOf(null)}
-                  askedBy={askedBy}
-                />
-              )}
-              {later.filter((d) => inFrame(d) && d.cell === f.cell).map((d) => inSection(d, pageOf(f.block).box))}
+            <Fragment key={f.block}>
+              <div className="cw-section-frame">
+                {versionLineOf(f.block, false)}
+                {wholly(true, against, text) ? <div className="cw-section-whole-new">{drawn}</div> : drawn}
+                {later.filter((d) => inFrame(d) && d.cell === f.cell).map((d) => inSection(d, pageOf(f.block).box))}
+              </div>
               {earlierApart(f.block)}
-            </div>
+            </Fragment>
           );
         })}
         {earlierApart(first.block)}
@@ -1872,6 +1938,7 @@ function ItemView({
                     )}
                     {beforeTalk.map(drawEntry)}
                     {!lastPlaced && lastSectionOf(true)}
+                    {lastFolded && unplaced}
                   </div>
                   {talkNamed && talkPart}
                   {afterTalk.length > 0 && (
@@ -2767,9 +2834,8 @@ function Agents({ work, page, messages, keys, elsewhere, named, earlier = 0, abo
           />
         ),
       )}
-      {page === null ? (
-        <p className="muted">Reading the work's flow</p>
-      ) : 'failed' in page ? (
+      {/* Agents is drawn once the work's page is read or could not be (`agentsDrawn`). */}
+      {page === null ? null : 'failed' in page ? (
         <p className="failed small">The page could not read the work: {page.failed}</p>
       ) : targets.length === 0 ? (
         <p className="muted">No cell of this flow takes the owner's words</p>

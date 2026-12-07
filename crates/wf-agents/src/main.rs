@@ -1598,6 +1598,9 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::PageWordsEmpty { block } => {
             format!("{block} gives words the owner's page says of it, but they are empty")
         }
+        F::PageWordsUnshown { block } => {
+            format!("{block} gives words for a section of the card, but no section of the card draws it")
+        }
         F::PageWordsPlace { block, place } => {
             format!(
                 "{block} gives words the owner's page says of it that hold {{{place}}}, a place their key does not fill"

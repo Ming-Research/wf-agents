@@ -308,6 +308,8 @@ export type What =
   | { kind: 'writtenByNoCell'; block: string }
   /// A block's file gives words the owner's page says of it that hold a place their key does not fill.
   | { kind: 'pageWordsPlace'; block: string; place: string }
+  /// A block's file gives words for a section of the item's card, and no section of the card draws it.
+  | { kind: 'pageWordsUnshown'; block: string }
   /// A cell is given a block as its open and newly answered questions, and the block is no cell's questions.
   | { kind: 'notQuestions'; block: string }
   /// The flow names a cell for the engine to ask in that cannot change the work or cannot be spoken to.

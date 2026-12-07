@@ -792,6 +792,14 @@ fn the_item_s_card_names_sections_each_a_title_and_the_data_drawn_under_it() {
         refused("\"plan\", { title = \"The plan\", data = [\"request\", \"plan\"] }"),
         [at(FLOW_FILE, "card[1].data[1]", what)]
     );
+    // Two sections of one title could not be told apart on the page.
+    let what = Twice {
+        name: "The plan".to_string(),
+    };
+    assert_eq!(
+        refused("{ title = \"The plan\", data = [\"plan\"] }, { title = \"The plan\", data = [\"request\"] }"),
+        [at(FLOW_FILE, "card[1].title", what)]
+    );
 }
 
 // A datum each cell has its own of is named by what its file writes, which holds `{cell}`: a file that writes no name,

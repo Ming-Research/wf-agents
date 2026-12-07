@@ -61,6 +61,7 @@ export const ARCHITECT_PAGE: Record<string, BlockPage> = {
     written: { words: 'Put the new policy in force', big: false },
     version: 'In force since {age}, when you followed it',
     earlier: 'Earlier policies ({n})',
+    box: 'What to change in the policy',
   },
   policy_change: { written: { words: 'Asked for a change of the policy', big: false } },
   policy_draft: {

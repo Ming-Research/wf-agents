@@ -1094,9 +1094,29 @@
   border: var(--hairline) solid var(--orange);
 }
 
-/* The line of the version a section of the card shows, over its text; in a frame, its head, semibold. */
+/* The line of the version a section of the card shows, over its text; in a frame, its head, semibold, in the orange
+   text of what waits for the owner. */
 .cw-section-frame > .cw-version-line {
   font-weight: var(--weight-strong);
+  color: var(--orange-text);
+}
+
+/* A question asked of the later datum of a section stands inside the datum's frame, which already says the owner is to
+   decide: it is not framed again, and keeps its place in the walk of what waits (`[data-wait]`). */
+.cw-section-frame .cw-choice {
+  margin-inline: 0;
+  padding-inline: 0;
+  border-color: transparent;
+  background: none;
+}
+
+/* A text of a section of the card that is new as a whole, holding nothing the owner read or nothing of what it is lit
+   against: on the ground of what is new, reaching past its words as the body of a new section does, since the section's
+   fold lights only what changed in each of its data (`.cw-fold-edits`). */
+.cw-section-whole-new {
+  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-8));
+  padding: var(--space-4) var(--space-8);
+  background: var(--new-ground);
 }
 
 /* The title a block's file gives the box in which the owner writes to the cell of a section's datum. */

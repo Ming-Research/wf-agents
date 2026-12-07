@@ -119,6 +119,33 @@ async function draw(
   return container;
 }
 
+/// Draws the same window again on the root `draw` made, as the console does when what it is given changes: here, the
+/// walk of `m` asked for.
+async function again(item: Item, page: WorkPage, area: { way: 1 | -1; begin: boolean; seq: number }) {
+  const source: Source = { ...SOURCE, ...pagesOf(page) };
+  const r = root;
+  if (r === undefined) throw new Error('nothing was drawn');
+  act(() =>
+    r.render(
+      <SourceContext.Provider value={source}>
+        <ItemTitlesProvider items={null}>
+          <ItemPanel
+            item={item}
+            page={{ page }}
+            act={() => Promise.resolve({ reached: 'P1' })}
+            loadVersion={source.loadVersion}
+            loadTalk={TALK}
+            sayInTalk={() => Promise.resolve({ n: 3 })}
+            onTitle={() => undefined}
+            area={area}
+          />
+        </ItemTitlesProvider>
+      </SourceContext.Provider>,
+    ),
+  );
+  for (let i = 0; i < 4; i += 1) await act(async () => undefined);
+}
+
 const words = (el: Element | null) => el?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
 
 /// The names of the window's sections, in the order it draws them.
@@ -292,7 +319,7 @@ describe("the window of a project's root, whose card names the parts of every wo
       ['Draft the policy', P1_REPLIED],
     ]);
     expect(policy.querySelector('[data-unread]')).not.toBeNull();
-    expect(words(policy.querySelector('.cw-box-title'))).toBe('What to change in the draft');
+    expect(words(policy.querySelector('.cw-box-title'))).toBe('What to change in the policy');
   });
 
   it('lists its runs newest first, each act with the item it reaches as a link, the reason and the engine’s answer', async () => {
@@ -335,6 +362,47 @@ describe("the window of a project's root, whose card names the parts of every wo
     expect(el.querySelector('.cw-body')).toBeNull();
     // The run that ended, not the one under way the Step tab shows by itself.
     expect(words(el.querySelector('.drawer-body'))).toContain('took');
+  });
+
+  // The owner folded Policy, then wrote to P1 and followed the draft: P1's reply, which the blue number counts, stands
+  // folded away under the policy, and `m` opens the fold it stands in and brings it into view, as it opens Agents and
+  // the talk (decision m-and-m-walk-the-messages-not-read). Fails where the walk passes a reply in a folded section.
+  it("opens the folded section Policy as m walks to P1's reply there", async () => {
+    const { item, page } = architectPage(Date.now());
+    const reply = page.blocks.find((b) => b.name === 'p1_words')?.versions.find((v) => v.reply === true);
+    // default: the made-up reply is there.
+    const at = reply?.at ?? 0;
+    const summary = {
+      ...page.summary,
+      followed: true,
+      unreadMessages: [{ kind: 'reply' as const, block: 'p1_words', at, version: 2 }],
+    };
+    const el = await draw({ ...item, work: summary }, { ...page, summary });
+    const head = section(el, 'Policy').querySelector('.cw-fold-head') as HTMLButtonElement;
+    await act(async () => head.click());
+    expect(head.getAttribute('aria-expanded')).toBe('false');
+    expect(el.querySelector('[data-unread]')).toBeNull();
+    await again({ ...item, work: summary }, { ...page, summary }, { way: 1, begin: true, seq: 1 });
+    expect(head.getAttribute('aria-expanded')).toBe('true');
+    expect(words(section(el, 'Policy').querySelector('[data-unread] .cw-md'))).toContain(P1_REPLIED);
+  });
+
+  // Where something in the item is new and nothing waits on the owner, Policy starts folded where none of its data is
+  // new and no reply of P1 is unread, and open where the draft is new; Notes, which its card folds, starts folded
+  // either way. Fails where a section of the card is folded or opened against what it holds.
+  it('starts Policy folded where nothing in it is new while something else is, and open where its draft is new', async () => {
+    const { item, page } = architectPage(Date.now(), true);
+    const drawnWith = async (news: { kind: 'section'; block: string; read: null }[]) => {
+      const summary = { ...page.summary, followed: true, news, waits: [], ahead: 0 };
+      const el = await draw({ ...item, work: summary }, { ...page, summary });
+      const open = (name: string) => section(el, name).querySelector('.cw-fold-head')?.getAttribute('aria-expanded');
+      const shown = [open('Policy'), open('Notes')];
+      act(() => root?.unmount());
+      root = undefined;
+      return shown;
+    };
+    expect(await drawnWith([{ kind: 'section', block: 'notes', read: null }])).toEqual(['false', 'false']);
+    expect(await drawnWith([{ kind: 'section', block: 'policy_draft', read: null }])).toEqual(['true', 'false']);
   });
 
   // The section Policy says the policy's version and its earlier versions in the words its block's file gives, the

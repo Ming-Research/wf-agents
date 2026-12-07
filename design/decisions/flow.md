@@ -40,8 +40,8 @@ Compiling a flow reminds its writer, and does not stop it, of each block an agen
 - rejected: an agent proposed leaving every choice out of the reminder; the owner rejected it, because a choice that needs its earlier version, as the test review's `needs_testing` does, would then go unreminded, which is the hidden dependency the reminder is for.
 
 ### decision an-items-card-may-name-a-section
-An item's card may name a section: a title as the flow writes it, the data drawn in it, each later one inside the first, and whether it starts folded.
-- replaced: Each datum the card names drawn as a section of its own, headed by its block's name, was on main; the owner changed it, because the architect's Item tab is to show its policy and notes under headings, the draft inside the policy, as the drawing he approved has them.
+An item's card may name a section: a title as the flow writes it, the data drawn in it, each later one inside the first, and whether it starts folded; a datum named alone stands under its name.
+- replaced: A card that drew each datum as a section of its own, headed by its block's name, was on main; the owner changed it, because without sections the page can head them only by internal names such as `policy` and `policy_draft`, and cannot group the policy with its draft or fold the notes.
 
 ### decision a-blocks-file-gives-the-words-the-page-says-of-it
 A block's file may give the words the owner's page says of it in place of the general ones: of a run's write of it and whether it is big, its version line, its earlier versions, its cell's box.

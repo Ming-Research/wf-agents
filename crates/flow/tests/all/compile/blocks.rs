@@ -1,7 +1,7 @@
 //! The blocks: each is declared, each a cell reads has a writer, each a cell writes has a reader, and a choice has
 //! values.
 
-use flow::{BlockPage, FaultKind::*, Has, Outline, PageWritten};
+use flow::{BlockPage, FLOW_FILE, FaultKind::*, Has, Outline, PageWritten};
 
 use crate::support::{at, compiled, edit, faults, faults_with, has, set, unreadable, valid};
 
@@ -114,9 +114,14 @@ fn a_block_gives_the_words_the_page_says_a_runs_write_of_it_in() {
 // compile.
 #[test]
 fn a_block_gives_the_words_the_page_draws_of_it_in_a_section_of_the_card() {
+    // The card draws the design in a section, where its words for a section are shown.
+    let drawn = || {
+        let card = "data = [\"request\", \"main\"]\ncard = [{ title = \"Design\", data = [\"design\"] }]";
+        edit(valid(), FLOW_FILE, "data = [\"request\", \"main\"]", card)
+    };
     let words =
         "[page]\nversion = \"In force since {age}\"\nearlier = \"Earlier ones ({n})\"\nbox = \"What to change\"\n";
-    let compiled = compiled(&set(valid(), "blocks/design.toml", words));
+    let compiled = compiled(&set(drawn(), "blocks/design.toml", words));
     let page = BlockPage {
         version: Some("In force since {age}".to_string()),
         earlier: Some("Earlier ones ({n})".to_string()),
@@ -132,7 +137,7 @@ fn a_block_gives_the_words_the_page_draws_of_it_in_a_section_of_the_card() {
         "the words are not kept as written"
     );
     let wrong = set(
-        valid(),
+        drawn(),
         "blocks/design.toml",
         "[page]\nversion = \"{n} ago\"\nearlier = \"{age}\"\nbox = \" \"\n",
     );
@@ -151,6 +156,12 @@ fn a_block_gives_the_words_the_page_draws_of_it_in_a_section_of_the_card() {
             at("blocks/design.toml", "page.box", empty),
         ]
     );
+    // Drawn in no section, the words would be shown nowhere, and are refused.
+    let unshown = set(valid(), "blocks/design.toml", words);
+    let what = PageWordsUnshown {
+        block: "design".to_string(),
+    };
+    assert_eq!(faults(&unshown), [at("blocks/design.toml", "page", what)]);
 }
 
 // A block whose lines name entries of the design tree says so in its file (`names_tree_entries`), and is compiled so.

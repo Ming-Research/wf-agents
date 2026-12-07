@@ -311,6 +311,39 @@ fn an_outline_keeps_its_card_as_the_names_the_flow_writes() {
     assert!(unknown.is_err(), "a marked name that is no part reads");
 }
 
+// A section of the card is kept as its table, beside the names, and read back the same; a card kept as names alone, as
+// every outline was before cards named sections, reads as it did. Fails where a section is kept as a name, loses its
+// data or its fold, or a card of names reads otherwise.
+#[test]
+fn an_outline_keeps_a_section_of_its_card_as_its_table() {
+    let mut outline = tabled(Vec::new());
+    outline.card = vec![
+        CardEntry::Part(CardPart::Talk),
+        CardEntry::Section(flow::CardSection {
+            title: "Policy".to_string(),
+            data: vec![BlockId::from("policy"), BlockId::from("policy_draft")],
+            folded: true,
+        }),
+        CardEntry::Datum(BlockId::from("notes")),
+    ];
+    let kept = serde_json::to_value(&outline).expect("the outline is written");
+    assert_eq!(
+        kept["card"],
+        serde_json::json!(["@talk", {"title": "Policy", "data": ["policy", "policy_draft"], "folded": true}, "notes"])
+    );
+    let read: Outline = serde_json::from_value(kept).expect("and read");
+    assert_eq!(read.card, outline.card);
+    let names: Outline = serde_json::from_str(r#"{"name": "engineer", "cells": [], "card": ["background", "@talk"]}"#)
+        .expect("a card of names reads");
+    assert_eq!(
+        names.card,
+        [
+            CardEntry::Datum(BlockId::from("background")),
+            CardEntry::Part(CardPart::Talk)
+        ]
+    );
+}
+
 // A version kept before its cells said whether a finished run of them ends a work ran as the engine then read every
 // flow: its last cell ended the work. It is read so still, whatever its last cell is (principle the-past-as-it-ran). A
 // version kept since says it of each cell, and is read by what it says: by the cell it marks, wherever that stands, and

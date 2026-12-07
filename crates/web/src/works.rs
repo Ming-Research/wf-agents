@@ -1575,6 +1575,14 @@ fn version_of(kept: Kept<'_>, told: &Told, block: &BlockId, version: &VersionVie
     })
 }
 
+/// How many lines the latest of these versions of a block that holds something has, as `content` gives it by its place,
+/// counted as a block's `most_lines` counts them ([`flow::lines`]); none of a block whose file bounds no lines
+/// (`bounded`), or where no version holds anything.
+fn lines_of<'c>(bounded: bool, versions: &[Version], content: impl Fn(u64) -> Option<&'c str>) -> Option<u64> {
+    let latest = (versions.iter().rev()).find(|version| bounded && !version.empty)?;
+    content(latest.at).map(|text| flow::lines(text) as u64)
+}
+
 impl Block {
     /// The block of this name with these versions, in the order they were written: how many it has, how many hold
     /// something, and the one cell that wrote each of those, where one did.
@@ -4048,10 +4056,8 @@ impl WorkPage {
                 .map(|version| version_of(kept, &told, block, version))
                 .collect::<Result<Vec<Version>, Broken>>()?;
             let bounded = (kept.flow.blocks.get(block)).is_some_and(|declared| declared.most_lines.is_some());
-            let latest = (versions.iter().rev()).find(|version| bounded && !version.empty);
-            let lines = latest
-                .and_then(|version| work.contents.get(&(block.clone(), Seq(version.at))))
-                .map(|content| flow::lines(content) as u64);
+            let content = |at: u64| work.contents.get(&(block.clone(), Seq(at))).map(|content| &**content);
+            let lines = lines_of(bounded, &versions, content);
             blocks.push(Block {
                 lines,
                 ..Block::of(block, versions)
@@ -8908,6 +8914,33 @@ pub(crate) mod tests {
     // A block says how many of its versions hold something and the one cell that wrote them: the cell whose runs wrote
     // every version that holds something, where one did; none where the owner wrote one of them, two cells did, or none
     // holds anything. Fails where a version that holds nothing is counted, or a block of two writers is given one.
+    // The lines of a block are those of its latest version that holds something, counted as `most_lines` counts them,
+    // blank lines among them and the whitespace at the end cut; a block whose file bounds no lines, and one with no
+    // version that holds something, give none. Fails where an empty latest version is counted, or a block with no
+    // bound is.
+    #[test]
+    fn a_block_with_a_bound_of_lines_gives_the_lines_of_its_latest_version_that_holds_something() {
+        let at = |at: u64, empty: bool| Version {
+            at,
+            number: at,
+            time: at,
+            by: Writer::Outside,
+            meaning: Some(at),
+            value: None,
+            said_to: None,
+            chars: 1,
+            empty,
+            reply: false,
+            read: true,
+            taken: false,
+        };
+        let versions = [at(3, false), at(5, true)];
+        let content = |place: u64| (place == 3).then_some("one\n\nthree\n\n");
+        assert_eq!(lines_of(true, &versions, content), Some(3));
+        assert_eq!(lines_of(false, &versions, content), None);
+        assert_eq!(lines_of(true, &[at(5, true)], content), None);
+    }
+
     #[test]
     fn a_block_says_how_many_versions_hold_something_and_the_one_cell_that_wrote_them() {
         let version = |at: u64, by: Writer, empty: bool| Version {

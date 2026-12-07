@@ -828,6 +828,10 @@ pub enum What {
         block: String,
         place: String,
     },
+    /// A block's file gives words for a section of the item's card, and no section of the card draws it.
+    PageWordsUnshown {
+        block: String,
+    },
     /// A cell is given a block as its open and newly answered questions, and the block is no cell's questions.
     NotQuestions {
         block: String,
@@ -1345,6 +1349,7 @@ impl What {
             F::PageWordsEmpty { block } => What::PageWordsEmpty { block },
             F::WrittenByNoCell { block } => What::WrittenByNoCell { block },
             F::PageWordsPlace { block, place } => What::PageWordsPlace { block, place },
+            F::PageWordsUnshown { block } => What::PageWordsUnshown { block },
             F::NotQuestions { block } => What::NotQuestions { block },
             F::CannotBeAskedIn { cell } => What::CannotBeAskedIn { cell },
             F::CannotAskHowToSplit { question } => What::CannotAskHowToSplit { question },

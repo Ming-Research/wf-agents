@@ -691,6 +691,9 @@ pub enum FaultKind {
     /// The block's file gives words the owner's page says of it (`[page]`) that hold a place their key does not fill:
     /// the page would show the place as written.
     PageWordsPlace { block: String, place: String },
+    /// The block's file gives words for a section of the item's card (`[page]`: `version`, `earlier` or `box`), and no
+    /// section of the card draws it: the page would show them nowhere.
+    PageWordsUnshown { block: String },
     /// A cell, or every agent cell, is given the block as its open questions and those answered since it last worked
     /// from them (`open_and_newly_answered`), and the block is no cell's questions (of the source [`ANSWER`]).
     NotQuestions { block: String },
@@ -3078,6 +3081,7 @@ impl<'a> Definition<'a> {
     fn compiled_card(&self, faults: &mut Vec<Fault>) -> Vec<CardEntry> {
         let mut card = Vec::new();
         let mut named: Vec<&str> = Vec::new();
+        let mut titles: Vec<&str> = Vec::new();
         // What a name on the card stands for, or why it stands for nothing: named before, a part of none, or no datum.
         let mut entry = |name: &'a str| -> Result<CardEntry, FaultKind> {
             if named.contains(&name) {
@@ -3105,7 +3109,14 @@ impl<'a> Definition<'a> {
                     if section.title.trim().is_empty() {
                         sound = false;
                         faults.push(fault(FLOW_FILE, format!("{field}.title"), FaultKind::SectionUntitled));
+                    } else if titles.contains(&section.title.as_str()) {
+                        sound = false;
+                        let what = FaultKind::Twice {
+                            name: section.title.clone(),
+                        };
+                        faults.push(fault(FLOW_FILE, format!("{field}.title"), what));
                     }
+                    titles.push(section.title.as_str());
                     if section.data.is_empty() {
                         sound = false;
                         let what = FaultKind::EmptySection {
@@ -3133,6 +3144,21 @@ impl<'a> Definition<'a> {
                         }));
                     }
                 }
+            }
+        }
+        // The words a block's file gives the page for a section of the card are shown only where a section draws it.
+        let drawn: BTreeSet<&str> = (self.card.iter())
+            .flat_map(|written| match written {
+                CardFileEntry::Section(section) => section.data.iter().map(String::as_str).collect(),
+                CardFileEntry::Name(_) => Vec::new(),
+            })
+            .collect();
+        for (name, block) in &self.flow.blocks {
+            let page = &block.page;
+            let in_section = page.version.is_some() || page.earlier.is_some() || page.r#box.is_some();
+            if in_section && !drawn.contains(name.as_str()) {
+                let what = FaultKind::PageWordsUnshown { block: name.clone() };
+                faults.push(self.places.fault("blocks", name, "page", what));
             }
         }
         card
