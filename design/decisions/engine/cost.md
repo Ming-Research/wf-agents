@@ -24,7 +24,7 @@ The run guard stops an agent's round only when its context grows past three thre
 
 ### decision a-rounds-history-is-worked-out-once-as-it-ends
 The driver works out what each round of a work adds to the history of the lines, and to what the work spent, once, as the round comes back, and keeps it with the work in memory.
-- replaced: Working out every round of a work again after each step of it was on main; the owner changed it, because a work that never ends would read its whole history at every step, and the run guard's reading of it grew with the cube of its rounds.
+- replaced: Working out every round of a work again after each step of it was on main; the owner changed it, because a work that never ends would read its whole history at every step, which grew faster than the square of its rounds (data: `research/round-history-kept-measured.md`).
 
 ### decision a-miss-nothing-expects-pauses-its-work
 A round that ends after a miss that is wf-agents' fault or of unknown cause, however it ends, pauses its work as it ends, saying the tokens it read of those its session held.

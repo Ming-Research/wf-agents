@@ -1607,10 +1607,13 @@ mod tests {
         );
     }
 
+    /// One step of a work the tests build: what it adds to the work.
+    type Step = Box<dyn Fn(&mut Grown)>;
+
     /// A work of two lines, built entry by entry as the engine records it: rounds that are history, one failed, one the
     /// run guard stopped, one dropped with its run, one of an act, sessions begun again under an id of their own and
     /// not, pings, a fork and a cost not known.
-    fn grown_steps() -> Vec<Box<dyn Fn(&mut Grown)>> {
+    fn grown_steps() -> Vec<Step> {
         let failed = || Back::Failed {
             why: "the host did not answer".to_string(),
             failure: Failure::Passing,
