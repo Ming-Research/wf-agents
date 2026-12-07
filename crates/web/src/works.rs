@@ -33,6 +33,7 @@ use decide::{
     BlockId, Cause as CauseOf, CellId, Condition as Applies, Decision, End, HaltId, Holder, Maker as MakerOf,
     Pauser as PauserOf, Records, RunId, Seq, Unrun as UnrunOf, VersionView, View, Waited as WaitedOf, Who,
 };
+use driver::history::Tally;
 use driver::{Along, Driver, Kept, Under, Until as UntilOf};
 use flow::Kind;
 use serde::{Deserialize, Serialize};
@@ -3003,6 +3004,37 @@ impl State {
     }
 }
 
+/// What a work's summary gives of its whole life, read from what the driver keeps as the work's records grow
+/// ([`driver::history::Tally`]), not from every run: what it spent, with its keep-warm pings and its forks apart, its
+/// first round's begin, and its rounds given a return sent back.
+#[derive(Debug, PartialEq, Eq)]
+struct WholeLife {
+    spent: Spent,
+    pinged: Spent,
+    forked: Spent,
+    from: Option<u64>,
+    sent_back: usize,
+}
+
+impl WholeLife {
+    /// The work's whole life as the tally kept it; refused, in the words the work's page refuses its runs with, where
+    /// the tally found an entry the page could not read them by.
+    fn of(tally: &Tally, work: &Work) -> Result<WholeLife, Broken> {
+        let (took, working_ms) = tally.took().map_err(|fault| Broken(fault.to_string()))?;
+        Ok(WholeLife {
+            spent: Spent::in_all(&took.rounds, working_ms)
+                .with(Spent::in_all(&took.pinged.with(took.forked), 0).as_no_round()),
+            pinged: Spent::in_all(&took.pinged, 0),
+            forked: Spent::in_all(&took.forked, 0),
+            // The first entry of the rounds is where the first round began.
+            from: (work.records.rounds.first())
+                .map(|round| time(work, round.at))
+                .transpose()?,
+            sent_back: tally.sent_back(),
+        })
+    }
+}
+
 impl Summary {
     /// The work in brief, from what the driver holds of it, the deciding code's view of it, what every work reads
     /// alike as the driver works it out, and what the driver says of the rest: what holds back the round it would
@@ -3023,7 +3055,7 @@ impl Summary {
         // every run.
         let tally = (driver.tally(number))
             .ok_or_else(|| Broken(format!("the driver shows {number} and has no tally of it")))?;
-        let (took, working_ms) = tally.took().map_err(|fault| Broken(fault.to_string()))?;
+        let whole = WholeLife::of(tally, work)?;
         let engine = |cell: &CellId| kept.cell(cell).is_some_and(|cell| !cell.agent);
         // A state that cannot be worked out is said as such, and the rest of the summary is worked out as it is.
         let now = Now::of_work(kept, view, held, driver, &every.outages);
@@ -3072,7 +3104,7 @@ impl Summary {
                         (Some(open), ..) if open.under_way && engine(&cell.cell) => CellState::Calling,
                         (Some(open), ..) if open.under_way => CellState::Running,
                         _ if calling == Some(cell.cell.as_str()) => CellState::Calling,
-                        (Some(open), ..) if failed(work, open.run) || driver.sends_back(number, open.run) => {
+                        (Some(open), ..) if failed(work, tally, open.run) || driver.sends_back(number, open.run) => {
                             CellState::Failed
                         }
                         (Some(_), ..) => CellState::Resting,
@@ -3118,18 +3150,14 @@ impl Summary {
             now,
             state,
             cells,
-            spent: Spent::in_all(&took.rounds, working_ms)
-                .with(Spent::in_all(&took.pinged.with(took.forked), 0).as_no_round()),
-            pinged: Spent::in_all(&took.pinged, 0),
-            forked: Spent::in_all(&took.forked, 0),
+            spent: whole.spent,
+            pinged: whole.pinged,
+            forked: whole.forked,
             last: work.moments.last().map(|moment| moment.at.0),
-            // The first entry of the rounds is where the first round began.
-            from: (work.records.rounds.first())
-                .map(|round| time(work, round.at))
-                .transpose()?,
+            from: whole.from,
             bar: drawn.cells,
             bar_span: drawn.span,
-            sent_back: tally.sent_back(),
+            sent_back: whole.sent_back,
             level,
             cell_level,
             raise,
@@ -4973,10 +5001,9 @@ fn ran_a_round(work: &Work) -> bool {
     !work.records.rounds.is_empty()
 }
 
-/// Whether the run's last round that ended failed.
-fn failed(work: &Work, run: RunId) -> bool {
-    let ended = work.records.returned.iter().filter(|r| r.run == run).count();
-    matches!(work.back.get(&(run, ended)), Some(BackOf::Failed { .. }))
+/// Whether the run's last round that ended failed, its rounds that came back counted as the driver keeps them.
+fn failed(work: &Work, tally: &Tally, run: RunId) -> bool {
+    matches!(work.back.get(&(run, tally.returned(run))), Some(BackOf::Failed { .. }))
 }
 
 /// The cell the run is of.
@@ -5541,6 +5568,213 @@ pub(crate) mod tests {
     use flow::{Has, Source, compile};
 
     use super::*;
+
+    /// What the driver keeps of the work as its records grow, caught up with them as they stand.
+    fn tally_of(kept: Kept<'_>) -> Tally {
+        let mut tally = Tally::default();
+        let by = (kept.on.version(), kept.work.readings.len());
+        tally.catch_up(by, kept.work, &|_| None, &|cell| Some(cell.clone()), &|_, model| {
+            model.to_string()
+        });
+        tally
+    }
+
+    /// A work of the flow that never ends ([`endless`]) whose writer ran `rounds` rounds, each failing after a minute
+    /// having taken a spend with its tokens split, the work let on again a minute later each time; with a keep-warm ping
+    /// and a fork beside them.
+    fn grown(rounds: u64) -> (flow::Compiled, Work) {
+        use engine::{Effect, Event, Gate};
+
+        let flow = endless();
+        let mut work = Work::default();
+        let round = |effects: &[Effect]| {
+            effects.iter().find_map(|effect| match effect {
+                Effect::Round { run, .. } => Some(*run),
+                _ => None,
+            })
+        };
+        let took = |usd_micros: u64| work::Spent {
+            took: work::Took {
+                usd_micros,
+                uncached_tokens: 100,
+                cache_written_tokens: Some(40),
+                cached_tokens: 300,
+                output_tokens: 10,
+                ..work::Took::NOTHING
+            },
+            ..work::Spent::NOTHING
+        };
+        let failed = |run, n: u64| Event::Failed {
+            run,
+            why: "it broke".to_string(),
+            failure: Failure::Other,
+            resets: None,
+            hindrance: None,
+            spent: took(1_000 + n),
+        };
+        let wrote = Event::Wrote {
+            block: "request".into(),
+            by: Outsider::Person,
+            content: "Keep the items.".to_string(),
+            matters: true,
+            value: None,
+        };
+        let minute = 60_000;
+        let effects = engine::handle(&flow, &mut work, Time(0).into(), wrote).expect("the request is taken");
+        let mut run = round(&effects).expect("the writer's round begins");
+        let free = decide::Room::FREE;
+        for n in 0..rounds {
+            let at = (2 * n + 1) * minute;
+            engine::handle(&flow, &mut work, Time(at).into(), failed(run, n)).expect("the round fails");
+            if n + 1 == rounds {
+                break;
+            }
+            let at = at + minute;
+            engine::handle_held(&flow, &mut work, Time(at).into(), Event::Resumed, free, Gate::Agents)
+                .expect("it is let on");
+            let effects = engine::handle_held(&flow, &mut work, Time(at).into(), Event::Look, free, Gate::Open)
+                .expect("it is looked at");
+            run = round(&effects).expect("the round begins again");
+        }
+        let at = work.tick();
+        work.moments.push(work::Moment {
+            from: at,
+            at: Time(2 * rounds * minute),
+            launch: None,
+        });
+        work.pinged.push(work::Pinged {
+            at,
+            line: "main".to_string(),
+            session: 0,
+            spent: took(500),
+            failed: None,
+        });
+        work.forked.push(work::Forked {
+            at: Seq(at.0 + 1),
+            run,
+            round: 1,
+            took: took(300).took,
+        });
+        (flow, work)
+    }
+
+    /// What the work's page read of its whole life before the summary read the tally: every run, and every call
+    /// beside the rounds.
+    fn whole_life_read(kept: Kept<'_>) -> Result<WholeLife, Broken> {
+        let runs = runs(kept)?;
+        let beside = spent_beside_rounds(kept.work, &|_| true)?;
+        Ok(WholeLife {
+            spent: (runs.iter().fold(Spent::default(), |sum, run| sum.with(run.spent)))
+                .with(beside.all().as_no_round()),
+            pinged: beside.pinged,
+            forked: beside.forked,
+            from: (runs.iter().flat_map(|run| &run.rounds)).map(|round| round.began).min(),
+            sent_back: (runs.iter().flat_map(|run| &run.rounds))
+                .filter(|round| matches!(round.given, Given::SentBack { .. }))
+                .count(),
+        })
+    }
+
+    // What a work's summary gives of its whole life, read from the tally, is what the page read from every run and every
+    // call beside the rounds, with its tokens split between those sent fresh and those written to the cache, for a work
+    // of 20 rounds as for one of 200, and the tally's reading passes over no run and no call. Fails where a total, the
+    // first round or the rounds sent back differ from the page's reading, or the summary reads the work whole again.
+    #[test]
+    fn a_summarys_whole_life_from_the_tally_is_what_every_run_gives() {
+        for rounds in [20, 200] {
+            let (flow, work) = grown(rounds);
+            let stored = Stored::new(&flow.name);
+            let on = driver::On::installed_flow(&flow);
+            let kept = stored.kept(&flow, &on, &work);
+            let tally = tally_of(kept);
+            let before = WHOLE_READS.with(std::cell::Cell::get);
+            let whole = WholeLife::of(&tally, &work).expect("the work's whole life is read");
+            assert_eq!(WHOLE_READS.with(std::cell::Cell::get), before, "{rounds} rounds");
+            assert_eq!(Ok(&whole), whole_life_read(kept).as_ref(), "{rounds} rounds");
+            assert_eq!(whole.spent.rounds as u64, rounds);
+            assert!(whole.spent.cache_written_tokens > 0 && whole.forked.rounds == 1);
+        }
+    }
+
+    // A work whose records the page cannot read its runs by is refused its summary in the page's words: a round given
+    // nothing, a round that came back and took nothing, a call not held, a run that finished writing a version with no
+    // content, and a run that began from a version never written; and a work some of whose entries have no time is
+    // refused by both. Fails where the summary of such a work is given while its page says it cannot be read.
+    #[test]
+    fn a_work_whose_runs_the_page_cannot_read_is_refused_its_summary_in_the_pages_words() {
+        let refused = |change: &dyn Fn(&mut Work)| {
+            let (flow, mut work) = grown(3);
+            change(&mut work);
+            let stored = Stored::new(&flow.name);
+            let on = driver::On::installed_flow(&flow);
+            let kept = stored.kept(&flow, &on, &work);
+            let whole = WholeLife::of(&tally_of(kept), &work)
+                .map(|_| ())
+                .map_err(|broken| broken.0);
+            let page = whole_life_read(kept).map(|_| ()).map_err(|broken| broken.0);
+            (whole, page)
+        };
+        let given_nothing = refused(&|work| work.given.clear());
+        assert_eq!(given_nothing.0, given_nothing.1);
+        assert!(given_nothing.0.is_err());
+        let took_nothing = refused(&|work| work.spent.clear());
+        assert_eq!(took_nothing.0, took_nothing.1);
+        assert!(took_nothing.0.is_err());
+        let not_held = refused(&|work| {
+            let at = work.tick();
+            work.moments.push(work::Moment {
+                from: at,
+                at: Time(100 * 60_000),
+                launch: None,
+            });
+            work.records.halted.push(decide::Halted {
+                halt: decide::HaltId(99),
+                run: RunId(1),
+                on: None,
+                at,
+            });
+        });
+        assert_eq!(
+            not_held,
+            (
+                Err("halt 99 is not held".to_string()),
+                Err("halt 99 is not held".to_string())
+            )
+        );
+        let no_content = refused(&|work| {
+            let at = work.tick();
+            work.moments.push(work::Moment {
+                from: at,
+                at: Time(100 * 60_000),
+                launch: None,
+            });
+            work.records.finished.push(decide::Finished {
+                run: RunId(1),
+                at,
+                writes: vec![decide::Write {
+                    block: "text".into(),
+                    meaning_unchanged: false,
+                    value: None,
+                    empty: false,
+                }],
+                dealt_with: None,
+                waits_for: None,
+            });
+        });
+        assert_eq!(no_content.0, no_content.1);
+        assert!(no_content.0.is_err());
+        let never_written = refused(&|work| {
+            work.records.started[0].basis.insert("request".into(), Some(Seq(999)));
+        });
+        let words = Err("the work has no version of request at 999".to_string());
+        assert_eq!(never_written, (words.clone(), words));
+        let (untimed, page) = refused(&|work| {
+            work.moments.remove(0);
+        });
+        for refused in [untimed, page] {
+            assert!(refused.is_err_and(|words| words.contains("has no time")));
+        }
+    }
 
     /// A cell of a work that stands as `state`, for the tests of the work's state.
     fn cell_in(cell: &str, state: CellState) -> CellNow {

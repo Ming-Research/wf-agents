@@ -305,6 +305,9 @@ struct ListsRead {
     halted: ListRead,
     finished: ListRead,
     let_go: ListRead,
+    done: ListRead,
+    abandoned: ListRead,
+    written: ListRead,
 }
 
 /// What the rounds of a line's session of one number worked out so far, and its pings read so far, say of the context
@@ -426,8 +429,9 @@ pub struct Tally {
     /// What its rounds that came back took in all, its keep-warm pings and its forks apart: what the work's summary
     /// gives of what it spent, read here rather than from every round.
     took: InAll,
-    /// The first record of what a call took that breaks the rule tokens are split by ([`TookInAll::of`]), of a round
-    /// given nothing, or of a round that came back and took nothing: what the work's summary is refused with.
+    /// The first entry the work's page could not read its runs by, as each entry arrives ([`Tally::check`]), or the
+    /// first record of what a call took that breaks the rule tokens are split by ([`TookInAll::of`]): what the work's
+    /// summary is refused with, so that the summary and the page say alike that the work cannot be read.
     fault: Option<String>,
     /// How many of its rounds that began were given what the round before handed in, sent back.
     sent_back: usize,
@@ -435,6 +439,8 @@ pub struct Tally {
     finished: BTreeMap<CellId, Finished>,
     /// The runs whose finish was read, each counted once.
     finished_runs: BTreeSet<RunId>,
+    /// Each version of a block, by the place it was written at: what a version an entry names is checked against.
+    versions: BTreeSet<(decide::BlockId, decide::Seq)>,
 }
 
 /// What a work's rounds that came back, its keep-warm pings and its forks took in all, each apart.
@@ -656,6 +662,9 @@ impl Tally {
             && m.halted.goes_on(&r.halted, |e| e.at)
             && m.finished.goes_on(&r.finished, |e| e.at)
             && m.let_go.goes_on(&r.let_go, |e| e.at)
+            && m.done.goes_on(&r.done, |e| e.at)
+            && m.abandoned.goes_on(&r.abandoned, |e| e.at)
+            && m.written.goes_on(&r.written, |e| e.at)
     }
 
     /// Reads the entries after those read and works out the rounds they complete; false where an entry is placed at or
@@ -686,6 +695,13 @@ impl Tally {
             &r.finished[m.finished.len..],
             &r.let_go[m.let_go.len..],
         );
+        // The results of the calls, the runs abandoned and the versions written from outside a run, which the faults
+        // the summary is refused with are read from.
+        let (done, abandoned, written) = (
+            &r.done[m.done.len..],
+            &r.abandoned[m.abandoned.len..],
+            &r.written[m.written.len..],
+        );
         let places: Vec<decide::Seq> = (moments.iter().map(|e| e.from))
             .chain(started.iter().map(|e| e.at))
             .chain(rounds.iter().map(|e| e.at))
@@ -698,6 +714,9 @@ impl Tally {
             .chain(halted.iter().map(|e| e.at))
             .chain(finished.iter().map(|e| e.at))
             .chain(let_go.iter().map(|e| e.at))
+            .chain(done.iter().map(|e| e.at))
+            .chain(abandoned.iter().map(|e| e.at))
+            .chain(written.iter().map(|e| e.at))
             .collect();
         if let Some(latest) = self.latest
             && places.iter().any(|at| *at <= latest)
@@ -705,6 +724,7 @@ impl Tally {
             return false;
         }
         count_read(started.len() + rounds.len() + returned.len() + ran.len() + pinged.len());
+        self.check(work, (started, returned, halted, done, finished, abandoned, written));
         // The rounds that have both begun and come back now and had not before: each by its position in the list of
         // rounds, its run and its number in the run.
         let mut complete: Vec<(usize, RunId, usize)> = Vec::new();
@@ -713,15 +733,8 @@ impl Tally {
             let began = self.began.entry(round.run).or_default();
             began.push((first + i, round.at));
             let number = began.len();
-            // What a round is given is recorded in the step that begins it: a round given nothing cannot be read.
-            match work.given.get(&(round.run, number)) {
-                Some(work::Given::SentBack(_)) => self.sent_back += 1,
-                Some(work::Given::Task | work::Given::Results(_)) => {}
-                None => {
-                    (self.fault)
-                        .get_or_insert_with(|| format!("round {number} of run {} was given nothing", round.run.0));
-                }
-            }
+            // What a round is given is recorded in the step that begins it.
+            self.check_round(work, round.run, number, round.at);
             if self.returns.get(&round.run).is_some_and(|ends| ends.len() >= number) {
                 complete.push((first + i, round.run, number));
             }
@@ -828,6 +841,9 @@ impl Tally {
             halted: ListRead::of(&r.halted, |e| e.at),
             finished: ListRead::of(&r.finished, |e| e.at),
             let_go: ListRead::of(&r.let_go, |e| e.at),
+            done: ListRead::of(&r.done, |e| e.at),
+            abandoned: ListRead::of(&r.abandoned, |e| e.at),
+            written: ListRead::of(&r.written, |e| e.at),
         };
         self.latest = self.latest.max(places.into_iter().max());
         true
@@ -922,6 +938,109 @@ impl Tally {
             let at = (contexts.rounds).partition_point(|&(was, held, _)| (was, held) <= (ended, context));
             contexts.rounds.insert(at, (ended, context, began));
         }
+    }
+
+    /// Checks the entries read now as the work's page reads its runs: each start, return, call, result, finish and
+    /// abandonment has a time; each call is held; each version a start's causes and basis name was written; and each
+    /// version a finish wrote has its content. The first fault found, in the page's words, is kept ([`Tally::took`]).
+    /// The versions written are kept first, for this check and a round's ([`Tally::check_round`]).
+    #[allow(clippy::type_complexity)]
+    fn check(
+        &mut self,
+        work: &Work,
+        (started, returned, halted, done, finished, abandoned, written): (
+            &[decide::Started],
+            &[decide::Returned],
+            &[decide::Halted],
+            &[decide::Done],
+            &[decide::Finished],
+            &[decide::Abandoned],
+            &[decide::Written],
+        ),
+    ) {
+        for w in written {
+            self.versions.insert((w.block.clone(), w.at));
+        }
+        for f in finished {
+            self.versions
+                .extend(f.writes.iter().map(|write| (write.block.clone(), f.at)));
+        }
+        let mut fault: Option<String> = None;
+        let places = (started.iter().map(|e| e.at))
+            .chain(returned.iter().map(|e| e.at))
+            .chain(halted.iter().map(|e| e.at))
+            .chain(done.iter().map(|e| e.at))
+            .chain(finished.iter().map(|e| e.at))
+            .chain(abandoned.iter().map(|e| e.at));
+        for at in places {
+            if work.time_of(at).is_none() {
+                fault.get_or_insert_with(|| format!("the entry at {} has no time", at.0));
+            }
+        }
+        let mut named = |block: &decide::BlockId, at: decide::Seq| {
+            if !self.versions.contains(&(block.clone(), at)) {
+                fault.get_or_insert_with(|| format!("the work has no version of {block} at {}", at.0));
+            }
+        };
+        for s in started {
+            for cause in &s.because {
+                if let decide::Cause::Changed { block, was, worked, .. } = cause
+                    && let Some(at) = worked.or(*was)
+                {
+                    named(block, at);
+                }
+            }
+            for (block, version) in &s.basis {
+                if let Some(at) = version {
+                    named(block, *at);
+                }
+            }
+        }
+        for f in finished {
+            for write in &f.writes {
+                if !work.contents.contains_key(&(write.block.clone(), f.at)) {
+                    fault.get_or_insert_with(|| format!("the version of {} at {} has no content", write.block, f.at.0));
+                }
+            }
+        }
+        for h in halted {
+            if !work.halts.contains_key(&h.halt) {
+                fault.get_or_insert_with(|| format!("halt {} is not held", h.halt.0));
+            }
+        }
+        if let Some(fault) = fault {
+            self.fault.get_or_insert(fault);
+        }
+    }
+
+    /// Checks a round as it begins, as the work's page reads it: it has a time, and was given something, whose reasons
+    /// for being sent back name versions that were written; and counts it where it was sent back.
+    fn check_round(&mut self, work: &Work, run: RunId, number: usize, at: decide::Seq) {
+        if work.time_of(at).is_none() {
+            (self.fault).get_or_insert_with(|| format!("the entry at {} has no time", at.0));
+        }
+        match work.given.get(&(run, number)) {
+            Some(work::Given::SentBack(unmet)) => {
+                self.sent_back += 1;
+                for (_, recorded) in unmet.iter().flat_map(|unmet| unmet.values()) {
+                    if let decide::run::Recorded::Version { block, at } = recorded
+                        && !self.versions.contains(&(block.clone(), at))
+                    {
+                        (self.fault).get_or_insert_with(|| format!("the work has no version of {block} at {}", at.0));
+                    }
+                }
+            }
+            Some(work::Given::Task | work::Given::Results(_)) => {}
+            None => {
+                (self.fault).get_or_insert_with(|| format!("round {number} of run {} was given nothing", run.0));
+            }
+        }
+    }
+
+    /// The number of the run's rounds that came back.
+    pub fn returned(&self, run: RunId) -> usize {
+        // default: a run none of whose rounds came back has none.
+        self.returns.get(&run).map_or(0, Vec::len)
     }
 
     /// Which of the line's sessions a round that began at this place runs in, as [`work::sessions::number_at`] counts
@@ -1176,43 +1295,6 @@ impl Lines {
 pub(crate) fn has_unpriced(work: &Work) -> bool {
     work.spent.values().any(|s| s.took.unpriced)
         || (work.spent_beside_rounds().iter()).any(|call| call.spent.took.unpriced)
-}
-
-/// What the work's rounds that came back, its keep-warm pings and its forks took in all, and how long its rounds took,
-/// as [`Tally::took`] gives them, read from the whole of the records: what the tests hold the tally to.
-#[cfg(test)]
-pub(crate) fn took_read(work: &Work) -> Result<(InAll, u64), String> {
-    let mut fault = None;
-    let mut took = InAll::default();
-    let mut begun: BTreeMap<RunId, usize> = BTreeMap::new();
-    for round in &work.records.rounds {
-        let number = begun.entry(round.run).or_default();
-        *number += 1;
-        if !work.given.contains_key(&(round.run, *number)) {
-            fault.get_or_insert_with(|| format!("round {number} of run {} was given nothing", round.run.0));
-        }
-    }
-    let mut counted: BTreeMap<RunId, usize> = BTreeMap::new();
-    for ended in &work.records.returned {
-        let number = counted.entry(ended.run).or_default();
-        *number += 1;
-        match work.spent.get(&(ended.run, *number)) {
-            Some(spent) => took.rounds = took.rounds.and(&spent.took, &mut fault),
-            None => {
-                fault.get_or_insert_with(|| format!("round {number} of run {} ended and took nothing", ended.run.0));
-            }
-        }
-    }
-    for ping in &work.pinged {
-        took.pinged = took.pinged.and(&ping.spent.took, &mut fault);
-    }
-    for fork in &work.forked {
-        took.forked = took.forked.and(&fork.took, &mut fault);
-    }
-    match fault {
-        Some(fault) => Err(fault),
-        None => Ok((took, totals(work).1 as u64)),
-    }
 }
 
 /// How many of the work's rounds that began were given what the round before handed in, sent back, as
@@ -2136,6 +2218,7 @@ mod tests {
             took: Took {
                 usd_micros: usd,
                 uncached_tokens: 100,
+                cache_written_tokens: Some(40),
                 ..Took::NOTHING
             },
             context_tokens: context,
@@ -2174,8 +2257,7 @@ mod tests {
         let mut spends = tally.spends.clone();
         spends.sort_by_key(|spend| (spend.ended, spend.usd_micros, spend.unpriced));
         assert_eq!(spends, spends_read(work), "the spends with their times, {what}");
-        let took = tally.took().map_err(str::to_string);
-        assert_eq!(took, took_read(work), "what the calls took in all, {what}");
+        // What the calls took in all is held to the page's reading of every run by the web's tests.
         assert_eq!(tally.sent_back(), sent_back_read(work), "the rounds sent back, {what}");
         assert_eq!(
             tally.finished,
@@ -2370,6 +2452,57 @@ mod tests {
         next_run(&mut grown, true);
         next_run(&mut grown, false);
         agrees(&mut tally, &grown.work, "1", &now, "after a letting go");
+    }
+
+    // Each entry the work's page could not read the work's runs by is kept as the tally's fault as it arrives, in the
+    // page's words, so that the work's summary is refused as its page is: a round given nothing, a round that came back
+    // and took nothing, a record that wrote more to the cache than it sent and did not read from it, a call not held,
+    // and an entry with no time. A work with none of them is no fault. Fails where the summary of such a work is given
+    // as if it could be read.
+    #[test]
+    fn the_tally_keeps_the_first_entry_the_page_cannot_read_the_runs_by_as_it_arrives() {
+        let caught = |grown: &Grown| {
+            let mut tally = Tally::default();
+            let now = |cell: &CellId| Some(cell.clone());
+            tally.catch_up((Some("1"), 0), &grown.work, &line_of_cell, &now, &as_named);
+            tally.took().map(|_| ()).map_err(str::to_string)
+        };
+        let begun = || {
+            let mut grown = Grown::default();
+            grown.start(1, "plan");
+            grown.round(1, "opus", Some(measures(3, 500, 2_000)));
+            grown
+        };
+        let mut sound = begun();
+        sound.back(1, Some(spent_of(1_000, Some(2_500))), Some(back_of(true)));
+        assert_eq!(caught(&sound), Ok(()));
+        let mut given_nothing = begun();
+        given_nothing.work.given.clear();
+        assert_eq!(
+            caught(&given_nothing),
+            Err("round 1 of run 1 was given nothing".to_string())
+        );
+        let mut took_nothing = begun();
+        took_nothing.back(1, None, Some(back_of(true)));
+        assert_eq!(
+            caught(&took_nothing),
+            Err("round 1 of run 1 ended and took nothing".to_string())
+        );
+        let mut broken = begun();
+        let mut spent = spent_of(1_000, None);
+        spent.took.cache_written_tokens = Some(150);
+        broken.back(1, Some(spent), Some(back_of(true)));
+        assert_eq!(
+            caught(&broken),
+            Err("a record says 150 tokens were written to the cache of the 100 sent and not read from it".to_string())
+        );
+        let mut not_held = begun();
+        not_held.call(1);
+        let call = not_held.place;
+        assert_eq!(caught(&not_held), Err(format!("halt {call} is not held")));
+        let mut untimed = begun();
+        untimed.work.moments.remove(0);
+        assert_eq!(caught(&untimed), Err("the entry at 1 has no time".to_string()));
     }
 
     // One more round reads the entries it adds and no others, however many rounds came before: fails where catching
