@@ -1130,28 +1130,31 @@ mod tests {
         assert_eq!(said(&keeping(), &grown.work), (None, None), "a card that shows it not");
     }
 
-    /// A work of `runs` runs of `keep`, each after four entries of what happened, asking for a batch the engine answers
-    /// and finishing; the owner follows the item and has read everything. The latest [`READ_FIRST`] and [`PAGE`] runs,
-    /// which the pages of the test read, were woken by the four entries before them, of which each was told every one,
-    /// and wrote their notes; the runs before them say no cause, as runs started before the engine kept causes do, and
-    /// write nothing, since a build with its checks on builds the records' index anew for each cause and each write the
-    /// tally checks, which would make the long work slow to read without changing what a page visits.
+    /// A work of `runs` runs of `keep`, each asking for a batch the engine answers and finishing; the owner follows the
+    /// item and has read everything. The latest [`READ_FIRST`] and [`PAGE`] runs, which the pages of the test read, were
+    /// each woken by four entries of what happened before it, of which it was told every one, looked at something, and
+    /// wrote its notes; each run before them came after one entry, says no cause, as runs started before the engine kept
+    /// causes do, and did nothing more, since a build with its checks on builds the records' index anew for each cause
+    /// and each write the tally checks and each version a page reads, which would make the long work slow to read
+    /// without changing what a page visits.
     fn long_work(runs: u64) -> Work {
         let mut grown = Grown::default();
         let mut last = None;
         let read = (READ_FIRST + PAGE) as u64;
         for run in 1..=runs {
-            let entries: Vec<Seq> = (0..4)
+            let on_a_page = run + read > runs;
+            let entries: Vec<Seq> = (0..if on_a_page { 4 } else { 1 })
                 .map(|n| grown.entry("happened", &format!("Entry {n} of run {run}.")))
                 .collect();
-            let to = *entries.last().expect("four entries");
-            let on_a_page = run + read > runs;
+            let to = *entries.last().expect("an entry");
             match on_a_page {
                 true => grown.start(run, "happened", last, to),
                 false => grown.start_unwoken(run),
             }
             last = Some(to);
-            grown.calls(run, "look", "{}", Some("Nothing."));
+            if on_a_page {
+                grown.calls(run, "look", "{}", Some("Nothing."));
+            }
             grown.calls(run, driver::batch::ACT, BATCH, Some("Every act was made."));
             grown.finish(run, on_a_page);
         }
@@ -1160,7 +1163,7 @@ mod tests {
         grown.work
     }
 
-    // A page reads its own runs alone: the first page, and the page before it, visit as many entries of a work of 60
+    // A page reads its own runs alone: the first page, and the page before it, visit as many entries of a work of 45
     // runs as of a work of 15, each run's calls found where the tally keeps them, never by reading the work's calls
     // through, and of what woke it only the entries given, the rest counted. Fails where a page reads the work's other
     // runs, their calls or the entries no page gives, which grow with the work's age.
@@ -1186,7 +1189,7 @@ mod tests {
             assert_eq!(before.blocks.len(), PAGE);
             (read_first, read_before)
         };
-        let (short, long) = (visited(15), visited(60));
+        let (short, long) = (visited(15), visited(45));
         assert_eq!(long, short, "a page of the long work read more of it");
         // Each run visited: itself, its two calls, its cause, the entries given and its one write.
         assert_eq!(
