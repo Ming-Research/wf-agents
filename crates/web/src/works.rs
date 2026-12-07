@@ -3976,6 +3976,9 @@ fn version_at(view: &View, block: &BlockId, at: Seq) -> Result<usize, Broken> {
         .map_err(|_| missing())
 }
 
+/// The rounds that missed their session's prompt cache of these runs of a work, each given with how many rounds it has.
+type MissesOf<'d> = dyn Fn(&[(RunId, usize)]) -> Vec<driver::cache::Miss> + 'd;
+
 /// The part of the work's history the cut asks for: every step of the work, or, of those before a place or of all, the
 /// latest [`RUNS`] runs and every other step from the oldest of them on, and, in the latest part, each run still open
 /// from before them, at its place; with what comes before the part, where anything does. A write from outside the work
@@ -3985,7 +3988,7 @@ fn history(
     kept: Kept<'_>,
     view: &View,
     cut: Cut,
-    misses: &dyn Fn(&[(RunId, usize)]) -> Vec<driver::cache::Miss>,
+    misses: &MissesOf<'_>,
     judged: &driver::judged::Judged,
 ) -> Result<StepsPart, Broken> {
     let work = kept.work;
