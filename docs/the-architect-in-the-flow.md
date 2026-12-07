@@ -389,7 +389,10 @@ is given are in the data's table above; the page's are in part 2.
 
 - The work's records: the engine reads a work's records through an index kept with them, which each reading brings up
   by the entries added since and checks for those alone (decision
-  the-deciding-code-reads-the-records-through-a-kept-index). The same index reads them as they stood before a place,
+  the-deciding-code-reads-the-records-through-a-kept-index). The copy of the records each round, ping, call or fork is
+  handed out with shares the index, which keeps what grows with the work in structures a copy shares whole and a
+  change copies only in part (crate `decide`, module `shared`): the next change of the held work's index copies the
+  nodes on the paths it changes, each of at most 32 entries, and not the index. The same index reads them as they stood before a place,
   as what a round was told as it began and the versions a round is given are read (`decide::told`, crate `carry`, the
   context manager), and with a return's finish supposed, as the blocks a return leaves out are tried
   (`decide::stuck_blocks`), with no copy of them. Read as a run began, which what a run was told is at each of its
