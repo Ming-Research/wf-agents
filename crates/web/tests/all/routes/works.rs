@@ -317,21 +317,50 @@ async fn a_part_of_a_works_history_is_read_by_its_own_route() {
 }
 
 // One run is read whole by its own route, whatever its age: the run as the work's page gives it, with the sessions it
-// began and the versions it wrote, none of either here; a run the work has not, or a work there is none of, is refused.
-// Fails where the route gives the run otherwise than the page does.
+// began and the versions it wrote. The greeted plan's run, at its limit of returns, wrote nothing; let go on, it hands in
+// the plan and finishes, and its version of the plan is among what it wrote. A run the work has not, or a work there is
+// none of, is refused. Fails where the route gives the run otherwise than the page does, or leaves out what it wrote.
 #[tokio::test(start_paused = true)]
 async fn a_run_is_read_whole_by_its_own_route() {
     let running = running();
     let router = &running.router;
     greeted(router).await;
+    let run_of = |page: &Value| {
+        let mut run = (page["steps"].as_array().unwrap().iter())
+            .find(|step| step["kind"] == json!("run") && step["run"] == json!(1))
+            .unwrap()
+            .clone();
+        run.as_object_mut().unwrap().remove("kind");
+        run
+    };
     let page = get_json(router, "/api/v1/works/2").await;
-    let mut run = (page["steps"].as_array().unwrap().iter())
-        .find(|step| step["kind"] == json!("run") && step["run"] == json!(1))
-        .unwrap()
-        .clone();
-    run.as_object_mut().unwrap().remove("kind");
     let read = get_json(router, "/api/v1/works/2/runs/1").await;
-    assert_eq!(read, json!({ "run": run, "sessions": [], "blocks": [] }));
+    assert_eq!(read, json!({ "run": run_of(&page), "sessions": [], "blocks": [] }));
+    // The owner lets the plan go on past its limit, and its next round hands in the plan.
+    let halt = page["summary"]["now"]["on"][0]["halt"].clone();
+    assert_eq!(
+        post(router, "/api/v1/works/2/acts", &json!({ "kind": "goOn", "halt": halt }))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    pass(2000).await;
+    let page = get_json(router, "/api/v1/works/2").await;
+    let read = get_json(router, "/api/v1/works/2/runs/1").await;
+    assert_eq!(read["run"], run_of(&page));
+    assert_eq!(read["run"]["end"]["kind"], json!("finished"), "{read}");
+    let written: Vec<(&Value, Vec<&Value>)> = (read["blocks"].as_array().unwrap().iter())
+        .map(|block| {
+            let numbers = block["versions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| &v["number"])
+                .collect();
+            (&block["name"], numbers)
+        })
+        .collect();
+    assert_eq!(written, [(&json!("plan"), vec![&json!(1)])]);
     assert_eq!(refused(router, "/api/v1/works/2/runs/9").await.0, StatusCode::NOT_FOUND);
     assert_eq!(refused(router, "/api/v1/works/9/runs/1").await.0, StatusCode::NOT_FOUND);
 }

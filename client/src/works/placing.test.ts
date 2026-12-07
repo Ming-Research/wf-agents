@@ -20,7 +20,6 @@ import type {
 } from '../works-api';
 import { keyed, outlineOf } from '../testing';
 import { FLOW, fixtureWork } from './fixtures';
-import { sessionsBegun } from './pages';
 import { type HistoryRow, LAST_FIRST, orderWorks, placeSteps, runState, standingRun } from './placing';
 import { partsText } from './words';
 
@@ -413,22 +412,6 @@ describe('how a run ended or stands', () => {
     expect(standingRun({ steps: [], summary: summary(waiting) })).toBeNull();
   });
 
-  it('gives each new session to the run that began it: by its number on its line, or, lost or compacted, to the round then under way', () => {
-    const builder = (number: number): RoundSession => ({ line: 'builder', number });
-    const steps: Step[] = [
-      run(1, 'plan', 1, [], [], { rounds: [round(1, handedIn, null, 1000)] }),
-      { kind: 'session', at: 2, time: 2000, line: 'builder', why: { kind: 'owner' } },
-      run(2, 'implement', 3, [], [], {
-        rounds: [round(1, handedIn, builder(1), 3000), round(2, handedIn, builder(1), 4000)],
-      }),
-      { kind: 'session', at: 5, time: 4500, line: 'builder', why: { kind: 'compacted' } },
-      // A session whose first round has not begun is with no run yet.
-      { kind: 'session', at: 6, time: 6000, line: 'builder', why: { kind: 'limit', context: 600_000, limit: 500_000 } },
-    ];
-    const begun = sessionsBegun(steps);
-    expect([...begun.keys()]).toEqual([2]);
-    expect(begun.get(2)?.map((s) => s.why.kind)).toEqual(['owner', 'compacted']);
-  });
 });
 
 /// An item whose work runs, last changed then, at this level and cell level, having cost this much.

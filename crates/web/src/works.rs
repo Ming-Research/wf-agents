@@ -6806,8 +6806,9 @@ pub(crate) mod tests {
 
     /// A work of the plain writer ([`flow`]), whose writer's line is `main`: run 1 of `write` began at place 1, ran a
     /// round at 2 in the line's first session and finished at 3, writing `text`; the owner began a new session of the
-    /// line at 4; run 2 began at 5 and ran rounds at 6 and 7 in that session; the line's session was compacted at 8, and
-    /// a new session begun for a flagged round at 9, whose first round has not begun.
+    /// line at 4; run 2 began at 5 and ran rounds at 6 and 7 in that session; the line's session was compacted at 8, a
+    /// new session begun for a flagged round at 9, whose first round has not begun, and the line's session lost and
+    /// begun again under its id at 10.
     fn sessions_work() -> Work {
         use decide::{Finished, Round, Started, Write};
 
@@ -6848,7 +6849,7 @@ pub(crate) mod tests {
             waits_for: None,
         });
         work.contents.insert(("text".into(), Seq(3)), "Written.".to_string());
-        for (at, why) in [(4, Why::Owner), (8, Why::Compacted), (9, Why::Flagged)] {
+        for (at, why) in [(4, Why::Owner), (8, Why::Compacted), (9, Why::Flagged), (10, Why::Lost)] {
             work.sessions.push(work::Session {
                 at: Seq(at),
                 line: "main".to_string(),
@@ -6858,10 +6859,64 @@ pub(crate) mod tests {
         work
     }
 
+    // A version written from outside the work is the run's where it is the question the run asked and the owner has
+    // not answered: the run of the flow `asking` whose agent asked a question has its version among what it wrote,
+    // though the engine wrote it. Fails where a run's writes are read from the versions its own runs wrote alone.
+    #[test]
+    fn a_question_a_run_asked_is_among_what_it_wrote() {
+        use decide::{Questioned, Started};
+
+        let flow = asking();
+        let mut work = Work::default();
+        work.moments.push(work::Moment {
+            from: Seq(0),
+            at: Time(1000),
+            launch: None,
+        });
+        work.records.started.push(Started {
+            run: RunId(1),
+            cell: "write".into(),
+            at: Seq(1),
+            because: Vec::new(),
+            basis: BTreeMap::new(),
+        });
+        work.records.questions.push(Questioned {
+            name: "name".to_string(),
+            cell: "write".into(),
+            run: RunId(1),
+            engine: false,
+            waits: true,
+            withdrawn: false,
+            at: Seq(2),
+        });
+        work.records.written.push(Written {
+            block: "write_questions".into(),
+            by: Outsider::Outside,
+            matters: true,
+            value: None,
+            empty: false,
+            said_to: None,
+            at: Seq(3),
+        });
+        (work.contents).insert(("write_questions".into(), Seq(3)), "Which name?".to_string());
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let kept = stored.kept(&flow, &on, &work);
+        let view = decide::view(&flow.flow, &work.records);
+        let judged = driver::judged::Judged::default();
+        let read = RunPage::in_work(kept, &view.blocks, RunId(1), &|_| Vec::new(), &judged)
+            .expect("the run is read")
+            .expect("the work has run 1");
+        let written: Vec<(&str, Vec<u64>)> = (read.blocks.iter())
+            .map(|block| (block.name.as_str(), block.versions.iter().map(|v| v.number).collect()))
+            .collect();
+        assert_eq!(written, [("write_questions", vec![1])]);
+    }
+
     // A run is read by itself, whatever its age: its rounds in detail, each in the session its line was in as it began;
     // the new sessions it began, a session with an id of its own given to the run whose round is the first of its line in
-    // it, one compacted to the run whose round was under way, and one whose first round has not begun to none; and the
-    // versions it wrote. A run the work has not is none. The cases are those the page numbered the sessions by. Fails
+    // it, one compacted or lost to the run whose round was the last to begin before it, and one whose first round has not
+    // begun to none; and the versions it wrote. A run the work has not is none. The cases are those the page numbered the sessions by. Fails
     // where a session is given to the wrong run or to none, or a version the run wrote is left out.
     #[test]
     fn a_run_is_read_by_itself_with_the_sessions_it_began_and_what_it_wrote() {
@@ -6890,7 +6945,10 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(written, [("text", vec![1])]);
         let second = read(2).expect("the work has run 2");
-        assert_eq!(whys(&second), [SessionWhy::Owner, SessionWhy::Compacted]);
+        assert_eq!(
+            whys(&second),
+            [SessionWhy::Owner, SessionWhy::Compacted, SessionWhy::Lost]
+        );
         let numbers: Vec<Option<u32>> = (second.run.rounds.iter())
             .map(|round| round.session.as_ref().map(|session| session.number))
             .collect();

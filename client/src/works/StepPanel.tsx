@@ -598,21 +598,39 @@ function ActStep({ step }: { step: Step & { kind: keyof typeof ACT_WORDS } }) {
 /// Why a read was refused, in its own words.
 const why = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/// The run of this number, read whole from the engine (`RunPage`) as it is shown, whatever its age, and again each time
-/// something happens to the work while the run is still open; what was read stands while it is read again.
+/// A run as the Step holds it: read whole from the engine (`RunPage`), with the work's page it was read for, whose
+/// summary the run's mark is drawn by, so that the run and the state it is drawn in are of one moment.
+interface RunHeld {
+  got: RunPage;
+  page: WorkPage;
+}
+
+/// Whether a run may still change: it is open; or a round of it is under way, or a call of it has no result yet, as an
+/// abandoned run's round under way ends later and its calls are withdrawn later.
+const changing = (run: Run): boolean =>
+  run.end === null || run.rounds.some((r) => r.ended === null) || run.halts.some((h) => h.done === null);
+
+/// The run of this number, read whole from the engine (`RunPage`) while the Step is shown, whatever its age: as it is
+/// chosen, and again at each read of the work's page while the run may still change, once more where the page was read
+/// while the Step was not shown. The run drawn last stays drawn while another is read.
 function RunRead({ run, page, reader, shown }: { run: number; page: WorkPage; reader: Reader; shown: boolean }) {
-  const [held, setHeld] = useState<RunPage | null>(null);
+  const [held, setHeld] = useState<RunHeld | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const open = held === null || held.run.end === null;
-  const last = page.summary.last;
+  const heldNow = useRef(held);
   useEffect(() => {
-    if (!open) return;
+    heldNow.current = held;
+  });
+  useEffect(() => {
+    if (!shown) return;
+    const was = heldNow.current;
+    // The run held is read again only where it may still change and the page was read again since.
+    if (was !== null && was.got.run.run === run && (!changing(was.got.run) || was.page === page)) return;
     let alive = true;
     // default: the failure of the read is said where the run is drawn, and what was read stands.
     reader.run(run).then(
       (got) => {
         if (!alive) return;
-        setHeld(got);
+        setHeld({ got, page });
         setFailed(null);
       },
       (e: unknown) => alive && setFailed(why(e)),
@@ -620,18 +638,21 @@ function RunRead({ run, page, reader, shown }: { run: number; page: WorkPage; re
     return () => {
       alive = false;
     };
-  }, [reader, run, open, last]);
+  }, [reader, run, page, shown]);
   const failedLine = failed === null ? null : <p className="failed small">{RUN_WORDS.unreadable(failed)}</p>;
   if (held === null) return failed === null ? <p className="muted small">{RUN_WORDS.reading}</p> : failedLine;
+  const { got } = held;
   return (
     <>
       {failedLine}
+      {/* Drawn anew for another run, so that nothing opened or followed of one run's rounds stands for another's. */}
       <RunStep
-        run={held.run}
-        mark={runState(held.run, page.summary)}
-        began={held.sessions}
-        blocks={held.blocks}
-        page={page}
+        key={got.run.run}
+        run={got.run}
+        mark={runState(got.run, held.page.summary)}
+        began={got.sessions}
+        blocks={got.blocks}
+        page={held.page}
         reader={reader}
         shown={shown}
       />
@@ -651,8 +672,7 @@ export function StepTab({ page, row, reader, shown }: {
   const step = row.step;
   switch (step.kind) {
     case 'run':
-      // Drawn anew for another run, so that nothing opened or followed of one run's rounds stands for another's.
-      return <RunRead key={step.run} run={step.run} page={page} reader={reader} shown={shown} />;
+      return <RunRead run={step.run} page={page} reader={reader} shown={shown} />;
     case 'wrote':
       return <WriteStep step={step} row={row} page={page} reader={reader} />;
     case 'session':
