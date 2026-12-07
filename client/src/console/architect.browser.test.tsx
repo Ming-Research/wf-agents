@@ -1,7 +1,8 @@
 // The window of a project's root, its architect's item, in a real browser (Chromium), where the page's styles lay it
 // out: what the architect does now is one line, with how many things wait on the owner at its right end; each act of a
-// batch it asked for stands on a line of its own; and each change of an item's record says who made it and when on
-// one line, what it did under it.
+// batch it asked for stands on a line of its own; each change of an item's record says who made it and when on one
+// line, what it did under it; and P1's words, read a page at a time, draw the page before the oldest above it with the
+// message the owner read standing where it stood, and bring a reply `m` reads back to into view.
 
 import '../styles/tokens.css';
 import '../styles/parts.css';
@@ -12,10 +13,10 @@ import { type Root, createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { ItemTitlesProvider } from '../itemNumbers';
-import type { HaltPage, Item, TalkPage, VersionPage, WorkPage } from '../works-api';
+import { type HaltPage, type Item, TALK_PAGE, type TalkPage, type VersionPage, type WorkPage } from '../works-api';
 import { INTERFACE, type Source, SourceContext } from '../works/source';
-import { WINDOW_SECTIONS } from '../works/words';
-import { BATCH_ANSWER, CONTENTS, architectPage, letOnItem } from './architect.fixtures';
+import { PART_WORDS, WINDOW_SECTIONS } from '../works/words';
+import { BATCH_ANSWER, CONTENTS, architectPage, letOnItem, longWords, pagesOf } from './architect.fixtures';
 import { ItemPanel } from './ItemWindow';
 import { talkOf } from './talk';
 
@@ -60,7 +61,7 @@ function draw(item: Item, page: WorkPage): HTMLElement {
   root = r;
   flushSync(() =>
     r.render(
-      <SourceContext.Provider value={SOURCE}>
+      <SourceContext.Provider value={{ ...SOURCE, ...pagesOf(page) }}>
         <ItemTitlesProvider items={null}>
           <ItemPanel
             item={item}
@@ -123,5 +124,94 @@ describe("the root's window, as the browser lays it out", () => {
     const what = box(first.querySelector('p.cw-round-line') as HTMLElement);
     expect(Math.abs(who.top - when.top)).toBeLessThan(who.height);
     expect(what.top).toBeGreaterThanOrEqual(who.bottom - 1);
+  });
+});
+
+/// The root's window with a question of P1 waiting and P1's words thirty messages long, in a panel of a fixed height
+/// that scrolls it, as the console draws it; the owner follows the root and has not read P1's replies `unread`, by their
+/// numbers, and `m` asks for the first of them where `walk`.
+function drawWords(unread: number[] = [], walk = false): HTMLElement {
+  const { item, page: asked } = architectPage(Date.now(), true);
+  const { page, contents } = longWords(asked, 30, Date.now());
+  const at = (n: number) => page.blocks.find((b) => b.name === 'p1_words')?.versions[n - 1]?.at ?? 0;
+  const work = {
+    ...page.summary,
+    followed: true,
+    unreadMessages: unread.map((n) => ({ kind: 'reply' as const, block: 'p1_words', at: at(n), version: n })),
+  };
+  host = document.createElement('div');
+  host.className = 'console';
+  host.style.width = '640px';
+  host.style.height = '600px';
+  host.style.overflowY = 'auto';
+  document.body.append(host);
+  const r = createRoot(host);
+  root = r;
+  flushSync(() =>
+    r.render(
+      <SourceContext.Provider value={{ ...SOURCE, ...pagesOf(page, contents) }}>
+        <ItemTitlesProvider items={null}>
+          <ItemPanel
+            item={{ ...item, work }}
+            page={{ page: { ...page, summary: work } }}
+            act={() => Promise.resolve(null)}
+            loadVersion={SOURCE.loadVersion}
+            loadTalk={TALK}
+            sayInTalk={() => Promise.resolve({ n: 1 })}
+            onTitle={() => undefined}
+            area={walk ? { way: 1, begin: true, seq: 1 } : undefined}
+          />
+        </ItemTitlesProvider>
+      </SourceContext.Provider>,
+    ),
+  );
+  return host;
+}
+
+/// The message of P1's words of this number, where it is drawn.
+const said = (el: HTMLElement, n: number) => el.querySelector<HTMLElement>(`[data-message="message p1_words/${n}"]`);
+
+/// Whether the element stands whole in what scrolls it, the nearest ancestor whose content is taller than it.
+function inView(el: HTMLElement): boolean {
+  let up = el.parentElement;
+  while (up !== null) {
+    const flow = getComputedStyle(up).overflowY;
+    if ((flow === 'auto' || flow === 'scroll') && up.scrollHeight > up.clientHeight) break;
+    up = up.parentElement;
+  }
+  const at = el.getBoundingClientRect();
+  const view = up === null ? { top: 0, bottom: window.innerHeight } : up.getBoundingClientRect();
+  return at.top >= view.top - 1 && at.bottom <= view.bottom + 1;
+}
+
+describe("P1's words read a page at a time, as the browser lays them out", () => {
+  it('draws the page before the oldest message above it at a press, the message the owner read standing where it stood', async () => {
+    const el = drawWords();
+    await expect.poll(() => said(el, 23)).not.toBeNull();
+    expect(said(el, 22)).toBeNull();
+    // The owner reads the oldest message drawn, half way down the panel.
+    const oldest = said(el, 23) as HTMLElement;
+    oldest.scrollIntoView({ block: 'center' });
+    const top = oldest.getBoundingClientRect().top;
+    const section = oldest.closest('.cw-fold') as HTMLElement;
+    const earlier = [...section.querySelectorAll('button')].find((b) => b.textContent === PART_WORDS.earlier(TALK_PAGE));
+    if (earlier === undefined) throw new Error('no button reads the page before');
+    earlier.click();
+    await expect.poll(() => said(el, 15)).not.toBeNull();
+    // The same message, kept by its version, stands where it stood, but for less than a pixel the scroll cannot take;
+    // the page before stands above it.
+    expect(said(el, 23)).toBe(oldest);
+    await expect.poll(() => Math.abs(oldest.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
+    expect((said(el, 22) as HTMLElement).getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      oldest.getBoundingClientRect().top + 1,
+    );
+  });
+
+  it('brings a reply of P1 the owner has not read into view as m reads back to it', async () => {
+    const el = drawWords([6], true);
+    await expect.poll(() => said(el, 6)).not.toBeNull();
+    await expect.poll(() => inView(said(el, 6) as HTMLElement)).toBe(true);
+    // The pages before the latest were read down to it, and no further.
+    expect(said(el, 5)).toBeNull();
   });
 });

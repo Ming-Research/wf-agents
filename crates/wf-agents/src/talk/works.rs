@@ -5,8 +5,8 @@ use std::net::SocketAddr;
 use flow::agents::sentence;
 use hyper::Method;
 use web::works::{
-    Act, Back, CellState, Dependency, Earlier, Halt, ItemHistory, Items, Message, Now, Pauser, QuestionPage, Region,
-    Run, Said, SessionWhy, SpokenTo, Step, StepsPart, VersionPage, Warned, WorkPage, Writer,
+    Act, Back, CellState, Dependency, Earlier, Halt, ItemHistory, Message, Now, Pauser, QuestionPage, Region, Run,
+    Said, SessionWhy, SpokenTo, Step, StepsPart, VersionPage, Warned, WorkPage, Writer,
 };
 
 use super::present;
@@ -23,10 +23,15 @@ pub(super) async fn ask_text(
     block: Option<String>,
     whole: bool,
 ) -> Result<String, String> {
-    let items: Items = send(address, Method::GET, "/api/v1/items", None::<&()>).await?;
-    let Some(work) = items.items.iter().find(|i| i.number == item).map(|i| i.work.number) else {
-        return Err(format!("There is no item {item}.", item = item_number(item)));
-    };
+    // The item's work, as the item's row of its graph names it: the list of every item is not read for one.
+    let graph: web::plan::Graph = send(
+        address,
+        Method::GET,
+        &format!("/api/v1/plan/graph/{item}?depth=1"),
+        None::<&()>,
+    )
+    .await?;
+    let work = graph.item.work;
     let page: WorkPage = send(address, Method::GET, &format!("/api/v1/works/{work}"), None::<&()>).await?;
     let mut texts = Vec::new();
     for (name, version) in texts_of(&page, block.as_deref())? {
@@ -1895,6 +1900,11 @@ mod tests {
         let written = |name: &str, at: u64, by: Writer| Block {
             name: name.to_string(),
             count: 1,
+            held: 1,
+            writer: match &by {
+                Writer::Run { cell, .. } => Some(cell.clone()),
+                Writer::Owner | Writer::Outside => None,
+            },
             versions: vec![Version {
                 at,
                 number: 1,

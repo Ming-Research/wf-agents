@@ -581,8 +581,9 @@ export const WINDOW_SECTIONS = {
 
 /// What the parts of every work say in the item's window, where its card names them: what the round under way deals
 /// with, or how long the work has waited between rounds and on whom; each round's line, what it was woken by, what it
-/// wrote and asked for, the acts it asked for and why, and the engine's answer to them; how many rounds or changes are
-/// a press away; and what the window says of a part the card names that the page does not know.
+/// wrote and asked for, the acts it asked for and why, and the engine's answer to them; how many rounds, changes or
+/// messages are a press away, and why earlier messages could not be read; and what the window says of a part the card
+/// names that the page does not know.
 export const PART_WORDS = {
   round: (round: number): string => `round ${round}`,
   forAge: (age: string): string => `for ${age}`,
@@ -600,6 +601,7 @@ export const PART_WORDS = {
   underWay: 'Under way',
   open: 'Show this round as the Step tab does',
   earlier: (n: number): string => `Show ${n} earlier`,
+  earlierUnreadable: (why: string): string => `The page could not read the earlier messages: ${why}`,
   unknownPart: (name: string): string => `The card names ${name}, a part this page does not know`,
 } as const;
 

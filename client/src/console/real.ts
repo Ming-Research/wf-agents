@@ -12,7 +12,9 @@
 //   writes), each version the engine wrote is the owner's, to that cell, and each the cell's run wrote is its answer,
 //   to the owner; each with the words alone, read back out of the version by the block's `owner` or `reply` text; of a
 //   flow before cells had words of their own, each version of a block people write as a note to one cell (one people
-//   write, with no fixed values, that one cell reads) is the owner's, to that cell. In the order of their times.
+//   write, with no fixed values, that one cell reads) is the owner's, to that cell. In the order of their times. The
+//   words of a cell that the card names are read a page at a time by the window (`words-paged.ts`), not here, and made
+//   into messages the same way (`heldMessages`).
 // - A ruling: for each block the engine's list of what waits on the owner says the owner may write, its latest version's
 //   content (`readRulings`).
 // Whether a version holds anything is the engine's word (`Version.empty`); the page judges none of its own.
@@ -25,6 +27,7 @@ import type { Item, Region, Version, VersionPage, Wait, WorkPage } from '../work
 import { textsOf } from './card';
 import { bodyMock, type ItemMock, itemMock, workTierMock } from './mock';
 import type { Body, Message, Part } from './window';
+import type { WordsHeld } from './words-paged';
 
 /// Reads the content of a version of a block, by its number among the block's versions.
 export type LoadVersion = (work: number, block: string, number: number) => Promise<VersionPage>;
@@ -114,8 +117,64 @@ function quoted(content: string): { quote: string | null; text: string } {
   return { quote, text: found[2].trim() };
 }
 
-/// The item's body and messages, from its work's blocks as the page read them.
-export async function readBody(page: WorkPage, load: LoadVersion): Promise<Body> {
+/// A cell's words block as the version of the flow the work runs on names it: its name, and the places of the texts
+/// its entries are written by.
+export type WordsBlock = { name: string; writes: [string, SentPiece[]][] | null };
+
+/// The message a version of a cell's words is, from what it holds: of the cell's run, its answer, a reply where the
+/// engine counts it one; of the owner, the words, after the passage it quotes; with the version it is, and its place.
+export function messageOf(entry: string, v: Version, block: WordsBlock, cell: string): Message & { place: number } {
+  const text = (name: string) => block.writes?.find(([n]) => n === name)?.[1];
+  const of = { block: block.name, version: v.number };
+  if (v.by.kind === 'run') {
+    // default: an entry that does not read as the places of the text is shown whole.
+    const answer = placesOf(entry, text('reply'))?.get('reply') ?? entry;
+    const reply = v.reply === true ? { reply: { block: block.name, version: v.number, at: v.at } } : {};
+    return { who: cell, at: v.time, to: ['owner'], quote: null, text: answer, place: v.at, of, ...reply };
+  }
+  // default: an entry that does not read as the places of the text is shown whole.
+  const { quote, text: said } = quoted(placesOf(entry, text('owner'))?.get('words') ?? entry);
+  // default: an engine that does not say whether the cell was told it says it was not.
+  const taken = v.taken ?? false;
+  return { who: 'owner', at: v.time, to: [cell], quote, text: said, taken, place: v.at, of };
+}
+
+/// Whether a message of a cell's words is one of the item's conversation: the owner's words that say something, or a
+/// reply of the cell, as the engine's one definition of a reply says (`Version.reply`): what a cell writes with nobody
+/// having spoken to it has no words of the owner's to stand under, and is left out, as is an answer that says nothing.
+export const isConversation = (m: Message): boolean => (m.who === 'owner' ? m.text.trim() !== '' : m.reply !== undefined);
+
+/// The messages in the order they were said, those said at once in the order of their places, without their places.
+export function inOrder(said: (Message & { place: number })[]): Message[] {
+  return [...said]
+    .sort((a, b) => a.at - b.at || a.place - b.place)
+    .map(({ who, at, to, quote, text, taken, reply, of }) => ({
+      who,
+      at,
+      to,
+      quote,
+      text,
+      ...(taken === undefined ? {} : { taken }),
+      ...(reply === undefined ? {} : { reply }),
+      ...(of === undefined ? {} : { of }),
+    }));
+}
+
+/// The messages of a cell's words held a page at a time (`words-paged.ts`), in the order they were said: each version
+/// as the work's page gives it where it does, so that whether the cell took the owner's words is the latest word, else
+/// as the page of the words gave it.
+export function heldMessages(held: WordsHeld, page: WorkPage, block: WordsBlock, cell: string): Message[] {
+  const now = new Map(versionsOf(page, block.name).map((v) => [v.number, v]));
+  const said = held.versions.map((w) =>
+    // default: a version the work's page does not give is as the page of the words gave it.
+    messageOf(w.content, now.get(w.version.number) ?? w.version, block, cell),
+  );
+  return inOrder(said.filter(isConversation));
+}
+
+/// The item's body and messages, from its work's blocks as the page read them; the words blocks `paged` names are read
+/// a page at a time by the window, and none of their messages is read here.
+export async function readBody(page: WorkPage, load: LoadVersion, paged: ReadonlySet<string> = new Set()): Promise<Body> {
   const work = page.summary.number;
   // The current version of a block that holds something, as one passage; none where it has none, or where it holds a
   // value and no words. Whether it is new to the owner is the engine's word (`Summary.news`), and whether it is read (`Summary.unreadMessages`).
@@ -147,43 +206,16 @@ export async function readBody(page: WorkPage, load: LoadVersion): Promise<Body>
     }),
   );
   // Each cell's own words, as that version names them: the owner's versions, to the cell, and the cell's answers, to
-  // the owner.
+  // the owner; but those read a page at a time.
   const words = page.outline.cells.flatMap((c) => {
     const block = c.words === null ? undefined : { name: c.words.block, writes: c.words.writes };
-    return block === undefined ? [] : versionsOf(page, block.name).map((v) => ({ v, block, cell: c.id }));
+    if (block === undefined || paged.has(block.name)) return [];
+    return versionsOf(page, block.name).map((v) => ({ v, block, cell: c.id }));
   });
-  const said = await Promise.all([
-    ...words.map(async ({ v, block, cell }): Promise<Message & { place: number }> => {
-      const entry = await contentOf(load, work, block.name, v.number);
-      const text = (name: string) => block.writes?.find(([n]) => n === name)?.[1];
-      if (v.by.kind === 'run') {
-        // default: an entry that does not read as the places of the text is shown whole.
-        const answer = placesOf(entry, text('reply'))?.get('reply') ?? entry;
-        const reply = v.reply === true ? { reply: { block: block.name, version: v.number, at: v.at } } : {};
-        return { who: cell, at: v.time, to: ['owner'], quote: null, text: answer, place: v.at, ...reply };
-      }
-      // default: an entry that does not read as the places of the text is shown whole.
-      const { quote, text: said } = quoted(placesOf(entry, text('owner'))?.get('words') ?? entry);
-      // default: an engine that does not say whether the cell was told it says it was not.
-      const taken = v.taken ?? false;
-      return { who: 'owner', at: v.time, to: [cell], quote, text: said, taken, place: v.at };
-    }),
-  ]);
-  // A cell's words are part of the talk where they are a reply to the owner, as the engine's one definition of a reply
-  // says (`Version.reply`): what a cell writes with nobody having spoken to it has no words of the owner's to stand
-  // under, and is left out, as is an answer that says nothing.
-  const messages = said
-    .filter((m) => (m.who === 'owner' ? m.text.trim() !== '' : m.reply !== undefined))
-    .sort((a, b) => a.at - b.at || a.place - b.place)
-    .map(({ who, at, to, quote, text, taken, reply }) => ({
-      who,
-      at,
-      to,
-      quote,
-      text,
-      ...(taken === undefined ? {} : { taken }),
-      ...(reply === undefined ? {} : { reply }),
-    }));
+  const said = await Promise.all(
+    words.map(async ({ v, block, cell }) => messageOf(await contentOf(load, work, block.name, v.number), v, block, cell)),
+  );
+  const messages = inOrder(said.filter(isConversation));
   return { sections, messages };
 }
 

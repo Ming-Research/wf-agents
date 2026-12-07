@@ -16,7 +16,8 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { ItemLink, linkItemNumbers, useItemTitles } from '../itemNumbers';
 import { Coded, Fold } from '../parts';
 import { hashOf } from '../route';
-import type { Version } from '../works-api';
+import type { Version, VersionsPart } from '../works-api';
+import { VERSIONS } from '../works/pages';
 import type { HistoryRow } from '../works/placing';
 import type { Reader } from '../works/source';
 import {
@@ -320,19 +321,22 @@ export function ChangesPart({ changes, shut, onTurn }: {
 }
 
 /// Under a section of a datum: who wrote the version shown and when, and the button that shows its earlier versions,
-/// newest first, each with who wrote it and when, what changed from the one before it lit; each read as it is first
-/// shown.
-export function EarlierVersions({ block, versions, reader }: {
+/// newest first, each with who wrote it and when, what changed from the one before it lit; read from the engine a page
+/// at a time, the first page as they are first shown, and each next under them at a press.
+export function EarlierVersions({ block, versions, held, reader }: {
   block: string;
-  /// The datum's versions that hold something, in the order they were written; the last is the one the section shows.
+  /// The datum's versions that hold something that the page was given, in the order they were written; the last is the
+  /// one the section shows.
   versions: Version[];
-  /// Reads the content of a version, each once.
+  /// How many of its versions hold something, those the page was not given among them.
+  held: number;
+  /// Reads a page of the versions, and the content of a version, the content of each once.
   reader: Reader;
 }) {
   const [open, setOpen] = useState(false);
   const shown = versions.at(-1);
   if (shown === undefined) return null;
-  const earlier = versions.slice(0, -1);
+  const earlier = held - 1;
   return (
     <div className="cw-earlier">
       <div className="status-line">
@@ -341,55 +345,84 @@ export function EarlierVersions({ block, versions, reader }: {
           {VERSION_WORDS.by} {writerWords(shown.by)}
         </span>
         <span className="mono muted">{ago(shown.time)}</span>
-        {earlier.length > 0 && (
+        {earlier > 0 && (
           <button type="button" className="link small" aria-expanded={open} onClick={() => setOpen(!open)}>
-            {open ? VERSION_WORDS.hide : VERSION_WORDS.earlier(earlier.length)}
+            {open ? VERSION_WORDS.hide : VERSION_WORDS.earlier(earlier)}
           </button>
         )}
       </div>
-      {open && <Earlier block={block} versions={versions} reader={reader} />}
+      {open && <Earlier key={shown.number} block={block} below={shown.number} reader={reader} />}
     </div>
   );
 }
 
-/// The earlier versions of a datum, newest first, each against the one before it.
-function Earlier({ block, versions, reader }: { block: string; versions: Version[]; reader: Reader }) {
-  const [texts, setTexts] = useState<{ texts: string[] } | { failed: string } | null>(null);
-  // The versions by their numbers, which a draw of the window with the same versions leaves the same.
-  const numbers = versions.map((v) => v.number).join(' ');
+/// A page of a datum's earlier versions read, oldest first, with what each holds.
+type PageRead = { part: VersionsPart; texts: string[] };
+
+/// The earlier versions of a datum, those numbered below `below`, newest first, each against the one before it: a page
+/// drawn at first and one more at each press. Each page is read once, the one past those drawn with them, so that the
+/// oldest drawn is lit against the version before it; a page is drawn once the one past it is read, or none comes
+/// before it.
+function Earlier({ block, below, reader }: { block: string; below: number; reader: Reader }) {
+  const [pages, setPages] = useState<PageRead[]>([]);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [drawn, setDrawn] = useState(1);
+  const last = pages.at(-1);
+  // Whether every page is read: the last read has none before it.
+  const ended = last !== undefined && (last.part.earlier === 0 || last.part.versions.length === 0);
+  // The number below which the next page is read: the version shown, then the oldest read; none once the pages drawn
+  // and the one past them are read, or every page is.
+  const next = pages.length > drawn || ended ? null : last === undefined ? below : last.part.versions[0].number;
   useEffect(() => {
+    if (next === null) return;
     let alive = true;
-    const each = numbers.split(' ').map(Number);
-    // default: texts that could not be read are said so, and nothing is drawn in their place.
-    Promise.all(each.map((n) => reader.version(block, n))).then(
-      (all) => alive && setTexts({ texts: all }),
-      (e: unknown) => alive && setTexts({ failed: e instanceof Error ? e.message : String(e) }),
+    const read = async (): Promise<PageRead> => {
+      const part = await reader.versions(block, next);
+      return { part, texts: await Promise.all(part.versions.map((v) => reader.version(block, v.number))) };
+    };
+    // default: a page that could not be read is said so, and nothing is drawn in its place.
+    read().then(
+      (page) => alive && setPages((was) => [...was, page]),
+      (e: unknown) => alive && setFailed(e instanceof Error ? e.message : String(e)),
     );
     return () => {
       alive = false;
     };
-  }, [numbers, reader, block]);
-  if (texts === null) return <p className="muted small">{VERSION_WORDS.reading}</p>;
-  if ('failed' in texts) return <p className="failed small">{VERSION_WORDS.unreadable(texts.failed)}</p>;
-  // The version shown is the last; the earlier ones, newest first, each lit where it differs from the one before it.
-  const rows = versions
-    .slice(0, -1)
-    .map((v, i) => ({ v, text: texts.texts[i], before: i > 0 ? texts.texts[i - 1] : null }));
+  }, [next, reader, block]);
+  if (failed !== null) return <p className="failed small">{VERSION_WORDS.unreadable(failed)}</p>;
+  // The pages drawn: as many as the owner asked for, each once the one past it is read.
+  const showing = ended ? Math.min(drawn, pages.length) : Math.min(drawn, pages.length - 1);
+  if (showing <= 0) return <p className="muted small">{VERSION_WORDS.reading}</p>;
+  // Every version read, oldest first, each with the text of the one before it where one comes before it.
+  const all = pages
+    .flatMap((p) => p.part.versions.map((v, i) => ({ v, text: p.texts[i] })))
+    .sort((a, b) => a.v.number - b.v.number);
+  const rows = all.map((r, i) => ({ ...r, before: i > 0 ? all[i - 1].text : null }));
+  const shown = new Set(pages.slice(0, showing).flatMap((p) => p.part.versions.map((v) => v.number)));
+  const left = pages[showing - 1].part.earlier;
   return (
     <>
-      {rows.reverse().map(({ v, text, before }) => (
-        <div key={v.number} className="cw-message cw-version">
-          <div className="status-line">
-            <span className="mono muted">{VERSION_WORDS.version(v.number)}</span>
-            <span className="muted">
-              {VERSION_WORDS.by} {writerWords(v.by)}
-            </span>
-            <span className="mono muted">{ago(v.time)}</span>
+      {rows
+        .filter((r) => shown.has(r.v.number))
+        .reverse()
+        .map(({ v, text, before }) => (
+          <div key={v.number} className="cw-message cw-version">
+            <div className="status-line">
+              <span className="mono muted">{VERSION_WORDS.version(v.number)}</span>
+              <span className="muted">
+                {VERSION_WORDS.by} {writerWords(v.by)}
+              </span>
+              <span className="mono muted">{ago(v.time)}</span>
+            </div>
+            {/* default: the first version has nothing before it, so nothing in it is lit as changed. */}
+            <Markdown text={text} lit={before === null ? undefined : (changedSince(before, text) ?? undefined)} />
           </div>
-          {/* default: the first version has nothing before it, so nothing in it is lit as changed. */}
-          <Markdown text={text} lit={before === null ? undefined : (changedSince(before, text) ?? undefined)} />
-        </div>
-      ))}
+        ))}
+      {left > 0 && (
+        <button type="button" className="link small cw-earlier-rows" onClick={() => setDrawn(showing + 1)}>
+          {PART_WORDS.earlier(Math.min(VERSIONS, left))}
+        </button>
+      )}
     </>
   );
 }
