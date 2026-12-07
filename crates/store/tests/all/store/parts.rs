@@ -123,7 +123,8 @@ fn every_list() -> Work {
         cell: "judge".into(),
         at: place,
     });
-    for (paused, batch) in [(true, Some(1)), (false, None)] {
+    // A pause written in no batch, which the store keeps apart from the work's, and its letting on.
+    for paused in [true, false] {
         let place = at(&w);
         w.records.pauses.push(decide::Pause {
             paused,
@@ -131,7 +132,7 @@ fn every_list() -> Work {
             by: Pauser::Person,
             why: paused.then(|| "wait".to_string()),
             waits_for: if paused { vec![7] } else { Vec::new() },
-            batch,
+            batch: None,
         });
         w.acted.insert(
             place,
