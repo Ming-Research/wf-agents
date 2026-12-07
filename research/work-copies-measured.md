@@ -155,3 +155,54 @@ one of `look`.
   part of its entries (W2-6b) bounds them: at 10,000 entries a copy with its texts shared is about 1.1 ms and 3.6 MiB.
   Lists in shared chunks would bound them as well, at about 0.1 ms, and would change every reader that takes a slice
   of a list.
+
+## After the texts were shared: the same measurement again
+
+W2-7b made the work hold each text of its versions, returns and call results behind an `Arc`, shared by its copies
+(decision a-works-texts-are-held-once-and-shared-by-its-copies). The plan expected about 35 MiB and 25 to 27 ms for
+one copy at 100,000 entries.
+
+**How it was read.** The same test, on the same runner, at the same sizes, the same day, in four runs of the fast CI
+taken one after another:
+
+- **Before.** `work-copies-measured/study.patch` applied to ed8fd8ec2, the base of W2-7b: runs 47820007380 and
+  47820017614.
+- **After.** `work-copies-measured/after.patch` applied to b8d6d6a34, the first commit of W2-7b: runs 47820011901 and
+  47820022556. The patch is the same test, with two changes:
+  - the work's texts are put in shared, as the work now holds them;
+  - the column of way (c) is replaced by a copy that copies the texts too, as a copy of the work did before. It copies
+    the same records and the rest, the contents as a map of strings, and the returns and results in maps of the
+    work's own kind (`Keyed`), so that the same process reads both copies.
+
+One copy of a whole work, in ms for each run, then its MiB and allocations:
+
+| entries | before, ms | MiB | allocations | after, ms | MiB | allocations | after, texts copied as before: ms (MiB) |
+|--------:|-----------:|----:|------------:|----------:|----:|------------:|----------------------------------------:|
+| 999 | 0.285, 0.261 | 2.0 | 4,208 | 0.099, 0.099 | 0.4 | 2,843 | 0.179, 0.227 (2.0) |
+| 10,000 | 6.326, 8.974 | 20.2 | 42,012 | 1.267, 1.072 | 3.9 | 28,322 | 5.834, 3.655 (20.1) |
+| 100,001 | 68.704, 55.768 | 202.5 | 420,136 | 23.046, 19.557 | 39.0 | 283,215 | 41.161, 38.792 (200.8) |
+
+The parts of the work after, in ms for each run, with their MiB:
+
+| entries | records | contents of versions | returns | results of calls | the rest |
+|--------:|--------:|---------------------:|--------:|-----------------:|---------:|
+| 999 | 0.039, 0.046 (0.1) | 0.011, 0.014 (0.0) | 0.003, 0.003 (0.0) | 0.001, 0.002 (0.0) | 0.026, 0.031 (0.2) |
+| 10,000 | 0.495, 0.398 (1.4) | 0.149, 0.110 (0.3) | 0.043, 0.028 (0.2) | 0.026, 0.017 (0.1) | 0.352, 0.287 (1.9) |
+| 100,001 | 5.940, 5.896 (13.8) | 2.709, 2.462 (3.3) | 0.344, 0.361 (2.2) | 0.203, 0.193 (1.0) | 6.776, 5.961 (18.7) |
+
+**What the numbers say.**
+
+- At 100,000 entries, one copy asks for 39.0 MiB in place of 202.5, about a fifth. It takes 19.6 to 23.0 ms, against
+  55.8 to 68.7 ms in the runs before. In the same process, the copy that copies the texts as before takes 38.8 to 41.2
+  ms, so the copy takes about half the time of a copy with the texts. At 10,000 entries, a copy takes 1.1 to 1.3 ms
+  and 3.9 MiB, against 6.3 to 9.0 ms and 20.2 MiB before.
+- The time came out below what the plan expected, and the bytes 4 MiB above it. The plan's figure took the maps of
+  texts from way (c) above, which copied plain maps built in one pass: that column took 2.5 MiB for all three. Here
+  the three take 6.5 MiB: 3.3 for the contents, 2.2 for the returns and 1.0 for the results. Two causes fit, and
+  neither was measured apart, so both are guesses. The returns and the results are maps of the work's own kind
+  (`Keyed`), which copy two maps of keys beside the values. And a map built one key at a time, as the work's maps
+  are, may keep its nodes about half full, a shape its copy keeps, where a map built in one pass fills them. The
+  copy of the records and the rest is unchanged, 13.8 and 18.7 MiB, and is now most of a copy.
+- What is left grows in proportion to the entries, as the plan said. A work that holds only a recent part of its
+  entries (W2-6b) bounds it: at 10,000 entries a copy is now about 1.2 ms and 3.9 MiB, measured.
+
