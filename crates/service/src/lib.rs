@@ -2335,8 +2335,13 @@ impl Service {
         }
     }
 
-    /// Tells whoever listens that what the engine read of the nightly workflows changed, and nothing else.
-    fn tell_nightly(&self) {
+    /// Tells whoever listens that what the engine read of the nightly workflows changed, and whether which projects'
+    /// mains are red changed with it: a nightly workflow that failed on main makes it red, and one that passed again, or
+    /// is no longer declared, may end that.
+    fn tell_nightly(&mut self) {
+        let mains = mains_of(&self.driver);
+        let main = mains != self.mains;
+        self.mains = mains;
         // default: nobody may be listening.
         let _ = self.changed.send(Changed {
             works: Vec::new(),
@@ -2346,7 +2351,7 @@ impl Service {
             observations: false,
             going: false,
             nightly: true,
-            main: false,
+            main,
         });
     }
 

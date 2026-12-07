@@ -272,8 +272,9 @@ function latestAsked(held: UsageHeld | null, work: number): UsageAsked {
 function tookUsage(held: UsageHeld | null, work: number, page: UsagePage, asked: UsageAsked): UsageHeld | null {
   if (asked.before === undefined) {
     const latest = { work, page, sessions: page.sessions, earlier: page.earlier };
-    // The sessions are placed by how many come before each, the oldest held having `held.earlier` before it; where more
-    // came than the latest page reaches, those held are let go rather than drawn with a gap above them.
+    // The sessions are placed by how many come before each, the oldest held having `held.earlier` before it: the engine
+    // places each round in the line of the version of the flow it ran on, so that a later version numbers none of them
+    // again. Where more came than the latest page reaches, those held are let go rather than drawn with a gap above them.
     if (held === null || held.work !== work || page.earlier > held.earlier + held.sessions.length) return latest;
     const before = Math.max(0, page.earlier - held.earlier);
     const kept = held.sessions.slice(held.sessions.length - before);

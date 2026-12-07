@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use decide::RunId;
+use decide::{CellId, RunId};
 use driver::{Driver, Kept};
 use serde::{Deserialize, Serialize};
 use store::WorkNumber;
@@ -191,7 +191,8 @@ struct RoundOf<'s> {
 }
 
 /// What [`works::runs`] leaves out of each round that the usage reads, by the round's run and number: the session of its
-/// line it ran in, as the records count them ([`work::sessions::of_round`]), and what its last try ran on.
+/// line it ran in, as the records count them ([`work::sessions::of_round`]), the line being its cell's on the version of
+/// the flow the work was on as the round began, and what its last try ran on.
 #[derive(Debug, Default)]
 struct Placed {
     sessions: BTreeMap<(u64, usize), RoundSession>,
@@ -201,16 +202,17 @@ struct Placed {
 impl Placed {
     /// Each round's session and what its last try ran on, each worked out in one pass over the records: the rounds and
     /// the new sessions in the order of their places, a round counting the sessions with an id of their own its line
-    /// recorded before it began; and the tries in the order recorded, the last of a round's standing.
+    /// recorded before it began; and the tries in the order recorded, the last of a round's standing. A round's line is
+    /// its cell's as the version of the flow the work was on as the round began puts it (principle the-past-as-it-ran),
+    /// so that a version that moves a cell to another line moves none of the rounds that ran before it, and the sessions
+    /// already shown keep their numbers.
     fn of(kept: Kept<'_>) -> Placed {
         let work = kept.work;
         let records = &work.records;
-        // The line of each run's cell, where the version the work is on puts it on one.
-        let lines: BTreeMap<RunId, &str> = (records.started.iter())
-            .filter_map(|started| {
-                let line = kept.cell(&started.cell).and_then(|cell| cell.line.as_deref())?;
-                Some((started.run, line))
-            })
+        let was_on = kept.was_on();
+        // The cell of each run, as the records name it.
+        let cells: BTreeMap<RunId, &CellId> = (records.started.iter())
+            .map(|started| (started.run, &started.cell))
             .collect();
         let mut own: BTreeMap<&str, u32> = BTreeMap::new();
         let mut numbered: BTreeMap<RunId, usize> = BTreeMap::new();
@@ -224,7 +226,9 @@ impl Placed {
             }
             let number = numbered.entry(round.run).or_default();
             *number += 1;
-            if let Some(line) = lines.get(&round.run) {
+            // The line of the round's cell, where the version the work was on as it began puts it on one.
+            let line = (cells.get(&round.run)).and_then(|cell| was_on.cell(cell, round.at)?.line.as_deref());
+            if let Some(line) = line {
                 let session = RoundSession {
                     line: line.to_string(),
                     // default: a line that recorded no session with an id of its own before the round is in its first.

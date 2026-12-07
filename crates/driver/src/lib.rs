@@ -979,7 +979,7 @@ pub struct Kept<'a> {
     pub work: &'a Work,
 }
 
-impl Kept<'_> {
+impl<'a> Kept<'a> {
     /// The cell of this id as the version the work is on has it: what a cell of the work is, whichever version is
     /// installed. None where that version has no such cell, or where the work is on none kept.
     pub fn cell(&self, id: &CellId) -> Option<&flow::outline::OutlinedCell> {
@@ -1008,6 +1008,12 @@ impl Kept<'_> {
             let reading = flow::reading(now, was.earlier_ids.len());
             (was.cells.iter()).find(|cell| reading.cell(&cell.id) == *id)
         })
+    }
+
+    /// The versions of its flow the work was on, for reading a cell of what ran at a place by the version it ran on
+    /// ([`versions::WasOn`]).
+    pub fn was_on(&self) -> versions::WasOn<'a> {
+        versions::WasOn::of(self.work, self.on.outline(), self.passed)
     }
 
     /// What the work does next as its version reads it: what the flow installed decides, for a work on it; how it ended,
