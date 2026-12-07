@@ -430,8 +430,9 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("observed.beside_text", &waits.observed.beside_text),
         ("observed.load_runners", &waits.observed.load_runners),
         ("observed.load_runners_unlisted", &waits.observed.load_runners_unlisted),
-        ("observed.begun_full_title", &waits.observed.begun_full_title),
-        ("observed.begun_full_text", &waits.observed.begun_full_text),
+        ("observed.looped_title", &waits.observed.looped_title),
+        ("observed.looped_text", &waits.observed.looped_text),
+        ("observed.looped_unknown", &waits.observed.looped_unknown),
         ("paused.cache_miss_fault", &waits.paused.cache_miss_fault),
         ("paused.cache_miss_unknown", &waits.paused.cache_miss_unknown),
         ("paused.batch_owner", &waits.paused.batch_owner),
@@ -622,6 +623,9 @@ pub struct Driver {
     /// The works whose records the engine refused as it started, which it holds at fault, with what it refused: the
     /// observations that say it are added once the engine's own project is known ([`Driver::note_unreadable`]).
     unreadable: Vec<(WorkNumber, Refused)>,
+    /// The looped sessions noted in this process, by work, line and session ([`Driver::note_looped`]), which are not
+    /// looked at again.
+    loops_said: BTreeSet<(WorkNumber, String, u32)>,
     /// What the architect of each project watches, by the project's name, as it stood when the last call that kept
     /// something ended ([`watched`]): each such call works it out again and tells the architect of each difference.
     /// Worked out of the records as the driver opens, before the opening's own steps, and kept only in memory.
@@ -1338,6 +1342,7 @@ impl Driver {
             stood: RefCell::default(),
             children: None,
             unreadable: Vec::new(),
+            loops_said: BTreeSet::new(),
             watched: BTreeMap::new(),
             of_works: BTreeMap::new(),
             beside_watched: watched::Beside::default(),
@@ -4406,40 +4411,57 @@ impl Driver {
         }
     }
 
-    /// Says, in an observation of the engine's own project reported by the project of the work's item, that the session
-    /// the work's latest measured try began holds half or more of its line's limit from its first call
-    /// ([`sessions::begun_full`]), once while the latest said of the work and line is not handled. Gives how many it
-    /// said. Where the store fails, the driver stops.
-    pub fn note_begun_full(&mut self, now: Time, engine_project: &str, work: WorkNumber) -> Result<usize, Fault> {
-        let (Some(policy), Some(held)) = (&self.policy, self.works.get(&work)) else {
-            return Ok(0);
+    /// The looped sessions of the work's lines ([`sessions::looped`]) not yet said in this process.
+    pub fn looped(&self, work: WorkNumber) -> Vec<sessions::Looped> {
+        let Some(held) = self.works.get(&work) else {
+            return Vec::new();
         };
-        let Some(last) = held.work.measured.last() else {
-            return Ok(0);
-        };
-        let tally = (&held.work, &held.tally);
-        let Some(full) = sessions::begun_full(&held.flow, tally, &held.item, policy, last.run, last.round) else {
+        let mut found = sessions::looped(&held.flow, &held.work, &held.tally);
+        found.retain(|looped| !self.loops_said.contains(&(work, looped.line.clone(), looped.session)));
+        found
+    }
+
+    /// Says the looped session in an observation of the engine's own project reported by the project of the work's
+    /// item, with the system prompt the looped session began with in bytes (`system`), where the carrier kept it: once
+    /// for each looped session, and not while the latest said of the work and line is not handled. Once noted, said or
+    /// not, it is not looked at again in this process, and the store keeps that it was said where the engine starts
+    /// again. Gives how many it said. Where the store fails, the driver stops.
+    pub fn note_looped(
+        &mut self,
+        now: Time,
+        engine_project: &str,
+        work: WorkNumber,
+        looped: &sessions::Looped,
+        system: Option<usize>,
+    ) -> Result<usize, Fault> {
+        self.loops_said.insert((work, looped.line.clone(), looped.session));
+        let Some(held) = self.works.get(&work) else {
             return Ok(0);
         };
         let words = &held.flow.waits.observed;
-        let (work_said, session, context, message, limit) = (
+        // default: a number not known is said not to be known, in the words for it.
+        let known = |n: Option<u64>| n.map_or_else(|| words.looped_unknown.clone(), |n| n.to_string());
+        let (work_said, session, rounds, loaded, limit, system) = (
             work.to_string(),
-            full.session.to_string(),
-            full.context.to_string(),
-            full.message.to_string(),
-            full.limit.to_string(),
+            looped.session.to_string(),
+            looped.rounds.to_string(),
+            known(looped.loaded),
+            looped.limit.to_string(),
+            // default: a size past what a `u64` holds is no system prompt's, and is said not to be known.
+            known(system.and_then(|bytes| u64::try_from(bytes).ok())),
         );
         let slots = [
             ("work", work_said.as_str()),
-            ("line", full.line.as_str()),
+            ("line", looped.line.as_str()),
             ("session", session.as_str()),
-            ("context", context.as_str()),
-            ("message", message.as_str()),
+            ("rounds", rounds.as_str()),
+            ("loaded", loaded.as_str()),
             ("limit", limit.as_str()),
+            ("system", system.as_str()),
         ];
         let (title, text) = (
-            flow::agents::fill(&words.begun_full_title, &slots),
-            flow::agents::fill(&words.begun_full_text, &slots),
+            flow::agents::fill(&words.looped_title, &slots),
+            flow::agents::fill(&words.looped_text, &slots),
         );
         // An item kept before items had projects names none.
         // default: no other project is known to have reported it, and the engine's own, which it is of, says no more
@@ -4453,7 +4475,7 @@ impl Driver {
             reported_by,
             engine_work: Some(work),
         };
-        match self.store.add_start_observation(&new, now, work, &full.line) {
+        match (self.store).add_loop_observation(&new, now, work, &looped.line, looped.session) {
             Ok(added) => {
                 if let Some(number) = added {
                     self.engine_observed(&new, number);

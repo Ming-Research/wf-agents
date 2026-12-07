@@ -762,16 +762,7 @@ impl Service {
                 // A run of the fast workflow that said the seconds of its steps may show a step became slower.
                 let steps = matches!(&event, Event::Timed { reading }
                     if reading.source == work::Source::Fast && !reading.steps.is_empty());
-                // A try's measures may show that the session it began holds much of its line's limit from the start.
-                let measured = matches!(&event, Event::Measured { .. });
                 let mut todos = self.give_event(now, work, event)?;
-                if measured {
-                    let said = (self.driver)
-                        .note_begun_full(now, &self.carriers.engine_project, work)
-                        .map_err(Fault::Driver)?;
-                    // The observations changed, which whoever listens is told as with any the engine adds.
-                    self.observed |= said > 0;
-                }
                 if steps {
                     let said = (self.driver)
                         .note_slow_steps(now, &self.carriers.engine_project, work)
@@ -1349,7 +1340,31 @@ impl Service {
             }
         }
         self.set_wake();
+        self.note_looped(&before)?;
         self.tell(&before, items, accounts, answered, engine);
+        Ok(())
+    }
+
+    /// Says each looped session of a work that grew in this step ([`driver::sessions::Looped`]), with the system prompt
+    /// the looped session began with, as the agents' carrier kept it, read only then. A stop between the step that began
+    /// the session and this loses nothing: the session's line goes on looping, and its next new session is found again.
+    fn note_looped(&mut self, before: &BTreeMap<WorkNumber, usize>) -> Result<(), Fault> {
+        let grew: Vec<WorkNumber> = (self.sizes().into_iter())
+            .filter(|(work, size)| before.get(work) != Some(size))
+            .map(|(work, _)| work)
+            .collect();
+        for work in grew {
+            for looped in self.driver.looped(work) {
+                let now = self.now()?;
+                // default: a system prompt the carrier kept none of, or could not read, is said not to be known.
+                let system = (self.carriers.system(work, &looped.line, looped.session).ok().flatten()).map(|s| s.len());
+                let said = (self.driver)
+                    .note_looped(now, &self.carriers.engine_project, work, &looped, system)
+                    .map_err(Fault::Driver)?;
+                // The observations changed, which whoever listens is told as with any the engine adds.
+                self.observed |= said > 0;
+            }
+        }
         Ok(())
     }
 

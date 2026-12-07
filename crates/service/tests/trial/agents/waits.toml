@@ -150,8 +150,9 @@ beside_title = "A job began beside a measurement on the machine {machine}"
 beside_text = "While {holding} held the machine {machine}, the runners {busy} were busy with a job that is none of the measurement's run, though the engine dispatches every job there and holds the machine for the measurement alone, so that the measurement's readings may be disturbed. {runners} Look for what started it: a workflow with the label of the machine that the engine did not dispatch, or a runner given the label of a machine the installation names engine-only."
 load_runners = "Its runners, as the engine listed them {ago} ago: {busy} of the {online} online ones were busy."
 load_runners_unlisted = "The engine has not listed its runners yet, so it cannot say how many are busy."
-begun_full_title = "A session of the line {line} begins near its limit"
-begun_full_text = "The session {session} of the line {line} of the work {work} held {context} tokens in its first call, half or more of the {limit} at which the line begins a new session: its system prompt (the rules, the constitution, the principles and what else every cell of the line is given) and its first message, of {message} characters. A session that begins so leaves little room for the rounds after it, and each new session pays for its start again."
+looped_title = "The line {line} goes round: each new session reaches its limit at once"
+looped_text = "The session {session} of the line {line} of the work {work} began anew because the session before it reached the line's limit of {limit} tokens, and reached that limit too after {rounds} round(s) after its load, so that the line begins session after session and does no work in them. The session held {loaded} tokens once its load ended. A session's first call holds the system prompt (the rules, the constitution, the principles and what else every cell of the line is given; here {system} bytes), the definitions of the tools and of the form of return, and the first message; the load's reading comes on top of it."
+looped_unknown = "a number not known"
 
 # Why a work waits on the owner, by what it waits for, each said beside the cell the work waits at, which none names;
 # a question put to the owner is said by what it asks. Filled in a run: `{cell}` the cell by its id, given to each;

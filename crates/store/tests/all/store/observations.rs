@@ -357,6 +357,33 @@ fn an_observation_that_says_a_machine_is_loaded_is_kept_once_for_its_machine_and
     assert_eq!(say(&mut store, "14900k", "beside", 16), Ok(None));
 }
 
+// A looped session said in an observation is kept with its work, line and session, in one transaction: the same session
+// is said once, and no other of the work and line while the latest of them is not handled; once that is handled, the
+// next looped session is said. Another line of the work is another. Fails where a session is said twice, or one while the
+// latest of its work and line stands.
+#[test]
+fn a_looped_session_is_said_once_and_none_of_its_line_while_the_latest_is_not_handled() {
+    let (db, mut store, work) = with_an_item();
+    let observations = Observations::open(&db.path).expect("the observations open");
+    let say = |store: &mut Store, line: &str, session: u32, at: u64| {
+        let new = adding(&format!("{line} looped in session {session}."));
+        store.add_loop_observation(&new, Time(at), work, line, session)
+    };
+    assert_eq!(say(&mut store, "architect", 3, 2), Ok(Some(1)));
+    // The same session is said once, and the next while the first is not handled is not said.
+    assert_eq!(say(&mut store, "architect", 3, 3), Ok(None));
+    assert_eq!(say(&mut store, "architect", 4, 4), Ok(None));
+    // Another line of the work is another.
+    assert_eq!(say(&mut store, "engineer", 4, 5), Ok(Some(2)));
+    assert_eq!(
+        observations.change("Handled.", &[(1, ObservationChange::Deleted)], Time(6)),
+        Ok(Ok(vec![true]))
+    );
+    // Handled, the next looped session of the line is said, and the one said before is not said again.
+    assert_eq!(say(&mut store, "architect", 3, 7), Ok(None));
+    assert_eq!(say(&mut store, "architect", 5, 8), Ok(Some(3)));
+}
+
 // The turns a measurement asked for on a machine, kept as they ended, are read back in the order they were asked for, and
 // one kept twice is kept once, whatever came of it the second time: the engine that reads its history after it started
 // again has each turn once, as it was first kept. One that never took the turn and has no cores is kept as it is.

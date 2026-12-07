@@ -754,20 +754,30 @@ impl Observations {
         Ok(Some(number))
     }
 
-    /// Adds an observation that says a session of the work's line began near its limit, and, in the same transaction of
-    /// the caller's, that it was said, unless the latest observation kept for this work and line is not handled yet: the
-    /// engine says it once while whoever plans the work has not taken it in. Gives the observation's number, or none
-    /// where that one stands.
-    pub(crate) fn insert_starting(
+    /// Adds an observation that says the work's line looped in its session of this number, and, in the same transaction
+    /// of the caller's, that it was said, unless that session was said already, or the latest observation kept for this
+    /// work and line is not handled yet: the engine says each looped session once, and none while whoever plans the work
+    /// has not taken the last in. Gives the observation's number, or none where it says nothing.
+    pub(crate) fn insert_looping(
         db: &Connection,
         new: &NewObservation,
         at: Time,
         work: WorkNumber,
-        line: &str,
+        (line, session): (&str, u32),
     ) -> Result<Option<u64>, Fault> {
+        let said = db
+            .query_row(
+                "SELECT 1 FROM reported_loops WHERE work = ?1 AND line = ?2 AND session = ?3",
+                params![work.0, line, session],
+                |_| Ok(()),
+            )
+            .optional()?;
+        if said.is_some() {
+            return Ok(None);
+        }
         let latest: Option<u64> = db
             .query_row(
-                "SELECT observation FROM reported_starts WHERE work = ?1 AND line = ?2
+                "SELECT observation FROM reported_loops WHERE work = ?1 AND line = ?2
                  ORDER BY observation DESC LIMIT 1",
                 params![work.0, line],
                 |row| row.get(0),
@@ -777,8 +787,8 @@ impl Observations {
             return Ok(None);
         };
         db.execute(
-            "INSERT INTO reported_starts (work, line, observation) VALUES (?1, ?2, ?3)",
-            params![work.0, line, number],
+            "INSERT INTO reported_loops (work, line, session, observation) VALUES (?1, ?2, ?3, ?4)",
+            params![work.0, line, session, number],
         )?;
         Ok(Some(number))
     }

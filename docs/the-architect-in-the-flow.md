@@ -251,10 +251,11 @@ that line at the limit instead of having the program compact it (decision
 a-session-is-compacted-at-the-installations-number).
 
 What a new session begins with grows with the project: the system prompt holds its rules, constitution and principles,
-and L1 reads the project again. Where the first call of a session of such a line holds half or more of the limit, the
-engine says so in an observation of its own project, reported by the item's project, with the tokens of that call, the
-characters of its first message and the limit, once while the last it said of the work and line is not handled: such a
-session leaves little room for K1's rounds, and each new session pays for its start again.
+and L1 reads the project again. Where a session begun anew at the limit reaches the limit too after at most one round
+after L1's, the line goes round, beginning session after session with no room for K1. The engine says so in an
+observation of its own project, reported by the item's project, with what the session held once L1 ended, the limit and
+the size of the system prompt it began with: once for each such session, and none while the last it said of the work
+and line is not handled.
 
 ### What the architect is given
 
