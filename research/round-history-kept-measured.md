@@ -13,9 +13,10 @@ grow. No numbers were set as criteria before the reading.
 
 ## How it was read
 
-A test of the driver's library, not kept, on commit 8cc648c9c (the change at 4fc135e78 with the test added), in one run
-of the fast CI on the runner 14900k (run 47777585774 of `fast.yml`), in the test profile, which does not optimise the
-project's own crates: each time is an upper bound, and the ratios are the result.
+The test `round-history-kept-measured/one_more_round.rs`, put into the tests of the driver's history as its first lines
+say, on the change at 4fc135e78, read in one run of the fast CI on the runner 14900k (run 47777585774 of `fast.yml`), in
+the test profile, which does not optimise the project's own crates: each time is an upper bound, and the ratios are the
+result. It is kept beside this note, and in no commit of the code.
 
 The work: the given number of runs, each of one round of the line `engineer`, the cells `build` and `plan` in turn, each
 round with a try, its measures, its spend and a return, and a keep-warm ping of the line every tenth run. Then one more
