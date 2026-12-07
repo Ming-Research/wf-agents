@@ -474,16 +474,17 @@ takes the owner's words, Agents is not drawn. So the page names no flow and no c
 and a flow whose work is not one change gets an Item tab fit for it. The engineer's and the study's Item tab stay as
 they are.
 
-A block's file may say what the page says of the block in place of the words it says of every block (`[page]`), and
-the page shows it as the file writes it (principle definitions-shown-as-written). Of a run's write of the block, among
-what a work did, it gives the words and whether the write is one of the big things the work did (`[page.written]`): a
-run of P1 that wrote a draft is "Proposed a new policy", its words semibold, all of them, as a big thing the
-architect did, and a block whose file says nothing is "Wrote" and its name. In a section of the card it gives the line
-of the version shown (`version`, `{age}` how long ago it was written), the button of the earlier versions (`earlier`,
-`{n}` how many) and the title of the box in which the owner writes to the block's cell (`box`); a block whose file
-gives none of them is said in the words of every block: who wrote the version and when, "Show N earlier versions", and
-the box named by its cell. A folded section says in its head how many lines its datum holds, as the engine counts them
-for `most_lines`, and when it was written.
+A block's file may say what the page says of the block in place of the words it says of every block (`[page]`), and the
+page shows it as the file writes it (principle definitions-shown-as-written). Of a run's write of the block, among what
+a work did, it gives the words and whether the write is one of the big things the work did (`[page.written]`): a run of
+P1 that wrote a draft is "Proposed a new policy", its words semibold, all of them, as a big thing the architect did, and
+a block whose file says nothing is "Wrote" and its name. In a section of the card it gives the line of the version shown
+(`version`, `{age}` how long ago it was written), the button of the earlier versions (`earlier`, `{n}` how many) and the
+title of the box that stands with the block, in which the owner writes to a cell (`box`): in the block's frame, the box
+of the cell that writes it, and under the section's first datum, the box of a cell whose text does not stand; a block
+whose file gives none of them is said in the words of every block: who wrote the version and when, "Show N earlier
+versions", and the box named by its cell. A folded section says in its head how many lines its datum holds, as the
+engine counts them for `most_lines`, and when it was written.
 
 ### The architect's Item tab
 

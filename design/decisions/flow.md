@@ -44,5 +44,5 @@ An item's card may name a section: a title as the flow writes it, the data drawn
 - replaced: A card that drew each datum as a section of its own, headed by its block's name, was on main; the owner changed it, because without sections the page can head them only by internal names such as `policy` and `policy_draft`, and cannot group the policy with its draft or fold the notes.
 
 ### decision a-blocks-file-gives-the-words-the-page-says-of-it
-A block's file may give the words the owner's page says of it in place of the general ones: of a run's write of it and whether it is big, its version line, its earlier versions, its cell's box.
+A block's file may give the words the owner's page says of it in place of the general ones: of a run's write of it and whether it is big, its version line, its earlier versions, the box with it.
 - rejected: an agent proposed the general words every section has; the owner rejected it, because those words read less clearly than the drawing's and show cell names such as P1 and P2.

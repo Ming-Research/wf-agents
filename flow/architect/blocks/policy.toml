@@ -8,7 +8,8 @@ shown = true
 [page]
 version = "In force since {age}, when you followed it"
 earlier = "Earlier policies ({n})"
-# The box under the policy in force, where P1's words stand while a reply of P1 is unread and no draft waits.
+# The title of the box that stands under the policy in force, in which the owner writes to P1: P1's words stand there
+# while a reply of P1 is unread and no draft stands.
 box = "What to change in the policy"
 
 # What the owner's page says of P2's run that made the draft the owner followed the policy, among what the architect

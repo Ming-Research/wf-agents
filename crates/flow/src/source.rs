@@ -558,8 +558,9 @@ pub struct BlockPage {
     /// none where it says the words it says of every block.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub earlier: Option<String>,
-    /// The title over the box in which the owner writes to the cell that writes the block, where the box stands with
-    /// it in a section of the item's card; none where the box is named by its cell.
+    /// The title over the box in which the owner writes to a cell, where that box stands with the block in a section
+    /// of the item's card: in the block's own frame, or under the block where it is the section's first datum and the
+    /// cell's text does not stand; none where the box is named by its cell.
     #[serde(default, rename = "box", skip_serializing_if = "Option::is_none")]
     pub r#box: Option<String>,
 }
