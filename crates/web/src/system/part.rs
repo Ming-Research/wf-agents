@@ -1317,14 +1317,38 @@ mod tests {
         )
     }
 
-    /// The part of the work on an earlier version of the plain writer, its tally caught up with its records, at `now`,
-    /// carried on from `before` where it is given. On a version no longer installed its stops are not worked out from
-    /// the flow, which these tests do not hold: only what is carried on is.
-    fn part_at(work: &Work, how: Option<Ending>, now: u64, before: Option<Part>) -> Part {
-        let installed = flow();
-        let on = earlier(flow::Outline::of(&installed));
+    /// The plain writer, compiled once for a test, and an earlier version of it, which the tests' works are on.
+    struct PlainWriter {
+        installed: flow::Compiled,
+        on: driver::On,
+    }
+
+    impl PlainWriter {
+        fn new() -> PlainWriter {
+            let installed = flow();
+            let on = earlier(flow::Outline::of(&installed));
+            PlainWriter { installed, on }
+        }
+
+        /// The part of the work on the earlier version of the plain writer, its tally caught up with its records, at
+        /// `now`, carried on from `before` where it is given. On a version no longer installed its stops are not worked
+        /// out from the flow, which these tests do not hold: only what is carried on is.
+        fn part_at(&self, work: &Work, how: Option<Ending>, now: u64, before: Option<Part>) -> Part {
+            part_on(&self.installed, &self.on, work, how, now, before)
+        }
+    }
+
+    /// The part of the work on this version of this flow ([`PlainWriter::part_at`]).
+    fn part_on(
+        installed: &flow::Compiled,
+        on: &driver::On,
+        work: &Work,
+        how: Option<Ending>,
+        now: u64,
+        before: Option<Part>,
+    ) -> Part {
         let stored = Stored::new(&installed.name);
-        let kept = stored.kept(&installed, &on, work);
+        let kept = stored.kept(installed, on, work);
         let held = HeldAll {
             retired: Vec::new(),
             stops: Vec::new(),
@@ -1342,13 +1366,14 @@ mod tests {
     // Milliseconds.
     #[test]
     fn a_part_carried_on_from_the_part_before_is_the_part_worked_out_from_every_run() {
+        let writer = Writer::new();
         let mut built = Built::default();
         let mut before: Option<Part> = None;
         for (n, step) in build_steps().iter().enumerate() {
             step(&mut built);
             let now = 1_000 * built.place + 500;
-            let whole = part_at(&built.work, None, now, None);
-            let carried = part_at(&built.work, None, now, before.take());
+            let whole = writer.part_at(&built.work, None, now, None);
+            let carried = writer.part_at(&built.work, None, now, before.take());
             assert_eq!(compared(&carried), compared(&whole), "after step {n}");
             before = Some(carried);
         }
@@ -1376,8 +1401,8 @@ mod tests {
             (3, 1, 1, 4)
         );
         let at = 1_000 * built.place;
-        let merged = part_at(&built.work, Some(Ending::Merged(at)), at, Some(carried));
-        let whole = part_at(&built.work, Some(Ending::Merged(at)), at, None);
+        let merged = writer.part_at(&built.work, Some(Ending::Merged(at)), at, Some(carried));
+        let whole = writer.part_at(&built.work, Some(Ending::Merged(at)), at, None);
         assert_eq!(compared(&merged), compared(&whole), "merged");
         assert!(matches!(merged.ending, Some(Ended::Merged { from: Some(2_000), .. })));
     }
@@ -1414,9 +1439,10 @@ mod tests {
     // each call with no result, a list whole, or more of a longer work.
     #[test]
     fn one_more_run_carried_on_reads_as_much_of_a_long_work_as_of_a_short_one() {
+        let writer = Writer::new();
         let visited = |runs: u64| {
             let mut built = long_work(runs);
-            let before = part_at(&built.work, None, 1_000 * built.place, None);
+            let before = writer.part_at(&built.work, None, 1_000 * built.place, None);
             built.start(runs + 1, "write");
             built.round(runs + 1, "opus");
             let call = 1_000 + runs + 1;
@@ -1428,7 +1454,7 @@ mod tests {
             let whole_reads = crate::works::WHOLE_READS.with(std::cell::Cell::get);
             let withdrawn_read = driver::judged::withdrawn_read();
             let read = crate::works::DETAIL_READ.with(std::cell::Cell::get);
-            let carried = part_at(&built.work, None, now, Some(before.clone()));
+            let carried = writer.part_at(&built.work, None, now, Some(before.clone()));
             let read = crate::works::DETAIL_READ.with(std::cell::Cell::get) - read;
             assert_eq!(
                 driver::judged::withdrawn_read(),
@@ -1440,10 +1466,13 @@ mod tests {
                 whole_reads,
                 "no run, and no call beside the rounds, is read whole"
             );
-            assert_eq!(compared(&carried), compared(&part_at(&built.work, None, now, None)));
+            assert_eq!(
+                compared(&carried),
+                compared(&writer.part_at(&built.work, None, now, None))
+            );
             // A try of the first run, changed after the part before, is not read again: the first run is untouched.
             built.work.ran[0].on.model = "changed".to_string();
-            let again = part_at(&built.work, None, now, Some(before));
+            let again = writer.part_at(&built.work, None, now, Some(before));
             assert_eq!(
                 format!("{:?}", again.runs[0].rounds[0].on),
                 format!("{:?}", carried.runs[0].rounds[0].on)
