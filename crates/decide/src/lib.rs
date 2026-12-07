@@ -19,7 +19,10 @@
 //!
 //! The walk and the view read the records through their index (`index`), which says where each entry is, so that what
 //! they read of a work grows with what is not settled in it rather than with its history. The index is kept with the
-//! records between readings ([`KeptIndex`]), and each reading brings it up by the entries added since.
+//! records between readings ([`KeptIndex`]), and each reading brings it up by the entries added since. Through the same
+//! index the records are read as they stood before a place, as what a run was told is read as the run began
+//! ([`told_before`], [`seen_by`]), and with the finish of a run supposed, as a return is tried ([`stuck_blocks`]),
+//! with no copy of them.
 
 pub mod flow;
 mod index;
@@ -43,9 +46,13 @@ pub use records::{
     Written, holds_nothing,
 };
 pub use room::{Holder, Room, TurnWait, begun, comes_to_turn, keeps_turn, taking_slot};
-pub use view::{CellView, InputView, OpenRun, VersionView, View, Writer, ruled_versions, versions, view, view_in};
+pub use view::{
+    CellView, InputView, OpenRun, Seen, VersionView, View, Writer, latest_version, ruled_versions, seen_by,
+    version_count, version_places, version_view, versions, view, view_in,
+};
 pub use walk::{
     Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, calls_line, decide,
     decide_and_count, decide_in, ended, ended_at, engine_hold, hold, hold_in, judges, keeping, lettings_on, new_to,
-    owed, pause, paused, reached, skipped, stopping, streaks, streaks_after, stuck_blocks, told,
+    owed, pause, paused, reached, skipped, stopping, streaks, streaks_after, stuck_blocks, told, told_and_count,
+    told_before,
 };

@@ -12,12 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-use super::{
-    BlockAt, FinishAt, Index, RunAt, RunDid, VersionAt, WriteAt, cell_mut, check, put_in_fault, raise, told_of,
-};
+use super::{BlockAt, FinishAt, Index, RunAt, RunDid, VersionAt, WriteAt, cell_mut, check, put_in_fault, told_of};
 use crate::flow::{BlockId, CellId};
 use crate::questions::Entries;
-use crate::records::{Cause, HaltId, Outsider, RecordFault, Records, RunId, Seq};
+use crate::records::{HaltId, Outsider, RecordFault, Records, RunId, Seq, Started};
 
 /// How many lists of entries the records hold: those `Records::entry_places` reads, in its order.
 const LISTS: usize = 24;
@@ -86,13 +84,9 @@ struct Kept {
     index: Index,
     /// How far each list of the records was read, in the order `Records::entry_places` reads them.
     lists: [ListRead; LISTS],
-    /// The latest place of the entries read.
-    latest: Option<Seq>,
     /// What checking the records read found ([`check`]), once a reading asked for it: kept as the index is brought up,
     /// the new entries being checked alone, and worked out anew only where it was not.
     checked: OnceLock<Result<(), RecordFault>>,
-    /// Of each cell, the calls whose results its runs that finished were given: what it is owed no longer.
-    given: BTreeMap<CellId, BTreeSet<HaltId>>,
     /// The cell each question that holds the work holds it at, by the question's name.
     holding: BTreeMap<String, CellId>,
 }
@@ -206,6 +200,33 @@ impl Records {
         })
     }
 
+    /// The first start of the run, where it started: found through the index kept of the records where their check
+    /// finds no fault, and so no run started twice, and else by looking through the starts.
+    pub fn started_of(&self, run: RunId) -> Option<&Started> {
+        self.with_index(|index, checked, _| self.first_start(index, checked, run))
+    }
+
+    /// The first start of the run ([`Records::started_of`]), read through this index of the records.
+    fn first_start(&self, index: &Index, checked: &Checked<'_>, run: RunId) -> Option<&Started> {
+        match checked.result() {
+            Ok(()) => Some(&self.started[index.runs.runs.get(&run)?.start?]),
+            // default: records at fault may start a run twice, and the first start is the one the engine reads; the
+            // fault is the check's to name, and nothing here hides it.
+            Err(_) => self.started.iter().find(|s| s.run == run),
+        }
+    }
+
+    /// The latest version of the block the run was told of: the one its first start began from, or one put in to it
+    /// since ([`Records::told`]), as the index kept of the records finds them.
+    pub fn run_told(&self, run: RunId, block: &BlockId) -> Option<Seq> {
+        self.with_index(|index, checked, _| {
+            let started = self.first_start(index, checked, run)?;
+            // default: a run no version put in names was given none.
+            let put_in = index.did.get(&run).map_or(&[][..], |d| d.put_in.as_slice());
+            told_of(self, started, put_in, block, None)
+        })
+    }
+
     /// Where the call had its result, the first recorded, where it has one.
     pub fn done_at(&self, halt: HaltId) -> Option<Seq> {
         self.with_index(|index, _, _| {
@@ -264,18 +285,6 @@ impl Kept {
     /// The index of the records built anew from all of them.
     fn of(records: &Records) -> Kept {
         let index = Index::of(records);
-        let mut given: BTreeMap<CellId, BTreeSet<HaltId>> = BTreeMap::new();
-        for at in index.runs.runs.values() {
-            let (Some(start), Some(_)) = (at.start, at.finish) else {
-                continue;
-            };
-            let s = &records.started[start];
-            for cause in &s.because {
-                if let Cause::Results { halts } = cause {
-                    given.entry(s.cell.clone()).or_default().extend(halts.iter().copied());
-                }
-            }
-        }
         let holding = (index.questions.iter())
             .filter_map(|(name, question)| {
                 let standing = question.standing(records);
@@ -289,9 +298,7 @@ impl Kept {
         Kept {
             index,
             lists,
-            latest: records.entry_places().max(),
             checked: OnceLock::new(),
-            given,
             holding,
         }
     }
@@ -307,7 +314,7 @@ impl Kept {
             if tail.len < reach.len || tail.before != reach.last {
                 return None;
             }
-            let mut last = self.latest;
+            let mut last = self.index.latest;
             for &at in &tail.places {
                 if last.is_some_and(|last| at <= last) || !places.insert(at) {
                     return None;
@@ -333,9 +340,7 @@ impl Kept {
     ) -> Option<u64> {
         let from: [usize; LISTS] = self.lists.map(|list| list.len);
         let r = records;
-        let Kept {
-            index, given, holding, ..
-        } = &mut *self;
+        let Kept { index, holding, .. } = &mut *self;
 
         // Where the runs are, and what became of each: their starts, rounds, returns, finishes and abandonings.
         let mut touched: BTreeSet<RunId> = BTreeSet::new();
@@ -373,6 +378,11 @@ impl Kept {
             at.finish = Some(i);
             touched.insert(f.run);
             finishing.push(f.run);
+        }
+        // The records stay orderly where each run that finished now started before and returned nothing after
+        // ([`Index::orderly`]): every list went on in order, which bringing the index up asks.
+        if index.orderly {
+            index.orderly = (finishing.iter()).all(|run| super::run_in_order(r, &index.runs.runs[run]));
         }
         for a in r.abandoned.iter().skip(from[ABANDONED]) {
             let at = index.runs.runs.entry(a.run).or_default();
@@ -445,7 +455,7 @@ impl Kept {
                 write: WriteAt::Written(i),
             });
             if w.by == Outsider::Person {
-                block.person = block.person.max(Some(w.at));
+                block.people.push(w.at);
             }
         }
         for (i, f) in r.finished.iter().enumerate().skip(from[FINISHED]) {
@@ -464,57 +474,18 @@ impl Kept {
             }
         }
 
-        // What each cell keeps of what its runs that finished now did: as the index built anew keeps it of every run
-        // that finished.
+        // What each cell keeps of what its runs that finished now did, in the order of their finishes: as the index built
+        // anew keeps it of every run that finished.
         let no_did = RunDid::default();
         for &run in &finishing {
             let at = &index.runs.runs[&run];
             let (Some(start), Some(finish)) = (at.start, at.finish) else {
                 return None;
             };
-            let (s, f) = (&r.started[start], &r.finished[finish]);
+            let s = &r.started[start];
             // default: a run that no halt, version put in or telling names asked for and was given none.
             let did = index.did.get(&run).unwrap_or(&no_did);
-            let cell = cell_mut(&mut index.cells, &s.cell);
-            if s.because.iter().any(Cause::forward) {
-                cell.forward = cell.forward.max(Some(s.at));
-            }
-            let told = |block: &BlockId| told_of(r, s, &did.put_in, block, None);
-            let dealt: Vec<&BlockId> = match &f.dealt_with {
-                Some(named) => named.iter().collect(),
-                None => s.basis.keys().collect(),
-            };
-            for block in dealt {
-                if let Some(version) = told(block) {
-                    raise(&mut cell.consumed, block, version);
-                }
-            }
-            if at.abandoned.is_none() {
-                let put_in = did.put_in.iter().map(|&i| &r.put_in[i].block);
-                for block in s.basis.keys().chain(put_in) {
-                    if let Some(version) = told(block) {
-                        raise(&mut cell.seen, block, version);
-                    }
-                }
-            }
-            let given = given.entry(s.cell.clone()).or_default();
-            for cause in &s.because {
-                if let Cause::Results { halts } = cause {
-                    for halt in halts {
-                        if given.insert(*halt) {
-                            cell.owed.retain(|&i| r.halted[i].halt != *halt);
-                        }
-                    }
-                }
-            }
-            let ended = at.returns.iter().map(|&i| r.returned[i].at).max();
-            for &i in &did.halts {
-                let c = &r.halted[i];
-                if ended.is_none_or(|e| c.at > e) && c.at < f.at && !given.contains(&c.halt) {
-                    let k = cell.owed.partition_point(|&j| r.halted[j].at < c.at);
-                    cell.owed.insert(k, i);
-                }
-            }
+            cell_mut(&mut index.cells, &s.cell).took(r, s, &r.finished[finish], at, did);
         }
         for l in r.let_go.iter().skip(from[LET_GO]) {
             cell_mut(&mut index.cells, &l.cell).let_go.push(l.at);
@@ -641,7 +612,7 @@ impl Kept {
                 reach.last = Some(last);
             }
         }
-        self.latest = self.latest.max(latest);
+        self.index.latest = self.index.latest.max(latest);
         Some(read)
     }
 }

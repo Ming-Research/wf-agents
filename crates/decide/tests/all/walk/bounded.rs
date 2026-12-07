@@ -1,7 +1,7 @@
 //! What the walk reads to decide: as many entries of a work with a long history as of one with a short history that
 //! ends the same, since it reads its records through their index and asks it only for what is not settled.
 
-use decide::{Held, Obstacle, Room, decide_and_count};
+use decide::{Held, Obstacle, Room, decide_and_count, told_and_count};
 
 use super::*;
 
@@ -170,4 +170,84 @@ fn the_walk_reads_as_many_entries_of_a_long_history_as_of_a_short_one_that_ends_
         matches!(paused, Decision::Paused { ref cell } if cell.as_str() == "plan"),
         "{paused:?}"
     );
+}
+
+/// Whether the run that started last was told anything after these last steps, and how many entries were read to say
+/// what it was told: those the index kept with the records was brought up by, and those read through it, as the records
+/// stand and as they stood when the run began.
+fn told_after(w: &World, last: fn(&mut World)) -> (bool, u64) {
+    let mut w = w.clone();
+    last(&mut w);
+    let run = w.records.started.last().expect("a run started").run;
+    let (told, read) = told_and_count(&w.flow, &w.records, run, None);
+    (told.is_some(), read)
+}
+
+/// The same last steps after two times round and after [`TIMES`]: what the run that started last was told is read of as
+/// many entries for both, with no copy of the records as they stood when it began, which would read every entry before
+/// it.
+fn told_alike(short: &World, long: &World, last: fn(&mut World)) {
+    let (short, read_short) = told_after(short, last);
+    let (long, read_long) = told_after(long, last);
+    assert!(short && long, "the run was told something");
+    assert!(read_short > 0, "nothing was read");
+    assert_eq!(
+        read_long, read_short,
+        "entries read to say what the run was told after {TIMES} times round and after two"
+    );
+}
+
+#[test]
+fn what_a_run_was_told_is_read_of_as_many_entries_of_a_long_history_as_of_a_short_one() {
+    // Two times round, so that the latest version of each block the run may write has one before it, as in the long
+    // history: after one, it is the block's first, and whether it gives the block a meaning is read with no version
+    // before it, one entry fewer.
+    let mut short = work();
+    time_round(&mut short);
+    time_round(&mut short);
+    let mut long = work();
+    for _ in 0..TIMES {
+        time_round(&mut long);
+    }
+    let (short, long) = (&short, &long);
+    // A run at rest.
+    told_alike(short, long, |w| {
+        w.person_writes("request");
+        w.start("plan");
+        w.returns("plan");
+    });
+    // A run that asked for a call, whose cell is owed its result.
+    told_alike(short, long, |w| {
+        w.person_writes("request");
+        w.start("plan");
+        w.asks("plan", None);
+    });
+    // A run that asked a question its cell waits for, and the owner's answer.
+    told_alike(short, long, |w| {
+        w.person_writes("request");
+        w.start("plan");
+        let asked = w.questions("plan", "scope", true);
+        w.answers("scope", asked, 1);
+    });
+    // A run of the second cell, after the first finished.
+    told_alike(short, long, |w| {
+        w.person_writes("request");
+        w.run("plan", &[("plan", Matters)]);
+        w.start("build");
+    });
+    // A run open across a long stretch: rounds, questions asked, answered and withdrawn, and calls made and given, each
+    // read again as the run's start is read back to, which costs what happened since the run began and no more.
+    told_alike(short, long, |w| {
+        w.person_writes("request");
+        w.start("plan");
+        for _ in 0..3 {
+            let asked = w.questions("plan", "scope", false);
+            w.answers("scope", asked, 1);
+            w.questions("plan", "aside", false);
+            w.withdraws("plan", "aside");
+            let call = w.calls("plan", None);
+            w.done(call);
+            w.go_on("plan");
+        }
+    });
 }

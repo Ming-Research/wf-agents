@@ -2275,9 +2275,8 @@ impl Driver {
         let facts = timed::facts(&held.work, &history, self.samples());
         let content = timed::render(&facts, &declared.writes);
         let block = block.clone();
-        let versions = decide::versions(&held.work.records);
-        let current = versions.get(&block).and_then(|versions| versions.last());
-        if current.and_then(|version| held.work.contents.get(&(block.clone(), version.at))) == Some(&content) {
+        let current = decide::latest_version(&held.work.records, &block, None);
+        if current.and_then(|at| held.work.contents.get(&(block.clone(), at))) == Some(&content) {
             return Ok(());
         }
         let from = Source::OutsideWrite { block: block.clone() };
@@ -2310,8 +2309,7 @@ impl Driver {
             return Ok(());
         };
         let block = block.clone();
-        // default: a work with no versions of the block has had none written, so zero is the true count.
-        let had = decide::versions(&held.work.records).get(&block).map_or(0, Vec::len);
+        let had = decide::version_count(&held.work.records, &block);
         let missing: Vec<String> = timed::runs(&held.work, tool, &declared.writes, words)
             .into_iter()
             .skip(had)
@@ -3985,9 +3983,8 @@ impl Driver {
             }
             let text = content(declared);
             if writing == Writing::Now {
-                let versions = decide::versions(&held.work.records);
-                let current = versions.get(&block).and_then(|versions| versions.last());
-                let says = current.and_then(|version| held.work.contents.get(&(block.clone(), version.at)));
+                let current = decide::latest_version(&held.work.records, &block, None);
+                let says = current.and_then(|at| held.work.contents.get(&(block.clone(), at)));
                 if says == Some(&text) {
                     continue;
                 }
@@ -5073,9 +5070,9 @@ fn block_waiting(flow: &Compiled, waited: &[ItemNumber], work: &Work) -> Option<
             fill(says(WAITING), &[("items", &waited.join(says(engine::BETWEEN)))]),
         )
     };
-    let versions = decide::versions(&work.records);
-    let current = versions.get(block).and_then(|versions| versions.last());
-    let says = current.map(|version| {
+    let current = decide::latest_version(&work.records, block, None)
+        .and_then(|at| decide::version_view(&work.records, block, at));
+    let says = current.as_ref().map(|version| {
         (
             version.value.as_deref(),
             work.contents.get(&(block.clone(), version.at)),

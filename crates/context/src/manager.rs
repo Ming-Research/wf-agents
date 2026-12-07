@@ -30,7 +30,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use decide::{BlockId, HaltId, InputView, Records, RunId, Seq, VersionView, View, Writer};
+use decide::{BlockId, HaltId, InputView, Records, RunId, Seq, VersionView, Writer};
 use flow::agents::{Agents, Part};
 use flow::{CellSpec, Compiled, InputKind};
 use work::sessions::{began_at, number_at, of_line, of_round};
@@ -152,20 +152,23 @@ fn entered(
     let line = (cell.line.as_deref()).ok_or_else(|| format!("the cell {} names no line", cell.id))?;
     // default: a round not yet recorded begins at the next place, as the doc of `start` says.
     let began = began_at(work, run, number).unwrap_or_else(|| work.tick());
-    let records = work.records.before(began);
+    // The records are read as they stood when the round began: what is read of them below reads nothing at that place
+    // or after it.
+    let records = &work.records;
     let held = match anew {
         true => Held::default(),
         false => held(flow, work, line, run, number, began),
     };
-    // What the walk reads of the records, once for the entry: it is the same for each datum.
-    let seen = decide::view(&flow.flow, &records);
+    // What the walk reads of the records as the round began, once for the entry: of the cell, and of each block it is
+    // given or may write, which is what a round is told of.
+    let seen = seen_by(flow, records, cell, began);
     // The versions as the walk reads them by the flow, so that a point the owner ruled on is new to no cell here as
-    // there (design document `data-and-context`, 39): the view's own, which is what `decide::ruled_versions` gives.
+    // there (design document `data-and-context`, 39), which is what `decide::ruled_versions` gives.
     let versions = &seen.blocks;
-    let own = |v: &VersionView| matches!(v.by, Writer::Run(r) if of_cell(&records, r, cell));
+    let own = |v: &VersionView| matches!(v.by, Writer::Run(r) if of_cell(records, r, cell));
     // A version is told by its number among the versions of its datum (decision
     // a-version-is-numbered-within-its-datum).
-    let number_of = |block: &BlockId, at: Seq| numbered(&records, [block], at);
+    let number_of = |block: &BlockId, at: Seq| numbered(records, [block], at);
     let mut situation = Situation {
         after_hand_in: !held.taken.is_empty(),
         ..Situation::default()
@@ -186,18 +189,14 @@ fn entered(
     // What each datum fills, by its name.
     let mut filling: BTreeMap<&BlockId, Vec<Fill>> = BTreeMap::new();
     let data = message::given(words, cell);
-    let written = decide::versions(&records);
     // The blocks that run the cell, as the walk reads them: the version each was consumed at and those new to it.
-    let inputs: Vec<&InputView> = (seen.cells.iter())
-        .find(|c| c.cell == cell.id)
-        // default: a cell of the situation with no entry of what it runs on runs on none.
-        .map_or_else(Vec::new, |c| c.runs_on.iter().collect());
+    let inputs: Vec<&InputView> = seen.runs_on.iter().collect();
     // Of a block the cell takes as a queue, the version its run was told of, as the walk started it
     // ([`decide::Cell::told_at_most`]): what the round is given of it, what it is told is new of it and what dealing with
     // it consumes end there. None of any other block.
     let queued = |block: &BlockId| {
         let queues = (flow.flow.place(&cell.id)).is_some_and(|p| flow.flow.cells()[p].told_at_most.contains_key(block));
-        queues.then(|| records.told(started, block, None))
+        queues.then(|| records.told(started, block, Some(began)))
     };
     for given in &data {
         let block = &given.block;
@@ -214,17 +213,17 @@ fn entered(
                 value: v.value.clone(),
                 content: given_as(work, carried, block, v.at)?.to_string(),
                 standing: standing(work, carried, block, v.at)?,
-                by: by(flow, &records, block, v),
+                by: by(flow, records, block, v),
             })
         };
-        let last = last_worked_from(flow, &records, cell, block, all, &seen, &written);
+        let last = last_worked_from(flow, records, cell, block, all, &seen.runs_on, began);
         // Read only of a block the cell takes as a queue: the compiler makes each block a cell is given as the entries new
         // to it one, so a datum of that kind is always given as far as its run was told of it.
         let told = queued(block).flatten();
         // Of a kind that gives some of the datum's versions one after another, those it gives; the latest of them
         // stands for the datum's latest in the line that says the session holds it. Where it gives none, nothing of the
         // datum is sent.
-        let picked = picks(&records, given.kind, all, last, told);
+        let picked = picks(records, given.kind, all, last, told, began);
         let latest = match picked.as_deref() {
             None => latest,
             Some([.., top]) => *top,
@@ -367,7 +366,7 @@ fn entered(
     // the version the cell last worked from and each version new to it that changed its meaning, as the walk reads
     // them (design document `data-and-context`, 10 and 11). Whether the cell still waits as the round begins, which
     // decides what it is told of the rules of its return.
-    let told = decide::told(&flow.flow, &records, run);
+    let told = decide::told_before(&flow.flow, records, run, began);
     situation.waits = told.as_ref().is_some_and(|t| t.waits);
     // default: a run with no `told` was refused as not started before this.
     let ran_by = told.map(|t| t.ran_by).unwrap_or_default();
@@ -385,7 +384,7 @@ fn entered(
         changed.sort();
         changed.dedup();
         // Of a group, among the versions of the group: each place that wrote any of its blocks is one.
-        let number = |at: Seq| numbered(&records, &watched.blocks, at);
+        let number = |at: Seq| numbered(records, &watched.blocks, at);
         let span = match (changed.first(), changed.last()) {
             (Some(first), Some(to)) => Some(Span {
                 first: number(*first)?,
@@ -462,7 +461,7 @@ fn entered(
                             value: v.value.clone(),
                             content: given_as(work, carried, block, v.at)?.to_string(),
                             standing: standing(work, carried, block, v.at)?,
-                            by: by(flow, &records, block, v),
+                            by: by(flow, records, block, v),
                         };
                         values.written_over.push((block.clone(), written));
                         over.push((block.clone(), v.at));
@@ -521,8 +520,7 @@ fn entered(
 /// hold it; why not, where the work has no such version or keeps no content of it.
 pub fn given_version(flow: &Compiled, words: &Agents, work: &Work, block: &BlockId, at: Seq) -> Result<String, String> {
     let records = &work.records;
-    let versions = decide::versions(records);
-    let of = (versions.get(block).and_then(|vs| vs.iter().find(|v| v.at == at))).ok_or_else(|| {
+    let of = decide::version_view(records, block, at).ok_or_else(|| {
         format!(
             "the work has no version of {} written at place {}",
             block.as_str(),
@@ -535,7 +533,7 @@ pub fn given_version(flow: &Compiled, words: &Agents, work: &Work, block: &Block
         value: of.value.clone(),
         content: content(work, block, at)?.to_string(),
         standing: Standing::Own,
-        by: by(flow, records, block, of),
+        by: by(flow, records, block, &of),
     };
     Ok(message::whole_version(flow, words, block, &version))
 }
@@ -560,21 +558,22 @@ pub fn named_items(flow: &Compiled, work: &Work, run: RunId, number: usize) -> B
     }
     // default: a round not yet recorded begins at the next place, as the doc of `start` says.
     let began = began_at(work, run, number).unwrap_or_else(|| work.tick());
-    let records = work.records.before(began);
-    let seen = decide::view(&flow.flow, &records);
-    let written = decide::versions(&records);
-    let own = |v: &VersionView| matches!(v.by, Writer::Run(r) if of_cell(&records, r, cell));
+    // Read as the records stood when the round began, as [`entered`] reads them.
+    let records = &work.records;
+    let seen = seen_by(flow, records, cell, began);
+    let own = |v: &VersionView| matches!(v.by, Writer::Run(r) if of_cell(records, r, cell));
     // The latest version that names each item, by the item.
     let mut latest: BTreeMap<&str, (BlockId, Seq)> = BTreeMap::new();
     for given in given {
         let block = &given.block;
         // default: a datum with no versions names nothing.
         let all = seen.blocks.get(block).map_or(&[][..], Vec::as_slice);
-        let last = last_worked_from(flow, &records, cell, block, all, &seen, &written);
+        let last = last_worked_from(flow, records, cell, block, all, &seen.runs_on, began);
         // As the round is given it ([`entered`]): of a queue, as far as its run was told of it.
-        let told = started.and_then(|s| records.told(s, block, None));
+        let told = started.and_then(|s| records.told(s, block, Some(began)));
+        let picked = picks(records, given.kind, all, last, told, began);
         // default: a kind that gives the latest alone, or what changed in it, gives the latest version.
-        let picked = picks(&records, given.kind, all, last, told).unwrap_or_else(|| all.last().into_iter().collect());
+        let picked = picked.unwrap_or_else(|| all.last().into_iter().collect());
         let new = picked
             .into_iter()
             .filter(|&v| Some(v.at) > last && v.meaning == Some(v.at) && !own(v) && !v.ruled);
@@ -619,6 +618,7 @@ fn picks<'v>(
     all: &'v [VersionView],
     last: Option<Seq>,
     told: Option<Seq>,
+    began: Seq,
 ) -> Option<Vec<&'v VersionView>> {
     match kind {
         InputKind::Latest | InputKind::LastAndLatest => None,
@@ -628,7 +628,7 @@ fn picks<'v>(
             Some(all[from..].iter().collect())
         }
         InputKind::NewEntries(_) => Some(all.iter().filter(|v| Some(v.at) > last && Some(v.at) <= told).collect()),
-        InputKind::OpenAndNewlyAnswered => Some(open_and_newly_answered(records, all, last)),
+        InputKind::OpenAndNewlyAnswered => Some(open_and_newly_answered(records, all, last, began)),
     }
 }
 
@@ -637,11 +637,17 @@ fn picks<'v>(
 /// the one the cell last worked from, its latest version and that answer. A question withdrawn, one answered in a
 /// version the cell has worked from, and one whose latest version is in another cell's questions give none. The
 /// version of the datum an entry of the records wrote, a question asked, asked anew or withdrawn, or an answer, is the
-/// one at the place right after it, written in the same act ([`decide::questions`]).
-fn open_and_newly_answered<'v>(records: &Records, all: &'v [VersionView], last: Option<Seq>) -> Vec<&'v VersionView> {
+/// one at the place right after it, written in the same act ([`decide::questions`]). The questions are read as they
+/// stood before the place the round began at.
+fn open_and_newly_answered<'v>(
+    records: &Records,
+    all: &'v [VersionView],
+    last: Option<Seq>,
+    began: Seq,
+) -> Vec<&'v VersionView> {
     let written = |entry: Seq| all.iter().find(|v| v.at == Seq(entry.0 + 1));
     let mut given: Vec<&VersionView> = Vec::new();
-    for standing in decide::questions::questions(records).values() {
+    for standing in decide::questions::questions_before(records, began).values() {
         let asked = written(standing.latest.at).filter(|_| standing.stands());
         let answered = standing.answer.map(|answer| written(answer.at));
         match (asked, answered) {
@@ -736,6 +742,16 @@ fn content<'a>(work: &'a Work, block: &BlockId, at: Seq) -> Result<&'a str, Stri
         .ok_or_else(|| format!("the work keeps no content of {} at place {}", block.as_str(), at.0))
 }
 
+/// What the walk reads of the cell and of each block it is given or may write, as the records stood before the place
+/// `began`, at which its round began ([`decide::seen_by`]): the versions a round of it is told of.
+fn seen_by(flow: &Compiled, records: &Records, cell: &CellSpec, began: Seq) -> decide::Seen {
+    let outputs = (flow.flow.place(&cell.id)).map(|p| &flow.flow.cells()[p].outputs);
+    let blocks: Vec<&BlockId> = (cell.given.iter().map(|g| &g.block))
+        .chain(outputs.into_iter().flatten())
+        .collect();
+    decide::seen_by(&flow.flow, records, &cell.id, &blocks, Some(began))
+}
+
 /// Whether the run is one of the cell's.
 fn of_cell(records: &Records, run: RunId, cell: &CellSpec) -> bool {
     (records.started.iter()).any(|s| s.run == run && s.cell == cell.id)
@@ -822,36 +838,36 @@ fn by(flow: &Compiled, records: &Records, block: &BlockId, version: &VersionView
 /// change to it; or the latest of the block's `versions` the owner ruled on, where that is later, as the walk reads
 /// them: a point the owner ruled on is new to no cell (39), so what came before it is no change to the cell.
 ///
-/// `seen` is what the walk reads of the records ([`decide::view`]) and `written` the versions of each block they hold
-/// ([`decide::versions`]), both read once for the entry that asks for each datum.
+/// `versions` are the block's versions and `runs_on` what the walk reads of the blocks that run the cell
+/// ([`decide::seen_by`]), both read once for the entry that asks for each datum, as the records stood before the place
+/// `began`, at which the round began; what is read here of the runs is read as they stood then too.
 fn last_worked_from(
     flow: &Compiled,
     records: &Records,
     cell: &CellSpec,
     block: &BlockId,
     versions: &[VersionView],
-    seen: &View,
-    written: &BTreeMap<BlockId, Vec<VersionView>>,
+    runs_on: &[InputView],
+    began: Seq,
 ) -> Option<Seq> {
-    let finished = (records.finished.iter()).filter(|f| of_cell(records, f.run, cell));
     let runs_it = (flow.flow.place(&cell.id)).is_some_and(|p| flow.flow.cells()[p].runs_on.contains(block));
     if runs_it {
         // The walk's own reading, which a cause records alike.
-        let of = seen.cells.iter().find(|c| c.cell == cell.id);
-        return of
-            .and_then(|c| c.runs_on.iter().find(|i| &i.block == block))
-            .and_then(|i| i.worked);
+        return runs_on.iter().find(|i| &i.block == block).and_then(|i| i.worked);
     }
+    let finished = (records.finished.iter()).filter(|f| f.at < began && of_cell(records, f.run, cell));
     let wrote = (finished.clone())
         .filter(|f| f.writes.iter().any(|w| &w.block == block))
         .map(|f| f.at)
         .max();
     let last = finished.max_by_key(|f| f.at);
-    let round = last.and_then(|f| (records.rounds.iter()).filter(|r| r.run == f.run).map(|r| r.at).max());
-    // default: a datum with no versions written or a cell that never worked from it gives none, which the caller treats
-    // as never worked from.
-    let all = written.get(block).map_or(&[][..], Vec::as_slice);
-    let given = round.and_then(|round| all.iter().map(|v| v.at).filter(|at| *at < round).max());
+    let round = last.and_then(|f| {
+        (records.rounds.iter())
+            .filter(|r| r.run == f.run && r.at < began)
+            .map(|r| r.at)
+            .max()
+    });
+    let given = round.and_then(|round| versions.iter().map(|v| v.at).filter(|at| *at < round).max());
     let ruled = (versions.iter()).filter(|v| v.ruled).map(|v| v.at).max();
     given.max(wrote).max(ruled)
 }

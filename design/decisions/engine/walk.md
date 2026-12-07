@@ -41,8 +41,9 @@ The walk learns whether the items a work depends on have merged or been cancelle
 - rejected: an agent proposed a named test that reads in memory whether the items the work depends on merged; the owner rejected it, because then a replay of the work's records could not reach the same decision.
 
 ### decision the-deciding-code-reads-the-records-through-a-kept-index
-The deciding code reads a work's records through an index kept with them between readings, brought up by the entries added since and checked for those alone.
+The deciding code reads the records through an index kept with them, brought up by the entries added since and checked for those alone; the index reads them before a place or with a finish supposed.
 - replaced: Indexing and checking the whole records at each reading was on main; the owner changed it, because a work that never ends would read its whole history at every decision: 88 ms at 64,000 entries, the walk 0.011 ms of it (data: `research/deciding-on-growing-records-measured.md`).
+- replaced: Reading the records as they stood before a place, or with a return's finish added, through a copy of them indexed whole was on main; the owner changed it, because no path the engine takes at every step may read a work's whole history.
 
 ### decision a-work-is-ended-only-when-no-round-of-it-is-under-way
 A cancelled work, one merged outside the engine or one whose merge landed has ended only once no run of it is open and no round is under way; until then the first two show as moving and take no pause.

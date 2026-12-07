@@ -62,6 +62,22 @@ pub fn questions(records: &Records) -> BTreeMap<&str, Standing<'_>> {
         .collect()
 }
 
+/// Each question of the work as it stood before the place `before`, by its name: what [`questions`] gives of a copy of
+/// the records with only the entries before the place, read of the records themselves.
+pub fn questions_before(records: &Records, before: Seq) -> BTreeMap<&str, Standing<'_>> {
+    let standing: BTreeMap<&str, Standing<'_>> = (entries_of(records, Some(before)).into_iter())
+        .map(|(name, entries)| (name, entries.standing(records)))
+        .collect();
+    if cfg!(debug_assertions) {
+        let copy = records.before(before);
+        assert!(
+            standing == questions(&copy),
+            "the questions read before a place differ from those of a copy of the records with only the entries before it"
+        );
+    }
+    standing
+}
+
 /// The question a test of an answer looks for an answer to ([`crate::flow::TestKind::Answered`]), as it stands, where
 /// it asks about what the test reads ([`Standing::asks_about`]). None where a block it reads has no version, or where
 /// the question was never asked, is withdrawn, is another cell's or was last asked before such a version.
@@ -86,6 +102,9 @@ pub(crate) struct Entries {
     pub(crate) latest: usize,
     /// The answer to its latest version at the latest place, the last of the list where two share it.
     answer: Option<usize>,
+    /// Every answer given to any of its versions, by their positions, in the order of the list: what a reading of the
+    /// question as it stood before a place looks back through.
+    answers: Vec<usize>,
 }
 
 impl Entries {
@@ -95,6 +114,7 @@ impl Entries {
             versions: vec![i],
             latest: i,
             answer: None,
+            answers: Vec::new(),
         }
     }
 
@@ -111,6 +131,7 @@ impl Entries {
     /// Takes in the answer at this position of the list, where it answers its latest version and is at a place no
     /// earlier than the answer it has.
     pub(crate) fn answered(&mut self, i: usize, records: &Records) {
+        self.answers.push(i);
         let a = &records.answers[i];
         let to_latest = records.questions[self.latest].at == a.version;
         if to_latest && self.answer.is_none_or(|j| a.at >= records.answers[j].at) {
@@ -125,13 +146,34 @@ impl Entries {
             answer: self.answer.map(|i| &records.answers[i]),
         }
     }
+
+    /// The question as it stood before the place `before`, where it was asked by then: its latest version before it, and
+    /// the last answer to that version before it. Read of records whose lists are each in the order of their places, and
+    /// in which an answer comes after the version it answers, as the walk reads them before a place.
+    pub(crate) fn standing_before<'a>(&self, records: &'a Records, before: Seq) -> Option<Standing<'a>> {
+        let asked = self.versions.partition_point(|&i| records.questions[i].at < before);
+        let latest = &records.questions[*self.versions[..asked].last()?];
+        let given = self.answers.partition_point(|&i| records.answers[i].at < before);
+        let answer = (self.answers[..given].iter().rev())
+            .map(|&i| &records.answers[i])
+            .take_while(|a| a.at > latest.at)
+            .find(|a| a.version == latest.at);
+        Some(Standing { latest, answer })
+    }
 }
 
 /// Where the entries of each question of the work are, by its name: one pass over the questions, then one over the
 /// answers.
 pub(crate) fn entries(records: &Records) -> BTreeMap<&str, Entries> {
+    entries_of(records, None)
+}
+
+/// Where the entries of each question of the work before the place `before` are, or of all of them where none is
+/// given, by its name ([`entries`]).
+fn entries_of(records: &Records, before: Option<Seq>) -> BTreeMap<&str, Entries> {
+    let read = |at: Seq| before.is_none_or(|before| at < before);
     let mut entries: BTreeMap<&str, Entries> = BTreeMap::new();
-    for (i, q) in records.questions.iter().enumerate() {
+    for (i, q) in records.questions.iter().enumerate().filter(|(_, q)| read(q.at)) {
         match entries.get_mut(q.name.as_str()) {
             Some(question) => question.version(i, records),
             None => {
@@ -139,7 +181,7 @@ pub(crate) fn entries(records: &Records) -> BTreeMap<&str, Entries> {
             }
         }
     }
-    for (i, a) in records.answers.iter().enumerate() {
+    for (i, a) in records.answers.iter().enumerate().filter(|(_, a)| read(a.at)) {
         if let Some(question) = entries.get_mut(a.question.as_str()) {
             question.answered(i, records);
         }
