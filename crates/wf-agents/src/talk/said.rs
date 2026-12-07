@@ -241,6 +241,7 @@ pub(super) fn given_by(line: &web::works::Line) -> String {
         web::works::Scope::Tool => "calls of its tool",
         web::works::Scope::Works => "other works of its flow",
         web::works::Scope::Line => "rounds of its line",
+        web::works::Scope::Days => "past days of its own",
     };
     format!("{} {of} give", line.samples)
 }

@@ -72,7 +72,9 @@ import { MARK, RUN_STATES, type RunState, cellRunState, pulses } from '../works/
 import type { CellNow, CellState } from '../works-api';
 import {
   NO_LEVEL,
+  dollars,
   itemName,
+  latelyWords,
   linesAdded,
   linesRemoved,
   stateOf,
@@ -649,12 +651,16 @@ const undrawn = (key: string, value: unknown) =>
 /// view, which the cache of cards keeps with it.
 const LEVEL_SAID = new WeakMap<Container, { x: number; y: number; width: number; height: number; said: string }>();
 
+/// Where what a project's architect spent over the last 24 hours stands on its root card, in the card's own
+/// coordinates, and what pointing at it says (`latelyWords`): kept by the card's view, as the level's is.
+const LATELY_SAID = new WeakMap<Container, { x: number; y: number; width: number; height: number; said: string }>();
+
 /// A tag at the right of a card's first row as it was drawn: its text and its colour.
 export type DrawnTag = { text: string; fill: string | number };
 
 /// A card as it was made, kept for the next tree that draws one the same ([`show`]): what it draws, its view, the room
 /// of its strip, and what its making set: its age, the pulse of its running cells, its strip, its look, the number it
-/// wrote and its tags, the last four for the tests.
+/// wrote, its tags and what it wrote of its architect's spend over the last 24 hours, the last five for the tests.
 type CardMade = {
   sig: string;
   view: Container;
@@ -665,7 +671,11 @@ type CardMade = {
   look: { rows: number; fill: string | number; edge: string | number } | undefined;
   number: DrawnNumber | undefined;
   tags: DrawnTag[] | undefined;
+  lately: DrawnLately | undefined;
 };
+
+/// What a root card wrote of its project's architect's spend over the last 24 hours, and whether in the warning colour.
+type DrawnLately = { text: string; past: boolean };
 
 /// How long a card's work has gone on ([`Went`]), kept up as time passes while a round is under way ([`age`]): in its
 /// age's colour, or muted where the work ended; its label, what it shows now, the middle of the row it stands on, and
@@ -1453,6 +1463,9 @@ export class SnapScene {
   /// The tags each card drew at the right of its first row, in the order they stand from the right, by its item's number
   /// ([`drawnTags`]).
   private tagsDrawn = new Map<number, DrawnTag[]>();
+  /// What each root card wrote of its project's architect's spend over the last 24 hours, by its item's number
+  /// ([`drawnLately`]).
+  private latelyDrawn = new Map<number, DrawnLately>();
   /// The number each card wrote, by its place in the tree, and where its title begins ([`drawnNumbers`]); and how far
   /// from the card's left every title begins: past the widest number the whole tree holds, folded items included, so
   /// that no fold moves a title ([`show`]).
@@ -2015,6 +2028,7 @@ export class SnapScene {
     this.strips = [];
     this.cardsDrawn = new Map();
     this.tagsDrawn = new Map();
+    this.latelyDrawn = new Map();
     this.numbersDrawn = new Map();
     // Each card is made only where no card drawn before draws the same: else the one drawn is kept, with what its
     // making set. What a card draws is its item as the cards draw it, the rows it stands in, whether a work goes on on
@@ -2068,6 +2082,7 @@ export class SnapScene {
       if (c.drawnStrip !== undefined) this.drawnStrips.set(items[k].id, c.drawnStrip);
       if (c.look !== undefined) this.cardsDrawn.set(items[k].id, c.look);
       if (c.tags !== undefined) this.tagsDrawn.set(items[k].id, c.tags);
+      if (c.lately !== undefined) this.latelyDrawn.set(items[k].id, c.lately);
       if (c.number !== undefined) this.numbersDrawn.set(k, c.number);
     });
     // The cards no longer drawn are let go; those drawn are kept for the next tree.
@@ -2088,6 +2103,7 @@ export class SnapScene {
         drawnStrip: item.shadow ? undefined : this.drawnStrips.get(item.id),
         look: item.shadow ? undefined : this.cardsDrawn.get(item.id),
         tags: item.shadow ? undefined : this.tagsDrawn.get(item.id),
+        lately: item.shadow ? undefined : this.latelyDrawn.get(item.id),
         number: this.numbersDrawn.get(k),
       };
       // default: the first card of a signature has no cards before it.
@@ -2475,6 +2491,27 @@ export class SnapScene {
       removed.position.set(LINES_X + added.width + added.width / added.text.length, middle - removed.height / 2);
       view.addChild(added, removed);
     }
+    // Of a work whose flow never ends, as a project's architect's, where a work's changed lines would stand: what it
+    // spent over the last 24 hours, the amount alone, in the warning colour where it is far above what it usually spends
+    // in 24 hours, as the System view writes a figure past its line, and in the card's quiet grey otherwise. Pointing
+    // at it says what it is (`latelyWords`).
+    const lately = w.lately;
+    if (w.lines === null && lately != null) {
+      const amount = new BitmapText({
+        text: dollars(lately.usdMicros),
+        style: s.mono(lately.past ? token('--orange-text', PALETTE.orange) : quiet()),
+      });
+      amount.position.set(LINES_X, row2 - amount.height / 2);
+      view.addChild(amount);
+      LATELY_SAID.set(view, {
+        x: amount.x,
+        y: amount.y,
+        width: amount.width,
+        height: amount.height,
+        said: latelyWords(lately),
+      });
+      this.latelyDrawn.set(item.id, { text: amount.text, past: lately.past });
+    }
     // How long it has gone on, at the right, its colour by its age, or muted once the work has ended; the label is kept
     // up as time passes.
     if (item.went != null) {
@@ -2560,6 +2597,13 @@ export class SnapScene {
   drawnTags(id: number): DrawnTag[] | null {
     // default: an item the tree does not draw has no tags drawn, as the comment above says.
     return this.tagsDrawn.get(id) ?? null;
+  }
+
+  /// What the root card of item `id` writes of what its project's architect spent over the last 24 hours, for the
+  /// tests, and whether it is in the warning colour. None where it writes none, or the tree does not draw it.
+  drawnLately(id: number): DrawnLately | null {
+    // default: an item the tree does not draw, or whose card writes no such spend, has none drawn.
+    return this.latelyDrawn.get(id) ?? null;
   }
 
   /// What the card of item `id` writes of how long its work has gone on, for the tests, and whether it is muted. None
@@ -3454,9 +3498,24 @@ export class SnapScene {
 
   /// What pointing at the level on the card of item `k` says, where the pointer is over it; else nothing.
   private levelSaid(k: number): string {
+    return this.saidIn(LEVEL_SAID, k);
+  }
+
+  /// What pointing at what a project's architect spent over the last 24 hours, on the root card of item `k`, says,
+  /// where the pointer is over it; else nothing.
+  private latelySaid(k: number): string {
+    return this.saidIn(LATELY_SAID, k);
+  }
+
+  /// What pointing at the part of the card of item `k` that `said` keeps says, where the pointer is over it; else
+  /// nothing.
+  private saidIn(
+    said: WeakMap<Container, { x: number; y: number; width: number; height: number; said: string }>,
+    k: number,
+  ): string {
     const p = this.pointer;
     const view = k < 0 ? undefined : this.views[k];
-    const box = view === undefined ? undefined : LEVEL_SAID.get(view);
+    const box = view === undefined ? undefined : said.get(view);
     if (p === null || view === undefined || box === undefined) return '';
     const x = (p.x - view.x) / view.scale.x;
     const y = (p.y - view.y) / view.scale.y;
@@ -3931,7 +3990,10 @@ export class SnapScene {
       // What a click on the fold does, else what the level under the pointer is: a level cannot be pressed, so only a
       // fold's words turn the pointer to a hand.
       const foldWordsSaid = fold == null ? '' : foldWords(fold);
-      const said = foldWordsSaid !== '' ? foldWordsSaid : this.levelSaid(this.under) || this.stateSaid(this.under);
+      const said =
+        foldWordsSaid !== ''
+          ? foldWordsSaid
+          : this.levelSaid(this.under) || this.latelySaid(this.under) || this.stateSaid(this.under);
       if (said !== this.foldSaid) {
         this.foldSaid = said;
         this.app.canvas.title = said;

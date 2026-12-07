@@ -419,6 +419,19 @@ export interface Summary {
   /// Why git could not say what the work changed, where the engine's last look at its repository failed; none where the
   /// look ended well, or none has ended. Absent from made-up data, as none.
   lookFailed?: string | null;
+  /// Of a work whose flow never ends, as a project's architect's: what it spent over the last 24 hours, against what it
+  /// usually spends in 24 hours, which the project's root card shows. Absent of any other work, which its budget holds.
+  lately?: Lately | null;
+}
+
+/// What a work whose flow never ends spent over the last 24 hours: in millionths of a dollar, whether some of it is not
+/// known, the line of what it spent over each of its own past days where enough of them give one, and whether it is past
+/// that line, far above what it usually spends.
+export interface Lately {
+  usdMicros: number;
+  unpriced: boolean;
+  line: Line | null;
+  past: boolean;
 }
 
 /// What held a cell below the level its line asks it to run at: how many levels above its item's the line asks, and the
@@ -728,8 +741,8 @@ export interface Line {
 }
 
 /// What gave a line: the rounds of the cell, every agent's round of the flow, the calls of the tool, the flow's other
-/// works, the rounds of the line.
-export type Scope = 'cell' | 'flow' | 'tool' | 'works' | 'line';
+/// works, the rounds of the line, the work's own past days.
+export type Scope = 'cell' | 'flow' | 'tool' | 'works' | 'line' | 'days';
 
 /// How a round missed its session's prompt cache: it went on in its session within the cache's lifetime, and its first
 /// call read less than half of what the session held from the cache. `differs` names what comes before the session's

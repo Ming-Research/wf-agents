@@ -1,4 +1,7 @@
 //! The most a work may spend: the installation's budget of a work, with what each letting-on of it allows beyond that.
+//! A work whose flow has no cell that ends it has no budget (decision a-work-that-never-ends-is-held-to-no-budget): its
+//! spend counts over its life, which has no end, and its project's root card shows what it spent over the last 24 hours
+//! instead.
 //!
 //! A work whose rounds, keep-warm pings and forks have spent more than it may waits for the owner as its round ends (crate
 //! `carry`). Held to its budget alone, such a work ended the round after each letting-on over the budget too and was

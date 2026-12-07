@@ -534,6 +534,38 @@ pub struct Summary {
     /// says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look_failed: Option<String>,
+    /// Of a work whose flow never ends, as a project's architect's: what it spent over the last 24 hours, against what
+    /// it usually spends in 24 hours ([`Driver::spent_lately`]), which the project's root card shows. None of any other
+    /// work, which its budget holds instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lately: Option<Lately>,
+}
+
+/// What a work whose flow never ends spent over the last 24 hours, against what it usually spends in 24 hours: the
+/// line of what it spent over each of its own past days, where enough of them give one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Lately {
+    /// In millionths of a dollar.
+    pub usd_micros: u64,
+    /// Whether some of it is not known: it cost more, by an amount not known.
+    pub unpriced: bool,
+    /// The line of what it spent over each of its own past days; none where too few days, or days of nothing, give
+    /// one.
+    pub line: Option<Line>,
+    /// Whether it is past that line: far above what the work usually spends in 24 hours.
+    pub past: bool,
+}
+
+impl Lately {
+    pub(crate) fn of(lately: &driver::history::Lately) -> Lately {
+        Lately {
+            usd_micros: lately.usd_micros,
+            unpriced: lately.unpriced,
+            line: lately.line.as_ref().map(Line::of),
+            past: lately.past(),
+        }
+    }
 }
 
 /// What held a cell below the level its line asks it to run at: how many levels above its item's the line asks, and the
@@ -1682,6 +1714,8 @@ pub enum Scope {
     Works,
     /// The rounds of the line.
     Line,
+    /// The work's own past days.
+    Days,
 }
 
 impl Scope {
@@ -1692,6 +1726,7 @@ impl Scope {
             driver::history::Scope::Tool => Scope::Tool,
             driver::history::Scope::Works => Scope::Works,
             driver::history::Scope::Line => Scope::Line,
+            driver::history::Scope::Days => Scope::Days,
         }
     }
 }
@@ -2945,6 +2980,7 @@ impl Summary {
             changed: None,
             look_failed: None,
             unreadable: false,
+            lately: driver.spent_lately(number, when).map(|lately| Lately::of(&lately)),
         })
     }
 
@@ -2994,6 +3030,7 @@ impl Summary {
             pull: own_pull(work),
             changed: None,
             look_failed: None,
+            lately: None,
         }
     }
 

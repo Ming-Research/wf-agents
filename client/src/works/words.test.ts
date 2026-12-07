@@ -16,6 +16,7 @@ import {
   isWayRound,
   itemName,
   itemsWords,
+  latelyWords,
   listedState,
   nowTone,
   nowWords,
@@ -658,5 +659,18 @@ describe('what a cost says where some of it is not known', () => {
     expect(costWords({ usdMicros: 420_000, unpriced: 0 })).toBe('$0.42');
     expect(costWords({ usdMicros: 420_000, unpriced: 2 })).toBe('$0.42 and more not known');
     expect(costWords({ usdMicros: 0, unpriced: 1 })).toBe('$0.00 and more not known');
+  });
+});
+
+describe("what pointing at a project's architect's spend over the last 24 hours says", () => {
+  it('says the amount, any of it not known, and whether it is far above the line of its own past days, or that there is none yet', () => {
+    const line = { value: 2_000_000, samples: 21, scope: 'days' as const };
+    expect(latelyWords({ usdMicros: 1_500_000, unpriced: false, line: null, past: false })).toBe(
+      'Spent over the last 24 hours: $1.50. Too few past days of its own give a line of what it usually spends.',
+    );
+    expect(latelyWords({ usdMicros: 9_000_000, unpriced: true, line, past: true })).toBe(
+      'Spent over the last 24 hours: $9.00 and more not known. Far above what it usually spends: its line is $2.00, which 21 past days of its own give.',
+    );
+    expect(latelyWords({ usdMicros: 1_500_000, unpriced: false, line, past: false })).toContain('Within what it usually spends');
   });
 });

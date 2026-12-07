@@ -69,6 +69,7 @@ pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str])
             pull: None,
             changed: None,
             look_failed: None,
+            lately: None,
             unreadable: false,
             followed: false,
             news: Vec::new(),

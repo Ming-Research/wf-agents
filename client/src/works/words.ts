@@ -11,6 +11,7 @@ import type {
   Halt,
   HeldCall,
   ItemChanged,
+  Lately,
   Limit,
   Line,
   Maker,
@@ -104,8 +105,20 @@ export function lineWords(line: Line): string {
     tool: 'calls of its tool',
     works: 'other works of its flow',
     line: 'rounds of its line',
+    days: 'past days of its own',
   };
   return `${line.samples} ${of[line.scope]} give`;
+}
+
+/// What pointing at a project's architect's spend over the last 24 hours says on its root card: the amount, whether
+/// some of it is not known, and whether it is far above what the architect usually spends in 24 hours, by the line of
+/// its own past days; or that too few of them give a line yet.
+export function latelyWords(lately: Lately): string {
+  const more = lately.unpriced ? ' and more not known' : '';
+  const spent = `Spent over the last 24 hours: ${dollars(lately.usdMicros)}${more}.`;
+  if (lately.line === null) return `${spent} Too few past days of its own give a line of what it usually spends.`;
+  const how = lately.past ? 'Far above what it usually spends' : 'Within what it usually spends';
+  return `${spent} ${how}: its line is ${dollars(lately.line.value)}, which ${lineWords(lately.line)}.`;
 }
 
 /// A count in full, its thousands apart: `12,345`.

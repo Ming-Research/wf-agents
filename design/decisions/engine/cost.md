@@ -26,6 +26,11 @@ The run guard stops an agent's round only when its context grows past three thre
 The driver works out what each round of a work adds to the history of the lines, and to what the work spent, once, as the round comes back, and keeps it with the work in memory.
 - replaced: Working out every round of a work again after each step of it was on main; the owner changed it, because a work that never ends would read its whole history at every step, which grew faster than the square of its rounds (data: `research/round-history-kept-measured.md`).
 
+### decision a-work-that-never-ends-is-held-to-no-budget
+A work whose flow has no cell that ends it waits for no money; its project's root card shows what it spent over the last 24 hours, in the warning colour past the line of its own past days.
+- replaced: Holding a work that never ends to the installation's budget of a work, and its spend to the flow's other works' line, was on main; the owner changed it, because both count over the work's life, so a work that never ends would be paused for good.
+- rejected: an agent proposed holding such a work to a budget of each day, a setting of its own; the owner rejected it, choosing to see what it spends over the last 24 hours on its root card, judged by its own past days, with no new setting.
+
 ### decision a-miss-nothing-expects-pauses-its-work
 A round that ends after a miss that is wf-agents' fault or of unknown cause, however it ends, pauses its work as it ends, saying the tokens it read of those its session held.
 - replaced: Telling a miss and its cause and pausing nothing was on main; the owner changed it, because a miss writes the whole session into the cache again at a high cost, the work runs on, and the owner sees it only afterwards.

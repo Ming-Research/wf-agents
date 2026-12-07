@@ -3100,6 +3100,20 @@ impl Driver {
         outage::limits(self.rounds(), &self.answered)
     }
 
+    /// What a work whose flow never ends spent over the 24 hours to `now`, against what it usually spends in 24 hours
+    /// ([`history::Tally::lately`]): none for a work whose flow has a cell that ends it, which its budget holds instead
+    /// (decision a-work-that-never-ends-is-held-to-no-budget), and for a work the driver does not hold. What it usually
+    /// spends is judged from as many past days as the policy judges a line by; with no policy, it is not judged.
+    pub fn spent_lately(&self, work: WorkNumber, now: Time) -> Option<history::Lately> {
+        let held = self.works.get(&work)?;
+        if !held.flow.flow.ending().is_empty() {
+            return None;
+        }
+        // default: with no policy no line is drawn, as no round is judged without one.
+        let least = self.policy.as_ref().map_or(usize::MAX, |policy| policy.samples);
+        Some(held.tally.lately(now, held.head.added, least))
+    }
+
     /// The history of the rounds of every work on the flow of this name ([`history`]).
     pub fn history(&self, flow: &str) -> Vec<history::Sample> {
         (self.works.values())

@@ -10,7 +10,7 @@
 //
 // It reads the items as `works-api.ts` gives them, each with its main dependent as the engine's store keeps it.
 
-import type { CellNow, Held, Item, Items, Now, Pauser, Region, StateOf, Summary, Wait } from '../works-api';
+import type { CellNow, Held, Item, Items, Lately, Now, Pauser, Region, StateOf, Summary, Wait } from '../works-api';
 import { mocksShown } from '../mock-data';
 import { aheadOf, waitsOf } from '../works/waiting';
 import { stateOf } from '../works/words';
@@ -53,6 +53,9 @@ export type ShownWork = {
   held: Held | null;
   /// The lines it added and removed, none where it changed none (`linesOf`).
   lines: Lines | null;
+  /// Of a work whose flow never ends, as a project's architect's: what it spent over the last 24 hours, against what it
+  /// usually spends in 24 hours (`Summary.lately`), which the project's root card writes. None of any other work.
+  lately?: Lately | null;
 };
 
 /// The lines a work added and removed, and in how many files.
@@ -384,6 +387,8 @@ export function shownTree(
               // default: `held` is an optional wire field: none when absent.
               held: w.held ?? null,
               lines: linesOf(w),
+              // default: `lately` is an optional wire field, given only of a work whose flow never ends: none when absent.
+              lately: w.lately ?? null,
             }
           : null,
       endedLines: w !== undefined && !drawn(w) ? linesOf(w) : null,
