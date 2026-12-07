@@ -446,6 +446,8 @@ pub struct BlockDef {
     /// (`[result]` of its file): a round is given each test's output cut as those words say, the records keeping it
     /// whole.
     pub holds_test_results: bool,
+    /// What the owner's page says of the block in place of the words it says of every block (`[page]`).
+    pub page: BlockPage,
 }
 
 /// Who changes what a source outside the work writes of a block, by their acts: the owner, as the record of the
@@ -531,6 +533,38 @@ pub struct BlockFile {
     /// whole.
     #[serde(default)]
     pub holds_test_results: bool,
+    /// What the owner's page says of the block in place of the words it says of every block (`[page]`); a block that
+    /// leaves it out is said in those.
+    #[serde(default)]
+    pub page: BlockPage,
+}
+
+/// What the owner's page says of a block in place of the words it says of every block, as the block's file writes it
+/// (`[page]`), so that the page names no block (principle engine-knows-no-cell) and shows the words as the file writes
+/// them (principle definitions-shown-as-written).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockPage {
+    /// What it says of a run's write of the block, among what the run did; none where the page says the block's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written: Option<PageWritten>,
+}
+
+impl BlockPage {
+    /// Whether it says nothing in place of the words the page says of every block.
+    pub fn is_empty(&self) -> bool {
+        self.written.is_none()
+    }
+}
+
+/// What the owner's page says of a run's write of a block, as the block's file writes it (`[page.written]`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageWritten {
+    /// The words it is said in, in place of the block's name.
+    pub words: String,
+    /// Whether it is one of the big things a run did, which the page draws with its words semibold, all of them, as the
+    /// drawing of the architect's Item tab the owner approved draws "Proposed a new policy".
+    #[serde(default)]
+    pub big: bool,
 }
 
 /// Who writes a block from outside the cells, as `from` says it: whether the owner does, and the source outside the
@@ -566,6 +600,7 @@ impl From<BlockFile> for BlockDef {
             with_nothing_but: block.with_nothing_but,
             names_tree_entries: block.names_tree_entries,
             holds_test_results: block.holds_test_results,
+            page: block.page,
         }
     }
 }

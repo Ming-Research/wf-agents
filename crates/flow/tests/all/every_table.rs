@@ -268,6 +268,49 @@ fn an_unknown_key_in_any_table_of_the_flows_files_is_named_once() {
     assert!(missed == EXPECTED_FLOW, "{missed:#?}");
 }
 
+// The tables in which a block's file gives the owner's page its words (`[page]`, `[page.written]`) refuse an unknown key
+// as every shape does. The engineer's flow, which the test above plants keys in, has no such table, so the key is
+// planted in the architect's block of its draft, which has both. Fails where either table takes an unknown key in, or
+// names it other than once.
+#[test]
+fn an_unknown_key_in_the_tables_of_a_blocks_words_for_the_page_is_named_once() {
+    let source = flow::read(&root().join("architect")).expect("the architect's flow is read");
+    let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
+    let has = Has {
+        sources: names(&[
+            "answer",
+            "architects",
+            "happened",
+            "main",
+            "session",
+            "start",
+            "talks",
+            "tree",
+            "words",
+        ]),
+        acts: names(&["place", "adopt"]),
+        tools: names(&["act", "look", "query", "version"]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the architect's flow compiles as it is");
+    let file = "blocks/policy_draft.toml";
+    let text = &source.files[file];
+    let mut missed = Missed::new();
+    for place in [
+        vec!["page".to_string()],
+        vec!["page".to_string(), "written".to_string()],
+    ] {
+        let said: Vec<String> = match flow::compile(&with_file(&source, file, planted(text, &place)), &has) {
+            Ok(_) => Vec::new(),
+            Err(faults) => faults.iter().map(|f| format!("{f:?}")).collect(),
+        };
+        if named(&said) != 1 {
+            missed.insert(format!("{} ({} lines name it)", label(file, &place), named(&said)));
+        }
+    }
+    assert!(missed.is_empty(), "{missed:#?}");
+}
+
 #[test]
 fn an_unknown_key_in_any_table_beside_the_flows_is_named_once() {
     let missed = missed_beside_the_flows();

@@ -12,7 +12,7 @@ use decide::{BlockId, CellId, Reading};
 use serde::{Deserialize, Serialize};
 
 use crate::compile::{CardEntry, Compiled};
-use crate::source::{InputKind, Kind, Listed, OWNER};
+use crate::source::{BlockPage, InputKind, Kind, Listed, OWNER};
 
 /// A renumbering of the table of earlier ids: the cells whose id changed then, by the id each had, with the id it took,
 /// and the cells taken out then, by the id each had.
@@ -59,6 +59,11 @@ pub struct Outline {
     /// said so has none: no flow then said it.
     #[serde(default)]
     pub root: bool,
+    /// What the owner's page says of each block whose file says something there (`[page]`), in place of the words it
+    /// says of every block, so that a work is drawn in the words of the version it is on. A version kept before block
+    /// files could say so has none, and its blocks are said in the words the page says of every block.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub page: BTreeMap<BlockId, BlockPage>,
 }
 
 /// A cell of a version, as reading a work on it needs it.
@@ -219,6 +224,10 @@ impl Outline {
                 })
                 .collect(),
             root: flow.root,
+            page: (flow.blocks.iter())
+                .filter(|(_, declared)| !declared.page.is_empty())
+                .map(|(block, declared)| (block.clone(), declared.page.clone()))
+                .collect(),
         }
     }
 

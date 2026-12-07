@@ -254,12 +254,13 @@ What a new session begins with grows with the project: the system prompt holds i
 and L1 reads the project again. Where a session begun anew at the limit reaches the limit too after at most one turn of
 work after L1, the line goes round, beginning session after session with room for one turn of K1 at most. A turn of work
 is a run of a cell of the line other than L1, with each of its rounds tried again or sent back; a run of K1 started for
-the results of the calls an earlier run asked for goes on with that run's turn. The engine says so in an observation of
-its own project, reported by the item's project, with what the session held once L1 ended, the limit and the size of the
-system prompt it began with: once for each such session, and none while the last it said of the work and line is not
-handled. The engine looks for it as it takes each event, after the event's step. Where the engine stops between the step
-that began the next session and writing the observation, nothing is lost: the line goes on round, and the next session
-it begins anew is found again.
+the results of the calls an earlier run asked for goes on with that run's turn, unless it takes in a version of a datum
+later than the one that run was told of, such as a new entry of `happened`, which is new work. The engine says so in an
+observation of its own project, reported by the item's project, with what the session held once L1 ended, the limit and
+the size of the system prompt it began with: once for each such session, and none while the last it said of the work and
+line is not handled. The engine looks for it as it takes each event, after the event's step. Where the engine stops
+between the step that began the next session and writing the observation, nothing is lost: the line goes on round, and
+the next session it begins anew is found again.
 
 ### What the architect is given
 
@@ -397,8 +398,10 @@ is given are in the data's table above; the page's are in part 2.
   - the turn's stretches: a copy of the records up to each past moment, indexed whole;
   - what the context manager reads as a round is entered: every version, with its meaning, of each block the round's
     cell is given or writes (`decide::seen_by`), and, beside the walk, the cell of a run, the finishes and rounds of the
-    round's cell, every version put in to the run (`Records::told`), the questions and their answers, and the number of
-    each version among its datum's, each a scan of a whole list;
+    round's cell and every version put in to the run (`Records::told`), each a scan of a whole list. The number of a
+    version among its datum's (`Records::number`, `place`, `next_number`) is read through the kept index, and the
+    questions as they stood before a place (`decide::questions::questions_before`) by halving each question's
+    versions and answers;
   - what a run was told of the questions (`decide::told`), which reads every question asked;
   - the run's log as a round comes back (`log` and `waits` in crate `engine`), which scans the calls, rounds and returns
     of every run;
@@ -456,6 +459,12 @@ the item's flow names, in the order it names it: each flow says in its `card` wh
 the data, which of a few parts the page knows of every work: what the work does now, the rounds it ran with what each
 did, and the item's talk. So the page names no flow and no cell (principle engine-knows-no-cell), and a flow whose work
 is not one change gets an Item tab fit for it. The engineer's and the study's Item tab stay as they are.
+
+A block's file may say what the page says of the block in place of the words it says of every block (`[page]`), and
+the page shows it as the file writes it (principle definitions-shown-as-written). Of a run's write of the block, among
+what a work did, it gives the words and whether the write is one of the big things the work did (`[page.written]`): a
+run of P1 that wrote a draft is "Proposed a new policy", its words semibold, all of them, as a big thing the
+architect did, and a block whose file says nothing is "Wrote" and its name.
 
 ### The architect's Item tab
 

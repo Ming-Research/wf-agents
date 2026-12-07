@@ -3150,7 +3150,7 @@ fn let_run(work: &Work, run: RunId, number: usize, kind: Failure) -> bool {
         return false;
     };
     let ended = (work.records.returned.iter()).filter(|e| e.run == run).nth(k - 1);
-    let let_on = |at: decide::Seq| decide::lettings_on(&work.records).iter().any(|p| p.at > at);
+    let let_on = |at: decide::Seq| decide::latest_letting_on(&work.records).is_some_and(|p| p.at > at);
     *failure == kind && ended.is_some_and(|ended| let_on(ended.at))
 }
 

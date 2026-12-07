@@ -778,6 +778,15 @@ pub enum What {
     LinesNotChecked {
         block: String,
     },
+    /// A block's file gives words the owner's page says of it in place of the words it says of every block, and they
+    /// are empty.
+    PageWordsEmpty {
+        block: String,
+    },
+    /// A block's file gives words for the owner's page to show of a run's write of it, but no cell writes it.
+    WrittenByNoCell {
+        block: String,
+    },
     /// A cell is given a block as its open and newly answered questions, and the block is no cell's questions.
     NotQuestions {
         block: String,
@@ -1282,6 +1291,8 @@ impl What {
             F::NotARecord { block } => What::NotARecord { block },
             F::CannotQueue { block } => What::CannotQueue { block },
             F::LinesNotChecked { block } => What::LinesNotChecked { block },
+            F::PageWordsEmpty { block } => What::PageWordsEmpty { block },
+            F::WrittenByNoCell { block } => What::WrittenByNoCell { block },
             F::NotQuestions { block } => What::NotQuestions { block },
             F::CannotBeAskedIn { cell } => What::CannotBeAskedIn { cell },
             F::CannotAskHowToSplit { question } => What::CannotAskHowToSplit { question },
@@ -1491,6 +1502,7 @@ mod tests {
             own: Vec::new(),
             from: BTreeMap::new(),
             root: false,
+            page: BTreeMap::new(),
         };
         let records = Records {
             started: vec![started(1, "T1", 3), started(2, "T2@1", 5), started(3, "X1@1", 7)],
@@ -1562,6 +1574,7 @@ mod tests {
             own: Vec::new(),
             from: BTreeMap::new(),
             root: false,
+            page: BTreeMap::new(),
         };
         let installed = [CardEntry::Datum("installed".into())];
         let view = OutlineView::of(Some(&outline), &installed, &Records::default(), &|_| None);
