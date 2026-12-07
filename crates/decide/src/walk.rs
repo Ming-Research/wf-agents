@@ -54,7 +54,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use crate::flow::{BlockId, Cell, CellId, Condition, Flow, Test, TestKind, TestName};
-use crate::index::{Fin, Index, Indexed, Raw, RunView, Runs, RunsRead, Versions, check};
+use crate::index::{Fin, Index, Indexed, Raw, RunView, RunsRead, Versions};
 use crate::questions;
 use crate::records::{
     CallsLine, Cause, Finished, HaltId, Halted, Outsider, Pause, Pauser, RecordFault, Records, RunId, Seq, Who, Write,
@@ -240,8 +240,7 @@ pub fn decide(flow: &Flow, records: &Records) -> Decision {
 /// a-work-is-ended-only-when-no-round-of-it-is-under-way and a-landed-merge-ends-the-work-as-merged). With no cell that
 /// ends it, a work ends only by its cancel or its merge outside the engine.
 pub fn ended(ending: &[CellId], records: &Records) -> Option<End> {
-    let runs = Runs::of(records);
-    ended_in(ending, &RunsRead::new(records, &runs))
+    records.with_index(|index, _, _| ended_in(ending, &RunsRead::new(records, index.runs())))
 }
 
 /// How the work ended ([`ended`]), read through where its runs are.
@@ -325,18 +324,20 @@ pub fn decide_in(flow: &Flow, records: &Records, room: Room) -> Decision {
     decide_and_count(flow, records, room).0
 }
 
-/// What the work does next ([`decide_in`]), with how many entries of the records the walk read through their index to
-/// decide it; none where the records are at fault. A test holds by it that a work with a long history is decided on as
-/// many entries as one with a short history that ends the same.
+/// What the work does next ([`decide_in`]), with how many entries of the records were read to decide it: those the
+/// index kept with them read as it was brought up to them, and those the walk read through it; none where the records
+/// are at fault. A test holds by it that a work with a long history is decided on as many entries as one with a short
+/// history that ends the same.
 #[doc(hidden)]
 pub fn decide_and_count(flow: &Flow, records: &Records, room: Room) -> (Decision, u64) {
-    let index = Index::of(records);
-    if let Err(fault) = check(records, &index) {
-        return (Decision::Fault(fault), 0);
-    }
-    let walk = Walk::new(flow, Indexed::new(records, &index));
-    let decision = decide_on(&walk, room);
-    (decision, walk.ix().read())
+    records.with_index(|index, checked, caught| {
+        if let Err(fault) = checked {
+            return (Decision::Fault(fault.clone()), 0);
+        }
+        let walk = Walk::new(flow, Indexed::new(records, index));
+        let decision = decide_on(&walk, room);
+        (decision, caught + walk.ix().read())
+    })
 }
 
 /// What the work does next on a walk already made of its records, which the records are not at fault for: the same as
@@ -615,146 +616,148 @@ fn leaves_to_cells(decision: &Decision) -> bool {
 /// What the round of the run was told, and how the blocks its cell may write stand now: what its return may name as
 /// dealt with, and what it would write over ([`Told`]). `None` where the run never started.
 pub fn told(flow: &Flow, records: &Records, run: RunId) -> Option<Told> {
-    let index = Index::of(records);
-    let walk = Walk::new(flow, Indexed::new(records, &index));
-    let ix = walk.ix();
-    let r = ix.run(run)?;
-    let cell = flow.place(&r.started.cell).map(|i| &flow.cells()[i]);
-    let mut ran_by: Vec<BlockId> = Vec::new();
-    for cause in &r.started.because {
-        match cause {
-            Cause::Changed { block, .. } => ran_by.push(block.clone()),
-            // A run started before the walk chose by what is new was run by every block it began from that ran its
-            // cell.
-            Cause::NoRecord => ran_by.extend(
-                (r.started.basis.keys())
-                    .filter(|b| cell.is_some_and(|c| c.runs_on.contains(b)))
-                    .cloned(),
-            ),
-            Cause::Results { .. } => {}
+    records.with_index(|index, _, _| {
+        let walk = Walk::new(flow, Indexed::new(records, index));
+        let ix = walk.ix();
+        let r = ix.run(run)?;
+        let cell = flow.place(&r.started.cell).map(|i| &flow.cells()[i]);
+        let mut ran_by: Vec<BlockId> = Vec::new();
+        for cause in &r.started.because {
+            match cause {
+                Cause::Changed { block, .. } => ran_by.push(block.clone()),
+                // A run started before the walk chose by what is new was run by every block it began from that ran its
+                // cell.
+                Cause::NoRecord => ran_by.extend(
+                    (r.started.basis.keys())
+                        .filter(|b| cell.is_some_and(|c| c.runs_on.contains(b)))
+                        .cloned(),
+                ),
+                Cause::Results { .. } => {}
+            }
         }
-    }
-    // A version put in runs the round only where its block runs the cell, as the owner's words do; one of a block the
-    // cell writes, put in so that the round does not write over it, is told of and runs nothing (design document
-    // `data-and-context`, 12).
-    for p in ix.put_in_of(run) {
-        if cell.is_some_and(|c| c.runs_on.contains(&p.block)) && !ran_by.contains(&p.block) {
-            ran_by.push(p.block.clone());
+        // A version put in runs the round only where its block runs the cell, as the owner's words do; one of a block the
+        // cell writes, put in so that the round does not write over it, is told of and runs nothing (design document
+        // `data-and-context`, 12).
+        for p in ix.put_in_of(run) {
+            if cell.is_some_and(|c| c.runs_on.contains(&p.block)) && !ran_by.contains(&p.block) {
+                ran_by.push(p.block.clone());
+            }
         }
-    }
-    // A round entered while its cell is owed results answers the owner, and the cell goes on waiting (design document
-    // `data-and-context`, 40, 42).
-    let given: &[HaltId] = (r.started.because.iter())
-        .find_map(|cause| match cause {
-            Cause::Results { halts: calls } => Some(calls.as_slice()),
-            _ => None,
-        })
-        // default: a run with no cell in the flow has no runs-on, a run with no results cause has no calls given, and a
-        // run that never started gives none (the doc).
-        .unwrap_or(&[]);
-    // And one entered while a question of its cell waited for its answer (36): as the work stood when the run began,
-    // which is what its round was entered for, whatever is answered while it runs.
-    let before = records.before(r.started.at);
-    let before_index = Index::of(&before);
-    let began = Walk::new(flow, Indexed::new(&before, &before_index));
-    // Of the dialogues the cell holds as the maker, each in which a point was new to it as its run began, while the
-    // dialogue was open: a version written since the one the cell consumed by a run of the other side, a cell that
-    // holds the dialogue as no maker; open while the verdict the flow pairs with the dialogue does not pass, or, of a
-    // doubt, which has none, while its latest version is the other side's (design document `data-and-context`, 41).
-    // Another maker's answer is no point.
-    let maker =
-        |id: &CellId, block: &BlockId| (flow.place(id)).is_some_and(|i| flow.cells()[i].dialogues.contains_key(block));
-    let other_side = |v: &Raw<'_>, block: &BlockId| {
-        (v.by.and_then(|run| began.ix().run(run))).is_some_and(|w| !maker(&w.started.cell, block))
-    };
-    let points = (r.started.because.iter())
-        .filter_map(|cause| match cause {
-            Cause::Changed { block, was, .. } if maker(&r.started.cell, block) => Some((block, *was)),
-            _ => None,
-        })
-        .filter(|&(block, was)| {
-            let point = began.ix().block(block).is_some_and(|b| {
-                (0..b.count())
-                    .rev()
-                    .map(|k| (k, began.ix().raw(b, k)))
-                    .take_while(|(_, v)| Some(v.at) > was)
-                    .any(|(k, v)| !began.ruled(block, &v) && other_side(&v, block) && began.changes(block, b, k))
-            });
-            let paired = (flow.cells().iter())
-                .flat_map(|c| &c.verdicts)
-                .find(|(_, of)| &of.dialogue == block);
-            let open = match paired {
-                Some((verdict, of)) => began.current(verdict).and_then(|v| v.value) == Some(of.fails.as_str()),
-                None => began.current(block).is_some_and(|v| other_side(&v, block)),
-            };
-            point && open
-        })
-        .map(|(block, _)| block.clone())
-        .collect();
-    // Of the dialogues the cell judges in, each in which it was woken as its run began: by a version of the dialogue
-    // new to it, which none but the other side writes besides it, an answer; or by a change of what it judges (41).
-    let woken_to_judge = (cell.into_iter())
-        .flat_map(|c| c.verdicts.values().map(move |of| (c, &of.dialogue)))
-        .filter(|&(c, dialogue)| {
-            let judged = c.judges.get(dialogue);
-            (r.started.because.iter()).any(|cause| {
-                matches!(cause, Cause::Changed { block, .. }
-                    if block == dialogue || judged.is_some_and(|j| j.contains(block)))
+        // A round entered while its cell is owed results answers the owner, and the cell goes on waiting (design document
+        // `data-and-context`, 40, 42).
+        let given: &[HaltId] = (r.started.because.iter())
+            .find_map(|cause| match cause {
+                Cause::Results { halts: calls } => Some(calls.as_slice()),
+                _ => None,
             })
-        })
-        .map(|(_, dialogue)| dialogue.clone())
-        .collect();
-    let waits = flow
-        .place(&r.started.cell)
-        .is_some_and(|i| walk.owed(i).0.iter().any(|c| !given.contains(c)) || !began.held(i).is_empty());
-    // The round was given, after it began, a version of a block the owner writes to turn to a cell, which does not run
-    // its own cell: it was told to hand in what it has now.
-    let began_at = ix.last_round(run);
-    let hurried = ix.put_in_of(run).any(|p| {
-        Some(p.at) > began_at && flow.interrupts(&p.block) && !cell.is_some_and(|c| c.runs_on.contains(&p.block))
-    });
-    let outputs = (cell.into_iter().flat_map(|c| &c.outputs))
-        .map(|block| {
-            let latest = walk.current(block);
-            let meaning = walk.latest_meaning(block);
-            let told = ix.told(&r, block);
-            // The round saw the meaning of the latest version where the version it was told of has it.
-            let saw = told
-                .and_then(|at| {
-                    let b = ix.block(block)?;
-                    let k = ix.first_at(b, at, b.count())?;
-                    Some(walk.meanings.meaning(block, b, k))
+            // default: a run with no cell in the flow has no runs-on, a run with no results cause has no calls given, and a
+            // run that never started gives none (the doc).
+            .unwrap_or(&[]);
+        // And one entered while a question of its cell waited for its answer (36): as the work stood when the run began,
+        // which is what its round was entered for, whatever is answered while it runs.
+        let before = records.before(r.started.at);
+        let before_index = Index::of(&before);
+        let began = Walk::new(flow, Indexed::new(&before, &before_index));
+        // Of the dialogues the cell holds as the maker, each in which a point was new to it as its run began, while the
+        // dialogue was open: a version written since the one the cell consumed by a run of the other side, a cell that
+        // holds the dialogue as no maker; open while the verdict the flow pairs with the dialogue does not pass, or, of a
+        // doubt, which has none, while its latest version is the other side's (design document `data-and-context`, 41).
+        // Another maker's answer is no point.
+        let maker = |id: &CellId, block: &BlockId| {
+            (flow.place(id)).is_some_and(|i| flow.cells()[i].dialogues.contains_key(block))
+        };
+        let other_side = |v: &Raw<'_>, block: &BlockId| {
+            (v.by.and_then(|run| began.ix().run(run))).is_some_and(|w| !maker(&w.started.cell, block))
+        };
+        let points = (r.started.because.iter())
+            .filter_map(|cause| match cause {
+                Cause::Changed { block, was, .. } if maker(&r.started.cell, block) => Some((block, *was)),
+                _ => None,
+            })
+            .filter(|&(block, was)| {
+                let point = began.ix().block(block).is_some_and(|b| {
+                    (0..b.count())
+                        .rev()
+                        .map(|k| (k, began.ix().raw(b, k)))
+                        .take_while(|(_, v)| Some(v.at) > was)
+                        .any(|(k, v)| !began.ruled(block, &v) && other_side(&v, block) && began.changes(block, b, k))
+                });
+                let paired = (flow.cells().iter())
+                    .flat_map(|c| &c.verdicts)
+                    .find(|(_, of)| &of.dialogue == block);
+                let open = match paired {
+                    Some((verdict, of)) => began.current(verdict).and_then(|v| v.value) == Some(of.fails.as_str()),
+                    None => began.current(block).is_some_and(|v| other_side(&v, block)),
+                };
+                point && open
+            })
+            .map(|(block, _)| block.clone())
+            .collect();
+        // Of the dialogues the cell judges in, each in which it was woken as its run began: by a version of the dialogue
+        // new to it, which none but the other side writes besides it, an answer; or by a change of what it judges (41).
+        let woken_to_judge = (cell.into_iter())
+            .flat_map(|c| c.verdicts.values().map(move |of| (c, &of.dialogue)))
+            .filter(|&(c, dialogue)| {
+                let judged = c.judges.get(dialogue);
+                (r.started.because.iter()).any(|cause| {
+                    matches!(cause, Cause::Changed { block, .. }
+                    if block == dialogue || judged.is_some_and(|j| j.contains(block)))
                 })
-                .is_some_and(|m| latest.is_some() && m == meaning);
-            let standing = Standing {
-                told,
-                latest: latest.map(|v| v.at),
-                saw,
-                value: latest.and_then(|v| v.value).map(str::to_string),
-                empty: latest.is_some_and(|v| v.empty),
-                added: flow.adds_entries(block),
-            };
-            (block.clone(), standing)
+            })
+            .map(|(_, dialogue)| dialogue.clone())
+            .collect();
+        let waits = flow
+            .place(&r.started.cell)
+            .is_some_and(|i| walk.owed(i).0.iter().any(|c| !given.contains(c)) || !began.held(i).is_empty());
+        // The round was given, after it began, a version of a block the owner writes to turn to a cell, which does not run
+        // its own cell: it was told to hand in what it has now.
+        let began_at = ix.last_round(run);
+        let hurried = ix.put_in_of(run).any(|p| {
+            Some(p.at) > began_at && flow.interrupts(&p.block) && !cell.is_some_and(|c| c.runs_on.contains(&p.block))
+        });
+        let outputs = (cell.into_iter().flat_map(|c| &c.outputs))
+            .map(|block| {
+                let latest = walk.current(block);
+                let meaning = walk.latest_meaning(block);
+                let told = ix.told(&r, block);
+                // The round saw the meaning of the latest version where the version it was told of has it.
+                let saw = told
+                    .and_then(|at| {
+                        let b = ix.block(block)?;
+                        let k = ix.first_at(b, at, b.count())?;
+                        Some(walk.meanings.meaning(block, b, k))
+                    })
+                    .is_some_and(|m| latest.is_some() && m == meaning);
+                let standing = Standing {
+                    told,
+                    latest: latest.map(|v| v.at),
+                    saw,
+                    value: latest.and_then(|v| v.value).map(str::to_string),
+                    empty: latest.is_some_and(|v| v.empty),
+                    added: flow.adds_entries(block),
+                };
+                (block.clone(), standing)
+            })
+            .collect();
+        let questions = (questions::questions(records).iter())
+            .map(|(name, q)| {
+                let asked = Asked {
+                    own: q.latest.cell == r.started.cell && !q.latest.engine,
+                    stands: q.stands(),
+                    unanswered: q.unanswered(),
+                };
+                (name.to_string(), asked)
+            })
+            .collect();
+        Some(Told {
+            ran_by,
+            points,
+            woken_to_judge,
+            outputs,
+            waits,
+            hurried,
+            questions,
         })
-        .collect();
-    let questions = (questions::questions(records).iter())
-        .map(|(name, q)| {
-            let asked = Asked {
-                own: q.latest.cell == r.started.cell && !q.latest.engine,
-                stands: q.stands(),
-                unanswered: q.unanswered(),
-            };
-            (name.to_string(), asked)
-        })
-        .collect();
-    Some(Told {
-        ran_by,
-        points,
-        woken_to_judge,
-        outputs,
-        waits,
-        hurried,
-        questions,
     })
 }
 
@@ -763,56 +766,60 @@ pub fn told(flow: &Flow, records: &Records, run: RunId) -> Option<Told> {
 /// at; else the one whose run started last; none where no run of any of them started and the work stands at none of
 /// them (design document `data-and-context`, 32). Which cells count, as those the owner's words run, the caller says.
 pub fn reached(flow: &Flow, records: &Records, cells: &[CellId]) -> Option<CellId> {
-    let index = Index::of(records);
-    let walk = Walk::new(flow, Indexed::new(records, &index));
-    let ix = walk.ix();
-    let open = ix.open().filter(|r| cells.contains(&r.started.cell));
-    if let Some(run) = open.max_by_key(|r| r.started.at) {
-        return Some(run.started.cell.clone());
-    }
-    let decision = match check(records, &index) {
-        Err(fault) => Decision::Fault(fault),
-        Ok(()) => decide_on(&walk, Room::FREE),
-    };
-    let at = match decision {
-        Decision::Wait { at, .. } | Decision::Stalled { at, .. } => Some(at),
-        _ => None,
-    };
-    if let Some(at) = at.filter(|at| cells.contains(at)) {
-        return Some(at);
-    }
-    (cells.iter())
-        .filter_map(|cell| ix.runs_of(cell).next_back())
-        .max_by_key(|r| (r.started.at, r.started.run))
-        .map(|r| r.started.cell.clone())
+    records.with_index(|index, checked, _| {
+        let walk = Walk::new(flow, Indexed::new(records, index));
+        let ix = walk.ix();
+        let open = ix.open().filter(|r| cells.contains(&r.started.cell));
+        if let Some(run) = open.max_by_key(|r| r.started.at) {
+            return Some(run.started.cell.clone());
+        }
+        let decision = match checked.clone() {
+            Err(fault) => Decision::Fault(fault),
+            Ok(()) => decide_on(&walk, Room::FREE),
+        };
+        let at = match decision {
+            Decision::Wait { at, .. } | Decision::Stalled { at, .. } => Some(at),
+            _ => None,
+        };
+        if let Some(at) = at.filter(|at| cells.contains(at)) {
+            return Some(at);
+        }
+        (cells.iter())
+            .filter_map(|cell| ix.runs_of(cell).next_back())
+            .max_by_key(|r| (r.started.at, r.started.run))
+            .map(|r| r.started.cell.clone())
+    })
 }
 
 /// Whether the cell's condition is met now, so that what runs it would run it; false of a cell the flow does not
 /// have.
 pub fn applies(flow: &Flow, records: &Records, cell: &CellId) -> bool {
-    let index = Index::of(records);
-    let walk = Walk::new(flow, Indexed::new(records, &index));
-    flow.place(cell).is_some_and(|i| walk.applies(i))
+    records.with_index(|index, _, _| {
+        let walk = Walk::new(flow, Indexed::new(records, index));
+        flow.place(cell).is_some_and(|i| walk.applies(i))
+    })
 }
 
 /// Of each cell that does not apply now, the keys of its condition that do not hold, which keep it from applying; a
 /// cell that applies has none. All of them are worked out in one walk of the records.
 pub fn skipped(flow: &Flow, records: &Records) -> BTreeMap<CellId, Vec<Condition>> {
-    let index = Index::of(records);
-    let walk = Walk::new(flow, Indexed::new(records, &index));
-    (flow.cells().iter().enumerate())
-        .map(|(i, cell)| (cell.id.clone(), walk.skipped_on(i)))
-        .filter(|(_, on)| !on.is_empty())
-        .collect()
+    records.with_index(|index, _, _| {
+        let walk = Walk::new(flow, Indexed::new(records, index));
+        (flow.cells().iter().enumerate())
+            .map(|(i, cell)| (cell.id.clone(), walk.skipped_on(i)))
+            .filter(|(_, on)| !on.is_empty())
+            .collect()
+    })
 }
 
 /// The blocks that keep this key of the cell's preconditions from holding now, by the value each has: a write of any of
 /// them can make it hold. None where it holds, or where the flow has no such cell.
 pub fn keeping(flow: &Flow, records: &Records, cell: &CellId, key: &Condition) -> Vec<BlockId> {
-    let index = Index::of(records);
-    let walk = Walk::new(flow, Indexed::new(records, &index));
-    // default: a cell the flow does not have keeps nothing, as the doc says.
-    (flow.place(cell)).map_or_else(Vec::new, |i| walk.keeping(key, i).into_iter().cloned().collect())
+    records.with_index(|index, _, _| {
+        let walk = Walk::new(flow, Indexed::new(records, index));
+        // default: a cell the flow does not have keeps nothing, as the doc says.
+        (flow.place(cell)).map_or_else(Vec::new, |i| walk.keeping(key, i).into_iter().cloned().collect())
+    })
 }
 
 /// A cell that judges what a cell's preconditions wait on, by a block that runs it.
@@ -828,58 +835,61 @@ pub struct Judge {
 /// now, in the order of the walk, the version of `by` it consumed: what the check before the merge holds the work's
 /// head to, the judges being found by the flow's graph alone. None where the flow has no cell `of`.
 pub fn judges(flow: &Flow, records: &Records, of: &CellId, by: &BlockId) -> Vec<Judge> {
-    let index = Index::of(records);
-    let walk = Walk::new(flow, Indexed::new(records, &index));
-    let Some(i) = flow.place(of) else {
-        return Vec::new();
-    };
-    let mut read: Vec<&BlockId> = Vec::new();
-    for key in &flow.cells()[i].requires {
-        match key {
-            Condition::Is { block, .. } => read.push(block),
-            Condition::Test(name) => read.extend(flow.tests().get(name).into_iter().flat_map(|t| &t.reads)),
+    records.with_index(|index, _, _| {
+        let walk = Walk::new(flow, Indexed::new(records, index));
+        let Some(i) = flow.place(of) else {
+            return Vec::new();
+        };
+        let mut read: Vec<&BlockId> = Vec::new();
+        for key in &flow.cells()[i].requires {
+            match key {
+                Condition::Is { block, .. } => read.push(block),
+                Condition::Test(name) => read.extend(flow.tests().get(name).into_iter().flat_map(|t| &t.reads)),
+            }
         }
-    }
-    (flow.cells().iter().enumerate())
-        .filter(|(j, cell)| {
-            cell.runs_on.contains(by) && read.iter().any(|b| cell.outputs.contains(b)) && walk.applies(*j)
-        })
-        .map(|(_, cell)| Judge {
-            cell: cell.id.clone(),
-            consumed: walk.consumed(&cell.id, by),
-        })
-        .collect()
+        (flow.cells().iter().enumerate())
+            .filter(|(j, cell)| {
+                cell.runs_on.contains(by) && read.iter().any(|b| cell.outputs.contains(b)) && walk.applies(*j)
+            })
+            .map(|(_, cell)| Judge {
+                cell: cell.id.clone(),
+                consumed: walk.consumed(&cell.id, by),
+            })
+            .collect()
+    })
 }
 
 /// Of each cell that applies now and is owed the results of calls, those calls, in the order they were made: those its
 /// runs asked for, as their returns were taken, that no run of it that finished since was given. A cell that is skipped
 /// now waits for nothing: it is entered for them only if it applies again.
 pub fn owed(flow: &Flow, records: &Records) -> BTreeMap<CellId, Vec<HaltId>> {
-    let index = Index::of(records);
-    let walk = Walk::new(flow, Indexed::new(records, &index));
-    (0..flow.cells().len())
-        .filter(|&i| walk.applies(i))
-        .filter_map(|i| {
-            let (calls, _) = walk.owed(i);
-            (!calls.is_empty()).then(|| (flow.cells()[i].id.clone(), calls))
-        })
-        .collect()
+    records.with_index(|index, _, _| {
+        let walk = Walk::new(flow, Indexed::new(records, index));
+        (0..flow.cells().len())
+            .filter(|&i| walk.applies(i))
+            .filter_map(|i| {
+                let (calls, _) = walk.owed(i);
+                (!calls.is_empty()).then(|| (flow.cells()[i].id.clone(), calls))
+            })
+            .collect()
+    })
 }
 
 /// The blocks that run the cell and have a version new to it now, in the order the cell names them, for which the walk
 /// enters it again once nothing holds it back; none where the flow has no such cell, or where it is skipped now.
 pub fn new_to(flow: &Flow, records: &Records, cell: &CellId) -> Vec<BlockId> {
-    let index = Index::of(records);
-    let walk = Walk::new(flow, Indexed::new(records, &index));
-    let Some(i) = flow.place(cell).filter(|&i| walk.applies(i)) else {
-        return Vec::new();
-    };
-    (walk.needs(i).into_iter())
-        .filter_map(|cause| match cause {
-            Cause::Changed { block, .. } => Some(block),
-            Cause::NoRecord | Cause::Results { .. } => None,
-        })
-        .collect()
+    records.with_index(|index, _, _| {
+        let walk = Walk::new(flow, Indexed::new(records, index));
+        let Some(i) = flow.place(cell).filter(|&i| walk.applies(i)) else {
+            return Vec::new();
+        };
+        (walk.needs(i).into_iter())
+            .filter_map(|cause| match cause {
+                Cause::Changed { block, .. } => Some(block),
+                Cause::NoRecord | Cause::Results { .. } => None,
+            })
+            .collect()
+    })
 }
 
 /// What the pause of the work holds back of the run's rounds: nothing where the work is not paused; where it is, of a
@@ -894,30 +904,31 @@ pub fn hold(flow: &Flow, records: &Records, run: RunId) -> Hold {
 /// and it is not the work's, or takes a slot and none is free; otherwise what the pause of the work would hold back
 /// ([`hold`]), where the work is paused.
 pub fn hold_in(flow: &Flow, records: &Records, run: RunId, room: Room) -> Hold {
-    let index = Index::of(records);
-    let walk = Walk::new(flow, Indexed::new(records, &index));
-    let Some(r) = walk.ix().run(run) else {
-        return Hold::Rounds;
-    };
-    if room.turn.is_some() && (flow.place(&r.started.cell)).is_some_and(|i| flow.cells()[i].turn) {
-        return Hold::Rounds;
-    }
-    if !room.slot && (flow.place(&r.started.cell)).is_none_or(|i| flow.cells()[i].slot) {
-        return Hold::Rounds;
-    }
-    if !walk.paused() {
-        return Hold::Nothing;
-    }
-    match flow.place(&r.started.cell) {
-        Some(i) if walk.for_a_note(i, &r.started.because, Some(r.started.at)) => {
-            if walk.paused_by_its_failure(&r) {
-                Hold::Retry
-            } else {
-                Hold::Nothing
-            }
+    records.with_index(|index, _, _| {
+        let walk = Walk::new(flow, Indexed::new(records, index));
+        let Some(r) = walk.ix().run(run) else {
+            return Hold::Rounds;
+        };
+        if room.turn.is_some() && (flow.place(&r.started.cell)).is_some_and(|i| flow.cells()[i].turn) {
+            return Hold::Rounds;
         }
-        _ => Hold::Rounds,
-    }
+        if !room.slot && (flow.place(&r.started.cell)).is_none_or(|i| flow.cells()[i].slot) {
+            return Hold::Rounds;
+        }
+        if !walk.paused() {
+            return Hold::Nothing;
+        }
+        match flow.place(&r.started.cell) {
+            Some(i) if walk.for_a_note(i, &r.started.because, Some(r.started.at)) => {
+                if walk.paused_by_its_failure(&r) {
+                    Hold::Retry
+                } else {
+                    Hold::Nothing
+                }
+            }
+            _ => Hold::Rounds,
+        }
+    })
 }
 
 /// Whether the work is paused: the latest of its pauses and lettings on is a pause.
@@ -969,8 +980,7 @@ pub fn lettings_on(records: &Records) -> Vec<&Pause> {
 /// The line for the runs of the cell that only ask for calls, as its latest run that finished was given it as its last
 /// round returned: none where the history gave none then, and the flow's limit of calls stands.
 pub fn calls_line(records: &Records, cell: &CellId) -> Option<CallsLine> {
-    let runs = Runs::of(records);
-    calls_line_in(&RunsRead::new(records, &runs), cell)
+    records.with_index(|index, _, _| calls_line_in(&RunsRead::new(records, index.runs()), cell))
 }
 
 /// The line for the runs of the cell that only ask for calls ([`calls_line`]), read through where the runs are.
@@ -994,35 +1004,77 @@ pub struct Streak {
 /// asked for nothing or dealt with something. A row the owner let the cell go on after, because it reached its limit,
 /// and one still going are not here: neither ended by itself.
 pub fn streaks(records: &Records) -> Vec<Streak> {
-    let index = Index::of(records);
-    let ix = Indexed::new(records, &index);
-    let mut found = Vec::new();
-    for cell in ix.cells() {
-        let lets = ix.lettings_go(cell);
-        let (mut count, mut after) = (0u32, 0usize);
-        for run in ix.finished_of(cell) {
-            // The runs that started after a letting go are counted apart from those before it, as the limit counts
-            // them.
-            let since = lets.partition_point(|at| *at < run.run.started.at);
-            if since != after {
-                (count, after) = (0, since);
+    streaks_after(records, None)
+}
+
+/// The rows of runs of [`streaks`] that a run finished after this place ended, the earliest first; every row, where
+/// no place is given. It reads the cells of the runs that finished after the place alone, and of each of them its
+/// runs from the last before the place that was no such run, so that what it reads grows with what finished since,
+/// not with the work's history. The records must hold their finishes in the order of their places from that place
+/// on, as the engine records them.
+pub fn streaks_after(records: &Records, after: Option<Seq>) -> Vec<Streak> {
+    records.with_index(|index, _, _| {
+        let ix = Indexed::new(records, index);
+        let later = |at: Seq| after.is_none_or(|after| at > after);
+        // The cells to read: every cell, or those of the runs that finished after the place.
+        let cells: Vec<&CellId> = match after {
+            None => ix.cells().collect(),
+            Some(_) => {
+                let mut cells: Vec<&CellId> = (records.finished.iter().rev())
+                    .take_while(|f| later(f.at))
+                    .filter_map(|f| ix.run(f.run))
+                    .map(|run| &run.started.cell)
+                    .collect();
+                cells.sort();
+                cells.dedup();
+                cells
             }
-            if asks_only(&ix, &run) {
-                count += 1;
-                continue;
+        };
+        let mut found = Vec::new();
+        for cell in cells {
+            let lets = ix.lettings_go(cell);
+            // The cell's runs that finished, back from the latest to the last before the place that was no such run,
+            // which ends whatever row came before it; then read in the order they finished, as the whole rows are.
+            let mut back: Vec<Fin<'_>> = Vec::new();
+            let mut stop: Option<Fin<'_>> = None;
+            for run in ix.finished_of(cell).rev() {
+                if !later(run.finish.at) && !asks_only(&ix, &run) {
+                    stop = Some(run);
+                    break;
+                }
+                back.push(run);
             }
-            if count > 0 {
-                found.push(Streak {
-                    cell: cell.clone(),
-                    runs: count,
-                    at: run.finish.at,
-                });
+            back.reverse();
+            // As the rows of the whole are counted from that run: none counted, in the stretch of lettings go its start
+            // is in; or from the first run of the cell.
+            let mut count = 0u32;
+            // default: with no such run before the place, the rows are counted from the cell's first run, in the first
+            // stretch of lettings go, as the whole rows are.
+            let mut stretch = stop.map_or(0, |run| lets.partition_point(|at| *at < run.run.started.at));
+            for run in back {
+                // The runs that started after a letting go are counted apart from those before it, as the limit counts
+                // them.
+                let since = lets.partition_point(|at| *at < run.run.started.at);
+                if since != stretch {
+                    (count, stretch) = (0, since);
+                }
+                if asks_only(&ix, &run) {
+                    count += 1;
+                    continue;
+                }
+                if count > 0 && later(run.finish.at) {
+                    found.push(Streak {
+                        cell: cell.clone(),
+                        runs: count,
+                        at: run.finish.at,
+                    });
+                }
+                count = 0;
             }
-            count = 0;
         }
-    }
-    found.sort_by_key(|s| s.at);
-    found
+        found.sort_by_key(|s| s.at);
+        found
+    })
 }
 
 /// The versions of a work's blocks with the meaning of each the walk reads, each worked out once and kept for the rest

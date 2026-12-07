@@ -83,7 +83,8 @@ fn time_round(w: &mut World) {
 /// whole history so far, so building it takes time in the square of the times round (50 took about a second).
 const TIMES: usize = 8;
 
-/// What the work decides after these last steps, and how many entries the walk read to decide it.
+/// What the work decides after these last steps, and how many entries were read to decide it: those the index kept
+/// with the records was brought up by, and those the walk read through it.
 fn decided_after(w: &World, last: fn(&mut World)) -> (Decision, u64) {
     let mut w = w.clone();
     last(&mut w);

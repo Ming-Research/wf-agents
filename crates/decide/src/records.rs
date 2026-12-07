@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::flow::{BlockId, CellId};
+use crate::index::KeptIndex;
 
 /// Whether a version holds nothing: it has no value, and its content is empty, or only whitespace. The engine records
 /// it as it writes a version, and the store works it out so for a version kept before it was recorded.
@@ -107,6 +108,12 @@ pub struct Records {
     /// the engine kept them have none, and read so.
     #[serde(default)]
     pub merge_settled: Vec<MergeSettled>,
+    /// The index of these records, kept with them between readings and brought up to them by the entries added since
+    /// ([`KeptIndex`]): no record. Records compare, print and serialize as though it were not there. Whatever changes
+    /// an entry of the records in place, but for adding entries, puts a new one here, as a reading of the records
+    /// through a later version of the flow does ([`crate::Reading::read`]).
+    #[serde(skip)]
+    pub index: KeptIndex,
 }
 
 impl Records {
@@ -197,6 +204,7 @@ impl Records {
             read_marks: kept(&self.read_marks, |e| e.at, place),
             merge_sent: kept(&self.merge_sent, |e| e.at, place),
             merge_settled: kept(&self.merge_settled, |e| e.at, place),
+            index: KeptIndex::default(),
         }
     }
 

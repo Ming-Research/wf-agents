@@ -16,6 +16,10 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 
+mod kept;
+
+pub use kept::KeptIndex;
+
 use crate::flow::{BlockId, CellId};
 use crate::questions;
 use crate::records::{
@@ -24,7 +28,7 @@ use crate::records::{
 };
 
 /// Where the entries of one work's records are.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Index {
     /// Where the runs are, and what became of each.
     runs: Runs,
@@ -46,7 +50,7 @@ pub(crate) struct Index {
 /// part of the index that says whether a run is open or under way, whether a cell has finished and where a work stands
 /// as a whole, and it is built alone ([`Runs::of`]) where nothing else is asked, so that a question about the runs
 /// reads only the five lists that answer it.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Runs {
     /// Every run any of the five lists names, by its name.
     runs: BTreeMap<RunId, RunAt>,
@@ -59,7 +63,7 @@ pub(crate) struct Runs {
 }
 
 /// Where the entries of one run that say what became of it are.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct RunAt {
     /// Its start: the last of the list that names it, which stands for the run.
     start: Option<usize>,
@@ -74,7 +78,7 @@ struct RunAt {
 }
 
 /// Where the entries of what one run asked and was given are.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct RunDid {
     /// Its halts, in the order of the list.
     halts: Vec<usize>,
@@ -85,7 +89,7 @@ struct RunDid {
 }
 
 /// The runs of one cell.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct CellRuns {
     /// Its runs, by the start that stands for each, in the order of those starts' places.
     runs: Vec<(Seq, RunId)>,
@@ -96,16 +100,16 @@ struct CellRuns {
 }
 
 /// What the index keeps of one cell beside its runs.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct CellAt {
     /// The places the owner let it go on at, in order.
     let_go: Vec<Seq>,
     /// The latest start of a run of it that finished and had a reason that goes forward.
     forward: Option<Seq>,
     /// Of each block, the latest version a run of it that finished dealing with the block was told of.
-    consumed: Vec<(BlockId, Seq)>,
+    consumed: BTreeMap<BlockId, Seq>,
     /// Of each block, the latest version a run of it that finished and was not abandoned was told of.
-    seen: Vec<(BlockId, Seq)>,
+    seen: BTreeMap<BlockId, Seq>,
     /// The halts its runs asked for as their returns were taken that no run of it that finished was given, by their
     /// positions, in the order of their places.
     owed: Vec<usize>,
@@ -115,7 +119,7 @@ struct CellAt {
 }
 
 /// A run of a cell that finished.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FinishAt {
     run: RunId,
     /// The position of its finish.
@@ -125,9 +129,11 @@ struct FinishAt {
 }
 
 /// The versions of one block.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct BlockAt {
-    /// Its number among the index's blocks.
+    /// Its number among the index's blocks: a number no other block of the index has, which a reading keeps what it
+    /// worked out of the block's versions by. An index built whole numbers its blocks in the order of their names, one
+    /// kept between readings in the order it met them.
     n: usize,
     /// Its versions, in the order of their places; at one place, a person's or the outside's before a run's.
     versions: Vec<VersionAt>,
@@ -135,14 +141,14 @@ struct BlockAt {
     person: Option<Seq>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct VersionAt {
     at: Seq,
     write: WriteAt,
 }
 
 /// Which entry wrote a version.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WriteAt {
     /// A person's or the outside's write, by its position.
     Written(usize),
@@ -151,12 +157,12 @@ enum WriteAt {
 }
 
 /// What the index keeps of one halt.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct HaltAt {
     /// Whether a halt of this name was made.
     halted: bool,
-    /// Whether it has a result.
-    done: bool,
+    /// Its first result, by its position, where it has one.
+    done: Option<usize>,
     /// Whether a holding of a call made it the engine's wait.
     waited: bool,
 }
@@ -242,8 +248,8 @@ impl Index {
             did.entry(c.run).or_default().halts.push(i);
             index.halts.entry(c.halt).or_default().halted = true;
         }
-        for d in &records.done {
-            index.halts.entry(d.halt).or_default().done = true;
+        for (i, d) in records.done.iter().enumerate() {
+            index.halts.entry(d.halt).or_default().done.get_or_insert(i);
         }
         for h in &records.held {
             index.halts.entry(h.wait).or_default().waited = true;
@@ -359,6 +365,42 @@ impl Index {
     }
 }
 
+impl Index {
+    /// Where the runs are, and what became of each.
+    pub(crate) fn runs(&self) -> &Runs {
+        &self.runs
+    }
+}
+
+/// Two indexes are alike where they find the same entries: what one keeps of a cell that it finds nothing of is no
+/// difference, as such a cell reads as one the index does not name.
+impl PartialEq for Index {
+    fn eq(&self, other: &Self) -> bool {
+        let named = |cells: &BTreeMap<CellId, CellAt>| -> Vec<(CellId, CellAt)> {
+            let nothing = CellAt::default();
+            (cells.iter())
+                .filter(|(_, cell)| **cell != nothing)
+                .map(|(id, cell)| (id.clone(), cell.clone()))
+                .collect()
+        };
+        self.runs == other.runs
+            && self.did == other.did
+            && named(&self.cells) == named(&other.cells)
+            && self.blocks == other.blocks
+            && self.halts == other.halts
+            && self.questions == other.questions
+            && self.pauses == other.pauses
+    }
+}
+
+/// The versions of two blocks are alike where they are the same versions with the same latest a person wrote, whatever
+/// number each index gave the block.
+impl PartialEq for BlockAt {
+    fn eq(&self, other: &Self) -> bool {
+        self.versions == other.versions && self.person == other.person
+    }
+}
+
 /// The block's entry, made where it has none. Its name is copied only then: the map's entry would take a copy of it for
 /// every version.
 fn block_mut<'i>(blocks: &'i mut BTreeMap<BlockId, BlockAt>, block: &BlockId) -> &'i mut BlockAt {
@@ -379,11 +421,14 @@ fn cell_mut<'i, T: Default>(cells: &'i mut BTreeMap<CellId, T>, cell: &CellId) -
     cells.get_mut(cell).expect("made above")
 }
 
-/// Raises the block's version in the list to this one, where it is later or the block has none.
-fn raise(versions: &mut Vec<(BlockId, Seq)>, block: &BlockId, version: Seq) {
-    match versions.iter_mut().find(|(b, _)| b == block) {
-        Some((_, v)) => *v = (*v).max(version),
-        None => versions.push((block.clone(), version)),
+/// Raises the block's version to this one, where it is later or the block has none. The block's name is copied only
+/// where it has none.
+fn raise(versions: &mut BTreeMap<BlockId, Seq>, block: &BlockId, version: Seq) {
+    match versions.get_mut(block) {
+        Some(v) => *v = (*v).max(version),
+        None => {
+            versions.insert(block.clone(), version);
+        }
     }
 }
 
@@ -651,15 +696,13 @@ impl<'a> Indexed<'a> {
     /// The latest version of the block a run of the cell that finished dealing with it was told of.
     pub(crate) fn consumed(&self, cell: &CellId, block: &BlockId) -> Option<Seq> {
         self.note();
-        let consumed = self.cell(cell).map(|c| &c.consumed)?;
-        consumed.iter().find(|(b, _)| b == block).map(|(_, v)| *v)
+        self.cell(cell)?.consumed.get(block).copied()
     }
 
     /// The latest version of the block a run of the cell that finished and was not abandoned was told of.
     pub(crate) fn seen(&self, cell: &CellId, block: &BlockId) -> Option<Seq> {
         self.note();
-        let seen = self.cell(cell).map(|c| &c.seen)?;
-        seen.iter().find(|(b, _)| b == block).map(|(_, v)| *v)
+        self.cell(cell)?.seen.get(block).copied()
     }
 
     /// The halts the cell's runs asked for as their returns were taken that no run of it that finished was given, in
@@ -690,7 +733,7 @@ impl<'a> Indexed<'a> {
     /// Whether the halt has a result.
     pub(crate) fn done(&self, halt: HaltId) -> bool {
         self.note();
-        self.index.halts.get(&halt).is_some_and(|h| h.done)
+        self.index.halts.get(&halt).is_some_and(|h| h.done.is_some())
     }
 
     /// One of the lists the index keeps of what the run asked and was given.

@@ -364,8 +364,10 @@ bound, which is all that a round is given, a new session is filled with and a lo
 passes out of it is kept in the store and read only when someone asks for what came earlier. The bounds of what a round
 is given are in the data's table above; the page's are in part 2.
 
-- The work's records: the engine reads a work's whole records each time it decides what runs next, which is a defect of
-  the engine, being mended by #724, which has a decision read only the records it uses.
+- The work's records: the engine reads a work's records through an index kept with them, which each reading brings up
+  by the entries added since and checks for those alone (decision
+  the-deciding-code-reads-the-records-through-a-kept-index). A copy of the records up to a past place, as what a round
+  was told as it began, is still indexed whole.
 - The run guard's history: what each round of the work adds to the history of the lines, and what the work spent in
   all, is worked out once as the round comes back and kept, not read again from every round at each step (decision
   a-rounds-history-is-worked-out-once-as-it-ends). What is kept grows by a few entries for each round, in memory, for as

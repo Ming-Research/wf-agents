@@ -43,6 +43,8 @@ impl Reading {
     /// Reads every entry of the records at a place before `at` as this reading names its cells and data; an entry at
     /// `at` or after was recorded as it reads.
     pub fn read(&self, records: &mut Records, at: Seq) {
+        // The entries are renamed in place: the index kept of them reads them anew.
+        records.index = crate::KeptIndex::default();
         if self.is_empty() {
             return;
         }
