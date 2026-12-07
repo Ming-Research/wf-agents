@@ -1200,7 +1200,7 @@ mod tests {
         show_part(page.summary.number, Part::Questions, &question_entries(page), from)
     }
 
-    use crate::talk::fixtures::{first_of, item, long_text, paused_for, record, texted, work};
+    use crate::talk::fixtures::{first_of, long_text, paused_for, record, texted, work};
     use crate::talk::said::SHOWN_TEXT;
 
     // `show` says the pause in its `Now` line with the reason as the owner gave it where it is within the bound, which the

@@ -119,7 +119,7 @@ fn an_item_not_begun_is_retitled_made_to_wait_cancelled_and_reopened_saying_why_
     assert!(
         engine
             .refuses(&["show", "4", "history", "--from", "1"])
-            .contains("use `--before TIME`")
+            .contains("use `--before-time TIME`")
     );
     assert!(
         history.contains(": cancelled, by the session architect, because \"Joined into item 1.\"\n"),
