@@ -851,6 +851,8 @@ impl Service {
             } => {
                 let now = self.now()?;
                 let todos = (self.driver.outside(now, &project, &source, &content)).map_err(Fault::Driver)?;
+                // A head of main said ends the main's not being read, whether or not a work grew by it.
+                self.main_looked |= source == driver::MAIN;
                 self.hand(now, todos)?;
             }
             Message::Sampled { stretch } => {
