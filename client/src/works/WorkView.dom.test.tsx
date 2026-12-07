@@ -131,7 +131,11 @@ function draw(element: ReactNode, source: Source): HTMLElement {
 }
 
 /// Draws the work as the fixtures give it, its item read, and counts how often what the owner did had it read again.
-async function drawWork(work: number | WorkPage, source = fixtureSource()) {
+async function drawWork(
+  work: number | WorkPage,
+  // A page drawn as it is given has its runs read whole from it, as the engine would give them.
+  source = fixtureSource(typeof work === 'number' ? {} : { loadRun: async (_work, run) => runPageOf(work as WorkPage, run) }),
+) {
   const acted = { times: 0 };
   const page = draw(
     <WorkScreen page={typeof work === 'number' ? fixtureWork(work) : work} onActed={() => (acted.times += 1)} />,
