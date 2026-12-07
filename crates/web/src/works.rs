@@ -6825,7 +6825,8 @@ pub(crate) mod tests {
         let parts = [
             ("lines/main.toml", ""),
             ("blocks/request.toml", "from = \"owner\"\n"),
-            ("blocks/text.toml", ""),
+            // What it writes is read by no cell, as an architect's notes are: shown to the owner.
+            ("blocks/text.toml", "shown = true\n"),
         ];
         let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
                      watches = [\"request\"]\noutputs = [\"text\"]\n[kinds]\nrequest = \"last_and_latest\"\n";
