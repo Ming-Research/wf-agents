@@ -1,10 +1,11 @@
 // The page the engine serves now, against the one running in this tab: a page left open across an install of the engine
 // would read answers its code does not know, such as a state it has no words for or a history given by part, so it is
-// read again where the engine serves another. The engine names the page's code by the entry module `index.html` loads,
-// a file named by its content, which changes exactly when the code does: a page whose code is the same knows every
-// answer the one served would. What the owner typed and where the item's window stands are kept as the page keeps them
-// at any reload: each box writes what it holds at each change (principle typed-words-are-kept), and the window writes
-// its place in the history record as the page is left (decision the-windows-place-is-kept-in-the-history-record).
+// read again where the engine serves another (decision a-page-left-open-across-an-install-reloads-itself). The engine
+// names the page's code by the entry module `index.html` loads, a file named by its content, which changes exactly when
+// the code does: a page whose code is the same knows every answer the one served would. What the owner typed and where
+// the item's window stands are kept as the page keeps them at any reload: each box writes what it holds at each change
+// (principle typed-words-are-kept), and the window writes its place in the history record as the page is left
+// (decision the-windows-place-is-kept-in-the-history-record).
 
 /// The key under which the tab keeps the entry it was read again for last.
 const RELOADED_FOR = 'wf-agents.reloaded-for';
