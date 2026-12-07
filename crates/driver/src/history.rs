@@ -1623,7 +1623,7 @@ mod tests {
 
     /// Catches the tally up with the work on the version of the flow named `version`, cells read as `now` reads them,
     /// and holds it to the reading of the whole.
-    fn agrees(tally: &mut Tally, work: &Work, (version, now): (&str, &dyn Fn(&CellId) -> Option<CellId>), what: &str) {
+    fn agrees(tally: &mut Tally, work: &Work, version: &str, now: &dyn Fn(&CellId) -> Option<CellId>, what: &str) {
         tally.catch_up(
             (Some(version), work.readings.len()),
             work,
@@ -1710,7 +1710,7 @@ mod tests {
         let mut tally = Tally::default();
         for (n, step) in grown_steps().iter().enumerate() {
             step(&mut grown);
-            agrees(&mut tally, &grown.work, ("1", &now), &format!("after step {n}"));
+            agrees(&mut tally, &grown.work, "1", &now, &format!("after step {n}"));
         }
         assert!(
             tally.samples().iter().filter_map(|s| s.before).count() >= 3,
@@ -1720,7 +1720,7 @@ mod tests {
         assert!(tally.unpriced(), "a round whose cost is not known");
         // On another version a cell the flow installed lacks is the flow's alone: the tally starts over.
         let renamed = |cell: &CellId| (cell.as_str() != "plan").then(|| cell.clone());
-        agrees(&mut tally, &grown.work, ("2", &renamed), "on another version");
+        agrees(&mut tally, &grown.work, "2", &renamed, "on another version");
         // The records read through a reading that renames a cell before a place: the tally starts over.
         let reading = decide::Reading {
             cells: BTreeMap::from([(CellId::from("plan"), CellId::from("review"))]),
@@ -1728,7 +1728,7 @@ mod tests {
         };
         grown.work.read(decide::Seq(grown.place + 1), reading);
         assert_eq!(grown.work.readings.len(), 1, "a reading that renames is kept");
-        agrees(&mut tally, &grown.work, ("2", &renamed), "read through a reading");
+        agrees(&mut tally, &grown.work, "2", &renamed, "read through a reading");
     }
 
     // Records the engine does not write, and records the walk holds at fault, are read as the reading of the whole reads
@@ -1739,7 +1739,7 @@ mod tests {
         let now = |cell: &CellId| Some(cell.clone());
         let mut grown = Grown::default();
         let mut tally = Tally::default();
-        let mut check = |grown: &Grown, what: &str| agrees(&mut tally, &grown.work, ("1", &now), what);
+        let mut check = |grown: &Grown, what: &str| agrees(&mut tally, &grown.work, "1", &now, what);
         grown.start(1, "plan");
         grown.round(1, "opus", Some(measures(3, 500, 2_000)));
         grown.back(1, Some(spent_of(10_000, Some(2_500))), Some(back_of(true)));
