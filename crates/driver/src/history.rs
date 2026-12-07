@@ -785,7 +785,7 @@ impl Tally {
     }
 
     /// Where the round of this number of the run came back.
-    pub(crate) fn returned_at(&self, run: RunId, number: usize) -> Option<decide::Seq> {
+    pub fn returned_at(&self, run: RunId, number: usize) -> Option<decide::Seq> {
         self.returns.get(&run)?.get(number.checked_sub(1)?).copied()
     }
 
