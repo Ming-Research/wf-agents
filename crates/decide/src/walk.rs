@@ -1070,22 +1070,44 @@ pub fn engine_hold(records: &Records) -> Option<&Pause> {
 /// (the first, of a work added paused). Start all, or the owner's switch of a work paused in a batch, lets on a pause of
 /// every work going on, which is no letting on of this work as it stood: a stop of every work and the start after it
 /// change nothing of what it failed, spent or waited (principle keep-what-was-paid-for).
+/// Read in the order of their places through the index kept of the records, with no sort.
 pub fn lettings_on(records: &Records) -> Vec<&Pause> {
-    let mut all: Vec<&Pause> = records.pauses.iter().collect();
-    all.sort_by_key(|p| p.at);
-    let mut lifted: Option<&Pause> = None;
-    let mut own = Vec::new();
-    for pause in all {
-        if pause.paused {
-            lifted = Some(pause);
-        } else {
-            if lifted.is_none_or(|lifted| lifted.batch.is_none()) {
-                own.push(pause);
+    records.with_index(|index, _, _| {
+        let mut lifted: Option<&Pause> = None;
+        let mut own = Vec::new();
+        for pause in index.pauses().iter().map(|&i| &records.pauses[i]) {
+            if pause.paused {
+                lifted = Some(pause);
+            } else {
+                if lifted.is_none_or(|lifted| lifted.batch.is_none()) {
+                    own.push(pause);
+                }
+                lifted = None;
             }
-            lifted = None;
         }
-    }
-    own
+        own
+    })
+}
+
+/// The latest of the work's own lettings on ([`lettings_on`]): read back from the latest pause through the index kept of
+/// the records, past the lettings on of batches, so that what it reads does not grow with the work's pauses. A letting
+/// on lifts the pause just before it, where that is one.
+pub fn latest_letting_on(records: &Records) -> Option<&Pause> {
+    let latest = records.with_index(|index, _, _| {
+        let in_order = index.pauses();
+        (0..in_order.len())
+            .rev()
+            .find(|&k| {
+                let pause = &records.pauses[in_order[k]];
+                let lifted = k
+                    .checked_sub(1)
+                    .map(|j| &records.pauses[in_order[j]])
+                    .filter(|p| p.paused);
+                !pause.paused && lifted.is_none_or(|lifted| lifted.batch.is_none())
+            })
+            .map(|k| in_order[k])
+    })?;
+    Some(&records.pauses[latest])
 }
 
 /// The line for the runs of the cell that only ask for calls, as its latest run that finished was given it as its last

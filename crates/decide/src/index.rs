@@ -538,6 +538,11 @@ impl Index {
         &self.pauses
     }
 
+    /// Where the entries of each question are, by its name.
+    pub(crate) fn question_entries(&self) -> impl Iterator<Item = &questions::Entries> {
+        self.questions.values()
+    }
+
     /// Whether the records can be read as they stood before a place through this index ([`Index::orderly`]).
     pub(crate) fn orderly(&self) -> bool {
         self.orderly
