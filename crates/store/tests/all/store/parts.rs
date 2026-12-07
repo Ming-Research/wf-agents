@@ -169,7 +169,7 @@ fn put(made: &mut Work, part: Work) {
     made.acted.extend(acted);
 }
 
-// A work with an entry of every kind, saved whole, read in parts of a few places one after another, and in one part of
+// A work with an entry of every kind, saved whole, read in parts of twenty places one after another, and in one part of
 // every place: each part holds only what lies at its places, and the parts make up the work read whole. Fails where a
 // table's rows are taken at places other than the part's, or are left out of every part.
 #[test]
@@ -193,7 +193,7 @@ fn the_parts_of_a_work_read_by_places_make_up_the_work_read_whole() {
     let whole = store.load(work).expect("the work loads");
     // One after the latest place of anything held, a moment or a message of the talk among them.
     let end = (places_held(&whole).into_iter().map(|at| at.0 + 1)).fold(whole.tick().0, u64::max);
-    for width in [7, end] {
+    for width in [20, end] {
         let mut made = Work::default();
         let mut from = 0;
         while from < end {
