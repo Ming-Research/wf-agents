@@ -321,10 +321,11 @@ fn at_limit(
 /// each session with leaves no room for its work, and the line goes round, beginning session after session. A turn of
 /// work is a run of a cell of the line that is not its load (a cell given a block of [`SESSION`], as [`at_limit`] finds
 /// it), with all its rounds, those tried again or sent back among them; a run started for the results of the calls an
-/// earlier run asked for goes on with that run's turn, whatever else is new to it. A fault of the line, which needs no
-/// threshold. `session` is the looped session's number, `turns` its turns of work after its load, `loaded` the context
-/// it held once its load ended, as the latest try of the load's latest round told it (the first call of a later try
-/// already holds the earlier tries' turns), none where it did not tell one, and `limit` the line's limit.
+/// earlier run asked for goes on with that run's turn, unless it takes in a version of a block later than the one that
+/// run was told of ([`goes_on`]). A fault of the line, which needs no threshold. `session` is the looped session's
+/// number, `turns` its turns of work after its load, `loaded` the context it held once its load ended, as the latest
+/// try of the load's latest round told it (the first call of a later try already holds the earlier tries' turns), none
+/// where it did not tell one, and `limit` the line's limit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Looped {
     pub line: String,
@@ -341,12 +342,37 @@ fn loads(flow: &Compiled, cell: &CellId) -> bool {
         .any(|b| b.readers.cells.contains(cell))
 }
 
-/// Whether the run was started for the results of the calls its cell's earlier runs asked for: it goes on with the
-/// turn they began. What started the run that asked is new to the cell until a run of it finishes dealing with it, so
-/// the run given the results is started for that too, beside the results.
-fn for_results(work: &Work, run: RunId) -> bool {
-    (work.records.started_of(run))
-        .is_some_and(|started| (started.because.iter()).any(|cause| matches!(cause, Cause::Results { .. })))
+/// Whether the run goes on with the turn of the run of its cell that asked for calls: it was started for their results,
+/// and no block that runs its cell, of those it was started for, had a version later than the one the run that asked
+/// was told of. What started the run that asked is new to the cell until a run of it finishes dealing with it, so the
+/// walk starts the run given the results for that as well, beside the results; a version written since, such as a new
+/// entry of what happened, is new work, and the run that takes it in begins a turn of its own. Of several runs that
+/// asked for the calls, the last to ask is the one compared.
+fn goes_on(work: &Work, run: RunId) -> bool {
+    let r = &work.records;
+    let Some(started) = r.started_of(run) else {
+        return false;
+    };
+    let Some(halts) = (started.because.iter()).find_map(|cause| match cause {
+        Cause::Results { halts } => Some(halts),
+        _ => None,
+    }) else {
+        return false;
+    };
+    // The calls were made before the run started, and the halts are in the order of their places: the one asked last
+    // is found first from there back.
+    let made = r.halted.partition_point(|halted| halted.at < started.at);
+    let Some(asked) = (r.halted[..made].iter().rev()).find(|halted| halts.contains(&halted.halt)) else {
+        return false;
+    };
+    (started.because.iter()).all(|cause| match cause {
+        Cause::Changed { block, .. } => {
+            // default: a block the run's start names no version of was told of none.
+            let from = started.basis.get(block).copied().flatten();
+            from <= r.run_told(asked.run, block)
+        }
+        Cause::NoRecord | Cause::Results { .. } => true,
+    })
 }
 
 /// The looped session ([`Looped`]) that each line's latest session with an id of its own ended, where it ended one:
@@ -377,7 +403,7 @@ pub fn looped(flow: &Compiled, work: &Work, tally: &Tally) -> Vec<Looped> {
             }
             if loads(flow, cell) {
                 load.get_or_insert((round.run, round.at));
-            } else if !turns.contains(&round.run) && !for_results(work, round.run) {
+            } else if !turns.contains(&round.run) && !goes_on(work, round.run) {
                 turns.push(round.run);
                 if turns.len() > 1 {
                     break;
