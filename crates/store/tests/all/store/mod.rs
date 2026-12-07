@@ -996,6 +996,7 @@ impl Building {
         self.w.records.returned.push(Returned {
             run,
             at,
+            guarded: false,
             calls_line: None,
         });
     }

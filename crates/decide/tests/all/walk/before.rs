@@ -40,11 +40,13 @@ pub(super) fn every_kind() -> Records {
             Returned {
                 run: a,
                 at: Seq(4),
+                guarded: false,
                 calls_line: None,
             },
             Returned {
                 run: a,
                 at: Seq(10),
+                guarded: false,
                 calls_line: None,
             },
         ],

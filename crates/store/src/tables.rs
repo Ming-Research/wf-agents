@@ -182,7 +182,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     r.returned = rows(
         db,
         &part.of(
-            "SELECT at, run, calls_allowed, calls_samples, calls_whole_flow FROM returned WHERE work = ?1 ORDER BY at",
+            "SELECT at, run, calls_allowed, calls_samples, calls_whole_flow, guarded FROM returned WHERE work = ?1 \
+             ORDER BY at",
             End::at("returned"),
         ),
         w,
@@ -193,6 +194,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             Ok(Returned {
                 at: Seq(row.get(0)?),
                 run: RunId(row.get(1)?),
+                guarded: row.get(5)?,
                 calls_line: match (allowed, samples, whole_flow) {
                     (Some(allowed), Some(samples), Some(whole_flow)) => Some(CallsLine {
                         allowed,
@@ -1495,15 +1497,16 @@ pub(crate) fn save(
     for e in returned {
         execute(
             db,
-            "INSERT INTO returned (work, at, run, calls_allowed, calls_samples, calls_whole_flow) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO returned (work, at, run, calls_allowed, calls_samples, calls_whole_flow, guarded) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 w,
                 e.at.0,
                 e.run.0,
                 e.calls_line.map(|l| l.allowed),
                 e.calls_line.map(|l| l.samples),
-                e.calls_line.map(|l| l.whole_flow)
+                e.calls_line.map(|l| l.whole_flow),
+                e.guarded
             ],
         )?;
     }

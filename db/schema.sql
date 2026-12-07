@@ -173,7 +173,9 @@ CREATE TABLE rounds (
 -- round ended, for the most runs in a row of the cell, each asking for calls and dealing with nothing, that are usual,
 -- at least one: the cell waits for the owner at the first run past it. `calls_samples` is how many such rows of runs
 -- gave it, and `calls_whole_flow` is 1 where they are those of every cell of the flow and 0 where they are the cell's
--- own. All three are null where the history gave no line, and the flow's limit of calls stands.
+-- own. All three are null where the history gave no line, and the flow's limit of calls stands. `guarded` is 1 where
+-- the run guard stopped the round, which the walk reads to abandon the run of a work that never ends whose round it
+-- stopped twice.
 CREATE TABLE returned (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -182,6 +184,7 @@ CREATE TABLE returned (
     calls_samples INTEGER CHECK ((calls_samples IS NULL) = (calls_allowed IS NULL)),
     calls_whole_flow INTEGER CHECK ((calls_whole_flow IS NULL) = (calls_allowed IS NULL)
         AND (calls_whole_flow IS NULL OR calls_whole_flow IN (0, 1))),
+    guarded INTEGER NOT NULL DEFAULT 0 CHECK (guarded IN (0, 1)),
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );

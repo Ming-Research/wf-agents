@@ -1175,6 +1175,7 @@ mod tests {
         let returned = |run, at| Returned {
             run: RunId(run),
             at: Seq(at),
+            guarded: false,
             calls_line: None,
         };
         work.records.rounds = vec![round(1, 1), round(2, 2)];
@@ -1236,6 +1237,7 @@ mod tests {
         work.records.returned.push(decide::Returned {
             run: RunId(2),
             at: Seq(4),
+            guarded: false,
             calls_line: None,
         });
         assert_eq!(work.run_under_way(&cell("merge")), None, "the round has ended");

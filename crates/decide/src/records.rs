@@ -346,6 +346,11 @@ pub struct Returned {
     /// (principle `the-past-as-it-ran`). Records kept before the engine kept it have none, and read so.
     #[serde(default)]
     pub calls_line: Option<CallsLine>,
+    /// Whether the run guard stopped the round: what the walk reads, from the records alone, to abandon the run of a
+    /// work that never ends whose round it stopped twice ([`crate::Abandoning::Guarded`]). Records kept before the
+    /// engine kept it have none, and read so.
+    #[serde(default)]
+    pub guarded: bool,
 }
 
 /// How many of a cell's runs in a row may each ask for calls and deal with nothing, as the history of the cell, or of

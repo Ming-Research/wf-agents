@@ -484,7 +484,11 @@ over the last 24 hours: the amount alone, in the warning colour where it is past
 over each of its own past days, back four weeks, and plain while fewer than the 19 whole past days a line needs have
 passed: the first warning can come 20 days after the architect was added, its 19 past days and the last 24 hours (decision
 a-work-that-never-ends-is-held-to-no-budget). A line is drawn unless the architect spent nothing on nearly every one of
-those days. The architect has no budget, and waits for none of its spend or its time.
+those days. The architect has no budget, and waits for none of its spend or its time. Nor does it wait where the run
+guard stops a round of its run twice: the run is abandoned, and what it was given is new to its cell again, for a run
+whose first round begins a session of its own. Only the third run of a cell in a row so stopped, with no run of the
+cell finished and no letting on between, pauses the architect, as the guard pauses any work, and once the owner lets it
+on its round runs past the guard (decision a-never-ending-works-run-the-guard-stops-twice-is-abandoned).
 
 ### The other items' windows
 

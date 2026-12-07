@@ -435,6 +435,7 @@ mod tests {
         work.records.returned.push(Returned {
             run,
             at: Seq(4),
+            guarded: false,
             calls_line: None,
         });
         assert!(!line_busy(&flow, &work, "main"), "its round has ended");

@@ -1509,6 +1509,7 @@ mod tests {
             self.work.records.returned.push(decide::Returned {
                 run,
                 at: place,
+                guarded: false,
                 calls_line: None,
             });
             if let Some(back) = back {
@@ -2077,12 +2078,14 @@ mod tests {
         growing.work.records.returned.push(decide::Returned {
             run,
             at,
+            guarded: false,
             calls_line: None,
         });
         let at = growing.place(1_003);
         growing.work.records.returned.push(decide::Returned {
             run,
             at,
+            guarded: false,
             calls_line: None,
         });
         caught_up(&growing.work, "an end before its round began");

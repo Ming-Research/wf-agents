@@ -225,6 +225,7 @@ fn the_check_of_the_entries_added_finds_what_the_whole_check_finds_at_every_plac
             w.records.returned.push(Returned {
                 run,
                 at,
+                guarded: false,
                 calls_line: None,
             });
         }),

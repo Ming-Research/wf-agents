@@ -952,6 +952,17 @@ impl<'a> RunsRead<'a> {
         let read = &returns[..self.read_of(returns, |&i| self.records.returned[i].at)];
         read.iter().map(|&i| &self.records.returned[i]).max_by_key(|r| r.at)
     }
+
+    /// The run's returns, from the latest back, in the order of the list.
+    pub(crate) fn returns_back(&self, run: RunId) -> impl Iterator<Item = &'a Returned> + '_ {
+        // default: a run no return names has none to read back.
+        let returns: &'a [usize] = self.run_at(run).map_or(&[][..], |at| at.returns.as_slice());
+        let read = &returns[..self.read_of(returns, |&i| self.records.returned[i].at)];
+        read.iter().rev().map(|&i| {
+            self.note();
+            &self.records.returned[i]
+        })
+    }
 }
 
 /// The records with their index: what the walk reads them through. It reads the runs as [`RunsRead`] does, through the

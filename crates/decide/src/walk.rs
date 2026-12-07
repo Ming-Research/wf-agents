@@ -56,7 +56,8 @@ use std::collections::BTreeMap;
 use crate::flow::{BlockId, Cell, CellId, Condition, Flow, Test, TestKind, TestName};
 use crate::index::{Fin, Index, Indexed, Raw, RunView, RunsRead, Versions};
 use crate::records::{
-    CallsLine, Cause, Finished, HaltId, Halted, Outsider, Pause, Pauser, RecordFault, Records, RunId, Seq, Who, Write,
+    CallsLine, Cause, Finished, HaltId, Halted, Outsider, Pause, Pauser, RecordFault, Records, Returned, RunId, Seq,
+    Who, Write,
 };
 use crate::room::{Room, TurnWait};
 use crate::run::{Asked, Hold, Standing, Told};
@@ -179,6 +180,9 @@ pub enum Abandoning {
     /// document `data-and-context`, 35). A round cannot be told where its cell is an act of the engine's, which has
     /// nothing to hand in, or one that ends the work, whose finish would end it with no later run.
     Stopped { cell: CellId, block: BlockId },
+    /// Its work never ends, and the run guard stopped its round twice, the second time in a new session: what it was
+    /// given stays new to its cell, for a run in a new session, and the work goes on ([`guard_abandons`]).
+    Guarded,
 }
 
 /// What a work waits for.
@@ -419,6 +423,17 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
                 cell: run.started.cell.clone(),
                 run: run.started.run,
                 because: Abandoning::NoLongerApplies,
+            };
+        }
+    }
+    // A run at rest of a work that never ends, whose round the run guard stopped twice, is abandoned, unconsumed, so that
+    // its cell runs again in a new session and the work goes on, as a paused architect would stop the project.
+    for run in ix.open().filter(|r| r.at_rest()) {
+        if guard_abandons_in(flow, ix, run.started.run) {
+            return Decision::Abandon {
+                cell: run.started.cell.clone(),
+                run: run.started.run,
+                because: Abandoning::Guarded,
             };
         }
     }
@@ -1064,6 +1079,64 @@ pub fn engine_hold(records: &Records) -> Option<&Pause> {
         since.find(|&i| records.pauses[i].by == Pauser::Engine)
     })?;
     Some(&records.pauses[held])
+}
+
+/// Whether the walk abandons the run because the run guard stopped its round twice ([`Abandoning::Guarded`]): its work's
+/// flow has no cell that ends it; its last two rounds ended stopped by the guard, both after the work's latest own letting
+/// on; and fewer than two runs of its cell just before it were so abandoned, with no run of the cell finished between.
+/// At the third such run in a row the work pauses instead, as any work whose round the guard stopped twice does. The
+/// engine reads it as the round fails, and pauses the work only where the walk does not abandon the run, so that the
+/// two agree (decision a-never-ending-works-run-the-guard-stops-twice-is-abandoned). Read through the index kept of the
+/// records: the run's last two returns, the pauses back to the latest own letting on, and the cell's runs back to the
+/// first not so abandoned.
+pub fn guard_abandons(flow: &Flow, records: &Records, run: RunId) -> bool {
+    records.with_index(|index, _, _| guard_abandons_in(flow, &Indexed::new(records, index), run))
+}
+
+/// [`guard_abandons`], read through the records' index.
+fn guard_abandons_in(flow: &Flow, ix: &Indexed<'_>, run: RunId) -> bool {
+    if !flow.ending().is_empty() {
+        return false;
+    }
+    // The latest of the work's own lettings on: one that lifts a pause written in no batch, or that lifts none.
+    let let_on = {
+        let mut back = ix.pauses_back().peekable();
+        let mut found = None;
+        while let Some(pause) = back.next() {
+            let lifted = back.peek().filter(|p| p.paused);
+            if !pause.paused && lifted.is_none_or(|lifted| lifted.batch.is_none()) {
+                found = Some(pause.at);
+                break;
+            }
+        }
+        found
+    };
+    let guarded_twice = |run: RunId| {
+        let since = |r: &Returned| r.guarded && let_on.is_none_or(|at| r.at > at);
+        let mut back = ix.returns_back(run);
+        matches!((back.next(), back.next()), (Some(last), Some(before)) if since(last) && since(before))
+    };
+    if !guarded_twice(run) {
+        return false;
+    }
+    // default: a run the records do not name is none the walk abandons.
+    let Some(this) = ix.run(run) else {
+        return false;
+    };
+    let before = (ix.runs_of(&this.started.cell).rev())
+        .skip_while(|r| r.started.run != run)
+        .skip(1);
+    let mut in_a_row = 0;
+    for earlier in before {
+        if earlier.finished.is_some() || !earlier.abandoned || !guarded_twice(earlier.started.run) {
+            break;
+        }
+        in_a_row += 1;
+        if in_a_row == 2 {
+            break;
+        }
+    }
+    in_a_row < 2
 }
 
 /// The lettings on of the work's own pauses: each letting on that lifts a pause not written in a batch, or that lifts none

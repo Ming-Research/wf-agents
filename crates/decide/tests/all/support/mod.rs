@@ -333,6 +333,7 @@ impl World {
         self.records.returned.push(Returned {
             run,
             at,
+            guarded: false,
             calls_line: None,
         });
     }
@@ -420,6 +421,7 @@ impl World {
             self.records.returned.push(Returned {
                 run,
                 at,
+                guarded: false,
                 calls_line: None,
             });
         }
@@ -532,6 +534,7 @@ impl World {
         self.records.returned.push(Returned {
             run,
             at,
+            guarded: false,
             calls_line: None,
         });
     }

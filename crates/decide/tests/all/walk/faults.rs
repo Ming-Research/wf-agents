@@ -90,6 +90,7 @@ fn more_rounds_ended_than_began_is_a_fault() {
     w.records.returned.push(Returned {
         run,
         at,
+        guarded: false,
         calls_line: None,
     });
     assert_eq!(w.decide(), Decision::Fault(RecordFault::ReturnedWithoutRound(run)));

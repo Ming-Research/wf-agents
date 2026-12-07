@@ -52,7 +52,7 @@ pub use view::{
 };
 pub use walk::{
     Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, calls_line, decide,
-    decide_and_count, decide_in, ended, ended_at, engine_hold, hold, hold_in, judges, keeping, latest_pause,
-    lettings_on, new_to, owed, pause, paused, reached, skipped, stopping, streaks, streaks_after, stuck_blocks, told,
-    told_and_count, told_before,
+    decide_and_count, decide_in, ended, ended_at, engine_hold, guard_abandons, hold, hold_in, judges, keeping,
+    latest_pause, lettings_on, new_to, owed, pause, paused, reached, skipped, stopping, streaks, streaks_after,
+    stuck_blocks, told, told_and_count, told_before,
 };

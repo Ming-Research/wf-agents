@@ -1608,6 +1608,7 @@ mod tests {
                 work.records.returned.push(decide::Returned {
                     run,
                     at: decide::Seq(place + 2),
+                    guarded: false,
                     calls_line: None,
                 });
                 moment(place + 2, began + took);
@@ -1671,6 +1672,7 @@ mod tests {
             work.records.returned.push(decide::Returned {
                 run,
                 at: at(returned),
+                guarded: false,
                 calls_line: None,
             });
             for (place, time) in [(round, began), (returned, ended)] {
@@ -2020,6 +2022,7 @@ mod tests {
             self.work.records.returned.push(decide::Returned {
                 run,
                 at,
+                guarded: false,
                 calls_line: None,
             });
             let number = self.work.records.returned.iter().filter(|r| r.run == run).count();
@@ -2431,6 +2434,7 @@ mod tests {
         grown.work.records.returned.push(decide::Returned {
             run: RunId(7),
             at: back,
+            guarded: false,
             calls_line: None,
         });
         grown.work.spent.insert((RunId(7), 3), spent_of(3_000, Some(1_300)));

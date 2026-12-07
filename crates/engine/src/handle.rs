@@ -182,6 +182,14 @@ pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Taken, event: 
     let taken = now;
     let from = work.tick();
     let releasing = release(Some(end), work).is_some();
+    // Whether the run guard stopped the round, where the event ends one.
+    let guarded = matches!(
+        event,
+        Event::Failed {
+            failure: Failure::Guarded,
+            ..
+        }
+    );
     match event {
         // A call of a work that has ended is withdrawn, and is not held.
         Event::Held { .. } => {}
@@ -199,6 +207,7 @@ pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Taken, event: 
             work.records.returned.push(Returned {
                 run,
                 at,
+                guarded,
                 calls_line: None,
             });
             let number = ended(work, run);
@@ -642,6 +651,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             work.records.returned.push(Returned {
                 run,
                 at,
+                guarded: false,
                 calls_line: came.calls_line,
             });
             let number = ended(work, run);
@@ -701,6 +711,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             work.records.returned.push(Returned {
                 run,
                 at,
+                guarded: failure == Failure::Guarded,
                 calls_line: None,
             });
             let number = ended(work, run);
@@ -718,7 +729,12 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 );
                 // default: told is none only for a run never started, which a round under way rules out.
                 let told = told(&flow.flow, &work.records, run).unwrap_or_default();
-                if let Some(pausing) = run::pausing(&log(flow, work, run, &told)) {
+                // A run of a work that never ends whose round the run guard stopped twice is abandoned by the walk, and
+                // the work goes on, but where two runs of its cell were so abandoned just before it (decision
+                // a-never-ending-works-run-the-guard-stops-twice-is-abandoned).
+                let pausing = run::pausing(&log(flow, work, run, &told))
+                    .filter(|p| *p != Pausing::GuardedAgain || !decide::guard_abandons(&flow.flow, &work.records, run));
+                if let Some(pausing) = pausing {
                     let at = work.tick();
                     work.records.pauses.push(Pause {
                         paused: true,
@@ -2162,6 +2178,7 @@ mod tests {
         work.records.returned.push(Returned {
             run: RUN,
             at: Seq(3),
+            guarded: false,
             calls_line: None,
         });
         let before = work.clone();
@@ -2185,6 +2202,7 @@ mod tests {
         work.records.returned.push(Returned {
             run: RUN,
             at: Seq(3),
+            guarded: false,
             calls_line: None,
         });
         work.moments.push(Moment {
