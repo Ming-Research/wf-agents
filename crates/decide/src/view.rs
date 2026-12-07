@@ -276,6 +276,26 @@ pub fn version_places(records: &Records, block: &BlockId, before: Option<Seq>) -
     places
 }
 
+/// The number of the block's version written at this place, as [`Records::number`] gives it, found by halving the
+/// versions the index kept of the records holds of the block, with no reading of every entry: none where no version of
+/// the block was written there. Built with debug assertions, as the tests are, it is held to what `Records::number`
+/// gives.
+pub fn version_number(records: &Records, block: &BlockId, at: Seq) -> Option<u64> {
+    let number = records.with_index(|index, _, _| {
+        let versions = index.version_places(block, None);
+        // default: a place no version of the block was written at has no number, as `Records::number` says.
+        versions.binary_search_by_key(&at, |v| v.at).ok().map(|i| i as u64 + 1)
+    });
+    if cfg!(debug_assertions) {
+        assert!(
+            number == records.number([block], at),
+            "the number of {block}'s version at {}",
+            at.0
+        );
+    }
+    number
+}
+
 /// The place of the block's latest version, as the records stand or, where a place is given, of those written before
 /// it ([`version_places`]), found with no copy of the records and no reading of its earlier versions.
 pub fn latest_version(records: &Records, block: &BlockId, before: Option<Seq>) -> Option<Seq> {

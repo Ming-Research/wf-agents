@@ -41,7 +41,6 @@ use service::{Levels, Projects};
 use store::{ItemNumber, WorkNumber};
 use work::{
     Ask as AskOf, Back as BackOf, Fill as FillOf, Given as GivenOf, Halt as HaltOf, Stretch, Time, Went, Why, Work,
-    sessions,
 };
 
 use crate::view::{Flow, OutlineView};
@@ -4117,7 +4116,9 @@ impl WorkPage {
             .collect::<Result<_, Broken>>()?;
         let judged = driver.judged(Some(number), now);
         let misses = |runs: &[(RunId, usize)]| driver.misses_of(number, runs);
-        let StepsPart { steps, earlier } = history(kept, &view.blocks, cut, &misses, &judged)?;
+        let tally = (driver.tally(number))
+            .ok_or_else(|| Broken(format!("the driver shows {number} and has no tally of it")))?;
+        let StepsPart { steps, earlier } = history(kept, tally, &view.blocks, cut, &misses, &judged)?;
         // A work that ended is drawn from its outline alone, which no later flow changes; and no cell of it takes the
         // owner's words.
         let ended = matches!(view.decision, Decision::Ended(_));
@@ -4318,7 +4319,9 @@ impl StepsPart {
         let cut = before.map_or(Cut::Latest, Cut::Before);
         let judged = driver.judged(Some(number), now);
         let misses = |runs: &[(RunId, usize)]| driver.misses_of(number, runs);
-        history(kept, &blocks, cut, &misses, &judged).map(Some)
+        let tally = (driver.tally(number))
+            .ok_or_else(|| Broken(format!("the driver shows {number} and has no tally of it")))?;
+        history(kept, tally, &blocks, cut, &misses, &judged).map(Some)
     }
 }
 
@@ -4355,28 +4358,32 @@ impl RunPage {
             .ok_or_else(|| Broken(format!("the driver shows {number} and has no versions of it")))?;
         let judged = driver.judged(Some(number), now);
         let misses = |runs: &[(RunId, usize)]| driver.misses_of(number, runs);
-        RunPage::in_work(kept, &blocks, RunId(run), &misses, &judged)
+        let tally = (driver.tally(number))
+            .ok_or_else(|| Broken(format!("the driver shows {number} and has no tally of it")))?;
+        RunPage::in_work(kept, tally, &blocks, RunId(run), &misses, &judged)
     }
 
     /// The run of the work kept, whose blocks have these versions, with the misses of its rounds as `misses` gives them
     /// and its rounds and calls as judged; none where the work has no such run.
     fn in_work(
         kept: Kept<'_>,
+        tally: &Tally,
         blocks: &Versions,
         run: RunId,
         misses: &MissesOf<'_>,
         judged: &driver::judged::Judged,
     ) -> Result<Option<RunPage>, Broken> {
         let work = kept.work;
-        let Some(started) = work.records.started.iter().find(|started| started.run == run) else {
+        let Some(&started) = tally.detail().started.get(&run) else {
             return Ok(None);
         };
-        let read = (of_runs(work, &BTreeSet::from([run])).remove(&run))
+        let started = &work.records.started[started];
+        let read = (of_runs(work, tally, &BTreeSet::from([run])).remove(&run))
             .ok_or_else(|| Broken(format!("the records of run {} were not read", run.0)))?;
         let mut detailed = run_of(kept, started, read)?;
         let missed = misses(&[(run, detailed.rounds.len())]);
-        in_detail(kept, std::iter::once(&mut detailed), &missed, judged)?;
-        let sessions = begun_by(kept, started)?;
+        in_detail(kept, tally, std::iter::once(&mut detailed), &missed, judged)?;
+        let sessions = begun_by(kept, tally, started)?;
         let told = Told::of(&kept);
         let mut wrote = Vec::new();
         for (block, versions) in blocks {
@@ -4411,48 +4418,60 @@ impl RunPage {
 /// runs in, a session with an id of its own is begun by the first round of the line after it, where that round runs in
 /// it, no later session with an id of its own coming first; one begun again under its id, or compacted, by the round of
 /// the line that began last before it, which was under way as it was recorded. Each round is placed where it began, as
-/// a round's session is counted ([`sessions::of_round`]).
-fn begun_by(kept: Kept<'_>, started: &decide::Started) -> Result<Vec<Step>, Broken> {
+/// a round's session is counted ([`work::sessions::of_round`]).
+fn begun_by(kept: Kept<'_>, tally: &Tally, started: &decide::Started) -> Result<Vec<Step>, Broken> {
     let work = kept.work;
-    let line_of = |cell: &CellId| kept.cell(cell).and_then(|cell| cell.line.as_deref());
-    let Some(line) = line_of(&started.cell) else {
+    let Some(line) = kept.cell(&started.cell).and_then(|cell| cell.line.as_deref()) else {
         return Ok(Vec::new());
     };
-    let on_line: BTreeSet<RunId> = (work.records.started.iter())
-        .filter(|other| line_of(&other.cell) == Some(line))
-        .map(|other| other.run)
-        .collect();
-    // Where each round of the line began, and its run, in the order of their places.
-    let rounds: Vec<(Seq, RunId)> = (work.records.rounds.iter())
-        .filter(|round| on_line.contains(&round.run))
-        .map(|round| (round.at, round.run))
-        .collect();
-    let own: Vec<Seq> = (sessions::of_line(work, line))
-        .filter(|session| session.why.own_id())
-        .map(|session| session.at)
-        .collect();
-    let mut began = Vec::new();
-    for session in sessions::of_line(work, line) {
+    let detail = tally.detail();
+    // Where each round of the line began, and its run, and the line's new sessions, in the order of their places.
+    // default: a line no round of which began has none, and one that began no new session has none.
+    let rounds = detail.line_rounds.get(line).map_or(&[][..], Vec::as_slice);
+    // default: a line that began no new session has none.
+    let sessions = detail.line_sessions.get(line).map_or(&[][..], Vec::as_slice);
+    let own = tally.own_of(line);
+    // The sessions the run can have begun lie after the line's round before the run's first, and before the line's
+    // round after its last.
+    let (began, _) = tally.rounds_of(started.run);
+    let (Some(first), Some(last)) = (began.first(), began.last()) else {
+        return Ok(Vec::new());
+    };
+    let before = rounds
+        .partition_point(|(at, _)| at < first)
+        .checked_sub(1)
+        .map(|i| rounds[i].0);
+    let after = rounds
+        .get(rounds.partition_point(|(at, _)| at <= last))
+        .map(|(at, _)| *at);
+    // default: with no round of the line before the run's first, its sessions are looked at from the line's first.
+    let from = before.map_or(0, |before| sessions.partition_point(|(at, _)| *at <= before));
+    // default: with no round of the line after the run's last, its sessions are looked at to the line's latest.
+    let to = after.map_or(sessions.len(), |after| sessions.partition_point(|(at, _)| *at < after));
+    count_detail_read(to.saturating_sub(from));
+    let mut found = Vec::new();
+    for &(at, position) in &sessions[from..to.max(from)] {
+        let session = &work.sessions[position];
         let by = if session.why.own_id() {
-            let next = own.iter().find(|at| **at > session.at);
-            let first = rounds.partition_point(|(at, _)| *at <= session.at);
+            let next = own.get(own.partition_point(|own| *own <= at));
+            let first = rounds.partition_point(|(began, _)| *began <= at);
             (rounds.get(first))
-                .filter(|(at, _)| next.is_none_or(|next_own| at < next_own))
+                .filter(|(began, _)| next.is_none_or(|next_own| began < next_own))
                 .map(|(_, by)| *by)
         } else {
-            let before = rounds.partition_point(|(at, _)| *at < session.at);
+            let before = rounds.partition_point(|(began, _)| *began < at);
             before.checked_sub(1).map(|last| rounds[last].1)
         };
         if by == Some(started.run) {
-            began.push(Step::Session {
-                at: session.at.0,
-                time: time(work, session.at)?,
+            found.push(Step::Session {
+                at: at.0,
+                time: time(work, at)?,
                 line: session.line.clone(),
                 why: SessionWhy::of(&session.why),
             });
         }
     }
-    Ok(began)
+    Ok(found)
 }
 
 /// A step of a work's history before it is worked out: which record it is made from, by its place in its list of the
@@ -4499,6 +4518,23 @@ fn count_whole_read() {
 #[cfg(not(test))]
 fn count_whole_read() {}
 
+#[cfg(test)]
+thread_local! {
+    /// How many entries of a work's records a reading of some of its runs in detail visited on this thread ([`of_runs`],
+    /// [`in_detail`], [`begun_by`]): what a test of a part of a work's history, or of one run, counts.
+    static DETAIL_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts entries a reading of some of a work's runs in detail visited ([`DETAIL_READ`]).
+#[cfg(test)]
+fn count_detail_read(entries: usize) {
+    DETAIL_READ.with(|read| read.set(read.get() + entries));
+}
+
+/// Counts nothing outside the tests.
+#[cfg(not(test))]
+fn count_detail_read(_: usize) {}
+
 /// The rounds that missed their session's prompt cache of these runs of a work, each given with how many rounds it has.
 type MissesOf<'d> = dyn Fn(&[(RunId, usize)]) -> Vec<driver::cache::Miss> + 'd;
 
@@ -4510,6 +4546,7 @@ type MissesOf<'d> = dyn Fn(&[(RunId, usize)]) -> Vec<driver::cache::Miss> + 'd;
 /// in detail, the misses of their rounds as `misses` gives them for each run and its number of rounds.
 fn history(
     kept: Kept<'_>,
+    tally: &Tally,
     blocks: &Versions,
     cut: Cut,
     misses: &MissesOf<'_>,
@@ -4584,7 +4621,7 @@ fn history(
             _ => None,
         })
         .collect();
-    let mut of = of_runs(work, &chosen);
+    let mut of = of_runs(work, tally, &chosen);
     let mut steps = Vec::with_capacity(part.len());
     for (_, entry) in part {
         steps.push(step_of(kept, blocks, entry, &mut of)?);
@@ -4600,7 +4637,7 @@ fn history(
         Step::Run(run) => Some(run),
         _ => None,
     });
-    in_detail(kept, runs, &missed, judged)?;
+    in_detail(kept, tally, runs, &missed, judged)?;
     Ok(StepsPart { steps, earlier })
 }
 
@@ -5060,7 +5097,8 @@ impl Changed {
 /// The number of the block's version written at this place, by which the pages give and take it: its place among the
 /// block's versions, counted from one ([`Records::number`]).
 fn numbered(records: &Records, block: &BlockId, at: Seq) -> Result<u64, Broken> {
-    (records.number([block], at)).ok_or_else(|| Broken(format!("the work has no version of {block} at {}", at.0)))
+    (decide::version_number(records, block, at))
+        .ok_or_else(|| Broken(format!("the work has no version of {block} at {}", at.0)))
 }
 
 /// The deciding code's view of the work, which the driver holds, in the room what holds every work at once leaves it.
@@ -5246,30 +5284,6 @@ fn wait_obstacle(work: &Work, wait: HaltId) -> Option<Obstacle> {
     }
 }
 
-/// Of each of these calls whose result the work does not hold, the first try of a round whose message gave its result:
-/// what was filled into its session, as its records keep it, holds the call's result. None of a call whose result the
-/// work holds, or that no try was given yet. What was filled is read once for all of them.
-fn sent_in(work: &Work, halts: &BTreeSet<HaltId>) -> BTreeMap<HaltId, TryOf> {
-    let mut sent = BTreeMap::new();
-    for filled in &work.filled {
-        for fill in &filled.fills {
-            let FillOf::Results(given) = fill else {
-                continue;
-            };
-            for halt in given {
-                if halts.contains(halt) && !work.results.contains_key(halt) {
-                    sent.entry(*halt).or_insert(TryOf {
-                        run: filled.run.0,
-                        round: filled.round,
-                        attempt: filled.attempt,
-                    });
-                }
-            }
-        }
-    }
-    sent
-}
-
 /// What the halt is.
 fn halt_of(work: &Work, halt: HaltId) -> Result<Halt, Broken> {
     Ok(match work.halts.get(&halt) {
@@ -5333,6 +5347,7 @@ impl Unmet {
 /// nothing else needs, since working out a round's session counts the line's rounds before it.
 fn in_detail<'r>(
     kept: Kept<'_>,
+    tally: &Tally,
     runs: impl IntoIterator<Item = &'r mut Run>,
     misses: &[driver::cache::Miss],
     judged: &driver::judged::Judged,
@@ -5340,14 +5355,13 @@ fn in_detail<'r>(
     let of_work = kept.head.number;
     let work = kept.work;
     let records = &work.records;
-    // The line of each run's cell, where the version the work is on puts it on one.
-    let line_of = |run: RunId| {
-        let cell = records.started.iter().find(|s| s.run == run).map(|s| &s.cell)?;
-        kept.cell(cell)?.line.as_deref()
-    };
+    let detail = tally.detail();
     for r in runs {
         let run = RunId(r.run);
-        let line = line_of(run);
+        // The line of the run's cell, where the version the work is on puts it on one.
+        let line = (tally.cell(run)).and_then(|cell| kept.cell(cell)?.line.as_deref());
+        // Where each of its rounds began, which the round's session is counted from.
+        let (began, _) = tally.rounds_of(run);
         for halt in &mut r.halts {
             let against = judged.calls.get(&(of_work, HaltId(halt.halt)));
             halt.time = against.and_then(|against| against.time.as_ref()).map(Against::of);
@@ -5358,7 +5372,8 @@ fn in_detail<'r>(
             // default: a round or call with no judgment of its history is unjudged, and the line of a cell is none
             // where its version puts it on none.
             round.judged = (judged.rounds.get(&(of_work, run, number))).map_or_else(Judged::default, Judged::of);
-            round.estimated = work::measured::of_round(&work.measured, run, number).is_some_and(|m| m.priced);
+            round.estimated =
+                (tally.measured_of(run, number)).is_some_and(|measured| work.measured[measured].measures.priced);
             round.missed = (misses.iter())
                 .find(|m| m.run == run && m.round == number)
                 .map(|m| Missed {
@@ -5370,16 +5385,21 @@ fn in_detail<'r>(
                     },
                     unknown: m.cause == driver::cache::Cause::Unknown,
                 });
-            round.session = line.map(|line| {
-                let on_line = |other: RunId| line_of(other) == Some(line);
-                RoundSession {
-                    line: line.to_string(),
-                    number: sessions::of_round(work, line, on_line, run, number).0,
-                }
+            // A round runs in the session its line was in as it began, counted as the records count it
+            // ([`work::sessions::of_round`]) from the places of the line's sessions with an id of their own the driver keeps.
+            round.session = (line.zip(began.get(number - 1))).map(|(line, began)| RoundSession {
+                line: line.to_string(),
+                number: tally.number_at(line, *began),
             });
-            round.tries = (work.ran.iter())
-                .filter(|ran| ran.run == run && ran.round == number)
-                .map(|ran| {
+            // default: a round with no try recorded has none.
+            let tries = detail.tries.get(&(run, number)).map_or(&[][..], Vec::as_slice);
+            count_detail_read(tries.len());
+            round.tries = (tries.iter())
+                .map(|&position| {
+                    let ran = &work.ran[position];
+                    // default: a try nothing was filled into has no fill.
+                    let fills = (detail.fills.get(&(run, number, ran.attempt))).map_or(&[][..], Vec::as_slice);
+                    count_detail_read(fills.len());
                     Ok(RoundTry {
                         attempt: ran.attempt,
                         ran: RanOn {
@@ -5387,10 +5407,9 @@ fn in_detail<'r>(
                             model: ran.on.model.clone(),
                             effort: ran.on.effort.clone(),
                         },
-                        filled: (work.filled.iter())
-                            .filter(|f| f.run == run && f.round == number && f.attempt == ran.attempt)
-                            .map(|f| {
-                                (f.fills.iter())
+                        filled: (fills.iter())
+                            .map(|&position| {
+                                (work.filled[position].fills.iter())
                                     .map(|fill| Fill::of(fill, records))
                                     .collect::<Result<Vec<_>, _>>()
                             })
@@ -5404,11 +5423,13 @@ fn in_detail<'r>(
 }
 
 /// Every run of the work, in the order they started, each with its rounds, its calls and how it ended; a round's
-/// session and tries are left out, for [`in_detail`] to give where they are shown. The records are read once.
-pub(crate) fn runs(kept: Kept<'_>) -> Result<Vec<Run>, Broken> {
+/// session and tries are left out, for [`in_detail`] to give where they are shown. Each run's entries are found where
+/// the driver keeps them ([`of_runs`]).
+pub(crate) fn runs(kept: Kept<'_>, tally: &Tally) -> Result<Vec<Run>, Broken> {
+    count_whole_read();
     let records = &kept.work.records;
     let all: BTreeSet<RunId> = records.started.iter().map(|started| started.run).collect();
-    let mut of = of_runs(kept.work, &all);
+    let mut of = of_runs(kept.work, tally, &all);
     (records.started.iter())
         .map(|started| {
             let run = (of.remove(&started.run))
@@ -5430,56 +5451,46 @@ struct OfRun<'w> {
     abandoned: Option<&'w decide::Abandoned>,
 }
 
-/// What the records hold of each of these runs, read in one pass over each list of the records.
-fn of_runs<'w>(work: &'w Work, runs: &BTreeSet<RunId>) -> BTreeMap<RunId, OfRun<'w>> {
-    count_whole_read();
+/// What the records hold of each of these runs, each found where the driver keeps it as the records grow
+/// ([`driver::history::Detail`]): the run's rounds' begins and returns, its calls by their positions with each one's
+/// first result and the first try its result was filled into, and its first finish and abandonment. Only these runs'
+/// entries are read.
+fn of_runs<'w>(work: &'w Work, tally: &Tally, runs: &BTreeSet<RunId>) -> BTreeMap<RunId, OfRun<'w>> {
     let records = &work.records;
-    let mut of: BTreeMap<RunId, OfRun<'w>> = runs.iter().map(|run| (*run, OfRun::default())).collect();
-    for round in &records.rounds {
-        if let Some(run) = of.get_mut(&round.run) {
-            run.began.push(round.at);
-        }
-    }
-    for returned in &records.returned {
-        if let Some(run) = of.get_mut(&returned.run) {
-            run.ended.push(returned.at);
-        }
-    }
-    let mut done: BTreeMap<HaltId, Option<&'w decide::Done>> = BTreeMap::new();
-    for halted in &records.halted {
-        if of.contains_key(&halted.run) {
-            done.insert(halted.halt, None);
-        }
-    }
-    for d in &records.done {
-        if let Some(slot) = done.get_mut(&d.halt)
-            && slot.is_none()
-        {
-            *slot = Some(d);
-        }
-    }
-    let sent = sent_in(work, &done.keys().copied().collect());
-    for halted in &records.halted {
-        if let Some(run) = of.get_mut(&halted.run) {
-            let done = done.get(&halted.halt).copied().flatten();
+    let detail = tally.detail();
+    let mut of = BTreeMap::new();
+    for &run in runs {
+        let (began, ended) = tally.rounds_of(run);
+        // default: a run that made no call has none.
+        let calls = detail.calls.get(&run).map_or(&[][..], Vec::as_slice);
+        count_detail_read(began.len() + ended.len() + calls.len());
+        let mut halted = Vec::new();
+        for &position in calls {
+            let called = &records.halted[position];
+            let done = detail.done.get(&called.halt).map(|&done| &records.done[done]);
             // Where a halt whose result the work does not hold was sent is read only of a halt that was done.
-            let sent = done.and_then(|_| sent.get(&halted.halt).copied());
-            run.halted.push((halted, done, sent));
+            let sent = (done.and_then(|_| detail.sent.get(&called.halt)))
+                .filter(|_| !work.results.contains_key(&called.halt))
+                .map(|&(run, round, attempt)| TryOf {
+                    run: run.0,
+                    round,
+                    attempt,
+                });
+            halted.push((called, done, sent));
         }
-    }
-    for finished in &records.finished {
-        if let Some(run) = of.get_mut(&finished.run)
-            && run.finished.is_none()
-        {
-            run.finished = Some(finished);
-        }
-    }
-    for abandoned in &records.abandoned {
-        if let Some(run) = of.get_mut(&abandoned.run)
-            && run.abandoned.is_none()
-        {
-            run.abandoned = Some(abandoned);
-        }
+        let finished = detail.finished.get(&run).map(|&finished| &records.finished[finished]);
+        let abandoned = detail
+            .abandoned
+            .get(&run)
+            .map(|&abandoned| &records.abandoned[abandoned]);
+        let read = OfRun {
+            began,
+            ended,
+            halted,
+            finished,
+            abandoned,
+        };
+        of.insert(run, read);
     }
     of
 }
@@ -5743,6 +5754,16 @@ pub(crate) mod tests {
 
     use super::*;
 
+    /// What the driver keeps of a work on no version kept as its records grow, caught up with them as they stand.
+    fn tally_of_work(work: &Work) -> Tally {
+        let mut tally = Tally::default();
+        let by = (None, work.readings.len());
+        tally.catch_up(by, work, &|_| None, &|cell| Some(cell.clone()), &|_, model| {
+            model.to_string()
+        });
+        tally
+    }
+
     /// What the driver keeps of the work as its records grow, caught up with them as they stand.
     fn tally_of(kept: Kept<'_>) -> Tally {
         let mut tally = Tally::default();
@@ -5840,7 +5861,7 @@ pub(crate) mod tests {
     /// What the work's page read of its whole life before the summary read the tally: every run, and every call
     /// beside the rounds.
     fn whole_life_read(kept: Kept<'_>) -> Result<WholeLife, Broken> {
-        let runs = runs(kept)?;
+        let runs = runs(kept, &tally_of(kept))?;
         let beside = spent_beside_rounds(kept.work, &|_| true)?;
         Ok(WholeLife {
             spent: (runs.iter().fold(Spent::default(), |sum, run| sum.with(run.spent)))
@@ -7008,6 +7029,146 @@ pub(crate) mod tests {
         work
     }
 
+    /// A work of the plain writer ([`flow`]) of `runs` runs of `write`, each a round with a try, what was filled into
+    /// its session, and its return, then its finish; every fifth run's round began a new session of the line `main` for
+    /// the owner, and every run's round called a tool, which had its result.
+    fn rounds_work(runs: u64) -> Work {
+        use decide::{Done, Finished, Halted, Returned, Round, Started};
+
+        let mut work = Work::default();
+        let mut place = 0;
+        let mut next = |work: &mut Work| {
+            place += 1;
+            work.moments.push(work::Moment {
+                from: Seq(place),
+                at: Time(1000 * place),
+                launch: None,
+            });
+            Seq(place)
+        };
+        for n in 1..=runs {
+            let run = RunId(n);
+            let at = next(&mut work);
+            work.records.started.push(Started {
+                run,
+                cell: "write".into(),
+                at,
+                because: Vec::new(),
+                basis: BTreeMap::new(),
+            });
+            if n % 5 == 0 {
+                let at = next(&mut work);
+                work.sessions.push(work::Session {
+                    at,
+                    line: "main".to_string(),
+                    why: Why::Owner,
+                });
+            }
+            let at = next(&mut work);
+            work.records.rounds.push(Round { run, at });
+            work.given.insert((run, 1), GivenOf::Task);
+            let at = next(&mut work);
+            work.ran.push(work::Ran {
+                at,
+                run,
+                round: 1,
+                attempt: 1,
+                on: work::RanOn {
+                    program: "claude".to_string(),
+                    level: "2".to_string(),
+                    model: "claude-opus-5-5".to_string(),
+                    effort: None,
+                    directory: None,
+                    account: None,
+                },
+            });
+            let at = next(&mut work);
+            work.filled.push(work::Filled {
+                at,
+                run,
+                round: 1,
+                attempt: 1,
+                fills: vec![FillOf::part("task", "Write.")],
+            });
+            let halt = HaltId(1_000_000 + n);
+            let at = next(&mut work);
+            work.records.halted.push(Halted {
+                halt,
+                run,
+                on: None,
+                at,
+            });
+            let at = next(&mut work);
+            work.records.done.push(Done { halt, at });
+            let at = next(&mut work);
+            work.records.returned.push(Returned {
+                run,
+                at,
+                calls_line: None,
+            });
+            work.spent.insert((run, 1), work::Spent::NOTHING);
+            let at = next(&mut work);
+            work.records.finished.push(Finished {
+                run,
+                at,
+                writes: Vec::new(),
+                dealt_with: None,
+                waits_for: None,
+            });
+        }
+        work
+    }
+
+    // A part of a work's history, and one run, read in detail, visit as many entries of a work of 2,000 runs as of one of
+    // 60: each run's rounds, calls, tries and fills, and the sessions it began, are found where the driver keeps them,
+    // and no other run's are read; and what they give is what the whole reading gave, each round in the session the
+    // records count it in. Fails where the latest part or a run reads the work's other runs, which grow with its age.
+    #[test]
+    fn a_part_of_the_history_and_one_run_read_as_much_of_a_long_work_as_of_a_short_one() {
+        let flow = flow();
+        let visited = |runs: u64| {
+            let work = rounds_work(runs);
+            let stored = Stored::new(&flow.name);
+            let on = driver::On::installed_flow(&flow);
+            let kept = stored.kept(&flow, &on, &work);
+            let tally = tally_of(kept);
+            let view = decide::view(&flow.flow, &work.records);
+            let judged = driver::judged::Judged::default();
+            let before = DETAIL_READ.with(std::cell::Cell::get);
+            let part = history(kept, &tally, &view.blocks, Cut::Latest, &|_| Vec::new(), &judged)
+                .expect("the history is read");
+            let read_part = DETAIL_READ.with(std::cell::Cell::get) - before;
+            let before = DETAIL_READ.with(std::cell::Cell::get);
+            let one = RunPage::in_work(kept, &tally, &view.blocks, RunId(runs), &|_| Vec::new(), &judged)
+                .expect("the run is read")
+                .expect("the work has the run");
+            let read_one = DETAIL_READ.with(std::cell::Cell::get) - before;
+            // Each round is in the session the records count it in, as the whole reading counted it.
+            for step in &part.steps {
+                let Step::Run(run) = step else { continue };
+                let at = work
+                    .records
+                    .rounds
+                    .iter()
+                    .find(|round| round.run.0 == run.run)
+                    .expect("its round")
+                    .at;
+                let counted = work::sessions::number_at(&work, "main", at);
+                assert_eq!(
+                    run.rounds[0].session.as_ref().map(|s| s.number),
+                    Some(counted),
+                    "run {}",
+                    run.run
+                );
+                assert_eq!((run.rounds[0].tries.len(), run.halts.len()), (1, 1));
+            }
+            let began: Vec<&Step> = one.sessions.iter().collect();
+            assert_eq!(began.len(), usize::from(runs % 5 == 0), "{began:?}");
+            (read_part, read_one)
+        };
+        assert_eq!(visited(60), visited(2_000));
+    }
+
     /// The part of the history of [`long_work`] of `count` the cut asks for.
     fn part_of(count: u64, cut: Cut) -> StepsPart {
         let flow = asking();
@@ -7018,6 +7179,7 @@ pub(crate) mod tests {
         let view = decide::view(&flow.flow, &work.records);
         history(
             kept,
+            &tally_of(kept),
             &view.blocks,
             cut,
             &|_| Vec::new(),
@@ -7203,7 +7365,7 @@ pub(crate) mod tests {
         let kept = stored.kept(&flow, &on, &work);
         let view = decide::view(&flow.flow, &work.records);
         let judged = driver::judged::Judged::default();
-        let read = RunPage::in_work(kept, &view.blocks, RunId(1), &|_| Vec::new(), &judged)
+        let read = RunPage::in_work(kept, &tally_of(kept), &view.blocks, RunId(1), &|_| Vec::new(), &judged)
             .expect("the run is read")
             .expect("the work has run 1");
         let written: Vec<(&str, Vec<u64>)> = (read.blocks.iter())
@@ -7227,7 +7389,15 @@ pub(crate) mod tests {
         let view = decide::view(&flow.flow, &work.records);
         let judged = driver::judged::Judged::default();
         let read = |run: u64| {
-            RunPage::in_work(kept, &view.blocks, RunId(run), &|_| Vec::new(), &judged).expect("the run is read")
+            RunPage::in_work(
+                kept,
+                &tally_of(kept),
+                &view.blocks,
+                RunId(run),
+                &|_| Vec::new(),
+                &judged,
+            )
+            .expect("the run is read")
         };
         let whys = |page: &RunPage| -> Vec<SessionWhy> {
             (page.sessions.iter())
@@ -7317,6 +7487,7 @@ pub(crate) mod tests {
         let view = decide::view(&flow.flow, &work.records);
         history(
             kept,
+            &tally_of(kept),
             &view.blocks,
             cut,
             &|_| Vec::new(),
@@ -7785,8 +7956,10 @@ pub(crate) mod tests {
         let (installed, on, work) = asked_on_an_earlier_version();
         let stored = Stored::new("asking");
         let kept = stored.kept(&installed, &on, &work);
-        let mut runs = runs(kept).expect("the runs are read");
-        in_detail(kept, &mut runs, &[], &driver::judged::Judged::default()).expect("the rounds are read in detail");
+        let tally = tally_of(kept);
+        let mut runs = runs(kept, &tally).expect("the runs are read");
+        in_detail(kept, &tally, &mut runs, &[], &driver::judged::Judged::default())
+            .expect("the rounds are read in detail");
         let lines: Vec<_> = (runs.iter().flat_map(|run| &run.rounds))
             .map(|round| round.session.as_ref().map(|s| s.line.as_str()))
             .collect();
@@ -8600,7 +8773,7 @@ pub(crate) mod tests {
         assert_eq!(WHOLE_READS.with(std::cell::Cell::get), before);
         assert_eq!((read.spent, read.sent_back, read.from), (Spent::default(), 0, None));
         // The page's whole reading still passes over them, which the test sees.
-        runs(kept).expect("the runs are read");
+        runs(kept, driver.tally(number).expect("the work has a tally")).expect("the runs are read");
         assert_eq!(WHOLE_READS.with(std::cell::Cell::get), before + 1);
     }
 
@@ -9009,8 +9182,32 @@ pub(crate) mod tests {
     // sent, or is sent to a message for a result it holds.
     #[test]
     fn a_call_whose_result_the_work_does_not_hold_names_the_try_whose_message_gave_it() {
+        use decide::{Done, Halted, Started};
+
         let mut work = Work::default();
-        for (at, attempt) in [(5, 1), (6, 2)] {
+        work.moments.push(work::Moment {
+            from: Seq(0),
+            at: Time(1000),
+            launch: None,
+        });
+        work.records.started.push(Started {
+            run: RunId(2),
+            cell: "write".into(),
+            at: Seq(1),
+            because: Vec::new(),
+            basis: BTreeMap::new(),
+        });
+        for (halt, at) in [(1, 2), (3, 3)] {
+            let halt = HaltId(halt);
+            work.records.halted.push(Halted {
+                halt,
+                run: RunId(2),
+                on: None,
+                at: Seq(at),
+            });
+            work.records.done.push(Done { halt, at: Seq(at + 2) });
+        }
+        for (at, attempt) in [(6, 1), (7, 2)] {
             work.filled.push(work::Filled {
                 at: Seq(at),
                 run: RunId(2),
@@ -9024,14 +9221,20 @@ pub(crate) mod tests {
             round: 1,
             attempt: 1,
         };
-        let asked = BTreeSet::from([HaltId(1), HaltId(3)]);
+        let sent = |work: &Work| -> Vec<(HaltId, Option<TryOf>)> {
+            let tally = tally_of_work(work);
+            let of = of_runs(work, &tally, &BTreeSet::from([RunId(2)]));
+            (of[&RunId(2)].halted.iter())
+                .map(|(halted, _, sent)| (halted.halt, *sent))
+                .collect()
+        };
         assert_eq!(
-            sent_in(&work, &asked),
-            BTreeMap::from([(HaltId(1), first)]),
+            sent(&work),
+            [(HaltId(1), Some(first)), (HaltId(3), None)],
             "no try was given 3"
         );
         work.results.insert(HaltId(1), "rows".into());
-        assert_eq!(sent_in(&work, &asked), BTreeMap::new(), "the work holds it");
+        assert_eq!(sent(&work), [(HaltId(1), None), (HaltId(3), None)], "the work holds it");
     }
 
     /// A work of the flow `asking` whose request the owner wrote at place 1, then, `runs` times, the owner's words to

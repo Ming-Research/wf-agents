@@ -310,6 +310,7 @@ struct ListsRead {
     pauses: ListRead,
     abandoned: ListRead,
     written: ListRead,
+    filled: ListRead,
 }
 
 /// What the rounds of a line's session of one number worked out so far, and its pings read so far, say of the context
@@ -462,6 +463,32 @@ pub struct Tally {
     ran: Ran,
     /// Each version of a block, by the place it was written at: what a version an entry names is checked against.
     versions: BTreeSet<(decide::BlockId, decide::Seq)>,
+    /// Where each run's entries are in the records' lists, so that a part of the work's history reads its own runs'
+    /// entries alone ([`Detail`]).
+    detail: Detail,
+}
+
+/// Where each run's entries are in the lists of a work's records, kept as they grow, so that a reading of some of its
+/// runs in detail, a part of its history or one run, reads their entries alone and none of the other runs': each run's
+/// calls, by their positions in the list of calls; each call's first result, and each run's first finish and first
+/// abandonment, by their positions; each round's tries, and each try's fills, by their positions; the first try each
+/// call's result was filled into; each line's rounds, where each began and its run, in the order of their places, each
+/// run's line as the version the work is on puts it; and each line's new sessions in the order of their places.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Detail {
+    /// Each run's first start, by its position in the list of starts.
+    pub started: BTreeMap<RunId, usize>,
+    pub calls: BTreeMap<RunId, Vec<usize>>,
+    pub done: BTreeMap<decide::HaltId, usize>,
+    pub finished: BTreeMap<RunId, usize>,
+    pub abandoned: BTreeMap<RunId, usize>,
+    pub tries: BTreeMap<(RunId, usize), Vec<usize>>,
+    pub fills: BTreeMap<(RunId, usize, usize), Vec<usize>>,
+    pub sent: BTreeMap<decide::HaltId, (RunId, usize, usize)>,
+    pub line_rounds: BTreeMap<String, Vec<(decide::Seq, RunId)>>,
+    /// Each line's new sessions, where each was recorded and its position in the list of sessions, in the order of
+    /// their places, whatever order the list holds them in.
+    pub line_sessions: BTreeMap<String, Vec<(decide::Seq, usize)>>,
 }
 
 /// What a work's records give of what ran and what the engine held back for the host, kept in the terms a reading of a
@@ -673,7 +700,7 @@ impl Tally {
     }
 
     /// The cell of the run, as its first start says.
-    pub(crate) fn cell(&self, run: RunId) -> Option<&CellId> {
+    pub fn cell(&self, run: RunId) -> Option<&CellId> {
         self.cells.get(&run)
     }
 
@@ -773,6 +800,7 @@ impl Tally {
             && m.pauses.goes_on(&r.pauses, |e| e.at)
             && m.abandoned.goes_on(&r.abandoned, |e| e.at)
             && m.written.goes_on(&r.written, |e| e.at)
+            && m.filled.goes_on(&work.filled, |e| e.at)
     }
 
     /// Reads the entries after those read and works out the rounds they complete; false where an entry is placed at or
@@ -807,6 +835,7 @@ impl Tally {
         // The results of the calls, the holds the engine made for the host and the pauses, which what ran and what held
         // the work in a stretch of time are read by; and the runs abandoned and the versions written from outside a
         // run, which the faults the summary is refused with are read from.
+        let filled = &work.filled[m.filled.len..];
         let (done, held, pauses, abandoned, written) = (
             &r.done[m.done.len..],
             &r.held[m.held.len..],
@@ -831,6 +860,7 @@ impl Tally {
             .chain(pauses.iter().map(|e| e.at))
             .chain(abandoned.iter().map(|e| e.at))
             .chain(written.iter().map(|e| e.at))
+            .chain(filled.iter().map(|e| e.at))
             .collect();
         if let Some(latest) = self.latest
             && places.iter().any(|at| *at <= latest)
@@ -861,6 +891,13 @@ impl Tally {
             began.push((first + i, round.at));
             let number = began.len();
             self.ran.open_rounds.insert((round.run, number));
+            if let Some(line) = self.cells.get(&round.run).and_then(line_of) {
+                self.detail
+                    .line_rounds
+                    .entry(line)
+                    .or_default()
+                    .push((round.at, round.run));
+            }
             // The run's round before, which the host kept from running, waited no longer once this one began.
             self.ran.held_waiting.remove(&(round.run, number - 1));
             // What a round is given is recorded in the step that begins it.
@@ -909,15 +946,41 @@ impl Tally {
         {
             return false;
         }
-        for h in halted {
+        for (j, h) in halted.iter().enumerate() {
             self.ran.made.entry(h.halt).or_insert((h.run, h.at));
             if !self.ran.done.contains_key(&h.halt) {
                 self.ran.open_calls.insert(h.halt);
             }
+            self.detail.calls.entry(h.run).or_default().push(m.halted.len + j);
         }
-        for d in done {
+        for (j, d) in done.iter().enumerate() {
             self.ran.done.entry(d.halt).or_insert(d.at);
             self.ran.open_calls.remove(&d.halt);
+            self.detail.done.entry(d.halt).or_insert(m.done.len + j);
+        }
+        for (j, s) in started.iter().enumerate() {
+            self.detail.started.entry(s.run).or_insert(m.started.len + j);
+        }
+        for (j, f) in finished.iter().enumerate() {
+            self.detail.finished.entry(f.run).or_insert(m.finished.len + j);
+        }
+        for (j, a) in abandoned.iter().enumerate() {
+            self.detail.abandoned.entry(a.run).or_insert(m.abandoned.len + j);
+        }
+        for (j, s) in sessions.iter().enumerate() {
+            let kept = self.detail.line_sessions.entry(s.line.clone()).or_default();
+            kept.insert(kept.partition_point(|(at, _)| *at <= s.at), (s.at, m.sessions.len + j));
+        }
+        for (j, f) in filled.iter().enumerate() {
+            let at = (f.run, f.round, f.attempt);
+            self.detail.fills.entry(at).or_default().push(m.filled.len + j);
+            for fill in &f.fills {
+                if let work::Fill::Results(given) = fill {
+                    for halt in given {
+                        self.detail.sent.entry(*halt).or_insert(at);
+                    }
+                }
+            }
         }
         for h in held {
             self.ran.holds.entry(h.halt).or_default().push((h.wait, h.obstacle));
@@ -947,6 +1010,7 @@ impl Tally {
         let first = m.ran.len;
         for (j, t) in ran.iter().enumerate() {
             self.tries.insert((t.run, t.round), first + j);
+            self.detail.tries.entry((t.run, t.round)).or_default().push(first + j);
             let first_try = *self.first_tries.entry((t.run, t.round)).or_insert(first + j);
             // What the round's session was begun on, where the round is the earliest of the session that has a try.
             let round = self
@@ -1028,6 +1092,7 @@ impl Tally {
             pauses: ListRead::of(&r.pauses, |e| e.at),
             abandoned: ListRead::of(&r.abandoned, |e| e.at),
             written: ListRead::of(&r.written, |e| e.at),
+            filled: ListRead::of(&work.filled, |e| e.at),
         };
         self.latest = self.latest.max(places.into_iter().max());
         true
@@ -1240,6 +1305,34 @@ impl Tally {
                 (self.fault).get_or_insert_with(|| format!("round {number} of run {} was given nothing", run.0));
             }
         }
+    }
+
+    /// Where each run's entries are in the lists of the work's records ([`Detail`]).
+    pub fn detail(&self) -> &Detail {
+        &self.detail
+    }
+
+    /// Where each round of the run began, and where each that came back came back, in order.
+    pub fn rounds_of(&self, run: RunId) -> (Vec<decide::Seq>, Vec<decide::Seq>) {
+        // default: a run whose rounds were not read began none and none came back.
+        let began = self
+            .began
+            .get(&run)
+            .map_or_else(Vec::new, |began| began.iter().map(|(_, at)| *at).collect());
+        // default: a run none of whose rounds came back has no return.
+        let ended = self.returns.get(&run).cloned().unwrap_or_default();
+        (began, ended)
+    }
+
+    /// The position of the latest measures of the round of this number of the run, in the list of measures.
+    pub fn measured_of(&self, run: RunId, number: usize) -> Option<usize> {
+        self.measures.get(&(run, number)).copied()
+    }
+
+    /// The places of the line's sessions with an id of their own, in order.
+    pub fn own_of(&self, line: &str) -> &[decide::Seq] {
+        // default: a line that began no session of an id of its own has none.
+        self.own.get(line).map_or(&[][..], Vec::as_slice)
     }
 
     /// The number of the run's rounds that came back.
@@ -1620,6 +1713,56 @@ pub(crate) fn sent_back_read(work: &Work) -> usize {
             matches!(work.given.get(&(round.run, *number)), Some(work::Given::SentBack(_)))
         })
         .count()
+}
+
+/// Where each run's entries are in the lists of the work's records, as [`Tally::detail`] gives them, read from the whole
+/// of the records, each run's line as `line_of` reads it of the cell of the run's first start.
+#[cfg(test)]
+pub(crate) fn detail_read(work: &Work, line_of: &dyn Fn(&CellId) -> Option<String>) -> Detail {
+    let r = &work.records;
+    let mut detail = Detail::default();
+    let mut cells: BTreeMap<RunId, &CellId> = BTreeMap::new();
+    for (j, s) in r.started.iter().enumerate() {
+        detail.started.entry(s.run).or_insert(j);
+        cells.entry(s.run).or_insert(&s.cell);
+    }
+    for (j, h) in r.halted.iter().enumerate() {
+        detail.calls.entry(h.run).or_default().push(j);
+    }
+    for (j, d) in r.done.iter().enumerate() {
+        detail.done.entry(d.halt).or_insert(j);
+    }
+    for (j, f) in r.finished.iter().enumerate() {
+        detail.finished.entry(f.run).or_insert(j);
+    }
+    for (j, a) in r.abandoned.iter().enumerate() {
+        detail.abandoned.entry(a.run).or_insert(j);
+    }
+    for (j, t) in work.ran.iter().enumerate() {
+        detail.tries.entry((t.run, t.round)).or_default().push(j);
+    }
+    for (j, f) in work.filled.iter().enumerate() {
+        detail.fills.entry((f.run, f.round, f.attempt)).or_default().push(j);
+        for fill in &f.fills {
+            if let work::Fill::Results(given) = fill {
+                for halt in given {
+                    detail.sent.entry(*halt).or_insert((f.run, f.round, f.attempt));
+                }
+            }
+        }
+    }
+    for round in &r.rounds {
+        if let Some(line) = cells.get(&round.run).and_then(|cell| line_of(cell)) {
+            detail.line_rounds.entry(line).or_default().push((round.at, round.run));
+        }
+    }
+    for (j, s) in work.sessions.iter().enumerate() {
+        detail.line_sessions.entry(s.line.clone()).or_default().push((s.at, j));
+    }
+    for sessions in detail.line_sessions.values_mut() {
+        sessions.sort_by_key(|(at, _)| *at);
+    }
+    detail
 }
 
 /// Each cell's runs that finished, as [`Tally::finished`] gives them, read from the whole of the records.
@@ -2706,6 +2849,11 @@ mod tests {
             "each cell's runs that finished, {what}"
         );
         sessions_agree(tally, work, what);
+        assert_eq!(
+            tally.detail,
+            detail_read(work, &line_of_cell),
+            "where each run's entries are, {what}"
+        );
     }
 
     /// One step of a work the tests build: what it adds to the work.
