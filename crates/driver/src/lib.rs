@@ -3898,7 +3898,7 @@ impl Driver {
 
     /// Takes the stretches in which measurements hold a machine or wait for its turn as they stand, and says, in one
     /// observation of the engine's own project for each machine and kind, a machine whose load is past the line of its
-    /// own history ([`load`]): runs that wait for a runner longer than the machine's jobs usually do, and measurements
+    /// own history ([`load`]): runs that wait for a runner longer than the machine's worst waits of earlier hours, and measurements
     /// that hold it longer than its earlier stretches; and a job a measurement saw beside it on a machine only the
     /// engine dispatches to. A machine is judged once in half a minute, a job beside a measurement is said when it is
     /// seen, and no observation is added of a machine and kind whose latest is not handled. Gives how many it added.
@@ -3950,9 +3950,9 @@ impl Driver {
                 .works
                 .values()
                 .flat_map(|held| held.work.timed.iter().map(|timed| &timed.reading));
-            let history = load::queue_waits(readings, &machine);
+            let history = load::queue_worst_waits(readings, &machine);
             // Too young a history says nothing of the wait, and a wait within the line says none: neither is said.
-            let load::Judgment::Past(line) = load::over_line(longest, &history) else {
+            let load::Judgment::Past(line) = load::queue_past(longest, &history) else {
                 continue;
             };
             let queue = load::Queue {

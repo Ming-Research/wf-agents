@@ -3,8 +3,8 @@
 //! kept nowhere beside them (principle `state-from-records`): a machine is the runner label the projects declare, one
 //! name for one machine however many projects share it.
 //!
-//! - A run that waits for a runner of the machine, longer than the jobs of the machine's earlier runs waited
-//!   ([`queue_waits`], [`over_line`]).
+//! - A run that waits for a runner of the machine, longer than the machine's worst waits of earlier hours
+//!   ([`queue_worst_waits`], [`queue_past`]).
 //! - A stretch in which measurements held the machine, or waited for the turn on it, longer than the machine's earlier
 //!   stretches, which are worked out from the turns each measurement asked for ([`Loads::hold_history`]). A measurement
 //!   takes a machine alone, so a run of another workflow that a measurement has kept waiting is in the machine's gate,
@@ -242,19 +242,31 @@ impl Loads {
     }
 }
 
-/// How long each job of the readings that ran on the machine waited for a runner, in milliseconds, each with the time
-/// GitHub created the job: the history a run waiting for a runner of the machine is judged by. A job with no creation
-/// time cannot be placed in the history's time and is not in it.
-pub fn queue_waits<'a>(readings: impl Iterator<Item = &'a Reading>, machine: &str) -> Vec<(Time, f64)> {
-    readings
+/// The worst wait for a runner that the machine's jobs had in each hour, in milliseconds: one value for each hour in
+/// which GitHub created a job that ran on the machine, the largest wait of those jobs, with the start of the hour. This is
+/// the history a run waiting for a runner of the machine is judged by: a run's wait is one case of the worst the machine
+/// gave in the hour it began, and a history of every job's wait is dominated by the dispatch latency of the great
+/// majority of jobs, whose line stands at the median (`research/queue-wait-per-hour-measured.md`). A job with no creation
+/// time cannot be placed in an hour and is not in it.
+pub fn queue_worst_waits<'a>(readings: impl Iterator<Item = &'a Reading>, machine: &str) -> Vec<(Time, f64)> {
+    let mut worst: BTreeMap<u64, u64> = BTreeMap::new();
+    let jobs = readings
         .flat_map(|reading| reading.jobs.iter())
         .filter(|job| job.machine.as_deref() == Some(machine))
-        .filter_map(|job| Some((Time(job.created_at?), job.queued_millis? as f64)))
+        .filter_map(|job| Some((job.created_at? / HOUR, job.queued_millis?)));
+    for (hour, queued) in jobs {
+        let longest = worst.entry(hour).or_insert(queued);
+        *longest = (*longest).max(queued);
+    }
+    (worst.into_iter())
+        .map(|(hour, queued)| (Time(hour * HOUR), queued as f64))
         .collect()
 }
 
 /// How many separate hours the history must have its values from, as the values it must have: the jobs that began in
-/// one hour met one state of the machine, so they are one occasion and not many.
+/// one hour met one state of the machine, so they are one occasion and not many. A history of stretches ([`Loads::hold_history`])
+/// has many values in an hour; a queue's ([`queue_worst_waits`]) has one for each hour, so that it holds the rule by its
+/// make.
 const HISTORY_HOURS: usize = HISTORY_SAMPLES;
 
 /// An hour, in milliseconds, the length of one occasion of a history.
@@ -291,6 +303,20 @@ pub fn over_line(value: u64, history: &[(Time, f64)]) -> Judgment {
     }
 }
 
+/// The least that a wait is past a line of the history by, in milliseconds: GitHub stamps the creation and the start of a
+/// job in whole seconds, and the engine reads a run's wait on its own clock, so that a wait differs from a value of the
+/// history by up to a stamp without being longer.
+const RESOLUTION: u64 = 1_000;
+
+/// What the history of a machine's worst waits ([`queue_worst_waits`]) says of a run's wait, in milliseconds: as
+/// [`over_line`], where a wait is past the line only if it is more than [`RESOLUTION`] past it.
+pub fn queue_past(wait: u64, history: &[(Time, f64)]) -> Judgment {
+    match over_line(wait, history) {
+        Judgment::Past(line) if wait as f64 <= line + RESOLUTION as f64 => Judgment::Within,
+        judged => judged,
+    }
+}
+
 /// A time of milliseconds as the words of an observation say it: seconds under two minutes, and minutes after.
 pub fn span(millis: u64) -> String {
     match millis / 1000 {
@@ -324,13 +350,13 @@ pub fn runners_said(words: &ObservedWords, now: Time, seen: Option<(Time, Runner
     }
 }
 
-/// Runs that waited for a runner of a machine longer than the machine's jobs usually do.
+/// Runs that waited for a runner of a machine longer than the machine's worst waits of earlier hours.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Queue {
     pub machine: String,
     /// Each work whose run waits for a runner of the machine, with how long, in milliseconds, the longest first.
     pub waiting: Vec<(WorkNumber, u64)>,
-    /// The line of the machine's history that the longest wait is past, in milliseconds, whole.
+    /// The line of the machine's worst waits of earlier hours that the longest wait is past, in milliseconds, whole.
     pub line: u64,
 }
 
@@ -504,10 +530,12 @@ mod tests {
         names.iter().map(|name| name.to_string()).collect()
     }
 
-    // The waits of one machine's jobs are the history of that machine alone, each with the time GitHub created the job:
-    // a job of another machine, of none known, one no runner took and one with no creation time has no place in it.
+    // The history of a machine's queue is its jobs' worst wait in each hour, with the start of the hour: a job of another
+    // machine, of none known, one no runner took and one with no creation time has no place in it, and of the jobs
+    // created in one hour only the longest wait is a value. Fails where a value is given for each job, where another
+    // machine's job is counted or where a job with no creation time is put in an hour.
     #[test]
-    fn the_history_of_a_machine_holds_only_the_waits_of_the_jobs_that_ran_on_it_with_their_creation_times() {
+    fn the_history_of_a_machine_holds_the_worst_wait_of_each_hour_of_the_jobs_that_ran_on_it() {
         let readings = [reading(vec![
             job(Some("14900k"), Some(4_000), Some(10_000)),
             job(Some("github"), Some(9_000), Some(11_000)),
@@ -515,27 +543,56 @@ mod tests {
             job(Some("14900k"), None, Some(13_000)),
             job(Some("14900k"), Some(2_000), Some(14_000)),
             job(Some("14900k"), Some(3_000), None),
+            job(Some("14900k"), Some(1_000), Some(HOUR + 5_000)),
+            job(Some("14900k"), Some(6_000), Some(2 * HOUR - 1)),
+            job(Some("14900k"), Some(5_000), Some(2 * HOUR)),
         ])];
         assert_eq!(
-            queue_waits(readings.iter(), "14900k"),
-            [(Time(10_000), 4_000.0), (Time(14_000), 2_000.0)]
+            queue_worst_waits(readings.iter(), "14900k"),
+            [(Time(0), 4_000.0), (Time(HOUR), 6_000.0), (Time(2 * HOUR), 5_000.0)]
         );
-        assert_eq!(queue_waits(readings.iter(), "github"), [(Time(11_000), 9_000.0)]);
-        assert!(queue_waits(readings.iter(), "other").is_empty());
+        assert_eq!(queue_worst_waits(readings.iter(), "github"), [(Time(0), 9_000.0)]);
+        assert!(queue_worst_waits(readings.iter(), "other").is_empty());
     }
 
     // The waits of a measurement's jobs for a runner are the machine's waits like any run's: a job of a reading of source
-    // `measure` is in the machine's history. Fails where a measurement's job is left out.
+    // `measure` is in the machine's history, and an hour's worst is of the jobs of every reading together. Fails where a
+    // measurement's job is left out or where the readings are taken one by one.
     #[test]
     fn the_history_of_a_machine_holds_the_waits_of_the_jobs_of_a_measurement_too() {
         let mut measured = reading(vec![job(Some("14900k"), Some(5_000), Some(20_000))]);
         measured.source = Source::Measure;
         measured.measure = "compare".to_string();
-        let fast = reading(vec![job(Some("14900k"), Some(4_000), Some(10_000))]);
+        let fast = reading(vec![
+            job(Some("14900k"), Some(4_000), Some(10_000)),
+            job(Some("14900k"), Some(2_000), Some(HOUR)),
+        ]);
         let readings = [fast, measured];
         assert_eq!(
-            queue_waits(readings.iter(), "14900k"),
-            [(Time(10_000), 4_000.0), (Time(20_000), 5_000.0)]
+            queue_worst_waits(readings.iter(), "14900k"),
+            [(Time(0), 5_000.0), (Time(HOUR), 2_000.0)]
+        );
+    }
+
+    // A run's wait is past the line of the machine's worst waits only where it is more than a stamp of GitHub's (1 s) past
+    // it: the history's values are whole seconds. Nineteen hours of 2 s worst waits draw the line 2 s; 3 s is at the stamp
+    // above it and not past, 3.001 s is. A wait past the line by more than a stamp is judged as `over_line` judges it, and
+    // a history too young is not judged. Fails where a wait within a stamp of the line is past it, or where the line is
+    // moved by the stamp.
+    #[test]
+    fn a_wait_is_past_the_line_of_the_worst_waits_only_by_more_than_a_stamp_of_githubs_clock() {
+        let hours = history(HISTORY_SAMPLES, 2_000.0, HOUR);
+        assert_eq!(queue_past(2_000, &hours), Judgment::Within);
+        assert_eq!(
+            queue_past(3_000, &hours),
+            Judgment::Within,
+            "a stamp past the line is not past it"
+        );
+        assert_eq!(queue_past(3_001, &hours), Judgment::Past(2_000.0));
+        assert_eq!(queue_past(60_000, &hours), Judgment::Past(2_000.0));
+        assert_eq!(
+            queue_past(60_000, &history(HISTORY_SAMPLES - 1, 2_000.0, HOUR)),
+            Judgment::TooYoung
         );
     }
 

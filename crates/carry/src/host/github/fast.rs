@@ -224,9 +224,10 @@ fn waits_for_a_runner(jobs: &[Check]) -> bool {
 /// Since when the jobs of a run that have not started have waited for a runner, as GitHub stamps them: the time it
 /// created the oldest of them, in milliseconds since 1970. None where no job waits, and where none that waits has a time
 /// from GitHub. That is the wait of a job counted as the history of a machine's waits counts them, from its creation
-/// to its start, so that what a run has waited is judged by what jobs usually do; the time the engine first looked is
-/// not it, for a look sees a run that waits at each of several jobs' short waits and takes them for one. The engine's
-/// clock and GitHub's are taken to agree to the second, to which GitHub's times are given.
+/// to its start, so that what a run has waited is judged by the worst waits of the machine's earlier hours, which are
+/// of jobs so counted; the time the engine first looked is not it, for a look sees a run that waits at each of several
+/// jobs' short waits and takes them for one. The engine's clock and GitHub's are taken to agree to the second, to which
+/// GitHub's times are given.
 pub(super) fn queued_since(jobs: &[Check]) -> Option<u64> {
     (jobs.iter())
         .filter(|job| job.outcome == Outcome::Queued)

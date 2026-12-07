@@ -1,10 +1,11 @@
 //! The load of a CI machine, said to the architect in an observation of the engine's own project where runs wait for a
-//! runner longer than the machine's jobs usually do, or measurements hold the machine longer than its earlier
-//! stretches. The expectations come from the rule the decision states (a line drawn from the history of the machine
-//! itself: past the largest value left once the top one in twenty is set aside, by as much as that is past the median;
+//! runner longer than the machine's worst waits of earlier hours, or measurements hold the machine longer than its
+//! earlier stretches. The expectations come from the rule the decision states (a line drawn from the history of the
+//! machine itself: for a queue one value for each hour, the longest wait of the jobs created in it, for holds each
+//! stretch; past the largest value left once the top one in twenty is set aside, by as much as that is past the median;
 //! 19 values at least, met in 19 separate hours at least; a run's wait counted from when its oldest job that has not
-//! started was created, as the history's waits are) and from the definition of each term, never from the code's own
-//! output.
+//! started was created, as the history's waits are, and past the line only by more than the 1 s of GitHub's stamps) and
+//! from the definition of each term, never from the code's own output.
 
 use driver::load::{JUDGED_EVERY, RunnersSeen, Seen};
 use driver::{Along, Queued, Under};
@@ -208,11 +209,11 @@ fn a_run_is_not_said_to_wait_too_long_where_the_machines_waits_come_from_too_few
     assert!(said(&h)[0].1.contains("26 s"), "{}", said(&h)[0].1);
 }
 
-// A machine whose jobs the engine kept enough waits of, but met within a few hours, is not judged: the jobs of one hour
-// met one state of the machine, and the line they draw stands on 4 occasions. The history has the shape of the recorded
-// case, its waits 2 s to 6 s: 24 waits, in 4 readings an hour apart; its line is 9 s, and a run that waited 15 s, and one
-// that waited 10 min, are not said. That the driver gives `over_line` the hours of the jobs it kept is what this adds to
-// the unit test of the rule. Fails where 19 values judge though they were met in 4 hours.
+// A machine whose jobs the engine kept many waits of, but met within a few hours, is not judged: the jobs of one hour
+// met one state of the machine, and are one value of the history, so that 4 hours are 4 values. The history has the
+// shape of the recorded case, its waits 2 s to 6 s: 24 waits, in 4 readings an hour apart; a run that waited 15 s, and
+// one that waited 10 min, are not said. Fails where the history is a value for each job (24 values, which the line of
+// 9 s would be drawn from) and not for each hour.
 #[test]
 fn a_run_is_not_said_to_wait_too_long_where_the_machines_waits_are_many_but_come_from_a_few_hours() {
     let (mut h, a, _) = two_works();
@@ -239,6 +240,87 @@ fn a_run_is_not_said_to_wait_too_long_where_the_machines_waits_are_many_but_come
     let later = Time(began.0 + JUDGED_EVERY);
     assert_eq!(h.dm().machine_seen(later, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
     assert_eq!(said(&h), []);
+}
+
+/// The jobs of the machine that GitHub created in the hours `0..worst.len()`: in each hour `others` jobs that waited 1 s
+/// and one that waited the hour's worst wait, so that the history of the machine's worst waits is `worst` and the jobs'
+/// own are mostly 1 s.
+fn hours_of_waits(asking: &str, worst: &[u64], others: u64) -> Reading {
+    let mut jobs = Vec::new();
+    for (hour, worst) in worst.iter().enumerate() {
+        let start = hour as u64 * HOUR;
+        jobs.push(job(format!("worst-{hour}"), Some(MACHINE), *worst, start));
+        for n in 0..others {
+            jobs.push(job(
+                format!("other-{hour}-{n}"),
+                Some(MACHINE),
+                1_000,
+                start + 1_000 * (n + 1),
+            ));
+        }
+    }
+    Reading {
+        jobs,
+        ..reading(asking)
+    }
+}
+
+// What a run's wait is judged by is the worst wait the machine gave in each hour, and not the wait of each job, which
+// is 1 s to 2 s for almost every job, so that a line drawn from them stands at 1 s. The history is the recorded one of
+// the machine `14900k`: 25 hours whose worst waits were 2 s in 14, 3 s in 3, 5 s, 8 s, 67 s twice, 86 s, 118 s, 361 s
+// and 434 s, each hour with forty more jobs of 1 s, so that 11 of the 1,025 jobs waited more than 2 s. The line of those
+// 25 values, worked out by hand: the median is 2 s, the top 2 are set aside, 118 s is the largest left, and
+// 2 x 118 - 2 = 234 s, which is 3 min. A run that waited 9 s is not said, as the 10 runs of 2 s to 9 s that were no fault
+// were not; one that waited 5 min is, once, past a line of 3 min. Fails where the line is drawn from each job's wait
+// (it stands at 1 s and 9 s is said).
+#[test]
+fn a_run_is_said_to_wait_too_long_only_past_the_worst_waits_of_the_machines_earlier_hours() {
+    let (mut h, a, _) = two_works();
+    let mut worst = vec![2_000; 14];
+    worst.extend([
+        3_000, 3_000, 3_000, 5_000, 8_000, 67_000, 67_000, 86_000, 118_000, 361_000, 434_000,
+    ]);
+    h.on(
+        a,
+        Event::Timed {
+            reading: hours_of_waits("call/1", &worst, 40),
+        },
+    );
+    let began = h.now();
+    waits_for_runner(&mut h, a, Some(Time(began.0 - 9_000)));
+    assert_eq!(h.dm().machine_seen(began, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
+    assert_eq!(said(&h), [], "9 s is within what the machine's hours have met");
+    let later = Time(began.0 + JUDGED_EVERY);
+    waits_for_runner(&mut h, a, Some(Time(later.0 - 300_000)));
+    assert_eq!(h.dm().machine_seen(later, ENGINE, a, MACHINE, Seen::Beat), Ok(1));
+    let said = said(&h);
+    assert_eq!(said.len(), 1);
+    for part in ["5 min", "past the line of 3 min"] {
+        assert!(said[0].1.contains(part), "{part} is not in {}", said[0].1);
+    }
+}
+
+// A wait that is no more than a stamp of GitHub's clock past the line is not past it: the history's values are whole
+// seconds and the engine reads a run's wait on its own clock. The history is 19 hours whose worst wait was 2 s, with a
+// job of 1 s beside it, so that the line of the worst waits is 2 s, and that of every job's wait 2.5 s. A run that waited
+// 3 s is not said, one that waited 4 s is. Fails where 3 s is said.
+#[test]
+fn a_run_that_waited_a_stamp_more_than_the_line_of_a_quiet_machine_is_not_said() {
+    let (mut h, a, _) = two_works();
+    h.on(
+        a,
+        Event::Timed {
+            reading: hours_of_waits("call/1", &[2_000; 19], 1),
+        },
+    );
+    let began = h.now();
+    waits_for_runner(&mut h, a, Some(Time(began.0 - 3_000)));
+    assert_eq!(h.dm().machine_seen(began, ENGINE, a, MACHINE, Seen::Beat), Ok(0));
+    assert_eq!(said(&h), [], "3 s is a stamp past the line of 2 s");
+    let later = Time(began.0 + JUDGED_EVERY);
+    waits_for_runner(&mut h, a, Some(Time(later.0 - 4_000)));
+    assert_eq!(h.dm().machine_seen(later, ENGINE, a, MACHINE, Seen::Beat), Ok(1));
+    assert!(said(&h)[0].1.contains("4 s"), "{}", said(&h)[0].1);
 }
 
 // A run is judged by what it has waited as its jobs are: from when GitHub created its oldest job that has not started,

@@ -86,10 +86,11 @@ The engine keeps the step seconds of each fast run and nightly commit, and says 
 - rejected: an agent proposed a standard set by hand, a rise of X in a hundred over N merges, to say a growth through the whole history; the owner rejected it, because the rule that says jumps and a growth after a steady stretch is kept (data: `research/step-line-on-nightly-readings-simulated.md`).
 
 ### decision a-ci-machines-load-is-judged-from-the-engines-own-waits-and-jobs
-The engine judges a CI machine's load from its own waits, jobs and turns, reading on no timer, a run's wait counted as a job's; a queue or a hold is judged only by a history met in 19 separate hours.
+The engine judges a CI machine's load from its own waits, jobs and turns, on no timer: a queue by the machine's worst wait in each hour, a hold by its stretches, each only from 19 separate hours.
 - rejected: an agent proposed also reading the machine's runners every 5 minutes, to keep each runner's busy history for the whole day; the owner rejected it, because it costs 24 to 144 more GitHub requests an hour (0.5% to 2.9% of 5,000), a timer loop, two tables and some permissions.
 - rejected: an agent proposed also listing every run of the repository and reading their jobs, to put other pull requests and workflows on runs and jobs; the owner rejected it, because it costs about 400 requests an hour at the busiest (over 8% of 5,000) and reads other projects' repositories.
 - replaced: A history of 19 values met over any span was on main; the owner changed it, because 220 waits from 38 readings fell within 4 separate hours, so the count said little of how many occasions drew the line (data: `research/ci-queue-wait-measured.md`).
+- replaced: The history of every job's wait on the machine was on main; the owner changed it, because 95.8% of 927 jobs waited 1 s to 2 s, so the line stood at 2 s and 11 runs in one day were said that were no fault (data: `research/queue-wait-per-hour-measured.md`).
 
 ### decision the-engine-makes-the-commit-that-lands-on-main
 On GitHub the engine makes the commit a merge lands, by the installation's identity with the tree the check judged, and pushes it to main, never forced; only main settles the merge request.
