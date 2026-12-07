@@ -415,6 +415,19 @@ function scrollerOf(el: HTMLElement): HTMLElement | null {
   return null;
 }
 
+/// A message of the talk the window keeps where it stands on the screen once the messages held above it change: its
+/// number, where its top stood, and the oldest message held then.
+type TalkAnchor = { n: number; top: number; oldest: number };
+
+/// The talk's oldest or newest message held, where it is drawn within `within`, as an anchor; none where it is not.
+function anchorOf(within: HTMLElement | null, held: TalkHeld | null, end: 'oldest' | 'newest'): TalkAnchor | null {
+  const oldest = held?.messages[0]?.n;
+  const n = end === 'oldest' ? oldest : held?.messages.at(-1)?.n;
+  if (oldest === undefined || n === undefined) return null;
+  const drawn = within?.querySelector<HTMLElement>(`[data-talk="${n}"]`);
+  return drawn == null ? null : { n, top: drawn.getBoundingClientRect().top, oldest };
+}
+
 /// What of the page shows an element drawn in the window: what scrolls it (`scrollerOf`), else the page's own view,
 /// each cut to the screen.
 function viewOf(el: HTMLElement): { top: number; bottom: number } {
@@ -608,16 +621,21 @@ function ItemView({
     if (followAsked === mock.followed) setFollowAsked(null);
   }, [followAsked, mock.followed]);
   // The item's talk with the architect, read a page at a time (`talk.ts`): the latest page as the window opens the item,
-  // then what is said in it, only when the number of the talk's latest message changes, added after what is held; a
-  // page before the oldest held where the owner asks for it, or where `m` needs it to reach a message the owner has not
-  // read. None until it is read, and why where it could not be, with the latest place of the work then: the read is made
-  // again at the work's next change. What the owner said in it from this window stands under it until a read holds it,
-  // by its number.
+  // then what is said in it, only when the number of the talk's latest message changes, added after what is held, the
+  // oldest going from the top past `TALK_MOST`; a page before the oldest held where the owner asks for it, or where `m`
+  // needs it to reach a message the owner has not read. None until it is read, and why where it could not be, with the
+  // latest place of the work then: the read is made again at the work's next change. What the owner said in it from
+  // this window stands under it until a read holds it, by its number.
   const [talk, setTalk] = useState<TalkHeld | null>(null);
   const talkNow = useRef(talk);
   useEffect(() => {
     talkNow.current = talk;
   });
+  const inner = useRef<HTMLDivElement>(null);
+  // The message of the talk drawn that stays where it stands on the screen once a page read is taken: the oldest held
+  // where a page is added above it, the newest held where messages are added below it and the oldest go from the top
+  // (principle owner-keeps-their-place).
+  const talkAnchor = useRef<TalkAnchor | null>(null);
   const [talkFailed, setTalkFailed] = useState<{ why: string; at: number } | null>(null);
   const [talkSaid, setTalkSaid] = useState<TalkMessage[]>([]);
   // default: an item not read yet, or made-up data that says no number, has said nothing in its talk, so 0.
@@ -638,6 +656,7 @@ function ItemView({
     loadTalk(item.number, next.asked).then(
       (t) => {
         if (!alive) return;
+        talkAnchor.current = next.how === 'after' ? anchorOf(inner.current, talkNow.current, 'newest') : null;
         setTalk((was) => took(was, t, next.how));
         setTalkSaid((was) => was.filter((m) => !t.messages.some((x) => x.n === m.n)));
         setTalkFailed(null);
@@ -705,25 +724,22 @@ function ItemView({
   const [messageTo, setMessageTo] = useState<string | null>(null);
   const [discussed, setDiscussed] = useState(0);
   const [agentsOpened, setAgentsOpened] = useState(0);
-  const inner = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const agents = useRef<HTMLElement>(null);
   const talkSection = useRef<HTMLElement>(null);
-  // Reads the page of the talk before the oldest message held, of this many messages; the oldest drawn stays where it
-  // stands on the screen once the page is drawn above it (principle owner-keeps-their-place).
-  const talkAnchor = useRef<{ n: number; top: number } | null>(null);
   // The oldest message held before which `m` last had a page read, so that it asks for each page once.
   const talkReached = useRef<number | null>(null);
+  // Reads the page of the talk before the oldest message held, of this many messages; the oldest drawn stays where it
+  // stands on the screen once the page is drawn above it.
   const talkBefore = useCallback(
     (count: number) => {
       const held = talkNow.current;
       const oldest = held !== null && held.item === item.number ? held.messages[0]?.n : undefined;
       if (oldest === undefined || oldest <= 1) return;
-      const drawn = inner.current?.querySelector<HTMLElement>(`[data-talk="${oldest}"]`);
-      talkAnchor.current = drawn == null ? null : { n: oldest, top: drawn.getBoundingClientRect().top };
       // default: the failure of the read is said by `setTalkFailed`, and the talk held stays as it was.
       loadTalk(item.number, { before: oldest, count }).then(
         (t) => {
+          talkAnchor.current = anchorOf(inner.current, talkNow.current, 'oldest');
           setTalk((was) => took(was, t, 'before'));
           setTalkFailed(null);
         },
@@ -737,7 +753,7 @@ function ItemView({
   );
   useLayoutEffect(() => {
     const anchor = talkAnchor.current;
-    if (anchor === null || talkOldest === null || talkOldest >= anchor.n) return;
+    if (anchor === null || talkOldest === null || talkOldest === anchor.oldest) return;
     talkAnchor.current = null;
     const drawn = inner.current?.querySelector<HTMLElement>(`[data-talk="${anchor.n}"]`);
     if (drawn == null) return;

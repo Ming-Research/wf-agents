@@ -58,6 +58,17 @@ describe("the window's reads of the talk", () => {
     expect(numbers(took(null, talkPageOf(talk(30), { count: 20 }), 'latest'))).toEqual(range(23, 30));
   });
 
+  it('holds at most the most a page holds while messages come, the oldest going from the top', () => {
+    let held = took(null, talkPageOf(talk(8)), 'latest');
+    for (let talked = 9; talked <= 158; talked++) {
+      const next = nextRead(held, 7, talked);
+      if (next === null) throw new Error(`nothing is read at ${talked}`);
+      held = took(held, talkPageOf(talk(talked), next.asked), next.how);
+      expect(held.messages.length).toBeLessThanOrEqual(TALK_MOST);
+    }
+    expect(numbers(held)).toEqual(range(59, 158));
+  });
+
   it('adds a page before the oldest held where it ends right below it, and drops one read before what is held was replaced', () => {
     const held = took(null, talkPageOf(talk(30)), 'latest');
     const earlier = talkPageOf(talk(30), { before: 23 });
