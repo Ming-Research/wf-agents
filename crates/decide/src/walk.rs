@@ -29,10 +29,12 @@
 //! other, what its cancel abandoned leaving no record.
 //!
 //! A pause of the work changes none of this order. It holds back the run the walk comes to, unless one of that run's
-//! reasons is a note a person wrote, or the owner turning to the cell, since the cell last ran (since the run of its
+//! reasons is a note a person wrote, or the owner's words to the cell, since the cell last ran (since the run of its
 //! record started, or with no record its first run): a paused work holds everything it would do by itself, still
-//! answers the owner, and lets nothing else a person writes pass. Such a run has its rounds while the work is paused
-//! ([`hold`]), and once it has finished what it wrote waits, as anything else does, for the work to be let on.
+//! answers the owner's words, and lets nothing else a person writes pass, an answer to a question included: that
+//! waits, kept, for the work to be let on, and the cell then runs once for all that was answered. Such a run has its
+//! rounds while the work is paused ([`hold`]), and once it has finished what it wrote waits, as anything else does,
+//! for the work to be let on.
 //!
 //! The walk reads whether a slot is free and whether it is the work's turn to check and merge from what the scheduler
 //! gives it ([`Room`]): where no slot is free, a cell that takes one waits for it before it runs, a run that answers a
@@ -72,7 +74,8 @@ pub enum Decision {
     /// have been abandoned already, its round being stopped.
     Busy { cell: CellId, run: RunId },
     /// The work is paused, and what it would do next is run this cell, none of whose reasons is a change of a note a
-    /// person made: that run waits for the work to be let on. A cell one of whose reasons is such a change runs as if
+    /// person made or of the owner's words: that run waits for the work to be let on, an answer to the cell's questions
+    /// among what it waits with. A cell one of whose reasons is such a change runs as if
     /// the work were not paused, and what begins no run is decided so too: a run at rest goes on, rests or is
     /// abandoned.
     Paused { cell: CellId },
@@ -467,7 +470,7 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
         if !on.is_empty() || !held.is_empty() {
             return wait(on);
         }
-        // A pause holds back the run, unless it is for a note a person wrote or the owner turning to the cell:
+        // A pause holds back the run, unless it is for a note a person wrote or the owner's words to the cell:
         // everything before this is decided whether or not the work is paused.
         if walk.paused() && !walk.for_a_note(i, &because, None) {
             return Decision::Paused { cell: cell.id.clone() };
@@ -878,9 +881,9 @@ pub fn new_to(flow: &Flow, records: &Records, cell: &CellId) -> Vec<BlockId> {
 }
 
 /// What the pause of the work holds back of the run's rounds: nothing where the work is not paused; where it is, of a
-/// run one of whose reasons was a change of a note a person made, only the round after one that failed for which the
-/// engine paused the work, so that the owner sees why first, and nothing where the engine paused it for none of the
-/// run's rounds since its last began; and every round of any other run.
+/// run one of whose reasons was a change of a note a person made or of the owner's words, only the round after one that
+/// failed for which the engine paused the work, so that the owner sees why first, and nothing where the engine paused
+/// it for none of the run's rounds since its last began; and every round of any other run.
 pub fn hold(flow: &Flow, records: &Records, run: RunId) -> Hold {
     hold_in(flow, records, run, Room::FREE)
 }
@@ -1629,7 +1632,7 @@ impl<'a> Walk<'a> {
     }
 
     /// Whether one of these reasons of a run of the cell at this place, which starts at `before` (now where `None`), is
-    /// the owner's since the cell last ran: a note a person wrote to the cell, or the owner turning to it, written
+    /// the owner's since the cell last ran: a note a person wrote to the cell, or the owner's words to it, written
     /// after the start of its latest run that finished dealing with something, or with none after the start of its
     /// first run, after the version the cell consumed, and before `before`. A cell with no record and one with a record
     /// so both count it until a run of it finishes, whatever runs were abandoned since. A cell no run of which has
@@ -1659,7 +1662,7 @@ impl<'a> Walk<'a> {
                 .take_while(|(_, v)| v.at > since && Some(v.at) > was)
                 .any(|(k, v)| {
                     let theirs = (self.flow.is_note(block) && v.outsider == Some(Outsider::Person))
-                        || (self.flow.interrupts(block) && v.by.is_none());
+                        || (self.flow.is_words(block) && v.by.is_none());
                     theirs && earlier(v.at) && self.changes(block, b, k)
                 })
         };

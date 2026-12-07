@@ -539,6 +539,19 @@ fn a_datum_each_cell_has_its_own_of_is_made_for_the_cell_whose_id_its_name_holds
     );
 }
 
+// A paused work answers the owner's words and holds an answer (decision a-paused-work-holds-an-answer-and-answers-words):
+// both turn to the cell, and only the words source marks its blocks as words.
+#[test]
+fn only_the_blocks_of_the_words_source_are_words_a_paused_work_answers_though_answers_turn_to_a_cell_as_well() {
+    let compiled = compiled_all(&answer_asks());
+    let flow = &compiled.flow;
+    let (questions, words) = (BlockId::from("answer_questions"), BlockId::from("answer_words"));
+    assert!(flow.interrupts(&questions) && flow.interrupts(&words));
+    assert!(!flow.is_words(&questions));
+    assert!(flow.is_words(&words));
+    assert!(!flow.is_words(&BlockId::from("request")));
+}
+
 #[test]
 fn a_cell_that_asks_the_owner_asks_in_its_own_questions_watches_them_and_is_spoken_to_in_its_own_words() {
     // Another cell's questions are not a cell's to write.

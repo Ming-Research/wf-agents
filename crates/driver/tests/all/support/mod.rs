@@ -2743,10 +2743,10 @@ pub fn under_way(work: &Work) -> usize {
 }
 
 /// Whether the run started for what the owner said to its cell: one of its reasons is a note that a person wrote, or a
-/// block that turns to the cells that read it (the owner's words or answer) that the engine wrote as the owner spoke,
-/// since its cell last ran (since the start of the run of its record, or with no record of its first run), after the
-/// version its cell's record knew, and before the run started; for a cell with no record, one the run started from. A
-/// cell no run of which started before has not run. Read from the records and the flow's blocks; it does not ask
+/// block of the owner's words to the cells that read it (not an answer, which a paused work holds) that the engine wrote
+/// as the owner spoke, since its cell last ran (since the start of the run of its record, or with no record of its
+/// first run), after the version its cell's record knew, and before the run started; for a cell with no record, one the
+/// run started from. A cell no run of which started before has not run. Read from the records and the flow's blocks; it does not ask
 /// whether the write changed the block's meaning, nor, with no record, whether the cell reads it, so it is a little
 /// wider than the rule.
 pub fn for_the_owner_s_word(flow: &Compiled, work: &Work, run: RunId) -> bool {
@@ -2767,7 +2767,7 @@ pub fn for_the_owner_s_word(flow: &Compiled, work: &Work, run: RunId) -> bool {
     let by_person = |block: &decide::BlockId, was: Option<decide::Seq>| {
         (r.written.iter()).any(|w| {
             let theirs = (flow.flow.is_note(block) && w.by == Outsider::Person)
-                || (flow.flow.interrupts(block) && w.by == Outsider::Outside);
+                || (flow.flow.is_words(block) && w.by == Outsider::Outside);
             theirs && w.block == *block && w.at > since && Some(w.at) > was && w.at < started.at
         })
     };

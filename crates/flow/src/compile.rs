@@ -728,6 +728,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
                 outside: b.outside.clone(),
                 by_owner: b.changed_by == Some(ChangedBy::Owner),
                 interrupts: b.outside.as_deref().is_some_and(|source| TURNING.contains(&source)),
+                words: b.outside.as_deref() == Some(WORDS),
                 // A cell's questions and its words are each a dialogue, every version of which is an entry beside those
                 // before it (design document `data-and-context`, 30, 35).
                 entries: b.outside.as_deref().is_some_and(|source| ENTRIES.contains(&source)),

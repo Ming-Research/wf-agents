@@ -199,6 +199,7 @@ impl World {
         let outsiders = Outsiders {
             outside: Some("words".to_string()),
             interrupts: true,
+            words: true,
             ..Outsiders::default()
         };
         self.outsiders.insert(block.into(), outsiders);
@@ -211,6 +212,7 @@ impl World {
         let outsiders = Outsiders {
             outside: Some("words".to_string()),
             interrupts: true,
+            words: true,
             entries: true,
             ..Outsiders::default()
         };

@@ -384,3 +384,36 @@ fn the_owner_turning_to_two_earlier_cells_tells_the_round_once_and_names_the_fir
     // Told once: the round is told to hand in what it has, whatever else the owner wrote meanwhile.
     assert_eq!(w.decide(), busy("c", run));
 }
+
+// An answer to an earlier cell is held by the pause as the cell's own run is, so it tells no round under way to hand in
+// what it has; let on, the work turns to the cell and tells it. Fails where an answer passes the pause.
+#[test]
+fn a_paused_work_does_not_tell_the_round_under_way_to_hand_in_for_an_answer_to_an_earlier_cell() {
+    let mut w = World::with_gate(vec![
+        cell("research", &["brief", "research answered"], &["plan"]),
+        cell("implement", &["plan"], &["code"]),
+    ]);
+    w.answering("research answered");
+    w.person_writes("brief");
+    w.run("research", &[("plan", Matters)]);
+    w.run("implement", &[("code", Matters)]);
+    w.person_writes("brief");
+    w.run("research", &[("plan", Matters)]);
+    let which = w.questions("research", "which", false);
+    let run = w.start("implement");
+    w.pause();
+    w.answers("which", which, 1);
+    let answer = w.outside_writes("research answered");
+    assert_eq!(w.decide(), busy("implement", run));
+    w.resume();
+    assert_eq!(
+        w.decide(),
+        Decision::Hurry {
+            cell: "implement".into(),
+            run,
+            turned_to: "research".into(),
+            block: "research answered".into(),
+            version: answer,
+        }
+    );
+}

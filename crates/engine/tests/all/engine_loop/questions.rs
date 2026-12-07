@@ -411,6 +411,35 @@ fn any_answer_to_a_question_that_waits_runs_the_asking_cell_again_by_a_version_o
     assert_eq!(w.asked().map(|(value, _)| value), Some("answered".to_string()));
 }
 
+// A paused work takes an answer as it does any other: kept, and `asked` says answered at once, which the merge reads.
+// What runs the asking cell for it waits for the work to be let on. Fails where the answer passes the pause.
+#[test]
+fn an_answer_given_to_a_paused_work_is_kept_and_runs_its_cell_only_once_the_work_is_let_on() {
+    let (mut w, _) = researched(vec![asked("which", true)]);
+    w.on(Event::Paused {
+        by: Pauser::Person,
+        why: None,
+        waits_for: Vec::new(),
+        batch: None,
+    });
+    let version = w.version("which");
+    let effects = w.answers("which", version, 2);
+    assert_eq!(effects, [], "no round begins for the answer");
+    assert_eq!(w.work.records.answers.len(), 1, "the answer is kept");
+    assert_eq!(w.asked().map(|(value, _)| value), Some("answered".to_string()));
+    assert_eq!(
+        w.decision(),
+        decide::Decision::Paused {
+            cell: "research".into()
+        }
+    );
+    let effects = w.on(Event::Resumed);
+    let (run, cell, ..) = round(&effects);
+    assert_eq!(cell, "research");
+    let (because, _) = start_of(&w, run);
+    assert_eq!(because, vec![changed("research_questions", None, false)]);
+}
+
 #[test]
 fn an_answer_taking_another_option_than_the_one_the_work_goes_by_tells_a_later_round_to_hand_in_what_it_has_and_runs_the_cell()
  {
