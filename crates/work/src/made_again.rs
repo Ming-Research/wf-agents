@@ -193,6 +193,7 @@ mod tests {
         abandoned.records.abandoned.push(decide::Abandoned {
             run: RunId(2),
             at: Seq(9),
+            guarded: false,
         });
         assert_eq!(abandoned.given_for_good(&both()), BTreeSet::<HaltId>::new());
     }
@@ -221,6 +222,7 @@ mod tests {
         asked.records.abandoned.push(decide::Abandoned {
             run: RunId(2),
             at: Seq(9),
+            guarded: false,
         });
         assert!(!asked.waits_for_answer(HaltId(1)), "no open run is given it");
         assert!(
