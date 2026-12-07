@@ -141,15 +141,19 @@ export function SystemView({ period, active = true }: { period: Period; active?:
   // changed: a nightly workflow was read, a stop stands or ends, or a round began or ended. While the view or the page
   // is hidden it reads nothing, and reads once as both are shown where something changed meanwhile.
   const spanPaced = usePaced(span.read, SPAN_EVERY_MS, active);
-  // default: an engine not read yet has no stop, and items not read yet no round under way.
-  useOnChange(JSON.stringify(engine.value?.stopping ?? null), () => spanPaced.runNow());
   useOnChange(
-    // default: items not read yet have no round under way.
-    (items.value?.items ?? [])
-      .filter((item) => item.work.now.kind === 'round')
-      .map((item) => item.work.number)
-      .sort((a, b) => a - b)
-      .join(' '),
+    // default: an engine read that says no stop has none.
+    engine.value === null ? null : JSON.stringify(engine.value.stopping ?? null),
+    () => spanPaced.runNow(),
+  );
+  useOnChange(
+    items.value === null
+      ? null
+      : items.value.items
+          .filter((item) => item.work.now.kind === 'round')
+          .map((item) => item.work.number)
+          .sort((a, b) => a - b)
+          .join(' '),
     () => spanPaced.runNow(),
   );
   useEffect(() => {
