@@ -282,11 +282,40 @@ fn every_list() -> Work {
             again: 0,
             measure: String::new(),
             slice: 0,
-            jobs: Vec::new(),
-            tests: Vec::new(),
-            base: None,
-            steps: Vec::new(),
-            picked: None,
+            jobs: vec![work::timed::Job {
+                name: "test".to_string(),
+                millis: Some(60_000),
+                queued_millis: Some(1_000),
+                passed: Some(true),
+                named_check: true,
+                machine: Some("m1".to_string()),
+                runner: Some("r1".to_string()),
+                created_at: Some(1_800_000_000_000),
+            }],
+            tests: vec![work::timed::Test {
+                unit: "store".to_string(),
+                name: "parts".to_string(),
+                passed: true,
+                millis: Some(12),
+                over_line: false,
+                machine: Some("m1".to_string()),
+            }],
+            base: Some(work::timed::Base {
+                commit: "cafe".to_string(),
+                time: 1_800_000_000_000,
+                work: None,
+            }),
+            steps: vec![work::timed::Step {
+                command: "test".to_string(),
+                step: "build".to_string(),
+                unit: "store".to_string(),
+                machine: Some("m1".to_string()),
+                millis: 30_000,
+            }],
+            picked: Some(work::timed::Picked {
+                machine: "m1".to_string(),
+                why: "first".to_string(),
+            }),
         },
     });
     let place = at(&w);
@@ -294,7 +323,11 @@ fn every_list() -> Work {
         at: place,
         call,
         budget: 60_000,
-        tests: Vec::new(),
+        tests: vec![work::Short {
+            name: "parts".to_string(),
+            how: work::ShortHow::Stopped,
+            millis: Some(59_000),
+        }],
     });
     let place = at(&w);
     w.kept_time.push(work::KeptTime {
@@ -499,7 +532,13 @@ fn the_parts_of_a_work_read_by_places_make_up_the_work_read_whole() {
         whole.fork_began.len(),
         whole.began_on.len(),
         whole.timed.len(),
+        whole.timed.iter().map(|t| t.reading.jobs.len()).sum::<usize>(),
+        whole.timed.iter().map(|t| t.reading.tests.len()).sum::<usize>(),
+        whole.timed.iter().map(|t| t.reading.steps.len()).sum::<usize>(),
+        whole.timed.iter().filter(|t| t.reading.base.is_some()).count(),
+        whole.timed.iter().filter(|t| t.reading.picked.is_some()).count(),
         whole.short_of_time.len(),
+        whole.short_of_time.iter().map(|s| s.tests.len()).sum::<usize>(),
         whole.pulls.len(),
         whole.merges.len(),
         whole.kept_time.len(),
