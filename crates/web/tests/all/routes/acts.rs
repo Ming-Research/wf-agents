@@ -534,6 +534,35 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
     assert_eq!(unread_kinds(&work), ["reply"], "{work}");
     assert_eq!(work["news"][0]["block"], json!("plan"));
     assert_eq!(work["unreadMessages"][0]["block"], json!("plan_words"));
+    // The plan's words are read a page at a time, as the owner's page reads them: the owner's words and the plan's
+    // reply, each with what it holds, and a page of one the reply alone, the words before it counted.
+    let words = get_json(router, "/api/v1/works/2/words/plan_words").await;
+    assert_eq!(
+        (words["messages"].clone(), words["earlier"].clone()),
+        (json!(2), json!(0)),
+        "{words}"
+    );
+    let said: Vec<(Value, Value)> = (words["versions"].as_array().unwrap().iter())
+        .map(|v| (v["version"]["by"]["kind"].clone(), v["version"]["reply"].clone()))
+        .collect();
+    assert_eq!(
+        said,
+        [(json!("owner"), json!(false)), (json!("run"), json!(true))],
+        "{words}"
+    );
+    assert!(
+        words["versions"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Keep it short."),
+        "{words}"
+    );
+    let one = get_json(router, "/api/v1/works/2/words/plan_words?count=1").await;
+    assert_eq!(
+        (one["versions"][0]["version"]["reply"].clone(), one["earlier"].clone()),
+        (json!(true), json!(1)),
+        "{one}"
+    );
     // Held where it stands, so that nothing but a clear changes what the items say.
     assert_eq!(post(router, ACTS, &json!({ "kind": "pause" })).await, done);
     pass(20_000).await;

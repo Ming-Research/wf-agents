@@ -1726,6 +1726,83 @@ mod tests {
         assert_eq!(placed_of(&read.steps, Placed::Runs), 120);
     }
 
+    /// An engine that answers each path the way `answer` gives, and any other with "404 Not Found", on a thread of its
+    /// own; its address, and every path it was asked, in the order asked.
+    fn answering(
+        answer: impl Fn(&str) -> Option<String> + Send + 'static,
+    ) -> (SocketAddr, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a port is free");
+        let address = listener.local_addr().expect("the port is known");
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = asked.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else {
+                    return;
+                };
+                let mut head = Vec::new();
+                let mut byte = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && matches!(stream.read(&mut byte), Ok(1)) {
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&head).to_string();
+                let path = head.split_whitespace().nth(1).unwrap_or_default().to_string();
+                kept.lock().expect("the paths are kept").push(path.clone());
+                let (status, body) = match answer(&path) {
+                    Some(body) => ("200 OK", body),
+                    None => ("404 Not Found", "{\"error\": \"Nothing is here.\"}".to_string()),
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
+                     connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        (address, asked)
+    }
+
+    // `text` finds the item's work by the item's graph, whose row names it, and reads that work: the list of every item,
+    // which grows with the project, is not asked for. Fails where `text` reads every item to find one.
+    #[tokio::test]
+    async fn text_finds_the_items_work_by_its_graph_and_not_the_list_of_items() {
+        let page = work(0, 0, 0, 0, 0);
+        let number = page.summary.number;
+        let graph = web::plan::Graph {
+            item: web::plan::Row {
+                item: 1,
+                work: number,
+                title: page.title.clone(),
+                level: None,
+                project: None,
+                tags: Vec::new(),
+                standing: web::plan::Standing::Going,
+            },
+            up: Vec::new(),
+            down: Vec::new(),
+            left_out: 0,
+        };
+        let work_path = format!("/api/v1/works/{number}");
+        let (address, asked) = answering(move |path| match path {
+            "/api/v1/plan/graph/1?depth=1" => serde_json::to_string(&graph).ok(),
+            path if path == work_path => serde_json::to_string(&page).ok(),
+            _ => None,
+        });
+        let said = ask_text(address, 1, None, false).await;
+        assert!(said.is_ok(), "{said:?}");
+        let asked = asked.lock().expect("the paths are kept").clone();
+        assert_eq!(
+            asked,
+            [
+                "/api/v1/plan/graph/1?depth=1".to_string(),
+                format!("/api/v1/works/{number}")
+            ]
+        );
+    }
+
     // The runs and the sessions are given back from a place with `--before`, and the history and the questions from a
     // place counted from the first with `--from`: the other flag is refused before anything is read. Fails where a flag
     // of the other kind is taken.

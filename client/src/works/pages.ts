@@ -13,11 +13,11 @@ import {
 /// How many versions holding something a page of a block's earlier versions holds, as the engine gives them.
 export const VERSIONS = 10;
 
-/// The page of a block's versions that hold something, out of its versions in the order written: the latest
-/// [`VERSIONS`] numbered below `before`, or the latest of all, and how many that hold something come before them.
-export function versionsPartOf(versions: Version[], before?: number): VersionsPart {
+/// The page of a block's versions that hold something, out of its versions in the order written: the latest `count`
+/// numbered below `before`, or the latest of all, and how many that hold something come before them.
+export function versionsPartOf(versions: Version[], before?: number, count = VERSIONS): VersionsPart {
   const holding = versions.filter((v) => !v.empty && (before === undefined || v.number < before));
-  const from = Math.max(0, holding.length - VERSIONS);
+  const from = Math.max(0, holding.length - count);
   return { versions: holding.slice(from), earlier: from };
 }
 
@@ -37,6 +37,6 @@ export function wordsPartOf(versions: Version[], content: (number: number) => st
   return {
     versions: below.slice(first).map((version) => ({ version, content: content(version.number) })),
     messages: all.length,
-    before: first,
+    earlier: first,
   };
 }

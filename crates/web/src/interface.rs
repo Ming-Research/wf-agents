@@ -34,7 +34,7 @@ use crate::talks::Talks;
 use crate::works::{
     Act, Added, Broken, Changed, ChangesPage, DiffPage, DoingPage, Done, Engine, EngineAct, ForkAsked, ForkPage,
     HaltPage, ItemChanges, ItemsChanged, NewItem, ProjectsPage, Refusal, RoundPage, Said, StepsPart, SystemPage,
-    ToldPage, VersionPage, VersionsPart, Warned, WordsPart, WorkPage, warnings,
+    ToldPage, VERSIONS, VersionPage, VersionsPart, Warned, WordsPart, WorkPage, warnings,
 };
 
 /// The routes of the items and the works, over the engine's loop; an item is added at one of these levels, to one of
@@ -461,8 +461,7 @@ async fn work(
     found(page, number, missing)
 }
 
-/// Which part of what grows with a work is asked for: of its history, the part before this place; of a block's versions,
-/// the page before this number; the latest where none is given.
+/// Which part of a work's history is asked for: the one before this place, or the latest where none is given.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Before {
@@ -490,26 +489,44 @@ async fn steps(
     found(part.await, number, missing)
 }
 
+/// Which page of a block's versions is asked for: the latest that hold something numbered below `before`, the latest
+/// where none is given, at most `count` of them, as many as a page holds where none is given.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VersionsAsked {
+    before: Option<u64>,
+    count: Option<usize>,
+}
+
 /// A page of a block's versions that hold something ([`VersionsPart`]): those numbered below the number asked for, or
-/// the latest.
+/// the latest; a page of more than a page holds, or of a block the work does not have, is refused.
 async fn versions(
     State(handle): State<Handle>,
     path: Result<Path<(u64, String)>, PathRejection>,
-    asked: Result<Query<Before>, QueryRejection>,
+    asked: Result<Query<VersionsAsked>, QueryRejection>,
 ) -> Response {
     let (number, block) = match path {
         Ok(Path((number, block))) => (WorkNumber(number), block),
         Err(rejection) => return unreadable(&rejection),
     };
-    let before = match asked {
-        Ok(Query(asked)) => asked.before,
+    let asked = match asked {
+        Ok(Query(asked)) => asked,
         Err(rejection) => return unreadable_query(&rejection),
     };
-    let missing = format!("There is no work {number}.");
+    // default: a page with no count asked for holds as many versions as a page holds.
+    let count = asked.count.unwrap_or(VERSIONS);
+    if count > VERSIONS {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            format!("A page of a block's versions holds at most {VERSIONS}, and {count} were asked for."),
+        );
+    }
+    let before = asked.before;
+    let missing = format!("{number} has no block {block}.");
     let part = handle.read(move |driver| {
         driver
             .work(number)
-            .map(|_| VersionsPart::of(driver, number, &block, before))
+            .map(|_| VersionsPart::of(driver, number, &block, before, count))
     });
     found(part.await, number, missing)
 }
@@ -524,7 +541,8 @@ struct WordsAsked {
 }
 
 /// A page of a cell's words ([`WordsPart`]), the messages of the item's conversation the block holds, each with what it
-/// holds, as a page of the item's talk is read; a page of more than a talk's page may hold is refused.
+/// holds, as a page of the item's talk is read; a page of more than a talk's page may hold, or of a block that is no
+/// cell's words, is refused.
 async fn words(
     State(handle): State<Handle>,
     path: Result<Path<(u64, String)>, PathRejection>,
@@ -550,7 +568,7 @@ async fn words(
         );
     }
     let before = asked.before;
-    let missing = format!("There is no work {number}.");
+    let missing = format!("No cell of {number} has words named {block}.");
     let part =
         handle.read(move |driver| (driver.work(number)).map(|_| WordsPart::of(driver, number, &block, before, count)));
     found(part.await, number, missing)

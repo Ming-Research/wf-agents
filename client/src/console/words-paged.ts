@@ -20,7 +20,7 @@ export interface WordsHeld {
   versions: WordsVersion[];
   upto: number;
   messages: number;
-  before: number;
+  earlier: number;
   most: number;
 }
 
@@ -65,7 +65,7 @@ export function tookWords(
     versions: page.versions,
     upto,
     messages: page.messages,
-    before: page.before,
+    earlier: page.earlier,
     most: TALK_MOST,
   };
   if (held === null || held.work !== work || held.block !== block || how === 'latest') return latest;
@@ -77,13 +77,13 @@ export function tookWords(
       versions: kept,
       upto: Math.max(held.upto, upto),
       messages: page.messages,
-      before: held.before + merged.length - kept.length,
+      earlier: held.earlier + merged.length - kept.length,
     };
   }
   const oldest = held.versions[0]?.version.number;
   if (oldest === undefined || asked.before !== oldest) return held;
   const versions = [...page.versions, ...held.versions];
-  return { ...held, versions, before: page.before, most: Math.max(held.most, versions.length) };
+  return { ...held, versions, earlier: page.earlier, most: Math.max(held.most, versions.length) };
 }
 
 /// What the window reads so that `m` reaches a reply the owner has not read, by the number of its version, that is

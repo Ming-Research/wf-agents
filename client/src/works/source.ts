@@ -61,9 +61,10 @@ export interface Source {
   loadWork(work: number): Promise<WorkPage>;
   /// The content of the block's version of this number.
   loadVersion(work: number, block: string, number: number): Promise<VersionPage>;
-  /// A page of the block's versions that hold something, those numbered below `before`, or the latest; and a page of a
-  /// cell's words, as the engine gives them. Absent from a source that gives no pages, whose readers say so.
-  loadVersions?(work: number, block: string, before?: number): Promise<VersionsPart>;
+  /// A page of the block's versions that hold something, those numbered below `before`, or the latest, ten or `count`;
+  /// and a page of a cell's words, as the engine gives them. Absent from a source that gives no pages, whose readers
+  /// say so.
+  loadVersions?(work: number, block: string, before?: number, count?: number): Promise<VersionsPart>;
   loadWords?(work: number, block: string, asked?: WordsAsked): Promise<WordsPart>;
   loadRound(work: number, run: number, round: number): Promise<RoundPage>;
   loadTold(work: number, run: number, round: number): Promise<ToldPage>;
@@ -147,7 +148,7 @@ export const fixturesOf = (projects: number | null, states = false): Source => {
     (await made.loadWork(work)).blocks.find((b) => b.name === block)?.versions ?? [];
   return {
     ...made,
-    loadVersions: async (work, block, before) => versionsPartOf(await versionsOf(work, block), before),
+    loadVersions: async (work, block, before, count) => versionsPartOf(await versionsOf(work, block), before, count),
     loadWords: async (work, block, asked) => {
       const versions = await versionsOf(work, block);
       const contents = new Map(
@@ -227,9 +228,9 @@ export const FIXTURES: Source = fixturesOf(null);
 export interface Reader {
   /// The content of the block's version of this number.
   version(block: string, number: number): Promise<string>;
-  /// A page of the block's versions that hold something, those numbered below `before`; read anew each time, as later
-  /// versions come.
-  versions(block: string, before: number): Promise<VersionsPart>;
+  /// A page of the block's versions that hold something, those numbered below `before`, ten or `count`; read anew each
+  /// time, as later versions come.
+  versions(block: string, before: number, count?: number): Promise<VersionsPart>;
   /// A round in full; kept once read only where the round had ended, since one under way has more to come.
   round(run: number, number: number, ended: boolean): Promise<RoundPage>;
   /// What a round was told and returned, as its carrier kept them; kept once read only where the round had ended.
@@ -265,10 +266,10 @@ export function readerOf(source: Source, work: number): Reader {
   return {
     version: (block, number) =>
       cached(`v:${block}/${number}`, async () => (await source.loadVersion(work, block, number)).content),
-    versions: (block, before) =>
+    versions: (block, before, count) =>
       source.loadVersions === undefined
         ? Promise.reject(new Error('This source gives no pages of versions'))
-        : source.loadVersions(work, block, before),
+        : source.loadVersions(work, block, before, count),
     round: (run, number, ended) =>
       ended
         ? cached<RoundPage>(`r:${run}/${number}`, () => source.loadRound(work, run, number))

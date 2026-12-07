@@ -22,8 +22,8 @@
 //   before a place; with what comes before the part. The command line reads it; the page will.
 // - `GET  /api/v1/works/{work}/versions/{block}/{version}`: the content of a version of a block, by its number
 //   (`VersionPage`).
-// - `GET  /api/v1/works/{work}/blocks/{block}/versions[?before=…]`: a page of a block's versions that hold something,
-//   the latest ten numbered below `before`, with how many come before them (`VersionsPart`).
+// - `GET  /api/v1/works/{work}/blocks/{block}/versions[?before=…][&count=…]`: a page of a block's versions that hold
+//   something, the latest numbered below `before`, ten or `count`, with how many come before them (`VersionsPart`).
 // - `GET  /api/v1/works/{work}/words/{block}[?before=…][&count=…]`: a page of a cell's words, its latest messages among
 //   the versions numbered below `before`, at most `count` of them, each with what it holds (`WordsPart`).
 // - `GET  /api/v1/works/{work}/runs/{run}/rounds/{number}`: one round in full (`RoundPage`).
@@ -684,7 +684,7 @@ export interface WordsVersion {
 export interface WordsPart {
   versions: WordsVersion[];
   messages: number;
-  before: number;
+  earlier: number;
 }
 
 /// The page of a cell's words asked for: its latest messages among the versions numbered below `before`, the latest
@@ -1432,10 +1432,15 @@ export const loadCopies = () => read<Copies>('/api/v1/backup');
 export const loadItems = (since?: string) =>
   read<ItemsRead>(since === undefined ? '/api/v1/items' : `/api/v1/items?since=${encodeURIComponent(since)}`);
 export const loadWork = (work: number) => read<WorkPage>(`/api/v1/works/${work}`);
-export const loadVersions = (work: number, block: string, before?: number) =>
-  read<VersionsPart>(
-    `/api/v1/works/${work}/blocks/${encodeURIComponent(block)}/versions${before === undefined ? '' : `?before=${before}`}`,
+export const loadVersions = (work: number, block: string, before?: number, count?: number) => {
+  const query = [
+    ...(before === undefined ? [] : [`before=${before}`]),
+    ...(count === undefined ? [] : [`count=${count}`]),
+  ].join('&');
+  return read<VersionsPart>(
+    `/api/v1/works/${work}/blocks/${encodeURIComponent(block)}/versions${query === '' ? '' : `?${query}`}`,
   );
+};
 export const loadWords = (work: number, block: string, asked: WordsAsked = {}) => {
   const query = [
     ...(asked.before === undefined ? [] : [`before=${asked.before}`]),

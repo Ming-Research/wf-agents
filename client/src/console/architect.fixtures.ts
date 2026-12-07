@@ -96,7 +96,7 @@ export function pagesOf(
   // default: a block the page does not hold has no version.
   const versions = (block: string) => page.blocks.find((b) => b.name === block)?.versions ?? [];
   return {
-    loadVersions: (_work, block, before) => Promise.resolve(versionsPartOf(versions(block), before)),
+    loadVersions: (_work, block, before, count) => Promise.resolve(versionsPartOf(versions(block), before, count)),
     loadWords: (_work, block, asked) =>
       // default: a version the fixtures keep no content of holds nothing.
       Promise.resolve(wordsPartOf(versions(block), (n) => contents[`${block}/${n}`] ?? '', asked)),

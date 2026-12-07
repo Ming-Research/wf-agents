@@ -18,5 +18,5 @@ A work's history, as the engine gives it to the page and the command line, holds
 
 ### decision a-sections-versions-and-a-cells-words-on-the-card-are-read-a-page-at-a-time
 The page reads a section's earlier versions, and the words of a cell the card names, a page at a time, the latest first; `m` and `M` read back to a reply not read.
-- replaced: Reading every version of a section, and every version of each cell's words, each by a request of its own at each read of the work, was on main; the owner changed it, because what a work that never ends writes grows for as long as it runs.
+- replaced: Reading every version of a section, and every version of the words of a cell the card names, each by a request of its own at each read of the work, was on main; the owner changed it, because what a work that never ends writes grows for as long as it runs.
 - rejected: an agent proposed reading every cell's words a page at a time, those Agents draws too; the owner rejected it, because an ordinary item's words do not grow without end, and its Agents section stays as it is.

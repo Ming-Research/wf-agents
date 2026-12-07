@@ -56,7 +56,7 @@ describe('the pages of what grows with a work, as the engine gives them', () => 
   it("gives a cell's messages, the owner's words and the cell's replies, the latest first, with how many come before", () => {
     const part = page(30);
     expect(part.versions.map((v) => v.version.number)).toEqual(messagesIn(18, 29));
-    expect([part.messages, part.before]).toEqual([20, 12]);
+    expect([part.messages, part.earlier]).toEqual([20, 12]);
     expect(part.versions.map((v) => v.content)).toEqual(messagesIn(18, 29).map((n) => `words ${n}`));
     expect(page(30, { before: 5, count: 100 }).versions.map((v) => v.version.number)).toEqual([1, 2, 4]);
   });
@@ -85,7 +85,7 @@ describe("the window's reads of a cell's words", () => {
     if (next === null) throw new Error('four versions came');
     const added = tookWords(held, 7, 'write_words', page(34, next.asked), next.how, next.asked);
     expect(numbers(added)).toEqual(messagesIn(18, 34));
-    expect([added.upto, added.messages, added.before]).toEqual([34, 23, 12]);
+    expect([added.upto, added.messages, added.earlier]).toEqual([34, 23, 12]);
     expect(nextWordsRead(added, 7, 'write_words', 34)).toBeNull();
   });
 
@@ -98,15 +98,15 @@ describe("the window's reads of a cell's words", () => {
     }
     expect(held.versions).toHaveLength(TALK_MOST);
     expect(numbers(held).at(-1)).toBe(299);
-    expect(held.before + held.versions.length).toBe(held.messages);
+    expect(held.earlier + held.versions.length).toBe(held.messages);
   });
 
   it('adds the page before the oldest held where it was asked before it, and drops it where what is held was replaced', () => {
     const held = opened(30);
     const asked = { before: 19, count: TALK_PAGE };
-    const earlier = tookWords(held, 7, 'write_words', page(30, asked), 'before', asked);
-    expect(numbers(earlier)).toEqual(messagesIn(7, 29));
-    expect(earlier.before).toBe(4);
+    const joined = tookWords(held, 7, 'write_words', page(30, asked), 'before', asked);
+    expect(numbers(joined)).toEqual(messagesIn(7, 29));
+    expect(joined.earlier).toBe(4);
     const replaced = tookWords(held, 7, 'write_words', page(30, { before: 7, count: TALK_PAGE }), 'before', {
       before: 7,
       count: TALK_PAGE,

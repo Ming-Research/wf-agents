@@ -642,7 +642,7 @@ function ItemView({
   useEffect(() => {
     wordsNow.current = words;
   });
-  const [wordsFailed, setWordsFailed] = useState<string | null>(null);
+  const [wordsFailed, setWordsFailed] = useState<{ why: string; at: number } | null>(null);
   // The message of a cell's words drawn that stays where it stands on the screen once a page read is taken: the oldest
   // drawn of the block where a page is added above it, the newest where messages are added below it and the oldest go
   // from the top (principle owner-keeps-their-place).
@@ -877,7 +877,7 @@ function ItemView({
         },
         (e: unknown) => {
           wordsReached.current = null;
-          setWordsFailed(refusal(e));
+          setWordsFailed({ why: refusal(e), at: placeNow.current });
         },
       );
     },
@@ -1148,6 +1148,9 @@ function ItemView({
   const reachWords = wordsReach === undefined ? null : wordsReach.block;
   const reachWordsBefore = wordsReach === undefined ? 0 : wordsReach.before;
   const reachWordsCount = wordsReach === undefined ? 0 : wordsReach.count;
+  // A page of a cell's words that could not be read is read again for `m` once the work has changed since, as the
+  // talk's is.
+  const wordsAgain = wordsFailed === null || latestPlace > wordsFailed.at;
   useEffect(() => {
     if (area === undefined || shownArea.current === area.seq) return;
     if (tab !== 'item') {
@@ -1179,7 +1182,7 @@ function ItemView({
       return;
     }
     // So is a reply of a cell's words the card names.
-    if (reachWords !== null && wordsFailed === null) {
+    if (reachWords !== null && wordsAgain) {
       const at = `${reachWords}/${reachWordsBefore}`;
       if (wordsReached.current !== at) {
         wordsReached.current = at;
@@ -1226,7 +1229,7 @@ function ItemView({
     reachWords,
     reachWordsBefore,
     reachWordsCount,
-    wordsFailed,
+    wordsAgain,
     wordsBefore,
   ]);
   // The sections of text the card of the version the work runs on names: as read, or, until the body is read, each with
@@ -1479,7 +1482,7 @@ function ItemView({
   const elsewhere = new Set(messages.flatMap((m, i) => (wordsCells.some((c) => withCell(m, c)) ? [i] : [])));
   // How many messages of a cell's words held a page at a time come before the oldest held; none of words read whole.
   // default: words read whole, or not read yet, hold every message read.
-  const wordsEarlier = (block: string): number => words.get(block)?.before ?? 0;
+  const wordsEarlier = (block: string): number => words.get(block)?.earlier ?? 0;
   // The cells' words held a page at a time that Agents draws, as their section does not stand: Agents counts their
   // messages not held, and reads the page before the oldest held of each at a press.
   const inAgents = paged.filter((w) => !wordsCells.includes(w.cell));
@@ -1489,7 +1492,7 @@ function ItemView({
   // why the last page asked for could not be read.
   const earlierButton = (reads: number, onPress: () => void) => (
     <>
-      {wordsFailed !== null && <p className="failed small">{PART_WORDS.earlierUnreadable(wordsFailed)}</p>}
+      {wordsFailed !== null && <p className="failed small">{PART_WORDS.earlierUnreadable(wordsFailed.why)}</p>}
       {reads > 0 && (
         <button type="button" className="link small cw-earlier-above" onClick={onPress}>
           {PART_WORDS.earlier(reads)}

@@ -4001,34 +4001,41 @@ pub struct VersionsPart {
 }
 
 impl VersionsPart {
-    /// The page of the block of this name of the work of this number, as the driver holds it now; none where the driver
-    /// has no such work. A block with no version has a page of none.
+    /// The page of the block of this name of the work of this number, at most `count` versions, as the driver holds it
+    /// now; none where the driver has no such work, or the work has no such block: it has written none, and the flow it
+    /// runs on does not name it. A block with no version has a page of none.
     pub fn of(
         driver: &Driver,
         number: WorkNumber,
         block: &str,
         before: Option<u64>,
+        count: usize,
     ) -> Result<Option<VersionsPart>, Broken> {
         let Some(kept) = driver.work(number) else {
             return Ok(None);
         };
-        // The versions of the work's blocks, read without walking its cells, which a page of versions does not show.
+        // The versions of every block of the work, as the walk of its flow reads them.
         let blocks = (driver.versions_of(number))
             .ok_or_else(|| Broken(format!("the driver shows {number} and has no versions of it")))?;
-        VersionsPart::in_work(kept, &blocks, &BlockId::from(block), before).map(Some)
+        let block = BlockId::from(block);
+        if !blocks.contains_key(&block) && !kept.flow.blocks.contains_key(&block) {
+            return Ok(None);
+        }
+        VersionsPart::in_work(kept, &blocks, &block, before, count).map(Some)
     }
 
-    /// The page of the block of the work kept, whose blocks have these versions.
+    /// The page of the block of the work kept, whose blocks have these versions, at most `count` versions.
     fn in_work(
         kept: Kept<'_>,
         blocks: &Versions,
         block: &BlockId,
         before: Option<u64>,
+        count: usize,
     ) -> Result<VersionsPart, Broken> {
         let holding: Vec<&VersionView> = (numbered_below(blocks, block, before))
             .filter(|version| !version.empty)
             .collect();
-        let from = holding.len().saturating_sub(VERSIONS);
+        let from = holding.len().saturating_sub(count);
         let told = Told::of(&kept);
         let versions = (holding[from..].iter())
             .map(|version| version_of(kept, &told, block, version))
@@ -4071,12 +4078,13 @@ pub struct WordsVersion {
 pub struct WordsPart {
     pub versions: Vec<WordsVersion>,
     pub messages: u64,
-    pub before: u64,
+    pub earlier: u64,
 }
 
 impl WordsPart {
     /// The page of the words block of this name of the work of this number, as the driver holds it now; none where the
-    /// driver has no such work. A block with no version has a page of none.
+    /// driver has no such work, or no cell of the work's flow has words of that name. A block with no version has a
+    /// page of none.
     pub fn of(
         driver: &Driver,
         number: WorkNumber,
@@ -4087,10 +4095,14 @@ impl WordsPart {
         let Some(kept) = driver.work(number) else {
             return Ok(None);
         };
-        // The versions of the work's blocks, read without walking its cells, which a page of words does not show.
+        let block = BlockId::from(block);
+        if !driver::news::words_of(&kept).contains(&block) {
+            return Ok(None);
+        }
+        // The versions of every block of the work, as the walk of its flow reads them.
         let blocks = (driver.versions_of(number))
             .ok_or_else(|| Broken(format!("the driver shows {number} and has no versions of it")))?;
-        WordsPart::in_work(kept, &blocks, &BlockId::from(block), before, count).map(Some)
+        WordsPart::in_work(kept, &blocks, &block, before, count).map(Some)
     }
 
     /// The page of the words block of the work kept, whose blocks have these versions.
@@ -4125,7 +4137,7 @@ impl WordsPart {
         Ok(WordsPart {
             versions,
             messages: all.len() as u64,
-            before: first as u64,
+            earlier: first as u64,
         })
     }
 }
@@ -8112,7 +8124,7 @@ pub(crate) mod tests {
         let mut read: Vec<u64> = Vec::new();
         let mut before = None;
         loop {
-            let part = VersionsPart::in_work(kept, &blocks, &block, before).expect("the page is read");
+            let part = VersionsPart::in_work(kept, &blocks, &block, before, VERSIONS).expect("the page is read");
             assert_eq!(part.versions.len(), VERSIONS);
             assert!(part.versions.iter().all(|version| !version.empty));
             let numbers: Vec<u64> = part.versions.iter().map(|version| version.number).collect();
@@ -8125,8 +8137,13 @@ pub(crate) mod tests {
             before = numbers.first().copied();
         }
         assert_eq!(read, holding);
+        // A page of one gives the one version before the number asked that holds something, as the window reads it to
+        // light the oldest version it draws against.
+        let one = VersionsPart::in_work(kept, &blocks, &block, Some(holding[10]), 1).expect("the page is read");
+        let numbers: Vec<u64> = one.versions.iter().map(|version| version.number).collect();
+        assert_eq!((numbers, one.earlier), (vec![holding[9]], 9));
         assert_eq!(
-            VersionsPart::in_work(kept, &blocks, &block, Some(1)).expect("the page is read"),
+            VersionsPart::in_work(kept, &blocks, &block, Some(1), VERSIONS).expect("the page is read"),
             VersionsPart {
                 versions: Vec::new(),
                 earlier: 0,
@@ -8149,7 +8166,7 @@ pub(crate) mod tests {
         let blocks = decide::view(&flow.flow, &work.records).blocks;
         let block = BlockId::from("write_words");
         let latest = WordsPart::in_work(kept, &blocks, &block, None, 8).expect("the page is read");
-        assert_eq!((latest.messages, latest.before), (180, 172));
+        assert_eq!((latest.messages, latest.earlier), (180, 172));
         let said: Vec<&str> = latest.versions.iter().map(|words| words.content.as_str()).collect();
         assert_eq!(
             said,
@@ -8176,7 +8193,7 @@ pub(crate) mod tests {
             let numbers: Vec<u64> = part.versions.iter().map(|words| words.version.number).collect();
             read.splice(0..0, numbers.iter().copied());
             assert_eq!(part.messages, 180);
-            if part.before == 0 {
+            if part.earlier == 0 {
                 break;
             }
             before = numbers.first().copied();
@@ -8187,7 +8204,7 @@ pub(crate) mod tests {
             "no message is read twice, and the pages join in order"
         );
         let first = WordsPart::in_work(kept, &blocks, &block, Some(read[4]), 100).expect("the page is read");
-        assert_eq!((first.versions.len(), first.before), (4, 0));
+        assert_eq!((first.versions.len(), first.earlier), (4, 0));
     }
 
     // A block says how many of its versions hold something and the one cell that wrote them: the cell whose runs wrote
