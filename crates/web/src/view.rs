@@ -768,6 +768,11 @@ pub enum What {
     NotARecord {
         block: String,
     },
+    /// A cell is given a block as the entries new to it, and does not watch it, writes it, or the block reaches a round
+    /// under way.
+    CannotQueue {
+        block: String,
+    },
     /// A cell is given a block as its open and newly answered questions, and the block is no cell's questions.
     NotQuestions {
         block: String,
@@ -1270,6 +1275,7 @@ impl What {
             F::EntriesWithoutTree { block } => What::EntriesWithoutTree { block },
             F::EntriesNotLatest { block } => What::EntriesNotLatest { block },
             F::NotARecord { block } => What::NotARecord { block },
+            F::CannotQueue { block } => What::CannotQueue { block },
             F::NotQuestions { block } => What::NotQuestions { block },
             F::CannotBeAskedIn { cell } => What::CannotBeAskedIn { cell },
             F::CannotAskHowToSplit { question } => What::CannotAskHowToSplit { question },

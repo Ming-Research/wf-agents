@@ -680,10 +680,11 @@ pub enum InputKind {
     /// The latest so many versions of a record of entries, each an entry beside those before it, as a cell's words
     /// are: so that what a work that never ends gives a round stays bounded.
     LatestEntries(NonZeroU32),
-    /// Of a record of entries, each version new to the cell, later than the one it last worked from, up to so many:
-    /// the latest of them where more are new, the round being told how many earlier ones are not given and that the
-    /// tool `version` gives each. So a cell that deals with every entry is given each, however many came while it did
-    /// not run, and what a round is given stays bounded.
+    /// Of a record of entries the cell watches, each version new to the cell, later than the one it last worked from,
+    /// up to so many: the earliest of them where more are new, a run being told of those alone, so that dealing with
+    /// the datum consumes those and the later ones run the cell again, the round being told how many wait. So a cell
+    /// that deals with every entry is given each, oldest first, however many came while it did not run, and what a
+    /// round is given stays bounded.
     NewEntries(NonZeroU32),
     /// Of a cell's questions, each question that stands with no answer, and each answered since the version the cell
     /// last worked from: its latest version and the answer. A question answered before that version is not given again.

@@ -2474,6 +2474,8 @@ pub struct ViewBounds {
     pub pulls: usize,
     /// The most bytes the view of the project's main gives.
     pub main: usize,
+    /// The most bytes of each datum of an item's card its view gives; the rest is asked from the byte it stopped at.
+    pub datum: usize,
     /// How many of an item's latest talk messages its view gives.
     pub talk: usize,
     /// The most bytes of each talk message its item's view gives.
@@ -3001,7 +3003,8 @@ pub struct MessagePart {
     /// Of what is new to the cell: what a datum's line says of the one version that changed its meaning, `{changed}`
     /// its place; none is said where none did.
     pub changed_one: Option<String>,
-    /// And of several, `{changed}` their places, joined by `between`.
+    /// And of several, `{count}` how many, `{first}` the first and `{to}` the last, so that the line stays short however
+    /// many changed.
     pub changed_many: Option<String>,
     /// Of what is new to the cell: what a datum's line says the cell does, `{do}` its words.
     #[serde(rename = "do")]
@@ -3142,8 +3145,8 @@ pub struct GivenKind {
     /// the session holds none of its versions: its latest whole, saying so (design document `data-and-context`, 23).
     pub lacks_compared: Option<String>,
     /// Of a kind that gives the entries new to the cell up to a bound, what is sent after what is given of the datum
-    /// where the bound leaves earlier new entries out: `more_one` where it leaves one out, `more` where it leaves out
-    /// more; `{left}` how many, `{from}` and `{to}` the numbers of the first and the last of them.
+    /// where later entries new to the cell wait for a later run: `more_one` where one does, `more` where more do;
+    /// `{left}` how many.
     pub more: Option<String>,
     pub more_one: Option<String>,
 }

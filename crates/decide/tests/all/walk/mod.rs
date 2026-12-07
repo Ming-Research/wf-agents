@@ -26,6 +26,7 @@ mod order;
 mod paused_answers;
 mod preconditions;
 mod questions;
+mod queue;
 mod room;
 mod rounds;
 mod skipping;

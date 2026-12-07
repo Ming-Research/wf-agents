@@ -156,3 +156,63 @@ fn a_block_names_an_item_in_each_version_only_where_its_file_says_so_and_its_tex
         ]
     );
 }
+
+/// The small flow with main a record of entries, interrupting the cells it runs too where `interrupts` says so, and its
+/// answering cell taking it as its new entries, three at most, as it names it (`watches` or `reads`).
+fn main_as_new_entries(interrupts: bool, names: &str) -> flow::Source {
+    let keys = match interrupts {
+        true => "records_entries = true\ninterrupts = true",
+        false => "records_entries = true",
+    };
+    let source = edit(valid(), MAIN, "from = \"main\"", &format!("from = \"main\"\n{keys}"));
+    let file = "cells/answer.toml";
+    let source = match names {
+        "watches" => edit(
+            source,
+            file,
+            "watches = [\"comments\", \"plan\"]",
+            "watches = [\"comments\", \"plan\", \"main\"]",
+        ),
+        _ => edit(
+            source,
+            file,
+            "outputs = [\"reply\"]",
+            "reads = [\"main\"]\noutputs = [\"reply\"]",
+        ),
+    };
+    edit(
+        source,
+        file,
+        "plan = \"last_and_latest\"",
+        "plan = \"last_and_latest\"\nmain = { new_entries = 3 }",
+    )
+}
+
+// A record taken as the entries new to a cell is a queue the walk tells a run of up to its bound: the cell's file
+// watching it, the flow compiles with the bound in the cell the walk reads. A record the cell only reads, or one that
+// reaches a round under way, is refused it, since entries would be skipped: a datum only read is given from the latest
+// at each run, and a version put into a round under way is told past those given. Fails where either compiles, or the
+// walk's cell lacks the bound.
+#[test]
+fn the_new_entries_are_taken_only_of_a_record_the_cell_watches_that_reaches_no_round_under_way() {
+    let watched = compiled(&main_as_new_entries(false, "watches"));
+    let answer = (watched.flow.cells().iter())
+        .find(|c| c.id.as_str() == "answer")
+        .expect("the flow has the answering cell");
+    let bound = answer
+        .told_at_most
+        .get(&decide::BlockId::from("main"))
+        .map(|most| most.get());
+    assert_eq!(bound, Some(3));
+    let queue = || CannotQueue {
+        block: "main".to_string(),
+    };
+    assert_eq!(
+        faults(&main_as_new_entries(false, "reads")),
+        [at("cells/answer.toml", "kinds.main", queue())]
+    );
+    assert_eq!(
+        faults(&main_as_new_entries(true, "watches")),
+        [at("cells/answer.toml", "kinds.main", queue())]
+    );
+}

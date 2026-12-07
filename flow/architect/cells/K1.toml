@@ -28,16 +28,18 @@ talks = """The owner wrote in an item's talk, which comes with the item whole: r
 architects = """Another project's architect wrote to you: read the items it names, then act, and answer with `tell` only where it asked you for something."""
 policy = """The policy changed: look at the items the change touches, and pause, let on or move them as the policy now says."""
 
-# A record of entries is given as the entries new to the cell since it last worked from it, every one up to a bound,
-# so that none piles up unread while the cell does not run, as while the work is paused, and a work that never ends is
-# still not given more each round. Where more are new than the bound, the round is told how many earlier
-# ones are left out and that `version` gives each. What happened is short, one line an entry; the owner's words come
-# with the item whole, and another architect's words may be long, so their bounds are lower.
+# A record of entries is given as the entries new to the cell since it last worked from it, the earliest first, up to
+# a bound, so that none piles up unread while the cell does not run, as while the work is paused, and a work that never
+# ends is still not given more each round. Where more are new than the bound, a run is told of the earliest so many
+# alone, and dealing with the datum consumes only those: the later ones come in the next run, and the round is told how
+# many wait. What happened is short, one line an entry. Each of the owner's words comes with its item whole, as the
+# view `item` of `look` gives it, at most 32 KB, so three of them bound the items a round is given to 96 KB, what one
+# request of `look` gives. Another architect's words may be long, so their bound is lower than that of what happened.
 [kinds]
 notes = "latest"
 # The head of main the work's directory is at.
 main = "latest"
 happened = { new_entries = 100 }
-talks = { new_entries = 20 }
+talks = { new_entries = 3 }
 architects = { new_entries = 20 }
 policy = "latest"

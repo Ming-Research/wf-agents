@@ -1335,10 +1335,21 @@ impl<'a> Walk<'a> {
         (was, new)
     }
 
-    /// The version the cell's run starts from, of each block that runs it or that it may write: the latest.
+    /// The version the cell's run starts from, and is told of, of each block that runs it or that it may write: the
+    /// latest; but of a block the cell takes as a queue ([`Cell::told_at_most`]) where more of its versions are new to
+    /// the cell than the bound, the last of the earliest so many, so that the run consumes only those and the rest stay
+    /// new (design document `data-and-context`, 8).
     fn basis(&self, cell: &Cell) -> BTreeMap<BlockId, Option<Seq>> {
+        let told = |b: &BlockId| {
+            let queued = cell.told_at_most.get(b).and_then(|most| {
+                let (_, new) = self.new_to(&cell.id, b);
+                let most = most.get() as usize;
+                (new.len() > most).then(|| new[most - 1].at)
+            });
+            queued.or_else(|| self.current(b).map(|v| v.at))
+        };
         (cell.runs_on.iter().chain(&cell.outputs))
-            .map(|b| (b.clone(), self.current(b).map(|v| v.at)))
+            .map(|b| (b.clone(), told(b)))
             .collect()
     }
 

@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
@@ -299,8 +300,14 @@ pub struct Cell {
     pub requires: Vec<Condition>,
     /// The blocks whose new version runs the cell (design document `data-and-context`, 5 and 6): a block is new to the
     /// cell while it has a version, changing its meaning, later than the one the cell consumed, that the cell did not
-    /// write itself. What the cell is given besides is no matter of the walk's.
+    /// write itself. What the cell is given besides is no matter of the walk's, but how far a run is told of a block
+    /// given as a queue ([`Cell::told_at_most`]).
     pub runs_on: Vec<BlockId>,
+    /// Of each block that runs the cell and that its file gives as its new entries up to a bound (`new_entries`), the
+    /// bound: a run is told of at most so many of the block's versions new to the cell, the earliest, and so consumes
+    /// only those; the later ones stay new and run the cell again (design document `data-and-context`, 8). A block not
+    /// here is told as its latest.
+    pub told_at_most: BTreeMap<BlockId, NonZeroU32>,
     /// Of each group of blocks the cell watches, by the group's name, the group's blocks, each among those that run the
     /// cell. A return names such a group as dealt with by its name ([`stands_on`]).
     pub groups: BTreeMap<BlockId, Vec<BlockId>>,
@@ -367,6 +374,7 @@ impl Cell {
             applies: Vec::new(),
             requires: Vec::new(),
             runs_on: Vec::new(),
+            told_at_most: BTreeMap::new(),
             groups: BTreeMap::new(),
             outputs: Vec::new(),
             limit: 3,

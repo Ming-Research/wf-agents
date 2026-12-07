@@ -1,13 +1,15 @@
 //! The view of one item, in the parts and order the design gives (`docs/the-architect-in-the-flow.md`, "The tools"):
-//! its head, what its work does now, its card, its other blocks, what it depends on and what depends on it, its open
-//! questions, its talk, its course, its pull request and its latest runs. It is worked out from the work's page as the
-//! owner's page has it ([`WorkPage::of`]), so that both read one work. Talks and remarks are given of an item of the
-//! asking work's own project only.
+//! its head, what its work does now, its talk, its card, its other blocks, what it depends on and what depends on it,
+//! its open questions, its course, its pull request and its latest runs. The talk comes before the card, and each datum
+//! of the card is cut at its bound, so that a long card does not push the talk out of the view's room: the owner's
+//! words are what an architect reads an item for most. It is worked out from the work's page as the owner's page has
+//! it ([`WorkPage::of`]), so that both read one work. Talks and remarks are given of an item of the asking work's own
+//! project only.
 //!
 //! Each part is a head and entries, the earliest first. The whole view gives each part's latest entries where the part
-//! is bounded, and every part in order within the view's room; where one does not fit, the view is cut there, and says
-//! for that part and each after it the view that gives it, from the byte of the part it stopped at. A part asked on its
-//! own gives its entries whole, from the byte asked.
+//! is bounded, each cut at the part's bound where it has one, and every part in order within the view's room; where one
+//! does not fit, the view is cut there, and says for that part and each after it the view that gives it, from the byte
+//! of the part it stopped at. A part asked on its own gives its entries whole, from the byte asked.
 
 use decide::{BlockId, Seq};
 use driver::{Driver, Kept};
@@ -24,11 +26,11 @@ use crate::works::{
 pub(super) const PARTS: [&str; 10] = [
     "head",
     "now",
+    "talk",
     "card",
     "blocks",
     "dependencies",
     "questions",
-    "talk",
     "course",
     "pull",
     "runs",
@@ -220,11 +222,11 @@ fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>) -> V
     vec![
         head,
         now(said, kept, &page),
+        talk(said, kept, own),
         card(said, kept, &page),
         blocks(said, kept, &page),
         dependencies(driver, said, &page),
         questions(said, kept, &page, own),
-        talk(said, kept, own),
         course(said, kept, &page),
         pull(said, &page),
         runs(said, &page),
@@ -290,7 +292,8 @@ fn writer(said: &Said<'_>, kept: Kept<'_>, by: &Writer, at: u64) -> String {
     }
 }
 
-/// The card: each datum the item's flow shows on its card, in its order, its latest version whole.
+/// The card: each datum the item's flow shows on its card, in its order, its latest version, which the whole view cuts
+/// at the bound of a datum.
 fn card(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
     let mut entries = Vec::new();
     for name in page.outline.data() {
@@ -315,7 +318,13 @@ fn card(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
         let content = content.map_or_else(|| said.text("unknown", &[]), |content| content.trim_end().to_string());
         entries.push(format!("{head}\n{content}\n"));
     }
-    Part::whole("card", format!("{}\n", said.text("card", &[])), or_none(said, entries))
+    Part {
+        name: "card",
+        head: format!("{}\n", said.text("card", &[])),
+        entries: or_none(said, entries),
+        shown: usize::MAX,
+        each: Some(said.bounds.datum),
+    }
 }
 
 /// The other blocks: name, how many versions, the latest's size, who wrote it and when.

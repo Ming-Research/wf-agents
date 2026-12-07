@@ -25,8 +25,13 @@ use crate::works::{START, act_on, add_to, new_item, slots, trial_flow};
 
 /// The flow of a project's architect, as far as these tests need it: its items stand at a root, and its one cell, an
 /// agent's, watches the owner's words in the talks of the project's items, defined by the repository's file beside the
-/// flows, whose entries each name an item.
+/// flows, whose entries each name an item, and takes them as their latest twenty entries.
 fn keeper() -> Compiled {
+    keeper_taking("{ latest_entries = 20 }")
+}
+
+/// [`keeper`], its cell taking the owner's words in this kind, as its file writes it.
+fn keeper_taking(kind: &str) -> Compiled {
     let flow = r#"
         name = "keeper"
         root = true
@@ -45,7 +50,8 @@ fn keeper() -> Compiled {
             include_str!("../../../../../flow/data/talks.toml"),
         ),
     ];
-    let keep = r#"
+    let keep = format!(
+        r#"
         title = "Keep the items"
         kind = "agent"
         effort = "high"
@@ -55,11 +61,12 @@ fn keeper() -> Compiled {
         outputs = ["kept"]
 
         [kinds]
-        talks = { latest_entries = 20 }
-    "#;
+        talks = {kind}
+    "#
+    );
     let source = Source {
         flow: flow.to_string(),
-        cells: test_support::texts(&[("keep", keep)]),
+        cells: test_support::texts(&[("keep", keep.as_str())]),
         files: test_support::texts(&parts),
     };
     let has = Has {
@@ -163,6 +170,11 @@ struct Opened {
 }
 
 fn opened() -> Opened {
+    opened_with(keeper())
+}
+
+/// [`opened`], with this flow of the architect.
+fn opened_with(keeper: Compiled) -> Opened {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
     let (rounds, views) = (Arc::new(Kept::default()), Arc::new(Shown::default()));
@@ -185,7 +197,7 @@ fn opened() -> Opened {
     let clock = Arc::new(TokioClock::new(START));
     let (service, inbox) = Service::open(
         Box::new(store),
-        vec![keeper(), trial_flow()],
+        vec![keeper, trial_flow()],
         carriers,
         clock.clone(),
         driver::Launch::new("test"),
@@ -309,4 +321,72 @@ async fn a_round_given_new_entries_that_name_items_is_given_each_item_once_as_it
     lets_on(service, greeting);
     let (round, _reply) = opened.rounds.take(greeting);
     assert!(round.named_items.is_empty(), "{:?}", round.named_items);
+}
+
+// Reads: the owner speaks once in the talks of three items and of the root while the architect's work is paused, and
+// its cell takes the owner's words as a queue of three; let on, its first round is given the three earliest entries,
+// each with its item, and not the root, whose entry is the fourth. Once the round dealt with them, the next is given
+// the fourth with the root, though nothing new was said. Fails where the first round is given the latest three, or
+// four items, or where the fourth waits for something new to be said.
+#[tokio::test(start_paused = true)]
+async fn a_round_given_new_entries_as_a_queue_is_given_the_items_of_the_earliest_and_the_next_round_the_rest() {
+    let mut opened = opened_with(keeper_taking("{ new_entries = 3 }"));
+    let service = &mut opened.service;
+    let root = NewItem {
+        title: "Keep the items".to_string(),
+        level: "1".to_string(),
+        project: "trial".to_string(),
+        flow: "keeper".to_string(),
+        root: true,
+        ..NewItem::default()
+    };
+    let (root, keeping) = add_to(service, root);
+    let mut items = Vec::new();
+    for title in ["Greet the user", "Say goodbye", "Ask the name"] {
+        let (item, work) = add_to(
+            service,
+            NewItem {
+                under: vec![root],
+                ..new_item(title, &[])
+            },
+        );
+        says(service, work, 0, "Is this the right order?");
+        items.push(item);
+    }
+    says(service, keeping, 0, "What comes first?");
+    tokio::time::advance(Duration::from_secs(60)).await;
+    let handed = opened.clock.now().expect("the clock reads");
+    lets_on(service, keeping);
+    let (round, reply) = opened.rounds.take(keeping);
+    let talks = entries(service, keeping);
+    assert_eq!(talks.len(), 4, "an entry for each message");
+    let project = Some("trial".to_string());
+    let expected: BTreeMap<(BlockId, Seq), String> = (0..3)
+        .map(|n| {
+            let given = shown(&(keeping, project.clone(), handed, items[n], 1));
+            ((BlockId::from(TALKS), talks[n]), given)
+        })
+        .collect();
+    assert_eq!(round.named_items, expected);
+
+    // The round deals with every entry it was given; the loop takes what came before its end, and then its end.
+    reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING);
+    loop {
+        let message = opened.inbox.recv().await.expect("the round's end");
+        let ended = matches!(
+            &message,
+            Message::Happened { work, event: Event::Returned { .. } } if *work == keeping
+        );
+        service.take(message).expect("the loop takes it");
+        if ended {
+            break;
+        }
+    }
+    let again = opened.clock.now().expect("the clock reads");
+    let (round, _reply) = opened.rounds.take(keeping);
+    let expected = BTreeMap::from([(
+        (BlockId::from(TALKS), talks[3]),
+        shown(&(keeping, project, again, root, 1)),
+    )]);
+    assert_eq!(round.named_items, expected);
 }

@@ -38,8 +38,7 @@ use work::{Ask, Back, Fill, Given, Halt, Why, Work};
 
 use crate::diff;
 use crate::message::{
-    self, By, Datum, Form, HaltHead, LeftOut, Main, NewVersions, Run, Sent, Situation, Standing, Stands, Values,
-    Version,
+    self, By, Datum, Form, HaltHead, Main, NewVersions, Run, Sent, Situation, Span, Standing, Stands, Values, Version,
 };
 use crate::text::as_written;
 use decide::run::Unmet;
@@ -188,6 +187,18 @@ fn entered(
     let mut filling: BTreeMap<&BlockId, Vec<Fill>> = BTreeMap::new();
     let data = message::given(words, cell);
     let written = decide::versions(&records);
+    // The blocks that run the cell, as the walk reads them: the version each was consumed at and those new to it.
+    let inputs: Vec<&InputView> = (seen.cells.iter())
+        .find(|c| c.cell == cell.id)
+        // default: a cell of the situation with no entry of what it runs on runs on none.
+        .map_or_else(Vec::new, |c| c.runs_on.iter().collect());
+    // Of a block the cell takes as a queue, the version its run was told of, as the walk started it
+    // ([`decide::Cell::told_at_most`]): what the round is given of it, what it is told is new of it and what dealing with
+    // it consumes end there. None of any other block.
+    let queued = |block: &BlockId| {
+        let queues = (flow.flow.place(&cell.id)).is_some_and(|p| flow.flow.cells()[p].told_at_most.contains_key(block));
+        queues.then(|| records.told(started, block, None))
+    };
     for given in &data {
         let block = &given.block;
         // default: a datum with no versions is told as unwritten just below.
@@ -207,10 +218,13 @@ fn entered(
             })
         };
         let last = last_worked_from(flow, &records, cell, block, all, &seen, &written);
+        // Read only of a block the cell takes as a queue: the compiler makes each block a cell is given as the entries new
+        // to it one, so a datum of that kind is always given as far as its run was told of it.
+        let told = queued(block).flatten();
         // Of a kind that gives some of the datum's versions one after another, those it gives; the latest of them
         // stands for the datum's latest in the line that says the session holds it. Where it gives none, nothing of the
         // datum is sent.
-        let picked = picks(&records, given.kind, all, last);
+        let picked = picks(&records, given.kind, all, last, told);
         let latest = match picked.as_deref() {
             None => latest,
             Some([.., top]) => *top,
@@ -228,15 +242,13 @@ fn entered(
             last: last.map(|at| number_of(block, at)).transpose()?,
             ..Datum::default()
         };
-        // Of a kind that gives the entries new to the cell up to a bound, the earlier new ones the bound leaves out,
-        // which the round is told of by their numbers.
-        let left: Vec<&VersionView> = left_out(given.kind, all, last);
-        if let (Some(first), Some(end)) = (left.first(), left.last()) {
-            datum.left_out = Some(LeftOut {
-                count: left.len(),
-                from: number_of(block, first.at)?,
-                to: number_of(block, end.at)?,
-            });
+        // Of a kind that gives the entries new to the cell up to a bound, how many of them are later than the one its run
+        // was told of: they are not given, and come in a later run.
+        if let InputKind::NewEntries(_) = given.kind {
+            let of = inputs.iter().find(|i| &i.block == block);
+            // default: a datum given as the entries new to the cell runs it, so the walk reads it; one it did not read
+            // would have nothing new to it later than the one told.
+            datum.later = of.map_or(0, |i| i.new_versions.iter().filter(|at| Some(**at) > told).count());
         }
         let whole = |at: Seq| {
             vec![Fill::Whole {
@@ -359,22 +371,32 @@ fn entered(
     situation.waits = told.as_ref().is_some_and(|t| t.waits);
     // default: a run with no `told` was refused as not started before this.
     let ran_by = told.map(|t| t.ran_by).unwrap_or_default();
-    let inputs: Vec<&InputView> = (seen.cells.iter())
-        .find(|c| c.cell == cell.id)
-        // default: a cell of the situation with no entry of what it runs on runs on none.
-        .map_or_else(Vec::new, |c| c.runs_on.iter().collect());
     for watched in cell.ran(&ran_by) {
         let of = (inputs.iter()).filter(|i| watched.blocks.contains(&i.block));
         let last = of.clone().filter_map(|i| i.worked).max();
-        let mut changed: Vec<Seq> = of.flat_map(|i| i.new_versions.iter().copied()).collect();
+        // Of a block the cell takes as a queue, only the versions its run was told of: the later ones are not given,
+        // and stay new to the cell.
+        let mut changed: Vec<Seq> = of
+            .flat_map(|i| {
+                let told = queued(&i.block);
+                (i.new_versions.iter().copied()).filter(move |at| told.is_none_or(|told| Some(*at) <= told))
+            })
+            .collect();
         changed.sort();
         changed.dedup();
         // Of a group, among the versions of the group: each place that wrote any of its blocks is one.
+        let number = |at: Seq| numbered(&records, &watched.blocks, at);
+        let span = match (changed.first(), changed.last()) {
+            (Some(first), Some(to)) => Some(Span {
+                first: number(*first)?,
+                to: number(*to)?,
+                count: changed.len(),
+            }),
+            _ => None,
+        };
         let new = NewVersions {
-            last: last.map(|at| numbered(&records, &watched.blocks, at)).transpose()?,
-            changed: (changed.into_iter())
-                .map(|at| numbered(&records, &watched.blocks, at))
-                .collect::<Result<_, String>>()?,
+            last: last.map(number).transpose()?,
+            changed: span,
         };
         values.new.insert(watched.name.clone(), new);
         situation.new.push(watched.name.clone());
@@ -548,8 +570,10 @@ pub fn named_items(flow: &Compiled, work: &Work, run: RunId, number: usize) -> B
         // default: a datum with no versions names nothing.
         let all = seen.blocks.get(block).map_or(&[][..], Vec::as_slice);
         let last = last_worked_from(flow, &records, cell, block, all, &seen, &written);
+        // As the round is given it ([`entered`]): of a queue, as far as its run was told of it.
+        let told = started.and_then(|s| records.told(s, block, None));
         // default: a kind that gives the latest alone, or what changed in it, gives the latest version.
-        let picked = picks(&records, given.kind, all, last).unwrap_or_else(|| all.last().into_iter().collect());
+        let picked = picks(&records, given.kind, all, last, told).unwrap_or_else(|| all.last().into_iter().collect());
         let new = picked
             .into_iter()
             .filter(|&v| Some(v.at) > last && v.meaning == Some(v.at) && !own(v) && !v.ruled);
@@ -583,8 +607,9 @@ pub fn with_items(work: &Work, given_as: &mut Changes, items: &BTreeMap<(BlockId
 }
 
 /// The versions of a datum that a kind giving some of them one after another gives, in order: of `all`, every one; of
-/// `latest_entries`, the latest so many, or every one where there are fewer; of `new_entries`, of those later than the
-/// version the cell last worked from, the latest so many, or every one where there are fewer; of
+/// `latest_entries`, the latest so many, or every one where there are fewer; of `new_entries`, those later than the
+/// version the cell last worked from up to the one its run was told of, `told`, which the walk started the run from as
+/// the last of the earliest so many new ones ([`decide::Cell::told_at_most`]), none where it was told of none; of
 /// `open_and_newly_answered`, those [`open_and_newly_answered`] gives. None of a kind that gives the latest or what
 /// changed in it.
 fn picks<'v>(
@@ -592,6 +617,7 @@ fn picks<'v>(
     kind: InputKind,
     all: &'v [VersionView],
     last: Option<Seq>,
+    told: Option<Seq>,
 ) -> Option<Vec<&'v VersionView>> {
     match kind {
         InputKind::Latest | InputKind::LastAndLatest => None,
@@ -600,31 +626,8 @@ fn picks<'v>(
             let from = all.len().saturating_sub(count.get() as usize);
             Some(all[from..].iter().collect())
         }
-        InputKind::NewEntries(count) => {
-            let new = new_since(all, last);
-            let from = new.len().saturating_sub(count.get() as usize);
-            Some(new[from..].to_vec())
-        }
+        InputKind::NewEntries(_) => Some(all.iter().filter(|v| Some(v.at) > last && Some(v.at) <= told).collect()),
         InputKind::OpenAndNewlyAnswered => Some(open_and_newly_answered(records, all, last)),
-    }
-}
-
-/// The versions of a datum later than the version the cell last worked from, in order: every one where it worked
-/// from none.
-fn new_since(all: &[VersionView], last: Option<Seq>) -> Vec<&VersionView> {
-    all.iter().filter(|v| Some(v.at) > last).collect()
-}
-
-/// Of a kind that gives the entries new to the cell up to a bound (`new_entries`), the new ones it leaves out, earlier
-/// than those it gives, in order; none of another kind, and none where the bound leaves none out.
-fn left_out(kind: InputKind, all: &[VersionView], last: Option<Seq>) -> Vec<&VersionView> {
-    match kind {
-        InputKind::NewEntries(count) => {
-            let new = new_since(all, last);
-            let given = new.len().saturating_sub(count.get() as usize);
-            new[..given].to_vec()
-        }
-        _ => Vec::new(),
     }
 }
 

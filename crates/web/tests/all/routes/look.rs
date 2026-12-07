@@ -176,10 +176,10 @@ fn named(view: &str) -> String {
 }
 
 // The view of an item gives its parts in the design's order, each worked out as the page works it out: the head, what
-// it does now, the card's request whole, its other blocks with who wrote them, what depends on it, marking another
-// project's item, its open questions, none here, its talk numbered, its course, its pull request, none, and its runs;
-// and its talk asked on its own from a byte goes on from there. Fails where a part is missing or out of order, or where
-// a part asked from a byte gives what stands before it.
+// it does now, its talk numbered, the card's request, its other blocks with who wrote them, what depends on it, marking
+// another project's item, its open questions, none here, its course, its pull request, none, and its runs; and its
+// talk asked on its own from a byte goes on from there. Fails where a part is missing or out of order, or where a part
+// asked from a byte gives what stands before it.
 #[test]
 fn an_items_view_gives_its_parts_in_order_and_a_part_asked_from_a_byte_goes_on_from_there() {
     let (_dir, mut driver) = opened();
@@ -214,6 +214,9 @@ fn an_items_view_gives_its_parts_in_order_and_a_part_asked_from_a_byte_goes_on_f
     assert!(view.starts_with(&head), "{view}");
     let parts = [
         "\nNow: ",
+        "\nTalk, 2 messages:\n- 1. the owner at 2026-11-10T00:00:01Z (1m 39s ago), having read to 0: Is this",
+        "\n- 2. the architect at ",
+        "having read to 1: Yes, it is.",
         "\nCard:\n### request, version 1, by ",
         "\nGreet the user, please.",
         "\nOther blocks:\n",
@@ -221,9 +224,6 @@ fn an_items_view_gives_its_parts_in_order_and_a_part_asked_from_a_byte_goes_on_f
         "\nDepends on:\n- none\nDepended on by:\n",
         &format!("- #{} \"Use the greeting\", of other", b.0),
         "\nOpen questions:\n- none",
-        "\nTalk, 2 messages:\n- 1. the owner at 2026-11-10T00:00:01Z (1m 39s ago), having read to 0: Is this",
-        "\n- 2. the architect at ",
-        "having read to 1: Yes, it is.",
         "\nCourse, ",
         "added, by ",
         "let on, by ",
@@ -251,6 +251,45 @@ fn an_items_view_gives_its_parts_in_order_and_a_part_asked_from_a_byte_goes_on_f
     let on = first_view(&on);
     assert!(on.starts_with("Talk, 2 messages:\n- 2. the architect at "), "{on}");
     assert!(!on.contains("Is this the right order?"), "{on}");
+}
+
+// A card datum longer than the bound of a datum is cut there, saying how many bytes are left and the part that gives
+// the rest, so that the talk before it is given whole and the parts after it still have room; asked from there, the
+// card goes on where the cut was. Fails where the card pushes the talk or the later parts out, passes its bound, or
+// where the rest is asked from another byte.
+#[test]
+fn a_long_card_datum_is_cut_at_its_bound_after_the_whole_talk_and_the_rest_is_asked_from_there() {
+    let (_dir, mut driver) = opened();
+    let trial = home(&mut driver, "trial");
+    let request: String = (1..=600)
+        .map(|n| format!("Line {n:03} of the request, which is long enough to be cut.\n"))
+        .collect();
+    let (a, work) = add(&mut driver, ("Write the greeting", "trial", &request), &[trial], &[]);
+    let said = engine::Event::Talked {
+        who: work::talk::Who::Owner,
+        after: 0,
+        text: "Is this the right order?".to_string(),
+    };
+    happened(&mut driver, START + S, work, said);
+    let looking = looking(|_| {});
+    let datum = tool().bounds.expect("the file gives bounds").datum;
+    let now = START + 10 * S;
+    let result = look(&driver, &looking, now, "trial", &format!(r#"[{{"item": {}}}]"#, a.0));
+    let view = first_view(&result);
+    let talk = view.find("Is this the right order?").expect("the talk is given");
+    let card = view.find("\nCard:\n").expect("the card is given");
+    assert!(talk < card, "{view}");
+    let given = &view[card..];
+    let (piece, note) = given.split_once("\n(Cut here, ").expect("the card is cut");
+    assert!(piece.len() <= datum + "\nCard:\n".len(), "{} bytes", piece.len());
+    assert!(view.contains("\nOther blocks:\n"), "{view}");
+    let next = asked_in(note).expect("the cut asks for the rest");
+    let asked: Value = serde_json::from_str(&next).unwrap();
+    assert_eq!(asked[0]["part"].as_str(), Some("card"), "{next}");
+    let rest = look(&driver, &looking, now, "trial", &next);
+    let rest = first_view(&rest);
+    assert!(piece.contains("Line 001 ") && !rest.contains("Line 001 "), "{rest}");
+    assert!(!piece.contains("Line 300 ") && rest.contains("Line 300 "), "{rest}");
 }
 
 // An item of another project than the asking work's gives no talk and no remark: its head says so, and its talk, asked

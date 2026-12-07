@@ -638,6 +638,12 @@ pub enum FaultKind {
     /// to the cell (`new_entries`), and the block is no record of entries, each version an entry beside those before
     /// it, as a cell's words and its questions are: its versions are no entries.
     NotARecord { block: String },
+    /// A cell is given the block as the entries new to it (`new_entries`), of which a run is told of the earliest so
+    /// many and consumes only those, and the cell does not watch it, writes it, or the block reaches a round under way
+    /// (`interrupts`): a datum only read is given from the latest at each run, a cell's own entries move the version it
+    /// last worked from past the one its run was told of, and a version put into a round under way is told past those
+    /// given, each skipping entries never given. Every agent cell reads, and does not watch, what it is given alike.
+    CannotQueue { block: String },
     /// A cell, or every agent cell, is given the block as its open questions and those answered since it last worked
     /// from them (`open_and_newly_answered`), and the block is no cell's questions (of the source [`ANSWER`]).
     NotQuestions { block: String },
@@ -2368,6 +2374,13 @@ impl<'a> Definition<'a> {
             applies,
             requires,
             runs_on: takes.runs_on.clone(),
+            told_at_most: (takes.given.iter())
+                .filter(|g| takes.runs_on.contains(&g.block))
+                .filter_map(|g| match g.kind {
+                    InputKind::NewEntries(most) => Some((g.block.clone(), most)),
+                    _ => None,
+                })
+                .collect(),
             groups: (takes.watches.iter())
                 .filter(|w| w.is_group())
                 .map(|w| (BlockId(w.name.clone()), w.blocks.clone()))
@@ -2778,8 +2791,9 @@ impl<'a> Definition<'a> {
     /// named twice, or both watched and read; one the flow does not have; a block taken by two names, by itself and
     /// through a group or through two groups; one an engine cell reads; a block an
     /// agent cell is given whose kind it does not say; a kind of a block it is not given, or other than its latest, of
-    /// a block whose lines name entries of the design tree; what it does for a datum it does not watch; a kind or what
-    /// it does, of an engine cell.
+    /// a block whose lines name entries of the design tree; the entries new to it of a block it does not watch, writes
+    /// or that reaches a round under way; what it does for a datum it does not watch; a kind or what it does, of an
+    /// engine cell.
     fn check_watches(&self, file: &CellFile) -> Vec<(String, FaultKind)> {
         let mut found = Vec::new();
         let agent = file.kind == Kind::Agent;
@@ -2827,6 +2841,14 @@ impl<'a> Definition<'a> {
             .flat_map(|name| self.members(name))
             .collect();
         let names_entries = |block: &str| self.flow.blocks.get(block).is_some_and(|b| b.names_tree_entries);
+        // Whether the cell may take the block as a queue: it watches it, does not write it, and no version of it reaches
+        // a round under way.
+        let watched: Vec<BlockId> = file.watches.iter().flat_map(|name| self.members(name)).collect();
+        let queues = |block: &str| {
+            watched.iter().any(|w| w.as_str() == block)
+                && !file.outputs.iter().any(|o| o == block)
+                && !self.flow.blocks.get(block).is_some_and(|b| b.interrupts)
+        };
         for (block, kind) in &file.kinds {
             let what = if !agent {
                 FaultKind::EngineIsGiven { block: block.clone() }
@@ -2836,6 +2858,8 @@ impl<'a> Definition<'a> {
                 FaultKind::EntriesNotLatest { block: block.clone() }
             } else if let Some(what) = self.unfit(block, *kind) {
                 what
+            } else if matches!(kind, InputKind::NewEntries(_)) && !queues(block.as_str()) {
+                FaultKind::CannotQueue { block: block.clone() }
             } else {
                 continue;
             };
@@ -2962,6 +2986,7 @@ impl<'a> Definition<'a> {
             let what = match unfit {
                 _ if !every.reads.contains(name) => FaultKind::NotGiven { block: name.clone() },
                 Some(what) => what,
+                None if matches!(kind, InputKind::NewEntries(_)) => FaultKind::CannotQueue { block: name.clone() },
                 None => continue,
             };
             faults.push(fault(FLOW_FILE, format!("every_agent.kinds.{name}"), what));

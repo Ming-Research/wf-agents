@@ -290,6 +290,9 @@ export type What =
   | { kind: 'entriesNotLatest'; block: string }
   /// A cell is given a block as its latest entries or its new entries, and the block is no record of entries.
   | { kind: 'notARecord'; block: string }
+  /// A cell is given a block as the entries new to it, and does not watch it, writes it, or the block reaches a round
+  /// under way.
+  | { kind: 'cannotQueue'; block: string }
   /// A cell is given a block as its open and newly answered questions, and the block is no cell's questions.
   | { kind: 'notQuestions'; block: string }
   /// The flow names a cell for the engine to ask in that cannot change the work or cannot be spoken to.

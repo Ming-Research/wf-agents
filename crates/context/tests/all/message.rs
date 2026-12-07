@@ -6,7 +6,7 @@ use crate::support;
 
 use std::collections::BTreeMap;
 
-use context::message::NewVersions;
+use context::message::{NewVersions, Span};
 use context::text::as_written;
 use context::{Entered, Main, Stands, Values};
 use decide::Outsider;
@@ -174,20 +174,23 @@ fn task_held(title: &str) -> String {
 /// `data-and-context`, 11).
 fn ran_by(new: &[(&str, Option<u64>, &[u64])]) -> String {
     let part = part_of(Part::New);
-    let between = part.between.as_deref().unwrap_or_default();
     let each: String = (new.iter())
         .map(|(datum, last, changed)| {
             let since = last.map_or(String::new(), |last| {
                 let last = last.to_string();
                 fill(spoken(&part.since), &[("last", last.as_str())])
             });
-            let numbers: Vec<String> = changed.iter().map(u64::to_string).collect();
-            let changed = match changed.len() {
-                0 => String::new(),
-                1 => fill(spoken(&part.changed_one), &[("changed", numbers[0].as_str())]),
-                _ => {
-                    let all = numbers.join(between);
-                    fill(spoken(&part.changed_many), &[("changed", all.as_str())])
+            let changed = match changed {
+                [] => String::new(),
+                [one] => fill(spoken(&part.changed_one), &[("changed", one.to_string().as_str())]),
+                [first, .., to] => {
+                    let (count, first, to) = (changed.len().to_string(), first.to_string(), to.to_string());
+                    let places = [
+                        ("count", count.as_str()),
+                        ("first", first.as_str()),
+                        ("to", to.as_str()),
+                    ];
+                    fill(spoken(&part.changed_many), &places)
                 }
             };
             let versions = format!("{since}{changed}");
@@ -515,12 +518,12 @@ fn a_datum_s_second_version_is_told_as_version_2_whatever_was_written_between_it
     );
 }
 
-// The line of a datum new to the cell says the version the cell last consumed where it consumed one, and each version
-// new to it that changed its meaning, joined, as the words beside the flows say them; where none did it says no more
-// (design document `data-and-context`, 11). The same message is built from the numbers the cell is told, each way they
-// can stand.
+// The line of a datum new to the cell says the version the cell last consumed where it consumed one, and the versions
+// new to it that changed its meaning, one by its number and more by the first, the last and how many, as the words
+// beside the flows say them; where none did it says no more (design document `data-and-context`, 11). The same
+// message is built from the numbers the cell is told, each way they can stand.
 #[test]
-fn a_datum_s_line_names_each_version_that_changed_the_meaning_and_no_clause_where_none_did() {
+fn a_datum_s_line_names_the_versions_that_changed_the_meaning_and_no_clause_where_none_did() {
     let mut sim = support::small();
     sim.writes("request", "Greet the user.");
     let round = sim.round().expect("the plan is entered");
@@ -529,7 +532,15 @@ fn a_datum_s_line_names_each_version_that_changed_the_meaning_and_no_clause_wher
         let mut run = entered.run.clone();
         let new = NewVersions {
             last,
-            changed: changed.to_vec(),
+            changed: match changed {
+                [] => None,
+                [first, ..] => Some(Span {
+                    first: *first,
+                    // default: a list that is not empty has a last.
+                    to: changed.last().copied().unwrap_or(*first),
+                    count: changed.len(),
+                }),
+            },
         };
         run.new.insert("request".to_string(), new);
         let cell = sim.cell(&round);

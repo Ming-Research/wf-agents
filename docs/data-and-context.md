@@ -49,14 +49,16 @@ the owner's pauses, when a work is at its end.
    and the datum runs the cell, as any datum does (decision a-session-is-compacted-at-the-installations-number).
 
 8. When the round ends, the versions of what it says it has dealt with are consumed, and are old to this cell from then
-   on; what it did not deal with stays new, and the cell is entered again for it. A round that fails or is given up
+   on; what it did not deal with stays new, and the cell is entered again for it. What is consumed is what the round was
+   told of: of a datum the cell takes as its new entries up to a bound (17), the earliest so many new ones, from which
+   the engine starts the run, so that the later ones stay new and run the cell again. A round that fails or is given up
    before its end consumes nothing. Data become old in no other way: a datum new to a cell that the flow does not let
    run yet, its precondition not holding, stays new, and the cell runs once the precondition holds. A precondition that
-   only a source outside the work can make hold, such as the items the work depends on having merged, of a cell a run
-   of which has finished, holds back the run the walk comes to after it, and the work waits at that cell for it as it
-   does for the others; before such a run has finished, it holds the work at its own cell. So a work that has started
-   and comes to depend on an item finishes the round it has under way and waits where it stands, going on from there
-   once the items have merged or were cancelled.
+   only a source outside the work can make hold, such as the items the work depends on having merged, of a cell a run of
+   which has finished, holds back the run the walk comes to after it, and the work waits at that cell for it as it does
+   for the others; before such a run has finished, it holds the work at its own cell. So a work that has started and
+   comes to depend on an item finishes the round it has under way and waits where it stands, going on from there once
+   the items have merged or were cancelled.
 
 9. What the round hands in becomes new versions of the cell's outputs. They are new to the other cells that watch them,
    and not to the cell that wrote them. A round that hands in nothing new makes nothing new, and no cell runs because of
@@ -78,17 +80,21 @@ the owner's pauses, when a work is at its end.
 
 10. Between two rounds of a cell a datum it watches may have gone on by several versions: two cells before it went back
     and forth, or people wrote more than once. What a cell last worked from is therefore a version of its own, which
-    need not be the one before the latest: the latest of what it consumed, what it wrote itself, and what the owner ruled
-    on (39), since a point the owner ruled on is new to no cell, and so what came before it is no change to the cell.
-    That is the version a round is told, and what is sent of a datum given the last and the latest is what changed since
-    it; which versions are new to the cell, and so run it, is decided from what it consumed (5). As a run begins, the
-    engine records this version with the reason the run begins for, beside the one the cell consumed, so that the
-    owner's page names the version a round was told, and a run recorded before it was has only the consumed one.
+    need not be the one before the latest: the latest of what it consumed, what it wrote itself, and what the owner
+    ruled on (39), since a point the owner ruled on is new to no cell, and so what came before it is no change to the
+    cell. That is the version a round is told, and what is sent of a datum given the last and the latest is what changed
+    since it; which versions are new to the cell, and so run it, is decided from what it consumed (5). How far a run is
+    told of a datum is the latest version, but of a datum the cell takes as its new entries up to a bound, the last of
+    the earliest so many new ones (8, 17). As a run begins, the engine records this version with the reason the run
+    begins for, beside the one the cell consumed, so that the owner's page names the version a round was told, and a run
+    recorded before it was has only the consumed one.
 
 11. The engine tells each round which of the data it watches are new, and for each of them the version the cell last
-    worked from (10) and each version new to it that changed the meaning, as the walk reads them, never only the
-    latest. What the cell does when a datum it watches is new is said with that datum in the cell's definition, and the
-    cell's task says how the agent brings its outputs up to date for it.
+    worked from (10) and the versions new to it that changed the meaning, as the walk reads them, never only the latest:
+    one by its number, and more by the first, the last and how many, so that a round is told little however many came.
+    Of a datum the cell takes as its new entries up to a bound, they are those the run was told of (8). What the cell
+    does when a datum it watches is new is said with that datum in the cell's definition, and the cell's task says how
+    the agent brings its outputs up to date for it.
 
 12. Data that a cell watches or reads as one, such as the blocks of the plan, may be named together as a group. A new
     version of any of them is new to a cell that watches the group, and the round deals with the group as one, by its
@@ -107,7 +113,9 @@ the owner's pauses, when a work is at its end.
 15. A session that is reopened has nothing, and its record is emptied. The next round in it is filled with all that
     its cell's data ask for, from the top. What every cell is given alike comes first (principle cache-order).
 
-16. Whether a cell runs is never the manager's matter, and what is filled is never the engine's.
+16. Whether a cell runs is never the manager's matter, and what is filled is never the engine's. The one thing the walk
+    reads of a kind is the bound of a datum taken as its new entries, since it says how far a run is told of the datum,
+    and so what it consumes (8); the manager fills what the run was told of.
 
 An example. The cell that implements writes a doubt about the plan, in the dialogue it holds with the plan's writer
 (36), in a session they share. The doubt is new to the writer, which watches that dialogue, so the writer runs next.
@@ -128,18 +136,22 @@ new session lacks it.
       and its questions are, the latest so many versions, as many as the cell's file writes with the kind
       (`{ latest_entries = 20 }`), or every one where there are fewer: so that a work that never ends is not given
       more each round. Which data are records of entries their files say (`records_entries`).
-    - **The new entries.** Of a record of entries, each version later than the one the cell last worked from, up to as
-      many as the cell's file writes with the kind (`{ new_entries = 100 }`): the latest of them where more are new,
-      the round being told how many earlier ones are left out, by their numbers, and that the tool `version` gives
-      each. So a cell that deals with every entry, as the architect's does with what happened in its project, is given
-      each one, however many came while it did not run, and is never given one it already worked from.
+    - **The new entries.** Of a record of entries the cell watches, each version later than the one the cell last
+      worked from, up to as many as the cell's file writes with the kind (`{ new_entries = 100 }`): the earliest of
+      them where more are new. The run is told of those alone, and dealing with the datum consumes only them (8); the
+      later ones run the cell again, and the round is told how many wait. So a cell that deals with every entry, as the
+      architect's does with what happened in its project, is given each one, oldest first, however many came while it
+      did not run, is never given one it already worked from, and is never given more than the bound in one round.
     - **The open and newly answered questions.** Of a cell's questions, the latest version of each question that
       stands with no answer, and of each answered since the version the cell last worked from, its latest version and
       the answer. A question answered before that version, and one withdrawn, are not given.
 
     The last four are filled alike: each version the kind gives that the session lacks, whole. The compiler refuses
     the latest entries and the new entries of a datum that is no record of entries, and the open and newly answered
-    questions of a datum that is no cell's questions.
+    questions of a datum that is no cell's questions. It refuses the new entries of a datum the cell does not watch,
+    writes, or that reaches a round under way (`interrupts`): a datum only read is given from the latest at each run,
+    a cell's own entries move the version it last worked from past the one its run was told of, and a version put into
+    a round under way is told past those given, each skipping entries never given.
 
     At a cell's first round there is no version it last worked from, and a datum of the second kind is filled as its
     latest. Where the session lacks the version the cell last worked from, as one reopened since does, what changed
@@ -172,7 +184,8 @@ new session lacks it.
     the round out; an item that several such entries of the round name is given once, after the latest of them. The
     records keep the entry alone, and the round's message keeps what the round was given.
 
-18. The kind belongs to a cell's datum, not to the data: two cells may take the same data in different kinds.
+18. The kind belongs to a cell's datum, not to the data: two cells may take the same data in different kinds, and two
+    cells that take the same record as their new entries each consume it as far as their own runs were told of it.
 
 19. Where several data are new in one round, each is filled by its own kind, and none changes how another is filled.
 

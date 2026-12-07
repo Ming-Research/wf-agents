@@ -224,6 +224,8 @@ export function faultWords(fault: Fault): string {
       return `${w.block} names entries of the design tree, and is given only as its latest version.`;
     case 'notARecord':
       return `${w.block} is given as entries of a record, but is no record of entries, as a cell's words are.`;
+    case 'cannotQueue':
+      return `${w.block} is given as the entries new to the cell, of which a run is told of the earliest so many, so the cell must watch it, not write it, and no version of it may reach a round under way.`;
     case 'notQuestions':
       return `${w.block} is given as its open and newly answered questions, but is no cell's questions.`;
     case 'cannotBeAskedIn':

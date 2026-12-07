@@ -6,8 +6,8 @@
 words = '''
 `look`: views of the items as the engine works them out now, as a list of at most ten views, such as
   `[{"item": 721}, {"items": 0}]`, each an object that names one view:
-  - `{"item": n}`: the item #n: its head, what its work does now, its card, its other blocks, what it depends on and
-    what depends on it, its open questions, its talk, its course, its pull request and its latest runs. Talks and
+  - `{"item": n}`: the item #n: its head, what its work does now, its talk, its card, its other blocks, what it
+    depends on and what depends on it, its open questions, its course, its pull request and its latest runs. Talks and
     remarks are given of your own project's items only.
   - `{"items": 0}`: the tree of your project's items not ended, one line an item, each under the item that waits for
     it; `{"items": n}`, the tree under #n. An item several wait for is drawn once, and pointed to elsewhere.
@@ -24,9 +24,9 @@ words = '''
     branches on the host with no pull request and no item, as the host says when you ask.
   - `{"main": 0}`: main's head; whether it is red, green or not known; when red, what fails, the commits it came in
     by and the works waiting for main; and each nightly workflow's latest run.
-  A view of one item gives at most 32 KB, a tree or a text 48 KB, what happened 24 KB, the others 16 KB, and one
-  request 96 KB: a view past that is not run, and is named. What is cut says how much is left and the view to ask for
-  the rest.'''
+  A view of one item gives at most 32 KB, each datum of its card 4 KB, a tree or a text 48 KB, what happened 24 KB,
+  the others 16 KB, and one request 96 KB: a view past that is not run, and is named. What is cut says how much is
+  left and the view to ask for the rest.'''
 # A result worked out from the engine's own records alone is not kept: the records keep that the call was answered and
 # when, and the round given the result holds it in its message; a call whose result a stop of the engine lost is made
 # again before a round is given it, and is worked out again then, at the moment it says. A call whose views read the
@@ -36,7 +36,8 @@ kept = false
 
 # How much a request gives: `views` and `total` for the whole request; `item`, `items`, `text`, `recent`, `startable`,
 # `search`, `observations`, `owner`, `pulls` and `main` the bytes of each kind of view; `talk`, `course` and `runs` how
-# many of the latest entries of those parts an item's view gives, and `message` the bytes of each talk message it gives;
+# many of the latest entries of those parts an item's view gives, `message` the bytes of each talk message it gives and
+# `datum` those of each datum of its card, which comes after the talk, so that a long card does not push the talk out;
 # `reason` the characters of a text someone wrote that a line of the tree gives, and `line_chars` those of a reason or
 # of a line of an observation's text that a line of the other lists gives; `days` how far back `recent` looks where it
 # is asked 0; `around` the characters a match of a search gives on either side; `lines` the first lines of an
@@ -47,6 +48,7 @@ total = 98304
 item = 32768
 items = 49152
 text = 49152
+datum = 4096
 pulls = 16384
 main = 16384
 talk = 10

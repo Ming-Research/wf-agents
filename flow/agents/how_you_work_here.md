@@ -19,8 +19,8 @@ Then come the blocks you are given. A block comes only if you have not worked fr
 if this session does not have it. Each block comes under a heading with the block's name and the version's number. If
 this session has that version, a line says so instead; its text, which carries no number, is in the message that gave it
 or your return that handed it in. The tool `version` gives it again. The latest version of each block is in this
-session. A text may point to a question as `{{name}}`: it is the question of that name among the questions you are
-given.
+session, unless a message says that later versions of a block come in a later message. A text may point to a question
+as `{{name}}`: it is the question of that name among the questions you are given.
 
 Next, the first time this session is given the task, come the blocks you write and the task itself. When it is given the
 task again, the task's heading says where the task is. "Why you are run" comes last. It lists each block that is new

@@ -315,7 +315,8 @@ pub struct Started {
     /// Why the run was started, as the decision gave it.
     pub because: Vec<Cause>,
     /// The version the run started from, of each block that runs its cell or that it may write; `None` where there was
-    /// none. Of a block that runs the cell, it is the version the round was told of as it began.
+    /// none. Of a block that runs the cell, it is the version the round was told of as it began: the latest, or, of a
+    /// block the cell takes as a queue, the last of the earliest new versions its bound lets a run be told of.
     pub basis: BTreeMap<BlockId, Option<Seq>>,
 }
 
@@ -702,8 +703,10 @@ pub enum Cause {
     NoRecord,
     /// A block that runs the cell is new to it: it has a version, changing its meaning, later than the one the cell
     /// consumed, that the cell did not write itself (design document `data-and-context`, 6). `was` is the version the
-    /// cell consumed, `None` where it consumed none; the run starts from the latest, as its `basis` says. `behind` says
-    /// every such new version was written by a cell after this one: a judging cell's opinion on what it wrote, for one.
+    /// cell consumed, `None` where it consumed none; the run starts from the version its `basis` says: the latest, or,
+    /// of a block the cell takes as a queue, the last of the earliest new ones its bound lets it be told of. `behind`
+    /// says every such new version was written by a cell after this one: a judging cell's opinion on what it wrote, for
+    /// one.
     /// `worked` is the version the cell last worked from as the run began: the latest of the one it consumed, one a run
     /// of it wrote and one the owner ruled on, which a message and the page name alike (design document
     /// `data-and-context`, 10). `was` stays the consumed version, the one the walk reads back. A cause recorded before

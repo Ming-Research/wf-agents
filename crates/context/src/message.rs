@@ -166,18 +166,10 @@ pub struct Datum {
     /// Of a datum given as some of its versions one after another (`all`, `latest_entries`, `new_entries`,
     /// `open_and_newly_answered`), each version sent, the first first.
     pub versions: Vec<Version>,
-    /// Of a datum given as the entries new to the cell up to a bound (`new_entries`), the earlier new entries the bound
-    /// leaves out, which the round is told of after what it is given of the datum; none where it leaves none out.
-    pub left_out: Option<LeftOut>,
-}
-
-/// The entries of a datum new to a cell that the bound of its kind leaves out, earlier than those given: how many, and
-/// the numbers of the first and the last of them, every version of the datum between them being one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LeftOut {
-    pub count: usize,
-    pub from: u64,
-    pub to: u64,
+    /// Of a datum given as the entries new to the cell up to a bound (`new_entries`), how many entries new to the cell
+    /// are later than those given, which come in a later run: the round is told how many after what it is given of the
+    /// datum; none where none are.
+    pub later: usize,
 }
 
 /// The versions a round is told of a datum or group new to it, by their numbers: of a group, among the versions of the
@@ -187,8 +179,17 @@ pub struct NewVersions {
     /// The version the cell last worked from: the latest it consumed, wrote itself or the owner ruled on; none where
     /// it worked from none.
     pub last: Option<u64>,
-    /// Each version new to the cell, which changed the meaning, the earliest first.
-    pub changed: Vec<u64>,
+    /// The versions new to the cell that changed the meaning, as far as its run was told of them; none where none did.
+    pub changed: Option<Span>,
+}
+
+/// Versions new to a cell, told by the first and the last of them and how many there are, so that what a round is told
+/// stays short however many came: of a datum, some versions between the two may be no change of its meaning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Span {
+    pub first: u64,
+    pub to: u64,
+    pub count: usize,
 }
 
 /// A version of a datum.
@@ -1140,15 +1141,21 @@ impl Build<'_> {
                         Some(last) => fill(&words(&part.since), &[("last", &last.to_string())]),
                         None => Vec::new(),
                     };
-                    let numbers: Vec<String> = new.changed.iter().map(u64::to_string).collect();
-                    let changed = match new.changed.len() {
-                        0 => None,
-                        1 => Some(&part.changed_one),
-                        _ => Some(&part.changed_many),
-                    };
-                    if let Some(changed) = changed {
-                        let numbers = numbers.join(&words(&part.between));
-                        pieces.extend(fill(&words(changed), &[("changed", &numbers)]));
+                    match new.changed {
+                        Some(span) if span.count == 1 => {
+                            pieces.extend(fill(&words(&part.changed_one), &[("changed", &span.first.to_string())]));
+                        }
+                        Some(span) => {
+                            let (count, first, to) =
+                                (span.count.to_string(), span.first.to_string(), span.to.to_string());
+                            let places = [
+                                ("count", count.as_str()),
+                                ("first", first.as_str()),
+                                ("to", to.as_str()),
+                            ];
+                            pieces.extend(fill(&words(&part.changed_many), &places));
+                        }
+                        None => {}
                     }
                     join(pieces)
                 }
@@ -1194,15 +1201,14 @@ impl Build<'_> {
             Some(datum) => self.filled_by(form(text), block, datum, &datum.latest),
             None => form(text),
         };
-        // What the bound of a kind that gives the entries new to the cell leaves out is said after what is given of
-        // the datum, in the kind's words for one or for more.
-        let more = datum.and_then(|datum| datum.left_out).and_then(|left| {
-            let words = match left.count {
+        // How many entries new to the cell are later than those a kind that gives them up to a bound gives is said after
+        // what is given of the datum, in the kind's words for one or for more.
+        let more = datum.filter(|datum| datum.later > 0).and_then(|datum| {
+            let words = match datum.later {
                 1 => words.more_one.as_deref(),
                 _ => words.more.as_deref(),
             }?;
-            let (count, from, to) = (left.count.to_string(), left.from.to_string(), left.to.to_string());
-            Some(filled(form(words), &[("left", &count), ("from", &from), ("to", &to)]))
+            Some(filled(form(words), &[("left", &datum.later.to_string())]))
         });
         let then_more = |mut pieces: Vec<Piece>| match &more {
             Some(more) => {

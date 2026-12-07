@@ -1,7 +1,7 @@
 //! The kinds that keep what a round of a work that never ends is given bounded (design document `data-and-context`,
-//! 17): the latest so many entries of a record of entries, as a cell's words; the entries of such a record new to the
-//! cell, up to so many; and a cell's questions that stand open or were answered since the cell last worked from them.
-//! Each is filled into a session as `all` is, each version it gives that the session lacks whole.
+//! 17): the latest so many entries of a record of entries, as a cell's words; and a cell's questions that stand open or
+//! were answered since the cell last worked from them. Each is filled into a session as `all` is, each version it gives
+//! that the session lacks whole. The entries of such a record new to the cell, up to so many, are the module `queue`'s.
 
 use crate::support;
 
@@ -158,31 +158,6 @@ fn a_session_that_holds_some_of_the_latest_entries_is_sent_only_those_it_lacks()
     // `look`'s session holds the first two entries, of which the second is among the latest three.
     let entered = sim.enter(&round, sim.begins(&round));
     assert_eq!(filled(&entered, "talk_words"), words[2..].to_vec(), "{}", entered.text);
-}
-
-// A datum given as the entries new to the cell, up to so many: `look` last worked from the first two entries of
-// `talk`'s words, and two more came. Bound to one, it is given the latest, and told that the one before it, new to it
-// as well, is not given and that the tool `version` gives it; bound to two, it is given both and told of none left
-// out; and a session that holds nothing is given only those new to the cell, not the latest so many. Fails where an
-// entry new to the cell is left out unsaid, as the latest entries leave one out, or one it worked from is given again.
-#[test]
-fn a_datum_given_as_its_new_entries_is_given_each_new_one_up_to_the_bound_and_told_of_the_rest() {
-    let (sim, round) = two_exchanges_on(kinds_with("{ new_entries = 1 }"));
-    let words = sim.versions("talk_words");
-    let entered = sim.enter(&round, sim.begins(&round));
-    assert_eq!(filled(&entered, "talk_words"), words[3..].to_vec(), "{}", entered.text);
-    assert!(entered.text.contains("Warmed."), "{}", entered.text);
-    assert!(!entered.text.contains("Be warmer."), "{}", entered.text);
-    let left = "Version 3 of `talk_words`, new to you, is not given here. The tool `version` gives it";
-    assert!(entered.text.contains(left), "{}", entered.text);
-    let (sim, round) = two_exchanges_on(kinds_with("{ new_entries = 2 }"));
-    let words = sim.versions("talk_words");
-    let entered = sim.enter(&round, sim.begins(&round));
-    assert_eq!(filled(&entered, "talk_words"), words[2..].to_vec(), "{}", entered.text);
-    assert!(!entered.text.contains("is not given here"), "{}", entered.text);
-    let anew = sim.enter(&round, true);
-    assert_eq!(filled(&anew, "talk_words"), words[2..].to_vec(), "{}", anew.text);
-    assert!(!anew.text.contains("Cut."), "{}", anew.text);
 }
 
 #[test]

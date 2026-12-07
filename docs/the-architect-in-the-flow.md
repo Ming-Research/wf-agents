@@ -182,9 +182,9 @@ under way, as no entry of `happened`, `talks` or `architects` does: their files 
 | `p1_questions` | the engine, P1, the owner | the engine's question whether to follow the draft, any question of P1's, and the owner's answers | to every agent cell: those open, and the one answered since the cell last ran |
 | `p1_words` | the owner, P1 | what the owner and P1 say of the draft | to every agent cell: the latest twenty |
 | `notes` | L1, K1 | the architect's notes | the latest; at most twenty lines |
-| `happened` | the engine | what in the project needs the architect, one entry each | those new to K1, up to a hundred; each is named in why it runs |
-| `talks` | the engine | the owner's words in the talks of the project's items, the root's included, each with the item whole | those new to K1, up to twenty |
-| `architects` | the engine | what other projects' architects said to this one | those new to K1, up to twenty |
+| `happened` | the engine | what in the project needs the architect, one entry each | those new to K1, the earliest hundred; why it runs names them by the first, the last and how many |
+| `talks` | the engine | the owner's words in the talks of the project's items, the root's included, each with the item whole | those new to K1, the earliest three, each with its item, at most 96 KB of items |
+| `architects` | the engine | what other projects' architects said to this one | those new to K1, the earliest twenty |
 | `tree` | the engine | the design tree's files that changed | the files that changed |
 
 A question is a tool for a decision, not a place to keep what was decided: once the owner answers, the architect
@@ -195,12 +195,14 @@ the kinds the table says, so that what the owner answered and said is known to t
 a-cell-that-asks-has-its-own-questions and each-cell-that-asks-has-a-dialogue-with-the-owner), and a work that never
 ends is not given more of them each round.
 
-K1 is given `happened`, `talks` and `architects` as their new entries (`new_entries`): each entry later than the one K1
-last worked from, up to a hundred of `happened` and twenty of the others, the latest of them where more are new. Where
-more are new than that, as after days in which the work was paused and K1 did not run, the round is told how many
-earlier ones are not given and their numbers, and that the tool `version` gives each, to be read before K1 says it dealt
-with the datum: dealing with it consumes every entry it was told of, and none is to be consumed unread. Each entry new
-to K1 is named by its number in why it runs.
+K1 is given `happened`, `talks` and `architects` as their new entries (`new_entries`), as a queue: each entry later than
+the one K1 last worked from, oldest first, up to a hundred of `happened`, three of `talks` and twenty of `architects`.
+Where more are new than that, as after days in which the work was paused and K1 did not run, its run is told of the
+earliest so many alone, and dealing with the datum consumes only those; the round is told how many later ones wait, and
+they come in K1's next runs. A backlog of ten with a bound of eight gives eight, then two, then each new one as it
+comes. Why K1 runs names the entries it was told of by the first, the last and how many. Each of the owner's words in a
+talk comes with its item whole, at most 32 KB, so three bound the items a round is given to 96 KB, what one request of
+`look` gives.
 
 ### What happened in the project
 
@@ -300,7 +302,7 @@ view is made only for what the engine works out or what `query` cannot read, nev
 
 | View | What it gives, in order | Bound |
 | --- | --- | --- |
-| `item #n` | The head: number, title, project, level, flow, tags, who added it and when. Now: the cell its work is at, what it waits for and from whom, since when; a pause's author, reason, the items it waits for, since when; an end, when, how and why. The data its flow's card shows, the background first, each latest version whole, with its number and writer. The other blocks: name, versions, size, writer. The items it depends on and those that depend on it, one line each, other projects' marked. Open questions: name, version, what is asked, options, recommendation, remark, age. The latest ten talk messages, numbered, each at most 1,500 bytes. Its course: added, changed, paused, let on, written, merged, cancelled, with when, who and why, the latest twenty. Its pull request; the files its work changed are not known to the view, which reads no work's repository. The latest ten runs: cell, end, the first line of why, how many rounds and calls went past the engine's lines, cost and time | 32 KB; each part continues on request, as `item #n talk <from>` |
+| `item #n` | The head: number, title, project, level, flow, tags, who added it and when. Now: the cell its work is at, what it waits for and from whom, since when; a pause's author, reason, the items it waits for, since when; an end, when, how and why. The latest ten talk messages, numbered, each at most 1,500 bytes, before the card, so that a long card does not push them out. The data its flow's card shows, the background first, each latest version with its number and writer, each at most 4 KB. The other blocks: name, versions, size, writer. The items it depends on and those that depend on it, one line each, other projects' marked. Open questions: name, version, what is asked, options, recommendation, remark, age. Its course: added, changed, paused, let on, written, merged, cancelled, with when, who and why, the latest twenty. Its pull request; the files its work changed are not known to the view, which reads no work's repository. The latest ten runs: cell, end, the first line of why, how many rounds and calls went past the engine's lines, cost and time | 32 KB; each part continues on request, as `item #n talk <from>` |
 | `items [#n]` | The project's tree from its root, or from #n: one line an item, indented by depth, with its state (the cell it runs at, what it waits for, paused with the first 80 characters of its reason and for how long, not begun), how long it has been still, and a mark where a round went past the engine's lines. Ended items are counted on their parent's line; a deliver item's line gives its progress: merged, open, and Stuck or Broken. An item several wait for is drawn once and pointed to elsewhere; other projects' items are marked | 48 KB, the deepest levels folded past it; Whitefoot's 142 open items come to about 34 KB, worked out from a recorded list |
 | `recent [days]` | What happened in those days, newest first, one line each: when, which item, what (added under which, changed, paused, let on, merged, merged outside, study ended, cancelled, reopened), who, and the first 160 characters of why; seven days unless told | 24 KB, continued from a moment |
 | `startable` | The items that could be let on now, by how many items not paused wait for each, then the earliest added: level, how many items not paused wait for it, how long since added, the pause's reason. The order the owner gave and which item mends a red main are not known to the view, which says so. Then how many paused items wait for items not ended, whether main is red, the project's slots and how many are free, and the works going on, each with what it does now; the files each changed are not known to the view | 16 KB |
