@@ -310,6 +310,7 @@ struct ListsRead {
     pauses: ListRead,
     abandoned: ListRead,
     filled: ListRead,
+    written: ListRead,
 }
 
 /// What the rounds of a line's session of one number worked out so far, and its pings read so far, say of the context
@@ -469,20 +470,18 @@ pub struct Tally {
 
 /// Where each run's entries are in the lists of a work's records, kept as they grow, so that a reading of some of its
 /// runs in detail, a part of its history or one run, reads their entries alone and none of the other runs': each run's
-/// calls, by their positions in the list of calls; each call's first result, and each run's first finish and first
-/// abandonment, by their positions; each round's tries, and each try's fills, by their positions; the first try each
-/// call's result was filled into; each line's rounds, where each began and its run, in the order of their places, each
-/// run's line as the version the work is on puts it; each line's new sessions in the order of their places; and the runs
-/// that started and have neither finished nor been abandoned. Each map grows by an entry for each run, call, try or
-/// session of the work's life, as the records do: the driver's holding of only a recent part of a work's records is to
-/// bound them with them.
+/// first start, and its calls, by their positions in their lists; each call's first result, and each run's first finish
+/// and first abandonment, by their positions; each round's tries, and each try's fills, by their positions; the first try
+/// each call's result was filled into; each line's rounds, where each began and its run, in the order of their places,
+/// each run's line as the version the work is on puts it; and each line's new sessions in the order of their places. And
+/// where the writes of a person and those from outside the work are, so that a part of the history reads the writes that
+/// can be its steps alone, and none of those from outside that cannot. Each map grows by an entry for each run, call, try,
+/// session or write of the work's life, as the records do: the driver's holding of only a recent part of a work's records
+/// is to bound them with them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Detail {
     /// Each run's first start, by its position in the list of starts.
     pub started: BTreeMap<RunId, usize>,
-    /// The runs that started and have neither finished nor been abandoned, each by the position of its first start: at
-    /// most one of each cell, as the engine runs them.
-    pub open: BTreeMap<RunId, usize>,
     pub calls: BTreeMap<RunId, Vec<usize>>,
     pub done: BTreeMap<decide::HaltId, usize>,
     pub finished: BTreeMap<RunId, usize>,
@@ -494,6 +493,13 @@ pub struct Detail {
     /// Each line's new sessions, where each was recorded and its position in the list of sessions, in the order of
     /// their places, whatever order the list holds them in.
     pub line_sessions: BTreeMap<String, Vec<(decide::Seq, usize)>>,
+    /// The writes a person made, where each was recorded and its position in the list of writes, in the order of their
+    /// places, whatever order the list holds them in: each is a step of the work's history.
+    pub people: Vec<(decide::Seq, usize)>,
+    /// Each block's writes from outside the work, kept as [`Detail::people`] keeps a person's: those of a block the owner's
+    /// words or the answers to questions come from are steps, and the others, most of the writes of a work that never
+    /// ends, are none.
+    pub outside: BTreeMap<decide::BlockId, Vec<(decide::Seq, usize)>>,
 }
 
 /// Where a fault of a work's records stands in the order the work's page reads its runs, which refuses the work with the
@@ -832,6 +838,7 @@ impl Tally {
             && m.pauses.goes_on(&r.pauses, |e| e.at)
             && m.abandoned.goes_on(&r.abandoned, |e| e.at)
             && m.filled.goes_on(&work.filled, |e| e.at)
+            && m.written.goes_on(&r.written, |e| e.at)
     }
 
     /// Reads the entries after those read and works out the rounds they complete; false where an entry is placed at or
@@ -867,6 +874,8 @@ impl Tally {
         // the work in a stretch of time are read by; the runs abandoned, which the faults the summary is refused with are
         // read from; and what was filled into the tries, which where a call's result was sent is read from.
         let filled = &work.filled[m.filled.len..];
+        // The writes of a person and from outside the work, which a part of its history reads its writes from.
+        let written = &r.written[m.written.len..];
         let (done, held, pauses, abandoned) = (
             &r.done[m.done.len..],
             &r.held[m.held.len..],
@@ -890,6 +899,7 @@ impl Tally {
             .chain(pauses.iter().map(|e| e.at))
             .chain(abandoned.iter().map(|e| e.at))
             .chain(filled.iter().map(|e| e.at))
+            .chain(written.iter().map(|e| e.at))
             .collect();
         if let Some(latest) = self.latest
             && places.iter().any(|at| *at <= latest)
@@ -994,25 +1004,24 @@ impl Tally {
             self.detail.done.entry(d.halt).or_insert(m.done.len + j);
         }
         for (j, s) in started.iter().enumerate() {
-            let detail = &mut self.detail;
-            if let std::collections::btree_map::Entry::Vacant(first) = detail.started.entry(s.run) {
-                first.insert(m.started.len + j);
-                if !detail.finished.contains_key(&s.run) && !detail.abandoned.contains_key(&s.run) {
-                    detail.open.insert(s.run, m.started.len + j);
-                }
-            }
+            self.detail.started.entry(s.run).or_insert(m.started.len + j);
         }
         for (j, f) in finished.iter().enumerate() {
             self.detail.finished.entry(f.run).or_insert(m.finished.len + j);
-            self.detail.open.remove(&f.run);
         }
         for (j, a) in abandoned.iter().enumerate() {
             self.detail.abandoned.entry(a.run).or_insert(m.abandoned.len + j);
-            self.detail.open.remove(&a.run);
         }
         for (j, s) in sessions.iter().enumerate() {
             let kept = self.detail.line_sessions.entry(s.line.clone()).or_default();
             kept.insert(kept.partition_point(|(at, _)| *at <= s.at), (s.at, m.sessions.len + j));
+        }
+        for (j, w) in written.iter().enumerate() {
+            let kept = match w.by {
+                decide::Outsider::Person => &mut self.detail.people,
+                decide::Outsider::Outside => self.detail.outside.entry(w.block.clone()).or_default(),
+            };
+            kept.insert(kept.partition_point(|(at, _)| *at <= w.at), (w.at, m.written.len + j));
         }
         for (j, f) in filled.iter().enumerate() {
             let at = (f.run, f.round, f.attempt);
@@ -1147,6 +1156,7 @@ impl Tally {
             pauses: ListRead::of(&r.pauses, |e| e.at),
             abandoned: ListRead::of(&r.abandoned, |e| e.at),
             filled: ListRead::of(&work.filled, |e| e.at),
+            written: ListRead::of(&r.written, |e| e.at),
         };
         self.latest = self.latest.max(places.into_iter().max());
         true
@@ -1814,10 +1824,6 @@ pub(crate) fn detail_read(work: &Work, line_of: &dyn Fn(&CellId) -> Option<Strin
     for (j, a) in r.abandoned.iter().enumerate() {
         detail.abandoned.entry(a.run).or_insert(j);
     }
-    detail.open = (detail.started.iter())
-        .filter(|(run, _)| !detail.finished.contains_key(run) && !detail.abandoned.contains_key(run))
-        .map(|(run, start)| (*run, *start))
-        .collect();
     for (j, t) in work.ran.iter().enumerate() {
         detail.tries.entry((t.run, t.round)).or_default().push(j);
     }
@@ -1841,6 +1847,16 @@ pub(crate) fn detail_read(work: &Work, line_of: &dyn Fn(&CellId) -> Option<Strin
     }
     for sessions in detail.line_sessions.values_mut() {
         sessions.sort_by_key(|(at, _)| *at);
+    }
+    for (j, w) in r.written.iter().enumerate() {
+        match w.by {
+            decide::Outsider::Person => detail.people.push((w.at, j)),
+            decide::Outsider::Outside => detail.outside.entry(w.block.clone()).or_default().push((w.at, j)),
+        }
+    }
+    detail.people.sort_by_key(|(at, _)| *at);
+    for writes in detail.outside.values_mut() {
+        writes.sort_by_key(|(at, _)| *at);
     }
     detail
 }
@@ -2738,6 +2754,20 @@ mod tests {
             });
         }
 
+        /// The block is written by a person or from outside the work.
+        fn wrote(&mut self, block: &str, by: decide::Outsider) {
+            let at = self.next();
+            self.work.records.written.push(decide::Written {
+                block: block.into(),
+                by,
+                matters: true,
+                value: None,
+                empty: false,
+                said_to: None,
+                at,
+            });
+        }
+
         fn session(&mut self, line: &str, why: work::Why) {
             let at = self.next();
             self.work.sessions.push(work::Session {
@@ -3000,6 +3030,7 @@ mod tests {
             hindrance: None,
         };
         vec![
+            Box::new(|g: &mut Grown| g.wrote("request", decide::Outsider::Person)),
             Box::new(|g: &mut Grown| g.start(1, "plan")),
             Box::new(|g: &mut Grown| g.round(1, "opus", Some(measures(3, 500, 2_000)))),
             Box::new(|g: &mut Grown| g.back(1, Some(spent_of(10_000, Some(2_500))), Some(back_of(true)))),
@@ -3007,6 +3038,7 @@ mod tests {
             Box::new(move |g: &mut Grown| g.back(1, Some(spent_of(8_000, Some(2_900))), Some(failed()))),
             Box::new(|g: &mut Grown| g.round(1, "sonnet", Some(measures(4, 700, 3_000)))),
             Box::new(|g: &mut Grown| g.back(1, Some(spent_of(9_000, Some(3_700))), Some(back_of(true)))),
+            Box::new(|g: &mut Grown| g.wrote("main", decide::Outsider::Outside)),
             Box::new(|g: &mut Grown| g.start(2, "review")),
             Box::new(|g: &mut Grown| g.round(2, "opus", Some(measures(5, 900, 1_500)))),
             Box::new(|g: &mut Grown| g.ping("engineer", 0, spent_of(500, Some(3_800)))),
@@ -3022,6 +3054,8 @@ mod tests {
             Box::new(|g: &mut Grown| g.round(4, "opus", None)),
             // Dropped with its run: what it took is kept, nothing of what came back.
             Box::new(|g: &mut Grown| g.back(4, Some(spent_of(1_000, None)), None)),
+            Box::new(|g: &mut Grown| g.wrote("plan_words", decide::Outsider::Outside)),
+            Box::new(|g: &mut Grown| g.wrote("main", decide::Outsider::Outside)),
             Box::new(|g: &mut Grown| g.start(5, "merge")),
             Box::new(|g: &mut Grown| g.round(5, "none", None)),
             Box::new(|g: &mut Grown| g.back(5, Some(Spent::NOTHING), Some(back_of(true)))),
@@ -3073,7 +3107,8 @@ mod tests {
         // Where a call had its result, the try its result was given to and the run abandoned were compared at each step.
         let detail = tally.detail();
         assert!(!detail.done.is_empty() && !detail.fills.is_empty() && !detail.sent.is_empty());
-        assert!(detail.abandoned.contains_key(&RunId(8)) && !detail.open.contains_key(&RunId(8)));
+        assert!(detail.abandoned.contains_key(&RunId(8)) && !grown.work.records.open_runs().contains(&RunId(8)));
+        assert!(!detail.people.is_empty() && detail.outside.len() == 2, "{detail:?}");
         assert!(
             tally.samples().iter().filter_map(|s| s.before).count() >= 3,
             "rounds that went on in their session are told the context before them: {:?}",

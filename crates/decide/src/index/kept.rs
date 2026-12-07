@@ -234,9 +234,9 @@ impl Records {
         })
     }
 
-    /// Whether the records can be read in the order of their places list by list: each list the index reads is in the
-    /// order of its entries' places, each run finished after it started, and none returned after it finished, as the
-    /// engine writes them ([`Index::orderly`]).
+    /// Whether the records can be read in the order of their places list by list: each list the index reads, and the
+    /// cancels, reopens and merges from outside, is in the order of its entries' places, each run finished after it
+    /// started, and none returned after it finished, as the engine writes them ([`Index::orderly`]).
     pub fn orderly(&self) -> bool {
         self.with_index(|index, _, _| index.orderly())
     }
