@@ -6437,13 +6437,11 @@ mod tests {
         endless
     }
 
-    /// A driver on a store of its own file, with a work of [`endless`] added at a root and let on, whose sessions are
+    /// A driver on a store kept in memory, with a work of [`endless`] added at a root and let on, whose sessions are
     /// kept warm, so that a round that ends is looked at for a miss of its session's cache, and whose line's session is
-    /// begun anew at a number far above what it holds, so that the context it last held is read at each step; and the
-    /// directory the file is in, which goes with it.
-    fn endless_work(now: &mut Time) -> (tempfile::TempDir, Driver, WorkNumber) {
-        let dir = tempfile::tempdir().expect("a directory for the store");
-        let store = Store::open(dir.path().join("store.db")).expect("the store opens");
+    /// begun anew at a number far above what it holds, so that the context it last held is read at each step.
+    fn endless_work(now: &mut Time) -> (Driver, WorkNumber) {
+        let store = Store::in_memory().expect("the store opens");
         let policy = Policy {
             samples: 1,
             program: "claude".to_string(),
@@ -6485,7 +6483,7 @@ mod tests {
         };
         let (_, work, _, _) = driver.add(*now, new, &work::Actor::Owner).expect("the item is added");
         (driver.happened(*now, work, Event::Resumed)).expect("the work is let on");
-        (dir, driver, work)
+        (driver, work)
     }
 
     /// What a round of the writer took: a context of 50,000 tokens at its end.
@@ -6619,7 +6617,7 @@ mod tests {
     #[test]
     fn a_step_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
         let mut now = Time(1_800_000_000_000);
-        let (_dir, mut driver, work) = endless_work(&mut now);
+        let (mut driver, work) = endless_work(&mut now);
         one_more(&mut driver, &mut now, work);
         let short = one_more(&mut driver, &mut now, work);
         let (page_short, missed) = misses_of_the_latest_run(&driver, work);
