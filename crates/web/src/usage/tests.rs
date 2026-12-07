@@ -246,29 +246,16 @@ fn what_a_work_used_groups_its_rounds_by_model_and_its_cost_by_cell_the_dearest_
 #[test]
 fn what_a_work_used_gives_each_session_why_it_began_and_the_context_after_each_round() {
     let u = used(&steps(), Beside::default(), 0);
-    let sessions: Vec<(u32, Option<SessionWhy>, usize, Option<u64>, u64, u64)> = (u.sessions.iter())
-        .map(|s| {
-            (
-                s.number,
-                s.why.clone(),
-                s.spent.rounds,
-                s.context,
-                s.compactions,
-                s.spent.usd_micros,
-            )
-        })
-        .collect();
+    let why: Vec<(u32, Option<SessionWhy>)> = u.sessions.iter().map(|s| (s.number, s.why.clone())).collect();
     let limit = SessionWhy::Limit {
         context: 900,
         limit: 500,
     };
-    assert_eq!(
-        sessions,
-        [
-            (1, Some(limit), 1, Some(400), 0, 3_000_000),
-            (0, None, 2, Some(800), 1, 2_000_000)
-        ]
-    );
+    assert_eq!(why, [(1, Some(limit)), (0, None)]);
+    let took: Vec<(usize, Option<u64>, u64, u64)> = (u.sessions.iter())
+        .map(|s| (s.spent.rounds, s.context, s.compactions, s.spent.usd_micros))
+        .collect();
+    assert_eq!(took, [(1, Some(400), 0, 3_000_000), (2, Some(800), 1, 2_000_000)]);
     assert_eq!((u.session_count, u.earlier), (2, 0));
     let first = &u.recent.context[0];
     let points: Vec<(usize, u64, bool)> = first.points.iter().map(|p| (p.at, p.context, p.compacted)).collect();
