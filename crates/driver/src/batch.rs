@@ -73,7 +73,6 @@ use crate::main_line;
 use crate::versions::{self, On};
 use crate::{
     ADDED_UNDER, Driver, Failed, Fault, FirstWrite, Held, Placing, Policy, Standing, TEXT, Todo, next_revision,
-    sessions,
 };
 
 /// The tool by which a project's architect keeps the project's items: a call of it is one batch of acts.
@@ -912,13 +911,11 @@ fn on_copy(
             engine::handle_ended(end, let_go, &mut held.work, taken, event)?
         }
         None => {
-            let (number, item) = (held.head.number, &held.item);
-            let then = |flow: &Compiled, work: &Work| {
-                let mut events = sessions::follow(flow, number, work, item, policy);
-                events.extend(crate::start(flow, work));
-                events
+            let (number, item, on, tally) = (held.head.number, &held.item, &held.on, &mut held.tally);
+            let mut then = |flow: &Compiled, work: &Work| {
+                crate::follows(flow, work, (&mut *tally, on), number, item, policy, None)
             };
-            engine::handle_then(&held.flow, &mut held.work, taken, event, room, gate, &then)?
+            engine::handle_then(&held.flow, &mut held.work, taken, event, room, gate, &mut then)?
         }
     };
     if held.work.tick() != before {

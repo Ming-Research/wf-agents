@@ -39,6 +39,24 @@ use crate::records::{
     RunId, Seq, Started,
 };
 
+thread_local! {
+    /// How many entries of records this thread read through their index: those the kept index was brought up by, and
+    /// those readings gave through it. What a test of what one more step of a work reads counts, beside the count of one
+    /// reading ([`RunsRead::read`]).
+    static ENTRIES_READ: Cell<u64> = const { Cell::new(0) };
+}
+
+/// How many entries of records this thread read through their index so far ([`ENTRIES_READ`]).
+#[doc(hidden)]
+pub fn entries_read() -> u64 {
+    ENTRIES_READ.with(Cell::get)
+}
+
+/// Counts entries read through an index on this thread ([`ENTRIES_READ`]).
+fn count_entries(entries: u64) {
+    ENTRIES_READ.with(|read| read.set(read.get() + entries));
+}
+
 /// Where the entries of one work's records are.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Index {
@@ -505,6 +523,21 @@ impl Index {
         &self.runs
     }
 
+    /// The place of the block's latest version a person or the outside wrote, where one did: read back from its latest
+    /// version, past those runs wrote after it.
+    pub(crate) fn latest_written(&self, block: &BlockId) -> Option<Seq> {
+        let versions = &self.blocks.get(block)?.versions;
+        (versions.iter().rev())
+            .find(|v| matches!(v.write, WriteAt::Written(_)))
+            .map(|v| v.at)
+    }
+
+    /// The pauses and lettings on, by their positions, in the order of their places; at one place, in the order of the
+    /// list.
+    pub(crate) fn pauses(&self) -> &[usize] {
+        &self.pauses
+    }
+
     /// Whether the records can be read as they stood before a place through this index ([`Index::orderly`]).
     pub(crate) fn orderly(&self) -> bool {
         self.orderly
@@ -734,6 +767,7 @@ impl<'a> RunsRead<'a> {
     /// Counts this many entries given, or read to work out what is given.
     fn noted(&self, entries: usize) {
         self.read.set(self.read.get() + entries as u64);
+        count_entries(entries as u64);
     }
 
     /// Whether an entry at this place is read: one before the place the records are read before, where one is.
@@ -965,7 +999,7 @@ impl<'a> Indexed<'a> {
     /// their entries counts as given, as making the copy read it.
     pub(crate) fn copied(records: &'a Records, index: &'a Index) -> Self {
         let indexed = Indexed::new(records, index);
-        indexed.runs.read.set(records.entry_places().count() as u64);
+        indexed.runs.noted(records.entry_places().count());
         indexed
     }
 

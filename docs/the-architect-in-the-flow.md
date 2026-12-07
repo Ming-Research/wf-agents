@@ -400,7 +400,10 @@ is given are in the data's table above; the page's are in part 2.
   numbers its rows in.
 - The run guard's history: what each round of the work adds to the history of the lines, and what the work spent in
   all, is worked out once as the round comes back and kept, not read again from every round at each step (decision
-  a-rounds-history-is-worked-out-once-as-it-ends). What is kept grows by a few entries for each round, in memory, for as
+  a-rounds-history-is-worked-out-once-as-it-ends). So is what it tells its line's session: each step reads from it, as
+  it reads the work before the walk, whether a line begins a new session, what its session was begun on and last
+  held, the round a line tries again, and whether the round that ended missed its session's cache; the page reads the
+  misses of a part of the history from it too. What is kept grows by a few entries for each round, in memory, for as
   long as the engine's process runs; the store keeps none of it.
 - Tool results: a tool's result is kept whole only where it brings in what the store does not hold (`run_tests`,
   `fork`), as decision a-tools-result-is-kept-whole-and-given-cut says. What the engine works out from its own records

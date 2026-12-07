@@ -73,7 +73,7 @@ impl Sim {
     pub fn try_take(&mut self, event: Event) -> Result<Vec<Effect>, Refused> {
         self.time += 1;
         let follows = std::mem::take(&mut self.follows);
-        let then = |_: &Compiled, _: &Work| follows.clone();
+        let mut then = |_: &Compiled, _: &Work| follows.clone();
         handle_then(
             &self.flow,
             &mut self.work,
@@ -81,7 +81,7 @@ impl Sim {
             event,
             Room::FREE,
             Gate::Open,
-            &then,
+            &mut then,
         )
     }
 

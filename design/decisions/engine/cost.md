@@ -23,8 +23,9 @@ The run guard stops an agent's round only when its context grows past three thre
 - rejected: an agent proposed cutting off a long round at a threshold line and handing its session over to a new one in the same cell; the owner rejected it, because how an agent uses its own tools is not the system's efficiency, and the system's efficiency is what needs fixing.
 
 ### decision a-rounds-history-is-worked-out-once-as-it-ends
-The driver works out what each round of a work adds to the history of the lines, and to what the work spent, once, as the round comes back, and keeps it with the work in memory.
+The driver works out what each round of a work adds to the history of the lines, to what the work spent and to its line's sessions once, as the round comes back, and keeps it with the work in memory.
 - replaced: Working out every round of a work again after each step of it was on main; the owner changed it, because a work that never ends would read its whole history at every step, which grew faster than the square of its rounds (data: `research/round-history-kept-measured.md`).
+- replaced: Reading a work's sessions, the rounds its lines try again and its rounds' misses by going through every round at each step was on main; the owner changed it, because no path the engine takes at every step may read a work's whole history.
 
 ### decision a-work-that-never-ends-is-held-to-no-budget
 A work whose flow never ends waits for none of its spend or time; its root card shows its last 24 hours' spend in place of its age, in the warning colour past its own days' line, from day 20 on.
