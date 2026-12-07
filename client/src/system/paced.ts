@@ -102,16 +102,18 @@ export function usePaced(read: () => void, every: number, shown: boolean): Paced
   return paced;
 }
 
-/// Calls `run` each time `key` changes after it was first given, as what it says of the engine changes.
-export function useOnChange(key: string, run: () => void) {
-  const was = useRef(key);
+/// Calls `run` each time `key` changes, as what it says of the engine changes: none while what it is made from is not
+/// read yet, and the first read sets what a change is from.
+export function useOnChange(key: string | null, run: () => void) {
+  const was = useRef<string | null>(null);
   const latest = useRef(run);
   useEffect(() => {
     latest.current = run;
   });
   useEffect(() => {
-    if (was.current === key) return;
+    if (key === null || was.current === key) return;
+    const first = was.current === null;
     was.current = key;
-    latest.current();
+    if (!first) latest.current();
   }, [key]);
 }
