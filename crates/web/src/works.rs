@@ -6746,6 +6746,11 @@ pub(crate) mod tests {
                 vec![("name", "review"), ("watched", "code")],
             ),
             (
+                UnmetOf::WordOwedAlone { name: block("testing") },
+                "word_owed_alone",
+                vec![("name", "testing")],
+            ),
+            (
                 UnmetOf::NoPoint {
                     block: block("verdict"),
                     value: "no".to_string(),

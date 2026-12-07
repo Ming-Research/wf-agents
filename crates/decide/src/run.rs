@@ -492,6 +492,9 @@ pub enum Unmet {
     /// the dialogue as dealt with and writes no version of it, none of `watched`, what the other side watches, and no
     /// question the work waits for: the next word stays owed (design document `data-and-context`, 41, 42).
     WordOwed { name: BlockId, watched: Vec<BlockId> },
+    /// The same where the other side watches nothing the cell's round can change, so that only an answer in the
+    /// dialogue or a question the work waits for meets it, as the adversarial testing's `testing` is met.
+    WordOwedAlone { name: BlockId },
     /// The return hands in the verdict, `block`, with the value that does not pass, `value`, and no version of its
     /// dialogue, `name`: a judge's fail brings the points that still stand (design document `data-and-context`, 41,
     /// 42).
@@ -632,6 +635,7 @@ impl Unmet {
             Unmet::UnchangedDialogue { .. } => "unchanged_dialogue",
             Unmet::UnchangedFirst { .. } => "unchanged_first",
             Unmet::AsksAndWorks => "asks_and_works",
+            Unmet::WordOwedAlone { .. } => "word_owed_alone",
             Unmet::WordOwed { .. } => "word_owed",
             Unmet::NoPoint { .. } => "no_point",
             Unmet::NotWatched { .. } => "not_watched",
@@ -708,6 +712,7 @@ impl Unmet {
                 values.extend(watched.iter().map(|b| ("watched", Recorded::Text(b.to_string()))));
                 values
             }
+            Unmet::WordOwedAlone { name } => vec![("name", Recorded::Text(name.to_string()))],
             Unmet::NoPoint { block: b, value, name } => {
                 vec![
                     block(b),
@@ -832,6 +837,7 @@ impl Unmet {
             | Unmet::DealtWithNothing
             | Unmet::AsksAndWorks
             | Unmet::WordOwed { .. }
+            | Unmet::WordOwedAlone { .. }
             | Unmet::NotWatched { .. }
             | Unmet::NotATool { .. }
             | Unmet::UnchangedNotWritten { .. }
@@ -1436,9 +1442,13 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
             let woken = told.points.contains(dialogue) && dealt_with.contains(dialogue);
             let answered = (said().chain(read)).any(|b| b == dialogue || watched.contains(b));
             if woken && !answered && !waits {
-                unmet.push(Unmet::WordOwed {
-                    name: dialogue.clone(),
-                    watched: watched.clone(),
+                unmet.push(if watched.is_empty() {
+                    Unmet::WordOwedAlone { name: dialogue.clone() }
+                } else {
+                    Unmet::WordOwed {
+                        name: dialogue.clone(),
+                        watched: watched.clone(),
+                    }
                 });
             }
         }

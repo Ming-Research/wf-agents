@@ -2026,8 +2026,10 @@ impl<'a> Definition<'a> {
 
     /// The other side of each dialogue the cell of this id holds (design document `data-and-context`, 36): of each datum
     /// it writes and watches by its name, the other cells of the order that write it and watch it by its name too, each
-    /// with whether the cell is the maker: the other side watches something else it writes. What a cell watches as one
-    /// of a group, such as the plan its makers bring up to date, is no dialogue; nor is a datum two cells write that each
+    /// with whether the cell is the maker: where one side hands in a verdict and the other none, the one that hands in
+    /// none, whatever each watches, as the adversarial testing watches no code and judges what the implementation
+    /// answers; otherwise the one whose other side watches something else it writes. What a cell watches as one of a
+    /// group, such as the plan its makers bring up to date, is no dialogue; nor is a datum two cells write that each
     /// watches something else the other writes: both make what a third judges, as the research and the deep research
     /// make the plan, and neither judges the other.
     fn sides(&self, id: &str, file: &CellFile) -> Vec<(BlockId, &'a str, bool)> {
@@ -2043,10 +2045,21 @@ impl<'a> Definition<'a> {
                 let makes = |by: &[BlockId], outputs: &[String]| {
                     (by.iter()).any(|t| t.as_str() != block.as_str() && outputs.contains(&t.0))
                 };
-                let maker = makes(&self.judges_by(other), &file.outputs);
-                if maker && makes(&self.judges_by(id), &other_file.outputs) {
-                    continue;
-                }
+                let maker = match (
+                    self.verdicts_handed_in(file).is_empty(),
+                    self.verdicts_handed_in(other_file).is_empty(),
+                ) {
+                    // One side judges it by a verdict of its own, and the other hands in none: that one makes it.
+                    (true, false) => true,
+                    (false, true) => false,
+                    _ => {
+                        let maker = makes(&self.judges_by(other), &file.outputs);
+                        if maker && makes(&self.judges_by(id), &other_file.outputs) {
+                            continue;
+                        }
+                        maker
+                    }
+                };
                 sides.push((BlockId(block.clone()), other, maker));
             }
         }

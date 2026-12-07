@@ -1088,6 +1088,7 @@ impl Build<'_> {
                 let watched = ticked.join(&words.between);
                 vec![("name", name.to_string()), ("watched", watched)]
             }
+            Unmet::WordOwedAlone { name } => vec![("name", name.to_string())],
             Unmet::NoPoint { block: b, value, name } => {
                 vec![block(b), ("value", value.clone()), ("name", name.to_string())]
             }

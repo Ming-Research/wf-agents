@@ -914,7 +914,8 @@ reasons! {
     NotAnEntry { block: None, line: "x".into() } => "not_an_entry",
     TreeForm { lines: vec![] } => "tree_form",
     Unanswered { block: BlockId::from("b"), runs: vec![] } => "unanswered",
-    WordOwed { name: BlockId::from("b"), watched: vec![] } => "word_owed",
+    WordOwed { name: BlockId::from("b"), watched: vec![BlockId::from("c")] } => "word_owed",
+    WordOwedAlone { name: BlockId::from("b") } => "word_owed_alone",
     NoPoint { block: BlockId::from("b"), value: "v".into(), name: BlockId::from("b") } => "no_point",
     WouldStall { blocks: vec![BlockId::from("b")] } => "would_stall",
 }
@@ -1151,6 +1152,23 @@ fn a_return_that_dealt_with_what_ran_it_and_did_nothing_is_sent_back_in_its_word
         test_support::cut(&text, 2_000)
     );
     assert!(text.contains("`head`, `main`"), "the blocks the check reads are named");
+}
+
+// A word owed where the other side watches nothing the cell's round can change is sent back in words that ask only for
+// the answer or a question: no empty list of blocks, and no telling to change what the dialogue is about.
+#[test]
+fn a_word_owed_where_the_other_side_watches_nothing_the_cell_can_change_is_sent_back_for_an_answer_or_a_question_alone()
+{
+    let text = told_after_a_return_sent_back_for(Unmet::WordOwedAlone { name: "testing".into() });
+    let said = format!("{}\n", item(&fault("word_owed_alone", &[("name", "testing")])));
+    assert!(
+        text.contains(&said),
+        "{said:?} is not in {}",
+        test_support::cut(&text, 2_000)
+    );
+    for left_out in ["changes none of", "change what it is about"] {
+        assert!(!said.contains(left_out), "{left_out:?} is in {said:?}");
+    }
 }
 
 #[test]

@@ -104,6 +104,144 @@ fn two_cells_that_make_the_plan_hold_no_dialogue_with_each_other() {
     }
 }
 
+/// The dialogues the cell judges in, by what it judges there, in order.
+fn judges(compiled: &Compiled, id: &str) -> Vec<(String, Vec<String>)> {
+    let i = compiled.flow.place(&id.into()).expect("the cell");
+    (compiled.flow.cells()[i].judges.iter())
+        .map(|(d, judged)| (d.to_string(), judged.iter().map(BlockId::to_string).collect()))
+        .collect()
+}
+
+// The adversarial testing hands in a verdict and watches only what asks for it and its dialogue, nothing the
+// implementation writes. The implementation is still the maker in `testing`, which owes its answer there, and judges in
+// no dialogue it makes, while the testing judges there and makes none.
+#[test]
+fn the_implementation_makes_what_the_adversarial_testing_judges_though_the_testing_watches_nothing_it_writes() {
+    let compiled = compiled(&engineer());
+    let made: Vec<String> = dialogues(&compiled, "I1").into_iter().map(|(d, _)| d).collect();
+    for dialogue in ["review", "test_review", "design_review", "testing"] {
+        assert!(made.iter().any(|m| m == dialogue), "I1 makes `{dialogue}`: {made:?}");
+    }
+    let testing = dialogues(&compiled, "I1").into_iter().find(|(d, _)| d == "testing");
+    assert_eq!(
+        testing,
+        Some(("testing".to_string(), Vec::new())),
+        "the testing watches nothing the implementation can change"
+    );
+    let judged: Vec<String> = judges(&compiled, "I1").into_iter().map(|(d, _)| d).collect();
+    assert_eq!(
+        judged,
+        ["plan_doubts"],
+        "the implementation doubts the plan and judges nothing it makes"
+    );
+    assert_eq!(dialogues(&compiled, "T4"), []);
+    let testing_judged: Vec<String> = judges(&compiled, "T4").into_iter().map(|(d, _)| d).collect();
+    assert_eq!(testing_judged, ["testing"]);
+    let i = compiled.flow.place(&"T4".into()).expect("the cell");
+    let verdicts: Vec<String> = compiled.flow.cells()[i]
+        .verdicts
+        .keys()
+        .map(BlockId::to_string)
+        .collect();
+    assert_eq!(verdicts, ["testing_ok"]);
+}
+
+/// The dialogues each cell of the engineer's flow makes and judges in, as `cell makes [(dialogue, what the other side
+/// watches that the cell can change)] judges [(dialogue, what it judges)]`, a line for each cell that holds any.
+fn table(compiled: &Compiled) -> String {
+    let mut table = String::new();
+    for cell in compiled.flow.cells() {
+        let id = cell.id.to_string();
+        let (made, judged) = (dialogues(compiled, &id), judges(compiled, &id));
+        if !made.is_empty() || !judged.is_empty() {
+            table += &format!("{id} makes {made:?} judges {judged:?}\n");
+        }
+    }
+    table
+}
+
+// The makers and judges of every cell of the engineer's flow: the plan's makers, the reviews of the plan and the better
+// way cells as they were before the testing's dialogue changed, and the implementation as the maker of `testing` as well.
+// The lines of the cells other than the implementation were read off the flow compiled before that change.
+#[test]
+fn each_cell_of_the_engineers_flow_makes_and_judges_in_the_dialogues_it_did_and_the_implementation_makes_testing_too() {
+    let plan = r#"["plan_owner", "plan_agent", "acceptance"]"#;
+    let change = r#"["code", "title", "evidence", "head"]"#;
+    let judged_change = r#"["code", "title", "evidence", "tests", "head"]"#;
+    let makes_plan = format!(
+        r#"[("better_found", {plan}), ("plan_doubts", {plan}), ("plan_review", {plan}), ("tree_review", {plan})]"#
+    );
+    let expected = format!(
+        "R1 makes {makes_plan} judges []\n\
+         R2 makes [] judges [(\"better_found\", {plan})]\n\
+         D1 makes {makes_plan} judges []\n\
+         D2 makes [] judges [(\"better_found\", {plan})]\n\
+         P1 makes [] judges [(\"plan_review\", {plan})]\n\
+         P2 makes [] judges [(\"tree_review\", {plan})]\n\
+         I1 makes [(\"design_review\", {change}), (\"review\", {change}), (\"test_review\", {change}), \
+         (\"testing\", [])] judges [(\"plan_doubts\", [\"plan_owner\", \"plan_agent\", \"acceptance\", \"review\", \
+         \"test_review\", \"design_review\", \"testing\", \"check\", \"mergeable_found\", \"i1_questions\", \
+         \"i1_words\"])]\n\
+         T1 makes [] judges [(\"review\", {judged_change})]\n\
+         T2 makes [] judges [(\"test_review\", {judged_change})]\n\
+         T3 makes [] judges [(\"design_review\", {judged_change})]\n\
+         T4 makes [] judges [(\"testing\", [\"needs_testing\", \"acceptance\"])]\n"
+    );
+    assert_eq!(table(&compiled(&engineer())), expected);
+}
+
+// Where one side hands in a verdict, it judges and the other makes, whatever either watches: with the implementation
+// also watching what the testing writes besides their dialogue, the testing still judges in `testing` and the
+// implementation makes it, so that the two hold it alike and neither alone.
+#[test]
+fn the_side_that_hands_in_no_verdict_makes_the_dialogue_though_it_watches_what_the_other_writes() {
+    let source = edit(
+        engineer(),
+        "cells/I1.toml",
+        "  \"mergeable_found\",\n  \"i1_questions\",",
+        "  \"mergeable_found\",\n  \"tests\",\n  \"i1_questions\",",
+    );
+    let source = edit(
+        source,
+        "cells/I1.toml",
+        "mergeable_found = \"latest\"",
+        "mergeable_found = \"latest\"\ntests = \"latest\"",
+    );
+    let compiled = compiled(&source);
+    let made: Vec<String> = dialogues(&compiled, "I1").into_iter().map(|(d, _)| d).collect();
+    assert!(made.iter().any(|d| d == "testing"), "I1 makes `testing`: {made:?}");
+    let judged_by_i1: Vec<String> = judges(&compiled, "I1").into_iter().map(|(d, _)| d).collect();
+    assert_eq!(judged_by_i1, ["plan_doubts"], "I1 does not judge in `testing`");
+    assert_eq!(dialogues(&compiled, "T4"), []);
+    let judged: Vec<String> = judges(&compiled, "T4").into_iter().map(|(d, _)| d).collect();
+    assert_eq!(judged, ["testing"]);
+}
+
+// A cell is the maker of a dialogue by the other side's verdict only where the other side hands one in. With the testing's
+// verdict taken out of what the settled test reads, neither side watches what the other writes and neither hands in a
+// verdict: neither makes the dialogue, and both list it among those they judge in, as every such pair did before. A rule
+// that looked only at whether the cell itself hands in a verdict would make the implementation the maker here as well.
+#[test]
+fn where_neither_side_hands_in_a_verdict_and_neither_watches_what_the_other_writes_neither_makes_the_dialogue() {
+    let source = edit(
+        engineer(),
+        "tests/settled.toml",
+        "\"design_ok\", \"testing_ok\"]",
+        "\"design_ok\"]",
+    );
+    let compiled = compiled(&source);
+    for cell in ["I1", "T4"] {
+        assert!(
+            dialogues(&compiled, cell).iter().all(|(d, _)| d != "testing"),
+            "{cell} makes no `testing`"
+        );
+        assert!(
+            judges(&compiled, cell).iter().any(|(d, _)| d == "testing"),
+            "{cell} judges in `testing`, as before"
+        );
+    }
+}
+
 // The two cells that look for a better way both speak to the plan's writer in `better_found`: each judges there the plan
 // the writer makes, and makes nothing a dialogue answers.
 #[test]

@@ -385,6 +385,79 @@ fn the_testing_the_test_review_asks_for_runs_and_its_no_holds_nothing_once_the_t
     assert_eq!(runs(&w, "T4"), 1);
 }
 
+// The adversarial testing watches no code, so the implementation's fix, committed and not answered in `testing`, would
+// leave the testing's old no holding the check with nothing to run it again (W672). The implementation owes its answer
+// in `testing`: a return that only commits is sent back for it, and the answer runs the testing on the new head.
+#[test]
+fn the_implementation_woken_by_the_testing_s_no_is_sent_back_until_it_answers_in_testing_which_runs_the_testing_again()
+{
+    let mut w = W::planned();
+    w.commits(
+        "I1",
+        &[("code", None), ("title", None), ("evidence", None)],
+        &[("head", "c1")],
+    );
+    w.hands_in("T1", &[("review_ok", Some("yes"))], Vec::new());
+    let asks = [("test_ok", Some("yes")), ("needs_testing", Some("yes"))];
+    w.hands_in("T2", &asks, Vec::new());
+    w.hands_in("T3", &[("design_ok", Some("yes"))], Vec::new());
+    assert_eq!(w.round().1, "T4");
+    w.hands_in("T4", &[("testing", None), ("testing_ok", Some("no"))], Vec::new());
+    let (run, cell) = w.round();
+    assert_eq!(cell, "I1");
+    assert_eq!(w.told(run, "I1"), ["testing"]);
+    // The fix is committed and nothing is said in `testing`.
+    let effects = w.commits("I1", &[], &[("head", "c2")]);
+    assert_eq!(
+        sent_back(&effects, run),
+        Some(vec![Unmet::WordOwedAlone { name: "testing".into() }])
+    );
+    // The answer, with the commit, is taken and the testing judges the new head.
+    w.commits("I1", &[("testing", None)], &[("head", "c2")]);
+    w.hands_in("T1", &[("review_ok", Some("yes"))], Vec::new());
+    w.hands_in("T2", &asks, Vec::new());
+    w.hands_in("T3", &[("design_ok", Some("yes"))], Vec::new());
+    assert_eq!(w.round().1, "T4", "the answer runs the testing again");
+    w.hands_in("T4", &[("testing_ok", Some("yes"))], Vec::new());
+    assert_eq!(w.round().1, "M1", "the testing's yes lets the check run");
+    assert_eq!(runs(&w, "T4"), 2);
+}
+
+// Reference: the decision the-owners-ruling-stands-until-the-judge-has-something-new. The owner may write the testing's
+// verdict in its place, as the architect did over the testing's old no in W672: the points before it are new to no cell,
+// so the implementation, which now owes its answer in `testing`, is not run for them, and the work goes on to the check.
+#[test]
+fn the_owners_yes_over_the_testing_s_no_runs_neither_the_implementation_nor_the_testing_and_the_work_merges() {
+    let mut w = W::planned();
+    w.commits(
+        "I1",
+        &[("code", None), ("title", None), ("evidence", None)],
+        &[("head", "c1")],
+    );
+    w.hands_in("T1", &[("review_ok", Some("yes"))], Vec::new());
+    w.hands_in(
+        "T2",
+        &[("test_ok", Some("yes")), ("needs_testing", Some("yes"))],
+        Vec::new(),
+    );
+    w.hands_in("T3", &[("design_ok", Some("yes"))], Vec::new());
+    w.on(Event::Paused {
+        by: Pauser::Person,
+        why: None,
+        waits_for: Vec::new(),
+        batch: None,
+    });
+    w.hands_in("T4", &[("testing", None), ("testing_ok", Some("no"))], Vec::new());
+    w.on(wrote("testing_ok", Outsider::Person, Some("yes")));
+    w.on(Event::Resumed);
+    assert_eq!(w.round().1, "M1", "the points the owner ruled on went to no one");
+    w.hands_in("M1", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M2", &[("merged", None)], Vec::new());
+    assert_eq!(w.decision(), Decision::Ended(End::Merged));
+    assert_eq!(runs(&w, "I1"), 1);
+    assert_eq!(runs(&w, "T4"), 1);
+}
+
 // A commit no round handed in, as a person's, is read by the check from outside for its round, which fails in passing
 // as the review has not seen it: the review runs on it first, and the check is taken again after its wait.
 #[test]

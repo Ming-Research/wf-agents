@@ -290,7 +290,9 @@ new session lacks it.
     one-dialogue-for-each-party), which the two write and both watch, the maker being, where two cells may make it, the
     one in charge (27, 28): the one judging or doubting writes its points, and the maker writes its answer as the
     dialogue's next version. So an answer is new only to the one it answers,
-    and a point only to the maker (5, 9).
+    and a point only to the maker (5, 9). Of the two sides, where one hands in a verdict and the other none, the one
+    that hands in none is the maker and the other judges, whatever either watches; where both hand in one or neither
+    does, the maker is the one whose other side watches something else it writes.
 
 37. Each that judges hands in its verdict, a choice of its own (passed or not), at every round, and the check before
     the merge reads the verdicts. A doubt has no verdict.
@@ -298,7 +300,8 @@ new session lacks it.
 38. Each judge watches what should make it judge again, besides its dialogue. The reviews of the plan watch the plan,
     and the reviews of the change watch the change. The adversarial testing watches only what asks for it, the test
     review's word that the change needs testing and the conditions the work is accepted by: run on each version of the
-    code, it found nothing in half its runs.
+    code, it found nothing in half its runs. It watches nothing the implementation writes but their dialogue, so the
+    implementation owes its answer there (41, 42) and the answer runs the testing again on the new head.
 
 39. Where the two sides do not agree, the owner may rule. On a judge's dialogue the owner writes the verdict in the
     judge's place: the dialogue's points written before it are new to no cell from then on (9), and the verdict stands
@@ -318,8 +321,9 @@ new session lacks it.
 41. A judge's dialogue is open while its verdict is that the work does not pass, and a doubt while its last version is
     a point. In an open dialogue the one woken owes the next word (principle the-one-woken-owes-the-next-word):
 
-    - the maker, woken by a point, answers each point, done or why not; or changes what its judge watches; or puts the
-      dispute to the owner as a question the work waits for;
+    - the maker, woken by a point, answers each point, done or why not; or changes what its judge watches, where it
+      watches anything the maker's round can change; or puts the dispute to the owner as a question the work waits
+      for;
     - the judge, woken by an answer or a change, hands in its verdict: a pass, which closes the dialogue and writes no
       point, or a fail, with the points that still stand.
 
@@ -328,7 +332,8 @@ new session lacks it.
 
 42. The engine sends back a return that plainly leaves the word owed on the one that handed it in: the maker's, woken
     by a point, that answers no point, changes nothing its judge watches and asks no question the work waits for; a
-    judge's fail that brings no point. So too a maker's, woken by `check`, that leaves nothing that runs the check
+    judge's fail that brings no point; where its judge watches nothing the maker's round can change, the words sent
+    back ask only for an answer or a question. So too a maker's, woken by `check`, that leaves nothing that runs the check
     again (40). Likewise one that names what it writes in a dialogue, or a block with no version before it, as handed in
     changing nothing in meaning (9): it is sent back for that mark alone, and the version it marks is read as one that
     matters. A return with a question the work waits for is not sent back for a block it leaves out.

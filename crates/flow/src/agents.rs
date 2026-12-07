@@ -2020,6 +2020,8 @@ pub struct SentBackFaults {
     /// what the other side watches, each between backticks, joined by `between` (design document `data-and-context`,
     /// 42).
     pub word_owed: String,
+    /// `{name}` as for `word_owed`, where the other side watches nothing the cell's round can change.
+    pub word_owed_alone: String,
     /// `{block}` a verdict written with `{value}`, which does not pass, and no version of its dialogue, `{name}`.
     pub no_point: String,
     /// `{blocks}` the blocks the cell may write that have no version yet, each between backticks, joined by `between`,
