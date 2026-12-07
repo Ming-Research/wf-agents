@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 
 use crate::flow::Answer;
 use crate::records::{Answered, Questioned, Records, Seq};
+use crate::shared::SharedVec;
 
 /// A question as it stands now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,24 +110,24 @@ pub fn followed<'a>(records: &'a Records, answer: &Answer, about: &[Option<Seq>]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Entries {
     /// Its versions, by their positions, in the order of the list.
-    pub(crate) versions: Vec<usize>,
+    pub(crate) versions: SharedVec<usize>,
     /// Its latest version: the first of the list at the latest place.
     pub(crate) latest: usize,
     /// The answer to its latest version at the latest place, the last of the list where two share it.
     answer: Option<usize>,
     /// Every answer given to any of its versions, by their positions, in the order of the list: what a reading of the
     /// question as it stood before a place looks back through.
-    answers: Vec<usize>,
+    answers: SharedVec<usize>,
 }
 
 impl Entries {
     /// A question first asked by its version at this position of the list.
     pub(crate) fn first(i: usize) -> Entries {
         Entries {
-            versions: vec![i],
+            versions: SharedVec::from(vec![i]),
             latest: i,
             answer: None,
-            answers: Vec::new(),
+            answers: SharedVec::new(),
         }
     }
 
@@ -164,9 +165,9 @@ impl Entries {
     /// in which an answer comes after the version it answers, as the walk reads them before a place.
     pub(crate) fn standing_before<'a>(&self, records: &'a Records, before: Seq) -> Option<Standing<'a>> {
         let asked = self.versions.partition_point(|&i| records.questions[i].at < before);
-        let latest = &records.questions[*self.versions[..asked].last()?];
+        let latest = &records.questions[*self.versions.all().take(asked).last()?];
         let given = self.answers.partition_point(|&i| records.answers[i].at < before);
-        let answer = (self.answers[..given].iter().rev())
+        let answer = (self.answers.all().take(given).iter().rev())
             .map(|&i| &records.answers[i])
             .take_while(|a| a.at > latest.at)
             .find(|a| a.version == latest.at);
