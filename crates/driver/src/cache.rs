@@ -138,6 +138,20 @@ pub fn misses_by(line_of: &dyn Fn(&CellId) -> Option<String>, work: &Work, life_
     out
 }
 
+/// Each round of these runs of the work that missed its session's prompt cache ([`misses_by`]), each run given with how
+/// many rounds it has, in the order of the runs and of their rounds: what a part of a work's history reads, rather than
+/// every round of the work.
+pub fn misses_of(
+    line_of: &dyn Fn(&CellId) -> Option<String>,
+    work: &Work,
+    life_ms: u64,
+    runs: &[(RunId, usize)],
+) -> Vec<Miss> {
+    (runs.iter())
+        .flat_map(|&(run, rounds)| (1..=rounds).filter_map(move |number| miss_of(line_of, work, life_ms, run, number)))
+        .collect()
+}
+
 /// The round of this number of the run, which has ended, where it missed its session's prompt cache for a cause the
 /// agents' program does not make by design ([`Miss::expected`]), which pauses its work as it ends: a fault of
 /// wf-agents, or of a cause the records do not say. None for a round that hit, for one whose miss is expected, and

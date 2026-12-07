@@ -3110,6 +3110,19 @@ impl Driver {
             .collect()
     }
 
+    /// The rounds of these runs of the work, each given with how many rounds it has, that missed their session's prompt
+    /// cache ([`cache::misses_of`]); none for a work the driver does not hold, or where the agents' program keeps no
+    /// cache.
+    pub fn misses_of(&self, work: WorkNumber, runs: &[(decide::RunId, usize)]) -> Vec<cache::Miss> {
+        let life = (self.policy.as_ref())
+            .and_then(|policy| policy.warm.as_ref())
+            .map(|warm| warm.life_ms);
+        match (life, self.works.get(&work)) {
+            (Some(life), Some(held)) => cache::misses_of(&held.line_of(), &held.work, life, runs),
+            _ => Vec::new(),
+        }
+    }
+
     /// The rounds of the work that missed their session's prompt cache ([`cache`]); none for a work the driver does not
     /// hold, or where the agents' program keeps no cache.
     pub fn misses(&self, work: WorkNumber) -> Vec<cache::Miss> {

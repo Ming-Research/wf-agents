@@ -14,4 +14,4 @@ The engine looks at what a work changed once for each new record of the work, co
 
 ### decision a-write-from-outside-a-work-is-no-step-of-its-history
 A work's history, as the engine gives it to the page and the command line, holds no write from outside the work as a step: such a write is a version of its block.
-- replaced: Every write of a block a step of the work's history, a write from outside the work too, was on main; the owner changed it, because nothing read those steps, and the work of a project's root would have them as most of its history.
+- replaced: Every write of a block being a step of the work's history, a write from outside the work too, was on main; the owner changed it, because nothing read those steps, and the work of a project's root would have them as most of its history.
