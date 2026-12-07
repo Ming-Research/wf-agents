@@ -350,8 +350,8 @@ impl<'a, T: Clone> Part<'a, T> {
     }
 
     /// Its entries in order, a chunk at a time.
-    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &'a T> + 'a {
-        let Part { list, start, end } = *self;
+    pub fn iter(self) -> impl DoubleEndedIterator<Item = &'a T> + 'a {
+        let Part { list, start, end } = self;
         let chunks = match list {
             Some(_) if start < end => start / WIDTH..(end - 1) / WIDTH + 1,
             _ => 0..0,
