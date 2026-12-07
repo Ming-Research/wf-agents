@@ -5772,7 +5772,7 @@ pub(crate) mod tests {
     }
 
     /// What the driver keeps of the work as its records grow, caught up with them as they stand.
-    fn tally_of(kept: Kept<'_>) -> Tally {
+    pub(crate) fn tally_of(kept: Kept<'_>) -> Tally {
         let mut tally = Tally::default();
         let by = (kept.on.version(), kept.work.readings.len());
         tally.catch_up(by, kept.work, &|_| None, &|cell| Some(cell.clone()), &|_, model| {

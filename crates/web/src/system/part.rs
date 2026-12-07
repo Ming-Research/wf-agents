@@ -268,7 +268,10 @@ impl Part {
         now: Time,
         mut decided: driver::time::Decided,
     ) -> Result<Part, Broken> {
-        let runs = runs(kept)?;
+        let number = kept.head.number;
+        let tally = (driver.tally(number))
+            .ok_or_else(|| Broken(format!("the driver shows {number} and has no tally of it")))?;
+        let runs = runs(kept, tally)?;
         let models = models(kept);
         let left_behind = left_behind_of(kept, &runs)?;
         let short_of_time = short_of_time_of(kept)?;
@@ -626,7 +629,7 @@ mod tests {
     use work::Work;
 
     use crate::system::fixtures::{OWNER, SLOT, stop};
-    use crate::works::tests::{Stored, earlier, flow};
+    use crate::works::tests::{Stored, earlier, flow, tally_of};
 
     // What a merged work took in all is its runs' rounds and its calls beside them, its pings and its forks, in no
     // round. Milliseconds; the merged works of the System view are the only reader of this sum.
@@ -705,7 +708,7 @@ mod tests {
         let work = left_by(of, timed);
         let stored = Stored::new(&installed.name);
         let kept = stored.kept(&installed, &on, &work);
-        left_behind_of(kept, &runs(kept)?)
+        left_behind_of(kept, &runs(kept, &tally_of(kept))?)
     }
 
     // A process left behind by a run, a try or a call the work does not hold, or kept at no time, is a record the part
