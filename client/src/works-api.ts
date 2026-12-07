@@ -38,6 +38,9 @@
 // - `GET  /api/v1/works/{work}/changes`: each file the work changed, as git in its project's repository says
 //   (`ChangesPage`).
 // - `GET  /api/v1/works/{work}/changes/diff?path=…`: the unified diff of one file the work changed (`DiffPage`).
+// - `GET  /api/v1/works/{work}/record[?before=…][&count=…]`: a page of the record of the work's item, the latest entries
+//   made before the time `before`, ten or `count`, and every other made at the time of the oldest of them
+//   (`RecordPart`).
 // - `GET  /api/v1/works/{work}/lines/{line}/sessions/{session}/system`: the system prompt the line's session of this
 //   number, the line's first being none, began with (`SystemPage`).
 // - `GET  /api/v1/works/{work}/halts/{halt}`: a halt with its result (`HaltPage`).
@@ -537,8 +540,6 @@ export interface Item {
   /// What its work starts from, where it continues a branch or a pull request and not the head of main; absent from an
   /// engine that does not give it yet.
   continues?: Continues | null;
-  /// What it was as it was added, and each change made to it since: what it said before, and when it changed.
-  history: ItemHistory;
   /// The one work done for it, which was added with it.
   work: Summary;
 }
@@ -564,6 +565,34 @@ export interface ItemHistory {
   };
   changes: ItemChange[];
 }
+
+/// A page of the record of an item, its adding, the changes made to it and what a person did to its work: the item as
+/// it was added; when
+/// it was added, where the page reaches its adding, else null; the changes made to it and the steps a person did to its
+/// work that the page holds, the latest entries made before the time asked for, as many as asked and every other made
+/// at the time of the oldest of them; how many entries the record holds, its adding one of them; and what comes before
+/// the page: the time the page before is read below, and how many entries it and those before hold.
+export interface RecordPart {
+  first: ItemHistory['first'];
+  added: number | null;
+  changes: { number: number; change: ItemChange }[];
+  steps: Step[];
+  entries: number;
+  earlier: { before: number; entries: number } | null;
+}
+
+/// The page of an item's record asked for: the latest entries made before the time `before`, the latest where none is
+/// given, `count` of them, `RECORD_PAGE` where none is given.
+export interface RecordAsked {
+  before?: number;
+  count?: number;
+}
+
+/// How many entries of an item's record a page holds where none is asked for, as the engine gives it.
+export const RECORD_PAGE = 10;
+
+/// The most entries of an item's record one page holds, as the engine gives it.
+export const RECORD_MOST = 100;
 
 /// A change made to an item, at this time, and why, as whoever made it said; none for a change kept before changes
 /// said why.
@@ -975,8 +1004,9 @@ export interface WorkPage {
   project: string | null;
   /// The tags of its item, as `Item` has them; absent from an engine that does not give them yet.
   tags?: string[];
-  /// What its item was as it was added, and each change made to it since, as `Item` has them.
-  history: ItemHistory;
+  /// How many entries its item's record holds: its adding, each change made to it and each thing a person did to the
+  /// work, which is read a page at a time (`RecordPart`).
+  record: number;
   /// What its item depends on and what depends on it, each with whether it is the main dependency of the item
   /// depended on.
   dependencies: Dependencies;
@@ -1497,6 +1527,13 @@ export function followDoing(work: number, run: number, round: number, following:
   return () => events.close();
 }
 export const loadChanges = (work: number) => read<ChangesPage>(`/api/v1/works/${work}/changes`);
+export const loadRecord = (work: number, asked: RecordAsked = {}) => {
+  const query = [
+    ...(asked.before === undefined ? [] : [`before=${asked.before}`]),
+    ...(asked.count === undefined ? [] : [`count=${asked.count}`]),
+  ].join('&');
+  return read<RecordPart>(`/api/v1/works/${work}/record${query === '' ? '' : `?${query}`}`);
+};
 export const loadDiff = (work: number, path: string) =>
   read<DiffPage>(`/api/v1/works/${work}/changes/diff?path=${encodeURIComponent(path)}`);
 export const loadSystem = (work: number, line: string, session: number) =>

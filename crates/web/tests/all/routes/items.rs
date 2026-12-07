@@ -41,10 +41,8 @@ async fn the_items_are_given_each_with_its_work_in_brief() {
             "dependsOn": [],
             "mainDependent": 1,
             "tags": [],
-            "history": {
-                "first": { "title": "Greet the user", "level": "2", "dependsOn": [], "tags": [], "by": "Owner" },
-                "changes": [],
-            },
+            // What it was as it was added and each change made to it are its record's, which its work's own route
+            // reads a page at a time: the list of items does not carry them.
             "work": summary,
         })
     );

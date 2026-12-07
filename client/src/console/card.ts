@@ -1,10 +1,11 @@
 // What the item's window draws of the card its work's flow names, in the card's order: each datum a section, a cell's
 // questions and a cell's words each drawn as such (`cardData`), and each part the page shows of every work where the
 // card puts it (what the work does now, the rounds it ran, the item's talk), so that the window names no flow and no
-// cell (principle engine-knows-no-cell); and what it draws of those parts and of the item's record of changes, worked
-// out here from the work's page. Pure, so that the window and its tests read the same.
+// cell (principle engine-knows-no-cell); and what it draws of those parts, worked out here from the work's page, and of
+// the item's record of changes, from a page of the record (`RecordPart`). Pure, so that the window and its tests read
+// the same.
 
-import type { Actor, HaltRow, Item, ItemHistory, Question, Run, Step, Version, WorkPage } from '../works-api';
+import type { Actor, HaltRow, Question, RecordPart, Run, Version, WorkPage } from '../works-api';
 import { type ChangePiece, ADDED_PIECES, changedPieces, steppedPieces } from '../works/words';
 import type { HistoryRow } from '../works/placing';
 
@@ -270,24 +271,27 @@ export interface ChangeDone {
   why: string | null;
 }
 
-/// The item's record of changes, newest first: its adding, each change the engine keeps of the item, and each thing a
-/// person did to its work (a pause, a letting on, a cancel, an end outside the engine, a reopen, a text written, a
-/// cell let go past its limit), each with who did it and why. What the engine or the outside did to the work is its
-/// history's, not the item's record.
-export function changesDone(item: Pick<Item, 'added'>, history: ItemHistory, steps: readonly Step[]): ChangeDone[] {
-  const out: ChangeDone[] = [
+/// The entries of a page of the item's record (`RecordPart`), newest first, those made at one time its steps first, then
+/// its changes, then its adding: its adding where the page reaches it, each change made to the item, and each thing a
+/// person did to its work (a pause, a letting on, a cancel, an end outside the engine, a reopen, a text written, a cell
+/// let go past its limit), each with who did it and why. What the engine or the outside did to the work is its
+/// history's, not the item's record, and the engine leaves it out of the page.
+export function changesDone(record: RecordPart): ChangeDone[] {
+  // Each entry with what orders the entries made at one time: the adding first, then the changes by their numbers, then
+  // the steps by their places.
+  const out: [ChangeDone, number, number][] = [];
+  if (record.added !== null) {
     // default: who added an item before who did it was kept is not known.
-    { key: 'added', time: item.added, by: history.first.by ?? null, what: ADDED_PIECES, why: null },
-    ...history.changes.map((c, i) => ({
-      key: `change ${i}`,
-      time: c.time,
-      // default: who made a change before who did it was kept is not known.
-      by: c.by ?? null,
-      what: changedPieces(c.what),
-      why: c.why,
-    })),
-  ];
-  for (const step of steps) {
+    const by = record.first.by ?? null;
+    out.push([{ key: 'added', time: record.added, by, what: ADDED_PIECES, why: null }, 0, 0]);
+  }
+  for (const { number, change } of record.changes) {
+    // default: who made a change before who did it was kept is not known.
+    const by = change.by ?? null;
+    const what = changedPieces(change.what);
+    out.push([{ key: `change ${number}`, time: change.time, by, what, why: change.why }, 1, number]);
+  }
+  for (const step of record.steps) {
     if (step.kind === 'run' || step.kind === 'session') continue;
     const what = steppedPieces(step);
     if (what === null) continue;
@@ -295,9 +299,9 @@ export function changesDone(item: Pick<Item, 'added'>, history: ItemHistory, ste
     const by = step.actor ?? null;
     // default: a step that keeps no reason of its own says none.
     const why = 'why' in step ? (step.why ?? null) : null;
-    out.push({ key: `step ${step.at}`, time: step.time, by, what, why: why === '' ? null : why });
+    out.push([{ key: `step ${step.at}`, time: step.time, by, what, why: why === '' ? null : why }, 2, step.at]);
   }
-  return out.sort((a, b) => b.time - a.time);
+  return out.sort((a, b) => b[0].time - a[0].time || b[1] - a[1] || b[2] - a[2]).map(([change]) => change);
 }
 
 /// How many of a list are shown at first, the rest a press away: what grows for as long as a work runs is shown by its

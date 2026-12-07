@@ -109,11 +109,17 @@ fn an_item_not_begun_is_retitled_made_to_wait_cancelled_and_reopened_saying_why_
         shown.ends_with(": reopened, by the session architect, because \"Not joined after all.\""),
         "{shown}"
     );
-    // The item's history given alone, as `show` names it, holds everything that happened to it, in order.
-    let history = engine.says(&["show", "4", "history", "--from", "1"]);
+    // The item's history given alone, as `show` names it, holds everything that happened to it, in order, the latest
+    // first read; and refuses to be given from a place counted from the first.
+    let history = engine.says(&["show", "4", "history"]);
     assert!(
-        history.starts_with("Work W4, what happened to its item, 1 to "),
+        history.starts_with("Work W4, what happened to its item, the latest "),
         "{history}"
+    );
+    assert!(
+        engine
+            .refuses(&["show", "4", "history", "--from", "1"])
+            .contains("use `--before-time TIME`")
     );
     assert!(
         history.contains(": cancelled, by the session architect, because \"Joined into item 1.\"\n"),
@@ -500,4 +506,45 @@ fn show_gives_a_long_reason_within_a_bound_and_whole_where_asked_for_it() {
     let whole = engine.says(&["show", "4", "--whole"]);
     assert!(whole.contains(&why) && !whole.contains("(cut"), "{whole}");
     assert!(!engine.refuses(&["show", "4", "history", "--whole"]).is_empty());
+}
+
+// What happened to an item is given a hundred entries at a time, the latest first, with how many came before them and
+// the command that gives those: an item tagged a hundred and twenty times in six batches gives the latest hundred, then
+// the twenty-two before them, its adding said by `show` alone. Fails where `show history` gives more than a hundred at
+// once, loses or repeats an entry between two answers, or says a command that does not give the rest.
+#[test]
+fn what_happened_to_an_item_is_given_a_hundred_entries_at_a_time_the_latest_first() {
+    let place = Place::new(SCRIPT);
+    let engine = Engine::start(&place);
+    engine.add(&add("A", "request=Please."));
+    for batch in 0..6 {
+        let tags: Vec<String> = (0..20).map(|n| format!("2:tag=t{}", batch * 20 + n)).collect();
+        let mut args = vec!["change", "--why", "Tagged"];
+        args.extend(tags.iter().map(String::as_str));
+        engine.says(&args);
+    }
+    let latest = engine.says(&["show", "2", "history"]);
+    let lines: Vec<&str> = latest.lines().collect();
+    assert_eq!(
+        lines[0], "Work W2, what happened to its item, the latest 100:",
+        "{latest}"
+    );
+    assert_eq!(lines.len(), 102, "{latest}");
+    let more = (lines[1].strip_prefix("  And 22 earlier: wf-agents "))
+        .unwrap_or_else(|| panic!("no command gives the earlier: {latest}"));
+    let args: Vec<&str> = more.split_whitespace().collect();
+    let earlier = engine.says(&args);
+    let head = earlier.lines().next().unwrap_or_default();
+    assert!(
+        head.starts_with("Work W2, what happened to its item before ") && head.ends_with(", the latest 22:"),
+        "{earlier}"
+    );
+    assert_eq!(earlier.lines().count(), 23, "{earlier}");
+    // Every tagging is said once across the two answers.
+    let mut tagged: Vec<&str> = (latest.lines().chain(earlier.lines()))
+        .filter_map(|line| line.split_once(": tagged ").map(|(_, rest)| rest))
+        .collect();
+    tagged.sort_unstable();
+    tagged.dedup();
+    assert_eq!(tagged.len(), 120);
 }

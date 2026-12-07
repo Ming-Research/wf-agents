@@ -137,13 +137,13 @@ import {
   type CardEntry,
   cardData,
   cardEntries,
-  changesDone,
   nowDoing,
   type RunDone,
   runsDone,
   versionsShown,
 } from './card';
-import { ChangesPart, EarlierVersions, NowPart, RoundsPart } from './CardParts';
+import { EarlierVersions, NowPart, RoundsPart } from './CardParts';
+import { ChangesPart } from './Changes';
 import { Diff } from './diff';
 import { type ItemStanding, age, dollars, linesOf, standingOf } from './items';
 import { changedSince, Markdown, type Pointers } from './markdown';
@@ -1353,12 +1353,6 @@ function ItemView({
   const lastPlaced = last !== undefined && entries.some((e) => e.kind === 'datum' && e.block === last.title);
   const runs = useMemo(() => (read === null ? [] : runsDone(read, rows)), [read, rows]);
   const doing = read === null ? null : nowDoing(read, rows);
-  // The item's record of changes, from the work's page where it is read, else from the item as the list gives it.
-  const changes = useMemo(
-    // default: an item whose work is not read yet has the record the list of items gives, and no steps of its work.
-    () => changesDone(item, read?.history ?? item.history, read?.steps ?? []),
-    [item, read],
-  );
   // A press on an option of a question after the last section's own parts, by its place.
   const choose = (at: number, option: number) => {
     const q = after[at - own.length];
@@ -1806,7 +1800,11 @@ function ItemView({
                 sent={sent}
               />
               {/* The record of changes is read now and then, so it starts folded, a press away. */}
-              <ChangesPart changes={changes} {...folds(WINDOW_SECTIONS.changes, true)} />
+              <ChangesPart
+                work={work.number}
+                entries={read === null ? null : read.record}
+                {...folds(WINDOW_SECTIONS.changes, true)}
+              />
             </>
           )}
         </div>

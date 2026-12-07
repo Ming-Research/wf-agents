@@ -8,6 +8,7 @@
 //! makes, and what was kept of a round that cannot be read answer 500, and an engine that stopped 503, each saying why.
 
 use std::collections::VecDeque;
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use axum::Router;
@@ -30,6 +31,7 @@ use crate::attention::{Times, Wanted};
 use crate::items_cache::{Failure, ItemsCache};
 use crate::plan::{Candidates, Graph, HITS, Hits, PlanChanges, PlanMark, Tags, Way};
 use crate::pulls::Pulls;
+use crate::record::RecordPart;
 use crate::talks::Talks;
 use crate::works::{
     Act, Added, Broken, Changed, ChangesPage, DiffPage, DoingPage, Done, Engine, EngineAct, ForkAsked, ForkPage,
@@ -118,6 +120,7 @@ pub fn router_over(
         )
         .route("/api/v1/works/{work}/changes", get(changes_of))
         .route("/api/v1/works/{work}/changes/diff", get(diff))
+        .route("/api/v1/works/{work}/record", get(record))
         .route(
             "/api/v1/works/{work}/lines/{line}/sessions/{session}/system",
             get(system),
@@ -795,6 +798,56 @@ async fn halt(State(handle): State<Handle>, path: Result<Path<(u64, u64)>, PathR
     };
     let missing = format!("{number} has no halt {halt}.");
     let page = handle.read(move |driver| driver.work(number).map(|_| HaltPage::of(driver, number, halt)));
+    found(page.await, number, missing)
+}
+
+/// Which page of an item's record is asked for: the latest entries made before the time `before`, or the latest of all
+/// where none is given, `count` of them, as many as a page holds where none is given.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecordAsked {
+    before: Option<u64>,
+    count: Option<usize>,
+}
+
+/// A page of the record of a work's item ([`RecordPart`]): its adding, the changes made to it and what a person did to
+/// the work, the latest first; a page of none, or of more than a page may hold, is refused.
+async fn record(
+    State(handle): State<Handle>,
+    path: Result<Path<u64>, PathRejection>,
+    asked: Result<Query<RecordAsked>, QueryRejection>,
+) -> Response {
+    let number = match path {
+        Ok(Path(number)) => WorkNumber(number),
+        Err(rejection) => return unreadable(&rejection),
+    };
+    let asked = match asked {
+        Ok(Query(asked)) => asked,
+        Err(rejection) => {
+            return fail(
+                StatusCode::BAD_REQUEST,
+                format!("The request cannot be read: {}.", rejection.body_text()),
+            );
+        }
+    };
+    // default: a page with no count asked for holds as many entries as a page holds.
+    let asked_for = asked.count.unwrap_or(crate::record::PAGE);
+    let Some(count) = NonZeroUsize::new(asked_for).filter(|count| count.get() <= crate::record::MOST) else {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "A page of an item's record holds from 1 to {} entries, and {asked_for} were asked for.",
+                crate::record::MOST
+            ),
+        );
+    };
+    let before = asked.before;
+    let missing = format!("There is no work {number}.");
+    let page = handle.read(move |driver| {
+        driver
+            .work(number)
+            .map(|_| RecordPart::of(driver, number, before, count))
+    });
     found(page.await, number, missing)
 }
 

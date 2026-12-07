@@ -18,6 +18,7 @@ use service::Levels;
 use work::talk::Who;
 
 use super::{Said, ago, char_start, cut_at};
+use crate::record::{Entry, Record, RecordChange, RecordPart};
 use crate::works::{
     Back, Broken, Continues, ItemChanged, QuestionPage, Run, RunEnd, Step, WorkPage, Writer, actor_of, added_by,
 };
@@ -209,14 +210,24 @@ fn given(said: &Said<'_>, item: u64, part: &Part, room: usize) -> Result<String,
 /// now, which says why.
 fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>) -> Vec<Part> {
     let head = head(said, kept);
+    let broken = |head: Part, Broken(words): Broken| {
+        let now = said.text("now_broken", &[("words", &words)]);
+        let now = format!("{}\n", said.text("now", &[("now", &now)]));
+        vec![head, Part::whole("now", now, Vec::new())]
+    };
     let page = match WorkPage::of(driver, levels, kept.head.number, said.now) {
         Ok(Some(page)) => page,
         Ok(None) => return vec![head],
-        Err(Broken(words)) => {
-            let now = said.text("now_broken", &[("words", &words)]);
-            let now = format!("{}\n", said.text("now", &[("now", &now)]));
-            return vec![head, Part::whole("now", now, Vec::new())];
-        }
+        Err(fault) => return broken(head, fault),
+    };
+    // The item's record whole, the one the page and `wf-agents show` read a page at a time.
+    let number = kept.head.number;
+    let record = (driver.versions_of(number))
+        .ok_or_else(|| Broken(format!("the driver shows {number} and has no versions of it")))
+        .and_then(|blocks| Record::of(kept, &blocks)?.whole(&blocks));
+    let record = match record {
+        Ok(record) => record,
+        Err(fault) => return broken(head, fault),
     };
     let own = said.own(kept.item.project.as_deref());
     vec![
@@ -227,7 +238,7 @@ fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>) -> V
         blocks(said, kept, &page),
         dependencies(driver, said, &page),
         questions(said, kept, &page, own),
-        course(said, kept, &page),
+        course(said, kept, &page, &record),
         pull(said, &page),
         runs(said, &page),
     ]
@@ -489,117 +500,76 @@ fn talk(said: &Said<'_>, kept: Kept<'_>, own: bool) -> Part {
     }
 }
 
-/// An entry of the course before it is written: when, what, by whom and why.
-struct Entry {
-    at: u64,
-    what: String,
-    by: String,
-    why: String,
-}
-
-/// The item's course: added, changed, paused, let on, written, merged, cancelled, each with when, who and why, in the
-/// order they happened; the whole view gives the latest of them.
-fn course(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
-    let none = String::new();
-    let mut found = vec![Entry {
-        at: kept.item.added.0,
-        what: said.text("course_added", &[]),
-        by: said.actor(page.history.first.by.as_ref()),
-        why: none.clone(),
-    }];
-    for change in &page.history.changes {
-        found.push(Entry {
-            at: change.time,
-            what: changed(said, &change.what),
-            by: said.actor(change.by.as_ref()),
-            why: said.why(change.why.as_deref(), false),
-        });
+/// The item's course: its record ([`crate::record`]), added, changed, and what a person did to its work (paused, let
+/// on, written, cancelled, ended outside the engine, reopened, let go on), and besides, what the engine did of its own
+/// that the architect judges an item by, which is no person's and so no entry of the record: each pause it made, and
+/// its merge; each with when, who and why, in the order they happened. The whole view gives the latest of them.
+fn course(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage, record: &RecordPart) -> Part {
+    let person = |actor: &Option<work::Actor>| said.actor(actor.as_ref());
+    let line = |at: u64, what: &str, by: &str, why: Option<&str>| {
+        let line = said.text(
+            "entry",
+            &[
+                ("at", &said.moment(at)),
+                ("what", what),
+                ("by", by),
+                ("why", &said.why(why, false)),
+            ],
+        );
+        format!("{line}\n")
+    };
+    // Each entry by its time, those of one time in the order they are found: the record's first, in its own order.
+    let mut found: Vec<(u64, String)> = Vec::new();
+    for entry in record.in_order() {
+        let (at, what, by, why) = match entry {
+            Entry::Added(time) => (time, said.text("course_added", &[]), person(&record.first.by), None),
+            Entry::Change(RecordChange { change, .. }) => (
+                change.time,
+                changed(said, &change.what),
+                person(&change.by),
+                change.why.as_deref(),
+            ),
+            Entry::Step(step) => {
+                let (what, actor, why) = match step {
+                    Step::Paused { actor, why, .. } => (said.text("course_paused", &[]), actor, why.as_deref()),
+                    Step::Resumed { actor, why, .. } => (said.text("course_resumed", &[]), actor, why.as_deref()),
+                    Step::Wrote { block, actor, why, .. } => {
+                        (said.text("course_wrote", &[("block", block)]), actor, why.as_deref())
+                    }
+                    Step::Cancelled { actor, why, .. } => (said.text("course_cancelled", &[]), actor, why.as_deref()),
+                    Step::MergedOutside { actor, why, .. } => {
+                        (said.text("course_merged_outside", &[]), actor, why.as_deref())
+                    }
+                    Step::Reopened { actor, why, .. } => (said.text("course_reopened", &[]), actor, Some(why.as_str())),
+                    Step::LetGo { cell, actor, .. } => (said.text("course_let_go", &[("cell", cell)]), actor, None),
+                    // The record holds what a person did, never a run or a session.
+                    Step::Run(_) | Step::Session { .. } => continue,
+                };
+                (step.time(), what, person(actor), why)
+            }
+        };
+        found.push((at, line(at, &what, &by, why)));
     }
     let engine = said.text("engine", &[]);
-    let person = |actor: &Option<work::Actor>| said.actor(actor.as_ref());
-    for step in &page.steps {
-        let (at, what, by, why) = match step {
-            Step::Paused {
-                time, by, why, actor, ..
-            } => {
-                let by = match by {
-                    crate::works::Pauser::Engine => engine.clone(),
-                    crate::works::Pauser::Owner => person(actor),
-                };
-                (*time, said.text("course_paused", &[]), by, why.as_deref())
-            }
-            Step::Resumed { time, actor, why, .. } => {
-                (*time, said.text("course_resumed", &[]), person(actor), why.as_deref())
-            }
-            Step::Wrote {
-                time,
-                block,
-                by: Writer::Owner,
-                actor,
-                why,
-                ..
-            } => (
-                *time,
-                said.text("course_wrote", &[("block", block)]),
-                person(actor),
-                why.as_deref(),
-            ),
-            Step::Cancelled { time, why, actor, .. } => {
-                (*time, said.text("course_cancelled", &[]), person(actor), why.as_deref())
-            }
-            Step::MergedOutside { time, why, actor, .. } => (
-                *time,
-                said.text("course_merged_outside", &[]),
-                person(actor),
-                why.as_deref(),
-            ),
-            Step::Reopened { time, why, actor, .. } => (
-                *time,
-                said.text("course_reopened", &[]),
-                person(actor),
-                Some(why.as_str()),
-            ),
-            Step::LetGo { time, cell, actor, .. } => (
-                *time,
-                said.text("course_let_go", &[("cell", cell)]),
-                person(actor),
-                None,
-            ),
-            Step::Run(_) | Step::Wrote { .. } | Step::Session { .. } => continue,
+    let work = kept.work;
+    let engines = (work.records.pauses.iter()).filter(|pause| pause.paused && pause.by == decide::Pauser::Engine);
+    for pause in engines {
+        // An entry whose time the records do not keep was kept before times were, and is no line of the course.
+        let Some(time) = work.time_of(pause.at) else {
+            continue;
         };
-        found.push(Entry {
-            at,
-            what,
-            by,
-            why: said.why(why, false),
-        });
+        let what = said.text("course_paused", &[]);
+        found.push((time.0, line(time.0, &what, &engine, pause.why.as_deref())));
     }
-    // A merge by the engine is no step of the work's page: it is what the work does now.
+    // A merge by the engine is what the work does now, which its records end with.
     if let crate::works::Now::Merged { time: Some(time) } = &page.summary.now
-        && kept.work.records.outside_merges.is_empty()
+        && work.records.outside_merges.is_empty()
     {
-        found.push(Entry {
-            at: *time,
-            what: said.text("course_merged", &[]),
-            by: engine,
-            why: none,
-        });
+        let what = said.text("course_merged", &[]);
+        found.push((*time, line(*time, &what, &engine, None)));
     }
-    found.sort_by_key(|entry| entry.at);
-    let entries: Vec<String> = (found.iter())
-        .map(|entry| {
-            let line = said.text(
-                "entry",
-                &[
-                    ("at", &said.moment(entry.at)),
-                    ("what", &entry.what),
-                    ("by", &entry.by),
-                    ("why", &entry.why),
-                ],
-            );
-            format!("{line}\n")
-        })
-        .collect();
+    found.sort_by_key(|(at, _)| *at);
+    let entries: Vec<String> = found.into_iter().map(|(_, line)| line).collect();
     Part {
         name: "course",
         head: format!("{}\n", said.text("course", &[("count", &entries.len().to_string())])),

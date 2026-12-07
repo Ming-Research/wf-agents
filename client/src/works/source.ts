@@ -34,6 +34,8 @@ import type {
   ItemsRead,
   NewTalkMessage,
   Projects,
+  RecordAsked,
+  RecordPart,
   RoundPage,
   Said,
   SystemPage,
@@ -74,6 +76,9 @@ export interface Source {
   /// Each file the work changed, and the diff of one of them.
   loadChanges(work: number): Promise<ChangesPage>;
   loadDiff(work: number, path: string): Promise<DiffPage>;
+  /// A page of the record of the work's item, the latest entries made before the time asked for, as the engine gives it.
+  /// Absent from a source that gives no record, whose reader says so.
+  loadRecord?(work: number, asked?: RecordAsked): Promise<RecordPart>;
   loadSystem(work: number, line: string, session: number): Promise<SystemPage>;
   loadHalt(work: number, call: number): Promise<HaltPage>;
   /// What the owner does to a work: words said answer with the cell the engine gave them to, every other act with
@@ -106,6 +111,7 @@ export const INTERFACE: Source = {
   followDoing: api.followDoing,
   loadChanges: api.loadChanges,
   loadDiff: api.loadDiff,
+  loadRecord: api.loadRecord,
   loadSystem: api.loadSystem,
   loadHalt: api.loadHalt,
   act: api.act,
@@ -200,6 +206,17 @@ const fixturesWithout = (projects: number | null, states: boolean): Source => ({
   },
   loadChanges: (work) => Promise.reject(new Error(`The made-up ${workName(work)} changed no files`)),
   loadDiff: (work) => Promise.reject(new Error(`The made-up ${workName(work)} changed no files`)),
+  loadRecord: async (work, asked) => {
+    const item = states ? (await stateItems()).find((i) => i.work.number === work) : undefined;
+    if (item !== undefined) {
+      const { recordPartOf } = await import('./record');
+      // The made-up items of every state hold no change since they were added.
+      const history = { first: { title: item.title, level: item.level, dependsOn: item.dependsOn }, changes: [] };
+      return recordPartOf({ added: item.added, history }, (await (await statesSource()).loadWork(work)).steps, asked);
+    }
+    // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
+    return (await import('./fixtures')).fixtureRecord(work, projects ?? undefined, asked);
+  },
   loadSystem: async (work, line, session) => (await import('./fixtures')).fixtureSystem(work, line, session),
   loadHalt: async (work, call) => (await import('./fixtures')).fixtureHalt(work, call),
   act: async (work, what) => {

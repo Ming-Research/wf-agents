@@ -60,7 +60,7 @@ function draw(count: number, unread: number[] = [], walk = false): HTMLElement {
     title: item.title,
     level: item.level,
     project: item.project,
-    history: item.history,
+    record: 1,
     dependencies: { on: [], by: [] },
     outline: { ...outlineOf(FLOW), card: [] },
     flow: FLOW,

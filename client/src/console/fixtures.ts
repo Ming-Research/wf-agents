@@ -14,6 +14,7 @@ import type {
   Changed,
   Ends,
   Item,
+  ItemHistory,
   Items,
   Now,
   Pauser,
@@ -21,6 +22,7 @@ import type {
   Region,
   Remark,
   Spent,
+  Step,
   Summary,
   TalkMessage,
   TalkAsked,
@@ -30,6 +32,7 @@ import type {
   WorkPage,
 } from '../works-api';
 import { outlineOf, stateKeyOf } from '../testing';
+import { recordPartOf } from '../works/record';
 import { itemName, workName } from '../works/words';
 import { MOCK_REPLY, MOCK_SECTIONS } from './mock';
 import type { Source } from './source';
@@ -635,7 +638,6 @@ export function fixtureItems(start = Date.now()): Items {
           added: m.work.added,
           dependsOn: m.dependsOn,
           mainDependent: null,
-          history: { first: { title: m.title, level: '2', dependsOn: m.dependsOn }, changes: [] },
           work: { ...m.work, item: Number(n), flow: FLOW.name },
         }),
       ),
@@ -889,7 +891,6 @@ export function stateItems(start = Date.now()): {
       added: summary.added,
       dependsOn: on,
       mainDependent: null,
-      history: { first: { title, level: '2', dependsOn: on }, changes: [] },
       work: summary,
     });
     return n;
@@ -1109,6 +1110,12 @@ const CANCEL_REASONS: Record<number, string> = {
   34: 'Joined into #33, which lists the cancelled items apart.',
 };
 
+/// A made-up item as it was added, as it stands, its record holding no change of it.
+const firstOf = (item: Item): ItemHistory => ({
+  first: { title: item.title, level: item.level, dependsOn: item.dependsOn },
+  changes: [],
+});
+
 /// A work as its page gives it: the details the console does not read are left empty, and its records hold only its
 /// cancel, where its item was cancelled, with the reason `why` where one was given.
 function pageOf(
@@ -1122,21 +1129,20 @@ function pageOf(
     needs: [],
     inputs: c.watches.flatMap((w) => w.blocks).map((block) => ({ block, current: null, changed: false })),
   }));
+  const steps: Step[] =
+    summary.now.kind === 'cancelled' ? [{ kind: 'cancelled', at: 1, time: summary.now.time ?? item.added, why }] : [];
   return {
     summary,
     title: item.title,
     level: item.level,
     project: item.project,
-    history: item.history,
+    record: recordPartOf({ added: item.added, history: firstOf(item) }, steps).entries,
     dependencies: { on: [], by: [] },
     outline: outlineOf(FLOW),
     flow: FLOW,
     cells,
     blocks: [],
-    steps:
-      summary.now.kind === 'cancelled'
-        ? [{ kind: 'cancelled', at: 1, time: summary.now.time ?? item.added, why }]
-        : [],
+    steps,
     questions: questions[item.number] ?? [],
   };
 }

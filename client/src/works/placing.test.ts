@@ -461,7 +461,6 @@ function listed(
     added: 0,
     dependsOn: [],
     mainDependent: null,
-    history: { first: { title: `${number}`, level: '2', dependsOn: [] }, changes: [] },
     work,
   };
 }

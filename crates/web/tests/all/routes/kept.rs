@@ -280,8 +280,8 @@ async fn a_change_to_one_item_reaches_the_page_and_no_other_item_is_given() {
     assert_eq!(moved["items"][0]["title"], "Third, narrowed");
     assert_eq!(moved["items"][0]["dependsOn"], json!([2]));
     assert_eq!(cache.built(), built + 1);
-    // The third's dependency made the main one, the first stands under the third and not its home: the first is given
-    // as well.
+    // The third's dependency made the main one, the first stands under the third and not its home: the first is given;
+    // the third is as the page has it, the change kept in its record, which the list of items does not carry.
     let main = json!({
         "why": "The first stands under the third",
         "changes": [{ "kind": "main", "item": 6, "on": 2 }],
@@ -291,7 +291,7 @@ async fn a_change_to_one_item_reaches_the_page_and_no_other_item_is_given() {
         (StatusCode::OK, json!({ "changed": [true] }))
     );
     let mained = read(router, Some(&cursor(&moved))).await;
-    assert_eq!(numbers(&mained), vec![2, 6]);
+    assert_eq!(numbers(&mained), vec![2]);
     assert_eq!(mained["items"][0]["mainDependent"], json!(6));
     assert_eq!(cache.built(), built + 3);
 }

@@ -13,6 +13,7 @@
 
 import type { Flow } from '../api';
 import { talkOf, talkPageOf } from '../console/talk';
+import { recordPartOf } from './record';
 import { cell, flowOf, named, outlineOf, stateKeyOf, test, tested } from '../testing';
 import type {
   Ask,
@@ -28,10 +29,13 @@ import type {
   Fill,
   Handed,
   Item,
+  ItemHistory,
   Items,
   Now,
   Pauser,
   Projects,
+  RecordAsked,
+  RecordPart,
   Round,
   RoundPage,
   Run,
@@ -534,12 +538,13 @@ class History {
           ? now.at
           : null;
     const agentAt = FLOW.cells.find((c) => c.id === standing)?.kind === 'agent';
+    const added = this.steps[0]?.time ?? this.time;
     return {
       summary: {
         number,
         item,
         flow: FLOW.name,
-        added: this.steps[0]?.time ?? this.time,
+        added,
         paused: o.paused ?? null,
         now,
         state: stateKeyOf({ now, cells, waits: o.waits ?? [] }),
@@ -555,7 +560,7 @@ class History {
       level: '2',
       // How many projects there are is the build's to say (`build`), which gives the work its project.
       project: null,
-      history: { first: { title, level: '2', dependsOn: [] }, changes: [] },
+      record: recordPartOf({ added, history: firstOf(title) }, this.steps).entries,
       dependencies: { on: [], by: [] },
       outline: outlineOf(FLOW),
       flow: FLOW,
@@ -566,6 +571,9 @@ class History {
   }
 }
 
+
+/// The item of a made-up work as it was added, at level 2 and depending on nothing, and changed since in nothing.
+const firstOf = (title: string): ItemHistory => ({ first: { title, level: '2', dependsOn: [] }, changes: [] });
 
 /// How many equal cells a work's bar is cut into, as the engine cuts it.
 const BAR_CELLS = 96;
@@ -798,8 +806,8 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
     works.set(built.page.summary.number, built);
     const s = built.page.summary;
     built.page.project = projectOf(s.number, projects);
-    const { title, level, project, history } = built.page;
-    items.push({ number: s.item, title, level, project, added: s.added, dependsOn: [], mainDependent: null, history, work: s });
+    const { title, level, project } = built.page;
+    items.push({ number: s.item, title, level, project, added: s.added, dependsOn: [], mainDependent: null, work: s });
   };
 
   keep(long(hours(30)));
@@ -1060,6 +1068,12 @@ export function fixtureCopies(): Copies {
 
 export function fixtureWork(n: number, projects = PROJECTS): WorkPage {
   return work(n, projects).page;
+}
+
+/// A page of the record of the item of the made-up work of this number, as the engine gives it.
+export function fixtureRecord(n: number, projects = PROJECTS, asked: RecordAsked = {}): RecordPart {
+  const { page } = work(n, projects);
+  return recordPartOf({ added: page.summary.added, history: firstOf(page.title) }, page.steps, asked);
 }
 
 export function fixtureVersion(n: number, block: string, number: number): VersionPage {

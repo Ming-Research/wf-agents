@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import architectFlow from '../../../flow/architect/flow.toml?raw';
 import { placeSteps } from '../works/placing';
+import { recordPartOf } from '../works/record';
 import { changedPieces } from '../works/words';
 import { ARCHITECT_CARD, BATCH, LET_ON, PAUSED, architectOf, architectPage, letOnItem } from './architect.fixtures';
 import {
@@ -178,8 +179,8 @@ describe('what the architect did and does now, as its work page gives it', () =>
 describe("an item's record of changes", () => {
   it('gives each change newest first with who made it and why, and leaves out what the engine did to the work', () => {
     const { item: root } = architectPage(START);
-    const { item, steps } = letOnItem(root, START);
-    const changes = changesDone(item, item.history, steps);
+    const { item, recorded, steps } = letOnItem(root, START);
+    const changes = changesDone(recordPartOf(recorded, steps));
     expect(changes.map((c) => [c.by, c.what, c.why])).toEqual([
       [architectOf(7), ['Let it on'], `#41 merged, so #${LET_ON} can start, and #${PAUSED} waits for it.`],
       [architectOf(4), changedPieces({ kind: 'dependsOn', item: 41 }), 'It needs the layout of #41.'],
@@ -188,7 +189,8 @@ describe("an item's record of changes", () => {
     ]);
     // An item whose record kept no one says so, and is still in the record.
     const kept = { time: 1, why: null, what: { kind: 'level' as const, level: '3' } };
-    const before = changesDone(item, { first: { title: 'x', level: null, dependsOn: [] }, changes: [kept] }, []);
+    const first = { title: 'x', level: null, dependsOn: [] };
+    const before = changesDone(recordPartOf({ added: item.added, history: { first, changes: [kept] } }, []));
     expect(before.map((c) => c.by)).toEqual([null, null]);
   });
 });

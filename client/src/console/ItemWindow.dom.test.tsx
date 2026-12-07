@@ -96,7 +96,7 @@ const pageOf = (i: Item, speaking: Speaking[] = SPEAKING): PageState => ({
     title: i.title,
     level: i.level,
     project: i.project,
-    history: i.history,
+    record: 1,
     dependencies: { on: [], by: [] },
     outline: outlineOf(ASKING),
     flow: ASKING,

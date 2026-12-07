@@ -803,3 +803,48 @@ fn the_view_of_main_past_its_bound_says_how_many_lines_it_left_out() {
     assert!(result.len() <= 4000, "{} bytes", result.len());
     assert!(result.ends_with(": ask it alone in a request.)"), "{result}");
 }
+
+// An item's course is its record, its adding and what a person did to it and its work, and besides what the engine did
+// of its own that an architect judges an item by: here the add's pause and request, the owner's letting it on, then the
+// engine's pause with why, in the order they happened. Fails where the course leaves out the engine's pause, so that a
+// letting on stands with nothing after it to say why the work stopped, or gives them out of their order.
+#[test]
+fn an_items_course_holds_its_record_and_the_engines_own_pauses_in_order() {
+    let (_dir, mut driver) = opened();
+    let trial = home(&mut driver, "trial");
+    let (item, work) = add(
+        &mut driver,
+        ("Write the greeting", "trial", "Greet the user, please."),
+        &[trial],
+        &[],
+    );
+    happened(&mut driver, START + S, work, engine::Event::Resumed);
+    let paused = engine::Event::Paused {
+        by: decide::Pauser::Engine,
+        why: Some("It spent more than it may.".to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+    };
+    happened(&mut driver, START + 2 * S, work, paused);
+    let input = format!(r#"[{{"item": {}, "part": "course", "from": 0}}]"#, item.0);
+    let result = look(&driver, &looking(|_| {}), START + 100 * S, "trial", &input);
+    let course = first_view(&result);
+    let whats: Vec<&str> = (course.lines().skip(1))
+        .map(|line| line.split_once(": ").map_or(line, |(_, rest)| rest))
+        .collect();
+    assert!(course.starts_with("Course, 5 entries:\n"), "{course}");
+    let order = [
+        "added, by ",
+        "paused, by ",
+        "request written, by ",
+        "let on, by ",
+        "paused, by the engine",
+    ];
+    for (line, begins) in whats.iter().zip(order) {
+        assert!(line.starts_with(begins), "{line:?} is not {begins:?}: {course}");
+    }
+    assert!(
+        course.contains("paused, by the engine: It spent more than it may."),
+        "{course}"
+    );
+}
