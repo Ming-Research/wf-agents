@@ -32,4 +32,4 @@ What the engine holds for a person belongs to the owner: the architect tells him
 
 ### decision the-architects-item-tab-draws-its-policy-and-notes-as-sections
 The architect's Item tab draws its policy, with a draft not yet adopted inside it, and its notes, folded, as sections of its card, and has no Agents section.
-- replaced: An Agents section was on main for the architect; the owner changed it, because the only cell that takes the owner's words is P1, whose box stands by the draft.
+- replaced: An Agents section in the architect's Item tab was on main; the owner changed it, because the only cell that takes the owner's words is P1, whose box stands by the draft.

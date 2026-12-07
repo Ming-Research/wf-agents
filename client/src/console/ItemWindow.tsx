@@ -1458,6 +1458,7 @@ function ItemView({
       title={titled ? last?.title : undefined}
       {...(last === undefined ? {} : folds(last.title, shut.section(last.title)))}
       isNew={against !== undefined || (last !== undefined && sectionIsNew(news, last.title))}
+      // default: a section that is no later datum of a card's section is lit against what the owner read.
       before={against ?? last?.before}
       parts={asked}
       keep={rulings.length > 0 || toAnswer.length > 0}
@@ -1882,7 +1883,7 @@ function ItemView({
               ) : (
                 <div className="cw-body" onMouseUp={selected}>
                   {bodyFailed !== null && <p className="failed small">The page could not read the item: {bodyFailed}</p>}
-                  {shownSections.slice(0, -1).map(sectionOf)}
+                  {shownSections.slice(0, -1).map((s) => sectionOf(s))}
                   {lastSectionOf(true)}
                 </div>
               )}

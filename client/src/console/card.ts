@@ -78,7 +78,12 @@ export const unanswered = (q: Question): boolean =>
 
 /// The place of the latest version of a datum that holds something; none where none does.
 const latestAt = (page: Pick<WorkPage, 'blocks'>, block: string): number | null =>
+  // default: a datum none of whose versions holds anything has no latest place, which the callers read as none.
   versionsShown(page, block).at(-1)?.at ?? null;
+
+/// A datum the card names, where the card puts it: the section it stands in and the first datum of that section, none
+/// of a datum named by itself, and whether it is a later datum of its section.
+type Placed = Pick<CardDatum, 'kind' | 'block' | 'cell' | 'section' | 'inside'> & { first: string | null };
 
 /// The data the card of the version the work runs on names, in its order, those of its sections included, each as the
 /// window draws it now.
@@ -96,10 +101,11 @@ export function cardData(page: Pick<WorkPage, 'outline' | 'blocks' | 'questions'
     const writers = [...new Set(versionsShown(page, block).map((v) => (v.by.kind === 'run' ? v.by.cell : null)))];
     return { kind: 'text', block, cell: writers.length === 1 ? writers[0] : null };
   };
-  const data = page.outline.card.flatMap((entry) => {
+  const data = page.outline.card.flatMap((entry): Placed[] => {
     if (typeof entry === 'string') {
       return entry.startsWith(PART_MARK) ? [] : [{ ...of(entry), section: null, first: null, inside: false }];
     }
+    // default: a section with no data, which the compiler refuses, has no first datum.
     const first = entry.data.at(0) ?? null;
     return entry.data.map((block, i) => ({ ...of(block), section: entry.title, first, inside: i > 0 }));
   });
@@ -111,7 +117,7 @@ export function cardData(page: Pick<WorkPage, 'outline' | 'blocks' | 'questions'
   // default: a summary that says nothing unread has none.
   const unread = new Set((page.summary.unreadMessages ?? []).flatMap((r) => (r.kind === 'reply' ? [r.block] : [])));
   // Whether a text stands, by the rules above.
-  const textStands = (d: (typeof data)[number]): boolean => {
+  const textStands = (d: Placed): boolean => {
     if (d.cell !== null && waiting.has(d.cell)) return true;
     if (d.inside && d.first !== null) {
       const at = latestAt(page, d.block);
@@ -121,9 +127,10 @@ export function cardData(page: Pick<WorkPage, 'outline' | 'blocks' | 'questions'
     return d.cell === null || !asking.has(d.cell);
   };
   const texts = new Map(data.filter((d) => d.kind === 'text').map((d) => [d.block, textStands(d)]));
-  const stands = (d: (typeof data)[number]): boolean => {
+  const stands = (d: Placed): boolean => {
     switch (d.kind) {
       case 'text':
+        // default: every text was worked out above, so none is missing.
         return texts.get(d.block) ?? true;
       case 'questions':
         return d.cell === null || !asking.has(d.cell) || waiting.has(d.cell);
@@ -133,6 +140,7 @@ export function cardData(page: Pick<WorkPage, 'outline' | 'blocks' | 'questions'
           !asking.has(d.cell) ||
           waiting.has(d.cell) ||
           unread.has(d.block) ||
+          // default: every text was worked out above, so none is missing.
           data.some((t) => t.kind === 'text' && t.cell === d.cell && (texts.get(t.block) ?? false))
         );
     }

@@ -653,6 +653,7 @@ export const VERSION_WORDS = {
 /// place their key does not fill.
 export const pageWords = (words: string, places: { age?: string; n?: number }): string =>
   words
+    // default: a place not given is left as written, which only words with no such place are filled without.
     .replaceAll('{age}', places.age ?? '{age}')
     .replaceAll('{n}', places.n === undefined ? '{n}' : String(places.n));
 

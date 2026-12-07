@@ -45,4 +45,4 @@ An item's card may name a section: a title as the flow writes it, the data drawn
 
 ### decision a-blocks-file-gives-the-words-the-page-says-of-it
 A block's file may give the words the owner's page says of it in place of the general ones: of a run's write of it and whether it is big, its version line, its earlier versions, its cell's box.
-- rejected: an agent proposed the general words every section has; the owner rejected them, because they read less clearly than the drawing's and show cell names such as P1 and P2.
+- rejected: an agent proposed the general words every section has; the owner rejected it, because those words read less clearly than the drawing's and show cell names such as P1 and P2.
