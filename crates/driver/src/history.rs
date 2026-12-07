@@ -266,14 +266,14 @@ fn count_read(_: usize) {}
 
 /// How far a list was read: how many of its entries, and the place of the last of them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ListRead {
-    pub(crate) len: usize,
+pub struct ListRead {
+    pub len: usize,
     last: Option<decide::Seq>,
 }
 
 impl ListRead {
     /// The list read to its end as it is now.
-    pub(crate) fn of<T>(list: &[T], at: impl Fn(&T) -> decide::Seq) -> ListRead {
+    pub fn of<T>(list: &[T], at: impl Fn(&T) -> decide::Seq) -> ListRead {
         ListRead {
             len: list.len(),
             last: list.last().map(at),
@@ -282,7 +282,7 @@ impl ListRead {
 
     /// Whether the list goes on from where it was read: it is no shorter, and its entry at the last position read is
     /// still at the same place. An entry changed before that position, keeping its place, is not seen here.
-    pub(crate) fn goes_on<T>(&self, list: &[T], at: impl Fn(&T) -> decide::Seq) -> bool {
+    pub fn goes_on<T>(&self, list: &[T], at: impl Fn(&T) -> decide::Seq) -> bool {
         match self.len.checked_sub(1) {
             None => true,
             Some(last) => list.get(last).map(at) == self.last,
@@ -742,6 +742,24 @@ impl Tally {
         self.ran.ordered()
     }
 
+    /// What the tally was read by: the version of the flow the work is on, none where none was kept, and how many readings
+    /// its records were read through. Another starts the tally over, as a reading renames the records' cells and a
+    /// reopen puts the work on the version installed: whoever keeps what it read of the work beside the tally starts
+    /// over with it.
+    pub fn by(&self) -> Option<&(Option<String>, usize)> {
+        self.by.as_ref()
+    }
+
+    /// The run that made the call, and where, as the records first say it.
+    pub fn made(&self, call: decide::HaltId) -> Option<(RunId, decide::Seq)> {
+        self.ran.made.get(&call).copied()
+    }
+
+    /// Where the call had its first result, where it has one.
+    pub fn done(&self, call: decide::HaltId) -> Option<decide::Seq> {
+        self.ran.done.get(&call).copied()
+    }
+
     /// The cell of the run, as its first start says.
     pub fn cell(&self, run: RunId) -> Option<&CellId> {
         self.cells.get(&run)
@@ -767,7 +785,7 @@ impl Tally {
     }
 
     /// Where the round of this number of the run came back.
-    pub(crate) fn returned_at(&self, run: RunId, number: usize) -> Option<decide::Seq> {
+    pub fn returned_at(&self, run: RunId, number: usize) -> Option<decide::Seq> {
         self.returns.get(&run)?.get(number.checked_sub(1)?).copied()
     }
 
