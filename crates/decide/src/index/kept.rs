@@ -536,9 +536,9 @@ impl Kept {
                 holding.insert(name.to_string(), standing.latest.cell.clone());
             }
         }
-        let read = index.pauses.len();
+        let pauses_before = index.pauses.len();
         index.pauses.extend(from[PAUSES]..r.pauses.len());
-        for k in read..index.pauses.len() {
+        for k in pauses_before..index.pauses.len() {
             if super::own_letting_on(r, &index.pauses, k) {
                 index.own_letting_on = Some(index.pauses[k]);
             }
