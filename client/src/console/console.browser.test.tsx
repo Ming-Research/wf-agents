@@ -741,11 +741,15 @@ describe('the tree', () => {
     expect([scene.drawnTags(7), scene.drawnMap().unread]).toEqual([[], []]);
   });
 
-  it("writes on a project's root card what its architect spent over the last 24 hours, in the warning colour only where far above what it usually spends", () => {
+  it("writes on a project's root card what its architect spent over the last 24 hours in place of how long it has gone on, in the warning colour only where far above what it usually spends", () => {
     const line = { value: 2_000_000, samples: 20, scope: 'days' as const };
-    const root = (id: number, usdMicros: number, past: boolean, judged: boolean): Shown =>
-      worked(id, { ...running(id), lately: { usdMicros, unpriced: false, line: judged ? line : null, past } });
-    scene.show([root(1, 1_500_000, false, true), root(2, 9_000_000, true, true), root(3, 9_000_000, false, false), worked(4, running(4))]);
+    // A root's work carries no age, as the console's tree gives it none: its card writes its spend in its place.
+    const root = (id: number, usdMicros: number, past: boolean, judged: boolean): Shown => ({
+      ...worked(id, { ...running(id), lately: { usdMicros, unpriced: false, line: judged ? line : null, past } }),
+      went: null,
+    });
+    const other = (id: number): Shown => ({ ...worked(id, running(id)), went: { ms: 60_000, since: null } });
+    scene.show([root(1, 1_500_000, false, true), root(2, 9_000_000, true, true), root(3, 9_000_000, false, false), other(4)]);
     settle(scene);
     expect([1, 2, 3, 4].map((id) => scene.drawnLately(id))).toEqual([
       { text: '$1.50', past: false },
@@ -753,6 +757,7 @@ describe('the tree', () => {
       { text: '$9.00', past: false },
       null,
     ]);
+    expect([1, 2, 3, 4].map((id) => scene.drawnAge(id))).toEqual([null, null, null, { text: '1m', muted: false }]);
   });
 
   it('writes on a card how long its work has gone on, counting on only while a round is under way, muted once it ended', () => {

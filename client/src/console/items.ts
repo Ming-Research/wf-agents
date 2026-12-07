@@ -94,7 +94,8 @@ export type Shown = {
   /// changed none, or the card draws the work, whose own `lines` say them.
   endedLines?: Lines | null;
   /// How long its work has gone on, which its card writes; none of an item with no work of its own, of a work that has
-  /// run no round, and of one whose rounds the engine does not read.
+  /// run no round, of one whose rounds the engine does not read, and of a work whose flow never ends, whose card writes
+  /// its spend over the last 24 hours in its place.
   went?: Went | null;
   /// How many things its work waits on the owner for, as the engine's one list of it counts them.
   asks: number;
@@ -392,7 +393,9 @@ export function shownTree(
             }
           : null,
       endedLines: w !== undefined && !drawn(w) ? linesOf(w) : null,
-      went: w !== undefined && !deliverable && !w.delivers ? wentOf(w) : null,
+      // A work whose flow never ends, which the engine gives a spend over the last 24 hours of, goes on for good: how long
+      // it has gone on tells nothing, and its card writes that spend in its place.
+      went: w !== undefined && !deliverable && !w.delivers && w.lately == null ? wentOf(w) : null,
       children: [...children, ...shadows],
       fold:
         children.length + shadows.length === 0 ? null : foldOf(standing(id), children, shadows.length, folds.get(id)),

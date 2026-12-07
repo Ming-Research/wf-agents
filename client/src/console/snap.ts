@@ -2491,17 +2491,17 @@ export class SnapScene {
       removed.position.set(LINES_X + added.width + added.width / added.text.length, middle - removed.height / 2);
       view.addChild(added, removed);
     }
-    // Of a work whose flow never ends, as a project's architect's, where a work's changed lines would stand: what it
-    // spent over the last 24 hours, the amount alone, in the warning colour where it is far above what it usually spends
-    // in 24 hours, as the System view writes a figure past its line, and in the card's quiet grey otherwise. Pointing
-    // at it says what it is (`latelyWords`).
+    // Of a work whose flow never ends, as a project's architect's, at the right where how long a work has gone on stands,
+    // which it has none of: what it spent over the last 24 hours, the amount alone, in the warning colour where it is far
+    // above what it usually spends in 24 hours, as the System view writes a figure past its line, and in the card's quiet
+    // grey otherwise. Pointing at it says what it is (`latelyWords`).
     const lately = w.lately;
-    if (w.lines === null && lately != null) {
+    if (lately != null) {
       const amount = new BitmapText({
         text: dollars(lately.usdMicros),
         style: s.mono(lately.past ? token('--orange-text', PALETTE.orange) : quiet()),
       });
-      amount.position.set(LINES_X, row2 - amount.height / 2);
+      amount.position.set(NODE_W - 8 - amount.width, row2 - amount.height / 2);
       view.addChild(amount);
       LATELY_SAID.set(view, {
         x: amount.x,

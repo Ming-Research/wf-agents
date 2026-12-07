@@ -430,10 +430,11 @@ The flow's `card` names these in this order: `@now`, `@rounds`, `policy`, `polic
 
 What grows is shown by its live part first, with the earlier a press away. On the Console the root stands at the left
 of the project's tree, its card saying the architect's state in a few words and counting what it waits on the owner for,
-and, where a work's changed lines would stand, what the architect spent over the last 24 hours: the amount alone, in the
-warning colour where it is past the line of what the architect spent over each of its own past days, back four weeks,
-and plain while fewer days than a line needs have passed (decision a-work-that-never-ends-is-held-to-no-budget). The
-architect has no budget and waits for no money.
+and, in place of how long a work has gone on, which tells nothing of a work that never ends, what the architect spent
+over the last 24 hours: the amount alone, in the warning colour where it is past the line of what the architect spent
+over each of its own past days, back four weeks, and plain while fewer than the 19 days a line needs have passed, so
+that no warning shows before then (decision a-work-that-never-ends-is-held-to-no-budget). The architect has no budget,
+and waits for none of its spend or its time.
 
 ### The other items' windows
 

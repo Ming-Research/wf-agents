@@ -1718,20 +1718,20 @@ impl Inner {
 
     /// Why the work is to wait for the owner as the round ends, where it does: the round took it over its budget, what
     /// some of its spend cost is not known, or its spend or time since it last waited for the owner is past what the
-    /// flow's other works explain; each that holds. A work whose flow never ends waits for no money, none of the first
-    /// three (decision a-work-that-never-ends-is-held-to-no-budget): its project's root card shows what it spent over
-    /// the last 24 hours instead.
+    /// flow's other works explain; each that holds. A work whose flow never ends waits for none of them (decision
+    /// a-work-that-never-ends-is-held-to-no-budget): each counts over a life that has no end, and the work's project's
+    /// root card shows what it spent over the last 24 hours instead.
     fn to_wait(&self, round: &Round, spent: &Spent) -> Option<String> {
-        let (spent_past, time_past) = self.past_history(round, spent);
-        let reasons: Vec<String> = match round.flow.flow.ending().is_empty() {
-            true => vec![time_past],
-            false => vec![
-                self.over_budget(round, spent),
-                self.unpriced(round, spent),
-                spent_past,
-                time_past,
-            ],
+        if round.flow.flow.ending().is_empty() {
+            return None;
         }
+        let (spent_past, time_past) = self.past_history(round, spent);
+        let reasons: Vec<String> = [
+            self.over_budget(round, spent),
+            self.unpriced(round, spent),
+            spent_past,
+            time_past,
+        ]
         .into_iter()
         .flatten()
         .collect();
@@ -6278,18 +6278,18 @@ mod tests {
         assert!(said.contains("7.00"), "{said}");
     }
 
-    // A work whose flow never ends waits for no money as its round ends: not over its budget, not for a cost not known,
-    // and not for a spend past the line of its flow's other works, each of which makes a work of the engineer's flow
-    // wait. Six checks on a carrier with no program run: a few milliseconds.
+    // A work whose flow never ends waits for nothing of its spend or its time as its round ends: not over its budget,
+    // not for a cost not known, and not for a spend or a time past the lines of its flow's other works, each of which
+    // makes a work of the engineer's flow wait. Seven checks on a carrier with no program run: a few milliseconds.
     #[test]
-    fn a_work_whose_flow_never_ends_waits_for_no_money() {
-        let line = driver::history::Line {
-            value: 500_000.0,
+    fn a_work_whose_flow_never_ends_waits_for_nothing_of_its_spend_or_its_time() {
+        let line = |value: f64| driver::history::Line {
+            value,
             samples: 3,
             scope: driver::history::Scope::Works,
         };
         let lines = driver::history::Lines {
-            work_spent: Some(line),
+            work_spent: Some(line(500_000.0)),
             ..Default::default()
         };
         let dir = tempfile::tempdir().unwrap();
@@ -6320,6 +6320,41 @@ mod tests {
         };
         assert_eq!(agents.inner.to_wait(&round, &costly), None);
         assert_eq!(agents.inner.to_wait(&round, &Spent::not_known()), None);
+        // A round of it under way past the line of time its flow's other works give, of a millisecond.
+        let mut kept = Work::default();
+        kept.records.started.push(decide::Started {
+            run: round.run,
+            cell: decide::CellId::from("keep"),
+            at: Seq(1),
+            because: Vec::new(),
+            basis: Default::default(),
+        });
+        kept.records.rounds.push(decide::Round {
+            run: round.run,
+            at: Seq(2),
+        });
+        kept.moments.push(work::Moment {
+            from: Seq(1),
+            at: work::Time(1),
+            launch: None,
+        });
+        let long = Round {
+            kept: Arc::new(kept),
+            lines: driver::history::Lines {
+                work_time: Some(line(1.0)),
+                ..Default::default()
+            },
+            ..round
+        };
+        assert_eq!(agents.inner.to_wait(&long, &Spent::NOTHING), None);
+        let engineer = Round {
+            flow: given_round_of(dir.path(), Work::default(), Default::default()).1.flow,
+            ..long
+        };
+        assert!(
+            agents.inner.to_wait(&engineer, &Spent::NOTHING).is_some(),
+            "a round of the engineer's flow past the line of time waits"
+        );
     }
 
     // What the work spent on forks since the engine last paused it and the owner let it on counts against the line of
