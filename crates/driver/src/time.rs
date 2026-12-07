@@ -2790,7 +2790,7 @@ mod tests {
                 run: merge,
                 at: returned,
                 calls_line: None,
-                ended: decide::Ending::CameBack,
+                ended: decide::Ending::Failed,
             });
             work.spent.insert((merge, 1), Spent::NOTHING);
             work.back.insert(
