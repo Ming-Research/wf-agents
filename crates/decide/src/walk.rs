@@ -1091,21 +1091,26 @@ pub fn lettings_on(records: &Records) -> Vec<&Pause> {
 
 /// The latest of the work's own lettings on ([`lettings_on`]): read back from the latest pause through the index kept
 /// of the records, past the lettings on of batches, so that what it reads does not grow with the work's pauses. A
-/// letting on lifts the pause just before it, where that is one.
+/// letting on lifts the pause just before it, where that is one. Each pause read is counted ([`crate::entries_read`]).
 pub fn latest_letting_on(records: &Records) -> Option<&Pause> {
     let latest = records.with_index(|index, _, _| {
         let in_order = index.pauses();
-        (0..in_order.len())
+        let mut read = 0u64;
+        let found = (0..in_order.len())
             .rev()
             .find(|&k| {
                 let pause = &records.pauses[in_order[k]];
-                let lifted = k
-                    .checked_sub(1)
-                    .map(|j| &records.pauses[in_order[j]])
-                    .filter(|p| p.paused);
-                !pause.paused && lifted.is_none_or(|lifted| lifted.batch.is_none())
+                read += 1;
+                if pause.paused {
+                    return false;
+                }
+                let lifted = k.checked_sub(1).map(|j| &records.pauses[in_order[j]]);
+                read += u64::from(lifted.is_some());
+                lifted.filter(|p| p.paused).is_none_or(|lifted| lifted.batch.is_none())
             })
-            .map(|k| in_order[k])
+            .map(|k| in_order[k]);
+        crate::index::count_entries(read);
+        found
     })?;
     Some(&records.pauses[latest])
 }

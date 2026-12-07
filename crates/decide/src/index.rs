@@ -53,7 +53,7 @@ pub fn entries_read() -> u64 {
 }
 
 /// Counts entries read through an index on this thread ([`ENTRIES_READ`]).
-fn count_entries(entries: u64) {
+pub(crate) fn count_entries(entries: u64) {
     ENTRIES_READ.with(|read| read.set(read.get() + entries));
 }
 

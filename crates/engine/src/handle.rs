@@ -1858,10 +1858,8 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
         });
     // How many rounds had ended when the owner last let the work on after a pause of its own: Start all after a pause of
     // every work is none.
-    let let_on = decide::lettings_on(&work.records)
-        .into_iter()
+    let let_on = decide::latest_letting_on(&work.records)
         .map(|p| p.at)
-        .max()
         // default: no limit call answered or no let-on means zero rounds counted, a legal count, and a round with no
         // kept return is still under way.
         .map_or(0, |at| {

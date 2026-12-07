@@ -127,20 +127,24 @@ impl Records {
     /// What `read` makes of the places the versions of a datum were written at, in the order they were written, each
     /// once: of a block, each write of it by a person or from outside and each run that finished writing it; of a group
     /// of blocks a cell watches or reads as one, each place that wrote any of them, which is one version of the group.
-    /// Read through the index kept of the records: of one block, its versions as the index keeps them, with no copy; of
-    /// a group, the versions of its blocks put together.
+    /// Read through the index kept of the records: of one block of records not at fault, its versions as the index
+    /// keeps them, each at a place of its own, with no copy; of a group, or of records at fault, where a run may have
+    /// written a block twice or two entries share a place, the versions of its blocks put together, each place once.
+    /// What is read is counted ([`crate::entries_read`]): of one block, each version given; of a group, every version
+    /// of its blocks.
     fn with_places<'b, T>(
         &self,
         datum: impl IntoIterator<Item = &'b BlockId>,
         read: impl FnOnce(Places<'_>) -> T,
     ) -> T {
         let blocks: Vec<&BlockId> = datum.into_iter().collect();
-        self.with_index(|index, _, _| match blocks.as_slice() {
-            [block] => read(Places::One(index.version_places(block, None))),
+        self.with_index(|index, checked, _| match blocks.as_slice() {
+            [block] if checked.result().is_ok() => read(Places::One(index.version_places(block, None))),
             group => {
                 let mut places: Vec<Seq> = (group.iter())
                     .flat_map(|block| index.version_places(block, None).iter().map(|v| v.at))
                     .collect();
+                crate::index::count_entries(places.len() as u64);
                 places.sort();
                 places.dedup();
                 read(Places::Group(places))
@@ -814,13 +818,15 @@ pub(crate) fn told_of<'a>(
 
 /// The places the versions of a datum were written at, in the order they were written, each once ([`Records::number`]):
 /// of one block, its versions as the index kept of the records holds them; of a group of blocks, theirs put together.
+/// Of one block, each version given is counted as read ([`crate::entries_read`]); a group's were counted as they were
+/// put together.
 enum Places<'a> {
     One(&'a [crate::index::VersionAt]),
     Group(Vec<Seq>),
 }
 
 impl Places<'_> {
-    /// How many there are.
+    /// How many there are, which reads none of them.
     fn len(&self) -> usize {
         match self {
             Places::One(versions) => versions.len(),
@@ -831,7 +837,11 @@ impl Places<'_> {
     /// The one at this position.
     fn get(&self, i: usize) -> Option<Seq> {
         match self {
-            Places::One(versions) => versions.get(i).map(|v| v.at),
+            Places::One(versions) => {
+                let found = versions.get(i).map(|v| v.at);
+                crate::index::count_entries(u64::from(found.is_some()));
+                found
+            }
             Places::Group(places) => places.get(i).copied(),
         }
     }
@@ -839,7 +849,11 @@ impl Places<'_> {
     /// The position of this place among them, where it is one.
     fn position(&self, at: Seq) -> Option<usize> {
         let found = match self {
-            Places::One(versions) => versions.binary_search_by_key(&at, |v| v.at),
+            Places::One(versions) => {
+                let found = versions.binary_search_by_key(&at, |v| v.at);
+                crate::index::count_entries(u64::from(found.is_ok()));
+                found
+            }
             Places::Group(places) => places.binary_search(&at),
         };
         // default: a place no version was written at has no position, which is the answer the caller asks for.
