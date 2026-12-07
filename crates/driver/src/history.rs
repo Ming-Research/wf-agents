@@ -3375,7 +3375,10 @@ mod tests {
     }
 
     // One more round reads the entries it adds and no others, however many rounds came before: fails where catching
-    // up reads the starts, rounds, returns, tries or pings of the work again.
+    // up reads the starts, rounds, returns, tries or pings of the work again through the tally. What it counts is what
+    // the tally counts it read; a plain scan of a list of the work, as of the tries or the measures in `work_out`, is
+    // counted by nothing, and this test does not see one until the lists of the work count what is read through them,
+    // as is planned, with a test of every kind of event the engine takes that covers `work_out`.
     #[test]
     fn one_more_round_reads_as_many_entries_on_a_long_history_as_on_a_short_one() {
         let read_for_one_more = |rounds: u64| {

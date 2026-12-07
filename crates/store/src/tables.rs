@@ -1508,9 +1508,10 @@ pub(crate) fn save(
 ) -> Result<bool, Fault> {
     let w = work.0;
     // What the store holds where each table ends is read as the given work was, through the readings of its moves, so
-    // that like is compared with like: the store keeps every name as it was recorded.
+    // that like is compared with like: the store keeps every name as it was recorded. That costs as many readings as
+    // the work's flow has moved, each over what the store holds where its tables end, and not the work's history.
     let mut held = read(db, work, Part::Ends)?;
-    held.read_through(&given.readings);
+    held.read_as(&given.readings);
     let (h, g) = (&held.records, &given.records);
 
     let started = after("started", &h.started, &g.started, |e| e.at)?;
