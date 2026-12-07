@@ -1,7 +1,7 @@
 // The System view's span read again as changes come: at most once a minute, at once where the last read was a minute
 // ago or more, else once a minute after it; at once where the view is shown again or the stream opens again; nothing
-// while the view is hidden, and once as it is shown where something changed meanwhile. Fails where each change reads the
-// span, as every change of any work did, or where a change is left unread.
+// while the view or the page is hidden, and once as both are shown where something changed meanwhile. Fails where
+// each change reads the span, as every change of any work did, or where a change is left unread.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -56,6 +56,21 @@ describe('the span read again as changes come', () => {
     // Shown again with nothing changed meanwhile, it reads nothing.
     p.show(false);
     p.show(true);
+    expect(reads).toHaveLength(1);
+  });
+
+  it('reads nothing, even when asked to at once, while the page is hidden, and once as it is shown again', () => {
+    let seen = true;
+    const reads: number[] = [];
+    const p = new Paced(() => reads.push(Date.now()), SPAN_EVERY_MS, Date.now, () => seen);
+    p.ask();
+    seen = false;
+    vi.advanceTimersByTime(SPAN_EVERY_MS);
+    p.runNow();
+    expect(reads).toHaveLength(0);
+    // Seen again, the page reads what it missed at once, as the view's read of everything does.
+    seen = true;
+    p.runNow();
     expect(reads).toHaveLength(1);
   });
 
