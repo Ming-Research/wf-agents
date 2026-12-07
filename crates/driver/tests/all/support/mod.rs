@@ -850,6 +850,16 @@ impl Storage for Failing {
         self.store.add_slow_step_observation(new, at, said)
     }
 
+    fn add_start_observation(
+        &mut self,
+        new: &store::NewObservation,
+        at: work::Time,
+        work: store::WorkNumber,
+        line: &str,
+    ) -> Result<Option<u64>, store::Fault> {
+        self.store.add_start_observation(new, at, work, line)
+    }
+
     fn add_load_observation(
         &mut self,
         new: &store::NewObservation,

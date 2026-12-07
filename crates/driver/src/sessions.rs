@@ -321,6 +321,63 @@ fn at_limit(
     (!loads).then_some(Why::Limit { context, limit })
 }
 
+/// The share of the installation's number at which a line whose file says `anew_at_limit` begins a new session
+/// ([`Policy::compact_at`]) that a session's first call, what the session begins with, may hold before the engine says
+/// so: one half. A session that begins with half its limit leaves its rounds no more room than it took to begin. It is a
+/// share of the owner's own number, kept here with the rule it serves, and no threshold of a health check.
+pub const BEGUN_FULL: (u64, u64) = (1, 2);
+
+/// A session that began with half or more of its line's limit ([`BEGUN_FULL`]): the line, the session's number, the
+/// tokens of its first call, the characters of the message that call was given, and the limit in tokens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BegunFull {
+    pub line: String,
+    pub session: u32,
+    pub context: u64,
+    pub message: u64,
+    pub limit: u64,
+}
+
+/// Where the round of this number of the run began a session of a line whose file says `anew_at_limit`, and the first
+/// call of its latest try held half or more of the line's limit ([`BEGUN_FULL`]): what the session began with, its
+/// system prompt and its first message. None otherwise, and where the try's measures say no first call. A round began
+/// its session where no round of the line put its message into that session before it began. The work's sessions are
+/// read through its tally, caught up with it.
+pub fn begun_full(
+    flow: &Compiled,
+    (work, tally): (&Work, &Tally),
+    item: &Item,
+    policy: &Policy,
+    run: RunId,
+    number: usize,
+) -> Option<BegunFull> {
+    let line = line_of_run(flow, tally, run)?;
+    if !flow.lines.get(line).is_some_and(|l| l.anew_at_limit) {
+        return None;
+    }
+    // Any cell of the line stands for it: the levels above the item's that a round runs at are the line's.
+    let cell = flow.cells.iter().find(|cell| cell.line.as_deref() == Some(line))?;
+    let limit = (policy.compact_at)(item, cell)?;
+    let measures = tally.measures(work, run, number)?;
+    let context = measures.first_context?;
+    let (part, whole) = BEGUN_FULL;
+    if context.saturating_mul(whole) < limit.saturating_mul(part) {
+        return None;
+    }
+    let began = tally.began_at(run, number)?;
+    // A round that goes on in a session an earlier round put its message into began none.
+    if tally.last_call(work, line, began).is_some() {
+        return None;
+    }
+    Some(BegunFull {
+        line: line.to_string(),
+        session: tally.number_at(line, began),
+        context,
+        message: measures.given,
+        limit,
+    })
+}
+
 /// Whether a session of the line with an id of its own was recorded after the round of this number of the run took its
 /// session: the session the round ran in has ended already.
 #[cfg(test)]

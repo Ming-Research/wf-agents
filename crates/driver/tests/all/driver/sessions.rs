@@ -756,6 +756,83 @@ fn a_line_that_is_not_compacted_begins_a_new_session_at_the_installations_number
     assert_eq!(s.engineer(load, 1), (1, true), "the load begins the new session");
 }
 
+// A session of a line whose file says `anew_at_limit` whose first call held half or more of the installation's number is
+// said in an observation of the engine's own project, with what that call held, the characters of its first message
+// and the limit: once while the latest said of the work and the line is not handled. A round that goes on in a session
+// began none, and is said nothing of. Fails where a session that begins near its limit passes unseen, a round that goes
+// on in one is taken for its start, or one is said again while the last is not handled.
+#[test]
+fn a_session_that_begins_with_half_or_more_of_its_lines_limit_is_said_once_while_not_handled() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    // The round under way's one try says its first call held so many tokens, and the driver is asked what it says of it.
+    let first = |s: &mut S, context: u64| -> usize {
+        let (run, _) = s.round();
+        let measures = Measures {
+            model_calls: 1,
+            first_context: Some(context),
+            given: 1_234,
+            ..Measures::default()
+        };
+        s.on(Event::Measured {
+            run,
+            attempt: 1,
+            measures,
+        });
+        (s.driver)
+            .note_begun_full(Time(s.clock), "wf-agents", s.work)
+            .expect("the driver says it")
+    };
+    // The load begins the line's first session with 260 of the 500 tokens at which the line begins a new one.
+    assert_eq!(first(&mut s, 260), 1);
+    s.hands_in(270, true);
+    // The build goes on in that session, with more: it began none.
+    assert_eq!(first(&mut s, 300), 0);
+    s.hands_in(COMPACT_AT, true);
+    // The load begins a new session as full, while the first said is not handled: nothing more is said.
+    assert_eq!(s.round().1, "load");
+    assert_eq!(first(&mut s, 260), 0);
+    let db = rusqlite::Connection::open(&s.db.path).unwrap();
+    let said: Vec<(String, u64)> = db
+        .prepare(
+            "SELECT o.text, o.engine_work FROM observations o JOIN reported_starts r ON r.observation = o.number \
+             ORDER BY o.number",
+        )
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+    let (text, work) = &said[0];
+    assert_eq!(*work, s.work.0);
+    assert!(
+        text.contains(
+            "held 260 tokens in its first call, half or more of the 500 at which the line begins a new session"
+        ) && text.contains("its first message, of 1234 characters"),
+        "{text}"
+    );
+}
+
+// A session whose first call held under half of the line's limit is said nothing of. Fails where the share is not
+// half.
+#[test]
+fn a_session_that_begins_with_under_half_of_its_lines_limit_is_said_nothing_of() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    let (run, _) = s.round();
+    let measures = Measures {
+        model_calls: 1,
+        first_context: Some(COMPACT_AT / 2 - 1),
+        ..Measures::default()
+    };
+    s.on(Event::Measured {
+        run,
+        attempt: 1,
+        measures,
+    });
+    let said = (s.driver).note_begun_full(Time(s.clock), "wf-agents", s.work);
+    assert_eq!(said.expect("the driver says it"), 0);
+}
+
 // The limit waits while a cell of the line is owed the results of the calls its run asked for: the cell, entered
 // again for them, goes on in the session that holds what it asked, and the line begins a new session once that run has
 // ended. Fails where the limit ends the session of a cell that waits on its calls.

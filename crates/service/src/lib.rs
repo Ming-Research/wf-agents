@@ -762,7 +762,16 @@ impl Service {
                 // A run of the fast workflow that said the seconds of its steps may show a step became slower.
                 let steps = matches!(&event, Event::Timed { reading }
                     if reading.source == work::Source::Fast && !reading.steps.is_empty());
+                // A try's measures may show that the session it began holds much of its line's limit from the start.
+                let measured = matches!(&event, Event::Measured { .. });
                 let mut todos = self.give_event(now, work, event)?;
+                if measured {
+                    let said = (self.driver)
+                        .note_begun_full(now, &self.carriers.engine_project, work)
+                        .map_err(Fault::Driver)?;
+                    // The observations changed, which whoever listens is told as with any the engine adds.
+                    self.observed |= said > 0;
+                }
                 if steps {
                     let said = (self.driver)
                         .note_slow_steps(now, &self.carriers.engine_project, work)

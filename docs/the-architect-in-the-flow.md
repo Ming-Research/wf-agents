@@ -250,6 +250,12 @@ then goes on with what is waiting. The line's file says so (`anew_at_limit`), an
 that line at the limit instead of having the program compact it (decision
 a-session-is-compacted-at-the-installations-number).
 
+What a new session begins with grows with the project: the system prompt holds its rules, constitution and principles,
+and L1 reads the project again. Where the first call of a session of such a line holds half or more of the limit, the
+engine says so in an observation of its own project, reported by the item's project, with the tokens of that call, the
+characters of its first message and the limit, once while the last it said of the work and line is not handled: such a
+session leaves little room for K1's rounds, and each new session pays for its start again.
+
 ### What the architect is given
 
 The system prompt of the architect's line is made as every line's is (`flow/agents/session.toml`): the project's guide,

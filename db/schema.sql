@@ -1108,6 +1108,17 @@ CREATE TABLE reported_loads (
     PRIMARY KEY (observation)
 );
 
+-- What the engine said in an observation of a session that began near its limit: the work and the line, a line whose
+-- file says `anew_at_limit`, of a session whose first call held half or more of the number at which the line begins a
+-- new session, and the observation that said it. The engine adds no second observation of a work and line while the
+-- latest of them is not handled.
+CREATE TABLE reported_starts (
+    work INTEGER NOT NULL REFERENCES works (number),
+    line TEXT NOT NULL,
+    observation INTEGER NOT NULL REFERENCES observations (number),
+    PRIMARY KEY (observation)
+);
+
 -- A merge the engine made of the work's branch: the commit the check before the merge judged (`checked`) and the commit
 -- the merge landed on main (`commit_id`), both whole. Kept only where the two have the same tree, so that what the check
 -- found of the first holds of the second; a merge whose trees differ, or cannot be read, has no row.

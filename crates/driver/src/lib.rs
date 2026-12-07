@@ -430,6 +430,8 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("observed.beside_text", &waits.observed.beside_text),
         ("observed.load_runners", &waits.observed.load_runners),
         ("observed.load_runners_unlisted", &waits.observed.load_runners_unlisted),
+        ("observed.begun_full_title", &waits.observed.begun_full_title),
+        ("observed.begun_full_text", &waits.observed.begun_full_text),
         ("paused.cache_miss_fault", &waits.paused.cache_miss_fault),
         ("paused.cache_miss_unknown", &waits.paused.cache_miss_unknown),
         ("paused.batch_owner", &waits.paused.batch_owner),
@@ -4390,6 +4392,68 @@ impl Driver {
             engine_work: None,
         };
         match self.store.add_load_observation(&new, now, machine, kind) {
+            Ok(added) => {
+                if let Some(number) = added {
+                    self.engine_observed(&new, number);
+                }
+                Ok(usize::from(added.is_some()))
+            }
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                Err(fault)
+            }
+        }
+    }
+
+    /// Says, in an observation of the engine's own project reported by the project of the work's item, that the session
+    /// the work's latest measured try began holds half or more of its line's limit from its first call
+    /// ([`sessions::begun_full`]), once while the latest said of the work and line is not handled. Gives how many it
+    /// said. Where the store fails, the driver stops.
+    pub fn note_begun_full(&mut self, now: Time, engine_project: &str, work: WorkNumber) -> Result<usize, Fault> {
+        let (Some(policy), Some(held)) = (&self.policy, self.works.get(&work)) else {
+            return Ok(0);
+        };
+        let Some(last) = held.work.measured.last() else {
+            return Ok(0);
+        };
+        let tally = (&held.work, &held.tally);
+        let Some(full) = sessions::begun_full(&held.flow, tally, &held.item, policy, last.run, last.round) else {
+            return Ok(0);
+        };
+        let words = &held.flow.waits.observed;
+        let (work_said, session, context, message, limit) = (
+            work.to_string(),
+            full.session.to_string(),
+            full.context.to_string(),
+            full.message.to_string(),
+            full.limit.to_string(),
+        );
+        let slots = [
+            ("work", work_said.as_str()),
+            ("line", full.line.as_str()),
+            ("session", session.as_str()),
+            ("context", context.as_str()),
+            ("message", message.as_str()),
+            ("limit", limit.as_str()),
+        ];
+        let (title, text) = (
+            flow::agents::fill(&words.begun_full_title, &slots),
+            flow::agents::fill(&words.begun_full_text, &slots),
+        );
+        // An item kept before items had projects names none.
+        // default: no other project is known to have reported it, and the engine's own, which it is of, says no more
+        // than is known.
+        let reported_by = (held.item.project.clone()).unwrap_or_else(|| engine_project.to_string());
+        let new = NewObservation {
+            text,
+            title: Some(title),
+            tags: Vec::new(),
+            project: engine_project.to_string(),
+            reported_by,
+            engine_work: Some(work),
+        };
+        match self.store.add_start_observation(&new, now, work, &full.line) {
             Ok(added) => {
                 if let Some(number) = added {
                     self.engine_observed(&new, number);

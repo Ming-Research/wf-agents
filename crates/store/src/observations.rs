@@ -284,6 +284,53 @@ struct Row {
 const ENGINE_OBSERVATION: &str = "(engine_work IS NOT NULL OR number IN (SELECT observation FROM reported_slow_steps) \
      OR number IN (SELECT observation FROM reported_loads))";
 
+/// Adds the observation with its tags, unless `latest`, the latest observation said of the same thing, is not handled yet:
+/// not deleted, and not taken in by an item that is not cancelled. Gives its number, or none where `latest` stands.
+fn insert_unless_standing(
+    db: &Connection,
+    new: &NewObservation,
+    at: Time,
+    latest: Option<u64>,
+) -> Result<Option<u64>, Fault> {
+    if let Some(latest) = latest {
+        let handled = match standing_of(db, latest)? {
+            // An observation that was deleted stands no more: it is not waiting for anyone.
+            Some((standing, _)) if !standing.deleted => match standing.taken_in_by {
+                Some(item) => !cancelled_items(db)?.contains(&item.0),
+                None => false,
+            },
+            _ => true,
+        };
+        if !handled {
+            return Ok(None);
+        }
+    }
+    db.execute(
+        "INSERT INTO observations (text, project, reported_by, added_at, title, engine_work)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            new.text,
+            new.project,
+            new.reported_by,
+            at.0,
+            new.title,
+            new.engine_work.map(|work| work.0)
+        ],
+    )?;
+    let number = u64::try_from(db.last_insert_rowid()).map_err(|e| Fault::Value {
+        table: "observations",
+        message: e.to_string(),
+    })?;
+    let tags: BTreeSet<&String> = new.tags.iter().collect();
+    for tag in tags {
+        db.execute(
+            "INSERT INTO observation_tagged (observation, tag) VALUES (?1, ?2)",
+            params![number, tag],
+        )?;
+    }
+    Ok(Some(number))
+}
+
 impl Observations {
     /// Opens the store's file for the observations. The file is the store's: one whose migrations done are not the
     /// program's is refused.
@@ -697,45 +744,41 @@ impl Observations {
                 |row| row.get(0),
             )
             .optional()?;
-        if let Some(latest) = latest {
-            let handled = match standing_of(db, latest)? {
-                // An observation that was deleted stands no more: it is not waiting for anyone.
-                Some((standing, _)) if !standing.deleted => match standing.taken_in_by {
-                    Some(item) => !cancelled_items(db)?.contains(&item.0),
-                    None => false,
-                },
-                _ => true,
-            };
-            if !handled {
-                return Ok(None);
-            }
-        }
-        db.execute(
-            "INSERT INTO observations (text, project, reported_by, added_at, title, engine_work)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                new.text,
-                new.project,
-                new.reported_by,
-                at.0,
-                new.title,
-                new.engine_work.map(|work| work.0)
-            ],
-        )?;
-        let number = u64::try_from(db.last_insert_rowid()).map_err(|e| Fault::Value {
-            table: "observations",
-            message: e.to_string(),
-        })?;
-        let tags: BTreeSet<&String> = new.tags.iter().collect();
-        for tag in tags {
-            db.execute(
-                "INSERT INTO observation_tagged (observation, tag) VALUES (?1, ?2)",
-                params![number, tag],
-            )?;
-        }
+        let Some(number) = insert_unless_standing(db, new, at, latest)? else {
+            return Ok(None);
+        };
         db.execute(
             "INSERT INTO reported_loads (machine, kind, observation) VALUES (?1, ?2, ?3)",
             params![machine, kind, number],
+        )?;
+        Ok(Some(number))
+    }
+
+    /// Adds an observation that says a session of the work's line began near its limit, and, in the same transaction of
+    /// the caller's, that it was said, unless the latest observation kept for this work and line is not handled yet: the
+    /// engine says it once while whoever plans the work has not taken it in. Gives the observation's number, or none
+    /// where that one stands.
+    pub(crate) fn insert_starting(
+        db: &Connection,
+        new: &NewObservation,
+        at: Time,
+        work: WorkNumber,
+        line: &str,
+    ) -> Result<Option<u64>, Fault> {
+        let latest: Option<u64> = db
+            .query_row(
+                "SELECT observation FROM reported_starts WHERE work = ?1 AND line = ?2
+                 ORDER BY observation DESC LIMIT 1",
+                params![work.0, line],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(number) = insert_unless_standing(db, new, at, latest)? else {
+            return Ok(None);
+        };
+        db.execute(
+            "INSERT INTO reported_starts (work, line, observation) VALUES (?1, ?2, ?3)",
+            params![work.0, line, number],
         )?;
         Ok(Some(number))
     }
