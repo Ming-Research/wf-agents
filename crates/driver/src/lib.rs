@@ -4597,7 +4597,7 @@ impl Driver {
     /// The versions of these blocks of the work of this number, as [`Driver::versions_of`] gives them of every block,
     /// read from these blocks alone: what a page that shows some of a work's blocks reads. None for a work the driver
     /// does not hold.
-    pub fn versions_in(
+    pub fn versions_of_blocks(
         &self,
         number: WorkNumber,
         blocks: &[decide::BlockId],
@@ -4605,8 +4605,8 @@ impl Driver {
         let kept = self.work(number)?;
         Some(match kept.on.end() {
             // A work no flow decides now has ended: its blocks' versions are read from its records alone.
-            Some(_) => decide::versions_in(&kept.work.records, blocks),
-            None => decide::ruled_versions_in(&kept.flow.flow, &kept.work.records, blocks),
+            Some(_) => decide::versions_of_blocks(&kept.work.records, blocks),
+            None => decide::ruled_versions_of_blocks(&kept.flow.flow, &kept.work.records, blocks),
         })
     }
 

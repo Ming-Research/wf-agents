@@ -177,12 +177,7 @@ pub fn seen_by(flow: &Flow, records: &Records, cell: &CellId, blocks: &[&BlockId
             c.runs_on.iter().map(|block| input(&walk, cell, block)).collect()
         });
         let ruled = |block: &BlockId, v: &Raw<'_>| walk.ruled(block, v);
-        let of_blocks = (blocks.iter())
-            .filter_map(|block| {
-                let b = walk.ix().block(block)?;
-                Some(((*block).clone(), shown_of(&walk.meanings, block, b, &ruled)))
-            })
-            .collect();
+        let of_blocks = shown_of_blocks(&walk.meanings, blocks.iter().copied(), &ruled);
         let seen = Seen {
             runs_on,
             blocks: of_blocks,
@@ -224,32 +219,38 @@ pub fn ruled_versions(flow: &Flow, records: &Records) -> BTreeMap<BlockId, Vec<V
 /// The versions of these blocks as the walk reads them by the flow, each judge's point the owner ruled on marked, as
 /// [`ruled_versions`] gives them of every block, read through the records' index from these blocks' versions alone:
 /// what a page that shows some of a work's blocks reads. A block with no version is left out, as there.
-pub fn ruled_versions_in(flow: &Flow, records: &Records, blocks: &[BlockId]) -> BTreeMap<BlockId, Vec<VersionView>> {
+pub fn ruled_versions_of_blocks(
+    flow: &Flow,
+    records: &Records,
+    blocks: &[BlockId],
+) -> BTreeMap<BlockId, Vec<VersionView>> {
     records.with_index(|index, _, _| {
         let walk = Walk::new(flow, Indexed::new(records, index));
-        (blocks.iter())
-            .filter_map(|block| {
-                let b = walk.ix().block(block)?;
-                Some((
-                    block.clone(),
-                    shown_of(&walk.meanings, block, b, &|block, v| walk.ruled(block, v)),
-                ))
-            })
-            .collect()
+        shown_of_blocks(&walk.meanings, blocks, &|block, v| walk.ruled(block, v))
     })
 }
 
 /// The versions of these blocks read from the records alone, with no flow, as [`versions`] gives them of every block.
-pub fn versions_in(records: &Records, blocks: &[BlockId]) -> BTreeMap<BlockId, Vec<VersionView>> {
+pub fn versions_of_blocks(records: &Records, blocks: &[BlockId]) -> BTreeMap<BlockId, Vec<VersionView>> {
     records.with_index(|index, _, _| {
         let meanings = Meanings::new(Indexed::new(records, index), None);
-        (blocks.iter())
-            .filter_map(|block| {
-                let b = meanings.ix.block(block)?;
-                Some((block.clone(), shown_of(&meanings, block, b, &|_, _| false)))
-            })
-            .collect()
+        shown_of_blocks(&meanings, blocks, &|_, _| false)
     })
+}
+
+/// Every version of each of these blocks that has one, with the meaning each has, for whoever shows them; `ruled` says
+/// which are a judge's points the owner ruled on.
+fn shown_of_blocks<'b>(
+    meanings: &Meanings<'_>,
+    blocks: impl IntoIterator<Item = &'b BlockId>,
+    ruled: &impl Fn(&BlockId, &Raw<'_>) -> bool,
+) -> BTreeMap<BlockId, Vec<VersionView>> {
+    (blocks.into_iter())
+        .filter_map(|block| {
+            let b = meanings.ix.block(block)?;
+            Some((block.clone(), shown_of(meanings, block, b, ruled)))
+        })
+        .collect()
 }
 
 /// Every version of every block, with the meaning each has, for whoever shows them; `ruled` says which are a judge's
