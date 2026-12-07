@@ -10,7 +10,7 @@
 //
 // It reads the items as `works-api.ts` gives them, each with its main dependent as the engine's store keeps it.
 
-import type { CellNow, Held, Item, Items, Now, Pauser, Region, StateOf, Summary, Wait } from '../works-api';
+import type { CellNow, Held, Item, Items, Lately, Now, Pauser, Region, StateOf, Summary, Wait } from '../works-api';
 import { mocksShown } from '../mock-data';
 import { aheadOf, waitsOf } from '../works/waiting';
 import { stateOf } from '../works/words';
@@ -53,6 +53,9 @@ export type ShownWork = {
   held: Held | null;
   /// The lines it added and removed, none where it changed none (`linesOf`).
   lines: Lines | null;
+  /// Of a work whose flow never ends, as a project's architect's: what it spent over the last 24 hours, against what it
+  /// usually spends in 24 hours (`Summary.lately`), which the project's root card writes. None of any other work.
+  lately?: Lately | null;
 };
 
 /// The lines a work added and removed, and in how many files.
@@ -91,7 +94,8 @@ export type Shown = {
   /// changed none, or the card draws the work, whose own `lines` say them.
   endedLines?: Lines | null;
   /// How long its work has gone on, which its card writes; none of an item with no work of its own, of a work that has
-  /// run no round, and of one whose rounds the engine does not read.
+  /// run no round, of one whose rounds the engine does not read, and of a work whose flow never ends, whose card writes
+  /// its spend over the last 24 hours in its place.
   went?: Went | null;
   /// How many things its work waits on the owner for, as the engine's one list of it counts them.
   asks: number;
@@ -384,10 +388,14 @@ export function shownTree(
               // default: `held` is an optional wire field: none when absent.
               held: w.held ?? null,
               lines: linesOf(w),
+              // default: `lately` is an optional wire field, given only of a work whose flow never ends: none when absent.
+              lately: w.lately ?? null,
             }
           : null,
       endedLines: w !== undefined && !drawn(w) ? linesOf(w) : null,
-      went: w !== undefined && !deliverable && !w.delivers ? wentOf(w) : null,
+      // A work whose flow never ends, which the engine gives a spend over the last 24 hours of, goes on for good: how long
+      // it has gone on tells nothing, and its card writes that spend in its place.
+      went: w !== undefined && !deliverable && !w.delivers && w.lately == null ? wentOf(w) : null,
       children: [...children, ...shadows],
       fold:
         children.length + shadows.length === 0 ? null : foldOf(standing(id), children, shadows.length, folds.get(id)),

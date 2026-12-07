@@ -741,6 +741,35 @@ describe('the tree', () => {
     expect([scene.drawnTags(7), scene.drawnMap().unread]).toEqual([[], []]);
   });
 
+  it("writes on a project's root card what its architect spent over the last 24 hours in place of how long it has gone on, in the warning colour only where far above what it usually spends", () => {
+    const line = { value: 2_000_000, samples: 20, scope: 'days' as const };
+    // A root's work carries no age, as the console's tree gives it none: its card writes its spend in its place.
+    const root = (id: number, usdMicros: number, past: boolean, judged: boolean, unpriced = false): Shown => ({
+      ...worked(id, {
+        ...running(id),
+        lately: { usdMicros, unpriced, line: judged ? line : null, past, days: 28, least: 19 },
+      }),
+      went: null,
+    });
+    const other = (id: number): Shown => ({ ...worked(id, running(id)), went: { ms: 60_000, since: null } });
+    scene.show([root(1, 1_500_000, false, true), root(2, 9_000_000, true, true), root(3, 9_000_000, false, false), other(4)]);
+    settle(scene);
+    expect([1, 2, 3, 4].map((id) => scene.drawnLately(id))).toEqual([
+      { text: '$1.50', past: false },
+      { text: '$9.00', past: true },
+      { text: '$9.00', past: false },
+      null,
+    ]);
+    expect([1, 2, 3, 4].map((id) => scene.drawnAge(id))).toEqual([null, null, null, { text: '1m', muted: false }]);
+    // The amount alone changes: the card is drawn again with it, and a cost not known is marked on the card itself.
+    scene.show([root(1, 2_750_000, false, true), root(2, 9_000_000, true, true, true), root(3, 9_000_000, false, false), other(4)]);
+    settle(scene);
+    expect([1, 2].map((id) => scene.drawnLately(id))).toEqual([
+      { text: '$2.75', past: false },
+      { text: '$9.00 and more', past: true },
+    ]);
+  });
+
   it('writes on a card how long its work has gone on, counting on only while a round is under way, muted once it ended', () => {
     const hour = 60 * 60 * 1000;
     const ended = (id: number, standing: 'done' | 'cancelled', ms: number): Shown => ({

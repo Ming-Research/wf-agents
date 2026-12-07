@@ -137,8 +137,10 @@ impl Crossing {
             Scope::Flow => &words.scope.flow,
             Scope::Works => &words.scope.works,
             Scope::Line => &words.scope.line,
-            // The guard judges an agent's round, whose lines come from rounds, never from the calls of a tool.
+            // The guard judges an agent's round, whose lines come from rounds, never from the calls of a tool or from a
+            // work's days.
             Scope::Tool => unreachable!("the run guard judges no line of a tool's calls"),
+            Scope::Days => unreachable!("the run guard judges no line of a work's days"),
         };
         let from = fill(
             &words.from,

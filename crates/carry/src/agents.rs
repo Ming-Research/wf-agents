@@ -1718,21 +1718,31 @@ impl Inner {
 
     /// Why the work is to wait for the owner as the round ends, where it does: the round took it over its budget, what
     /// some of its spend cost is not known, or its spend or time since it last waited for the owner is past what the
-    /// flow's other works explain; each that holds.
+    /// flow's other works explain; each that holds. A work whose flow never ends waits for none of them (decision
+    /// a-work-that-never-ends-is-held-to-no-budget): each counts over a life that has no end, and the work's project's
+    /// root card shows what it spent over the last 24 hours instead.
     fn to_wait(&self, round: &Round, spent: &Spent) -> Option<String> {
-        let reasons: Vec<String> = [self.over_budget(round, spent), self.unpriced(round, spent)]
-            .into_iter()
-            .chain(self.past_history(round, spent))
-            .flatten()
-            .collect();
+        if round.flow.flow.ending().is_empty() {
+            return None;
+        }
+        let (spent_past, time_past) = self.past_history(round, spent);
+        let reasons: Vec<String> = [
+            self.over_budget(round, spent),
+            self.unpriced(round, spent),
+            spent_past,
+            time_past,
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         // Two reasons are joined in the words beside the flows.
         (!reasons.is_empty()).then(|| reasons.join(&round.flow.waits.paused.between))
     }
 
     /// Why the work is to wait for the owner, where what it has spent, or the time its rounds have taken, since it
     /// started or was last let on after the engine paused it, this round with them, is past the line the flow's other
-    /// works give (principle `judged-by-own-history`): each where it is.
-    fn past_history(&self, round: &Round, spent: &Spent) -> Vec<Option<String>> {
+    /// works give (principle `judged-by-own-history`): what it spent, then the time, each where it is.
+    fn past_history(&self, round: &Round, spent: &Spent) -> (Option<String>, Option<String>) {
         let work = &round.kept;
         let since = stretch(work);
         let ended = |at: decide::Seq| at > since;
@@ -1770,7 +1780,7 @@ impl Inner {
         // default: the words are the project's; a work whose project the settings no longer have says nothing of its
         // history.
         let Ok(of) = crate::projects::of(&self.projects, &round.item) else {
-            return Vec::new();
+            return (None, None);
         };
         let words = &of.beside.cost.work;
         let since_words = match since {
@@ -1800,7 +1810,7 @@ impl Inner {
                 .filter(|line| ms as f64 > line.value)
                 .map(|line| told(&words.time, ms as f64, line, Unit::Minutes)),
         };
-        vec![spent_past, time_past]
+        (spent_past, time_past)
     }
 
     /// Why the work is to wait for the owner, where what some of what it spent since it started, or was last let on
@@ -6268,6 +6278,85 @@ mod tests {
         assert!(said.contains("7.00"), "{said}");
     }
 
+    // A work whose flow never ends waits for nothing of its spend or its time as its round ends: not over its budget,
+    // not for a cost not known, and not for a spend or a time past the lines of its flow's other works, each of which
+    // makes a work of the engineer's flow wait. Seven checks on a carrier with no program run: a few milliseconds.
+    #[test]
+    fn a_work_whose_flow_never_ends_waits_for_nothing_of_its_spend_or_its_time() {
+        let line = |value: f64| driver::history::Line {
+            value,
+            samples: 3,
+            scope: driver::history::Scope::Works,
+        };
+        let lines = driver::history::Lines {
+            work_spent: Some(line(500_000.0)),
+            ..Default::default()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (agents, round) = given_round_of(dir.path(), Work::default(), lines);
+        let costly = Spent {
+            took: Took {
+                usd_micros: 9_000_000,
+                ..Took::NOTHING
+            },
+            ..Spent::NOTHING
+        };
+        assert!(
+            agents.inner.to_wait(&round, &costly).is_some(),
+            "over its budget and its flow's line"
+        );
+        assert!(
+            agents.inner.to_wait(&round, &Spent::not_known()).is_some(),
+            "a cost not known"
+        );
+        // The same round on a flow none of whose cells ends a work.
+        let mut endless = (*round.flow).clone();
+        endless.flow = decide::Flow::new(vec![decide::Cell::new("keep")], Default::default(), Default::default())
+            .expect("a flow of one cell");
+        assert!(endless.flow.ending().is_empty(), "no cell of it ends a work");
+        let round = Round {
+            flow: Arc::new(endless),
+            ..round
+        };
+        assert_eq!(agents.inner.to_wait(&round, &costly), None);
+        assert_eq!(agents.inner.to_wait(&round, &Spent::not_known()), None);
+        // A round of it under way past the line of time its flow's other works give, of a millisecond.
+        let mut kept = Work::default();
+        kept.records.started.push(decide::Started {
+            run: round.run,
+            cell: decide::CellId::from("keep"),
+            at: Seq(1),
+            because: Vec::new(),
+            basis: Default::default(),
+        });
+        kept.records.rounds.push(decide::Round {
+            run: round.run,
+            at: Seq(2),
+        });
+        kept.moments.push(work::Moment {
+            from: Seq(1),
+            at: work::Time(1),
+            launch: None,
+        });
+        let long = Round {
+            kept: Arc::new(kept),
+            lines: driver::history::Lines {
+                work_time: Some(line(1.0)),
+                ..Default::default()
+            },
+            ..round
+        };
+        assert_eq!(agents.inner.to_wait(&long, &Spent::NOTHING), None);
+        let engineer = Round {
+            flow: given_round_of(dir.path(), Work::default(), Default::default()).1.flow,
+            ..long
+        };
+        assert!(
+            agents.inner.to_wait(&engineer, &Spent::NOTHING).is_some(),
+            "a round of the engineer's flow past the line of time waits"
+        );
+    }
+
     // What the work spent on forks since the engine last paused it and the owner let it on counts against the line of
     // what the flow's other works spent, as a keep-warm ping's spend does, and what it spent on forks before that does
     // not. One round of $1 against a line of $2.50: alone it is under it; with $3 of forks after the letting-on it is
@@ -6308,11 +6397,11 @@ mod tests {
             };
             agents.inner.past_history(&round, &spent)
         };
-        assert_eq!(past(&[]), [None, None]);
-        assert_eq!(past(&[3]), [None, None], "a fork before the letting-on is not since it");
+        assert_eq!(past(&[]), (None, None));
+        assert_eq!(past(&[3]), (None, None), "a fork before the letting-on is not since it");
         let over = past(&[8]);
-        assert!(over[0].as_deref().is_some_and(|said| said.contains("4.00")), "{over:?}");
-        assert_eq!(over[1], None);
+        assert!(over.0.as_deref().is_some_and(|said| said.contains("4.00")), "{over:?}");
+        assert_eq!(over.1, None);
     }
 
     /// A line of a stream: the program's first, which says it took its message in.
@@ -6731,12 +6820,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (agents, round) = given_round_where(dir.path(), timed(), judged, Ok(()), Arc::new(Broken));
         let past = agents.inner.past_history(&round, &Spent::NOTHING);
-        let said = past[1].as_deref().expect("the time is not known");
+        let said = past.1.as_deref().expect("the time is not known");
         assert!(said.contains("the clock is set before 1970"), "{said}");
         // No line of time judges the work: no time to tell.
         let dir = tempfile::tempdir().unwrap();
         let (agents, round) = given_round_where(dir.path(), timed(), Default::default(), Ok(()), Arc::new(Broken));
-        assert_eq!(agents.inner.past_history(&round, &Spent::NOTHING), [None, None]);
+        assert_eq!(agents.inner.past_history(&round, &Spent::NOTHING), (None, None));
     }
 
     // A stream kept before the start of each call was kept with it says what the calls cost and not their prompts: no

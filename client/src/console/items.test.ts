@@ -704,8 +704,16 @@ describe('what a card shows of an item', () => {
     expect(shown[0].work).toBeNull();
     const w = shown[0].children[0];
     expect(w.asks).toBe(3);
-    expect(w.work).toMatchObject({ number: 20, usdMicros: 1_500_000 });
+    expect(w.work).toMatchObject({ number: 20, usdMicros: 1_500_000, lately: null });
     expect(w.work?.cells.map((c) => c.state)).toEqual(['done', 'resting', 'notYet']);
+  });
+
+  it("carries what a work whose flow never ends spent over the last 24 hours, as the engine gives it of it alone", () => {
+    const lately = { usdMicros: 2_500_000, unpriced: false, line: null, past: false, days: 3, least: 19 };
+    const endless: Item = { ...item(1, 'open'), work: { ...work(1, NOW.open, ['done', 'resting', 'notYet']), lately } };
+    const [shown] = markedTree({ items: [endless] });
+    expect(shown.work?.lately).toEqual(lately);
+    expect(shown.went).toBeNull();
   });
 
   it("draws an item whose work's flow delivers, as the engine says, as a deliverable with no row of its work", () => {

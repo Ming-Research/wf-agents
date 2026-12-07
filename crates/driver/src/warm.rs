@@ -118,7 +118,12 @@ pub fn of_records(
     };
     let decision = decide(&flow.flow, &work.records);
     let stopped = work.records.stopped().is_some();
-    if stopped || matches!(decision, Decision::Ended(_) | Decision::Fault(_)) || over_budget(work, warm, spent) {
+    // A work whose flow never ends is held to no budget (decision a-work-that-never-ends-is-held-to-no-budget).
+    let budgeted = !flow.flow.ending().is_empty();
+    if stopped
+        || matches!(decision, Decision::Ended(_) | Decision::Fault(_))
+        || (budgeted && over_budget(work, warm, spent))
+    {
         return Vec::new();
     }
     let back = coming_back(flow, work, &decision);

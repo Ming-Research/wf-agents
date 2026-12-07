@@ -105,6 +105,8 @@ pub enum Scope {
     Line,
     /// The calls of the tool.
     Tool,
+    /// The work's own past days ([`Lately`]).
+    Days,
 }
 
 /// A line, with how many values gave it and from where.
@@ -321,6 +323,50 @@ struct SessionContexts {
     pings: Vec<(decide::Seq, u64)>,
 }
 
+/// How long a day is, in milliseconds: the stretch the 24-hour spend of a work is read over ([`Tally::lately`]).
+pub const DAY_MS: u64 = 86_400_000;
+
+/// How many of a work's own past days what it usually spends in a day is judged from, the latest first: four weeks, so
+/// that the reading stays bounded however long the work lives, holds four of each weekday, and leaves nine days over the
+/// [`HISTORY_SAMPLES`] a line needs.
+pub const PAST_DAYS: u64 = 28;
+
+/// What a call of a work cost, with when it ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Spend {
+    /// When it ended, in milliseconds since 1970.
+    ended: u64,
+    usd_micros: u64,
+    /// Whether some of its cost is not known.
+    unpriced: bool,
+}
+
+/// What a work spent over the last 24 hours, against what it usually spends in 24 hours ([`Tally::lately`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lately {
+    /// In millionths of a dollar.
+    pub usd_micros: u64,
+    /// Whether some of it is not known: it cost more, by an amount not known.
+    pub unpriced: bool,
+    /// The line of what it spent over each of its own past days; none where too few days give one, where they give
+    /// none above nothing, or where nothing judges it.
+    pub line: Option<Line>,
+    /// How many of its own past days it was judged from: whole days since it was added, at most [`PAST_DAYS`].
+    pub days: usize,
+    /// How many past days a line needs, as the policy says; none where no policy judges it.
+    pub least: Option<usize>,
+    /// The next time at which what this says may change with nothing recorded: a spend leaves the last 24 hours or one
+    /// of the past days, or one more past day becomes whole. None where nothing of it will change so.
+    pub until: Option<work::Time>,
+}
+
+impl Lately {
+    /// Whether it is far above what the work usually spends in 24 hours: past the line of its own past days.
+    pub fn past(&self) -> bool {
+        self.line.is_some_and(|line| self.usd_micros as f64 > line.value)
+    }
+}
+
 /// What the rounds of one work come to, as far as its records were read ([`Tally::catch_up`]): its rounds that are
 /// history ([`Sample`]), its rounds that came back of an act ([`ActRound`]), what it spent in all and how long its rounds
 /// took in all ([`totals`]), and whether a cost of it is not known. A round is worked out once, when both its beginning
@@ -373,6 +419,10 @@ pub struct Tally {
     ms: u64,
     /// Whether a cost of it is not known.
     unpriced: bool,
+    /// What each of its rounds that came back, keep-warm pings and forks cost, with when it ended and whether some of
+    /// its cost is not known, in the order of those times: what it spent in a stretch of time is read from here
+    /// ([`Tally::lately`]).
+    spends: Vec<Spend>,
 }
 
 impl Tally {
@@ -430,6 +480,47 @@ impl Tally {
     /// [`Tally::totals`] gives of it is then no more than what is known of it.
     pub fn unpriced(&self) -> bool {
         self.unpriced
+    }
+
+    /// What the work spent over the 24 hours to `now`, and the line of what it spent over each of its own past 24
+    /// hours before them, back [`PAST_DAYS`], each a whole day since it was added (`since`), from at least `least` of
+    /// them ([`judged`], their values standing for their own scale and for the whole): none where there are fewer, where
+    /// they give no line above nothing, or where `least` is none, as with no policy. With the next time it may change
+    /// with nothing recorded. Read by halving, from the spends of those days alone.
+    pub fn lately(&self, now: work::Time, since: work::Time, least: Option<usize>) -> Lately {
+        // What was spent over the stretch after `from` to `to`, and whether some of it is not known.
+        let within = |from: u64, to: u64| -> (u64, bool) {
+            let first = self.spends.partition_point(|spend| spend.ended <= from);
+            let end = self.spends.partition_point(|spend| spend.ended <= to);
+            (self.spends[first..end].iter()).fold((0, false), |(usd, unpriced), spend| {
+                (usd + spend.usd_micros, unpriced || spend.unpriced)
+            })
+        };
+        let (usd_micros, unpriced) = within(now.0.saturating_sub(DAY_MS), now.0);
+        let past: Vec<f64> = (1..=PAST_DAYS)
+            .map(|k| (now.0.saturating_sub((k + 1) * DAY_MS), now.0.saturating_sub(k * DAY_MS)))
+            .filter(|&(from, _)| from >= since.0 && from > 0)
+            .map(|(from, to)| within(from, to).0 as f64)
+            .collect();
+        // The next time a spend crosses the edge of a day, the last 24 hours' or a past day's, which is when it leaves
+        // the day it stood in: an edge `j` days back reaches the first spend after it in `j` days less what is between.
+        let crossing = (1..=PAST_DAYS + 1).filter_map(|j| {
+            let edge = now.0.checked_sub(j * DAY_MS)?;
+            let next = self.spends.partition_point(|spend| spend.ended <= edge);
+            self.spends.get(next).map(|spend| spend.ended + j * DAY_MS)
+        });
+        // The next time one more of its past days becomes whole, while fewer than [`PAST_DAYS`] are.
+        let whole = ((past.len() as u64 + 2) * DAY_MS).checked_add(since.0);
+        let whole = whole.filter(|at| *at > now.0 && past.len() < PAST_DAYS as usize);
+        let until = crossing.chain(whole).min().map(work::Time);
+        Lately {
+            usd_micros,
+            unpriced,
+            line: least.and_then(|least| judged(&past, &past, least, Scope::Days, Scope::Days)),
+            days: past.len(),
+            least,
+            until,
+        }
     }
 
     /// Whether each list the tally read goes on from where it was read.
@@ -516,6 +607,7 @@ impl Tally {
             if let Some(spent) = work.spent.get(&(ended.run, number)) {
                 self.spent += spent.took.usd_micros;
                 self.unpriced |= spent.took.unpriced;
+                keep_spend(&mut self.spends, work.time_of(ended.at), &spent.took);
             }
             if let Some(&(i, _)) = self.began.get(&ended.run).and_then(|began| began.get(number - 1)) {
                 complete.push((i, ended.run, number));
@@ -545,6 +637,7 @@ impl Tally {
         for ping in pinged {
             self.spent += ping.spent.took.usd_micros;
             self.unpriced |= ping.spent.took.unpriced;
+            keep_spend(&mut self.spends, work.time_of(ping.at), &ping.spent.took);
             if let Some(context) = ping.spent.context_tokens {
                 let pings = &mut self
                     .contexts
@@ -560,6 +653,7 @@ impl Tally {
         for fork in forked {
             self.spent += fork.took.usd_micros;
             self.unpriced |= fork.took.unpriced;
+            keep_spend(&mut self.spends, work.time_of(fork.at), &fork.took);
         }
         for (i, run, number) in complete {
             self.work_out(work, (i, run, number), line_of, now, model_of);
@@ -711,6 +805,22 @@ impl Tally {
         let ping = contexts.pings[..pinged_before].last().copied();
         round.max(ping).map(|(_, context)| context)
     }
+}
+
+/// Keeps what a call cost, at the time it ended, in the order of the times: one whose time the records do not tell
+/// is in no stretch of time.
+fn keep_spend(spends: &mut Vec<Spend>, ended: Option<work::Time>, took: &work::Took) {
+    let Some(ended) = ended else {
+        // default: a spend with no time is counted in the work's whole spend alone, in no stretch of time.
+        return;
+    };
+    let spend = Spend {
+        ended: ended.0,
+        usd_micros: took.usd_micros,
+        unpriced: took.unpriced,
+    };
+    let at = spends.partition_point(|was| was.ended <= spend.ended);
+    spends.insert(at, spend);
 }
 
 /// A row of runs of a cell that each asked for calls and dealt with nothing, ended by a run that was not such a run:
@@ -1505,6 +1615,120 @@ mod tests {
         assert_eq!(build.added.expect("the flow's line").scope, Scope::Flow);
     }
 
+    /// What each of the work's rounds that came back, keep-warm pings and forks cost, with when it ended, read from the
+    /// whole of its records, in the order of their times and costs: what the tally's spends are held to.
+    fn spends_read(work: &Work) -> Vec<Spend> {
+        let mut all = Vec::new();
+        let mut add = |ended: Option<work::Time>, took: &Took| {
+            if let Some(ended) = ended {
+                all.push(Spend {
+                    ended: ended.0,
+                    usd_micros: took.usd_micros,
+                    unpriced: took.unpriced,
+                });
+            }
+        };
+        let mut returns: BTreeMap<RunId, usize> = BTreeMap::new();
+        for ended in &work.records.returned {
+            let number = returns.entry(ended.run).or_default();
+            *number += 1;
+            if let Some(spent) = work.spent.get(&(ended.run, *number)) {
+                add(work.time_of(ended.at), &spent.took);
+            }
+        }
+        for ping in &work.pinged {
+            add(work.time_of(ping.at), &ping.spent.took);
+        }
+        for fork in &work.forked {
+            add(work.time_of(fork.at), &fork.took);
+        }
+        all.sort_by_key(|spend| (spend.ended, spend.usd_micros, spend.unpriced));
+        all
+    }
+
+    // What a work spent over the last 24 hours is read from the spends of those hours alone, and judged by the line of
+    // its own past days, back four weeks, each a whole day since the work was added: fails where a spend at a day's edge
+    // is counted in both days, a day before the work was added is judged by, or too few days give a line.
+    #[test]
+    fn what_a_work_spent_over_the_last_24_hours_is_judged_by_its_own_past_days() {
+        let now = work::Time(100 * DAY_MS);
+        let took = |usd_micros: u64, unpriced: bool| Took {
+            usd_micros,
+            unpriced,
+            ..Took::NOTHING
+        };
+        let mut tally = Tally::default();
+        // A dollar in the middle of each of the forty days before the last 24 hours, and two dollars in them.
+        for k in 1..=40 {
+            keep_spend(
+                &mut tally.spends,
+                Some(work::Time(now.0 - k * DAY_MS - DAY_MS / 2)),
+                &took(1_000_000, false),
+            );
+        }
+        keep_spend(
+            &mut tally.spends,
+            Some(work::Time(now.0 - DAY_MS / 2)),
+            &took(2_000_000, false),
+        );
+        // Fifty cents at the very start of the last 24 hours, which is the end of the day before them.
+        keep_spend(
+            &mut tally.spends,
+            Some(work::Time(now.0 - DAY_MS)),
+            &took(500_000, false),
+        );
+        let lately = tally.lately(now, work::Time(0), Some(HISTORY_SAMPLES));
+        assert_eq!((lately.usd_micros, lately.unpriced), (2_000_000, false));
+        let line = lately.line.expect("four weeks of past days give a line");
+        // 27 days of a dollar and one of a dollar fifty: two set aside, the line stands at a dollar.
+        assert_eq!((line.value, line.samples, line.scope), (1_000_000.0, 28, Scope::Days));
+        assert!(lately.past(), "two dollars is past the line of a dollar");
+        assert_eq!(lately.days, 28);
+        // It next changes with nothing recorded as the two dollars leave the last 24 hours, half a day on, and the
+        // dollars of the past days each leave theirs then too; not before.
+        assert_eq!(lately.until, Some(work::Time(now.0 + DAY_MS / 2)));
+        let until = work::Time(now.0 + DAY_MS / 2);
+        let just_before = tally.lately(work::Time(until.0 - 1), work::Time(0), Some(HISTORY_SAMPLES));
+        assert_eq!(
+            (just_before.usd_micros, just_before.line),
+            (lately.usd_micros, lately.line),
+            "nothing changes before it"
+        );
+        let then = tally.lately(until, work::Time(0), Some(HISTORY_SAMPLES));
+        assert_eq!(then.usd_micros, 0, "at it, the two dollars have left the last 24 hours");
+        // With no policy nothing judges it.
+        let unjudged = tally.lately(now, work::Time(0), None);
+        assert_eq!((unjudged.line, unjudged.least, unjudged.days), (None, None, 28));
+        // Ten days after the work was added, nine whole past days are too few to judge by.
+        let young = tally.lately(now, work::Time(now.0 - 10 * DAY_MS), Some(HISTORY_SAMPLES));
+        assert_eq!((young.usd_micros, young.line, young.days), (2_000_000, None, 9));
+        assert!(!young.past(), "with no line, nothing is far above it");
+        // Its tenth past day becomes whole eleven days after it was added, a day from now; a spend crosses an edge first.
+        assert_eq!(young.until, Some(work::Time(now.0 + DAY_MS / 2)));
+        // A cost not known in the last 24 hours says so.
+        keep_spend(&mut tally.spends, Some(work::Time(now.0 - 10)), &took(0, true));
+        assert!(tally.lately(now, work::Time(0), Some(HISTORY_SAMPLES)).unpriced);
+        // Days of nothing give no line.
+        let mut idle = Tally::default();
+        keep_spend(&mut idle.spends, Some(work::Time(now.0 - 5)), &took(3_000_000, false));
+        assert_eq!(idle.lately(now, work::Time(0), Some(HISTORY_SAMPLES)).line, None);
+        // Idle on most days, it is judged by the days it spent on all the same: five days of a dollar among 28 give a
+        // line of two dollars, which three dollars is past.
+        for k in 1..=5 {
+            keep_spend(
+                &mut idle.spends,
+                Some(work::Time(now.0 - k * DAY_MS - DAY_MS / 2)),
+                &took(1_000_000, false),
+            );
+        }
+        let rare = idle.lately(now, work::Time(0), Some(HISTORY_SAMPLES));
+        assert_eq!(
+            rare.line.map(|line| (line.value, line.scope)),
+            Some((2_000_000.0, Scope::Days))
+        );
+        assert!(rare.past());
+    }
+
     /// The line of each cell of the works the tally's tests build: `plan` and `build` run on the line `engineer`,
     /// `review` on `reviewer`, and `merge`, an act of the engine, on none.
     fn line_of_cell(cell: &CellId) -> Option<String> {
@@ -1721,6 +1945,9 @@ mod tests {
             streaks_read(work, now).as_slice(),
             "the rows of runs that only ask for calls, {what}"
         );
+        let mut spends = tally.spends.clone();
+        spends.sort_by_key(|spend| (spend.ended, spend.usd_micros, spend.unpriced));
+        assert_eq!(spends, spends_read(work), "the spends with their times, {what}");
     }
 
     /// One step of a work the tests build: what it adds to the work.

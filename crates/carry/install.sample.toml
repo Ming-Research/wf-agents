@@ -137,7 +137,8 @@ highest_level = "4"
 # (permissions.defaultMode), which the program ignores under the engine's variable.
 # env = ["HTTPS_PROXY"]
 # What a work's rounds may spend in all, in dollars: once a round ends with the work over it, the work is paused for
-# the owner, who may let it on. Left out, there is no budget.
+# the owner, who may let it on. Left out, there is no budget. A work whose flow never ends, as a project's architect's,
+# has none: its project's root card shows what it spent over the last 24 hours.
 work_budget_usd = 5.0
 # What each letting-on of a work the engine paused for its budget allows it beyond what it had spent by then, in
 # dollars. Without it a work let on would end its next round over the budget and wait for the owner again, so that
