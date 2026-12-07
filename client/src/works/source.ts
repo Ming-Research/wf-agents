@@ -210,7 +210,9 @@ const fixturesWithout = (projects: number | null, states: boolean): Source => ({
     const item = states ? (await stateItems()).find((i) => i.work.number === work) : undefined;
     if (item !== undefined) {
       const { recordPartOf } = await import('./record');
-      return recordPartOf(item, (await (await statesSource()).loadWork(work)).steps, asked);
+      // The made-up items of every state hold no change since they were added.
+      const history = { first: { title: item.title, level: item.level, dependsOn: item.dependsOn }, changes: [] };
+      return recordPartOf({ added: item.added, history }, (await (await statesSource()).loadWork(work)).steps, asked);
     }
     // default: `projects` is the optional number of made-up projects, handed on, and the fixtures have their own.
     return (await import('./fixtures')).fixtureRecord(work, projects ?? undefined, asked);

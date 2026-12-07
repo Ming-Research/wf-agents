@@ -71,12 +71,13 @@ async fn an_item_not_begun_is_retitled_tagged_and_comes_to_depend_on_another_and
     assert_eq!(second["title"], "Second, narrowed");
     assert_eq!(second["dependsOn"], json!([2]));
     assert_eq!(second["tags"], json!(["parser"]));
-    let history = &second["history"];
+    // The record of the work's item says what it was as it was added and each change, with its number.
+    assert!(second.get("history").is_none(), "{second}");
+    let (first, changes_made) = recorded(router, 4).await;
     assert_eq!(
-        history["first"],
+        first,
         json!({ "title": "Second", "level": "2", "dependsOn": [], "tags": [], "by": "Owner" })
     );
-    let changes_made = history["changes"].as_array().unwrap();
     assert_eq!(changes_made.len(), 3);
     assert_eq!(
         changes_made[0]["what"],
@@ -84,18 +85,13 @@ async fn an_item_not_begun_is_retitled_tagged_and_comes_to_depend_on_another_and
     );
     assert_eq!(changes_made[1]["what"], json!({ "kind": "dependsOn", "item": 2 }));
     assert_eq!(changes_made[2]["what"], json!({ "kind": "tagged", "tag": "parser" }));
-    for change in changes_made {
+    for change in &changes_made {
         assert_eq!(change["why"], "The second waits for the first");
         assert_eq!(
             change["time"], changes_made[0]["time"],
             "changes made together have one time"
         );
     }
-    // The record of the work's item gives the same, each change with its number.
-    assert_eq!(
-        recorded(router, 4).await,
-        (history["first"].clone(), changes_made.clone())
-    );
     let undo = changes(
         "Not after all",
         json!([{ "kind": "noLongerDependsOn", "item": 4, "on": 2 }, { "kind": "untag", "item": 4, "tag": "parser" }]),
@@ -143,16 +139,13 @@ async fn an_item_comes_to_continue_a_branch_or_a_pull_request_and_to_continue_no
     let items = get_json(router, "/api/v1/items").await;
     let first = &items["items"][1];
     assert!(first.get("continues").is_none(), "{first}");
-    let history = &first["history"];
-    assert!(history["first"].get("continues").is_none(), "{history}");
-    let made = history["changes"].as_array().unwrap();
+    let (added, made) = recorded(router, 2).await;
+    assert!(added.get("continues").is_none(), "{added}");
     assert_eq!(made.len(), 3);
     for (change, continues) in made.iter().zip([branch, pull, Value::Null]) {
         assert_eq!(change["what"], json!({ "kind": "continues", "continues": continues }));
         assert_eq!(change["why"], "Continue the old work");
     }
-    // The record of the work's item gives the same, each change with its number.
-    assert_eq!(recorded(router, 2).await, (history["first"].clone(), made.clone()));
 }
 
 #[tokio::test(start_paused = true)]
@@ -385,7 +378,7 @@ async fn a_dependency_is_made_the_main_one_and_the_store_moves_the_main_one_once
     );
     let items = get_json(router, "/api/v1/items").await;
     assert_eq!(main_of(&items, 2), json!(6));
-    let history = items["items"][5]["history"]["changes"].as_array().unwrap().clone();
+    let (_, history) = recorded(router, 6).await;
     assert_eq!(history.len(), 1);
     assert_eq!(history[0]["what"], json!({ "kind": "main", "item": 2 }));
     // A work's page says each dependency of its item, both ways, and which is the main one.

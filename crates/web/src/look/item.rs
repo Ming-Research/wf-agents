@@ -238,7 +238,7 @@ fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>) -> V
         blocks(said, kept, &page),
         dependencies(driver, said, &page),
         questions(said, kept, &page, own),
-        course(said, &record),
+        course(said, kept, &page, &record),
         pull(said, &page),
         runs(said, &page),
     ]
@@ -500,12 +500,26 @@ fn talk(said: &Said<'_>, kept: Kept<'_>, own: bool) -> Part {
     }
 }
 
-/// The item's course, as its record holds it ([`crate::record`]): added, changed, paused, let on, written, cancelled,
-/// ended outside the engine, reopened and let go on, each with when, who and why, in the order they happened; the whole
-/// view gives the latest of them.
-fn course(said: &Said<'_>, record: &RecordPart) -> Part {
+/// The item's course: its record ([`crate::record`]), added, changed, and what a person did to its work (paused, let
+/// on, written, cancelled, ended outside the engine, reopened, let go on), and besides, what the engine did of its own
+/// that the architect judges an item by, which is no person's and so no entry of the record: each pause it made, and
+/// its merge; each with when, who and why, in the order they happened. The whole view gives the latest of them.
+fn course(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage, record: &RecordPart) -> Part {
     let person = |actor: &Option<work::Actor>| said.actor(actor.as_ref());
-    let mut entries = Vec::new();
+    let line = |at: u64, what: &str, by: &str, why: Option<&str>| {
+        let line = said.text(
+            "entry",
+            &[
+                ("at", &said.moment(at)),
+                ("what", what),
+                ("by", by),
+                ("why", &said.why(why, false)),
+            ],
+        );
+        format!("{line}\n")
+    };
+    // Each entry by its time, those of one time in the order they are found: the record's first, in its own order.
+    let mut found: Vec<(u64, String)> = Vec::new();
     for entry in record.in_order() {
         let (at, what, by, why) = match entry {
             Entry::Added(time) => (time, said.text("course_added", &[]), person(&record.first.by), None),
@@ -534,17 +548,28 @@ fn course(said: &Said<'_>, record: &RecordPart) -> Part {
                 (step.time(), what, person(actor), why)
             }
         };
-        let line = said.text(
-            "entry",
-            &[
-                ("at", &said.moment(at)),
-                ("what", &what),
-                ("by", &by),
-                ("why", &said.why(why, false)),
-            ],
-        );
-        entries.push(format!("{line}\n"));
+        found.push((at, line(at, &what, &by, why)));
     }
+    let engine = said.text("engine", &[]);
+    let work = kept.work;
+    let engines = (work.records.pauses.iter()).filter(|pause| pause.paused && pause.by == decide::Pauser::Engine);
+    for pause in engines {
+        // An entry whose time the records do not keep was kept before times were, and is no line of the course.
+        let Some(time) = work.time_of(pause.at) else {
+            continue;
+        };
+        let what = said.text("course_paused", &[]);
+        found.push((time.0, line(time.0, &what, &engine, pause.why.as_deref())));
+    }
+    // A merge by the engine is what the work does now, which its records end with.
+    if let crate::works::Now::Merged { time: Some(time) } = &page.summary.now
+        && work.records.outside_merges.is_empty()
+    {
+        let what = said.text("course_merged", &[]);
+        found.push((*time, line(*time, &what, &engine, None)));
+    }
+    found.sort_by_key(|(at, _)| *at);
+    let entries: Vec<String> = found.into_iter().map(|(_, line)| line).collect();
     Part {
         name: "course",
         head: format!("{}\n", said.text("course", &[("count", &entries.len().to_string())])),

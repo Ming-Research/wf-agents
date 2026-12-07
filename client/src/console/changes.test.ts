@@ -6,12 +6,12 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { type Item, RECORD_MOST, RECORD_PAGE, type Step } from '../works-api';
-import { recordPartOf } from '../works/record';
+import { RECORD_MOST, RECORD_PAGE, type Step } from '../works-api';
+import { type Recorded, recordPartOf } from '../works/record';
 import { type ChangesHeld, nextChangesRead, tookChanges } from './changes';
 
 /// An item added at the time 0 with `count` changes, the n-th at the time 10 n, retitling it.
-const changed = (count: number): Pick<Item, 'added' | 'history'> => ({
+const changed = (count: number): Recorded => ({
   added: 0,
   history: {
     first: { title: 'First', level: '2', dependsOn: [] },

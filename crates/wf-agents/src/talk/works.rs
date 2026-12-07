@@ -46,16 +46,17 @@ pub(super) async fn ask_text(
 /// One work, or one part of it. The work's history is read from the engine a part at a time: as far back as the latest
 /// [`SHOWN`] runs, or, for its runs or its sessions alone, the [`LISTED`] before the place asked for or the latest, each
 /// read stopping after [`PARTS_READ`] parts; and its item's record a page at a time: the latest [`SHOWN`] entries, or,
-/// for what happened to the item alone, the [`LISTED`] before the time asked for or the latest.
+/// for what happened to the item alone, the [`LISTED`] before the time asked for (`before_time`) or the latest.
 pub(super) async fn ask_show(
     address: SocketAddr,
     work: u64,
     part: Option<Part>,
     from: Option<usize>,
     before: Option<u64>,
+    before_time: Option<u64>,
     whole: bool,
 ) -> Result<String, String> {
-    match (part, from, before) {
+    match (part, from, before.or(before_time)) {
         (Some(Part::Runs | Part::Sessions), Some(_), _) => {
             return Err(
                 "The runs and the sessions of a work are given back from a place, the latest first: use `--before \
@@ -63,10 +64,17 @@ pub(super) async fn ask_show(
                     .to_string(),
             );
         }
-        (Some(Part::History), Some(_), _) => {
+        (Some(Part::Runs | Part::Sessions), _, _) if before_time.is_some() => {
             return Err(
-                "What happened to a work's item is given back from a time, the latest first: use `--before TIME`, \
-                 not `--from`."
+                "The runs and the sessions of a work are given back from a place of its history, not from a time: use \
+                 `--before PLACE`, not `--before-time`."
+                    .to_string(),
+            );
+        }
+        (Some(Part::History), _, _) if from.is_some() || before.is_some() => {
+            return Err(
+                "What happened to a work's item is given back from a time, the latest first: use `--before-time \
+                 TIME`."
                     .to_string(),
             );
         }
@@ -90,6 +98,7 @@ pub(super) async fn ask_show(
         Some(Part::Runs) => back_from(address, work, Placed::Runs, before, fetch).await,
         Some(Part::Sessions) => back_from(address, work, Placed::Sessions, before, fetch).await,
         Some(Part::History) => {
+            let before = before_time;
             let path = match before {
                 Some(before) => format!("/api/v1/works/{work}/record?before={before}&count={LISTED}"),
                 None => format!("/api/v1/works/{work}/record?count={LISTED}"),
@@ -497,8 +506,9 @@ fn show_as(page: &WorkPage, record: &RecordPart, now: u64, fit: Fit) -> String {
         && earlier.entries > 1
     {
         lines.push(format!(
-            "  And {} earlier: wf-agents show {work} history",
-            earlier.entries - 1
+            "  And {} earlier: wf-agents show {work} history --before-time {}",
+            earlier.entries - 1,
+            earlier.before
         ));
     }
     lines.extend(history_entries(record, fit).into_iter().flatten());
@@ -861,7 +871,7 @@ fn show_record(number: u64, record: &RecordPart, before: Option<u64>) -> String 
     let mut lines = vec![format!("Work {work}, {said}{time}, the latest {}:", entries.len())];
     if let Some(from) = record.earlier.filter(|_| earlier > 0) {
         lines.push(format!(
-            "  And {earlier} earlier: wf-agents show {number} history --before {}",
+            "  And {earlier} earlier: wf-agents show {number} history --before-time {}",
             from.before
         ));
     }
@@ -1190,7 +1200,7 @@ mod tests {
         show_part(page.summary.number, Part::Questions, &question_entries(page), from)
     }
 
-    use crate::talk::fixtures::{item, long_text, paused_for, record, texted, work};
+    use crate::talk::fixtures::{first_of, item, long_text, paused_for, record, texted, work};
     use crate::talk::said::SHOWN_TEXT;
 
     // `show` says the pause in its `Now` line with the reason as the owner gave it where it is within the bound, which the
@@ -1290,7 +1300,7 @@ mod tests {
         );
         // The latest of the item's history: the third change on, each with who made it where that was kept.
         let history = format!(
-            "; changed since:\n  And 2 earlier: wf-agents show 1 history\n  {}: tagged t3, by someone who was not kept\n  {}: tagged t4, by the session architect\n",
+            "; changed since:\n  And 2 earlier: wf-agents show 1 history --before-time 30\n  {}: tagged t3, by someone who was not kept\n  {}: tagged t4, by the session architect\n",
             utc(30),
             utc(40)
         );
@@ -1411,10 +1421,10 @@ mod tests {
             lines.contains(&"    remark, 1970-01-01 00:00 UTC, by someone who was not kept: Take 1.".to_string()),
             "{lines:?}"
         );
-        let mut history = item(1, false, &[], &[]).history;
-        assert!(added(&history.first, true).contains("at level 1, by someone who was not kept, and has not changed."));
-        history.first.by = Some(service::Actor::Session("architect".to_string()));
-        assert!(added(&history.first, false).ends_with("at level 1, by the session architect; changed since:"));
+        let mut first = first_of(1, &[]);
+        assert!(added(&first, true).contains("at level 1, by someone who was not kept, and has not changed."));
+        first.by = Some(service::Actor::Session("architect".to_string()));
+        assert!(added(&first, false).ends_with("at level 1, by the session architect; changed since:"));
     }
 
     // Reference: `wf-agents help show` and `help remark`: under each question its remark, when it was written and that
@@ -1812,23 +1822,22 @@ mod tests {
     async fn the_flag_of_the_other_kind_of_part_is_refused_before_anything_is_read() {
         // Nothing listens at this address: a command that reads anything fails to reach the engine instead.
         let nowhere = SocketAddr::from(([127, 0, 0, 1], 9));
-        let runs = ask_show(nowhere, 1, Some(Part::Runs), Some(1), None, false).await;
+        let runs = ask_show(nowhere, 1, Some(Part::Runs), Some(1), None, None, false).await;
         assert_eq!(
             runs,
             Err("The runs and the sessions of a work are given back from a place, the latest first: use `--before PLACE`, \
                  not `--from`."
                 .to_string())
         );
-        let history = ask_show(nowhere, 1, Some(Part::History), Some(1), None, false).await;
-        assert_eq!(
-            history,
-            Err(
-                "What happened to a work's item is given back from a time, the latest first: use `--before TIME`, not \
-                 `--from`."
-                    .to_string()
-            )
-        );
-        let questions = ask_show(nowhere, 1, Some(Part::Questions), None, Some(5), false).await;
+        let from_time =
+            "What happened to a work's item is given back from a time, the latest first: use `--before-time TIME`.";
+        for (from, before) in [(Some(1), None), (None, Some(5))] {
+            let history = ask_show(nowhere, 1, Some(Part::History), from, before, None, false).await;
+            assert_eq!(history, Err(from_time.to_string()));
+        }
+        let sessions = ask_show(nowhere, 1, Some(Part::Sessions), None, None, Some(5), false).await;
+        assert!(sessions.is_err_and(|why| why.ends_with("use `--before PLACE`, not `--before-time`.")));
+        let questions = ask_show(nowhere, 1, Some(Part::Questions), None, Some(5), None, false).await;
         assert_eq!(
             questions,
             Err("The questions of a work are given from a place counted from the first: use `--from N`, not `--before`."
@@ -1881,7 +1890,7 @@ mod tests {
         // A page that does not reach the adding says how many came before it, the adding not among them.
         let latest = [
             "Work W1, what happened to its item, the latest 2:".to_string(),
-            "  And 3 earlier: wf-agents show 1 history --before 20".to_string(),
+            "  And 3 earlier: wf-agents show 1 history --before-time 20".to_string(),
             lines[4].clone(),
             lines[5].clone(),
         ];
@@ -2051,13 +2060,13 @@ mod tests {
     #[test]
     fn an_item_that_continues_something_says_so_where_it_is_listed_and_where_its_history_is_told() {
         let continuing = Some(Continues::Pull { number: 226 });
-        let mut history = item(1, false, &[], &[]).history;
-        assert!(!added(&history.first, true).contains("continuing"));
-        history.first.continues = continuing.clone();
+        let mut first = first_of(1, &[]);
+        assert!(!added(&first, true).contains("continuing"));
+        first.continues = continuing.clone();
         assert!(
-            added(&history.first, true).contains(", continuing pull request 226"),
+            added(&first, true).contains(", continuing pull request 226"),
             "{}",
-            added(&history.first, true)
+            added(&first, true)
         );
         assert_eq!(
             item_changed(&ItemChanged::Continues {

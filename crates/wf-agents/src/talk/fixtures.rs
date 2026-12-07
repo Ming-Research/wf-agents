@@ -3,11 +3,23 @@
 use web::record::{RecordChange, RecordEarlier, RecordPart};
 use web::talks::Side;
 use web::works::{
-    FirstItem, Halt, Item, ItemChange, ItemChanged, ItemHistory, Items, Maker, Now, Pauser, Person, QuestionPage, Run,
-    SessionWhy, Spent, State, Step, Summary, Waited, WorkPage,
+    FirstItem, Halt, Item, ItemChange, ItemChanged, Items, Maker, Now, Pauser, Person, QuestionPage, Run, SessionWhy,
+    Spent, State, Step, Summary, Waited, WorkPage,
 };
 
 use super::items::{Listing, list};
+
+/// The item of the trial flow of this number as it was added, at level 1, depending on these, by someone not kept.
+pub(super) fn first_of(number: u64, depends_on: &[u64]) -> FirstItem {
+    FirstItem {
+        title: format!("item {number}"),
+        level: Some("1".to_string()),
+        depends_on: depends_on.to_vec(),
+        tags: Vec::new(),
+        continues: None,
+        by: None,
+    }
+}
 
 /// An item of the trial flow, merged where `merged`, depending on these, carrying these tags.
 pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str]) -> Item {
@@ -21,17 +33,6 @@ pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str])
         main_dependent: None,
         tags: tags.iter().map(|t| t.to_string()).collect(),
         continues: None,
-        history: ItemHistory {
-            first: FirstItem {
-                title: format!("item {number}"),
-                level: Some("1".to_string()),
-                depends_on: depends_on.to_vec(),
-                tags: Vec::new(),
-                continues: None,
-                by: None,
-            },
-            changes: Vec::new(),
-        },
         work: Summary {
             number,
             item: number,
@@ -324,7 +325,7 @@ pub(super) fn record(changes: u64, steps: &[Step], most: usize) -> RecordPart {
     entries.sort_unstable();
     let from = entries.len().saturating_sub(most);
     let mut part = RecordPart {
-        first: item(1, false, &[], &[]).history.first,
+        first: first_of(1, &[]),
         added: None,
         changes: Vec::new(),
         steps: Vec::new(),

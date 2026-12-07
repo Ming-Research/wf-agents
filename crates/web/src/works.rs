@@ -246,8 +246,6 @@ pub struct Item {
     /// where it continues nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continues: Option<Continues>,
-    /// What it was as it was added, and each change made to it since: what it said before, and when it changed.
-    pub history: ItemHistory,
     /// The one work done for it, which was added with it.
     pub work: Summary,
 }
@@ -2831,7 +2829,6 @@ impl Item {
             main_dependent: driver.main_dependent(kept.item.number).map(|main| main.0),
             tags: kept.item.tags.clone(),
             continues: kept.item.continues.as_ref().map(Continues::of),
-            history: ItemHistory::of(kept.item, added_by(kept.work)),
             work,
         }
     }
@@ -4507,18 +4504,21 @@ impl ByAPerson {
 /// reopen. What the engine or the outside did to the work is the work's history's, and no step of its item's record.
 pub(crate) fn by_a_person(kept: Kept<'_>, blocks: &Versions) -> Result<Vec<ByAPerson>, Broken> {
     let records = &kept.work.records;
+    let from = |block: &BlockId| kept.from(block).map(str::to_string);
     let mut found = Vec::new();
     for (i, written) in records.written.iter().enumerate() {
         let version = version_at(blocks, &written.block, written.at)?;
-        if writer_of(kept, &written.block, &blocks[&written.block][version])? == Writer::Owner {
+        // Who wrote it is told apart without the run of a cell's, which is no person's write.
+        if context::author_from(&from, records, &written.block, &blocks[&written.block][version]) == Author::Owner {
             found.push(ByAPerson {
                 at: written.at,
                 entry: Entry::Wrote(i, version),
             });
         }
     }
+    let reopened: BTreeSet<Seq> = records.reopens.iter().copied().collect();
     for (i, pause) in records.pauses.iter().enumerate() {
-        let reopening = records.reopens.iter().any(|at| at.0 + 1 == pause.at.0);
+        let reopening = (pause.at.0.checked_sub(1)).is_some_and(|before| reopened.contains(&Seq(before)));
         if !pause.paused || (pause.by == decide::Pauser::Person && !reopening) {
             found.push(ByAPerson {
                 at: pause.at,

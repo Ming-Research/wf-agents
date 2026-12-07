@@ -1,8 +1,9 @@
 // What the item's window draws of the card its work's flow names, in the card's order: each datum a section, a cell's
 // questions and a cell's words each drawn as such (`cardData`), and each part the page shows of every work where the
 // card puts it (what the work does now, the rounds it ran, the item's talk), so that the window names no flow and no
-// cell (principle engine-knows-no-cell); and what it draws of those parts and of the item's record of changes, worked
-// out here from the work's page. Pure, so that the window and its tests read the same.
+// cell (principle engine-knows-no-cell); and what it draws of those parts, worked out here from the work's page, and of
+// the item's record of changes, from a page of the record (`RecordPart`). Pure, so that the window and its tests read
+// the same.
 
 import type { Actor, HaltRow, Question, RecordPart, Run, Version, WorkPage } from '../works-api';
 import { type ChangePiece, ADDED_PIECES, changedPieces, steppedPieces } from '../works/words';

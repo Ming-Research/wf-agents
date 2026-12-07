@@ -26,7 +26,7 @@ import type {
   WorkPage,
   Writer,
 } from '../works-api';
-import { recordPartOf } from '../works/record';
+import { type Recorded, recordPartOf } from '../works/record';
 import type { Watch } from '../api';
 import { stateKeyOf } from '../testing';
 import { versionsPartOf, wordsPartOf } from '../works/pages';
@@ -439,15 +439,15 @@ export function architectPage(start: number, asking = false): { item: Item; page
     added: t(400),
     dependsOn: [UNDER],
     mainDependent: null,
-    history: { first: { title: 'Keep the items of wf-agents', level: '2', dependsOn: [], by: 'Owner' }, changes: [] },
     work: summary,
   };
+  const history = { first: { title: 'Keep the items of wf-agents', level: '2', dependsOn: [], by: 'Owner' as const }, changes: [] };
   const page: WorkPage = {
     summary,
     title: item.title,
     level: item.level,
     project: item.project,
-    record: recordPartOf(item, steps).entries,
+    record: recordPartOf({ added: item.added, history }, steps).entries,
     dependencies: { on: [{ item: UNDER, main: true }], by: [] },
     outline: ARCHITECT_OUTLINE,
     flow: null,
@@ -463,15 +463,14 @@ export function architectPage(start: number, asking = false): { item: Item; page
   return { item, page };
 }
 
-/// An item of the project the architect let on in its batch, after the owner had titled it: its record holds its adding
-/// by the owner, the owner's title, the architect's dependency with its reason, and the work's letting on by the
-/// architect with the batch's reason.
-export function letOnItem(base: Item, start: number): { item: Item; steps: Step[] } {
+/// An item of the project the architect let on in its batch, after the owner had titled it, with its record as the
+/// engine works it out of the item (`recorded`) and its work's steps: its adding by the owner, the owner's title, the
+/// architect's dependency with its reason, and the work's letting on by the architect with the batch's reason.
+export function letOnItem(base: Item, start: number): { item: Item; recorded: Recorded; steps: Step[] } {
   const t = (minutesAgo: number) => start - minutesAgo * MINUTE;
-  const item: Item = {
-    ...base,
-    number: LET_ON,
-    added: t(10 * 60),
+  const item: Item = { ...base, number: LET_ON, added: t(10 * 60) };
+  const recorded: Recorded = {
+    added: item.added,
     history: {
       first: { title: 'Draw the tree', level: '2', dependsOn: [], by: 'Owner' },
       changes: [
@@ -495,7 +494,7 @@ export function letOnItem(base: Item, start: number): { item: Item; steps: Step[
     },
     { kind: 'paused', at: 70, time: t(4 * 60), by: 'engine', why: 'The engine stopped.', actor: null },
   ];
-  return { item, steps };
+  return { item, recorded, steps };
 }
 
 /// What the root's work does once K1's last run has ended and nothing new runs K1: it is idle at K1, and a new version

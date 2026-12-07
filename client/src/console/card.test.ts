@@ -179,8 +179,8 @@ describe('what the architect did and does now, as its work page gives it', () =>
 describe("an item's record of changes", () => {
   it('gives each change newest first with who made it and why, and leaves out what the engine did to the work', () => {
     const { item: root } = architectPage(START);
-    const { item, steps } = letOnItem(root, START);
-    const changes = changesDone(recordPartOf(item, steps));
+    const { item, recorded, steps } = letOnItem(root, START);
+    const changes = changesDone(recordPartOf(recorded, steps));
     expect(changes.map((c) => [c.by, c.what, c.why])).toEqual([
       [architectOf(7), ['Let it on'], `#41 merged, so #${LET_ON} can start, and #${PAUSED} waits for it.`],
       [architectOf(4), changedPieces({ kind: 'dependsOn', item: 41 }), 'It needs the layout of #41.'],

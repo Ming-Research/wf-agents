@@ -14,6 +14,7 @@ import type {
   Changed,
   Ends,
   Item,
+  ItemHistory,
   Items,
   Now,
   Pauser,
@@ -637,7 +638,6 @@ export function fixtureItems(start = Date.now()): Items {
           added: m.work.added,
           dependsOn: m.dependsOn,
           mainDependent: null,
-          history: { first: { title: m.title, level: '2', dependsOn: m.dependsOn }, changes: [] },
           work: { ...m.work, item: Number(n), flow: FLOW.name },
         }),
       ),
@@ -891,7 +891,6 @@ export function stateItems(start = Date.now()): {
       added: summary.added,
       dependsOn: on,
       mainDependent: null,
-      history: { first: { title, level: '2', dependsOn: on }, changes: [] },
       work: summary,
     });
     return n;
@@ -1111,6 +1110,12 @@ const CANCEL_REASONS: Record<number, string> = {
   34: 'Joined into #33, which lists the cancelled items apart.',
 };
 
+/// A made-up item as it was added, as it stands, its record holding no change of it.
+const firstOf = (item: Item): ItemHistory => ({
+  first: { title: item.title, level: item.level, dependsOn: item.dependsOn },
+  changes: [],
+});
+
 /// A work as its page gives it: the details the console does not read are left empty, and its records hold only its
 /// cancel, where its item was cancelled, with the reason `why` where one was given.
 function pageOf(
@@ -1131,7 +1136,7 @@ function pageOf(
     title: item.title,
     level: item.level,
     project: item.project,
-    record: recordPartOf(item, steps).entries,
+    record: recordPartOf({ added: item.added, history: firstOf(item) }, steps).entries,
     dependencies: { on: [], by: [] },
     outline: outlineOf(FLOW),
     flow: FLOW,

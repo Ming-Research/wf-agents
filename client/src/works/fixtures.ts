@@ -29,6 +29,7 @@ import type {
   Fill,
   Handed,
   Item,
+  ItemHistory,
   Items,
   Now,
   Pauser,
@@ -571,7 +572,7 @@ class History {
 
 
 /// The item of a made-up work as it was added, at level 2 and depending on nothing, and changed since in nothing.
-const firstOf = (title: string): Item['history'] => ({ first: { title, level: '2', dependsOn: [] }, changes: [] });
+const firstOf = (title: string): ItemHistory => ({ first: { title, level: '2', dependsOn: [] }, changes: [] });
 
 /// The content of a plan, a solution or code, long enough to look like one.
 function prose(head: string, lines: string[]): string {
@@ -773,8 +774,7 @@ function build(now: number, projects: number): { works: Map<number, Built>; item
     const s = built.page.summary;
     built.page.project = projectOf(s.number, projects);
     const { title, level, project } = built.page;
-    const history = firstOf(title);
-    items.push({ number: s.item, title, level, project, added: s.added, dependsOn: [], mainDependent: null, history, work: s });
+    items.push({ number: s.item, title, level, project, added: s.added, dependsOn: [], mainDependent: null, work: s });
   };
 
   keep(long(hours(30)));

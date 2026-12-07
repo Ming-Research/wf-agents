@@ -48,6 +48,7 @@ pub enum Asked {
         part: Option<Part>,
         from: Option<usize>,
         before: Option<u64>,
+        before_time: Option<u64>,
         whole: bool,
     },
     /// How the system ran over this many days until now, at most this many of each kind of thing listed.
@@ -205,8 +206,9 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 part,
                 from,
                 before,
+                before_time,
                 whole,
-            } => works::ask_show(address, work, part, from, before, whole).await,
+            } => works::ask_show(address, work, part, from, before, before_time, whole).await,
             Asked::System { days, limit } => system::ask_system(address, days, limit).await,
             Asked::Fork {
                 work,

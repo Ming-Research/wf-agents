@@ -20,7 +20,7 @@ import { BATCH_ANSWER, CONTENTS, architectPage, letOnItem, longWords, pagesOf } 
 import { ItemPanel } from './ItemWindow';
 import { talkOf } from './talk';
 import type { Step } from '../works-api';
-import { recordPartOf } from '../works/record';
+import { type Recorded, recordPartOf } from '../works/record';
 
 let root: Root | undefined;
 let host: HTMLElement | undefined;
@@ -54,12 +54,12 @@ const SOURCE: Source = {
     const record = RECORDS.get(work);
     return record === undefined
       ? Promise.reject(new Error(`no record of ${work}`))
-      : Promise.resolve(recordPartOf(record.item, record.steps, asked));
+      : Promise.resolve(recordPartOf(record.recorded, record.steps, asked));
   },
 };
 
 /// The item each work's record is of and its work's steps, by the work's number, as a test sets them.
-const RECORDS = new Map<number, { item: Item; steps: Step[] }>();
+const RECORDS = new Map<number, { recorded: Recorded; steps: Step[] }>();
 
 const TALK = (item: number): Promise<TalkPage> => Promise.resolve(talkOf(item, '', null, []));
 
@@ -120,10 +120,10 @@ describe("the root's window, as the browser lays it out", () => {
 
   it("says on one line who made each change of an item's record and when, and what it did under it", async () => {
     const { item: rootItem, page: rootPage } = architectPage(Date.now());
-    const { item, steps } = letOnItem(rootItem, Date.now());
-    const record = recordPartOf(item, steps).entries;
+    const { item, recorded, steps } = letOnItem(rootItem, Date.now());
+    const record = recordPartOf(recorded, steps).entries;
     const page = { ...rootPage, outline: { ...rootPage.outline, card: ['notes'] }, record, steps };
-    RECORDS.set(item.work.number, { item, steps });
+    RECORDS.set(item.work.number, { recorded, steps });
     const el = draw(item, page);
     const changesHead = () =>
       [...el.querySelectorAll<HTMLButtonElement>('.cw-fold-head')].find((h) =>

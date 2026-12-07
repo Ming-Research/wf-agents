@@ -550,11 +550,14 @@ enum Command {
         /// The place in the questions to give them from, the first being one.
         #[arg(long, requires = "part", value_name = "N")]
         from: Option<usize>,
-        /// The place of the work's history to give its runs or its sessions back from, those before it, or the time,
-        /// in milliseconds since the start of 1970, to give what happened to its item back from; the latest where none
-        /// is given. Each answer says the place or the time to give the earlier ones from.
+        /// The place of the work's history to give its runs or its sessions back from, those before it; the latest
+        /// where none is given. Each answer says the place to give the earlier ones from.
         #[arg(long, requires = "part", conflicts_with = "from", value_name = "PLACE")]
         before: Option<u64>,
+        /// The time, in milliseconds since the start of 1970, to give what happened to its item back from, what came
+        /// before it; the latest where none is given. Each answer says the time to give the earlier ones from.
+        #[arg(long, requires = "part", conflicts_with_all = ["from", "before"], value_name = "TIME")]
+        before_time: Option<u64>,
         /// Give each free text of the work whole.
         #[arg(long, conflicts_with = "part")]
         whole: bool,
@@ -1163,6 +1166,7 @@ fn main() -> ExitCode {
             part,
             from,
             before,
+            before_time,
             whole,
             at,
         } => talk::ask(
@@ -1172,6 +1176,7 @@ fn main() -> ExitCode {
                 part,
                 from,
                 before,
+                before_time,
                 whole,
             },
         ),

@@ -2,7 +2,10 @@
 // for made-up data and the tests: its adding, the changes made to it, and each thing a person did to its work; the
 // latest entries made before a time, and every other made at the time of the oldest of them. Pure.
 
-import { type Item, RECORD_PAGE, type RecordAsked, type RecordPart, type Step } from '../works-api';
+import { type ItemHistory, RECORD_PAGE, type RecordAsked, type RecordPart, type Step } from '../works-api';
+
+/// An item as its record is worked out of: when it was added, what it was then and each change made to it since.
+export type Recorded = { added: number; history: ItemHistory };
 
 /// Whether a step of a work is a thing a person did to it, which its item's record holds: a pause a person made, but
 /// the one a reopen makes in the moment of it, at the place after the reopen's, which is the reopen's; a letting on; a
@@ -26,7 +29,7 @@ function byAPerson(step: Step, steps: readonly Step[]): boolean {
 
 /// The page of the record of an item with these steps of its work, as the engine gives it for what is asked.
 export function recordPartOf(
-  item: Pick<Item, 'added' | 'history'>,
+  item: Recorded,
   steps: readonly Step[],
   asked: RecordAsked = {},
 ): RecordPart {

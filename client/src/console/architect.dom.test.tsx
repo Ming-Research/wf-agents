@@ -26,7 +26,7 @@ import {
 import { ItemPanel } from './ItemWindow';
 import { talkOf } from './talk';
 import type { Step } from '../works-api';
-import { recordPartOf } from '../works/record';
+import { type Recorded, recordPartOf } from '../works/record';
 
 let root: Root | undefined;
 let container: HTMLElement;
@@ -62,13 +62,13 @@ const SOURCE: Source = {
     const record = RECORDS.get(work);
     return record === undefined
       ? Promise.reject(new Error(`no record of ${work}`))
-      : Promise.resolve(recordPartOf(record.item, record.steps, asked));
+      : Promise.resolve(recordPartOf(record.recorded, record.steps, asked));
   },
 };
 
 /// The item each work's record is of and its work's steps, by the work's number, as a test sets them; and the works
 /// whose record was read, a read at a time.
-const RECORDS = new Map<number, { item: Item; steps: Step[] }>();
+const RECORDS = new Map<number, { recorded: Recorded; steps: Step[] }>();
 const recordsRead: number[] = [];
 
 /// The root's talk: the owner asked, and the architect answered.
@@ -396,15 +396,15 @@ describe("P1's words, read a page at a time as the talk is", () => {
 describe("the window of another item, whose record of changes the engine keeps", () => {
   it('shows each change newest first with who made it and why, the architect’s opening its run; and keeps a card of data alone as it was', async () => {
     const { item: rootItem, page: rootPage } = architectPage(Date.now());
-    const { item, steps } = letOnItem(rootItem, Date.now());
+    const { item, recorded, steps } = letOnItem(rootItem, Date.now());
     const page: WorkPage = {
       ...rootPage,
       outline: { ...rootPage.outline, card: ['notes'] },
-      record: recordPartOf(item, steps).entries,
+      record: recordPartOf(recorded, steps).entries,
       steps,
       questions: [],
     };
-    RECORDS.set(item.work.number, { item, steps });
+    RECORDS.set(item.work.number, { recorded, steps });
     recordsRead.length = 0;
     const el = await draw(item, page);
     // A card of data alone draws its sections, then the talk, then Agents, as it always did; the record comes last.

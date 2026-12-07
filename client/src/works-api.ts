@@ -537,8 +537,6 @@ export interface Item {
   /// What its work starts from, where it continues a branch or a pull request and not the head of main; absent from an
   /// engine that does not give it yet.
   continues?: Continues | null;
-  /// What it was as it was added, and each change made to it since: what it said before, and when it changed.
-  history: ItemHistory;
   /// The one work done for it, which was added with it.
   work: Summary;
 }

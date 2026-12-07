@@ -11,8 +11,8 @@ import { type Root, createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { ItemTitlesProvider } from '../itemNumbers';
-import type { Item, RecordAsked } from '../works-api';
-import { recordPartOf } from '../works/record';
+import type { RecordAsked } from '../works-api';
+import { type Recorded, recordPartOf } from '../works/record';
 import { INTERFACE, type Source, SourceContext } from '../works/source';
 import { PART_WORDS } from '../works/words';
 import { ChangesPart } from './Changes';
@@ -27,7 +27,7 @@ afterEach(() => {
 
 /// An item added at the time 0, an hour ago or so, with `count` changes, the n-th a second after the one before,
 /// retitling it.
-const changed = (count: number): Pick<Item, 'added' | 'history'> => ({
+const changed = (count: number): Recorded => ({
   added: Date.now() - 3_600_000,
   history: {
     first: { title: 'First', level: '2', dependsOn: [] },

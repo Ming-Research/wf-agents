@@ -62,7 +62,7 @@ use crate::interface::{fail, refused};
 use crate::items_cache::ItemsCache;
 use crate::system::{NightlyReason, NightlyRed, RedCheck, RedTest};
 use crate::talks::Talks;
-use crate::works::{Broken, Halt, Item, ItemChanged, Now, Outage, Outages, QuestionPage, Wait, Waited};
+use crate::works::{Broken, Halt, Item, Now, Outage, Outages, QuestionPage, Wait, Waited};
 
 /// The most lines an answer holds; how many more there are is said, and they come at the next request.
 pub const LINES: usize = 20;
@@ -921,12 +921,14 @@ pub(crate) fn gather(
         })
         .collect();
     let parentless = driver::parentless(&nodes);
+    // The changes made to each item, as the store keeps them, which the items the page reads do not carry.
+    let stored: BTreeMap<u64, &store::Item> = driver.works().map(|kept| (kept.item.number.0, kept.item)).collect();
     let roots: Vec<Rooted> = (items.iter())
         .filter(|item| parentless.contains(&item.number))
         .map(|item| Rooted {
             of: of_item(item),
             ended: matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. }),
-            since: root_since(item, &items, &ended).0,
+            since: root_since(item, &items, &stored, &ended).0,
         })
         .collect();
     if let Some((since, line)) = roots_line(roots) {
@@ -1131,7 +1133,7 @@ fn roots_line(mut roots: Vec<Rooted>) -> Option<(Time, Line)> {
 
 /// Since when the item has stood at a root: since it was added, or since the last item of its own project that depended
 /// on it ended or stopped depending on it, those of other projects being no parent of it.
-fn root_since(item: &Item, items: &[Item], ended: &BTreeMap<u64, Time>) -> Time {
+fn root_since(item: &Item, items: &[Item], stored: &BTreeMap<u64, &store::Item>, ended: &BTreeMap<u64, Time>) -> Time {
     let mut since = Time(item.added);
     for other in items.iter().filter(|other| other.project == item.project) {
         if other.depends_on.contains(&item.number)
@@ -1139,9 +1141,11 @@ fn root_since(item: &Item, items: &[Item], ended: &BTreeMap<u64, Time>) -> Time 
         {
             since = since.max(*at);
         }
-        for change in &other.history.changes {
-            if change.what == (ItemChanged::NoLongerDependsOn { item: item.number }) {
-                since = since.max(Time(change.time));
+        let changes = stored.get(&other.number).map(|other| other.changes.as_slice());
+        // default: an item the driver does not hold has no change it keeps.
+        for change in changes.unwrap_or_default() {
+            if change.what == store::ItemChange::NoLongerDependsOn(store::ItemNumber(item.number)) {
+                since = since.max(change.at);
             }
         }
     }

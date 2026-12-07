@@ -64,7 +64,6 @@ const NOW: Record<'open' | 'done' | 'cancelled', Now> = {
 };
 
 function item(number: number, standing: 'open' | 'done' | 'cancelled', dependsOn: number[] = []): Item {
-  const history = { first: { title: `t${number}`, level: '2', dependsOn }, changes: [] };
   return {
     number,
     title: `t${number}`,
@@ -73,7 +72,6 @@ function item(number: number, standing: 'open' | 'done' | 'cancelled', dependsOn
     added: 0,
     dependsOn,
     mainDependent: null,
-    history,
     work: work(number, NOW[standing]),
   };
 }
