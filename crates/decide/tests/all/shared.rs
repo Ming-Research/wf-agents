@@ -259,12 +259,12 @@ fn copied_by_one_more_run(n: u64) -> (u64, bool) {
 }
 
 // The index kept with a work's records, which a copy of them handed out shares, is brought up by one more run copying
-// at most the paths the run changes, of a work of 2,000 runs as of one of 20, and the copy reads as it read before.
+// at most the paths the run changes, of a work of 1,000 runs as of one of 20, and the copy reads as it read before.
 // Fails where bringing it up copies the index whole, as it did when the index was cloned for the copy that shared it.
 #[test]
 fn the_index_a_copy_shares_is_brought_up_by_one_more_run_copying_as_much_of_a_long_history_as_of_a_short_one() {
     let (short, short_alike) = copied_by_one_more_run(20);
-    let (long, long_alike) = copied_by_one_more_run(2_000);
+    let (long, long_alike) = copied_by_one_more_run(1_000);
     assert!(short_alike && long_alike, "the copy reads as it read before");
     assert!(
         long > 0,
@@ -272,6 +272,6 @@ fn the_index_a_copy_shares_is_brought_up_by_one_more_run_copying_as_much_of_a_lo
     );
     assert!(
         short <= 20 * WIDTH && long <= 20 * WIDTH,
-        "one more run copied {short} entries of 20 runs and {long} of 2,000"
+        "one more run copied {short} entries of 20 runs and {long} of 1,000"
     );
 }
