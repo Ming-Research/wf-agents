@@ -1621,6 +1621,7 @@ mod tests {
                 at,
                 writes: Vec::new(),
                 dealt_with: nothing.then(Vec::new),
+                waits_for: None,
             });
         }
 

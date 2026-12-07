@@ -198,6 +198,7 @@ fn every_kind() -> Records {
             pull: 559,
             why: Some("done in a session".to_string()),
         }],
+        index: decide::KeptIndex::default(),
     }
 }
 

@@ -208,9 +208,8 @@ fn brought_up(taken: Option<Arc<Kept>>, records: &Records) -> (Arc<Kept>, u64) {
                     kept.index == anew,
                     "the index brought up to the records differs from the index built anew from them"
                 );
-                assert_eq!(
-                    kept.checked,
-                    check(records, &anew),
+                assert!(
+                    kept.checked == check(records, &anew),
                     "the check of the entries added differs from the check of the whole records"
                 );
             }
@@ -379,7 +378,7 @@ impl Kept {
             index.halts.entry(h.wait).or_default().waited = true;
         }
         for (i, p) in r.put_in.iter().enumerate().skip(from[PUT_IN]) {
-            if (index.runs.runs.get(&p.run)).is_some_and(|at| finished_before(at)) {
+            if (index.runs.runs.get(&p.run)).is_some_and(&finished_before) {
                 return None;
             }
             index.did.entry(p.run).or_default().put_in.push(i);
