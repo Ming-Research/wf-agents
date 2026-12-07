@@ -39,7 +39,20 @@
 //! the word `mod` are parsed (`read_declarations`). A source whose tokens or items cannot be read stops the guard on
 //! its file, and so does a `mod` the parser leaves unread, in the tokens of a macro or of a node the parser keeps as
 //! tokens, since the guard cannot tell from those tokens whether it is a test.
+//!
+//! The check of test modules is the one place the repository's `mod name;` declarations are read, and the guard of
+//! names takes its test files from the same list of sources (`sources`). What it cannot follow it refuses, naming the
+//! file: a `cfg_attr` that gives a `path`, a `cfg` or a `cfg_attr`, a `mod $name;` of a macro, and an `include!` whose
+//! path is no string literal, other than `concat!(env!("OUT_DIR"), ..)`, which names a file outside the repository, or
+//! whose file is no Rust source of the crates. An `include!("file")` brings the file in as rustc does (rustc's
+//! `expand_include`): the modules it declares lie in the directory of the included file, as a `mod.rs`'s do, whatever
+//! the file's name. Where every `include!` of a file stands in a test context (a test-marked item, a source that is a
+//! test whole, a source that is a test path by its name, or a file that is itself such a context), a plain `mod x;` of
+//! the included file is a test module too. A file that is also included from outside a test context is built outside
+//! tests, so its modules are code. The findings of the guard of defaults in an included file are never dropped for
+//! this, since the file may be built outside tests as well (a build script compiles it).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 use proc_macro2::{Delimiter, Group, Spacing, TokenStream, TokenTree};
@@ -211,7 +224,7 @@ fn is_test(attrs: &[Attribute]) -> bool {
 /// `test` does. A build gives each atom of the predicate one value, the same wherever the atom is written, so every
 /// assignment of the atoms is a build. `test`, `any(test)`, `not(not(test))` and `all(test, ..)` hold only in a test
 /// build; `not(test)`, `any(test, ..)`, and a predicate that holds in no build, do not. The search is over the atoms,
-/// so `refuse_wide_cfg` stops the guard on a predicate of more than `TEST_CFG_ATOMS` atoms before it gets here.
+/// so `refuse_unreadable_cfg` stops the guard on a predicate of more than `TEST_CFG_ATOMS` atoms before it gets here.
 fn test_only(predicate: &Meta) -> bool {
     // `known[0]` is the atom `test`: `Some(true)` asks about builds with `test`, `Some(false)` about builds without it.
     let atoms = atoms_of(predicate);
@@ -229,53 +242,84 @@ fn atoms_of(predicate: &Meta) -> Vec<String> {
     atoms
 }
 
-/// The first `cfg` predicate of more atoms than `TEST_CFG_ATOMS`, as the refusal that names it.
-#[derive(Default)]
-struct OverLimit(Option<String>);
+/// The attributes a `cfg_attr` may give that change which code is built or where a module's file is: the guard reads
+/// no module through them, so it stops on a `cfg_attr` that gives one.
+const CFG_ATTR_REFUSED: [&str; 3] = ["path", "cfg", "cfg_attr"];
 
-impl<'ast> Visit<'ast> for OverLimit {
+/// Stops the guard on a `cfg_attr` it cannot read, or that gives a `path`, a `cfg` or another `cfg_attr`: the module's
+/// file or its test-ness would be under a condition the guard does not follow. What it gives besides, as `allow(..)` or
+/// `derive(..)`, changes neither.
+fn cfg_attr_refusal(list: &syn::MetaList) -> Result<(), String> {
+    let args = list
+        .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+        .map_err(|_| "a `cfg_attr` cannot be read; the guard stops here".to_string())?;
+    // The first argument is the predicate, the rest are the attributes it gives.
+    let refused = args
+        .iter()
+        .skip(1)
+        .find(|meta| CFG_ATTR_REFUSED.iter().any(|name| meta.path().is_ident(*name)));
+    match refused {
+        Some(meta) => Err(format!(
+            "a `cfg_attr` gives `{}`, which the guard cannot follow; write it without the condition",
+            path_name(meta.path())
+        )),
+        None => Ok(()),
+    }
+}
+
+/// The first `cfg` predicate of more atoms than `TEST_CFG_ATOMS`, or `cfg_attr` the guard cannot read, as the refusal
+/// that names it.
+#[derive(Default)]
+struct Unreadable(Option<String>);
+
+impl<'ast> Visit<'ast> for Unreadable {
     fn visit_attribute(&mut self, attr: &'ast Attribute) {
         let Meta::List(list) = &attr.meta else {
             return;
         };
-        if self.0.is_some() || !list.path.is_ident("cfg") {
+        if self.0.is_some() {
             return;
         }
-        // default: a `cfg` whose arguments are no meta has no atoms the guard can count, and rustc rejects it.
-        if let Ok(meta) = list.parse_args::<Meta>() {
-            let atoms = atoms_of(&meta).len();
-            if atoms > TEST_CFG_ATOMS {
-                self.0 = Some(format!(
-                    "a `cfg` predicate has {atoms} atoms, more than the guard reads ({TEST_CFG_ATOMS})"
-                ));
+        if list.path.is_ident("cfg_attr") {
+            self.0 = cfg_attr_refusal(list).err();
+        } else if list.path.is_ident("cfg") {
+            // default: a `cfg` whose arguments are no meta has no atoms the guard can count, and rustc rejects it.
+            if let Ok(meta) = list.parse_args::<Meta>() {
+                let atoms = atoms_of(&meta).len();
+                if atoms > TEST_CFG_ATOMS {
+                    self.0 = Some(format!(
+                        "a `cfg` predicate has {atoms} atoms, more than the guard reads ({TEST_CFG_ATOMS})"
+                    ));
+                }
             }
         }
     }
 
     /// The parser does not read the tokens of a macro, so the `cfg` attributes in them are read from the tokens, as
-    /// `refuse_wide_tokens` reads them for the module check.
+    /// `refuse_unreadable_tokens` reads them for the module check.
     fn visit_macro(&mut self, i: &'ast Macro) {
         if self.0.is_none() {
             let tokens: Vec<TokenTree> = i.tokens.clone().into_iter().collect();
-            self.0 = refuse_wide_tokens(&tokens).err();
+            self.0 = refuse_unreadable_tokens(&tokens).err();
         }
         visit::visit_macro(self, i);
     }
 }
 
 /// Parses a whole source, or says why it does not parse, and stops on a `cfg` predicate of more atoms than the guard
-/// reads. `scan` reads a source through here. `read_declarations` does not: it checks the tokens with
-/// `refuse_wide_tokens` and parses each piece it keeps with `syn::parse_file` itself.
+/// reads and on a `cfg_attr` it cannot follow. `scan` reads a source through here. `read_declarations` does not: it
+/// checks the tokens with `refuse_unreadable_tokens` and parses each piece it keeps with `syn::parse_file` itself.
 fn parse_source(text: &str) -> Result<File, String> {
     let file = syn::parse_file(text).map_err(|e| format!("it does not parse: {e} (line {})", e.span().start().line))?;
-    refuse_wide_cfg(&file)?;
+    refuse_unreadable_cfg(&file)?;
     Ok(file)
 }
 
-/// Stops the reading of a file that has a `cfg` predicate of more atoms than `TEST_CFG_ATOMS`, as a source that does
-/// not parse stops it. `OverLimit` finds the predicate and words the refusal; this turns that into the error.
-fn refuse_wide_cfg(file: &File) -> Result<(), String> {
-    let mut over = OverLimit::default();
+/// Stops the reading of a file that has a `cfg` predicate of more atoms than `TEST_CFG_ATOMS` or a `cfg_attr` the guard
+/// cannot follow, as a source that does not parse stops it. `Unreadable` finds the attribute and words the refusal;
+/// this turns that into the error.
+fn refuse_unreadable_cfg(file: &File) -> Result<(), String> {
+    let mut over = Unreadable::default();
     over.visit_file(file);
     match over.0 {
         Some(refusal) => Err(refusal),
@@ -635,6 +679,12 @@ struct Finder {
     test_mods: Vec<String>,
     /// The modules declared as tests with a `#[path]`: each by the same place, and the text of its path.
     path_mods: Vec<(String, String)>,
+    /// The modules declared outside a test context, by place: tests where a test file includes the source.
+    untested_mods: Vec<String>,
+    /// The same of the modules declared with a `#[path]`: by place and the text of the path.
+    untested_path_mods: Vec<(String, String)>,
+    /// The files `include!` names by a string literal, each with whether the `include!` stands in a test context.
+    includes: Vec<(String, bool)>,
     /// The inline modules the visit is inside.
     inside: Vec<String>,
     /// How many test contexts the visit is inside. Their findings are not checked, but the modules they declare are.
@@ -645,6 +695,9 @@ struct Finder {
     /// Whether the visit met a `mod` in tokens the parser leaves unread: a macro that does not parse as a list of
     /// expressions, or a node the parser keeps as tokens. Whether such a module is a test is not read from them.
     unread: bool,
+    /// Whether the visit met an `include!` in tokens the parser leaves unread, or one whose path is no string literal
+    /// and no file `OUT_DIR` holds. Which file it brings in is not read from those tokens.
+    unread_include: bool,
 }
 
 impl Finder {
@@ -654,10 +707,13 @@ impl Finder {
         }
     }
 
-    /// Notes the tokens of a node the parser leaves unread, if a `mod` is among them.
+    /// Notes the tokens of a node the parser leaves unread, if a `mod` or an `include!` call is among them.
     fn unread_tokens(&mut self, tokens: TokenStream) {
-        if holds_mod(tokens) {
+        if holds_word(tokens.clone(), "mod") {
             self.unread = true;
+        }
+        if holds_include_call(tokens) {
+            self.unread_include = true;
         }
     }
 
@@ -672,13 +728,17 @@ impl Finder {
             .any(|line| line.checked_sub(1).and_then(|k| lines.get(k)).is_none_or(|has| *has))
     }
 
-    /// Records a `mod name;` that is a test, by its place under the source's own module and by its `#[path]`.
-    fn declare(&mut self, m: &ItemMod) {
+    /// Records a `mod name;`, by its place under the source's own module and by its `#[path]`, as a test module where
+    /// `test` is set and as another module where it is not.
+    fn declare(&mut self, m: &ItemMod, test: bool) {
         let mut place = self.inside.clone();
         place.push(module_name(&m.ident));
-        match path_attr(&m.attrs) {
-            Some(target) => self.path_mods.push((place.join("/"), target)),
-            None => self.test_mods.push(place.join("/")),
+        let place = place.join("/");
+        match (path_attr(&m.attrs), test) {
+            (Some(target), true) => self.path_mods.push((place, target)),
+            (Some(target), false) => self.untested_path_mods.push((place, target)),
+            (None, true) => self.test_mods.push(place),
+            (None, false) => self.untested_mods.push(place),
         }
     }
 
@@ -796,7 +856,7 @@ impl<'ast> Visit<'ast> for Finder {
         }
         match i {
             // A file module in a test, such as `mod more;` in an inline test module, is a test module too.
-            Item::Mod(m) if m.content.is_none() && (self.testing > 0 || is_test(&m.attrs)) => self.declare(m),
+            Item::Mod(m) if m.content.is_none() => self.declare(m, self.testing > 0 || is_test(&m.attrs)),
             Item::Verbatim(tokens) => self.unread_tokens(tokens.clone()),
             _ if is_test(item_attrs(i)) => self.in_test(|finder| visit::visit_item(finder, i)),
             _ => visit::visit_item(self, i),
@@ -983,6 +1043,14 @@ impl<'ast> Visit<'ast> for Finder {
     /// A macro whose arguments read as a list of expressions is read as one. The tokens of any other are searched, and
     /// a `mod` among them is unread.
     fn visit_macro(&mut self, i: &'ast Macro) {
+        if i.path.segments.last().is_some_and(|segment| segment.ident == "include") {
+            match include_path(&i.tokens) {
+                IncludePath::Literal(file) => self.includes.push((file, self.testing > 0)),
+                IncludePath::Generated => {}
+                IncludePath::Unreadable => self.unread_include = true,
+            }
+            return;
+        }
         match i.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated) {
             Ok(args) => {
                 for arg in &args {
@@ -1009,8 +1077,17 @@ struct Scan {
     test_mods: Vec<String>,
     /// The modules the source declares as tests with a `#[path]`: each by its place, and the text of its path.
     path_mods: Vec<(String, String)>,
+    /// The modules it declares outside a test context, by place: they are test modules where a test file includes it.
+    untested_mods: Vec<String>,
+    /// The same of the modules it declares with a `#[path]`: each by its place, and the text of its path.
+    untested_path_mods: Vec<(String, String)>,
+    /// The files it brings in with `include!` and a string literal, each as written, with whether the `include!` stands
+    /// in a test context of the source.
+    includes: Vec<(String, bool)>,
     /// Whether the whole source is a test, by `#![cfg(test)]`.
     test: bool,
+    /// Whether a file includes the source, so that its modules lie beside it as a `mod.rs`'s do (`apply_includes`).
+    beside: bool,
 }
 
 /// Reads a source, or says why it does not parse. A test whole is a test module, so the modules it declares are test
@@ -1029,6 +1106,9 @@ fn scan(text: &str) -> Result<Scan, String> {
             test,
             test_mods: finder.test_mods,
             path_mods: finder.path_mods,
+            untested_mods: finder.untested_mods,
+            untested_path_mods: finder.untested_path_mods,
+            includes: finder.includes,
             ..Scan::default()
         });
     }
@@ -1050,7 +1130,11 @@ fn scan(text: &str) -> Result<Scan, String> {
         missing,
         test_mods: finder.test_mods,
         path_mods: finder.path_mods,
+        untested_mods: finder.untested_mods,
+        untested_path_mods: finder.untested_path_mods,
+        includes: finder.includes,
         test: false,
+        beside: false,
     })
 }
 
@@ -1123,7 +1207,7 @@ fn names_tests(spec: &str) -> bool {
 }
 
 /// Every Rust source of the crates that the declaration does not name as tests by a pattern.
-fn sources(root: &Path) -> Vec<PathBuf> {
+pub(crate) fn sources(root: &Path) -> Vec<PathBuf> {
     let declaration = text_of(&root.join("wf-agents.toml"));
     let tests = declared_tests(&declaration).unwrap_or_else(|why| panic!("wf-agents.toml: {why}"));
     sources_of(root, &tests)
@@ -1174,7 +1258,7 @@ fn read_declarations(text: &str) -> Result<Scan, String> {
         .parse()
         .map_err(|_| "its tokens cannot be read; the guard stops here".to_string())?;
     let mut tokens: Vec<TokenTree> = stream.into_iter().collect();
-    refuse_wide_tokens(&tokens)?;
+    refuse_unreadable_tokens(&tokens)?;
     let mut at = 0;
     let mut test = false;
     while let Some((true, group)) = attribute_at(&tokens, at) {
@@ -1188,7 +1272,7 @@ fn read_declarations(text: &str) -> Result<Scan, String> {
     };
     for piece in items(tokens.split_off(at)) {
         let stream: TokenStream = piece.into_iter().collect();
-        if !holds_mod(stream.clone()) {
+        if !(holds_word(stream.clone(), "mod") || holds_word(stream.clone(), "include")) {
             continue;
         }
         let file = syn::parse_file(&stream.to_string()).map_err(|why| format!("an item cannot be read: {why}"))?;
@@ -1200,6 +1284,9 @@ fn read_declarations(text: &str) -> Result<Scan, String> {
         refuse_unread(&finder)?;
         scan.test_mods.extend(finder.test_mods);
         scan.path_mods.extend(finder.path_mods);
+        scan.untested_mods.extend(finder.untested_mods);
+        scan.untested_path_mods.extend(finder.untested_path_mods);
+        scan.includes.extend(finder.includes);
     }
     Ok(scan)
 }
@@ -1310,23 +1397,26 @@ fn attribute_file(inner: bool, group: &Group) -> Option<File> {
     syn::parse_file(&format!("{head}[{}]\nfn probe() {{}}", group.stream())).ok()
 }
 
-/// Stops on a `cfg` attribute at any depth of the tokens with more atoms than `TEST_CFG_ATOMS`, as `parse_source` stops
-/// on a parsed file. An attribute the parser does not read holds no predicate the guard reads, so the walk goes on past
-/// it. The walk recurses into every token group, so a macro's tokens are checked too. `parse_source` reaches them
-/// through `OverLimit::visit_macro`, which calls this walk, so both readings refuse the same macro tokens. The walk
-/// also reads the tokens of an item that the parser keeps as tokens, which a parsed file does not visit, so a file the
-/// default check passes can stop the module check here. That stop names the file, and it is taken on purpose: the
-/// guard fails closed.
-fn refuse_wide_tokens(tokens: &[TokenTree]) -> Result<(), String> {
+/// Stops on a `cfg` attribute at any depth of the tokens with more atoms than `TEST_CFG_ATOMS`, and on a `cfg_attr` the
+/// guard cannot follow, as `parse_source` stops on a parsed file. An attribute the parser does not read holds no
+/// predicate the guard reads, so the walk goes on past it. The walk recurses into every token group, so a macro's
+/// tokens are checked too. `parse_source` reaches them through `Unreadable::visit_macro`, which calls this walk, so
+/// both readings refuse the same macro tokens. The walk also reads the tokens of an item that the parser keeps as
+/// tokens, which a parsed file does not visit, so a file the default check passes can stop the module check here. That
+/// stop names the file, and it is taken on purpose: the guard fails closed.
+fn refuse_unreadable_tokens(tokens: &[TokenTree]) -> Result<(), String> {
     for (at, token) in tokens.iter().enumerate() {
         if let Some((inner, group)) = attribute_at(tokens, at) {
-            let names_cfg = matches!(group.stream().into_iter().next(), Some(TokenTree::Ident(word)) if word == "cfg");
+            let names_cfg = matches!(
+                group.stream().into_iter().next(),
+                Some(TokenTree::Ident(word)) if word == "cfg" || word == "cfg_attr"
+            );
             if names_cfg && let Some(file) = attribute_file(inner, group) {
-                refuse_wide_cfg(&file)?;
+                refuse_unreadable_cfg(&file)?;
             }
         }
         if let TokenTree::Group(group) = token {
-            refuse_wide_tokens(&inside(group))?;
+            refuse_unreadable_tokens(&inside(group))?;
         }
     }
     Ok(())
@@ -1370,14 +1460,88 @@ fn begins_item(token: Option<&TokenTree>) -> bool {
     }
 }
 
-/// Whether the tokens hold the word `mod` at any depth. A module is declared with it, so tokens without it declare
-/// none. It is wider than `mod name;`, which takes in a `mod $name;` of a macro as well.
-fn holds_mod(tokens: TokenStream) -> bool {
+/// Whether the tokens hold the word `wanted` at any depth. A module is declared with `mod` and a file is brought in
+/// with `include`, so tokens without either declare no module and bring in no file. `mod` is wider than `mod name;`,
+/// which takes in a `mod $name;` of a macro as well.
+fn holds_word(tokens: TokenStream, wanted: &str) -> bool {
     tokens.into_iter().any(|token| match token {
-        TokenTree::Ident(word) => word == "mod",
-        TokenTree::Group(group) => holds_mod(group.stream()),
+        TokenTree::Ident(word) => word == wanted,
+        TokenTree::Group(group) => holds_word(group.stream(), wanted),
         _ => false,
     })
+}
+
+/// Whether the tokens hold an `include!` call at any depth: the word `include` and then a `!` of its own (not the
+/// start of `!=`). The word alone is a name, which a macro may use for a field or a variable.
+fn holds_include_call(tokens: TokenStream) -> bool {
+    let tokens: Vec<TokenTree> = tokens.into_iter().collect();
+    let own_bang = |at: usize| match tokens.get(at) {
+        Some(TokenTree::Punct(bang)) => bang.as_char() == '!' && bang.spacing() == Spacing::Alone,
+        _ => false,
+    };
+    tokens.iter().enumerate().any(|(at, token)| match token {
+        TokenTree::Ident(word) => word == "include" && own_bang(at + 1),
+        TokenTree::Group(group) => holds_include_call(group.stream()),
+        _ => false,
+    })
+}
+
+/// What the argument of an `include!` names.
+enum IncludePath {
+    /// A string literal: the file it names, as written, taken from the directory of the file that holds the call.
+    Literal(String),
+    /// `concat!(env!("OUT_DIR"), ..)`: a file a build script writes outside the repository, which holds no module the
+    /// repository tracks.
+    Generated,
+    /// Any other argument: which file it names is not read.
+    Unreadable,
+}
+
+fn include_path(tokens: &TokenStream) -> IncludePath {
+    // default: an argument that is no string literal is tried as the generated-file form, and one that is neither is
+    // `Unreadable`, which stops the guard on the file.
+    if let Ok(file) = syn::parse2::<syn::LitStr>(tokens.clone()) {
+        IncludePath::Literal(file.value())
+    } else if syn::parse2::<Expr>(tokens.clone()).is_ok_and(|expr| out_dir_file(&expr)) {
+        IncludePath::Generated
+    } else {
+        IncludePath::Unreadable
+    }
+}
+
+/// Whether an expression is `concat!(env!("OUT_DIR"), "..", ..)`: the directory a build script writes into, then only
+/// string literals.
+fn out_dir_file(expr: &Expr) -> bool {
+    let Expr::Macro(call) = expr else {
+        return false;
+    };
+    if !call.mac.path.is_ident("concat") {
+        return false;
+    }
+    (call.mac)
+        .parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated)
+        .is_ok_and(|args| {
+            let mut args = args.iter();
+            args.next().is_some_and(is_out_dir) && args.all(is_string)
+        })
+}
+
+fn is_out_dir(expr: &Expr) -> bool {
+    matches!(expr, Expr::Macro(call) if call.mac.path.is_ident("env")
+        && call.mac.parse_body::<syn::LitStr>().is_ok_and(|name| name.value() == "OUT_DIR"))
+}
+
+fn is_string(expr: &Expr) -> bool {
+    matches!(expr, Expr::Lit(ExprLit { lit: Lit::Str(_), .. }))
+}
+
+/// Whether a source may call `include!`: the word `include` and then a `!`, past the white space and comments Rust
+/// allows between them. A superset of the sources `read_declarations` finds an `include!` in, so a source that fails
+/// it holds none; `include_str!` and `include_bytes!` bring in no Rust source and do not pass.
+fn calls_include(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    text.match_indices("include")
+        .any(|(at, word)| bytes.get(gap(bytes, at + word.len())) == Some(&b'!'))
 }
 
 /// The name of a module as its file is named: the identifier without the `r#` of a raw one, so `mod r#type;` loads
@@ -1396,7 +1560,124 @@ fn refuse_unread(finder: &Finder) -> Result<(), String> {
             "a `mod` in a macro or in code the parser keeps as tokens cannot be read; the guard stops here".into(),
         );
     }
+    if finder.unread_include {
+        return Err(
+            "an `include!` in a macro or in code the parser keeps as tokens, or with a path that is no string literal, \
+             cannot be read; the guard stops here"
+                .into(),
+        );
+    }
     Ok(())
+}
+
+/// A file that an `include!` brings in, and whether every `include!` of it stands in a test context.
+struct Included {
+    file: PathBuf,
+    test: bool,
+}
+
+/// Each source of `all` whose text `wanted` passes, read for the modules it declares and the files it includes, or the
+/// guard stopped where one cannot be read; the message names the file. A source is read from its text once.
+fn read_passing(all: &[PathBuf], wanted: impl Fn(&str) -> bool) -> Vec<(&PathBuf, Scan)> {
+    let mut scanned = Vec::new();
+    for path in all {
+        let text = text_of(path);
+        if wanted(&text) {
+            let one = read_declarations(&text).unwrap_or_else(|why| panic!("{}: {why}", path.display()));
+            scanned.push((path, one));
+        }
+    }
+    scanned
+}
+
+/// The files that the `include!`s of the sources `scanned` hold (each with a string literal for its path, from the
+/// directory of the file that holds the call), each with whether it is a test context: every `include!` of it stands in
+/// one, which is a test-marked item, a source that is a test whole, a source outside `files` (the sources no test path
+/// names, so a source in a test path), or a file that is a test context itself. What is built outside tests as well is
+/// code. `all` is every Rust source of the crates, test paths included, since a test path may include a file that is
+/// no test. The guard stops where an `include!` cannot be read or brings in a file that is not in `all`; an `include!`
+/// of a file `OUT_DIR` holds is none of these, as that file lies outside the repository. `scanned` holds each source
+/// of `all` that may call `include!`, read.
+fn includes(scanned: &[(&PathBuf, Scan)], all: &[PathBuf], files: &[PathBuf]) -> Vec<Included> {
+    let includers: Vec<(&PathBuf, &Scan)> = (scanned.iter())
+        .filter(|(_, one)| !one.includes.is_empty())
+        .map(|(path, one)| (*path, one))
+        .collect();
+    // The sources that are tests by themselves: a test whole, or one that the declaration names as a test.
+    let base: BTreeSet<PathBuf> = (includers.iter())
+        .filter(|(path, one)| one.test || !files.contains(path))
+        .map(|(path, _)| (*path).clone())
+        .collect();
+    // The listing's paths may spell `..` in their root, so a file is found by its path without `..` parts.
+    let known: BTreeMap<PathBuf, &PathBuf> = all.iter().map(|path| (lexical(path), path)).collect();
+    // Each `include!`: its includer, the file it brings in, and whether it stands in a test item of the includer.
+    let mut edges: Vec<(&PathBuf, PathBuf, bool)> = Vec::new();
+    for (path, one) in &includers {
+        let dir = path
+            .parent()
+            .unwrap_or_else(|| panic!("{}: a source with no directory", path.display()));
+        for (written, in_test) in &one.includes {
+            let file = known.get(&lexical(&dir.join(written))).unwrap_or_else(|| {
+                panic!(
+                    "{}: `include!(\"{written}\")` brings in a file that is no Rust source the guard reads under \
+                     `crates/`, so the modules in it cannot be read",
+                    path.display()
+                )
+            });
+            edges.push((*path, (*file).clone(), *in_test));
+        }
+    }
+    // A file is a test context where every `include!` of it stands in one: in a test item, or in a file that is one
+    // (what a test context includes is test code, and so is what that includes). A file that a non-test context also
+    // includes is built outside tests, so its modules are code. Start from every included file and take out each that
+    // some `include!` of it does not make one, until none is left to take out; a cycle of includes is then a test
+    // context where something in it is.
+    let mut test: BTreeSet<PathBuf> = (edges.iter()).map(|(_, file, _)| file.clone()).collect();
+    test.extend(base.iter().cloned());
+    loop {
+        let out: Vec<PathBuf> = (test.iter())
+            .filter(|file| !base.contains(*file))
+            .filter(|file| {
+                (edges.iter())
+                    .filter(|(_, to, _)| to == *file)
+                    .any(|(from, _, in_test)| !(*in_test || test.contains(*from)))
+            })
+            .cloned()
+            .collect();
+        if out.is_empty() {
+            break;
+        }
+        for file in &out {
+            test.remove(file);
+        }
+    }
+    let targets: BTreeSet<PathBuf> = edges.iter().map(|(_, file, _)| file.clone()).collect();
+    (targets.into_iter())
+        .map(|file| Included {
+            test: test.contains(&file),
+            file,
+        })
+        .collect()
+}
+
+/// Gives each scanned source that a file includes the place an included file holds its modules in, beside it as a
+/// `mod.rs`'s are (rustc's rule for `include!`), and, where a test context includes it, makes the modules it declares
+/// test modules.
+fn apply_includes(scanned: &mut [(&PathBuf, Scan)], included: &[Included]) {
+    for (path, one) in scanned {
+        let Some(of) = included.iter().find(|included| included.file == **path) else {
+            continue;
+        };
+        one.beside = true;
+        if of.test {
+            let (mods, path_mods) = (
+                std::mem::take(&mut one.untested_mods),
+                std::mem::take(&mut one.untested_path_mods),
+            );
+            one.test_mods.extend(mods);
+            one.path_mods.extend(path_mods);
+        }
+    }
 }
 
 /// The entries that the test modules the scanned sources declare with `#[cfg(test)] mod name;` name: for each, the
@@ -1405,8 +1686,9 @@ fn refuse_unread(finder: &Finder) -> Result<(), String> {
 fn test_entries(scanned: &[(&PathBuf, Scan)]) -> Vec<PathBuf> {
     let mut entries: Vec<PathBuf> = Vec::new();
     for (path, one) in scanned {
-        // A crate root (the file of a target) and a `mod.rs` look for the modules they declare in their own directory.
-        let base = if mod_rs(path) {
+        // A crate root (the file of a target), a `mod.rs` and an included file look for the modules they declare in
+        // their own directory.
+        let base = if mod_rs(path) || one.beside {
             path.parent().map(Path::to_path_buf)
         } else {
             path.parent().zip(path.file_stem()).map(|(p, s)| p.join(s))
@@ -1421,8 +1703,9 @@ fn test_entries(scanned: &[(&PathBuf, Scan)]) -> Vec<PathBuf> {
 }
 
 /// The place of each source that has no reason beside what needs one, as `path:line: what`, over `files`.
-fn unreasoned(root: &Path, files: &[PathBuf]) -> Vec<String> {
-    let scanned = read_scans(files);
+fn unreasoned(root: &Path, files: &[PathBuf], included: &[Included]) -> Vec<String> {
+    let mut scanned = read_scans(files);
+    apply_includes(&mut scanned, included);
     let test_files = test_entries(&scanned);
     findings(root, &scanned, &test_files)
 }
@@ -1518,7 +1801,7 @@ fn is_package(dir: &Path) -> bool {
 /// module that is not inside an inline module takes it from the file's directory, whatever the file. Inside inline
 /// modules it is the file's directory for a mod-rs file, and that directory with the file's name for any other file,
 /// then the inline modules around the module, each as a directory.
-fn path_base(path: &Path, place: &str) -> PathBuf {
+fn path_base(path: &Path, place: &str, beside: bool) -> PathBuf {
     // default: a path with no parent directory is read as from the empty path, the directory of nothing.
     let dir = path.parent().unwrap_or(Path::new(""));
     // default: a place with no parent has no inline module around it, which the empty path says.
@@ -1527,7 +1810,7 @@ fn path_base(path: &Path, place: &str) -> PathBuf {
         return dir.to_path_buf();
     }
     let base = match path.file_stem() {
-        Some(stem) if !mod_rs(path) => dir.join(stem),
+        Some(stem) if !mod_rs(path) && !beside => dir.join(stem),
         _ => dir.to_path_buf(),
     };
     base.join(inline)
@@ -1541,7 +1824,7 @@ fn path_test_modules(root: &Path, scanned: &[(&PathBuf, Scan)], declared: &[Path
     let mut found = Vec::new();
     for (path, one) in scanned {
         for (place, target) in &one.path_mods {
-            let file = lexical(&path_base(path, place).join(target));
+            let file = lexical(&path_base(path, place, one.beside).join(target));
             if declared.iter().any(|test_path| lexical(test_path) == file) {
                 continue;
             }
@@ -1585,7 +1868,9 @@ fn undeclared_test_modules(entries: &[PathBuf], all: &[PathBuf]) -> Vec<PathBuf>
 /// in such a source. A source that fails declares no test module.
 fn may_declare_test_module(text: &str) -> bool {
     let bytes = text.as_bytes();
-    (text.contains("test") && text.match_indices("mod").any(|(at, _)| declares_module_from(bytes, at)))
+    // A `cfg_attr` can put a module under a condition without the word `test`, which the guard refuses.
+    ((text.contains("test") || text.contains("cfg_attr"))
+        && text.match_indices("mod").any(|(at, _)| declares_module_from(bytes, at)))
         || inner_cfg_attribute(text)
 }
 
@@ -1614,6 +1899,10 @@ fn declares_module_from(bytes: &[u8], from: usize) -> bool {
     let mut i = gap(bytes, from + 3);
     if bytes[i..].starts_with(b"r#") {
         i += 2;
+    }
+    // A macro's `mod $name;` names its module by a metavariable, which the guard cannot read but must see.
+    if bytes.get(i) == Some(&b'$') {
+        i += 1;
     }
     let name = i;
     while bytes.get(i).is_some_and(|byte| is_name_byte(*byte)) {
@@ -1687,11 +1976,18 @@ fn is_name_byte(byte: u8) -> bool {
 /// paths included, and `files` the sources that are not test paths; `declared` holds the test paths. A test file is a
 /// test path by its name only, so a `#[path]` in one still names a test module, and `all` is what it is read from.
 fn test_module_failures(root: &Path, all: &[PathBuf], files: &[PathBuf], declared: &[PathBuf]) -> Vec<String> {
-    let candidates: Vec<PathBuf> = (all.iter())
-        .filter(|path| may_declare_test_module(&text_of(path.as_path())))
-        .cloned()
-        .collect();
-    let scanned = read_with(&candidates, read_declarations);
+    // A source that may call `include!` is read too, since a test path may hold nothing but an `include!`.
+    let mut scanned = read_passing(all, |text| may_declare_test_module(text) || calls_include(text));
+    let included = includes(&scanned, all, files);
+    // A file a test context includes declares test modules by any `mod name;` in it, so the prefilter does not pass
+    // over it: where it is not read yet, it is read now.
+    for path in all {
+        if included.iter().any(|of| of.test && of.file == *path) && !scanned.iter().any(|(read, _)| *read == path) {
+            let one = read_declarations(&text_of(path)).unwrap_or_else(|why| panic!("{}: {why}", path.display()));
+            scanned.push((path, one));
+        }
+    }
+    apply_includes(&mut scanned, &included);
     let entries = test_entries(&scanned);
     let mut outside = undeclared_test_modules(&entries, files);
     for (path, one) in &scanned {
@@ -1749,7 +2045,10 @@ pub fn test_module_check(root: &Path) -> Vec<String> {
 /// `<path>:<line>: <what>`. The sources are the files git tracks under `crates/` less those the project's declaration
 /// names as tests. It stops (panics) on what it cannot read or parse.
 pub fn defaults_without_reason(root: &Path) -> Vec<String> {
-    unreasoned(root, &sources(root))
+    let all = tracked(root, &[":(glob)crates/**/*.rs".to_string()]);
+    let files = sources(root);
+    let included = includes(&read_passing(&all, calls_include), &all, &files);
+    unreasoned(root, &files, &included)
 }
 
 #[cfg(test)]

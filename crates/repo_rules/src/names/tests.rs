@@ -86,285 +86,6 @@ fn b() { let raw = r#"raw "quoted""#; let x = br"bytes"; "after" }
         texts,
         [("plan_owner", 4), (r#"raw "quoted""#, 11), ("bytes", 11), ("after", 11)]
     );
-    assert_eq!(scanned.tests, ["more"]);
-}
-
-#[test]
-fn a_test_module_declared_with_a_path_names_its_file() {
-    let text = "#[cfg(test)]\n#[path = \"tests/x.rs\"]\nmod x;\nfn g() { run(\"seen\"); }\n";
-    let scanned = Scanner::scan(text, true);
-    assert_eq!(scanned.test_paths, ["tests/x.rs"]);
-    assert!(scanned.tests.is_empty(), "{:?}", scanned.tests);
-    assert!(scanned.inside_blocks.is_empty(), "{:?}", scanned.inside_blocks);
-    assert!(scanned.path_not_text.is_empty(), "{:?}", scanned.path_not_text);
-    let texts: Vec<&str> = scanned.literals.iter().map(|l| l.text.as_str()).collect();
-    assert_eq!(texts, ["seen"]);
-}
-
-#[test]
-fn a_test_module_declared_by_its_name_inside_a_block_is_marked_as_one_the_guard_cannot_follow() {
-    let scanned = Scanner::scan("mod outer {\n    #[cfg(test)]\n    mod m;\n}\n", true);
-    assert_eq!(scanned.inside_blocks, [2]);
-    assert!(scanned.tests.is_empty(), "{:?}", scanned.tests);
-}
-
-#[test]
-fn a_raw_identifier_test_module_is_named_without_its_prefix() {
-    // `mod r#type;` declares the module `type`, whose file is `type.rs`.
-    let scanned = Scanner::scan("#[cfg(test)]\nmod r#type;\nfn g() { run(\"seen\"); }\n", true);
-    assert_eq!(scanned.tests, ["type"]);
-}
-
-#[test]
-fn a_raw_identifier_test_module_leaves_its_file_out_of_the_code_read() {
-    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-    let lib = dir.path().join("src/lib.rs");
-    let module = dir.path().join("src/type.rs");
-    std::fs::create_dir_all(dir.path().join("src")).unwrap_or_else(|e| panic!("{e}"));
-    std::fs::write(&lib, "#[cfg(test)]\nmod r#type;\n").unwrap_or_else(|e| panic!("{e}"));
-    std::fs::write(&module, "fn t() {}\n").unwrap_or_else(|e| panic!("{e}"));
-    let read: Vec<PathBuf> = without_test_files(vec![lib.clone(), module])
-        .into_iter()
-        .map(|(path, _)| path)
-        .collect();
-    assert_eq!(read, [lib]);
-}
-
-#[test]
-fn a_test_module_is_read_past_the_comments_between_cfg_test_and_its_mod() {
-    let scanned = Scanner::scan(
-        "#[cfg(test)]\n// a note\n/* a /* nested */ block */\nmod helpers;\n",
-        true,
-    );
-    assert_eq!(scanned.tests, ["helpers"]);
-    let with_path = Scanner::scan("#[cfg(test)]\n// a note\n#[path = \"y.rs\"]\nmod x;\n", true);
-    assert_eq!(with_path.test_paths, ["y.rs"]);
-}
-
-#[test]
-fn a_test_module_is_read_with_any_visibility_before_its_mod() {
-    for visibility in [
-        "pub",
-        "pub(crate)",
-        "pub (crate)",
-        "pub(super)",
-        "pub(self)",
-        "pub(in crate::a)",
-    ] {
-        let text = format!("#[cfg(test)]\n{visibility} mod helpers;\n");
-        let scanned = Scanner::scan(&text, true);
-        assert_eq!(scanned.tests, ["helpers"], "{visibility}");
-    }
-}
-
-#[test]
-fn a_test_module_is_read_with_a_line_break_or_a_comment_in_its_declaration() {
-    for text in [
-        "#[cfg(test)]\nmod\nhelpers;\n",
-        "#[cfg(test)]\nmod\thelpers;\n",
-        "#[cfg(test)]\nmod /* c */ helpers;\n",
-        "#[cfg(test)]\nmod helpers /* c */;\n",
-    ] {
-        let scanned = Scanner::scan(text, true);
-        assert_eq!(scanned.tests, ["helpers"], "{text:?}");
-    }
-}
-
-#[test]
-#[should_panic(expected = "src/lib.rs:2: a test module declared inside a block")]
-fn a_test_module_declared_with_a_path_inside_a_block_stops_the_guard_and_names_its_file() {
-    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-    let lib = dir.path().join("src/lib.rs");
-    std::fs::create_dir_all(dir.path().join("src")).unwrap_or_else(|e| panic!("{e}"));
-    std::fs::write(
-        &lib,
-        "mod outer {\n    #[cfg(test)]\n    #[path = \"x.rs\"]\n    mod m;\n}\n",
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    without_test_files(vec![lib]);
-}
-
-#[test]
-fn a_path_before_cfg_test_is_recorded_with_the_comments_between_them() {
-    let text = "#[path = \"y.rs\"]\n// a note\n/* a block */\n#[cfg(test)]\nmod x;\n";
-    let scanned = Scanner::scan(text, true);
-    assert_eq!(scanned.path_before_cfg, [1]);
-}
-
-#[test]
-fn a_path_before_cfg_test_is_recorded_with_other_attributes_between_it_and_with_pub() {
-    let between = "#[path = \"y.rs\"]\n#[allow(dead_code)]\n#[cfg(test)]\nmod x;\n";
-    let public = "#[path = \"y.rs\"]\n#[cfg(test)]\npub(crate) mod x;\n";
-    assert_eq!(Scanner::scan(between, true).path_before_cfg, [1]);
-    assert_eq!(Scanner::scan(public, true).path_before_cfg, [1]);
-}
-
-#[test]
-fn a_path_after_cfg_test_or_with_no_cfg_test_after_it_is_not_recorded() {
-    let text = "#[cfg(test)]\n#[path = \"y.rs\"]\nmod x;\n#[path = \"z.rs\"]\nmod z;\n#[cfg(test)]\nmod w;\n";
-    let scanned = Scanner::scan(text, true);
-    assert!(scanned.path_before_cfg.is_empty(), "{:?}", scanned.path_before_cfg);
-    assert_eq!(scanned.test_paths, ["y.rs"]);
-}
-
-#[test]
-fn a_path_before_cfg_test_whose_text_holds_a_bracket_is_recorded() {
-    let scanned = Scanner::scan("#[path = \"a]b.rs\"]\n#[cfg(test)]\nmod x;\n", true);
-    assert_eq!(scanned.path_before_cfg, [1]);
-}
-
-#[test]
-fn a_path_before_cfg_test_with_white_space_in_its_brackets_is_recorded() {
-    for text in [
-        "#[ path = \"y.rs\" ]\n#[cfg(test)]\nmod x;\n",
-        "# [path = \"y.rs\"]\n#[cfg(test)]\nmod x;\n",
-    ] {
-        assert_eq!(Scanner::scan(text, true).path_before_cfg, [1], "{text:?}");
-    }
-}
-
-#[test]
-#[should_panic(expected = "src/lib.rs:1: a `#[path]` stands before `#[cfg(test)]`")]
-fn a_path_before_cfg_test_with_white_space_in_its_brackets_stops_the_guard_and_names_its_file() {
-    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-    let lib = dir.path().join("src/lib.rs");
-    std::fs::create_dir_all(dir.path().join("src")).unwrap_or_else(|e| panic!("{e}"));
-    std::fs::write(&lib, "#[ path = \"y.rs\" ]\n#[cfg(test)]\nmod x;\n").unwrap_or_else(|e| panic!("{e}"));
-    without_test_files(vec![lib]);
-}
-
-#[test]
-fn a_path_before_cfg_test_with_a_comment_in_its_name_is_recorded() {
-    let scanned = Scanner::scan("#[path /* a note */ = \"y.rs\"]\n#[cfg(test)]\nmod x;\n", true);
-    assert_eq!(scanned.path_before_cfg, [1]);
-}
-
-#[test]
-fn a_path_value_with_a_comment_around_it_is_read_as_the_plain_text() {
-    for attribute in [
-        "#[path /* c */ = \"y.rs\"]",
-        "#[path = /* c */ \"y.rs\"]",
-        "#[path = \"y.rs\" /* c */]",
-        "#[path /* c */ = \"y.rs\" /* d */]",
-    ] {
-        let text = format!("#[cfg(test)]\n{attribute}\nmod x;\n");
-        let scanned = Scanner::scan(&text, true);
-        assert_eq!(scanned.test_paths, ["y.rs"], "{text:?}");
-        assert!(
-            scanned.path_not_text.is_empty(),
-            "{text:?}: {:?}",
-            scanned.path_not_text
-        );
-    }
-}
-
-#[test]
-fn a_block_comment_nests_in_rust_so_a_module_in_it_is_no_test_module() {
-    let scanned = Scanner::scan("/* /* */ #[cfg(test)] mod x; */\n", true);
-    assert!(scanned.tests.is_empty(), "{:?}", scanned.tests);
-}
-
-#[test]
-fn a_path_before_cfg_test_with_a_bracket_in_a_comment_of_its_name_is_recorded() {
-    let scanned = Scanner::scan("#[path /* ] */ = \"y.rs\"]\n#[cfg(test)]\nmod x;\n", true);
-    assert_eq!(scanned.path_before_cfg, [1]);
-}
-
-#[test]
-#[should_panic(expected = "src/lib.rs:3: a test module declared inside a block")]
-fn a_path_before_cfg_test_inside_a_block_is_refused_as_any_test_module_in_a_block() {
-    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-    let lib = dir.path().join("src/lib.rs");
-    std::fs::create_dir_all(dir.path().join("src")).unwrap_or_else(|e| panic!("{e}"));
-    std::fs::write(
-        &lib,
-        "mod outer {\n    #[path = \"y.rs\"]\n    #[cfg(test)]\n    mod x;\n}\n",
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    without_test_files(vec![lib]);
-}
-
-#[test]
-fn a_bracket_in_a_path_after_cfg_test_does_not_end_its_attribute() {
-    let scanned = Scanner::scan("#[cfg(test)]\n#[path = \"a]b.rs\"]\nmod x;\n", true);
-    assert_eq!(scanned.test_paths, ["a]b.rs"]);
-}
-
-#[test]
-fn a_raw_string_with_an_escape_before_cfg_test_is_read_so_the_path_is_seen() {
-    let text = "#[path = \"y.rs\"]\n#[doc = r\"\\\"]\n#[cfg(test)]\nmod x;\n";
-    assert_eq!(Scanner::scan(text, true).path_before_cfg, [1]);
-}
-
-#[test]
-fn a_raw_string_with_a_bracket_after_cfg_test_is_read_so_the_path_is_seen() {
-    let scanned = Scanner::scan("#[cfg(test)]\n#[doc = r\"a]b\"]\n#[path = \"y.rs\"]\nmod x;\n", true);
-    assert_eq!(scanned.test_paths, ["y.rs"]);
-    assert!(scanned.tests.is_empty(), "{:?}", scanned.tests);
-}
-
-#[test]
-fn a_character_literal_quote_before_cfg_test_is_read_so_the_path_is_seen() {
-    let text = "#[path = \"y.rs\"]\n#[doc = '\"']\n#[cfg(test)]\nmod x;\n";
-    assert_eq!(Scanner::scan(text, true).path_before_cfg, [1]);
-}
-
-#[test]
-fn a_path_before_cfg_test_is_seen_past_an_escaped_quote_in_a_string_attribute_between_them() {
-    let text = "#[path = \"y.rs\"]\n#[doc = \"a\\\"]b\"]\n#[cfg(test)]\nmod x;\n";
-    assert_eq!(Scanner::scan(text, true).path_before_cfg, [1]);
-}
-
-#[test]
-fn a_path_after_cfg_test_is_read_past_an_escaped_quote_in_a_string_attribute_before_it() {
-    let text = "#[cfg(test)]\n#[doc = \"a\\\"]b\"]\n#[path = \"y.rs\"]\nmod x;\n";
-    assert_eq!(Scanner::scan(text, true).test_paths, ["y.rs"]);
-}
-
-#[test]
-#[should_panic(expected = "src/lib.rs:1: a `#[path]` stands before `#[cfg(test)]`")]
-fn a_path_before_cfg_test_on_a_module_stops_the_guard_and_names_its_file() {
-    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-    let lib = dir.path().join("src/lib.rs");
-    std::fs::create_dir_all(dir.path().join("src")).unwrap_or_else(|e| panic!("{e}"));
-    std::fs::write(&lib, "#[path = \"y.rs\"]\n#[cfg(test)]\nmod x;\n").unwrap_or_else(|e| panic!("{e}"));
-    without_test_files(vec![lib]);
-}
-
-#[test]
-#[should_panic(expected = "src/lib.rs:1: a `#[path]` whose value is no plain text")]
-fn a_path_value_with_an_escape_is_no_plain_text_so_the_guard_stops_and_names_its_file() {
-    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-    let lib = dir.path().join("src/lib.rs");
-    std::fs::create_dir_all(dir.path().join("src")).unwrap_or_else(|e| panic!("{e}"));
-    std::fs::write(&lib, "#[cfg(test)]\n#[path = \"a\\\"b.rs\"]\nmod x;\n").unwrap_or_else(|e| panic!("{e}"));
-    without_test_files(vec![lib]);
-}
-
-#[test]
-#[should_panic(expected = "src/lib.rs:1: a `#[path]` whose value is no plain text")]
-fn a_path_value_that_is_a_macro_call_is_no_plain_text_so_the_guard_stops_and_names_its_file() {
-    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-    let lib = dir.path().join("src/lib.rs");
-    std::fs::create_dir_all(dir.path().join("src")).unwrap_or_else(|e| panic!("{e}"));
-    std::fs::write(&lib, "#[cfg(test)]\n#[path = concat!(\"a\", \"b.rs\")]\nmod y;\n")
-        .unwrap_or_else(|e| panic!("{e}"));
-    without_test_files(vec![lib]);
-}
-
-#[test]
-fn an_attribute_named_like_path_but_not_path_is_no_path_attribute() {
-    let scanned = Scanner::scan("#[cfg(test)]\n#[pathology]\nmod x;\n", true);
-    assert_eq!(scanned.tests, ["x"]);
-    assert!(scanned.path_not_text.is_empty(), "{:?}", scanned.path_not_text);
-}
-
-#[test]
-fn a_path_named_like_path_before_cfg_test_is_no_path_attribute() {
-    let scanned = Scanner::scan("#[pathology]\n#[cfg(test)]\nmod x;\n", true);
-    assert!(scanned.path_before_cfg.is_empty(), "{:?}", scanned.path_before_cfg);
-    assert_eq!(scanned.tests, ["x"]);
-    assert!(scanned.path_not_text.is_empty(), "{:?}", scanned.path_not_text);
 }
 
 #[test]
@@ -888,4 +609,75 @@ fn a_marker_in_the_pages_code_covers_a_function_whose_object_type_stands_in_a_lo
         ]);
         assert_eq!(faults_of(&text, false), ["x:5: found in \"found\""], "{head}");
     }
+}
+
+#[test]
+fn a_c_string_raw_literal_is_read_to_its_own_closing_quote() {
+    assert_eq!(literals_of("fn f() { let a = cr\"\\\"; \"seen\"; }\n"), ["\\", "seen"]);
+    assert_eq!(
+        literals_of("fn f() { let a = cr#\"a\"b\"#; \"seen\"; }\n"),
+        ["a\"b", "seen"]
+    );
+    assert_eq!(
+        literals_of("fn f() { let a = c\"x\"; let b = br\"y\"; \"seen\"; }\n"),
+        ["x", "y", "seen"]
+    );
+}
+
+/// A git repository in a temporary directory with the files written and added, and the directory.
+fn repository(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    for (name, text) in files {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap_or(dir.path())).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+    }
+    for args in [&["init", "-q"][..], &["add", "-A"]] {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .args(args)
+            .status()
+            .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+        assert!(status.success(), "git {args:?} failed");
+    }
+    dir
+}
+
+#[test]
+fn a_file_the_declaration_names_as_a_test_is_not_read_and_any_other_file_under_src_is() {
+    // `tests.rs` and a file under `tests/` are tests by their names, declared or not; a module a `#[cfg(test)] mod`
+    // names with another name is read as code here, and the check of test modules fails it. A file outside a crate's
+    // `src` is not read.
+    let dir = repository(&[
+        (
+            "wf-agents.toml",
+            "[tests]\npaths = [\":(glob)crates/**/tests.rs\", \":(glob)crates/**/tests/**\"]\n",
+        ),
+        ("crates/a/Cargo.toml", "[package]\nname = \"a\"\nversion = \"0.1.0\"\n"),
+        (
+            "crates/a/src/lib.rs",
+            "#[cfg(test)]\nmod helper;\nfn f() { \"in_lib\"; }\n",
+        ),
+        ("crates/a/src/helper.rs", "fn h() { \"in_helper\"; }\n"),
+        ("crates/a/src/plain.rs", "fn p() { \"in_plain\"; }\n"),
+        ("crates/a/src/tests.rs", "fn t() { \"in_tests\"; }\n"),
+        ("crates/a/src/x/tests/y.rs", "fn y() { \"in_y\"; }\n"),
+        ("crates/a/build.rs", "fn main() { \"in_build\"; }\n"),
+    ]);
+    let read: Vec<String> = (rust_sources_of(dir.path()).into_iter())
+        .map(|(path, _)| path.strip_prefix(dir.path()).unwrap_or(&path).display().to_string())
+        .collect();
+    assert_eq!(
+        read,
+        ["crates/a/src/helper.rs", "crates/a/src/lib.rs", "crates/a/src/plain.rs"]
+    );
+}
+
+#[test]
+fn a_c_string_is_read_with_the_escapes_of_a_string() {
+    // The Rust Reference, C string literals: the escapes of a string literal apply, so `\"` does not end it and `\\`
+    // is one backslash. A raw one has none.
+    assert_eq!(literals_of("fn f() { let a = c\"\\\"\"; \"seen\"; }\n"), ["\"", "seen"]);
+    assert_eq!(literals_of("fn f() { let a = c\"\\\\\"; \"seen\"; }\n"), ["\\", "seen"]);
 }

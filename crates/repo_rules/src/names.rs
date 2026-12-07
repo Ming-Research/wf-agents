@@ -5,9 +5,11 @@
 //! what it has, its data beside the flows and their values, every place the words beside the flows fill, the kinds its
 //! page's interface tags what it sends with, and the directories of the format), and fails where a source that is not a
 //! test holds one of the rest: as a string literal whole, inside a longer one, or as a key of an object written in the
-//! page's code, in each Rust file of a crate's `src` outside its items marked `#[cfg(test)]` and the files they
-//! declare, and in the page's code without its tests, fixtures, mocks and made-up data, but for those a module of it
-//! imports.
+//! page's code, in each Rust file of a crate's `src` outside its items marked `#[cfg(test)]` and the files the
+//! project's declaration names as tests (`tests.rs` and `tests/`), and in the page's code without its tests, fixtures,
+//! mocks and made-up data, but for those a module of it imports. It reads no module declaration: the check of test
+//! modules (in `silent`) holds that each file a test module names is one of those test files, and it is the one place
+//! that reads a declaration. Inside a Rust file, only the literal `#[cfg(test)]` marks an item as a test.
 //!
 //! Its limit: what the engine declares as its own, its acts, sources, tools and the places its words fill, is the
 //! engine's vocabulary, which its code may name, so a flow's name that is also one of them (the block `check` and the
@@ -39,7 +41,7 @@ use std::path::{Path, PathBuf};
 
 use flow::{BLOCKS_DIR, CELLS_DIR, DATA_DIR, FLOW_FILE, Has, LINES_DIR, OF_A_CELL, TESTS_DIR};
 
-use crate::root;
+use crate::{root, silent};
 
 /// A string literal of a source: what stands between its quotes, the line it begins on, counted from one, and the
 /// marker of an external format whose item it stands in, as its place in `Scanned::external`.
@@ -58,24 +60,12 @@ pub(crate) struct External {
 }
 
 /// What a source holds that the guard reads: its string literals outside its comments and, in Rust, outside each item
-/// marked `#[cfg(test)]`; in the page's code, each key of an object written without quotes; the modules it declares
-/// as tests, each by its name or by its `#[path]`, whose files are tests whole; and its markers of an external format.
+/// marked `#[cfg(test)]`; in the page's code, each key of an object written without quotes; and its markers of an
+/// external format.
 #[derive(Debug, Default)]
 pub(crate) struct Scanned {
     pub(crate) literals: Vec<Literal>,
     keys: Vec<Literal>,
-    tests: Vec<String>,
-    /// The files that the modules it declares as tests name with a `#[path]`, as the attribute gives them.
-    test_paths: Vec<String>,
-    /// The lines of the modules it declares as tests inside a block, an inline module or a function. Rust takes such a
-    /// module's file from the block's directory, which this scan does not follow, so the guard stops on each.
-    inside_blocks: Vec<usize>,
-    /// The lines of the `#[path]` attributes that stand before a `#[cfg(test)]` on the same item. The guard reads only
-    /// the attributes that follow `#[cfg(test)]`, so it stops on each.
-    path_before_cfg: Vec<usize>,
-    /// The lines of the modules declared as tests whose `#[path]` value is no plain text, such as a macro call or a
-    /// value with an escape. The guard reads no file for such a value, so it stops on each.
-    path_not_text: Vec<usize>,
     external: Vec<External>,
 }
 
@@ -155,25 +145,6 @@ impl Scanner {
         self.lines.partition_point(|&start| start <= i)
     }
 
-    /// The index past the white space and comments that stand from `i` on. A block comment nests, as Rust reads it,
-    /// so it ends at the `*/` that closes its outermost `/*`.
-    fn gap(&self, mut i: usize) -> usize {
-        loop {
-            while self.get(i).is_some_and(char::is_whitespace) {
-                i += 1;
-            }
-            if self.starts_at(i, "//") {
-                while self.get(i).is_some_and(|c| c != '\n') {
-                    i += 1;
-                }
-            } else if self.starts_at(i, "/*") {
-                i = self.block_comment_end(i);
-            } else {
-                return i;
-            }
-        }
-    }
-
     /// The index past the block comment that starts at `i`, a `/*`. A block comment nests, as Rust reads it, so it ends
     /// at the `*/` that closes its outermost `/*`; one that is never closed runs to the end.
     fn block_comment_end(&self, mut i: usize) -> usize {
@@ -242,9 +213,6 @@ impl Scanner {
     fn code(&mut self, in_template: bool) {
         let mut open = 0usize;
         while let Some(c) = self.get(self.at) {
-            if self.rust && self.starts("#") {
-                self.path_before_cfg_test();
-            }
             if self.starts("//") {
                 let begins = self.at + 2;
                 while self.get(self.at).is_some_and(|c| c != '\n') {
@@ -264,7 +232,6 @@ impl Scanner {
                 }
             } else if self.rust && self.starts("#[cfg(test)]") {
                 self.at += "#[cfg(test)]".len();
-                self.test_module();
                 if self.test.is_none() {
                     self.test = Some(Marked {
                         base: self.open.len(),
@@ -491,75 +458,6 @@ impl Scanner {
         }
     }
 
-    /// The index of the `]` that ends the attribute whose text begins at `begins`. A `]` inside a string, a raw string,
-    /// a character literal or a comment of the attribute does not end it: each literal is passed over by the reader the
-    /// code uses for it, so both read the same extent, and a comment is passed over by `gap`.
-    fn attribute_end(&self, begins: usize) -> usize {
-        let mut i = begins;
-        while let Some(c) = self.get(i) {
-            let after_ident = i > 0 && ident(self.chars[i - 1]);
-            if c == ']' {
-                break;
-            } else if c == '"' {
-                i = self.rust_string(i).1;
-            } else if c == '\'' {
-                i = self.character_end(i);
-            } else if (c == 'r' || (c == 'b' && self.get(i + 1) == Some('r'))) && !after_ident {
-                match self.raw_string(if c == 'b' { i + 1 } else { i }) {
-                    Some((_, past)) => i = past,
-                    None => i += 1,
-                }
-            } else if self.starts_at(i, "//") || self.starts_at(i, "/*") {
-                i = self.gap(i);
-            } else {
-                i += 1;
-            }
-        }
-        i
-    }
-
-    /// The index of the `[` of the attribute that starts with the `#` at `i`. White space and comments may stand
-    /// between the `#` and the `[`, as Rust reads them. None where no attribute starts at `i`.
-    fn attribute_open(&self, i: usize) -> Option<usize> {
-        if !self.starts_at(i, "#") {
-            return None;
-        }
-        let open = self.gap(i + 1);
-        (self.get(open) == Some('[')).then_some(open)
-    }
-
-    /// The value of the path attribute whose text runs from `begins` to `end` (its `]`), or none where its name is no
-    /// `path`; a name that begins with `path`, such as `pathology`, is no path attribute. The value is some text where
-    /// it is a string without escapes, and none where it is no plain text: a macro call, an escape, a string never
-    /// closed, or no value at all. White space and comments may stand around the `=` and around the string.
-    fn path_value_at(&self, begins: usize, end: usize) -> Option<Option<String>> {
-        let name = self.gap(begins);
-        if !self.starts_at(name, "path") || self.get(name + 4).is_some_and(ident) {
-            return None;
-        }
-        let eq = self.gap(name + 4);
-        if eq == end {
-            return Some(None);
-        }
-        if self.get(eq) != Some('=') {
-            return None;
-        }
-        let value = self.gap(eq + 1);
-        if self.get(value) != Some('"') {
-            return Some(None);
-        }
-        let (text, past) = self.rust_string(value);
-        let Some(text) = text else {
-            return Some(None);
-        };
-        // `rust_string` decodes escapes, so the raw text between the quotes is checked for a backslash.
-        let escaped = self.chars[value + 1..past - 1].contains(&'\\');
-        if escaped || self.gap(past) != end {
-            return Some(None);
-        }
-        Some(Some(text))
-    }
-
     /// In a Rust file, the string whose opening quote stands at `start`: its text, which is none when it is never
     /// closed, and the index past its closing quote (the end of the file when it is never closed).
     fn rust_string(&self, start: usize) -> (Option<String>, usize) {
@@ -616,103 +514,6 @@ impl Scanner {
             i += 1;
         }
         Some((None, self.chars.len()))
-    }
-
-    /// A `#[path]` that stands before a `#[cfg(test)]` on the same item, with only attributes and comments between
-    /// them. `test_module` reads the attributes that follow `#[cfg(test)]` only, so it would take the module for one
-    /// with no path and leave out the file of its name. Its line is kept in `path_before_cfg`, and the guard stops on
-    /// it.
-    fn path_before_cfg_test(&mut self) {
-        // `code` enters here at each `#`, and reads on only where the attribute that starts here is a `path` attribute:
-        // `#[pathology]` is none.
-        let Some(open) = self.attribute_open(self.at) else {
-            return;
-        };
-        let begins = open + 1;
-        let end = self.attribute_end(begins);
-        if self.path_value_at(begins, end).is_none() {
-            return;
-        }
-        let line = self.line(self.at);
-        let mut i = end + 1;
-        let mut cfg_test = false;
-        loop {
-            i = self.gap(i);
-            let Some(open) = self.attribute_open(i) else {
-                break;
-            };
-            let begins = open + 1;
-            let end = self.attribute_end(begins);
-            // Only the literal `#[cfg(test)]` marks a test module, as `code` reads it.
-            let attribute: String = self.chars[begins..end.min(self.chars.len())].iter().collect();
-            cfg_test |= open == i + 1 && attribute == "cfg(test)";
-            i = end + 1;
-        }
-        if cfg_test {
-            self.scanned.path_before_cfg.push(line);
-        }
-    }
-
-    /// After `#[cfg(test)]`: where it marks `mod <name>;`, the module's name, whose file is a test whole. Attributes,
-    /// comments and a visibility (`pub`, `pub(crate)`, `pub(in path)` and so on) may stand between them, and so may
-    /// white space or a comment in the declaration. A `#[path = "..."]` among the attributes names the file instead. A
-    /// `#[path]` whose value is no plain text names no file the guard can read, so its line is kept in `path_not_text`
-    /// and the guard stops on it. A module inside a block is no test module here; its line is kept in `inside_blocks`.
-    fn test_module(&mut self) {
-        let line = self.line(self.at);
-        let mut i = self.at;
-        let mut path: Option<Option<String>> = None;
-        loop {
-            i = self.gap(i);
-            let Some(open) = self.attribute_open(i) else {
-                break;
-            };
-            let begins = open + 1;
-            i = self.attribute_end(begins);
-            if let Some(value) = self.path_value_at(begins, i) {
-                path = Some(value);
-            }
-            i += 1;
-        }
-        i = self.gap(i);
-        if self.starts_at(i, "pub") && !self.get(i + 3).is_some_and(ident) {
-            i = self.gap(i + 3);
-            if self.get(i) == Some('(') {
-                // `pub(crate)`, `pub(super)`, `pub(self)` and `pub(in path)` hold no parenthesis inside them.
-                while self.get(i).is_some_and(|c| c != ')') {
-                    i += 1;
-                }
-                i = self.gap(i + 1);
-            }
-        }
-        if !self.starts_at(i, "mod") || self.get(i + 3).is_some_and(ident) {
-            return;
-        }
-        i = self.gap(i + 3);
-        // A raw identifier names its module without the `r#`: `mod r#type;` declares `type.rs`.
-        if self.starts_at(i, "r#") {
-            i += 2;
-        }
-        let begins = i;
-        while self.get(i).is_some_and(ident) {
-            i += 1;
-        }
-        let name: String = self.chars[begins..i].iter().collect();
-        i = self.gap(i);
-        if self.get(i) != Some(';') || name.is_empty() {
-            return;
-        }
-        // Rust takes the file of a module declared inside a block from that block's directory, which this scan does not
-        // follow, so the guard stops on the module rather than list a file that may be the wrong one.
-        if !self.open.is_empty() {
-            self.scanned.inside_blocks.push(line);
-            return;
-        }
-        match path {
-            None => self.scanned.tests.push(name),
-            Some(Some(file)) => self.scanned.test_paths.push(file),
-            Some(None) => self.scanned.path_not_text.push(line),
-        }
     }
 
     /// A string between two `quote`s. In a Rust file it is read by `rust_string`. In the page's code a `\` takes the
@@ -806,11 +607,12 @@ impl Scanner {
         self.at = self.character_end(self.at);
     }
 
-    /// Whether an `r` here begins a raw string: it stands alone or after a `b` that does, and a `"` or a `#` follows.
+    /// Whether an `r` here begins a raw string: it stands alone or after a `b` (a byte string) or a `c` (a C string)
+    /// that does, and a `"` or a `#` follows.
     fn raw_begins(&self) -> bool {
         let alone = |i: usize| i == 0 || !self.get(i - 1).is_some_and(ident);
-        let after_b = self.at >= 1 && self.get(self.at - 1) == Some('b') && alone(self.at - 1);
-        (alone(self.at) || after_b) && matches!(self.get(self.at + 1), Some('"' | '#'))
+        let after_prefix = self.at >= 1 && matches!(self.get(self.at - 1), Some('b' | 'c')) && alone(self.at - 1);
+        (alone(self.at) || after_prefix) && matches!(self.get(self.at + 1), Some('"' | '#'))
     }
 
     /// A raw string, from its `r` to its closing `"` and as many `#` as opened it, read by `raw_string`. An `r#` with
@@ -1086,72 +888,28 @@ fn given(compiled: &flow::Compiled) -> BTreeSet<String> {
     names
 }
 
-/// The Rust files of the crates that are no tests, each read: each under a crate's `src`, but the file of a module
-/// marked `#[cfg(test)]`, named by its name or by its `#[path]`, and every file under it.
+/// The Rust files of the crates that are no tests, each read: each file under a crate's `src` that the guard of
+/// defaults reads, which are the tracked sources of the crates less the files the project's declaration names as
+/// tests, a test module's file being one of them. The check of test modules holds that each file a `#[cfg(test)] mod`
+/// names is such a test, so this guard takes no module declaration from the sources itself.
 pub(crate) fn rust_sources() -> Vec<(PathBuf, Scanned)> {
-    let mut all = Vec::new();
-    for krate in entries(&root().join("crates")) {
-        files(&krate.join("src"), &["rs"], &mut all);
-    }
-    without_test_files(all)
+    rust_sources_of(&root())
 }
 
-/// Each of the sources `all` that is no test module's file, read: a file named as a test by its module's name or its
-/// `#[path]` is left out, with every file under it.
-fn without_test_files(all: Vec<PathBuf>) -> Vec<(PathBuf, Scanned)> {
-    let scanned: Vec<(PathBuf, Scanned)> = (all.into_iter())
-        .map(|p| {
-            let text = text_of(&p);
-            let scanned = Scanner::scan(&text, true);
-            (p, scanned)
+/// `rust_sources` for the repository at `root`.
+fn rust_sources_of(root: &Path) -> Vec<(PathBuf, Scanned)> {
+    let crates = root.join("crates");
+    (silent::sources(root).into_iter())
+        .filter(|path| {
+            // A file is under a crate's `src` when its path from `crates/` is `<crate>/src/..`; the sources are Rust
+            // files, so the second part is a directory.
+            path.strip_prefix(&crates)
+                .is_ok_and(|rest| rest.components().nth(1).is_some_and(|c| c.as_os_str() == "src"))
         })
-        .collect();
-    let mut tests: Vec<PathBuf> = Vec::new();
-    for (path, s) in &scanned {
-        if let Some(line) = s.inside_blocks.first() {
-            panic!(
-                "{}:{line}: a test module declared inside a block; Rust takes its file from the block's directory, \
-                 which this guard does not follow, so declare it at the top of its file",
-                path.display()
-            );
-        }
-        if let Some(line) = s.path_before_cfg.first() {
-            panic!(
-                "{}:{line}: a `#[path]` stands before `#[cfg(test)]`; the guard reads only the attributes that follow \
-                 `#[cfg(test)]`, so write `#[cfg(test)]` first",
-                path.display()
-            );
-        }
-        if let Some(line) = s.path_not_text.first() {
-            panic!(
-                "{}:{line}: a `#[path]` whose value is no plain text; the guard reads a path only as \
-                 `#[path = \"...\"]` with no escape, so write the file's name that way",
-                path.display()
-            );
-        }
-        // A module declared with a `#[path]` is the file the path names, and the directory named after that file.
-        if let Some(dir) = path.parent() {
-            for file in s.test_paths.iter().map(|rel| dir.join(rel)) {
-                tests.push(file.with_extension(""));
-                tests.push(file);
-            }
-        }
-        let root_of_its_own = path
-            .file_name()
-            .is_some_and(|n| n == "main.rs" || n == "lib.rs" || n == "mod.rs");
-        let base = if root_of_its_own {
-            path.parent().map(Path::to_path_buf)
-        } else {
-            path.parent().zip(path.file_stem()).map(|(p, s)| p.join(s))
-        };
-        let Some(base) = base else { continue };
-        for module in &s.tests {
-            tests.push(base.join(format!("{module}.rs")));
-            tests.push(base.join(module));
-        }
-    }
-    (scanned.into_iter())
-        .filter(|(p, _)| !tests.iter().any(|t| p.starts_with(t)))
+        .map(|path| {
+            let scanned = Scanner::scan(&text_of(&path), true);
+            (path, scanned)
+        })
         .collect()
 }
 

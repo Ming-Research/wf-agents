@@ -66,8 +66,10 @@ The guard reads whether a `cfg` holds only in test builds by a search over its d
 - rejected: an agent proposed a SAT solver as a new dependency, with no bound; the owner rejected it, because the guard would then depend on that dependency's result, and deciding satisfiability stays exponential in the worst case.
 
 ### decision the-names-guard-reads-only-a-literal-test-cfg
-The names guard reads a test module only where a literal `#[cfg(test)]` marks it, not where another cfg that holds only in test builds does.
+The names guard marks an inline test item only by a literal `#[cfg(test)]`, and leaves out the files the declared test names give, which the test-module check holds each test module's file to be.
 - rejected: an agent proposed that the names guard read every cfg that holds only in test builds, as the module check does; the owner rejected it, because names reads text and would then need the cfg judgment, a larger change.
+- replaced: The names guard read the module declarations itself from text, to leave out test files, was on main; the owner changed it, because the project defines a test file by its name and the test-module check holds that, so a second reading in names is a second way to do what one way does.
+- rejected: an agent proposed one reader of the module declarations shared by the two guards; the owner rejected it, because no guard needs what it would give, the names of test modules already say it.
 
 ### decision which-files-are-test-paths
 Test paths: `tests.rs` files and `tests/` directories under `crates/`, `flow/` tests, `_test.py` files, client test and fixture files. Not: `test_support`'s `src/`, runner config, other scripts.

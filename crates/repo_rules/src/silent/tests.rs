@@ -16,7 +16,11 @@ fn read_whole(text: &str) -> Result<Scan, String> {
     let test = is_test(&file.attrs);
     let mut finder = Finder {
         testing: usize::from(test),
-        mod_lines: Some(text.split('\n').map(|line| line.contains("mod")).collect()),
+        mod_lines: Some(
+            text.split('\n')
+                .map(|line| line.contains("mod") || line.contains("include"))
+                .collect(),
+        ),
         ..Finder::default()
     };
     finder.visit_file(&file);
@@ -25,6 +29,9 @@ fn read_whole(text: &str) -> Result<Scan, String> {
         test,
         test_mods: finder.test_mods,
         path_mods: finder.path_mods,
+        untested_mods: finder.untested_mods,
+        untested_path_mods: finder.untested_path_mods,
+        includes: finder.includes,
         ..Scan::default()
     })
 }
@@ -99,6 +106,8 @@ fn the_prefilter_passes_every_form_of_a_declared_test_module() {
         "#[cfg(test)]\nmod /* c /* nested */ */ f /* g */ ;\n",
         "#[cfg(test)]\nmod r#type;\n",
         "#[cfg(test)]\npub(in crate::a) mod h;\n",
+        "#[cfg(test)]\npub(super) mod k;\n",
+        "#[cfg(test)]\npub(self) mod l;\n",
         "#[cfg(test)]\n#[path = \"../y.rs\"]\n#[allow(dead_code)]\nmod i;\n",
         // A space between `pub` and its visibility, which Rust allows.
         "#[cfg(test)]\npub (crate) mod j;\n",
@@ -356,14 +365,14 @@ fn a_file_of_the_list_that_does_not_parse_is_named_and_stops_the_guard() {
     let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
     let file = dir.path().join("broken.rs");
     std::fs::write(&file, "fn f( {").unwrap_or_else(|e| panic!("{e}"));
-    unreasoned(dir.path(), &[file]);
+    unreasoned(dir.path(), &[file], &[]);
 }
 
 #[test]
 #[should_panic(expected = "no-such-source.rs")]
 fn a_file_of_the_list_that_cannot_be_read_is_named_and_stops_the_guard() {
     let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-    unreasoned(dir.path(), &[dir.path().join("no-such-source.rs")]);
+    unreasoned(dir.path(), &[dir.path().join("no-such-source.rs")], &[]);
 }
 
 #[test]
@@ -396,7 +405,7 @@ fn a_module_declared_as_a_test_leaves_its_file_and_the_files_under_it_out() {
     let lib = write("src/lib.rs", "#[cfg(test)]\nmod tests;\nmod kept;\n");
     let tests = write("src/tests.rs", bare);
     let kept = write("src/kept.rs", bare);
-    let found = unreasoned(dir.path(), &[lib, tests, kept]);
+    let found = unreasoned(dir.path(), &[lib, tests, kept], &[]);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].starts_with("src/kept.rs:2:"), "{found:?}");
 }
@@ -714,7 +723,7 @@ fn a_file_that_is_not_a_crate_root_or_mod_rs_holds_its_modules_in_a_directory_of
             "{file}: the test module's file is {expected}, but the entries are {entries:?}"
         );
     }
-    let got = path_base(Path::new("crates/a/src/net/lib.rs"), "inner/x");
+    let got = path_base(Path::new("crates/a/src/net/lib.rs"), "inner/x", false);
     assert_eq!(
         got,
         PathBuf::from("crates/a/src/net/lib/inner"),
@@ -1037,7 +1046,7 @@ fn a_module_declared_as_a_test_inside_a_module_is_the_file_under_that_module() {
         ("src/outer/helper.rs", BARE),
         ("src/helper.rs", BARE),
     ]);
-    let found = unreasoned(dir.path(), &files);
+    let found = unreasoned(dir.path(), &files, &[]);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].starts_with("src/helper.rs:2:"), "{found:?}");
 }
@@ -1051,7 +1060,7 @@ fn a_module_declared_as_a_test_in_a_crate_root_that_is_not_main_or_lib_is_the_fi
         ("build.rs", "#[cfg(test)]\nmod checks;\nfn main() {}\n"),
         ("checks.rs", BARE),
     ]);
-    assert_eq!(unreasoned(dir.path(), &files), Vec::<String>::new());
+    assert_eq!(unreasoned(dir.path(), &files, &[]), Vec::<String>::new());
 }
 
 #[test]
@@ -1063,7 +1072,7 @@ fn a_module_declared_as_a_test_leaves_out_the_directory_of_its_own_modules_too()
         ("src/kept.rs", BARE),
         ("src/kept/part.rs", BARE),
     ]);
-    let found = unreasoned(dir.path(), &files);
+    let found = unreasoned(dir.path(), &files, &[]);
     assert_eq!(found.len(), 2, "{found:?}");
     assert!(found.iter().all(|f| f.starts_with("src/kept")), "{found:?}");
 }
@@ -1265,7 +1274,7 @@ fn a_bin_build_file_exempts_the_child_beside_it_and_not_a_directory_of_its_name(
             "fn f(o: Option<u8>) -> u8 {\n    o.unwrap_or(0)\n}\n",
         ),
     ]);
-    let found = unreasoned(dir.path(), &files);
+    let found = unreasoned(dir.path(), &files, &[]);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].starts_with("src/bin/build/x.rs:"), "{found:?}");
 }
@@ -1431,7 +1440,7 @@ fn a_test_module_declared_deeper_inside_inline_modules_and_in_a_bin_or_example_r
         ("examples/demo.rs", "#[cfg(test)]\nmod checks;\nfn main() {}\n"),
         ("examples/checks.rs", BARE),
     ]);
-    let found = unreasoned(dir.path(), &files);
+    let found = unreasoned(dir.path(), &files, &[]);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].starts_with("src/t.rs:2:"), "{found:?}");
 }
@@ -1533,7 +1542,7 @@ fn a_cfg_that_holds_in_no_build_is_no_test_cfg() {
         ),
         ("src/prod.rs", BARE),
     ]);
-    let found = unreasoned(dir.path(), &files);
+    let found = unreasoned(dir.path(), &files, &[]);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].starts_with("src/prod.rs:2:"), "{found:?}");
 }
@@ -1650,7 +1659,7 @@ fn a_cfg_of_twelve_atoms_that_holds_outside_a_test_build_is_no_test_cfg() {
     let features: Vec<String> = (1..=11).map(|i| format!("feature = \"a{i}\"")).collect();
     let lib = format!("#[cfg(any(test, {}))]\nmod helper;\n", features.join(", "));
     let (dir, files) = written(&[("src/lib.rs", lib.as_str()), ("src/helper.rs", BARE)]);
-    let found = unreasoned(dir.path(), &files);
+    let found = unreasoned(dir.path(), &files, &[]);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].starts_with("src/helper.rs:"), "{found:?}");
 }
@@ -1822,6 +1831,11 @@ fn the_declarations_the_pieces_read_are_the_ones_the_whole_file_reads() {
         "macro_rules! n { () => { mod v; } }",
         "m! { mod w; }",
         "#[cfg(test)] m! { if #[cfg(test)] { mod t; } }",
+        "include!(\"k.rs\");",
+        "#[cfg(test)] include!(\"l.rs\");",
+        "include!(concat!(env!(\"OUT_DIR\"), \"/m.rs\"));",
+        "#[cfg(test)] #[cfg_attr(test, allow(dead_code))] mod n;",
+        "#[cfg_attr(test, path = \"o.rs\")] mod o;",
     ];
     let mut sources: Vec<String> = Vec::new();
     for first in SNIPPETS {
@@ -1837,7 +1851,14 @@ fn the_declarations_the_pieces_read_are_the_ones_the_whole_file_reads() {
         let whole = read_whole(text);
         let pieces = read_declarations(text);
         let same = match (pieces, whole) {
-            (Ok(a), Ok(b)) => a.test == b.test && a.test_mods == b.test_mods && a.path_mods == b.path_mods,
+            (Ok(a), Ok(b)) => {
+                a.test == b.test
+                    && a.test_mods == b.test_mods
+                    && a.path_mods == b.path_mods
+                    && a.untested_mods == b.untested_mods
+                    && a.untested_path_mods == b.untested_path_mods
+                    && a.includes == b.includes
+            }
             (Err(a), Err(b)) => a == b,
             _ => false,
         };
@@ -1880,7 +1901,7 @@ fn a_module_declared_by_a_macro_in_production_code_stops_the_default_check_too()
     // guard cannot tell from the tokens whether the module is a test.
     let lib = "macro_rules! declare {\n    ($n:ident) => {\n        mod $n;\n    };\n}\n";
     let (dir, paths) = written(&[("src/lib.rs", lib)]);
-    unreasoned(dir.path(), &paths);
+    unreasoned(dir.path(), &paths, &[]);
 }
 
 #[test]
@@ -2214,4 +2235,517 @@ fn a_cfg_that_holds_only_in_test_builds_through_a_branch_that_holds_in_none_is_a
     let failures = test_module_failures(dir.path(), &paths, &paths, &[]).join("\n");
     assert!(failures.contains("src/helper.rs"), "{failures}");
     assert!(!failures.contains("src/plain.rs"), "{failures}");
+}
+
+/// A git repository in a temporary directory, with a declaration of the test paths and a package `crates/a`, the files
+/// written and added; the directory.
+fn repository(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let declaration = "[tests]\npaths = [\":(glob)crates/**/tests.rs\", \":(glob)crates/**/tests/**\"]\n";
+    // `crates/a/tests/all.rs` is a test path, which the check lists a declared test path by.
+    let base = [
+        ("wf-agents.toml", declaration),
+        ("crates/a/Cargo.toml", PACKAGE),
+        ("crates/a/tests/all.rs", "fn t() {}\n"),
+    ];
+    for (name, text) in base.into_iter().chain(files.iter().copied()) {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap_or(dir.path())).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+    }
+    for args in [&["init", "-q"][..], &["add", "-A"]] {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .args(args)
+            .status()
+            .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+        assert!(status.success(), "git {args:?} failed");
+    }
+    dir
+}
+
+/// The files the check of test modules names as test modules that follow neither name, from `crates/a`'s root.
+fn named_by_the_check(files: &[(&str, &str)]) -> String {
+    let dir = repository(files);
+    test_module_check(dir.path()).join("\n")
+}
+
+#[test]
+fn a_module_declared_in_an_included_file_lies_beside_the_included_file() {
+    // rustc's `expand_include` takes `mod t;` in an included file from the included file's directory, as a `mod.rs`'s:
+    // `src/gen/t.rs`, not `src/gen/inc/t.rs`. The includer holds nothing but the `include!`, with no `test` and no `mod`
+    // in it, so the prefilter would pass over it alone.
+    let named = named_by_the_check(&[
+        ("crates/a/src/lib.rs", "include!(\"gen/inc.rs\");\n"),
+        ("crates/a/src/gen/inc.rs", "#[cfg(test)]\nmod t;\n"),
+        ("crates/a/src/gen/t.rs", "fn p() {}\n"),
+        ("crates/a/src/gen/inc/t.rs", "fn q() {}\n"),
+    ]);
+    assert!(named.contains("crates/a/src/gen/t.rs"), "{named}");
+    assert!(!named.contains("inc/t.rs"), "{named}");
+}
+
+#[test]
+fn a_plain_module_of_a_file_a_test_path_includes_is_a_test_module() {
+    let named = named_by_the_check(&[
+        ("crates/a/src/lib.rs", "fn f() {}\n"),
+        ("crates/a/src/tests.rs", "include!(\"gen/inc.rs\");\n"),
+        ("crates/a/src/gen/inc.rs", "mod t;\n"),
+        ("crates/a/src/gen/t.rs", "fn p() {}\n"),
+    ]);
+    assert!(named.contains("crates/a/src/gen/t.rs"), "{named}");
+}
+
+#[test]
+fn a_plain_module_of_a_file_a_test_item_includes_is_a_test_module() {
+    for lib in [
+        "#[cfg(test)]\nmod unit {\n    include!(\"inc.rs\");\n}\n",
+        "#[cfg(test)]\ninclude!(\"inc.rs\");\n",
+        "#[cfg(test)]\nfn f() {\n    include!(\"inc.rs\");\n}\n",
+    ] {
+        let named = named_by_the_check(&[
+            ("crates/a/src/lib.rs", lib),
+            ("crates/a/src/inc.rs", "mod t;\n"),
+            ("crates/a/src/t.rs", "fn p() {}\n"),
+        ]);
+        assert!(named.contains("crates/a/src/t.rs"), "{lib:?}: {named}");
+    }
+}
+
+#[test]
+fn a_plain_module_of_a_file_a_test_that_is_a_whole_includes_is_a_test_module() {
+    let named = named_by_the_check(&[
+        ("crates/a/src/lib.rs", "#![cfg(test)]\ninclude!(\"inc.rs\");\n"),
+        ("crates/a/src/inc.rs", "mod t;\n"),
+        ("crates/a/src/t.rs", "fn p() {}\n"),
+    ]);
+    assert!(named.contains("crates/a/src/t.rs"), "{named}");
+}
+
+#[test]
+fn a_file_included_from_a_test_file_includes_its_own_files_as_test_files() {
+    let named = named_by_the_check(&[
+        ("crates/a/src/lib.rs", "fn f() {}\n"),
+        ("crates/a/src/tests.rs", "include!(\"one.rs\");\n"),
+        ("crates/a/src/one.rs", "include!(\"two.rs\");\n"),
+        ("crates/a/src/two.rs", "mod t;\n"),
+        ("crates/a/src/t.rs", "fn p() {}\n"),
+    ]);
+    assert!(named.contains("crates/a/src/t.rs"), "{named}");
+}
+
+#[test]
+fn a_plain_module_of_a_file_no_test_context_includes_is_no_test_module() {
+    // The second spelling holds the word `test`, which the text prefilter passes, so there only the includer decides.
+    for included in ["mod t;\n", "// test\nmod t;\n"] {
+        let named = named_by_the_check(&[
+            ("crates/a/src/lib.rs", "include!(\"inc.rs\");\n"),
+            ("crates/a/src/inc.rs", included),
+            ("crates/a/src/t.rs", "fn p() {}\n"),
+        ]);
+        assert_eq!(named, "", "{included:?}");
+    }
+}
+
+#[test]
+fn a_file_a_test_path_includes_is_still_read_for_defaults_without_a_reason() {
+    // `build_support` files are included by tests and built outside them. Where the includer is a test, the file's
+    // `mod`s are test modules, but the file itself is code.
+    let dir = repository(&[
+        ("crates/a/src/lib.rs", "fn f() {}\n"),
+        ("crates/a/src/tests.rs", "include!(\"gen/inc.rs\");\n"),
+        ("crates/a/src/gen/inc.rs", BARE),
+    ]);
+    let found = defaults_without_reason(dir.path());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("crates/a/src/gen/inc.rs:2:"), "{found:?}");
+}
+
+#[test]
+fn the_modules_of_a_file_a_test_path_includes_are_exempt_from_the_default_check_as_test_files() {
+    // `t.rs` is a test module of the included file, so the default check leaves it out, as it does any test module.
+    let dir = repository(&[
+        ("crates/a/src/lib.rs", "fn f() {}\n"),
+        ("crates/a/src/tests.rs", "include!(\"gen/inc.rs\");\n"),
+        ("crates/a/src/gen/inc.rs", "mod t;\n"),
+        ("crates/a/src/gen/t.rs", BARE),
+    ]);
+    assert_eq!(defaults_without_reason(dir.path()), Vec::<String>::new());
+}
+
+#[test]
+fn the_default_check_leaves_out_the_test_module_beside_an_included_file_and_reads_the_one_under_its_name() {
+    // `lib.rs` holds nothing but the `include!`. rustc takes `mod t;` of `gen/inc.rs` from `gen/`, as a `mod.rs`'s, so
+    // `gen/t.rs` is the test module and `gen/inc/t.rs` is code.
+    let dir = repository(&[
+        ("crates/a/src/lib.rs", "include!(\"gen/inc.rs\");\n"),
+        ("crates/a/src/gen/inc.rs", "#[cfg(test)]\nmod t;\n"),
+        ("crates/a/src/gen/t.rs", BARE),
+        ("crates/a/src/gen/inc/t.rs", BARE),
+    ]);
+    let found = defaults_without_reason(dir.path());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("crates/a/src/gen/inc/t.rs:2:"), "{found:?}");
+}
+
+#[test]
+#[should_panic(expected = "crates/a/src/lib.rs: `include!(\"missing.rs\")` brings in a file that is no Rust source")]
+fn an_include_of_a_file_the_guard_does_not_read_stops_the_guard_and_names_its_file() {
+    let dir = repository(&[("crates/a/src/lib.rs", "include!(\"missing.rs\");\n")]);
+    test_module_check(dir.path());
+}
+
+#[test]
+#[should_panic(expected = "brings in a file that is no Rust source")]
+fn an_include_of_a_file_outside_the_crates_stops_the_default_check_too() {
+    let dir = repository(&[
+        ("crates/a/src/lib.rs", "include!(\"../../../outside.rs\");\n"),
+        ("outside.rs", "fn p() {}\n"),
+    ]);
+    defaults_without_reason(dir.path());
+}
+
+#[test]
+fn an_include_whose_path_is_no_string_literal_is_unreadable() {
+    for text in [
+        "include!(PATH);\n",
+        "include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/x.rs\"));\n",
+        "include!(concat!(\"a\", \"b\"));\n",
+        "include!(concat!(env!(\"OUT_DIR\"), PATH));\n",
+        "include!(concat!(env!(\"OTHER\"), \"/x.rs\"));\n",
+    ] {
+        let why = read_declarations(text).expect_err(text);
+        assert!(
+            why.contains("an `include!` in a macro or in code the parser keeps as tokens"),
+            "{text:?}: {why}"
+        );
+    }
+}
+
+#[test]
+#[should_panic(expected = "src/lib.rs: an `include!` in a macro or in code the parser keeps as tokens")]
+fn an_include_whose_path_is_no_string_literal_stops_the_guard_and_names_its_file() {
+    let (dir, paths) = written(&[("src/lib.rs", "include!(PATH);\n")]);
+    test_module_failures(dir.path(), &paths, &paths, &[]);
+}
+
+#[test]
+fn an_include_of_a_file_a_build_script_writes_is_no_file_of_the_repository() {
+    let lib = "include!(concat!(env!(\"OUT_DIR\"), \"/page.rs\"));\ninclude!(concat!(env!(\"OUT_DIR\"), \"/a\", \"/b.rs\"));\n";
+    let (dir, paths) = written(&[("src/lib.rs", lib)]);
+    assert_eq!(
+        test_module_failures(dir.path(), &paths, &paths, &[]),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn an_include_in_the_tokens_of_a_macro_stops_the_guard() {
+    for text in [
+        "macro_rules! m {\n    () => {\n        include!(\"a.rs\");\n    };\n}\n",
+        "cfg_if! {\n    if #[cfg(test)] {\n        include!(\"a.rs\");\n    }\n}\n",
+        "cfg_if! {\n    if #[cfg(test)] {\n        include ! (\"a.rs\");\n    }\n}\n",
+    ] {
+        let why = read_declarations(text).expect_err("an include in unread tokens");
+        assert!(why.contains("an `include!` in a macro"), "{why}");
+        let why = scan(text).expect_err("an include in unread tokens");
+        assert!(why.contains("an `include!` in a macro"), "{why}");
+    }
+}
+
+#[test]
+fn an_include_is_read_where_it_stands_among_the_arguments_of_a_macro() {
+    let one = read_declarations("fn f() { let v = vec![include!(\"a.rs\")]; }\n").unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(one.includes, [("a.rs".to_string(), false)]);
+}
+
+#[test]
+fn a_cfg_attr_that_gives_a_path_a_cfg_or_a_cfg_attr_stops_the_guard() {
+    for text in [
+        "#[cfg_attr(test, path = \"x.rs\")]\nmod m;\n",
+        "#[cfg_attr(feature = \"x\", path = \"y.rs\")]\nmod m;\n",
+        "#[cfg_attr(test, allow(dead_code), path = \"x.rs\")]\nmod m;\n",
+        "#[cfg_attr(test, cfg(unix))]\nmod m;\n",
+        "#[cfg_attr(test, cfg_attr(unix, path = \"x.rs\"))]\nmod m;\n",
+        "#[cfg_attr(test, path = \"x.rs\")]\nfn f() {}\n",
+        "fn f() {\n    #[cfg_attr(test, cfg(unix))]\n    let a = 1;\n}\n",
+        "m! { #[cfg_attr(test, path = \"x.rs\")] mod m; }\n",
+    ] {
+        let why = read_declarations(text).expect_err(text);
+        assert!(why.contains("a `cfg_attr` gives"), "{text:?}: {why}");
+        let why = scan(text).expect_err(text);
+        assert!(why.contains("a `cfg_attr` gives"), "{text:?}: {why}");
+    }
+}
+
+#[test]
+fn a_cfg_attr_that_gives_neither_is_read_as_any_attribute() {
+    for text in [
+        "#[cfg_attr(test, allow(dead_code))]\nmod m;\n",
+        "#[cfg_attr(test, derive(Debug), allow(dead_code))]\nstruct S;\n",
+        "#![cfg_attr(test, allow(clippy::disallowed_methods, reason = \"a reason\"))]\nfn f() {}\n",
+        "#[cfg_attr(feature = \"x\", doc = \"text\")]\nfn f() {}\n",
+    ] {
+        read_declarations(text).unwrap_or_else(|why| panic!("{text:?}: {why}"));
+        scan(text).unwrap_or_else(|why| panic!("{text:?}: {why}"));
+    }
+}
+
+#[test]
+#[should_panic(expected = "src/lib.rs: a `cfg_attr` gives `path`")]
+fn a_path_given_by_cfg_attr_stops_the_check_of_test_modules_and_names_its_file() {
+    // No `test` in the source: the prefilter must pass a `cfg_attr` that stands before a `mod name;`.
+    let lib = "#[cfg_attr(feature = \"x\", path = \"y.rs\")]\nmod m;\n";
+    let (dir, paths) = written(&[("src/lib.rs", lib), ("src/y.rs", BARE), ("src/m.rs", BARE)]);
+    test_module_failures(dir.path(), &paths, &paths, &[]);
+}
+
+#[test]
+#[should_panic(expected = "src/lib.rs: a `mod` in a macro or in code the parser keeps as tokens cannot be read")]
+fn a_module_a_macro_declares_by_a_name_it_is_given_stops_the_check_of_test_modules() {
+    let lib = "#[cfg(test)]\nmacro_rules! m {\n    ($n:ident) => {\n        mod $n;\n    };\n}\n";
+    let (dir, paths) = written(&[("src/lib.rs", lib)]);
+    test_module_failures(dir.path(), &paths, &paths, &[]);
+}
+
+#[test]
+fn the_prefilter_passes_a_module_a_macro_names_by_a_variable_and_a_cfg_attr_before_a_module() {
+    for text in [
+        "#[cfg(test)]\nmacro_rules! m { ($n:ident) => { mod $n; } }\n",
+        "#[cfg_attr(feature = \"x\", path = \"y.rs\")]\nmod m;\n",
+    ] {
+        assert!(may_declare_test_module(text), "{text:?}");
+    }
+}
+
+#[test]
+fn the_prefilter_of_includes_passes_each_spelling_of_the_call_and_no_other_word() {
+    for text in [
+        "include!(\"a.rs\");",
+        "include !(\"a.rs\");",
+        "include/* c */!(\"a.rs\");",
+        "include\n// c\n!(\"a.rs\");",
+        "core::include!(\"a.rs\");",
+        "fn f() { let v = vec![include!(\"a.rs\")]; }",
+    ] {
+        assert!(calls_include(text), "{text:?}");
+        let one = read_declarations(text).unwrap_or_else(|why| panic!("{text:?}: {why}"));
+        assert!(
+            !one.includes.is_empty(),
+            "the reading finds no include in {text:?}, so the sample checks nothing"
+        );
+    }
+    for text in [
+        "include_str!(\"a.txt\");",
+        "include_bytes!(\"a.bin\");",
+        "// the sources include a file\nfn f() {}",
+        "fn include() {}",
+    ] {
+        assert!(!calls_include(text), "{text:?}");
+    }
+}
+
+// Tests of the adversarial testing of the one reader of module declarations (`include!`, `cfg_attr`, the word
+// `include` in a macro). Each takes its verdict from the Rust Reference (macro invocation is a path, a `!` and a token
+// tree, so an identifier alone calls nothing; string literals and doc comments are no attributes) and from rustc's
+// `expand_include`, which takes the modules of an included file from the included file's directory.
+
+#[test]
+fn a_file_a_test_and_a_non_test_context_both_include_holds_code_modules() {
+    // The file is built outside tests too, so the plain `mod x;` in it is code: `x.rs` is read by the default check
+    // and needs no test name. The second spelling holds the word `test`, which the text prefilter passes.
+    for included in ["mod x;\n", "// test\nmod x;\n"] {
+        let files = [
+            ("crates/a/src/lib.rs", "include!(\"gen/inc.rs\");\n"),
+            ("crates/a/src/tests.rs", "include!(\"gen/inc.rs\");\n"),
+            ("crates/a/src/gen/inc.rs", included),
+            ("crates/a/src/gen/x.rs", BARE),
+        ];
+        assert_eq!(named_by_the_check(&files), "", "{included:?}");
+        let dir = repository(&files);
+        let found = defaults_without_reason(dir.path());
+        assert_eq!(found.len(), 1, "{included:?}: {found:?}");
+        assert!(
+            found[0].starts_with("crates/a/src/gen/x.rs:2:"),
+            "{included:?}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn an_identifier_named_include_in_a_macro_is_no_include_call() {
+    // The Rust Reference: a macro invocation is `SimplePath ! DelimTokenTree`, so a field, a variable or a metavariable
+    // named `include` brings no file in. The first two macros do not parse as lists of expressions, so the guard reads
+    // their tokens.
+    let mut refused = Vec::new();
+    for text in [
+        "fn f(p: P) -> bool {\n    matches!(p, P { include: true } | Q if ok)\n}\n",
+        "macro_rules! m {\n    ($include:ident) => {\n        $include\n    };\n}\n",
+        "fn f() {\n    let v = vec![include; 3];\n}\n",
+    ] {
+        for (reading, got) in [("scan", scan(text)), ("read_declarations", read_declarations(text))] {
+            if let Err(why) = got {
+                refused.push(format!("{reading} of {text:?}: {why}"));
+            }
+        }
+    }
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+}
+
+#[test]
+fn a_cfg_attr_written_in_a_string_or_a_doc_comment_is_no_attribute() {
+    // The Rust Reference: the text of a string literal and of a comment is no code, so a `cfg_attr` that is written
+    // there refuses nothing.
+    for text in [
+        "const S: &str = \"#[cfg_attr(test, path = \\\"x.rs\\\")] mod m;\";\n#[cfg(test)]\nmod t;\n",
+        "/// Write `#[cfg_attr(test, path = \"x.rs\")]` to move it.\n#[cfg(test)]\nmod t;\n",
+        "// #[cfg_attr(test, path = \"x.rs\")]\n#[cfg(test)]\nmod t;\n",
+    ] {
+        scan(text).unwrap_or_else(|why| panic!("{text:?}: {why}"));
+        read_declarations(text).unwrap_or_else(|why| panic!("{text:?}: {why}"));
+    }
+}
+
+#[test]
+fn a_module_of_a_file_included_from_an_inline_module_lies_beside_the_included_file() {
+    // rustc's `expand_include` gives the included file's own directory and an empty module path, so an inline module
+    // around the `include!` does not move the module's file: it is `gen/t.rs`, not `gen/a/t.rs` or `a/t.rs`.
+    let named = named_by_the_check(&[
+        ("crates/a/src/lib.rs", "mod a {\n    include!(\"gen/inc.rs\");\n}\n"),
+        ("crates/a/src/gen/inc.rs", "#[cfg(test)]\nmod t;\n"),
+        ("crates/a/src/gen/t.rs", "fn p() {}\n"),
+        ("crates/a/src/gen/a/t.rs", "fn q() {}\n"),
+        ("crates/a/src/a/t.rs", "fn r() {}\n"),
+    ]);
+    assert!(named.contains("crates/a/src/gen/t.rs"), "{named}");
+    assert!(!named.contains("gen/a/t.rs"), "{named}");
+    assert!(!named.contains("src/a/t.rs"), "{named}");
+}
+
+#[test]
+fn an_include_is_followed_whatever_the_literal_or_the_path_is_spelled() {
+    // The Rust Reference: a raw string literal is a string literal, and a path is taken as the file system takes it, so
+    // `./` and `..` parts name the same file as the plain path.
+    for call in [
+        "include!(r\"gen/inc.rs\");\n",
+        "include!(r#\"gen/inc.rs\"#);\n",
+        "include!(\"./gen/../gen/inc.rs\");\n",
+        "core::include!(\"gen/inc.rs\");\n",
+        "include !(\"gen/inc.rs\");\n",
+    ] {
+        let named = named_by_the_check(&[
+            ("crates/a/src/lib.rs", "fn f() {}\n"),
+            ("crates/a/src/tests.rs", call),
+            ("crates/a/src/gen/inc.rs", "mod t;\n"),
+            ("crates/a/src/gen/t.rs", "fn p() {}\n"),
+        ]);
+        assert!(named.contains("crates/a/src/gen/t.rs"), "{call:?}: {named}");
+    }
+}
+
+#[test]
+fn a_path_module_of_a_file_a_test_path_includes_is_a_test_module_taken_from_the_included_files_directory() {
+    // The Rust Reference: a `#[path]` outside an inline module is taken from the directory of the file that holds it,
+    // and rustc takes an included file's directory for it. `p.rs` is no test path, so the check names it.
+    let named = named_by_the_check(&[
+        ("crates/a/src/lib.rs", "fn f() {}\n"),
+        ("crates/a/src/tests.rs", "include!(\"gen/inc.rs\");\n"),
+        ("crates/a/src/gen/inc.rs", "#[path = \"p.rs\"]\nmod p;\n"),
+        ("crates/a/src/gen/p.rs", "fn p() {}\n"),
+    ]);
+    assert!(named.contains("crates/a/src/gen/inc.rs: `p`"), "{named}");
+}
+
+#[test]
+fn files_that_include_each_other_are_read_once_and_the_check_ends() {
+    // rustc rejects a cycle of `include!` by recursion, but a check that reads the files meets it first, and must say
+    // what it finds instead of looping.
+    let named = named_by_the_check(&[
+        ("crates/a/src/lib.rs", "fn f() {}\n"),
+        ("crates/a/src/tests.rs", "include!(\"one.rs\");\n"),
+        ("crates/a/src/one.rs", "include!(\"two.rs\");\nmod t;\n"),
+        ("crates/a/src/two.rs", "include!(\"one.rs\");\ninclude!(\"two.rs\");\n"),
+        ("crates/a/src/t.rs", "fn p() {}\n"),
+    ]);
+    assert!(named.contains("crates/a/src/t.rs"), "{named}");
+}
+
+#[test]
+fn a_file_every_include_of_which_is_in_a_test_context_is_a_test_context_whoever_includes_it() {
+    // rustc builds an item under `#[cfg(test)]` and a test path only in test builds, so a file that only such places
+    // include is built only there, and its plain `mod t;` is a test module.
+    let named = named_by_the_check(&[
+        (
+            "crates/a/src/lib.rs",
+            "#[cfg(test)]\nfn f() {\n    include!(\"gen/inc.rs\");\n}\n",
+        ),
+        ("crates/a/src/tests.rs", "include!(\"gen/inc.rs\");\n"),
+        ("crates/a/src/gen/inc.rs", "mod t;\n"),
+        ("crates/a/src/gen/t.rs", "fn p() {}\n"),
+    ]);
+    assert!(named.contains("crates/a/src/gen/t.rs"), "{named}");
+}
+
+#[test]
+fn what_a_file_built_outside_tests_includes_is_built_outside_tests_too() {
+    // `two.rs` is included by a test file and by `one.rs`, which `lib.rs` includes outside tests, so `two.rs` is built
+    // in a normal build, and so is `three.rs`, which only `two.rs` includes. Their plain modules are code.
+    let named = named_by_the_check(&[
+        ("crates/a/src/lib.rs", "include!(\"one.rs\");\n"),
+        ("crates/a/src/tests.rs", "include!(\"two.rs\");\n"),
+        ("crates/a/src/one.rs", "include!(\"two.rs\");\n"),
+        ("crates/a/src/two.rs", "include!(\"three.rs\");\n"),
+        ("crates/a/src/three.rs", "mod t;\n"),
+        ("crates/a/src/t.rs", "fn p() {}\n"),
+    ]);
+    assert_eq!(named, "");
+    let dir = repository(&[
+        ("crates/a/src/lib.rs", "include!(\"one.rs\");\n"),
+        ("crates/a/src/tests.rs", "include!(\"two.rs\");\n"),
+        ("crates/a/src/one.rs", "include!(\"two.rs\");\n"),
+        ("crates/a/src/two.rs", "include!(\"three.rs\");\n"),
+        ("crates/a/src/three.rs", "mod t;\n"),
+        ("crates/a/src/t.rs", BARE),
+    ]);
+    let found = defaults_without_reason(dir.path());
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("crates/a/src/t.rs:2:"), "{found:?}");
+}
+
+#[test]
+fn a_cycle_of_includes_that_code_enters_is_no_test_context_however_a_test_enters_it_too() {
+    // `lib.rs` includes `a.rs`, which includes `b.rs`, which includes `a.rs`; a test file includes `b.rs`. `a.rs` is
+    // built in a normal build, and so is `b.rs` through it.
+    let named = named_by_the_check(&[
+        ("crates/a/src/lib.rs", "include!(\"a.rs\");\n"),
+        ("crates/a/src/tests.rs", "include!(\"b.rs\");\n"),
+        ("crates/a/src/a.rs", "include!(\"b.rs\");\n"),
+        ("crates/a/src/b.rs", "include!(\"a.rs\");\nmod t;\n"),
+        ("crates/a/src/t.rs", "fn p() {}\n"),
+    ]);
+    assert_eq!(named, "");
+}
+
+#[test]
+fn an_include_under_a_cfg_that_holds_outside_test_builds_is_no_test_context() {
+    let named = named_by_the_check(&[
+        (
+            "crates/a/src/lib.rs",
+            "#[cfg(not(test))]\nfn f() {\n    include!(\"gen/inc.rs\");\n}\n",
+        ),
+        ("crates/a/src/tests.rs", "include!(\"gen/inc.rs\");\n"),
+        ("crates/a/src/gen/inc.rs", "mod t;\n"),
+        ("crates/a/src/gen/t.rs", "fn p() {}\n"),
+    ]);
+    assert_eq!(named, "");
+}
+
+#[test]
+fn a_name_include_beside_a_not_equal_sign_in_a_macro_is_no_include_call() {
+    // The Rust Reference: `!=` is one token, not a `!` after a name. The macro does not parse as a list of
+    // expressions, so the guard reads its tokens.
+    let text = "fn f(include: u8) -> bool {\n    matches!(include, 0 | 1 if include != 2)\n}\n";
+    scan(text).unwrap_or_else(|why| panic!("{why}"));
+    read_declarations(text).unwrap_or_else(|why| panic!("{why}"));
 }
