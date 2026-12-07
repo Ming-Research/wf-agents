@@ -1570,7 +1570,7 @@ fn version_of(
             .map(|m| number_among(versions, block, m))
             .transpose()?,
         value: version.value.clone(),
-        said_to: said_to(work, block, version.at),
+        said_to: said_to(work, block, version),
         chars: chars(work, block, version.at)?,
         empty: version.empty,
         reply,
@@ -3784,7 +3784,7 @@ impl Now {
                                 Waited::Halt {
                                     halt: halt.0,
                                     who: on.as_ref().map(Person::of),
-                                    what: halt_of(work, *halt)?,
+                                    what: halt_of(work, *halt, || wait_obstacle(work, *halt))?,
                                     made: made(work, *halt)?,
                                     at,
                                     queued_for,
@@ -4438,7 +4438,7 @@ impl RunPage {
         let mut wrote = Vec::new();
         for (block, versions) in blocks {
             let mut of_run = Vec::new();
-            count_detail_read(versions.len());
+            count_versions_read(versions.len());
             for version in versions {
                 // A version written from outside the work may be a run's, as an answer to the question it asked.
                 let maybe = match version.by {
@@ -4527,7 +4527,7 @@ fn begun_by(kept: Kept<'_>, tally: &Tally, started: &decide::Started) -> Result<
 
 /// A step of a work's history before it is worked out: which record it is made from, by its place in its list of the
 /// records, and, of a write, which version of its block it wrote, by its place among the block's versions.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Entry {
     Run(usize),
     Wrote(usize, usize),
@@ -4573,10 +4573,23 @@ fn count_whole_read() {}
 thread_local! {
     /// How many entries of a work's records a reading of a part of its history or of one run visited on this thread: the
     /// steps a part is read back over ([`part_back_from_the_cut`]) or every step placed ([`part_of_every_step`]), and
-    /// what its runs read in detail ([`of_runs`], [`in_detail`], [`begun_by`]), and the versions a run's writes are found
-    /// among ([`RunPage`]): what a test of a part, or of one run, counts.
+    /// what its runs read in detail ([`of_runs`], [`in_detail`], [`begun_by`]): what a test of a part, or of one run,
+    /// counts.
     static DETAIL_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many versions a reading of one run looked through on this thread to find those the run wrote ([`RunPage`]):
+    /// every version of each block it is given.
+    static VERSIONS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
+
+/// Counts versions a reading of one run looked through ([`VERSIONS_READ`]).
+#[cfg(test)]
+fn count_versions_read(versions: usize) {
+    VERSIONS_READ.with(|read| read.set(read.get() + versions));
+}
+
+/// Counts nothing outside the tests.
+#[cfg(not(test))]
+fn count_versions_read(_: usize) {}
 
 /// Counts entries a reading of some of a work's runs in detail visited ([`DETAIL_READ`]).
 #[cfg(test)]
@@ -4739,6 +4752,16 @@ impl<'a> Source<'a> {
         }
     }
 
+    /// The writes at these places and positions in the list of writes, in the order of their places, each the step it
+    /// is, none where it was written from outside the work and is no step.
+    fn of_writes(kept: Kept<'a>, blocks: &'a Versions, writes: &'a [(Seq, usize)]) -> Source<'a> {
+        Source::of(
+            writes.len(),
+            move |i| writes[i].0,
+            move |i| written_step(kept, blocks, writes[i].1),
+        )
+    }
+
     /// How many of its entries come before this place, found by halving.
     fn before(&self, place: Seq) -> usize {
         let (mut low, mut high) = (0, self.len);
@@ -4757,20 +4780,27 @@ impl<'a> Source<'a> {
 
 /// The part of the work's history the cut asks for ([`history`]), of records whose lists keep the order of their places
 /// ([`decide::Records::orderly`]): each list that holds steps is read back from the cut, the latest step of any of them
-/// first, until the part holds [`RUNS`] runs or [`STEPS`] steps, so that a part reads the steps it holds and the writes
-/// from outside the work among them, and nothing before; each run still open from before them is found among the runs
-/// the driver keeps as open ([`driver::history::Detail`]); and what comes before the part is counted from where each list
-/// stopped.
+/// first, until the part holds [`RUNS`] runs or [`STEPS`] steps, so that a part reads the steps it holds and nothing
+/// before; each run still open from before them is found among the runs the records' index keeps as open; and what
+/// comes before the part is counted from where each list stopped. Of the writes, it reads where the driver keeps them
+/// ([`driver::history::Detail`]) a person's and those from outside of the blocks the owner's words or the answers to
+/// questions come from, and never the other writes from outside the work, which are no steps and most of the writes of
+/// a work that never ends.
 fn part_back_from_the_cut(kept: Kept<'_>, tally: &Tally, blocks: &Versions, cut: Cut) -> Result<Placed, Broken> {
     let work = kept.work;
     let r = &work.records;
     let detail = tally.detail();
     let step = |entry: fn(usize) -> Entry| move |i: usize| -> Result<Option<Entry>, Broken> { Ok(Some(entry(i))) };
-    // The lists in the order of the steps they hold at one place; the sessions of each line last, from where the driver
-    // keeps them in the order of their places.
-    let mut sources = vec![
-        Source::of(r.started.len(), |i| r.started[i].at, step(Entry::Run)),
-        Source::of(r.written.len(), |i| r.written[i].at, |i| written_step(kept, blocks, i)),
+    // The lists in the order of the steps they hold at one place; the writes and the sessions of each line from where
+    // the driver keeps them in the order of their places.
+    let mut sources = vec![Source::of(r.started.len(), |i| r.started[i].at, step(Entry::Run))];
+    sources.push(Source::of_writes(kept, blocks, &detail.people));
+    for (block, writes) in &detail.outside {
+        if matches!(kept.from(block), Some(flow::WORDS | flow::ANSWER)) {
+            sources.push(Source::of_writes(kept, blocks, writes));
+        }
+    }
+    sources.extend([
         Source::of(r.let_go.len(), |i| r.let_go[i].at, step(Entry::LetGo)),
         Source::of(r.pauses.len(), |i| r.pauses[i].at, step(Entry::Pause)),
         Source::of(r.cancels.len(), |i| r.cancels[i], step(Entry::Cancel)),
@@ -4780,8 +4810,8 @@ fn part_back_from_the_cut(kept: Kept<'_>, tally: &Tally, blocks: &Versions, cut:
             step(Entry::MergedOutside),
         ),
         Source::of(r.reopens.len(), |i| r.reopens[i], step(Entry::Reopen)),
-    ];
-    let (runs_source, written_source, sessions_from) = (0, 1, sources.len());
+    ]);
+    let (runs_source, sessions_from) = (0, sources.len());
     for sessions in detail.line_sessions.values() {
         sources.push(Source::of(
             sessions.len(),
@@ -4817,13 +4847,16 @@ fn part_back_from_the_cut(kept: Kept<'_>, tally: &Tally, blocks: &Versions, cut:
         // default: with no step before the cut there is no part, and none before it.
         return Ok((part, None));
     };
-    // Whether a step comes before the part: an entry left of a list whose entries are all steps, or else a write left
-    // that is a step, looked for back from the part among the writes before it.
-    let mut before = (0..sources.len()).any(|k| k != written_source && left[k] > 0);
-    while !before && left[written_source] > 0 {
-        left[written_source] -= 1;
-        count_detail_read(1);
-        before = written_step(kept, blocks, left[written_source])?.is_some();
+    // Whether a step comes before the part: an entry left of a list that is a step, looked for back from where the list
+    // stopped. Of every list but the writes of the answers to questions, the first entry looked at is one.
+    let mut before = false;
+    for (k, source) in sources.iter().enumerate() {
+        let mut i = left[k];
+        while !before && i > 0 {
+            i -= 1;
+            count_detail_read(1);
+            before = (source.step)(i)?.is_some();
+        }
     }
     let earlier = before.then(|| Earlier {
         before: first.0,
@@ -4833,11 +4866,16 @@ fn part_back_from_the_cut(kept: Kept<'_>, tally: &Tally, blocks: &Versions, cut:
     // Each run still open from before the part, which the latest part holds at its place.
     let held: Vec<(Seq, Entry)> = match cut {
         Cut::Latest => {
-            count_detail_read(detail.open.len());
-            let mut held: Vec<(Seq, Entry)> = (detail.open.values())
-                .map(|&i| (r.started[i].at, Entry::Run(i)))
-                .filter(|(at, _)| *at < first)
-                .collect();
+            let open = r.open_runs();
+            count_detail_read(open.len());
+            let mut held: Vec<(Seq, Entry)> = Vec::new();
+            for run in open {
+                let &i = (detail.started.get(&run))
+                    .ok_or_else(|| Broken(format!("run {} is open, and its start was not read", run.0)))?;
+                if r.started[i].at < first {
+                    held.push((r.started[i].at, Entry::Run(i)));
+                }
+            }
             held.sort_by_key(|(at, _)| *at);
             held
         }
@@ -5160,7 +5198,7 @@ impl HaltPage {
     fn made(work: &Work, halt: HaltId) -> Result<HaltPage, Broken> {
         Ok(HaltPage {
             halt: halt.0,
-            what: halt_of(work, halt)?,
+            what: halt_of(work, halt, || wait_obstacle(work, halt))?,
             result: work.result_text(halt).map(|r| r.into_owned()),
         })
     }
@@ -5404,11 +5442,20 @@ fn delivers(kept: Kept<'_>) -> bool {
     (kept.on.outline()).is_some_and(|outline| !outline.cells.iter().any(|c| c.agent))
 }
 
-/// The cell the version of the block written at this place is said to, where it is said to one.
-fn said_to(work: &Work, block: &BlockId, at: Seq) -> Option<String> {
-    (work.records.written.iter())
-        .find(|w| w.at == at && w.block == *block)
-        .and_then(|w| w.said_to.as_ref().map(|c| c.0.clone()))
+/// The cell the version of the block is said to, where it is said to one: as the write of a person or from outside the
+/// work that made it says; a run's version is said to none. The engine keeps the writes in the order of their places,
+/// so the write is found by halving, and only records that are not in that order are looked through.
+fn said_to(work: &Work, block: &BlockId, version: &VersionView) -> Option<String> {
+    if matches!(version.by, decide::Writer::Run(_)) {
+        return None;
+    }
+    let (written, at) = (&work.records.written, version.at);
+    let first = written.partition_point(|w| w.at < at);
+    let halved = (written[first..].iter())
+        .take_while(|w| w.at == at)
+        .find(|w| w.block == *block);
+    let found = halved.or_else(|| (written.iter()).find(|w| w.at == at && w.block == *block));
+    found.and_then(|w| w.said_to.as_ref().map(|c| c.0.clone()))
 }
 
 /// Whether a round of the work has begun: the same fact as the first of its rounds having a time ([`Summary::from`]).
@@ -5424,10 +5471,13 @@ fn failed(work: &Work, tally: &Tally, run: RunId) -> bool {
     )
 }
 
-/// The cell the run is of.
+/// The cell the run is of, as its first start says. The engine starts the runs in the order of their names, so the
+/// start is found by halving, and only records that are not in that order are looked through.
 fn cell_of(work: &Work, run: RunId) -> Result<String, Broken> {
-    (work.records.started.iter())
-        .find(|started| started.run == run)
+    let started = &work.records.started;
+    let first = started.partition_point(|started| started.run < run);
+    let halved = started.get(first).filter(|started| started.run == run);
+    (halved.or_else(|| started.iter().find(|started| started.run == run)))
         .map(|started| started.cell.to_string())
         .ok_or_else(|| Broken(format!("run {} never started", run.0)))
 }
@@ -5473,14 +5523,21 @@ fn held_call(work: &Work, call: HaltId) -> Result<Option<HeldCall>, Broken> {
     }))
 }
 
-/// What kept the host from running the act's round that the engine's wait is for, where the round the wait follows was
-/// one it only kept from running for now.
+/// What kept the host from running the act's round that the engine's wait is for, the wait being found among every call
+/// of the work and the rounds of its run that came back before it among every return: read for the one wait a page
+/// shows by itself.
 fn wait_obstacle(work: &Work, wait: HaltId) -> Option<Obstacle> {
     let called = work.records.halted.iter().find(|called| called.halt == wait)?;
     let ended = (work.records.returned.iter())
         .filter(|returned| returned.run == called.run && returned.at < called.at)
         .count();
-    match work.back.get(&(called.run, ended)).map(|back| &**back) {
+    obstacle_after(work, called.run, ended)
+}
+
+/// What kept the host from running the act's round that a wait made after the run's round of this number came back is
+/// for, where that round was one it only kept from running for now.
+fn obstacle_after(work: &Work, run: RunId, ended: usize) -> Option<Obstacle> {
+    match work.back.get(&(run, ended)).map(|back| &**back) {
         Some(BackOf::Failed {
             failure: FailureOf::Held,
             hindrance: Some(hindrance),
@@ -5490,8 +5547,8 @@ fn wait_obstacle(work: &Work, wait: HaltId) -> Option<Obstacle> {
     }
 }
 
-/// What the halt is.
-fn halt_of(work: &Work, halt: HaltId) -> Result<Halt, Broken> {
+/// What the halt is; of a wait, with what kept the host from running the act's round it is for, as `obstacle` finds it.
+fn halt_of(work: &Work, halt: HaltId, obstacle: impl FnOnce() -> Option<Obstacle>) -> Result<Halt, Broken> {
     Ok(match work.halts.get(&halt) {
         Some(HaltOf::Asked(ask)) => match Ask::of(ask) {
             Ask::Tool { name, input } => Halt::Tool { name, input },
@@ -5506,7 +5563,7 @@ fn halt_of(work: &Work, halt: HaltId) -> Result<Halt, Broken> {
         Some(HaltOf::Wait { until, failed }) => Halt::Wait {
             until: until.0,
             failed: *failed,
-            obstacle: wait_obstacle(work, halt),
+            obstacle: obstacle(),
         },
         None => return Err(Broken(format!("halt {} is not held", halt.0))),
     })
@@ -5786,9 +5843,11 @@ fn run_of(kept: Kept<'_>, started: &decide::Started, of: OfRun<'_>) -> Result<Ru
     }
     let mut halts = Vec::new();
     for (halted, done, sent) in halted {
+        // A wait follows the run's rounds that came back before it was made, found among the run's own returns.
+        let obstacle = || obstacle_after(work, run, ended.iter().filter(|at| **at < halted.at).count());
         halts.push(HaltRow {
             halt: halted.halt.0,
-            what: halt_of(work, halted.halt)?,
+            what: halt_of(work, halted.halt, obstacle)?,
             made: time(work, halted.at)?,
             done: done.map(|done| time(work, done.at)).transpose()?,
             chars: work.result_text(halted.halt).map(|result| result.chars().count()),
@@ -6602,12 +6661,12 @@ pub(crate) mod tests {
                 question: "Which name?".to_string(),
             }),
         );
-        let Ok(Halt::Question { who, question }) = halt_of(&work, HaltId(47)) else {
+        let Ok(Halt::Question { who, question }) = halt_of(&work, HaltId(47), || None) else {
             panic!("the call is read as a question");
         };
         assert!(matches!(who, Person::Owner));
         assert_eq!(question, "Which name?");
-        assert!(halt_of(&work, HaltId(48)).is_err());
+        assert!(halt_of(&work, HaltId(48), || None).is_err());
     }
 
     /// A writer the owner's request runs, and the merge, with the repository's words beside it.
@@ -7240,46 +7299,66 @@ pub(crate) mod tests {
         work
     }
 
-    /// A work of the plain writer ([`flow`]) of `runs` runs of `write`, each a round with a try, what was filled into
-    /// its session, and its return, then its finish; every fifth run's round began a new session of the line `main` for
-    /// the owner, and every run's round called a tool, which had its result.
-    fn rounds_work(runs: u64) -> Work {
-        use decide::{Done, Finished, Halted, Returned, Round, Started};
+    /// A work of the flow `asking` ([`asking`]) built entry by entry, each entry at the next place, with a moment of its
+    /// own, as the engine records them.
+    #[derive(Default)]
+    struct Grow {
+        work: Work,
+        place: u64,
+    }
 
-        let mut work = Work::default();
-        let mut place = 0;
-        let mut next = |work: &mut Work| {
-            place += 1;
-            work.moments.push(work::Moment {
-                from: Seq(place),
-                at: Time(1000 * place),
+    impl Grow {
+        /// The next place, with a moment of its own.
+        fn next(&mut self) -> Seq {
+            self.place += 1;
+            self.work.moments.push(work::Moment {
+                from: Seq(self.place),
+                at: Time(1000 * self.place),
                 launch: None,
             });
-            Seq(place)
-        };
-        for n in 1..=runs {
-            let run = RunId(n);
-            let at = next(&mut work);
-            work.records.started.push(Started {
-                run,
+            Seq(self.place)
+        }
+
+        /// The run of `write` starts.
+        fn start(&mut self, run: u64) {
+            let at = self.next();
+            self.work.records.started.push(decide::Started {
+                run: RunId(run),
                 cell: "write".into(),
                 at,
                 because: Vec::new(),
                 basis: BTreeMap::new(),
             });
-            if n.is_multiple_of(5) {
-                let at = next(&mut work);
-                work.sessions.push(work::Session {
-                    at,
-                    line: "main".to_string(),
-                    why: Why::Owner,
-                });
+        }
+
+        /// The block is written by a person or from outside the work.
+        fn wrote(&mut self, block: &str, by: Outsider) {
+            let at = self.next();
+            self.work.records.written.push(Written {
+                block: block.into(),
+                by,
+                matters: true,
+                value: None,
+                empty: false,
+                said_to: None,
+                at,
+            });
+            self.work.contents.insert((block.into(), at), "Words.".into());
+        }
+
+        /// The run of `write` runs a round with a try, what was filled into its session, a call of a tool that has its
+        /// result, and its return; the line `main` begins a new session for the owner between its start and its round,
+        /// where `session` says.
+        fn run(&mut self, run: u64, session: bool) {
+            let run = RunId(run);
+            if session {
+                self.session("main");
             }
-            let at = next(&mut work);
-            work.records.rounds.push(Round { run, at });
-            work.given.insert((run, 1), GivenOf::Task);
-            let at = next(&mut work);
-            work.ran.push(work::Ran {
+            let at = self.next();
+            self.work.records.rounds.push(decide::Round { run, at });
+            self.work.given.insert((run, 1), GivenOf::Task);
+            let at = self.next();
+            self.work.ran.push(work::Ran {
                 at,
                 run,
                 round: 1,
@@ -7293,79 +7372,190 @@ pub(crate) mod tests {
                     account: None,
                 },
             });
-            let at = next(&mut work);
-            work.filled.push(work::Filled {
+            let at = self.next();
+            self.work.filled.push(work::Filled {
                 at,
                 run,
                 round: 1,
                 attempt: 1,
                 fills: vec![FillOf::part("task", "Write.")],
             });
-            let halt = HaltId(1_000_000 + n);
-            let at = next(&mut work);
-            work.records.halted.push(Halted {
+            let halt = HaltId(1_000_000 + run.0);
+            let at = self.next();
+            self.work.records.halted.push(decide::Halted {
                 halt,
                 run,
                 on: None,
                 at,
             });
-            work.halts.insert(
+            self.work.halts.insert(
                 halt,
                 HaltOf::Asked(AskOf::Tool {
                     name: "run_tests".to_string(),
                     input: String::new(),
                 }),
             );
-            let at = next(&mut work);
-            work.records.done.push(Done { halt, at });
-            let at = next(&mut work);
-            work.records.returned.push(Returned {
+            let at = self.next();
+            self.work.records.done.push(decide::Done { halt, at });
+            let at = self.next();
+            self.work.records.returned.push(decide::Returned {
                 run,
                 at,
                 calls_line: None,
             });
-            work.spent.insert((run, 1), work::Spent::NOTHING);
-            let at = next(&mut work);
-            work.records.finished.push(Finished {
-                run,
+            self.work.spent.insert((run, 1), work::Spent::NOTHING);
+        }
+
+        /// The run of `write` finishes.
+        fn finish(&mut self, run: u64) {
+            let at = self.next();
+            self.work.records.finished.push(decide::Finished {
+                run: RunId(run),
                 at,
                 writes: Vec::new(),
                 dealt_with: None,
                 waits_for: None,
             });
         }
-        work
+
+        /// The line begins a new session for the owner.
+        fn session(&mut self, line: &str) {
+            let at = self.next();
+            self.work.sessions.push(work::Session {
+                at,
+                line: line.to_string(),
+                why: Why::Owner,
+            });
+        }
+
+        /// A person pauses the work, or lets it on.
+        fn pause(&mut self, paused: bool) {
+            let at = self.next();
+            self.work.records.pauses.push(decide::Pause {
+                paused,
+                at,
+                by: decide::Pauser::Person,
+                why: None,
+                waits_for: Vec::new(),
+                batch: None,
+            });
+        }
+
+        /// The owner lets `write` go on.
+        fn let_go(&mut self) {
+            let at = self.next();
+            self.work.records.let_go.push(decide::LetGo {
+                cell: "write".into(),
+                at,
+            });
+        }
+
+        /// The run of `write`, or the engine as it ended, asks a question of `write`, whose version is written from
+        /// outside the work in the same act.
+        fn asked(&mut self, run: u64, engine: bool) {
+            let at = self.next();
+            self.work.records.questions.push(decide::Questioned {
+                name: format!("q{}", at.0),
+                cell: "write".into(),
+                run: RunId(run),
+                engine,
+                waits: false,
+                withdrawn: false,
+                at,
+            });
+            self.wrote("write_questions", Outsider::Outside);
+        }
     }
 
-    // A part of a work's history, and one run, visit as many entries of a work of 200 runs as of one of 60: the part is
-    // read back from its end to where it begins, and each run's rounds, calls, tries and fills, and the sessions it began,
-    // are found where the driver keeps them, no other run's being read; and what they give is what the whole reading
-    // gave, each round in the session the records count it in. The work writes no version and says no message, which a
-    // run still reads of the whole work. Fails where the latest part or a run reads the work's other steps, which grow
-    // with its age.
+    /// A work of the flow `asking` ([`asking`]): run 1 of `write` began first and is still open; then `runs` runs of
+    /// `write`, each after a write of the owner's, by turns the owner's words to `write` and a person's request, and a
+    /// write of `main` from outside the work, each a round with a try, what was filled into its session, a call of a
+    /// tool that had its result, and its return, then its finish; every fifth run's round began a new session of the
+    /// line `main` for the owner, and every tenth run was followed by the work paused and let on and `write` let go. Then
+    /// the work was paused, and `events` writes of `main` from outside followed, as a work that never ends is written
+    /// while it waits.
+    fn rounds_work(runs: u64, events: u64) -> Work {
+        let mut grow = Grow::default();
+        grow.start(1);
+        for n in 1..=runs {
+            match n % 2 {
+                0 => grow.wrote("request", Outsider::Person),
+                _ => grow.wrote("write_words", Outsider::Outside),
+            }
+            grow.wrote("main", Outsider::Outside);
+            grow.start(n + 1);
+            grow.run(n + 1, n.is_multiple_of(5));
+            grow.finish(n + 1);
+            if n.is_multiple_of(10) {
+                grow.pause(true);
+                grow.pause(false);
+                grow.let_go();
+            }
+        }
+        grow.pause(true);
+        for _ in 0..events {
+            grow.wrote("main", Outsider::Outside);
+        }
+        grow.work
+    }
+
+    // A part of a work's history, the part before it and one run visit as many entries of a work of 200 runs whose last
+    // pause 300 writes from outside followed as of a work of 110 runs: a part is read back from its end to where it
+    // begins over the steps alone, never over the writes from outside the work, which are no steps; each run's rounds,
+    // calls, tries and fills, and the sessions it began, are found where the driver keeps them, no other run's being read;
+    // and what they give is what the whole reading gave, each round in the session the records count it in. The work
+    // writes the owner's words, a person's request and the outside's `main`, pauses, lets on and lets go, and holds a run
+    // open from its first place. Fails where a part, the part before it or a run reads the work's other steps or its
+    // writes from outside, which grow with its age.
     #[test]
     fn a_part_of_the_history_and_one_run_read_as_much_of_a_long_work_as_of_a_short_one() {
-        let flow = flow();
-        let visited = |runs: u64| {
-            let work = rounds_work(runs);
+        let flow = asking();
+        let visited = |runs: u64, events: u64| {
+            let work = rounds_work(runs, events);
             let stored = Stored::new(&flow.name);
             let on = driver::On::installed_flow(&flow);
             let kept = stored.kept(&flow, &on, &work);
             let tally = tally_of(kept);
             let view = decide::view(&flow.flow, &work.records);
             let judged = driver::judged::Judged::default();
-            let before = DETAIL_READ.with(std::cell::Cell::get);
-            let part = history(kept, &tally, &view.blocks, Cut::Latest, &|_| Vec::new(), &judged)
-                .expect("the history is read");
-            let read_part = DETAIL_READ.with(std::cell::Cell::get) - before;
-            let before = DETAIL_READ.with(std::cell::Cell::get);
-            let one = RunPage::in_work(kept, &tally, &view.blocks, RunId(runs), &|_| Vec::new(), &judged)
+            let read = |cut: Cut| {
+                let before = DETAIL_READ.with(std::cell::Cell::get);
+                let part =
+                    history(kept, &tally, &view.blocks, cut, &|_| Vec::new(), &judged).expect("the history is read");
+                (part, DETAIL_READ.with(std::cell::Cell::get) - before)
+            };
+            let (latest, read_latest) = read(Cut::Latest);
+            let earlier = latest.earlier.as_ref().expect("a part comes before the latest").before;
+            let (before, read_before) = read(Cut::Before(earlier));
+            let runs_of = |part: &StepsPart| part.steps.iter().filter(|step| matches!(step, Step::Run(_))).count();
+            assert_eq!(
+                (runs_of(&latest), runs_of(&before)),
+                (RUNS + 1, RUNS),
+                "the open run is held"
+            );
+            let wrote = |part: &StepsPart| {
+                part.steps
+                    .iter()
+                    .filter(|step| matches!(step, Step::Wrote { .. }))
+                    .count()
+            };
+            assert_eq!(
+                wrote(&latest),
+                RUNS - 1,
+                "the owner's write of each run but the first, none from outside"
+            );
+            let started = DETAIL_READ.with(std::cell::Cell::get);
+            let one = RunPage::in_work(kept, &tally, &view.blocks, RunId(runs + 1), &|_| Vec::new(), &judged)
                 .expect("the run is read")
                 .expect("the work has the run");
-            let read_one = DETAIL_READ.with(std::cell::Cell::get) - before;
+            let read_one = DETAIL_READ.with(std::cell::Cell::get) - started;
             // Each round is in the session the records count it in, as the whole reading counted it.
-            for step in &part.steps {
+            for step in latest.steps.iter().chain(&before.steps) {
                 let Step::Run(run) = step else { continue };
+                if run.run == 1 {
+                    assert!(run.end.is_none() && run.rounds.is_empty(), "the open run: {run:?}");
+                    continue;
+                }
                 let at = work
                     .records
                     .rounds
@@ -7382,11 +7572,102 @@ pub(crate) mod tests {
                 );
                 assert_eq!((run.rounds[0].tries.len(), run.halts.len()), (1, 1));
             }
-            let began: Vec<&Step> = one.sessions.iter().collect();
-            assert_eq!(began.len(), usize::from(runs.is_multiple_of(5)), "{began:?}");
-            (read_part, read_one)
+            assert_eq!(
+                one.sessions.len(),
+                usize::from(runs.is_multiple_of(5)),
+                "{:?}",
+                one.sessions
+            );
+            (read_latest, read_before, read_one)
         };
-        assert_eq!(visited(60), visited(200));
+        assert_eq!(visited(110, 0), visited(200, 300));
+    }
+
+    /// A work of the flow `asking` of `runs` runs of `write`, run 1 still open from the first place, with every kind of
+    /// step between them: by turns a person's request, the owner's words and no write of the owner's before each run,
+    /// and a write of `main` from outside the work; every fifth run a new session of the line `main`; every seventh the
+    /// work paused and let on; every eleventh `write` let go; every thirteenth a new session of the line `side`; every
+    /// seventeenth the work cancelled and reopened; every nineteenth merged from outside; every twenty-third a question
+    /// of the run's, which is a step, and every twenty-ninth one of the engine's, which is not.
+    fn varied_work(runs: u64) -> Work {
+        let mut grow = Grow::default();
+        grow.start(1);
+        for n in 1..=runs {
+            match n % 3 {
+                0 => grow.wrote("request", Outsider::Person),
+                1 => grow.wrote("write_words", Outsider::Outside),
+                _ => {}
+            }
+            grow.wrote("main", Outsider::Outside);
+            grow.start(n + 1);
+            grow.run(n + 1, n.is_multiple_of(5));
+            if n.is_multiple_of(23) || n.is_multiple_of(29) {
+                grow.asked(n + 1, n.is_multiple_of(29));
+            }
+            grow.finish(n + 1);
+            if n.is_multiple_of(7) {
+                grow.pause(true);
+                grow.pause(false);
+            }
+            if n.is_multiple_of(11) {
+                grow.let_go();
+            }
+            if n.is_multiple_of(13) {
+                grow.session("side");
+            }
+            if n.is_multiple_of(17) {
+                let at = grow.next();
+                grow.work.records.cancels.push(at);
+                let at = grow.next();
+                grow.work.records.reopens.push(at);
+            }
+            if n.is_multiple_of(19) {
+                let at = grow.next();
+                grow.work
+                    .records
+                    .outside_merges
+                    .push(decide::OutsideMerge { at, pull: n, why: None });
+            }
+        }
+        grow.work
+    }
+
+    // A part of a work's history read back from its cut over the lists that hold steps is the part placing every step
+    // gives, the latest part and each part before it, back to the first, on a work of every kind of step: the owner's
+    // writes, a run's question and the engine's, pauses and lettings on, lettings go, cancels, reopens, merges from
+    // outside, sessions of two lines and a run open from the first place. Records whose cancels are out of the order of
+    // their places are not read back so. Fails where the reading back loses, adds or misplaces a step, or counts what
+    // comes before a part otherwise than placing every step does.
+    #[test]
+    fn a_part_read_back_from_its_cut_is_the_part_placing_every_step_gives() {
+        let flow = asking();
+        let mut work = varied_work(120);
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let kept = stored.kept(&flow, &on, &work);
+        let tally = tally_of(kept);
+        let view = decide::view(&flow.flow, &work.records);
+        assert!(work.records.orderly());
+        let mut cut = Cut::Latest;
+        let mut parts = 0;
+        loop {
+            let back = part_back_from_the_cut(kept, &tally, &view.blocks, cut).expect("the part is read back");
+            let every = part_of_every_step(kept, &view.blocks, cut).expect("every step is placed");
+            assert_eq!(back, every, "{cut:?}");
+            let kinds: std::collections::HashSet<std::mem::Discriminant<Entry>> =
+                back.0.iter().map(|(_, entry)| std::mem::discriminant(entry)).collect();
+            if parts == 0 {
+                assert_eq!(kinds.len(), 8, "every kind of step is in the latest part: {:?}", back.0);
+            }
+            parts += 1;
+            match back.1 {
+                Some(earlier) => cut = Cut::Before(earlier.before),
+                None => break,
+            }
+        }
+        assert_eq!(parts, 3, "120 runs and the open one, 50 a part");
+        work.records.cancels.swap(0, 1);
+        assert!(!work.records.orderly(), "cancels out of order are not read back");
     }
 
     /// The part of the history of [`long_work`] of `count` the cut asks for.
@@ -8632,7 +8913,8 @@ pub(crate) mod tests {
     }
 
     // The engine's wait before a round the host only kept from running for now says what kept it, which the record of
-    // the round holds beside its kind; the wait before a round that failed in passing says none.
+    // the round holds beside its kind; the wait before a round that failed in passing says none; and the wait among its
+    // run's calls, read from the run's own returns, says what the wait read by itself from every return says.
     #[test]
     fn the_wait_before_a_round_the_host_kept_from_running_says_what_kept_it_and_one_in_passing_says_none() {
         use decide::run::Failure;
@@ -8688,10 +8970,19 @@ pub(crate) mod tests {
                     _ => None,
                 })
                 .expect("the engine waits before the round is tried again");
-            match halt_of(&work, wait) {
-                Ok(Halt::Wait { failed, obstacle, .. }) => assert_eq!((failed, obstacle), (1, expected)),
+            let alone = halt_of(&work, wait, || wait_obstacle(&work, wait));
+            match &alone {
+                Ok(Halt::Wait { failed, obstacle, .. }) => assert_eq!((*failed, *obstacle), (1, expected)),
                 other => panic!("not the engine's wait: {other:?}"),
             }
+            let stored = Stored::new(&flow.name);
+            let on = driver::On::installed_flow(&flow);
+            let kept = stored.kept(&flow, &on, &work);
+            let read = runs(kept, &tally_of(kept)).expect("the runs are read");
+            let among = (read.iter().flat_map(|run| &run.halts))
+                .find(|row| row.halt == wait.0)
+                .expect("the wait is among its run's calls");
+            assert_eq!(Ok(&among.what), alone.as_ref());
             let over = Event::Done {
                 halt: wait,
                 result: String::new(),
