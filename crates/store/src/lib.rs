@@ -565,9 +565,10 @@ pub trait Storage {
 
     /// Keeps what the work has that the store does not hold yet, in one transaction: each observation its runs kept is
     /// numbered then, as the installation's, and where it was cancelled or reopened, the main dependencies as that
-    /// leaves them. What the store holds of it must be where the given work begins: where it holds an entry the work
-    /// lacks or holds otherwise, nothing is kept and the fault says where. Saving a work the store holds whole keeps
-    /// nothing.
+    /// leaves them. The given work only adds to what the store holds of it: what comes after where each of its tables
+    /// ends in the store is kept, and nothing before is read, so that a save costs the same however long the work's
+    /// history. Where the work lacks the entry a table ends with, or holds it otherwise, nothing is kept and the fault
+    /// says where. Saving a work the store holds whole keeps nothing.
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), Fault>;
 
     /// The tools whose results the store keeps no text of, by name ([`Store::not_keeping_results_of`]), but of a call
@@ -760,10 +761,14 @@ pub(crate) fn connect(path: &Path) -> Result<Connection, Fault> {
 /// its next run.
 pub(crate) fn cached<'c>(db: &'c Connection, sql: &str) -> rusqlite::Result<CachedStatement<'c>> {
     let statement = db.prepare_cached(sql)?;
-    // How often SQLite compiled the statement again at a run since it was last taken out, which the tests read.
+    // How often SQLite compiled the statement again at a run since it was last taken out, and the statement, which the
+    // tests read.
     #[cfg(test)]
-    tests::RECOMPILED
-        .with(|count| count.set(count.get() + statement.reset_status(rusqlite::StatementStatus::RePrepare)));
+    {
+        tests::RECOMPILED
+            .with(|count| count.set(count.get() + statement.reset_status(rusqlite::StatementStatus::RePrepare)));
+        tests::TAKEN.with(|taken| taken.borrow_mut().push(sql.to_string()));
+    }
     Ok(statement)
 }
 
@@ -1047,16 +1052,14 @@ impl Storage for Store {
         &self.not_kept
     }
 
-    /// Each call reads the whole of what the store holds of the work, to compare it with the given work.
+    /// Each call reads of what the store holds of the work only where each of its tables ends (`tables::save`).
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), Fault> {
         let not_kept = self.not_kept.clone();
         self.write(|db| {
             items::known(db, work)?;
-            let ends = mains::ends(db, work)?;
-            tables::save(db, work, given, &not_kept)?;
             // A cancel or a reopen may move a main dependency, at the time of the last thing that happened to the work;
             // nothing else a work keeps does.
-            if mains::ends(db, work)? != ends {
+            if tables::save(db, work, given, &not_kept)? {
                 mains::settle(db, given.time_of(given.tick()), &[])?;
             }
             Ok(())

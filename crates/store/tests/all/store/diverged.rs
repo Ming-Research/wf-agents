@@ -1,5 +1,5 @@
-//! A work that is not what the store holds with more added is refused, saying at which entry of which table, and
-//! the database is left as it was.
+//! A work that is not what the store holds where each of its tables ends, with more added, is refused, saying at which
+//! entry of which table, and the database is left as it was; an entry before where its table ends is not read.
 
 use decide::run::Limit;
 use decide::{BlockId, Seq};
@@ -45,103 +45,102 @@ pub(super) type Change = fn(&mut Work) -> (&'static str, Entry);
 fn changes() -> Vec<Change> {
     vec![
         |w| {
-            let e = &mut w.records.started[0];
-            e.cell = "judge".into();
+            let e = w.records.started.last_mut().expect("an entry");
+            e.cell = "elsewhere".into();
             ("started", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.records.started[0];
+            let e = w.records.started.last_mut().expect("an entry");
             e.basis.insert("elsewhere".into(), None);
             ("started", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.records.rounds[0];
+            let e = w.records.rounds.last_mut().expect("an entry");
             e.run = RunId(999);
             ("rounds", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.records.returned[0];
+            let e = w.records.returned.last_mut().expect("an entry");
             e.run = RunId(999);
             ("returned", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.records.halted[0];
+            let e = w.records.halted.last_mut().expect("an entry");
             e.on = if e.on.is_some() { None } else { Some(Who::Owner) };
             ("halted", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.records.done[0];
+            let e = w.records.done.last_mut().expect("an entry");
             e.halt = HaltId(999);
             ("done", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.records.finished[0];
-            e.writes[0].meaning_unchanged = !e.writes[0].meaning_unchanged;
+            let e = w.records.finished.last_mut().expect("an entry");
+            e.waits_for = Some("elsewhere".into());
             ("finished", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.records.finished[0];
-            e.dealt_with = Some(vec![]);
+            let e = w.records.finished.last_mut().expect("an entry");
+            e.dealt_with = Some(vec!["elsewhere".into()]);
             ("finished", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.records.abandoned[0];
+            let e = w.records.abandoned.last_mut().expect("an entry");
             e.run = RunId(999);
             ("abandoned", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.records.written[0];
+            let e = w.records.written.last_mut().expect("an entry");
             e.matters = !e.matters;
             ("written", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.records.questions[0];
+            let e = w.records.questions.last_mut().expect("an entry");
             e.waits = !e.waits;
             ("questions", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.records.answers[0];
+            let e = w.records.answers.last_mut().expect("an entry");
             e.option += 1;
             ("answers", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.records.let_go[0];
-            e.cell = "judge".into();
+            let e = w.records.let_go.last_mut().expect("an entry");
+            e.cell = "elsewhere".into();
             ("let_go", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.records.follows[0];
+            let e = w.records.follows.last_mut().expect("an entry");
             e.followed = !e.followed;
             ("follows", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.records.clears[0];
+            let e = w.records.clears.last_mut().expect("an entry");
             e.upto = Seq(e.upto.0 + 1);
             ("clears", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.records.pauses[0];
+            let e = w.records.pauses.last_mut().expect("an entry");
             e.paused = !e.paused;
             ("pauses", Entry::At(e.at))
         },
         |w| {
-            let at = w.records.cancels[0];
-            w.records.cancels[0] = Seq(at.0 + 1000);
+            // The same cancel, said for another reason.
+            let at = *w.records.cancels.last().expect("a cancel");
+            w.why_cancelled.insert(at, "for another reason".into());
             ("cancelled", Entry::At(at))
         },
         |w| {
-            let at = w.records.releases[0];
-            w.records.releases[0] = Seq(at.0 + 1000);
-            ("released", Entry::At(at))
-        },
-        |w| {
             // The same reopen, said for another reason.
-            let at = w.records.reopens[0];
+            let at = *w.records.reopens.last().expect("a reopen");
             w.why_reopened.insert(at, "for another reason".into());
             ("reopened", Entry::At(at))
         },
         |w| {
-            let ((block, at), content) = w.contents.iter_mut().next().expect("a content");
+            let latest = *w.contents.keys().map(|(_, at)| at).max().expect("a content");
+            let ((block, at), content) = (w.contents.iter_mut())
+                .find(|((_, at), _)| *at == latest)
+                .expect("a content");
             content.push_str(", changed");
             let entry = Entry::Version {
                 block: block.clone(),
@@ -150,12 +149,17 @@ fn changes() -> Vec<Change> {
             ("contents", entry)
         },
         |w| {
-            let (&(run, round), given) = w.given.iter_mut().next().expect("a round given");
-            *given = Given::Results(vec![]);
+            let (run, round) = *w.given.last_came().expect("a round given").0;
+            let other = match w.given.get(&(run, round)) {
+                Some(Given::Task) => Given::Results(vec![]),
+                _ => Given::Task,
+            };
+            w.given.insert((run, round), other);
             ("given", Entry::Round { run, round })
         },
         |w| {
-            let (&(run, round), back) = w.back.iter_mut().next().expect("a round come back");
+            let (run, round) = *w.back.last_came().expect("a round come back").0;
+            let back = w.back.get_mut(&(run, round)).expect("a round come back");
             *back = match back {
                 Back::Asked(_) => Back::HandedIn(vec![]),
                 Back::HandedIn(_) | Back::Failed { .. } | Back::Returned { .. } => Back::Asked(vec![]),
@@ -163,52 +167,52 @@ fn changes() -> Vec<Change> {
             ("back", Entry::Round { run, round })
         },
         |w| {
-            let (call, what) = w.halts.iter_mut().next().expect("a call");
-            *what = Halt::AtLimit(Limit::Calls { made: 99 });
-            ("halts", Entry::Halt(*call))
+            let call = *w.halts.last_came().expect("a call").0;
+            w.halts.insert(call, Halt::AtLimit(Limit::Calls { made: 99 }));
+            ("halts", Entry::Halt(call))
         },
         |w| {
-            let (call, result) = w.results.iter_mut().next().expect("a result");
-            result.push_str(", changed");
-            ("results", Entry::Halt(*call))
+            let call = *w.results.last_came().expect("a result").0;
+            w.results.get_mut(&call).expect("a result").push_str(", changed");
+            ("results", Entry::Halt(call))
         },
         |w| {
-            let (&(run, round), spent) = w.spent.iter_mut().next().expect("a cost");
-            spent.took.usd_micros += 1;
+            let (run, round) = *w.spent.last_came().expect("a cost").0;
+            w.spent.get_mut(&(run, round)).expect("a cost").took.usd_micros += 1;
             ("spent", Entry::Round { run, round })
         },
         |w| {
-            let m = &mut w.moments[0];
+            let m = w.moments.last_mut().expect("an entry");
             m.at = Time(0);
             ("moments", Entry::At(m.from))
         },
         |w| {
-            let s = &mut w.sessions[0];
+            let s = w.sessions.last_mut().expect("an entry");
             s.line = "other".to_string();
             ("sessions", Entry::At(s.at))
         },
         |w| {
-            let r = &mut w.ran[0];
+            let r = w.ran.last_mut().expect("an entry");
             r.on.model = "another model".to_string();
             ("ran", Entry::At(r.at))
         },
         |w| {
-            let p = &mut w.pulls[0];
+            let p = w.pulls.last_mut().expect("an entry");
             p.number += 1;
             ("pulls", Entry::At(p.at))
         },
         |w| {
-            let m = &mut w.merges[0];
+            let m = w.merges.last_mut().expect("an entry");
             m.commit.push('0');
             ("merges", Entry::At(m.at))
         },
         |w| {
-            let m = &mut w.records.merge_sent[0];
+            let m = w.records.merge_sent.last_mut().expect("an entry");
             m.pull += 1;
             ("merge_sent", Entry::At(m.at))
         },
         |w| {
-            let s = &mut w.records.merge_settled[0];
+            let s = w.records.merge_settled.last_mut().expect("an entry");
             s.landed = !s.landed;
             ("merge_settled", Entry::At(s.at))
         },
@@ -246,21 +250,34 @@ fn removals() -> Vec<Change> {
         |w| ("released", Entry::At(w.records.releases.pop().expect("released"))),
         |w| ("reopened", Entry::At(w.records.reopens.pop().expect("reopened"))),
         |w| {
-            let ((block, at), _) = w.contents.pop_last().expect("a content");
+            let latest = w.contents.keys().max_by_key(|(_, at)| *at).cloned().expect("a content");
+            w.contents.remove(&latest);
+            let (block, at) = latest;
             ("contents", Entry::Version { block, at })
         },
         |w| {
-            let ((run, round), _) = w.given.pop_last().expect("a round given");
+            let (run, round) = *w.given.last_came().expect("a round given").0;
+            w.given.remove(&(run, round));
             ("given", Entry::Round { run, round })
         },
         |w| {
-            let ((run, round), _) = w.back.pop_last().expect("a round come back");
+            let (run, round) = *w.back.last_came().expect("a round come back").0;
+            w.back.remove(&(run, round));
             ("back", Entry::Round { run, round })
         },
-        |w| ("halts", Entry::Halt(w.halts.pop_last().expect("a halt").0)),
-        |w| ("results", Entry::Halt(w.results.pop_last().expect("a result").0)),
         |w| {
-            let ((run, round), _) = w.spent.pop_last().expect("a cost");
+            let call = *w.halts.last_came().expect("a halt").0;
+            w.halts.remove(&call);
+            ("halts", Entry::Halt(call))
+        },
+        |w| {
+            let call = *w.results.last_came().expect("a result").0;
+            w.results.remove(&call);
+            ("results", Entry::Halt(call))
+        },
+        |w| {
+            let (run, round) = *w.spent.last_came().expect("a cost").0;
+            w.spent.remove(&(run, round));
             ("spent", Entry::Round { run, round })
         },
         |w| ("moments", Entry::At(w.moments.pop().expect("a moment").from)),
@@ -300,11 +317,11 @@ pub(super) fn refused(
 }
 
 #[test]
-fn a_work_changed_at_an_entry_the_store_holds_is_refused_for_every_table_and_nothing_is_saved() {
+fn a_work_changed_at_the_entry_a_table_ends_with_is_refused_for_every_table_and_nothing_is_saved() {
     let (db, mut store, work, kept) = held();
     let changes = changes();
     let tables: BTreeSet<&str> = changes.iter().map(|change| change(&mut kept.clone()).0).collect();
-    assert_eq!(tables.len(), 30, "a table has no change: {tables:?}");
+    assert_eq!(tables.len(), 29, "a table has no change: {tables:?}");
     for change in changes {
         let mut given = kept.clone();
         let (table, entry) = change(&mut given);
@@ -323,24 +340,42 @@ fn a_work_changed_at_an_entry_the_store_holds_is_refused_for_every_table_and_not
 }
 
 #[test]
-fn a_work_lacking_an_entry_the_store_holds_is_refused_for_every_table() {
+fn a_work_lacking_the_entry_a_table_ends_with_is_refused_for_every_table() {
     let (db, mut store, work, kept) = held();
     for removal in removals() {
         let mut given = kept.clone();
         let (table, entry) = removal(&mut given);
         refused(&db, &mut store, work, &given, table, entry, Divergence::Missing);
     }
-    let first = Entry::At(kept.records.started[0].at);
+    let latest = Entry::At(kept.records.started.last().expect("a run").at);
     refused(
         &db,
         &mut store,
         work,
         &Work::default(),
         "started",
-        first,
+        latest,
         Divergence::Missing,
     );
     assert_eq!(store.load(work), Ok(kept));
+}
+
+// Reference: decision a-save-writes-what-comes-after-where-the-store-ends: a save reads of the store only where each
+// table ends, so that an entry before it, changed in the work, is not looked at, and what the work adds after is kept.
+// In memory the engine changes no entry once added. Fails where a save reads what the store holds before where a table
+// ends, as the reading of the whole work did.
+#[test]
+fn an_entry_changed_before_where_its_table_ends_is_not_read_and_what_comes_after_is_kept() {
+    let (db, mut store, work, kept) = held();
+    assert!(kept.records.started.len() > 1, "the first run is not the latest");
+    let mut given = kept.clone();
+    given.records.started[0].cell = "judge".into();
+    let added = (BlockId::from("text"), Seq(1_000_000));
+    given.contents.insert(added.clone(), "new".into());
+    store.save(work, &given).expect("the work is saved");
+    let mut expected = kept.clone();
+    expected.contents.insert(added, "new".into());
+    assert_eq!(db.open().load(work), Ok(expected));
 }
 
 #[test]
@@ -353,36 +388,36 @@ fn a_work_the_store_does_not_have_is_neither_saved_nor_loaded() {
 }
 
 #[test]
-fn a_work_of_the_new_form_changed_at_or_lacking_an_entry_the_store_holds_is_refused() {
+fn a_work_of_the_new_form_changed_at_or_lacking_the_entry_a_table_ends_with_is_refused() {
     let (db, mut store, work, kept) = held_as(of_the_new_form());
     let changes: Vec<Change> = vec![
         |w| {
-            let e = &mut w.records.finished[0];
+            let e = w.records.finished.last_mut().expect("an entry");
             e.dealt_with = None;
             ("finished", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.records.finished[0];
+            let e = w.records.finished.last_mut().expect("an entry");
             e.writes[0].meaning_unchanged = !e.writes[0].meaning_unchanged;
             ("finished", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.records.put_in[0];
+            let e = w.records.put_in.last_mut().expect("an entry");
             e.run = RunId(999);
             ("put_in", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.records.hurried[0];
+            let e = w.records.hurried.last_mut().expect("an entry");
             e.version = Seq(e.version.0 + 1);
             ("hurried", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.filled[0];
+            let e = w.filled.last_mut().expect("a filling");
             e.fills.pop();
             ("filled", Entry::At(e.at))
         },
         |w| {
-            let e = &mut w.filled[0];
+            let e = w.filled.last_mut().expect("a filling");
             e.attempt += 1;
             ("filled", Entry::At(e.at))
         },

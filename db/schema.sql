@@ -620,6 +620,9 @@ CREATE TABLE contents (
     PRIMARY KEY (work, block, version)
 );
 
+-- The versions of a work's blocks by the place that wrote them, so that the latest is found as one row.
+CREATE INDEX contents_by_version ON contents (work, version);
+
 -- What a round of a run was given (JSON), the first round being one.
 CREATE TABLE given (
     work INTEGER NOT NULL,
@@ -629,6 +632,10 @@ CREATE TABLE given (
     PRIMARY KEY (work, run, round),
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
+
+-- The rows of a work in the order the store kept them, the order of their row numbers, so that the one kept last is
+-- found as one row (`work::Keyed`).
+CREATE INDEX given_in_order ON given (work);
 
 -- Something was filled into the session of a try of a round of a run, the round's first being one and the try's first
 -- in its round being one: `filled` is what (JSON: a list, in the order it was filled, of which work and item the
@@ -656,6 +663,10 @@ CREATE TABLE back (
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
 
+-- The rows of a work in the order the store kept them, the order of their row numbers, so that the one kept last is
+-- found as one row (`work::Keyed`).
+CREATE INDEX back_in_order ON back (work);
+
 -- What a halt is (JSON): what an agent asked for, a limit the run reached, or a wait of the engine's.
 CREATE TABLE halts (
     work INTEGER NOT NULL,
@@ -664,6 +675,10 @@ CREATE TABLE halts (
     PRIMARY KEY (work, halt),
     FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
 );
+
+-- The rows of a work in the order the store kept them, the order of their row numbers, so that the one kept last is
+-- found as one row (`work::Keyed`).
+CREATE INDEX halts_in_order ON halts (work);
 
 -- The result of a halt. A call of a tool whose file says its results are not kept (`kept = false`), as a query of these
 -- records, has none here: `done` keeps that it was answered and when, and the round given its result holds it in its
@@ -675,6 +690,10 @@ CREATE TABLE results (
     PRIMARY KEY (work, halt),
     FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
 );
+
+-- The rows of a work in the order the store kept them, the order of their row numbers, so that the one kept last is
+-- found as one row (`work::Keyed`).
+CREATE INDEX results_in_order ON results (work);
 
 -- A call of a tool whose results are not kept was made again, and its answer taken at `at`: it had its result, which
 -- the engine lost as it read the work from the store again, as when it starts again, before a round was given it.
@@ -735,6 +754,10 @@ CREATE TABLE spent (
     PRIMARY KEY (work, run, round),
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
+
+-- The rows of a work in the order the store kept them, the order of their row numbers, so that the one kept last is
+-- found as one row (`work::Keyed`).
+CREATE INDEX spent_in_order ON spent (work);
 
 -- A new session of a line of the work began, or begins with the line's next round, and why (JSON).
 CREATE TABLE sessions (
@@ -1228,6 +1251,9 @@ CREATE TABLE observations (
             AND text IS NOT NULL AND project IS NOT NULL AND reported_by IS NOT NULL AND added_at IS NOT NULL)
     )
 );
+
+-- The observations of a work's runs in the order of their numbers, so that the one numbered last is found as one row.
+CREATE INDEX observations_of_work ON observations (work);
 
 -- An observation carries a tag, which classifies it, as it is added.
 CREATE TABLE observation_tagged (

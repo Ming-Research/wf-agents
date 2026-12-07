@@ -1,7 +1,7 @@
 //! The tests of what only the inside of the crate shows: how the statements the store keeps in its connection are run,
 //! and what a scope of writes does when the database ends its transaction by itself.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use work::{Time, Work};
 
@@ -10,6 +10,8 @@ use crate::{Dependents, Fault, First, Scoping, Storage, Store};
 thread_local! {
     /// How often SQLite compiled again, at a run, a statement the store keeps ([`crate::cached`]), on this thread.
     pub(crate) static RECOMPILED: Cell<i32> = const { Cell::new(0) };
+    /// Each statement the store took out of those it keeps ([`crate::cached`]), on this thread, in the order taken.
+    pub(crate) static TAKEN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 /// An item to add, of the project `one`, depending on nothing.
@@ -41,6 +43,61 @@ fn a_load_of_another_work_compiles_none_of_the_statements_the_store_keeps_again(
         store.load(work).expect("the work loads");
     }
     assert_eq!(RECOMPILED.with(Cell::get), 0, "statements compiled again at their runs");
+}
+
+/// What SQLite plans for a query of the store: each step of the plan, in words.
+fn plan(store: &Store, query: &str) -> Vec<String> {
+    let mut asked = (store.db.prepare(&format!("EXPLAIN QUERY PLAN {query}"))).expect("the plan is asked for");
+    // The plan is asked for with no value bound to the query's parameters: the store holds it to one plan whatever is
+    // bound.
+    let mut rows = asked.raw_query();
+    let mut steps = Vec::new();
+    while let Some(row) = rows.next().expect("the plan is read") {
+        steps.push(row.get::<_, String>(3).expect("a step of the plan"));
+    }
+    steps
+}
+
+// What a save reads of what the store holds of a work is where each of its tables ends: each read searches an index
+// for the latest row of a table, or for the rows that belong to it, and none reads a table through or sorts the rows
+// of the work, so that a save costs the same however long the work's history (principle
+// what-grows-is-read-in-bounded-parts). A read may sort the rows of one entry, as the tests of one timed run. The work
+// saved holds nothing, so that every read is made and nothing is written. Fails where a read of the save scans a table
+// or sorts the work's rows, as the reading of the whole work at each save did, or where an index a read needs is
+// missing. Milliseconds, in memory.
+#[test]
+fn a_save_reads_where_each_table_of_the_work_ends_by_a_search_of_an_index() {
+    let mut store = Store::in_memory().expect("the store opens");
+    let (_, work) = (store.add(&item("one"), "a flow", Time(1), &Work::default(), Dependents::default()))
+        .expect("the item is added");
+    TAKEN.with(|taken| taken.borrow_mut().clear());
+    store.save(work, &Work::default()).expect("the work is saved");
+    let reads: Vec<String> = TAKEN.with(|taken| {
+        let taken = taken.borrow();
+        (taken.iter())
+            .filter(|sql| sql.starts_with("SELECT"))
+            .cloned()
+            .collect()
+    });
+    assert!(reads.len() > 50, "where each table ends is read: {reads:?}");
+    for sql in &reads {
+        let steps = plan(&store, sql);
+        let searched = |step: &String| {
+            step.starts_with("SEARCH ")
+                || step.contains("SCALAR SUBQUERY")
+                // A sort of the rows after the first terms of the order, which the index gives: those of one entry.
+                || step.starts_with("USE TEMP B-TREE FOR LAST")
+                || step.starts_with("USE TEMP B-TREE FOR RIGHT PART")
+        };
+        assert!(
+            steps.iter().all(searched),
+            "{sql} searches an index alone, and sorts no more than one entry's rows: {steps:?}"
+        );
+        assert!(
+            sql.contains("DESC LIMIT 1") || steps.iter().any(|step| step.contains("INTEGER PRIMARY KEY (rowid=?)")),
+            "{sql} reads where the table ends"
+        );
+    }
 }
 
 /// Adds an item of this title, depending on nothing, with its work.
