@@ -708,6 +708,58 @@ mod tests {
         assert!(!tests.paths.is_empty() && !tests.expected.is_empty());
     }
 
+    // The test paths take in the Python tests of the CI scripts, the docs and the nightly groups, and the flow tests,
+    // and no script beside them. Git is started because the matching must be git's pathspec semantics, the same the
+    // engine's look at a tester's change uses (`tests_only::outside`): a matcher written here would drift from it.
+    #[test]
+    fn the_declared_test_paths_take_in_the_python_and_flow_tests_and_no_ci_script() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let beside = flow::agents::read(&root.join("flow")).expect("what is written beside the flows is read");
+        let text = std::fs::read_to_string(root.join(flow::agents::DECLARATION)).expect("the declaration is read");
+        let project = flow::agents::Declaration::read(&text, flow::agents::DECLARATION, &beside)
+            .expect("the repository's own declaration is one");
+        let paths = project.tests.expect("it declares its tests").paths;
+        let names = |out: &[u8]| -> Vec<String> {
+            out.split(|b| *b == 0)
+                .filter(|name| !name.is_empty())
+                .map(|name| String::from_utf8_lossy(name).into_owned())
+                .collect()
+        };
+        let listed = |args: &[&str]| -> Vec<String> {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(["ls-files", "-z", "--"])
+                .args(args)
+                .output()
+                .expect("git lists the files");
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            names(&out.stdout)
+        };
+        let specs: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let taken = listed(&specs);
+        let tracked = listed(&[]);
+        let missed: Vec<&String> = tracked
+            .iter()
+            .filter(|file| file.ends_with("_test.py") || (file.starts_with("flow/") && file.contains("/tests/")))
+            .filter(|file| !taken.contains(*file))
+            .collect();
+        assert!(missed.is_empty(), "the test paths leave out these tests: {missed:?}");
+        let scripts: Vec<&String> = tracked
+            .iter()
+            .filter(|file| {
+                file.ends_with(".py")
+                    && (file.starts_with("ci/") || file.starts_with(".config/") || file.starts_with("docs/"))
+                    && !file.ends_with("_test.py")
+            })
+            .filter(|file| taken.contains(*file))
+            .collect();
+        assert!(
+            scripts.is_empty(),
+            "the test paths take in these scripts, which are not tests: {scripts:?}"
+        );
+    }
+
     // The lock commands of a project are run as its own declaration, the files beside the flows and the installation's
     // settings give them: the declaration's `[environment]` and what every agent's program is given (`refused.toml`) are
     // in their environment, the names of the engine's variables the installation keeps for the agents are theirs to

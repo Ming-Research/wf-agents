@@ -37,6 +37,8 @@ paths = [
   ":(glob)client/**/*.test.tsx",
   ":(glob)client/**/testing.ts",
   ":(glob)client/**/fixtures.ts",
+  ":(glob)**/*_test.py",
+  ":(glob)flow/**/tests/**",
 ]
 expected = ["crates/carry/tests/fixtures/", "crates/flow/tests/project/"]
 

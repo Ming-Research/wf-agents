@@ -38,6 +38,7 @@ use work::{Handed, Question, Said, Spent, Work};
 
 mod answering;
 #[cfg(test)]
+#[path = "acts/tests/ends.rs"]
 mod ends;
 pub(crate) mod failing;
 mod line;

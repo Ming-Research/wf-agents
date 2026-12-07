@@ -25,6 +25,7 @@
 //! for its span with what the driver keeps of the judgments and the merged checks.
 
 #[cfg(test)]
+#[path = "system/tests/fixtures.rs"]
 mod fixtures;
 mod part;
 mod span;

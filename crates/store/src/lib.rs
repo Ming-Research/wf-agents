@@ -66,7 +66,7 @@ mod tests;
 
 // The build script's own code, which the tests of the crate hold to what it should do: it is not part of the crate.
 #[cfg(test)]
-#[path = "../build_support/migrations.rs"]
+#[path = "tests/migrations_build.rs"]
 mod migrations_build;
 
 use std::path::Path;
