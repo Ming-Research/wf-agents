@@ -377,14 +377,18 @@ is given are in the data's table above; the page's are in part 2.
 
 - The work's records: the engine reads a work's records through an index kept with them, which each reading brings up
   by the entries added since and checks for those alone (decision
-  the-deciding-code-reads-the-records-through-a-kept-index). What still reads the whole records on the engine's paths,
-  each to be brought to the kept index:
-  - a copy of the records up to a past place, indexed whole: what a round was told as it began (`decide::told`), the
-    versions a round is given (crate `carry`, the context manager) and the turn's stretches;
-  - the trial of which blocks a return leaves out (`decide::stuck_blocks`), at every agent's finish: a copy of the
-    records, an index brought up by a copy of the kept one or built anew at each later trial, and runs found by a scan;
-  - what a block says now, as a round comes back (`says_now`, `says_already` and `told_of` in crate `engine`), which
-    reads every version of every block, and every start and version put in;
+  the-deciding-code-reads-the-records-through-a-kept-index). The same index reads them as they stood before a place,
+  as what a round was told as it began and the versions a round is given are read (`decide::told`, crate `carry`, the
+  context manager), and with a return's finish supposed, as the blocks a return leaves out are tried
+  (`decide::stuck_blocks`), with no copy of them. What still reads the whole records on the engine's paths, each to be
+  brought to the kept index:
+  - the turn's stretches: a copy of the records up to each past moment, indexed whole;
+  - what the context manager reads beside the walk as a round is entered: the cell of a run, the finishes and rounds of
+    the round's cell, the questions and their answers, and the number of each version among its datum's, each a scan
+    of a whole list;
+  - what a run was told of the questions (`decide::told`), which reads every question asked;
+  - the run's log as a round comes back (`log` and `waits` in crate `engine`), which scans the calls, rounds and returns
+    of every run;
   - the engine's tally of runs and calls (`Tally::of` in crate `engine`), a pass over every run, round, return, call
     and result as what is under way and what is to be done are worked out.
 - The run guard's history: what each round of the work adds to the history of the lines, and what the work spent in

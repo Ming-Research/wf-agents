@@ -1640,7 +1640,7 @@ pub(crate) fn stuck_blocks(
     dealt_with: &[BlockId],
     writes: &[Write],
 ) -> Vec<BlockId> {
-    let agent = (work.records.started.iter().find(|s| s.run == run))
+    let agent = (work.records.started_of(run))
         .and_then(|s| flow.flow.place(&s.cell))
         .and_then(|place| flow.cells.get(place))
         .is_some_and(|spec| spec.kind == Kind::Agent);
@@ -1898,21 +1898,20 @@ fn says_already(flow: &Compiled, work: &Work, block: &BlockId, content: &str) ->
     if !outside_writes(declared) || declared.values.is_some() {
         return None;
     }
-    let latest = decide::versions(&work.records).get(block)?.last()?.at;
+    let latest = decide::latest_version(&work.records, block, None)?;
     (says_now(work, block) == Some(content)).then_some(latest)
 }
 
-/// What the latest version of the block says, where it has one.
+/// What the latest version of the block says, where it has one, found through the index kept of the records.
 fn says_now<'a>(work: &'a Work, block: &BlockId) -> Option<&'a str> {
-    let latest = decide::versions(&work.records).get(block)?.last()?.at;
+    let latest = decide::latest_version(&work.records, block, None)?;
     work.contents.get(&(block.clone(), latest)).map(String::as_str)
 }
 
-/// The latest version of the block the run's round was told of: the one it started from, or one put in to it since.
+/// The latest version of the block the run's round was told of: the one it started from, or one put in to it since,
+/// as the index kept of the records finds them.
 fn told_of(work: &Work, run: RunId, block: &BlockId) -> Option<Seq> {
-    let records = &work.records;
-    let started = records.started.iter().find(|s| s.run == run)?;
-    records.told(started, block, None)
+    work.records.run_told(run, block)
 }
 
 /// Whether the run started and has neither finished nor been abandoned, as the index kept of the records finds it.

@@ -14,8 +14,15 @@
 //!
 //! The index is kept with the records between readings ([`KeptIndex`], module `kept`), and each reading brings it up by
 //! the entries added since; [`Index::of`] builds it whole where it was not kept, or the records did not go on in order.
+//!
+//! The same index reads the records as they stood before a place ([`Indexed::before`]), with no copy of them: a list
+//! is read up to the place, and what the index works out of the runs that finished is kept with the place of each
+//! finish that changed it ([`Rises`], [`Owing`]), so that its value before the place is found, not worked out again.
+//! What it keeps as the records stand, the runs open and the questions that hold a cell, is read again only for the
+//! entries at the place or after. It reads them, too, with the finish of an open run supposed ([`Indexed::supposing`]),
+//! as a return is tried before it is taken.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 
@@ -33,6 +40,13 @@ use crate::records::{
 /// Where the entries of one work's records are.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Index {
+    /// The latest place of the records' entries.
+    latest: Option<Seq>,
+    /// Whether the records can be read as they stood before a place through this index ([`Indexed::before`]): each list
+    /// the index reads is in the order of its entries' places, each run finished after it started, and none returned
+    /// after it finished. The engine writes records so; records that are not are read before a place by a copy of
+    /// them.
+    orderly: bool,
     /// Where the runs are, and what became of each.
     runs: Runs,
     /// What each run any of the halts, the versions put in and the tellings names was given or asked, by its name.
@@ -107,17 +121,138 @@ struct CellAt {
     /// The places the owner let it go on at, in order.
     let_go: Vec<Seq>,
     /// The latest start of a run of it that finished and had a reason that goes forward.
-    forward: Option<Seq>,
+    forward: Rises,
     /// Of each block, the latest version a run of it that finished dealing with the block was told of.
-    consumed: BTreeMap<BlockId, Seq>,
+    consumed: BTreeMap<BlockId, Rises>,
     /// Of each block, the latest version a run of it that finished and was not abandoned was told of.
-    seen: BTreeMap<BlockId, Seq>,
+    seen: BTreeMap<BlockId, Rises>,
+    /// The calls whose results its runs that finished were given: what it is owed no longer.
+    given: BTreeSet<HaltId>,
     /// The halts its runs asked for as their returns were taken that no run of it that finished was given, by their
     /// positions, in the order of their places.
     owed: Vec<usize>,
+    /// Each change of `owed`, in the order of the finishes that made it, so that what the cell was owed before a place
+    /// is what it is owed now with the changes from there on taken back.
+    owing: Vec<Owing>,
     /// The latest versions of the questions that are its and hold the work at it, by their positions, in the order of
     /// the questions' names.
     held: Vec<usize>,
+}
+
+/// A value of a cell worked out of its runs that finished, each time it rose: the place of the finish that raised it
+/// and the value it rose to, in the order of those places. The value now is the last; the value as the records stood
+/// before a place is the last raised before it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Rises(Vec<(Seq, Seq)>);
+
+impl Rises {
+    /// Raises the value to `to` by the finish at the place `at`, later than every finish that raised it before, where
+    /// `to` is higher than the value or it has none.
+    fn raise(&mut self, at: Seq, to: Seq) {
+        if self.0.last().is_none_or(|&(_, now)| to > now) {
+            self.0.push((at, to));
+        }
+    }
+
+    /// The value as the records stood before the place `before`, or now where none is given.
+    fn before(&self, before: Option<Seq>) -> Option<Seq> {
+        let raised = match before {
+            Some(before) => self.0.partition_point(|&(at, _)| at < before),
+            None => self.0.len(),
+        };
+        raised.checked_sub(1).map(|k| self.0[k].1)
+    }
+}
+
+/// A change of what a cell is owed, made by the finish of one of its runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Owing {
+    /// The place of the finish that made it.
+    at: Seq,
+    /// The halt, by its position.
+    halt: usize,
+    /// Whether the cell came to be owed the call, which its run asked for; else it was given the call's result.
+    owed: bool,
+}
+
+impl CellAt {
+    /// Takes in what a run of the cell that finished did, `start` and `finish` being its start and its finish, `run`
+    /// what became of it and `did` what it asked and was given: the latest start that goes forward, the versions it
+    /// consumed and saw, the calls whose results its start was given, owed no longer, and the calls it asked for as its
+    /// returns were taken, after its last round ended, owed where no run of the cell that finished was given them. The
+    /// runs of a cell are taken in in the order of their finishes.
+    fn took(&mut self, records: &Records, start: &Started, finish: &Finished, run: &RunAt, did: &RunDid) {
+        if start.because.iter().any(Cause::forward) {
+            self.forward.raise(finish.at, start.at);
+        }
+        let told = |block: &BlockId| told_of(records, start, &did.put_in, block, None);
+        let dealt: Vec<&BlockId> = match &finish.dealt_with {
+            Some(named) => named.iter().collect(),
+            None => start.basis.keys().collect(),
+        };
+        for block in dealt {
+            if let Some(version) = told(block) {
+                raise(&mut self.consumed, block, finish.at, version);
+            }
+        }
+        if run.abandoned.is_none() {
+            let put_in = did.put_in.iter().map(|&i| &records.put_in[i].block);
+            for block in start.basis.keys().chain(put_in) {
+                if let Some(version) = told(block) {
+                    raise(&mut self.seen, block, finish.at, version);
+                }
+            }
+        }
+        for cause in &start.because {
+            let Cause::Results { halts } = cause else {
+                continue;
+            };
+            for halt in halts {
+                if !self.given.insert(*halt) {
+                    continue;
+                }
+                let (left, paid): (Vec<usize>, Vec<usize>) = std::mem::take(&mut self.owed)
+                    .into_iter()
+                    .partition(|&i| records.halted[i].halt != *halt);
+                self.owed = left;
+                (self.owing).extend(paid.into_iter().map(|halt| Owing {
+                    at: finish.at,
+                    halt,
+                    owed: false,
+                }));
+            }
+        }
+        let ended = run.returns.iter().map(|&i| records.returned[i].at).max();
+        for &i in &did.halts {
+            let c = &records.halted[i];
+            if ended.is_none_or(|e| c.at > e) && c.at < finish.at && !self.given.contains(&c.halt) {
+                let k = self.owed.partition_point(|&j| records.halted[j].at < c.at);
+                self.owed.insert(k, i);
+                self.owing.push(Owing {
+                    at: finish.at,
+                    halt: i,
+                    owed: true,
+                });
+            }
+        }
+    }
+
+    /// The halts the cell was owed as the records stood before the place `before`, by their positions, in the order of
+    /// their places: those it is owed now, with each change made by a finish at that place or after taken back.
+    fn owed_before(&self, records: &Records, before: Seq) -> Vec<usize> {
+        let mut owed = self.owed.clone();
+        let from = self.owing.partition_point(|o| o.at < before);
+        for o in self.owing[from..].iter().rev() {
+            if o.owed {
+                owed.retain(|&i| i != o.halt);
+            } else {
+                let at = records.halted[o.halt].at;
+                let k = owed.partition_point(|&j| records.halted[j].at < at);
+                owed.insert(k, o.halt);
+            }
+        }
+        owed
+    }
 }
 
 /// A run of a cell that finished.
@@ -139,13 +274,13 @@ struct BlockAt {
     n: usize,
     /// Its versions, in the order of their places; at one place, a person's or the outside's before a run's.
     versions: Vec<VersionAt>,
-    /// The place of the latest version a person wrote.
-    person: Option<Seq>,
+    /// The places of the versions a person wrote, in order: the latest is the last.
+    people: Vec<Seq>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct VersionAt {
-    at: Seq,
+pub(crate) struct VersionAt {
+    pub(crate) at: Seq,
     write: WriteAt,
 }
 
@@ -242,6 +377,7 @@ impl Index {
     /// what the passes found.
     pub(crate) fn of(records: &Records) -> Index {
         let mut index = Index {
+            latest: records.entry_places().max(),
             runs: Runs::of(records),
             ..Index::default()
         };
@@ -271,7 +407,7 @@ impl Index {
                 write: WriteAt::Written(i),
             });
             if w.by == Outsider::Person {
-                block.person = block.person.max(Some(w.at));
+                block.people.push(w.at);
             }
         }
         for (i, f) in records.finished.iter().enumerate() {
@@ -285,65 +421,26 @@ impl Index {
         for (n, block) in index.blocks.values_mut().enumerate() {
             block.n = n;
             block.versions.sort_by_key(|v| v.at);
+            block.people.sort();
         }
-        // What each cell keeps of what its runs did, read run by run in the order of their names.
-        let mut given: BTreeMap<&CellId, BTreeSet<HaltId>> = BTreeMap::new();
-        let mut asked: BTreeMap<&CellId, Vec<usize>> = BTreeMap::new();
+        // What each cell keeps of what its runs that finished did, read run by run in the order of their finishes: a
+        // cell is named by every run that started of it, finished or not.
+        for run in index.runs.runs.values() {
+            if let Some(start) = run.start {
+                cell_mut(&mut index.cells, &records.started[start].cell);
+            }
+        }
         let no_did = RunDid::default();
-        for (&id, run) in &index.runs.runs {
-            let Some(start) = run.start else {
-                continue;
-            };
-            let s = &records.started[start];
-            let cell = cell_mut(&mut index.cells, &s.cell);
-            let Some(finish) = run.finish else {
-                continue;
-            };
-            let f = &records.finished[finish];
-            // default: a run that no halt, version put in or telling names asked for and was given none.
-            let did = index.did.get(&id).unwrap_or(&no_did);
-            if s.because.iter().any(Cause::forward) {
-                cell.forward = cell.forward.max(Some(s.at));
-            }
-            let told = |block: &BlockId| told_of(records, s, &did.put_in, block, None);
-            let dealt: Vec<&BlockId> = match &f.dealt_with {
-                Some(named) => named.iter().collect(),
-                None => s.basis.keys().collect(),
-            };
-            for block in dealt {
-                if let Some(version) = told(block) {
-                    raise(&mut cell.consumed, block, version);
-                }
-            }
-            if run.abandoned.is_none() {
-                let put_in = did.put_in.iter().map(|&i| &records.put_in[i].block);
-                for block in s.basis.keys().chain(put_in) {
-                    if let Some(version) = told(block) {
-                        raise(&mut cell.seen, block, version);
-                    }
-                }
-            }
-            for cause in &s.because {
-                if let Cause::Results { halts } = cause {
-                    given.entry(&s.cell).or_default().extend(halts.iter().copied());
-                }
-            }
-            let ended = run.returns.iter().map(|&i| records.returned[i].at).max();
-            for &i in &did.halts {
-                let c = &records.halted[i];
-                if ended.is_none_or(|e| c.at > e) && c.at < f.at {
-                    asked.entry(&s.cell).or_default().push(i);
-                }
-            }
-        }
-        for (id, cell) in index.cells.iter_mut() {
-            if let Some(asked) = asked.remove(id) {
-                let given = given.get(id);
-                let mut owed: Vec<usize> = (asked.into_iter())
-                    .filter(|&i| given.is_none_or(|g| !g.contains(&records.halted[i].halt)))
-                    .collect();
-                owed.sort_by_key(|&i| records.halted[i].at);
-                cell.owed = owed;
+        for (id, runs) in &index.runs.cells {
+            let cell = cell_mut(&mut index.cells, id);
+            for f in &runs.finished {
+                let run = &index.runs.runs[&f.run];
+                let Some(start) = run.start else {
+                    continue;
+                };
+                // default: a run that no halt, version put in or telling names asked for and was given none.
+                let did = index.did.get(&f.run).unwrap_or(&no_did);
+                cell.took(records, &records.started[start], &records.finished[f.finish], run, did);
             }
         }
         for l in &records.let_go {
@@ -363,14 +460,63 @@ impl Index {
         }
         index.pauses = (0..records.pauses.len()).collect();
         index.pauses.sort_by_key(|&i| records.pauses[i].at);
+        index.orderly = orderly(records, &index);
         index
     }
+}
+
+/// Whether the records can be read as they stood before a place through their index ([`Index::orderly`]).
+fn orderly(r: &Records, index: &Index) -> bool {
+    fn in_order<T>(list: &[T], at: impl Fn(&T) -> Seq) -> bool {
+        list.windows(2).all(|pair| at(&pair[0]) < at(&pair[1]))
+    }
+    let lists = in_order(&r.started, |e| e.at)
+        && in_order(&r.rounds, |e| e.at)
+        && in_order(&r.returned, |e| e.at)
+        && in_order(&r.halted, |e| e.at)
+        && in_order(&r.done, |e| e.at)
+        && in_order(&r.held, |e| e.at)
+        && in_order(&r.finished, |e| e.at)
+        && in_order(&r.abandoned, |e| e.at)
+        && in_order(&r.put_in, |e| e.at)
+        && in_order(&r.hurried, |e| e.at)
+        && in_order(&r.written, |e| e.at)
+        && in_order(&r.questions, |e| e.at)
+        && in_order(&r.answers, |e| e.at)
+        && in_order(&r.let_go, |e| e.at)
+        && in_order(&r.pauses, |e| e.at);
+    lists && (index.runs.runs.values()).all(|run| run_in_order(r, run))
+}
+
+/// Whether the run finished after it started, and returned nothing after it finished.
+fn run_in_order(r: &Records, run: &RunAt) -> bool {
+    let Some(finish) = run.finish.map(|i| r.finished[i].at) else {
+        return true;
+    };
+    let started = run.start.is_some_and(|i| r.started[i].at < finish);
+    started && run.returns.iter().all(|&i| r.returned[i].at < finish)
 }
 
 impl Index {
     /// Where the runs are, and what became of each.
     pub(crate) fn runs(&self) -> &Runs {
         &self.runs
+    }
+
+    /// Whether the records can be read as they stood before a place through this index ([`Index::orderly`]).
+    pub(crate) fn orderly(&self) -> bool {
+        self.orderly
+    }
+
+    /// The places of the block's versions written before the place `before`, or of all of them where none is given,
+    /// in the order of the places.
+    pub(crate) fn version_places(&self, block: &BlockId, before: Option<Seq>) -> &[VersionAt] {
+        // default: a block with no version has none before any place.
+        let all: &[VersionAt] = self.blocks.get(block).map_or(&[][..], |b| b.versions.as_slice());
+        match before {
+            Some(before) => &all[..all.partition_point(|v| v.at < before)],
+            None => all,
+        }
     }
 }
 
@@ -385,7 +531,9 @@ impl PartialEq for Index {
                 .map(|(id, cell)| (id.clone(), cell.clone()))
                 .collect()
         };
-        self.runs == other.runs
+        self.latest == other.latest
+            && self.orderly == other.orderly
+            && self.runs == other.runs
             && self.did == other.did
             && named(&self.cells) == named(&other.cells)
             && self.blocks == other.blocks
@@ -399,7 +547,7 @@ impl PartialEq for Index {
 /// number each index gave the block.
 impl PartialEq for BlockAt {
     fn eq(&self, other: &Self) -> bool {
-        self.versions == other.versions && self.person == other.person
+        self.versions == other.versions && self.people == other.people
     }
 }
 
@@ -423,13 +571,13 @@ fn cell_mut<'i, T: Default>(cells: &'i mut BTreeMap<CellId, T>, cell: &CellId) -
     cells.get_mut(cell).expect("made above")
 }
 
-/// Raises the block's version to this one, where it is later or the block has none. The block's name is copied only
-/// where it has none.
-fn raise(versions: &mut BTreeMap<BlockId, Seq>, block: &BlockId, version: Seq) {
+/// Raises the block's version to this one by the finish at the place `at` ([`Rises::raise`]). The block's name is copied
+/// only where it has none.
+fn raise(versions: &mut BTreeMap<BlockId, Rises>, block: &BlockId, at: Seq, version: Seq) {
     match versions.get_mut(block) {
-        Some(v) => *v = (*v).max(version),
+        Some(v) => v.raise(at, version),
         None => {
-            versions.insert(block.clone(), version);
+            versions.insert(block.clone(), Rises(vec![(at, version)]));
         }
     }
 }
@@ -490,12 +638,15 @@ pub(crate) struct Versions<'a> {
     /// The block's number among the index's blocks.
     pub(crate) n: usize,
     list: &'a [VersionAt],
+    /// A version of the block that the finish a reading supposes writes, after every one of the list: the position of
+    /// its write among that finish's writes ([`Supposed`]).
+    supposed: Option<usize>,
 }
 
 impl Versions<'_> {
     /// How many versions the block has.
     pub(crate) fn count(&self) -> usize {
-        self.list.len()
+        self.list.len() + usize::from(self.supposed.is_some())
     }
 }
 
@@ -514,11 +665,33 @@ pub(crate) struct Raw<'a> {
     pub(crate) empty: bool,
 }
 
+/// A finish of a run that is open, which the records do not hold and a reading supposes they do, at the place after
+/// every entry of theirs: the walk then reads what the work would do were the run to finish so, with no copy of the
+/// records. Nothing but the finish is supposed: what the run asked and was given, and every other entry, is as the
+/// records hold it.
+#[derive(Clone, Copy)]
+pub(crate) struct Supposed<'a> {
+    /// The finish.
+    pub(crate) finish: &'a Finished,
+    /// The start of its run.
+    start: &'a Started,
+}
+
 /// The records with where their runs are: what a question about the runs alone reads them through, and the part of
-/// [`Indexed`] that reads the runs.
+/// [`Indexed`] that reads the runs. It reads them as they stand, or as they stood before a place, or with a finish
+/// supposed ([`Supposed`]).
 pub(crate) struct RunsRead<'a> {
     records: &'a Records,
     runs: &'a Runs,
+    /// The place before which the records are read, where they are read as they stood then: no entry at it or after
+    /// it is read. Read so only of records the index says can be ([`Index::orderly`]).
+    before: Option<Seq>,
+    /// The finish supposed, where one is.
+    supposed: Option<Supposed<'a>>,
+    /// The runs open and those with a round under way, worked out once where the records are read before a place or
+    /// with a finish supposed: the index keeps them as the records stand.
+    open: OnceCell<Vec<RunId>>,
+    unended: OnceCell<Vec<RunId>>,
     /// How many entries it has given.
     read: Cell<u64>,
 }
@@ -529,12 +702,21 @@ impl<'a> RunsRead<'a> {
         Self {
             records,
             runs,
+            before: None,
+            supposed: None,
+            open: OnceCell::new(),
+            unended: OnceCell::new(),
             read: Cell::new(0),
         }
     }
 
-    /// The records, for what is read of the lists kept whole: the cancels, the merges and the like.
+    /// The records, for what is read of the lists kept whole: the cancels, the merges and the like. Read only of the
+    /// records as they stand: a reading before a place reads none of these lists.
     pub(crate) fn records(&self) -> &'a Records {
+        debug_assert!(
+            self.before.is_none(),
+            "the lists kept whole are read only as the records stand"
+        );
         self.records
     }
 
@@ -547,17 +729,35 @@ impl<'a> RunsRead<'a> {
         self.read.set(self.read.get() + 1);
     }
 
+    /// Whether an entry at this place is read: one before the place the records are read before, where one is.
+    fn reads(&self, at: Seq) -> bool {
+        self.before.is_none_or(|before| at < before)
+    }
+
+    /// How many of the entries of a list in the order of their places are read, each entry's place as `at` gives it.
+    fn read_of<T>(&self, list: &[T], at: impl Fn(&T) -> Seq) -> usize {
+        match self.before {
+            Some(before) => list.partition_point(|e| at(e) < before),
+            None => list.len(),
+        }
+    }
+
     /// The run of this name that started.
     pub(crate) fn run(&self, id: RunId) -> Option<RunView<'a>> {
         let at = self.runs.runs.get(&id)?;
-        let start = at.start?;
+        let started = &self.records.started[at.start?];
+        if !self.reads(started.at) {
+            return None;
+        }
         self.note();
+        let supposed = (self.supposed).filter(|s| s.finish.run == id).map(|s| s.finish);
+        let finished = (at.finish.map(|i| &self.records.finished[i])).filter(|f| self.reads(f.at));
         Some(RunView {
-            started: &self.records.started[start],
-            finished: at.finish.map(|i| &self.records.finished[i]),
-            abandoned: at.abandoned.is_some(),
-            began: at.rounds.len(),
-            ended: at.returns.len(),
+            started,
+            finished: supposed.or(finished),
+            abandoned: at.abandoned.is_some_and(|a| self.reads(a)),
+            began: self.read_of(&at.rounds, |r| *r),
+            ended: self.read_of(&at.returns, |&i| self.records.returned[i].at),
         })
     }
 
@@ -566,56 +766,130 @@ impl<'a> RunsRead<'a> {
         self.runs.runs.keys().filter_map(|&id| self.run(id))
     }
 
+    /// The names of the runs that started and neither finished nor were abandoned, in order: as the index keeps them,
+    /// or, read before a place or with a finish supposed, those it keeps with the runs that finished or were abandoned
+    /// at the place or after read again, the run supposed to finish left out.
+    fn open_list(&self) -> &[RunId] {
+        if self.before.is_none() && self.supposed.is_none() {
+            return &self.runs.open;
+        }
+        self.open.get_or_init(|| {
+            let r = self.records;
+            let finished = &r.finished[self.read_of(&r.finished, |f| f.at)..];
+            let abandoned = &r.abandoned[self.read_of(&r.abandoned, |a| a.at)..];
+            let named = (self.runs.open.iter().copied())
+                .chain(finished.iter().map(|f| f.run))
+                .chain(abandoned.iter().map(|a| a.run));
+            let open: BTreeSet<RunId> = named.filter(|&id| self.run(id).is_some_and(|run| run.open())).collect();
+            open.into_iter().collect()
+        })
+    }
+
+    /// The names of the runs, started or not, more of whose rounds began than ended, in order: as the index keeps them,
+    /// or, read before a place, those it keeps with the runs a round of which began or ended at the place or after
+    /// read again.
+    fn unended_list(&self) -> &[RunId] {
+        let Some(before) = self.before else {
+            return &self.runs.unended;
+        };
+        self.unended.get_or_init(|| {
+            let r = self.records;
+            let rounds = &r.rounds[r.rounds.partition_point(|e| e.at < before)..];
+            let returned = &r.returned[r.returned.partition_point(|e| e.at < before)..];
+            let named = (self.runs.unended.iter().copied())
+                .chain(rounds.iter().map(|e| e.run))
+                .chain(returned.iter().map(|e| e.run));
+            let unended: BTreeSet<RunId> = named
+                .filter(|id| {
+                    (self.runs.runs.get(id)).is_some_and(|at| {
+                        let began = self.read_of(&at.rounds, |r| *r);
+                        began > self.read_of(&at.returns, |&i| r.returned[i].at)
+                    })
+                })
+                .collect();
+            unended.into_iter().collect()
+        })
+    }
+
     /// The runs that started and neither finished nor were abandoned, in the order of their names.
     pub(crate) fn open(&self) -> impl Iterator<Item = RunView<'a>> + '_ {
-        self.runs.open.iter().filter_map(|&id| self.run(id))
+        self.open_list().iter().filter_map(|&id| self.run(id))
     }
 
     /// The runs that started and more of whose rounds began than ended, in the order of their names.
     pub(crate) fn unended(&self) -> impl Iterator<Item = RunView<'a>> + '_ {
-        self.runs.unended.iter().filter_map(|&id| self.run(id))
+        self.unended_list().iter().filter_map(|&id| self.run(id))
     }
 
     /// Whether some run, started or not, has more rounds begun than ended.
     pub(crate) fn any_unended(&self) -> bool {
         self.note();
-        !self.runs.unended.is_empty()
+        !self.unended_list().is_empty()
     }
 
-    /// One of the lists kept of the cell's runs.
-    fn of_cell_runs<T>(&self, cell: &CellId, list: impl FnOnce(&'a CellRuns) -> &'a [T]) -> &'a [T] {
-        // default: a cell no start names has no runs and no finishes.
-        self.runs.cells.get(cell).map_or(&[] as &[T], list)
+    /// The cell's runs, where a start names it.
+    fn cell_runs(&self, cell: &CellId) -> Option<&'a CellRuns> {
+        self.runs.cells.get(cell)
+    }
+
+    /// The runs of the cell that finished, in the order of their finishes, as far as they are read.
+    fn finished_read(&self, cell: &CellId) -> &'a [FinishAt] {
+        // default: a cell no start names has no finishes.
+        let all: &'a [FinishAt] = self.cell_runs(cell).map_or(&[][..], |c| c.finished.as_slice());
+        &all[..self.read_of(all, |f| self.records.finished[f.finish].at)]
+    }
+
+    /// The finish supposed, where it is of a run of the cell.
+    fn supposed_of(&self, cell: &CellId) -> Option<Supposed<'a>> {
+        self.supposed.filter(|s| &s.start.cell == cell)
     }
 
     /// The runs of the cell, in the order of their starts.
     pub(crate) fn runs_of(&self, cell: &CellId) -> impl DoubleEndedIterator<Item = RunView<'a>> + '_ {
-        let runs: &'a [(Seq, RunId)] = self.of_cell_runs(cell, |c| c.runs.as_slice());
+        // default: a cell no start names has no runs.
+        let all: &'a [(Seq, RunId)] = self.cell_runs(cell).map_or(&[][..], |c| c.runs.as_slice());
+        let runs = &all[..self.read_of(all, |(at, _)| *at)];
         runs.iter().filter_map(|&(_, id)| self.run(id))
     }
 
-    /// The runs of the cell that finished, in the order of their finishes.
+    /// The runs of the cell that finished, in the order of their finishes: the finish supposed last, where it is of the
+    /// cell.
     pub(crate) fn finished_of(&self, cell: &CellId) -> impl DoubleEndedIterator<Item = Fin<'a>> + '_ {
-        let finished: &'a [FinishAt] = self.of_cell_runs(cell, |c| c.finished.as_slice());
-        finished.iter().filter_map(|f| {
+        let finished = self.finished_read(cell);
+        let supposed = self.supposed_of(cell).and_then(|s| {
+            // default: the first run of the cell that finished has only its own start to be the latest of.
+            let highest = finished.last().map_or(s.start.at, |last| last.highest.max(s.start.at));
+            Some(Fin {
+                run: self.run(s.start.run)?,
+                finish: s.finish,
+                highest,
+            })
+        });
+        let read = finished.iter().filter_map(|f| {
             Some(Fin {
                 run: self.run(f.run)?,
                 finish: &self.records.finished[f.finish],
                 highest: f.highest,
             })
-        })
+        });
+        read.chain(supposed)
     }
 
     /// Whether a run of the cell finished.
     pub(crate) fn has_finished(&self, cell: &CellId) -> bool {
         self.note();
-        self.runs.cells.get(cell).is_some_and(|c| !c.finished.is_empty())
+        !self.finished_read(cell).is_empty() || self.supposed_of(cell).is_some()
     }
 
-    /// Whether a run that finished has a start of the cell, whichever of its starts stands for it.
+    /// Whether a run that finished has a start of the cell, whichever of its starts stands for it. Read before a place,
+    /// of records no run of which started twice, it is whether a run of the cell finished.
     pub(crate) fn ended_here(&self, cell: &CellId) -> bool {
         self.note();
-        self.runs.cells.get(cell).is_some_and(|c| c.ended_here)
+        let ended = match self.before {
+            Some(_) => !self.finished_read(cell).is_empty(),
+            None => self.cell_runs(cell).is_some_and(|c| c.ended_here),
+        };
+        ended || self.supposed_of(cell).is_some()
     }
 
     fn run_at(&self, run: RunId) -> Option<&'a RunAt> {
@@ -625,22 +899,37 @@ impl<'a> RunsRead<'a> {
     /// The place the run's latest round began at.
     pub(crate) fn last_round(&self, run: RunId) -> Option<Seq> {
         self.note();
-        self.run_at(run)?.rounds.iter().max().copied()
+        let rounds = &self.run_at(run)?.rounds;
+        rounds[..self.read_of(rounds, |r| *r)].iter().max().copied()
     }
 
     /// The run's return at the latest place, the last of the list where two share it.
     pub(crate) fn last_return(&self, run: RunId) -> Option<&'a Returned> {
         self.note();
         let returns = &self.run_at(run)?.returns;
-        returns.iter().map(|&i| &self.records.returned[i]).max_by_key(|r| r.at)
+        let read = &returns[..self.read_of(returns, |&i| self.records.returned[i].at)];
+        read.iter().map(|&i| &self.records.returned[i]).max_by_key(|r| r.at)
     }
 }
 
 /// The records with their index: what the walk reads them through. It reads the runs as [`RunsRead`] does, through the
-/// one it holds, which counts every entry either gives.
+/// one it holds, which counts every entry either gives; and, as that one does, it reads the records as they stand, as
+/// they stood before a place ([`Indexed::before`]) or with a finish supposed ([`Indexed::supposing`]).
 pub(crate) struct Indexed<'a> {
     runs: RunsRead<'a>,
     index: &'a Index,
+    /// Read before a place, what is read of the questions asked, withdrawn or answered at the place or after, worked out
+    /// once.
+    questions_since: OnceCell<Since<'a>>,
+}
+
+/// The questions asked, asked anew, withdrawn or answered at a place or after it, as they stood before it.
+struct Since<'a> {
+    /// Their names.
+    named: BTreeSet<&'a str>,
+    /// The latest versions before the place of those of them that then held the work at a cell, by the cell, with
+    /// their names.
+    holding: BTreeMap<&'a CellId, Vec<(&'a str, usize)>>,
 }
 
 /// What reads the runs alone reads them in the index as in [`Runs`] alone, so that a question about the runs, such as
@@ -659,123 +948,290 @@ impl<'a> Indexed<'a> {
         Self {
             runs: RunsRead::new(records, &index.runs),
             index,
+            questions_since: OnceCell::new(),
         }
+    }
+
+    /// These records, a copy of others with only their entries before a place, with the index built from them: each of
+    /// their entries counts as given, as making the copy read it.
+    pub(crate) fn copied(records: &'a Records, index: &'a Index) -> Self {
+        let indexed = Indexed::new(records, index);
+        indexed.runs.read.set(records.entry_places().count() as u64);
+        indexed
+    }
+
+    /// These records as they stood before the place `before`, read through the index built from them as they stand,
+    /// which says they can be ([`Index::orderly`]), and which their check finds no fault in: what a reading of a copy of
+    /// the records with only the entries before the place reads ([`Records::before`]), with no copy.
+    pub(crate) fn before(records: &'a Records, index: &'a Index, before: Seq) -> Self {
+        debug_assert!(
+            index.orderly,
+            "only records the index finds orderly are read before a place"
+        );
+        let mut indexed = Indexed::new(records, index);
+        indexed.runs.before = Some(before);
+        indexed
+    }
+
+    /// These records with the run finishing as `finish` says, at the place after every entry of theirs, read through the
+    /// index built from them, which finds the run open: what a reading of a copy of the records with the finish added
+    /// reads, with no copy. None where the run did not start.
+    pub(crate) fn supposing(records: &'a Records, index: &'a Index, finish: &'a Finished) -> Option<Self> {
+        let start = &records.started[index.runs.runs.get(&finish.run)?.start?];
+        let mut indexed = Indexed::new(records, index);
+        indexed.runs.supposed = Some(Supposed { finish, start });
+        Some(indexed)
+    }
+
+    /// The place the next entry of the records would take: one after the latest of every entry's.
+    pub(crate) fn next_place(&self) -> Seq {
+        // default: records with no entry give place 0, which is the first place.
+        self.index.latest.map_or(Seq(0), |latest| Seq(latest.0 + 1))
     }
 
     fn cell(&self, cell: &CellId) -> Option<&'a CellAt> {
         self.index.cells.get(cell)
     }
 
-    /// One of the lists the index keeps of the cell beside its runs.
-    fn of_cell<T>(&self, cell: &CellId, list: impl FnOnce(&'a CellAt) -> &'a [T]) -> &'a [T] {
-        // default: a cell no start, letting go or question names has no lettings go, calls owed or questions held.
-        self.cell(cell).map_or(&[] as &[T], list)
+    /// The finish supposed, where it is of a run of the cell, with what its run asked and was given.
+    fn supposed_did(&self, cell: &CellId) -> Option<(Supposed<'a>, &'a [usize])> {
+        let s = self.supposed_of(cell)?;
+        Some((s, self.of_run(s.start.run, |r| r.put_in.as_slice())))
     }
 
-    /// Every cell the records name, in the order of their names.
+    /// Every cell the records name, in the order of their names. Read only of the records as they stand.
     pub(crate) fn cells(&self) -> impl Iterator<Item = &'a CellId> + '_ {
+        debug_assert!(self.before.is_none(), "the cells are read only as the records stand");
         self.index.cells.keys().inspect(|_| self.note())
-    }
-
-    /// The place the owner last let the cell go on at.
-    pub(crate) fn let_go(&self, cell: &CellId) -> Option<Seq> {
-        self.note();
-        self.cell(cell).and_then(|c| c.let_go.last().copied())
     }
 
     /// The places the owner let the cell go on at, in order.
     pub(crate) fn lettings_go(&self, cell: &CellId) -> &'a [Seq] {
         self.note();
-        self.of_cell(cell, |c| c.let_go.as_slice())
+        // default: a cell no start, letting go or question names was never let go on.
+        let all: &'a [Seq] = self.cell(cell).map_or(&[][..], |c| c.let_go.as_slice());
+        &all[..self.read_of(all, |at| *at)]
+    }
+
+    /// The place the owner last let the cell go on at.
+    pub(crate) fn let_go(&self, cell: &CellId) -> Option<Seq> {
+        self.lettings_go(cell).last().copied()
     }
 
     /// The latest start of a run of the cell that finished and had a reason that goes forward.
     pub(crate) fn forward(&self, cell: &CellId) -> Option<Seq> {
         self.note();
-        self.cell(cell).and_then(|c| c.forward)
+        let kept = self.cell(cell).and_then(|c| c.forward.before(self.before));
+        let supposed = (self.supposed_of(cell))
+            .filter(|s| s.start.because.iter().any(Cause::forward))
+            .map(|s| s.start.at);
+        kept.max(supposed)
     }
 
     /// The latest version of the block a run of the cell that finished dealing with it was told of.
     pub(crate) fn consumed(&self, cell: &CellId, block: &BlockId) -> Option<Seq> {
         self.note();
-        self.cell(cell)?.consumed.get(block).copied()
+        let kept = self.cell(cell).and_then(|c| c.consumed.get(block)?.before(self.before));
+        let supposed = self.supposed_did(cell).and_then(|(s, put_in)| {
+            let dealt = match &s.finish.dealt_with {
+                Some(named) => named.contains(block),
+                None => s.start.basis.contains_key(block),
+            };
+            if !dealt {
+                return None;
+            }
+            told_of(self.records, s.start, put_in, block, None)
+        });
+        kept.max(supposed)
     }
 
     /// The latest version of the block a run of the cell that finished and was not abandoned was told of.
     pub(crate) fn seen(&self, cell: &CellId, block: &BlockId) -> Option<Seq> {
         self.note();
-        self.cell(cell)?.seen.get(block).copied()
+        let kept = self.cell(cell).and_then(|c| c.seen.get(block)?.before(self.before));
+        let supposed = self.supposed_did(cell).and_then(|(s, put_in)| {
+            let given =
+                s.start.basis.contains_key(block) || put_in.iter().any(|&i| &self.records.put_in[i].block == block);
+            if !given {
+                return None;
+            }
+            told_of(self.records, s.start, put_in, block, None)
+        });
+        kept.max(supposed)
     }
 
     /// The halts the cell's runs asked for as their returns were taken that no run of it that finished was given, in
     /// the order of their places.
-    pub(crate) fn owed(&self, cell: &CellId) -> impl Iterator<Item = &'a Halted> + '_ {
-        let owed: &'a [usize] = self.of_cell(cell, |c| c.owed.as_slice());
-        owed.iter().map(|&i| {
+    pub(crate) fn owed(&self, cell: &CellId) -> Vec<&'a Halted> {
+        let halted = |i: usize| {
             self.note();
             &self.records.halted[i]
+        };
+        let Some(at) = self.cell(cell) else {
+            return Vec::new();
+        };
+        let mut owed: Vec<usize> = match self.before {
+            Some(before) => at.owed_before(self.records, before),
+            None => at.owed.clone(),
+        };
+        if let Some((s, _)) = self.supposed_did(cell) {
+            // What the run supposed to finish takes in, as a run that finished does ([`CellAt::took`]).
+            let given: BTreeSet<HaltId> = (s.start.because.iter())
+                .flat_map(|cause| match cause {
+                    Cause::Results { halts } => halts.as_slice(),
+                    _ => &[][..],
+                })
+                .copied()
+                .collect();
+            owed.retain(|&i| !given.contains(&self.records.halted[i].halt));
+            let ended = self.last_return(s.start.run).map(|r| r.at);
+            for &i in self.of_run(s.start.run, |r| r.halts.as_slice()) {
+                let c = &self.records.halted[i];
+                let asked = ended.is_none_or(|e| c.at > e) && c.at < s.finish.at;
+                if asked && !at.given.contains(&c.halt) && !given.contains(&c.halt) {
+                    let k = owed.partition_point(|&j| self.records.halted[j].at < c.at);
+                    owed.insert(k, i);
+                }
+            }
+        }
+        owed.into_iter().map(halted).collect()
+    }
+
+    /// The questions asked, asked anew, withdrawn or answered at the place the records are read before or after it, as
+    /// they stood before it ([`Since`]).
+    fn questions_since(&self, before: Seq) -> &Since<'a> {
+        self.questions_since.get_or_init(|| {
+            let r = self.records;
+            let asked = &r.questions[r.questions.partition_point(|q| q.at < before)..];
+            let answered = &r.answers[r.answers.partition_point(|a| a.at < before)..];
+            let named: BTreeSet<&'a str> = (asked.iter().map(|q| q.name.as_str()))
+                .chain(answered.iter().map(|a| a.question.as_str()))
+                .collect();
+            let mut holding: BTreeMap<&'a CellId, Vec<(&'a str, usize)>> = BTreeMap::new();
+            for (name, question) in named
+                .iter()
+                .filter_map(|name| Some((*name, self.index.questions.get(*name)?)))
+            {
+                let Some(standing) = question.standing_before(r, before) else {
+                    continue;
+                };
+                if standing.holds() {
+                    let latest =
+                        question.versions[question.versions.partition_point(|&i| r.questions[i].at < before) - 1];
+                    holding.entry(&standing.latest.cell).or_default().push((name, latest));
+                }
+            }
+            Since { named, holding }
         })
     }
 
     /// The latest versions of the questions that are the cell's and hold the work at it, in the order of their names.
-    pub(crate) fn held(&self, cell: &CellId) -> impl Iterator<Item = &'a Questioned> + '_ {
-        let held: &'a [usize] = self.of_cell(cell, |c| c.held.as_slice());
-        held.iter().map(|&i| {
-            self.note();
-            &self.records.questions[i]
-        })
+    pub(crate) fn held(&self, cell: &CellId) -> Vec<&'a Questioned> {
+        // default: a cell no start, letting go or question names is held by no question.
+        let kept: &'a [usize] = self.cell(cell).map_or(&[][..], |c| c.held.as_slice());
+        let questions = &self.records.questions;
+        let held: Vec<usize> = match self.before {
+            None => kept.to_vec(),
+            Some(before) => {
+                let since = self.questions_since(before);
+                let mut held: Vec<(&str, usize)> = (kept.iter())
+                    .map(|&i| (questions[i].name.as_str(), i))
+                    .filter(|(name, _)| !since.named.contains(name))
+                    .collect();
+                held.extend(since.holding.get(cell).into_iter().flatten().copied());
+                held.sort();
+                held.into_iter().map(|(_, i)| i).collect()
+            }
+        };
+        (held.into_iter())
+            .map(|i| {
+                self.note();
+                &questions[i]
+            })
+            .collect()
     }
 
     /// The question of this name as it stands, where it was asked.
     pub(crate) fn question(&self, name: &str) -> Option<questions::Standing<'a>> {
         self.note();
-        Some(self.index.questions.get(name)?.standing(self.records))
+        let question = self.index.questions.get(name)?;
+        match self.before {
+            Some(before) => question.standing_before(self.records, before),
+            None => Some(question.standing(self.records)),
+        }
+    }
+
+    /// Every question that was asked, as it stands, by its name, in the order of the names.
+    pub(crate) fn questions(&self) -> impl Iterator<Item = (&'a str, questions::Standing<'a>)> + '_ {
+        (self.index.questions.iter()).filter_map(|(name, question)| {
+            let standing = match self.before {
+                Some(before) => question.standing_before(self.records, before)?,
+                None => question.standing(self.records),
+            };
+            self.note();
+            Some((name.as_str(), standing))
+        })
     }
 
     /// Whether the halt has a result.
     pub(crate) fn done(&self, halt: HaltId) -> bool {
         self.note();
-        self.index.halts.get(&halt).is_some_and(|h| h.done.is_some())
+        (self.index.halts.get(&halt))
+            .and_then(|h| h.done)
+            .is_some_and(|i| self.reads(self.records.done[i].at))
     }
 
-    /// One of the lists the index keeps of what the run asked and was given.
-    fn of_run<T>(&self, run: RunId, list: impl FnOnce(&'a RunDid) -> &'a [T]) -> &'a [T] {
+    /// One of the lists the index keeps of what the run asked and was given, as far as it is read.
+    fn of_run(&self, run: RunId, list: impl FnOnce(&'a RunDid) -> &'a [usize]) -> &'a [usize] {
         // default: a run no list names has no halts, versions put in or tellings to hand in what it has.
-        self.index.did.get(&run).map_or(&[] as &[T], list)
+        self.index.did.get(&run).map_or(&[][..], list)
+    }
+
+    /// The entries of one of the lists the index keeps of what the run asked and was given that are read, `entry`
+    /// giving the entry at a position of the records' list.
+    fn did_read<T: 'a>(
+        &self,
+        run: RunId,
+        list: impl FnOnce(&'a RunDid) -> &'a [usize],
+        entry: impl Fn(usize) -> &'a T,
+        at: impl Fn(&T) -> Seq,
+    ) -> impl Iterator<Item = &'a T> + '_ {
+        let all = self.of_run(run, list);
+        let read = &all[..self.read_of(all, |&i| at(entry(i)))];
+        read.iter().map(move |&i| {
+            self.note();
+            entry(i)
+        })
     }
 
     /// The halts of the run, in the order of the list.
     pub(crate) fn halts_of(&self, run: RunId) -> impl Iterator<Item = &'a Halted> + '_ {
-        let halts: &'a [usize] = self.of_run(run, |r| r.halts.as_slice());
-        halts.iter().map(|&i| {
-            self.note();
-            &self.records.halted[i]
-        })
+        let r = self.records;
+        self.did_read(run, |d| d.halts.as_slice(), move |i| &r.halted[i], |e: &Halted| e.at)
     }
 
     /// The versions put in to the run, in the order of the list.
     pub(crate) fn put_in_of(&self, run: RunId) -> impl Iterator<Item = &'a PutIn> + '_ {
-        let put_in: &'a [usize] = self.of_run(run, |r| r.put_in.as_slice());
-        put_in.iter().map(|&i| {
-            self.note();
-            &self.records.put_in[i]
-        })
+        let r = self.records;
+        self.did_read(run, |d| d.put_in.as_slice(), move |i| &r.put_in[i], |e: &PutIn| e.at)
     }
 
     /// The tellings of the run to hand in what it has, in the order of the list.
     pub(crate) fn hurried_of(&self, run: RunId) -> impl Iterator<Item = &'a Hurried> + '_ {
-        let hurried: &'a [usize] = self.of_run(run, |r| r.hurried.as_slice());
-        hurried.iter().map(|&i| {
-            self.note();
-            &self.records.hurried[i]
-        })
+        let r = self.records;
+        self.did_read(
+            run,
+            |d| d.hurried.as_slice(),
+            move |i| &r.hurried[i],
+            |e: &Hurried| e.at,
+        )
     }
 
     /// The latest version of the block the run was told of: the one it started from, or one put in to it since.
     pub(crate) fn told(&self, run: &RunView<'a>, block: &BlockId) -> Option<Seq> {
         self.note();
         let put_in: &'a [usize] = self.of_run(run.started.run, |r| r.put_in.as_slice());
-        told_of(self.records, run.started, put_in, block, None)
+        told_of(self.records, run.started, put_in, block, self.before)
     }
 
     /// The latest version of the block the run was told of before this place: the one it started from, or one put in
@@ -784,35 +1240,68 @@ impl<'a> Indexed<'a> {
         self.note();
         let started = &self.records.started[self.run_at(run)?.start?];
         let put_in: &'a [usize] = self.of_run(run, |r| r.put_in.as_slice());
+        // default: records read as they stand bound the place by nothing more.
+        let before = self.before.map_or(before, |read| read.min(before));
         told_of(self.records, started, put_in, block, Some(before))
+    }
+
+    /// The versions of the block that are read, of the index's versions of it, where it has any.
+    fn versions_of(&self, block: &BlockId, at: &'a BlockAt) -> Versions<'a> {
+        let list = &at.versions[..self.read_of(&at.versions, |v| v.at)];
+        let supposed = (self.supposed).and_then(|s| s.finish.writes.iter().position(|w| &w.block == block));
+        Versions {
+            n: at.n,
+            list,
+            supposed,
+        }
     }
 
     /// The versions of the block, where it has any.
     pub(crate) fn block(&self, block: &BlockId) -> Option<Versions<'a>> {
         self.note();
-        let at = self.index.blocks.get(block)?;
-        Some(Versions {
-            n: at.n,
-            list: &at.versions,
-        })
+        let versions = match self.index.blocks.get(block) {
+            Some(at) => self.versions_of(block, at),
+            // A block only the finish supposed writes is numbered after every block of the index.
+            None => {
+                let j = self.supposed?.finish.writes.iter().position(|w| &w.block == block)?;
+                Versions {
+                    n: self.index.blocks.len() + j,
+                    list: &[],
+                    supposed: Some(j),
+                }
+            }
+        };
+        (versions.count() > 0).then_some(versions)
     }
 
-    /// Every block that has a version, with its versions, in the order of the blocks' names.
+    /// Every block that has a version, with its versions, in the order of the blocks' names. Read only with no finish
+    /// supposed.
     pub(crate) fn blocks(&self) -> impl Iterator<Item = (&'a BlockId, Versions<'a>)> + '_ {
-        (self.index.blocks.iter()).map(|(block, at)| {
-            self.note();
-            let versions = Versions {
-                n: at.n,
-                list: &at.versions,
-            };
-            (block, versions)
-        })
+        debug_assert!(self.supposed.is_none(), "the blocks are read with no finish supposed");
+        (self.index.blocks.iter())
+            .map(|(block, at)| (block, self.versions_of(block, at)))
+            .filter(|(_, versions)| versions.count() > 0)
+            .inspect(|_| self.note())
     }
 
     /// The version of the block at this position among its versions.
     pub(crate) fn raw(&self, versions: Versions<'a>, k: usize) -> Raw<'a> {
         self.note();
-        match versions.list[k].write {
+        let Some(&version) = versions.list.get(k) else {
+            let s = self
+                .supposed
+                .expect("a version after the index's is the finish supposed's");
+            let w = &s.finish.writes[versions.supposed.expect("the finish supposed writes the block")];
+            return Raw {
+                at: s.finish.at,
+                by: Some(s.finish.run),
+                outsider: None,
+                matters: !w.meaning_unchanged,
+                value: w.value.as_deref(),
+                empty: w.empty,
+            };
+        };
+        match version.write {
             WriteAt::Written(i) => {
                 let w = &self.records.written[i];
                 Raw {
@@ -844,24 +1333,36 @@ impl<'a> Indexed<'a> {
         self.note();
         let list = &versions.list[..below.min(versions.list.len())];
         let i = list.partition_point(|v| v.at < at);
-        (list.get(i).is_some_and(|v| v.at == at)).then_some(i)
+        if list.get(i).is_some_and(|v| v.at == at) {
+            return Some(i);
+        }
+        let supposed = (self.supposed).filter(|s| versions.supposed.is_some() && s.finish.at == at);
+        let k = versions.list.len();
+        (supposed.is_some() && k < below).then_some(k)
     }
 
     /// The place of the latest version of the block a person wrote.
     pub(crate) fn person(&self, block: &BlockId) -> Option<Seq> {
         self.note();
-        self.index.blocks.get(block).and_then(|b| b.person)
+        let people = &self.index.blocks.get(block)?.people;
+        people[..self.read_of(people, |at| *at)].last().copied()
+    }
+
+    /// The pauses and lettings on that are read, by their positions, in the order of their places.
+    fn pauses_read(&self) -> &'a [usize] {
+        let all = &self.index.pauses;
+        &all[..self.read_of(all, |&i| self.records.pauses[i].at)]
     }
 
     /// The pause or letting on at the latest place, the last of the list where two share it.
     pub(crate) fn latest_pause(&self) -> Option<&'a Pause> {
         self.note();
-        self.index.pauses.last().map(|&i| &self.records.pauses[i])
+        self.pauses_read().last().map(|&i| &self.records.pauses[i])
     }
 
     /// The pauses and lettings on, from the latest place back.
     pub(crate) fn pauses_back(&self) -> impl Iterator<Item = &'a Pause> + '_ {
-        self.index.pauses.iter().rev().map(|&i| {
+        self.pauses_read().iter().rev().map(|&i| {
             self.note();
             &self.records.pauses[i]
         })
@@ -977,7 +1478,7 @@ pub(crate) fn check(records: &Records, index: &Index) -> Result<(), RecordFault>
         let run = &index.runs.runs[&f.run];
         let basis = run.start.map(|i| &records.started[i].basis);
         // default: a run no version put in names was given none.
-        let put_in: &[usize] = index.did.get(&f.run).map_or(&[], |d| d.put_in.as_slice());
+        let put_in: &[usize] = index.did.get(&f.run).map_or(&[][..], |d| d.put_in.as_slice());
         let mut named = BTreeSet::new();
         for block in dealt_with {
             if !named.insert(block) {

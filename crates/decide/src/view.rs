@@ -2,13 +2,14 @@
 //! block. It is worked out with the walk's own reading of the records, so that what is shown and what is decided
 //! cannot differ.
 
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
 use crate::flow::{BlockId, CellId, Flow};
-use crate::index::{Indexed, Raw};
+use crate::index::{Indexed, Raw, Versions};
 use crate::records::{Cause, Outsider, Records, RunId, Seq};
 use crate::room::Room;
-use crate::walk::{Decision, Meanings, Walk, decide_on};
+use crate::walk::{Decision, Meanings, Walk, decide_on, read_before};
 
 /// A work as it is now. On records that cannot be those of a work the decision says so, and the rest is what those
 /// records give: to be shown for the tracing of the fault, not relied on.
@@ -109,16 +110,7 @@ pub fn view_in(flow: &Flow, records: &Records, room: Room) -> View {
                 });
                 let needs = walk.needs(i);
                 let runs_on = (cell.runs_on.iter())
-                    .map(|block| {
-                        let (consumed, new) = walk.new_to(&cell.id, block);
-                        InputView {
-                            block: block.clone(),
-                            current: walk.current(block).map(|v| v.at),
-                            consumed,
-                            worked: walk.worked(&cell.id, block),
-                            new_versions: new.iter().map(|v| v.at).collect(),
-                        }
-                    })
+                    .map(|block| input(&walk, &cell.id, block))
                     .collect();
                 CellView {
                     cell: cell.id.clone(),
@@ -143,6 +135,77 @@ pub fn view_in(flow: &Flow, records: &Records, room: Room) -> View {
     })
 }
 
+/// A block that runs the cell, as the cell consumed it and as it is now, as the walk reads it.
+fn input(walk: &Walk<'_>, cell: &CellId, block: &BlockId) -> InputView {
+    let (consumed, new) = walk.new_to(cell, block);
+    InputView {
+        block: block.clone(),
+        current: walk.current(block).map(|v| v.at),
+        consumed,
+        worked: walk.worked(cell, block),
+        new_versions: new.iter().map(|v| v.at).collect(),
+    }
+}
+
+/// What the walk reads of one cell and of some blocks ([`seen_by`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Seen {
+    /// The blocks that run the cell, in the order it lists them, as the view gives them ([`CellView::runs_on`]); none
+    /// where the flow has no such cell.
+    pub runs_on: Vec<InputView>,
+    /// The versions of each of the blocks that has one, in the order they were written, as [`ruled_versions`] gives
+    /// them.
+    pub blocks: BTreeMap<BlockId, Vec<VersionView>>,
+}
+
+/// What the walk reads of the cell and of these blocks, as the records stand or, where a place is given, as they stood
+/// before it: what [`view`] and [`ruled_versions`] give of them on a copy of the records with only the entries before
+/// it ([`Records::before`]), which is read with no copy where their index lets them be. For whoever asks of one cell and
+/// a few blocks alone, as a round of the cell is entered, and so reads neither the decision nor any other block.
+pub fn seen_by(flow: &Flow, records: &Records, cell: &CellId, blocks: &[&BlockId], before: Option<Seq>) -> Seen {
+    records.with_index(|index, checked, _| {
+        let readable = index.orderly() && checked.result().is_ok();
+        let copy = OnceCell::new();
+        let ix = match before {
+            Some(before) => read_before(records, index, readable, before, &copy),
+            None => Indexed::new(records, index),
+        };
+        let walk = Walk::new(flow, ix);
+        let of_cell = flow.place(cell).map(|i| &flow.cells()[i]);
+        // default: a cell the flow does not have runs on no block, as the view has no entry of it.
+        let runs_on = of_cell.map_or_else(Vec::new, |c| {
+            c.runs_on.iter().map(|block| input(&walk, cell, block)).collect()
+        });
+        let ruled = |block: &BlockId, v: &Raw<'_>| walk.ruled(block, v);
+        let of_blocks = (blocks.iter())
+            .filter_map(|block| {
+                let b = walk.ix().block(block)?;
+                Some(((*block).clone(), shown_of(&walk.meanings, block, b, &ruled)))
+            })
+            .collect();
+        let seen = Seen {
+            runs_on,
+            blocks: of_blocks,
+        };
+        if cfg!(debug_assertions) {
+            let copied = before.map(|before| records.before(before));
+            // default: with no place given, the records are read as they stand.
+            let now = copied.as_ref().unwrap_or(records);
+            let viewed = view(flow, now);
+            let runs_on = (viewed.cells.into_iter()).find(|c| &c.cell == cell).map(|c| c.runs_on);
+            let mut versions = ruled_versions(flow, now);
+            versions.retain(|block, _| blocks.contains(&block));
+            // default: a cell the view has no entry of runs on no block.
+            let runs_on = runs_on.unwrap_or_default();
+            assert!(
+                runs_on == seen.runs_on && versions == seen.blocks,
+                "what the walk reads of a cell through the index differs from what a copy of the records gives"
+            );
+        }
+        seen
+    })
+}
+
 /// Every version of every block that has one, in the order they were written, read from the records alone, with no
 /// flow.
 pub fn versions(records: &Records) -> BTreeMap<BlockId, Vec<VersionView>> {
@@ -161,32 +224,82 @@ pub fn ruled_versions(flow: &Flow, records: &Records) -> BTreeMap<BlockId, Vec<V
 /// Every version of every block, with the meaning each has, for whoever shows them; `ruled` says which are a judge's
 /// points the owner ruled on.
 fn shown(meanings: &Meanings<'_>, ruled: impl Fn(&BlockId, &Raw<'_>) -> bool) -> BTreeMap<BlockId, Vec<VersionView>> {
+    (meanings.ix.blocks())
+        .map(|(block, b)| (block.clone(), shown_of(meanings, block, b, &ruled)))
+        .collect()
+}
+
+/// Every version of the block, with the meaning each has, for whoever shows them; `ruled` says which are a judge's
+/// points the owner ruled on.
+fn shown_of<'a>(
+    meanings: &Meanings<'a>,
+    block: &BlockId,
+    b: Versions<'a>,
+    ruled: &impl Fn(&BlockId, &Raw<'_>) -> bool,
+) -> Vec<VersionView> {
     let ix = &meanings.ix;
-    (ix.blocks())
-        .map(|(block, b)| {
-            // Read from the first version on, the meaning each has is the latest that gave one.
-            let mut meaning = None;
-            let versions = (0..b.count())
-                .map(|k| {
-                    let v = ix.raw(b, k);
-                    if meanings.gives(block, b, k) {
-                        meaning = Some(v.at);
-                    }
-                    VersionView {
-                        at: v.at,
-                        by: match (v.by, v.outsider) {
-                            (Some(run), _) => Writer::Run(run),
-                            (None, Some(Outsider::Outside)) => Writer::Outside,
-                            (None, _) => Writer::Person,
-                        },
-                        meaning,
-                        value: v.value.map(str::to_string),
-                        empty: v.empty,
-                        ruled: ruled(block, &v),
-                    }
-                })
-                .collect();
-            (block.clone(), versions)
+    // Read from the first version on, the meaning each has is the latest that gave one.
+    let mut meaning = None;
+    (0..b.count())
+        .map(|k| {
+            let v = ix.raw(b, k);
+            if meanings.gives(block, b, k) {
+                meaning = Some(v.at);
+            }
+            VersionView {
+                at: v.at,
+                by: match (v.by, v.outsider) {
+                    (Some(run), _) => Writer::Run(run),
+                    (None, Some(Outsider::Outside)) => Writer::Outside,
+                    (None, _) => Writer::Person,
+                },
+                meaning,
+                value: v.value.map(str::to_string),
+                empty: v.empty,
+                ruled: ruled(block, &v),
+            }
         })
         .collect()
+}
+
+/// The places of the block's versions, in the order they were written, as the records stand or, where a place is
+/// given, of those written before it: what [`versions`] gives of the block on a copy of the records with only the
+/// entries before the place, read through their index with no copy. Built with debug assertions, as the tests are,
+/// what is read is held to what a copy gives.
+pub fn version_places(records: &Records, block: &BlockId, before: Option<Seq>) -> Vec<Seq> {
+    let places: Vec<Seq> = records.with_index(|index, _, _| {
+        let versions = index.version_places(block, before);
+        versions.iter().map(|v| v.at).collect()
+    });
+    if cfg!(debug_assertions) {
+        assert!(
+            places == copied_places(records, block, before),
+            "the places of {block}'s versions"
+        );
+    }
+    places
+}
+
+/// The place of the block's latest version, as the records stand or, where a place is given, of those written before
+/// it ([`version_places`]), found with no copy of the records and no reading of its earlier versions.
+pub fn latest_version(records: &Records, block: &BlockId, before: Option<Seq>) -> Option<Seq> {
+    let latest = records.with_index(|index, _, _| index.version_places(block, before).last().map(|v| v.at));
+    if cfg!(debug_assertions) {
+        assert!(
+            latest == copied_places(records, block, before).last().copied(),
+            "the latest version of {block}"
+        );
+    }
+    latest
+}
+
+/// What [`versions`] gives of the block's places on a copy of the records with only the entries before the place, or on
+/// the records as they stand: what the readings with no copy are held to.
+fn copied_places(records: &Records, block: &BlockId, before: Option<Seq>) -> Vec<Seq> {
+    let copied = before.map(|before| records.before(before));
+    // default: with no place given, the records are read as they stand.
+    let versions = versions(copied.as_ref().unwrap_or(records));
+    let of_block = versions.get(block);
+    // default: a block with no version has no places.
+    of_block.map_or_else(Vec::new, |all| all.iter().map(|v| v.at).collect())
 }

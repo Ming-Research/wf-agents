@@ -219,13 +219,9 @@ impl Sim {
             .nth(round.number - 1)
             .expect("the round began")
             .at;
-        let versions = decide::versions(&self.work.records.before(began));
         let mut changes = Changes::new();
         for block in &self.compared {
-            let all: Vec<Seq> = versions
-                .get(block)
-                // default: a block with no versions has no changes.
-                .map_or_else(Vec::new, |vs| vs.iter().map(|v| v.at).collect());
+            let all = decide::version_places(&self.work.records, block, Some(began));
             if let Some((latest, earlier)) = all.split_last() {
                 changes.extend(earlier.iter().map(|at| ((block.clone(), *at), changed(*at, *latest))));
             }

@@ -229,9 +229,9 @@ async fn entries_given(
     // default: a round the records do not hold yet begins at the next place, which `work::sessions::start` documents,
     // so every version is before it.
     let began = work::sessions::began_at(work, run, number).unwrap_or_else(|| work.tick());
-    let versions = decide::versions(&work.records.before(began));
+    // The latest version of the block written before the round began, read through the index kept of the records.
     let latest = |block: &BlockId| {
-        let at = versions.get(block).and_then(|all| all.last()).map(|v| v.at)?;
+        let at = decide::latest_version(&work.records, block, Some(began))?;
         Some((at, work.contents.get(&(block.clone(), at))?.as_str()))
     };
     let tree = (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(crate::tree::TREE));

@@ -3,7 +3,10 @@
 //! a reading that renames entries in place. Built with debug assertions, as the tests are, every reading also holds the
 //! kept index to the one built anew, and its check to the whole check.
 
-use decide::{Answered, Finished, Halted, KeptIndex, Reading, Records, Room, decide_in, streaks, told, view};
+use decide::{
+    Answered, Finished, Halted, KeptIndex, Reading, Records, Room, decide_in, seen_by, streaks, told, told_before,
+    version_places, versions, view,
+};
 
 use super::*;
 
@@ -110,6 +113,53 @@ fn grows_alike(flow: &Flow, full: &Records) {
             );
         }
     }
+}
+
+/// Reads the records as they stood before each place, through their index, and holds each reading to the same reading
+/// of a copy of the records with only the entries before that place: what each run was told, what the walk reads of
+/// each cell and of every block, and the places of each block's versions.
+fn read_before_alike(flow: &Flow, full: &Records) {
+    let blocks: Vec<BlockId> = versions(full).into_keys().collect();
+    let named: Vec<&BlockId> = blocks.iter().collect();
+    for place in 0..=full.next_place().0 {
+        let before = Seq(place);
+        let copy = full.before(before);
+        let what = format!("before {before:?}");
+        for run in full.started.iter().map(|s| s.run) {
+            assert_eq!(
+                told_before(flow, full, run, before),
+                told(flow, &copy, run),
+                "what {run:?} was told {what}"
+            );
+        }
+        for cell in flow.cells() {
+            assert_eq!(
+                seen_by(flow, full, &cell.id, &named, Some(before)),
+                seen_by(flow, &copy, &cell.id, &named, None),
+                "what the walk reads of {} {what}",
+                cell.id
+            );
+        }
+        for block in &blocks {
+            assert_eq!(
+                version_places(full, block, Some(before)),
+                version_places(&copy, block, None),
+                "the places of {block}'s versions {what}"
+            );
+        }
+    }
+}
+
+// A work that went round twice, and records with an entry of every kind, read as they stood before each of their
+// places: fails where a reading through the index of the whole records gives another answer than a copy of them.
+#[test]
+fn records_read_before_a_place_read_as_a_copy_of_them_with_only_the_entries_before_it() {
+    let mut w = super::bounded::work();
+    super::bounded::time_round(&mut w);
+    super::bounded::time_round(&mut w);
+    read_before_alike(&w.flow, &w.records);
+    let w = World::with_gate(vec![cell("a", &["p", "words"], &["q"]), cell("b", &[], &[])]);
+    read_before_alike(&w.flow, &super::before::every_kind());
 }
 
 #[test]

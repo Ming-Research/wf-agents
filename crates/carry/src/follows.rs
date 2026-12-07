@@ -85,11 +85,10 @@ pub(crate) fn head_of_main(flow: &Compiled, work: &Work, run: RunId, main: &str)
         return Ok(None);
     };
     let began = work::sessions::start(work, run, 1);
-    let versions = decide::versions(&work.records.before(began));
-    let Some(latest) = versions.get(block).and_then(|all| all.last()) else {
+    let Some(latest) = decide::latest_version(&work.records, block, Some(began)) else {
         return Ok(None);
     };
-    let content = (work.contents.get(&(block.clone(), latest.at)))
+    let content = (work.contents.get(&(block.clone(), latest)))
         .ok_or_else(|| format!("no content is kept of the version of {block} the run is to see"))?;
     let words = (declared.writes.get(driver::TEXT))
         .ok_or_else(|| format!("the block {block} gives no words that say the head of main"))?;

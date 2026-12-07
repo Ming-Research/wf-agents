@@ -406,20 +406,21 @@ pub(crate) async fn changes(
     // default: where the records hold no such round the whole records are used, which `work::sessions::start` defines
     // the same way.
     let began = work::sessions::began_at(work, run, number).unwrap_or_else(|| work.tick());
-    let versions = decide::versions(&work.records.before(began));
     for (block, declared) in &flow.blocks {
         let Some(datum) = declared.writers.outside.as_deref().and_then(Datum::of) else {
             continue;
         };
-        let Some((latest, earlier)) = versions.get(block).and_then(|all| all.split_last()) else {
+        // The versions written before the round began, read through the index kept of the records.
+        let versions = decide::version_places(&work.records, block, Some(began));
+        let Some((latest, earlier)) = versions.split_last() else {
             continue;
         };
         let content = |at| work.contents.get(&(block.clone(), at));
-        let Some(now) = content(latest.at) else {
+        let Some(now) = content(*latest) else {
             continue;
         };
         for version in earlier {
-            let Some(was) = content(version.at) else {
+            let Some(was) = content(*version) else {
                 continue;
             };
             if datum == Datum::Head && !refused {
@@ -427,7 +428,7 @@ pub(crate) async fn changes(
                 refused = true;
             }
             let changed = datum.changed(dir, reading, was, now).await?;
-            changes.insert((block.clone(), version.at), changed);
+            changes.insert((block.clone(), *version), changed);
         }
     }
     Ok(changes)
