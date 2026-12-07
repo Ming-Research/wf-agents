@@ -740,6 +740,13 @@ export const SPEAKING_WORDS = {
   noReason: 'the engine does not say why',
 } as const;
 
+/// What the bar says of a tab that runs a page older than the one the engine serves, which reading it again did not
+/// bring (client/src/served.ts).
+export const SERVED_WORDS = {
+  old: 'Old page',
+  why: 'The engine serves a newer page than this tab runs, and this tab could not bring it by itself: read the page again, bypassing the cache.',
+} as const;
+
 /// What the item's talk with the architect says: while it is read, where it could not be, what its box is for, and on
 /// pointing at the mark of the owner's own message, whether the architect has answered it.
 export const TALK_WORDS = {

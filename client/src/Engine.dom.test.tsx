@@ -6,6 +6,8 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { Engine } from './Engine';
+import { forgetServed, reloadIfServedAnew } from './served';
+import { SERVED_WORDS } from './works/words';
 import type { Changed, Engine as EngineState, EngineAct } from './works-api';
 import { fixtureItems } from './works/fixtures';
 import { type Source, SourceContext } from './works/source';
@@ -15,6 +17,8 @@ afterEach(() => {
   for (const u of unmounts) u();
   unmounts = [];
   document.body.innerHTML = '';
+  sessionStorage.clear();
+  forgetServed();
 });
 
 /// An engine with works going on and none paused together, with these parts of it changed.
@@ -57,6 +61,24 @@ async function drawn(engine: EngineState, acts: EngineAct[] = []): Promise<HTMLE
 }
 
 describe("the bar's engine part", () => {
+  // Reference: principle nothing-passes-for-normal, decision a-page-left-open-across-an-install-reloads-itself: a tab
+  // that was read again for the page the engine serves and still runs the old one says so beside how the engine stands,
+  // and says nothing of it while it runs the page served. Fails where a tab left on an old page looks as any other.
+  it('says the tab runs an old page where reading it again did not bring the one the engine serves', async () => {
+    const current = await drawn(engineWith());
+    expect(current.querySelector('.engine .failed')).toBeNull();
+    sessionStorage.setItem('wf-agents.reloaded-for', '/assets/index-new.js');
+    const served = `<html><head><script type="module" src="/assets/index-new.js"></script></head></html>`;
+    const read = () => Promise.resolve(served);
+    await act(async () => {
+      expect(await reloadIfServedAnew({ running: '/assets/index-old.js', read, reload: () => undefined })).toBe(false);
+    });
+    const old = await drawn(engineWith());
+    const said = old.querySelector('.engine .failed');
+    expect(said?.textContent).toBe(SERVED_WORDS.old);
+    expect(said?.getAttribute('title')).toBe(SERVED_WORDS.why);
+  });
+
   // Reference: the design `the-architect-in-the-flow`, "Slots": each project has its own number of slots. The bar says
   // the slots of every project together, and each project's own on pointing at them, so that a project whose slots are
   // all taken is not hidden by another's that are free.

@@ -19,3 +19,7 @@ A work's page and item window draw its history, cells, card, talk and each run's
 ### decision a-work-with-nothing-new-to-run-is-idle
 A work at its last cell with nothing new to run is shown as Idle.
 - replaced: Showing it as waiting for the writers of each block its last cell watches, joined by "and", was on main; the owner changed it, because no one owes such a work anything, and the names, joined by "and", read as if every one were needed.
+
+### decision a-page-left-open-across-an-install-reloads-itself
+The page reloads itself once where the page the engine serves loads another code file than the one running, which it checks each time its stream of changes opens.
+- rejected: an agent proposed that the engine keep the old fields of every changed answer for one release; the owner rejected it, because each change of a form would need temporary code, kept and later deleted.

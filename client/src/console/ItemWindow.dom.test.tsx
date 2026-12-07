@@ -546,6 +546,24 @@ describe('the panel of the item selected', () => {
     ]);
   });
 
+  // Reference: principle typed-words-are-kept: why a work is to be cancelled is kept as it is typed, by the work, so
+  // that it stands when the panel shows the item again or the page is read again, and is given up once the cancel is
+  // sent. Fails where the box holds its words only while it is drawn.
+  it('keeps why a work is to be cancelled as it is typed, until the cancel is sent', async () => {
+    const sent: Sent = [];
+    const el = draw(3, answered(sent));
+    await act(async () => button(el, 'Cancel').click());
+    type(el.querySelector('dialog textarea') as HTMLTextAreaElement, 'Joined into #4');
+    draw(2, answered(sent));
+    draw(3, answered(sent));
+    await act(async () => button(el, 'Cancel').click());
+    expect((el.querySelector('dialog textarea') as HTMLTextAreaElement).value).toBe('Joined into #4');
+    await act(async () => button(el, 'Cancel the work').click());
+    expect(sent).toEqual([[3, { kind: 'cancel', why: 'Joined into #4' }]]);
+    await act(async () => button(el, 'Cancel').click());
+    expect((el.querySelector('dialog textarea') as HTMLTextAreaElement).value).toBe('');
+  });
+
   // A pause written in a batch has no card of its own to let the work on by: whoever pressed the batch, the work's
   // switch shows it paused and starts it, as the owner's own pause of the work is. A pause the engine wrote for a failure
   // is let on by its card, and the switch does not show it. Fails where the switch ignores the batch.
