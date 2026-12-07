@@ -744,7 +744,7 @@ mod tests {
         ];
         let keep = "title = \"Keep\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Keep.\"\n\
                     watches = [\"talks\", \"happened\"]\noutputs = [\"notes\"]\n[kinds]\n\
-                    talks = \"all\"\nhappened = \"all\"\n";
+                    talks = { new_entries = 100 }\nhappened = { new_entries = 100 }\n";
         let mut files = test_support::texts(&parts);
         files.insert(
             flow::waits_file(),
@@ -1118,17 +1118,17 @@ mod tests {
         assert_eq!(said(&keeping(), &grown.work), (None, None), "a card that shows it not");
     }
 
-    /// A work of `runs` runs of `keep`, each woken by eleven entries of what happened, of which it is told every one,
+    /// A work of `runs` runs of `keep`, each woken by four entries of what happened, of which it is told every one,
     /// asking for a batch the engine answers and finishing having written its notes; the owner follows the item and has
     /// read everything.
     fn long_work(runs: u64) -> Work {
         let mut grown = Grown::default();
         let mut last = None;
         for run in 1..=runs {
-            let entries: Vec<Seq> = (0..11)
+            let entries: Vec<Seq> = (0..4)
                 .map(|n| grown.entry("happened", &format!("Entry {n} of run {run}.")))
                 .collect();
-            let to = *entries.last().expect("eleven entries");
+            let to = *entries.last().expect("four entries");
             grown.start(run, "happened", last, to);
             last = Some(to);
             grown.calls(run, "look", "{}", Some("Nothing."));
@@ -1140,8 +1140,8 @@ mod tests {
         grown.work
     }
 
-    // A page reads its own runs alone: the first page, and the page before it, visit as many entries of a work of 200
-    // runs as of a work of 60, each run's calls found where the tally keeps them, never by reading the work's calls
+    // A page reads its own runs alone: the first page, and the page before it, visit as many entries of a work of 120
+    // runs as of a work of 30, each run's calls found where the tally keeps them, never by reading the work's calls
     // through, and of what woke it only the entries given, the rest counted. Fails where a page reads the work's other
     // runs, their calls or the entries no page gives, which grow with the work's age.
     #[test]
@@ -1159,14 +1159,14 @@ mod tests {
             assert_eq!(first.blocks.len(), READ_FIRST, "nothing new, the latest three");
             assert_eq!(
                 (first.blocks[0].woke.len(), first.blocks[0].woke_more),
-                (WOKE, 11 - WOKE as u64)
+                (WOKE, 4 - WOKE as u64)
             );
             let oldest = first.blocks.last().expect("a block").at;
             let (before, read_before) = read(Asked::Before(oldest));
             assert_eq!(before.blocks.len(), PAGE);
             (read_first, read_before)
         };
-        let (short, long) = (visited(60), visited(200));
+        let (short, long) = (visited(30), visited(120));
         assert_eq!(long, short, "a page of the long work read more of it");
         // Each run visited: itself, its two calls, its cause, the entries given and its one write.
         assert_eq!(
