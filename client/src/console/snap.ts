@@ -2653,6 +2653,24 @@ export class SnapScene {
     return this.latelyDrawn.get(id) ?? null;
   }
 
+  /// Where the middle of the mark of the runs abandoned for the run guard on the root card of item `id` stands on the
+  /// canvas, as the card is drawn now, for the tests: what pointing at it is found by ([`guardedSaid`]). None where the
+  /// card draws no such mark, or the tree does not draw it.
+  guardedAt(id: number): { x: number; y: number } | null {
+    const k = this.real.get(id);
+    const view = k === undefined ? undefined : this.views[k];
+    const box = view === undefined ? undefined : GUARDED_SAID.get(view);
+    if (view === undefined || box === undefined) return null;
+    // Where the screen has moved from the frame the tree is drawn in, as the pointer is taken back into that frame.
+    const top = this.seen().height / 2 - this.at * ROW;
+    // default: before the first frame is drawn the frame is where the tree is laid out.
+    const f = this.frame ?? { left: this.left, top };
+    const [dx, dy] = [this.left - f.left, top - f.top];
+    const x = view.x + (box.x + box.width / 2) * view.scale.x;
+    const y = view.y + (box.y + box.height / 2) * view.scale.y;
+    return { x: (x + dx) * this.zoom, y: (y + dy) * this.zoom };
+  }
+
   /// What the card of item `id` writes of how long its work has gone on, for the tests, and whether it is muted. None
   /// where it writes none, or the tree does not draw it.
   drawnAge(id: number): { text: string; muted: boolean } | null {

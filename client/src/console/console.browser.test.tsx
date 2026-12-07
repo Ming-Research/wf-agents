@@ -805,28 +805,25 @@ describe('the tree', () => {
     expect(drawn?.said).toContain('4 runs abandoned for the run guard over the last 24 hours.');
     expect(drawn?.said.split(why)).toHaveLength(2);
     expect(drawn?.said).toContain('and 1 more. A click opens W1 run 340 round 2.');
-    // Found by pointing along the card's right end, where the spend and the mark stand: the mark says what a click
-    // opens, with the hand.
-    const card = where(scene, 1);
-    const right = card.x + NODE_W * card.size;
-    let found: { x: number; y: number } | null = null;
-    for (let y = card.y - ROW / 2; y <= card.y + ROW && found === null; y += 3) {
-      for (let x = right - 150 * card.size; x < right && found === null; x += 4) {
-        move(x, y);
-        scene.step();
-        if (canvas().title.startsWith('4 runs abandoned')) found = { x, y };
-      }
+    // Pointed at where the scene draws it, and again where it stands as the card grows round the pointer, the mark says
+    // what a click opens, with the hand.
+    let at = scene.guardedAt(1);
+    for (let k = 0; k < 4 && at !== null && !canvas().title.startsWith('4 runs abandoned'); k += 1) {
+      move(at.x, at.y);
+      scene.step();
+      at = scene.guardedAt(1);
     }
-    expect(found, 'the mark is found by pointing').not.toBeNull();
+    expect(at, 'the mark is drawn').not.toBeNull();
     expect(canvas().title).toContain('A click opens W1 run 340 round 2.');
     expect(canvas().style.cursor).toBe('pointer');
-    if (found !== null) click(found.x, found.y);
+    if (at !== null) click(at.x, at.y);
     expect(opened).toHaveBeenCalledWith(1, 340, 2);
     expect(scene.selectedId()).toBe(1);
     // With no run abandoned for the guard, no mark.
     scene.show([root(1, false)]);
     settle(scene);
     expect(scene.drawnLately(1)?.guarded).toBeNull();
+    expect(scene.guardedAt(1)).toBeNull();
   });
 
   it('writes on a card how long its work has gone on, counting on only while a round is under way, muted once it ended', () => {

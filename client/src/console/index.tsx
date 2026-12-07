@@ -55,7 +55,7 @@ import {
   walkOrder,
   withFollows,
 } from './items';
-import { ItemPanel, type PageState } from './ItemWindow';
+import { type AsksTaken, ItemPanel, type PageState } from './ItemWindow';
 import { SnapScene } from './snap';
 import { useUnreadAsked } from './unread-asked';
 import { aheadCount, unreadTotal, waitingCount } from '../works/waiting';
@@ -686,6 +686,9 @@ export function ConsolePage({
   // and back. How many stops an item has is what its counts say, which the window draws only once it has read the work.
   const walk = useRef<{ item: number; at: number } | null>(null);
   const [stopAsked, setStopAsked] = useState<{ item: number; at: number; seq: number } | null>(null);
+  // The latest of each ask the item's window took, kept here, so that the window drawn anew as another item is selected
+  // and this one again does not take an ask it took before.
+  const asksTaken = useRef<AsksTaken>({ stop: 0, round: 0, area: 0 });
   // The round the window is asked to open on its Step, by a click on a root card's mark of runs abandoned for the run
   // guard: asked again each time `seq` changes.
   const [roundAsked, setRoundAsked] = useState<{ item: number; run: number; round: number; seq: number } | null>(
@@ -1087,6 +1090,7 @@ export function ConsolePage({
             stop={stopAsked !== null && stopAsked.item === item.number ? stopAsked : undefined}
             round={roundAsked !== null && roundAsked.item === item.number ? roundAsked : undefined}
             area={areaAsked !== null && areaAsked.item === item.number ? areaAsked : undefined}
+            taken={asksTaken}
             onArea={areasAsked}
             onFollow={(followed) => setFollows((was) => new Map(was).set(item.number, followed))}
             onStopChosen={(at) => {
