@@ -7627,7 +7627,7 @@ pub(crate) mod tests {
     #[test]
     fn a_part_read_back_from_its_cut_is_the_part_placing_every_step_gives() {
         let flow = asking();
-        let mut work = varied_work(120);
+        let work = varied_work(120);
         let stored = Stored::new(&flow.name);
         let on = driver::On::installed_flow(&flow);
         let kept = stored.kept(&flow, &on, &work);
@@ -7652,8 +7652,10 @@ pub(crate) mod tests {
             }
         }
         assert_eq!(parts, 3, "120 runs and the open one, 50 a part");
-        work.records.cancels.swap(0, 1);
-        assert!(!work.records.orderly(), "cancels out of order are not read back");
+        // Records not yet read, whose index is built anew from them.
+        let mut unordered = varied_work(120);
+        unordered.records.cancels.swap(0, 1);
+        assert!(!unordered.records.orderly(), "cancels out of order are not read back");
     }
 
     /// The part of the history of [`long_work`] of `count` the cut asks for.

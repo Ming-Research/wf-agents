@@ -47,4 +47,4 @@ The bar of a work that never ends reads what ran and what the engine held back f
 
 ### decision a-part-of-a-works-history-reads-its-own-runs-from-the-tally
 A part of a work's history is read back from its cut over its steps; it and one run read their runs' rounds, calls, tries, fills and sessions as the driver keeps them, and number versions by halving.
-- replaced: Placing every step of the work, and reading its every round, call, try and fill, for each part and each run, and counting a round's session and numbering a version over the whole work, was on main; the owner changed it, because these are read at each change, and a project's root never ends.
+- replaced: Placing every step, and reading every round, call, try and fill of the work, for each part and each run, and counting a round's session and numbering a version over the whole work, was on main; the owner changed it, because these are read at each change, and a project's root never ends.
