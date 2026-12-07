@@ -1,99 +1,44 @@
-// What a work used, worked out from the rounds its page records and nothing else: what it cost, how long it took and
-// where its time went, its tokens and the share read from the cache, each model by the level and effort its rounds
-// recorded they ran at, the cost by cell, each session of a line with why it began and its context round by round,
-// and how long each tool ran. A round under way counts to `now`. Pure, so that it is tested on its own.
+// What a made-up work used, as the engine works it out from a work's records (`crates/web/src/usage.rs`, whose tests
+// hold the rules), worked out here from the made-up work's page, which holds every step: what the made-up source gives
+// for the Usage tab, where no engine runs. A round under way counts to `now`.
 
-import type { HaltRow, Outline, RanOn, RoundSession, SessionWhy, Spent, Step, WorkPage } from '../works-api';
+import {
+  type RanOn,
+  type SessionWhy,
+  type Spent,
+  type UsageAsked,
+  type UsagePage,
+  type UsedRecent,
+  type UsedRound,
+  type UsedSession,
+  type UsedStretch,
+  type WorkPage,
+  USAGE_SESSIONS,
+} from '../works-api';
+
+/// The span a work that never ends draws its time and context over, as the engine's `RECENT_MS`.
+const RECENT_MS = 7 * 24 * 60 * 60 * 1000;
 
 /// A round of the work, with what the usage reads of it.
-export interface RoundOf {
-  run: number;
+interface RoundOf {
   cell: string;
-  number: number;
-  /// Whether its cell is an agent's, whose rounds are a model's time; an engine's act's are the tools'.
   agent: boolean;
   began: number;
-  /// When it ended; `now` while it is under way.
   ended: number;
-  underWay: boolean;
   spent: Spent | null;
   context: number | null;
   compactions: number;
-  session: RoundSession | null;
-  /// What its last try ran on; none where the records hold no try of it.
+  session: { line: string; number: number } | null;
   ran: RanOn | null;
-  /// Whether it was given why what the round before handed in was sent back.
   sentBack: boolean;
 }
 
-/// What a stretch of the work's time was: a model at work, the tools or the engine's acts, or nothing running.
-export type SpanKind = 'model' | 'tool' | 'gap';
-
-/// A stretch of the work's time, from its first round's begin to its last round's end.
-export interface Span {
-  kind: SpanKind;
-  start: number;
-  end: number;
-  /// The round it is, for a model's or an engine act's stretch; none for a tool's call and for a gap.
-  round: RoundOf | null;
-  /// The call it is, for a tool's stretch.
-  call: HaltRow | null;
-}
-
-/// The rounds that ran on one model at one level and effort, as the rounds recorded them, and what they took together;
-/// `ran` none for the rounds that recorded none.
-export interface ModelRow {
-  ran: RanOn | null;
-  spent: Spent;
-}
-
-export interface CellRow {
-  cell: string;
-  rounds: number;
-  usdMicros: number;
-}
-
-/// A session of a line: why it began (none for the line's first), its rounds, and its context after each.
-export interface SessionRow {
-  line: string;
-  number: number;
-  why: SessionWhy | null;
-  /// What its rounds took together.
-  spent: Spent;
-  /// The context its last round that knew it ended with.
-  context: number | null;
-  compactions: number;
-  /// Each of its rounds that knew its context: its place among the work's rounds, the context it ended with, and
-  /// whether the session was compacted during it.
-  points: { at: number; context: number; compacted: boolean; round: RoundOf }[];
-}
-
-export interface ToolRow {
-  name: string;
-  calls: number;
-  ms: number;
-}
-
-export interface Usage {
-  /// Every round, in the order they began.
-  rounds: RoundOf[];
-  agentRounds: number;
-  sentBack: number;
-  /// What its rounds took, and its keep-warm pings and its forks, which count in what it spent as its rounds do:
-  /// `rounds` counts its rounds alone.
-  spent: Spent;
-  compactions: number;
-  /// From the first round's begin to the last round's end.
-  start: number;
-  end: number;
-  /// How long models, the tools and the engine's acts ran, and how long nothing did, in that span.
-  time: { model: number; tool: number; engine: number; notRunning: number };
-  /// The work's time in stretches, in order, each gap between two that ran a stretch of its own.
-  spans: Span[];
-  models: ModelRow[];
-  cells: CellRow[];
-  sessions: SessionRow[];
-  tools: ToolRow[];
+/// A call of a tool, from when it was made to when it was done.
+interface CallOf {
+  halt: number;
+  tool: string;
+  made: number;
+  done: number;
 }
 
 const nothing = (): Spent => ({
@@ -120,28 +65,63 @@ function add(a: Spent, b: Spent): Spent {
   };
 }
 
-/// Whether a cell is an agent's, by the version of the flow the work runs on; a cell the version does not have, or a
-/// version not kept, is taken for one where a try of its rounds was recorded.
-function agentCell(outline: Outline, cell: string, tried: boolean): boolean {
-  const c = outline.cells.find((x) => x.id === cell);
-  return c !== undefined && c.title !== null ? c.agent : tried;
+const usedRound = (r: RoundOf): UsedRound => ({
+  cell: r.cell,
+  usdMicros: r.spent === null ? null : r.spent.usdMicros,
+  compactions: r.compactions,
+});
+
+/// How long models, the tools, the engine's acts and nothing ran from `from` to `until`, and the stretches of that time
+/// in order, cut to the span.
+function split(rounds: RoundOf[], calls: CallOf[], from: number, until: number): [UsedRecent['time'], UsedStretch[]] {
+  const time = { model: 0, tool: 0, engine: 0, notRunning: 0 };
+  const ran: UsedStretch[] = [];
+  const within = (start: number, end: number): [number, number] | null =>
+    end >= from && start <= until ? [Math.max(start, from), Math.min(end, until)] : null;
+  for (const r of rounds) {
+    const cut = within(r.began, r.ended);
+    if (cut === null) continue;
+    if (r.agent) time.model += cut[1] - cut[0];
+    else time.engine += cut[1] - cut[0];
+    ran.push({ kind: r.agent ? 'model' : 'tool', start: cut[0], end: cut[1], round: usedRound(r), call: null });
+  }
+  for (const c of calls) {
+    const cut = within(c.made, c.done);
+    if (cut === null) continue;
+    time.tool += cut[1] - cut[0];
+    ran.push({ kind: 'tool', start: cut[0], end: cut[1], round: null, call: { halt: c.halt, tool: c.tool } });
+  }
+  if (rounds.length === 0) return [time, []];
+  ran.sort((a, b) => a.start - b.start || a.end - b.end);
+  const stretches: UsedStretch[] = [];
+  let reached = from;
+  const gap = (end: number) => {
+    time.notRunning += end - reached;
+    stretches.push({ kind: 'gap', start: reached, end, round: null, call: null });
+  };
+  for (const s of ran) {
+    if (s.start > reached) gap(s.start);
+    reached = Math.max(reached, s.end);
+    stretches.push(s);
+  }
+  if (until > reached) gap(until);
+  return [time, stretches];
 }
 
-/// Every round of the work, in the order they began.
-export function roundsOf(page: WorkPage, now: number): RoundOf[] {
-  const out: RoundOf[] = [];
+/// What the made-up work used, from its page, with the page of its sessions asked for.
+export function usagePageOf(page: WorkPage, now: number, asked: UsageAsked = {}): UsagePage {
+  const rounds: RoundOf[] = [];
+  const calls: CallOf[] = [];
   for (const s of page.steps) {
     if (s.kind !== 'run') continue;
+    const cell = page.outline.cells.find((c) => c.id === s.cell);
     for (const r of s.rounds) {
-      out.push({
-        run: s.run,
+      rounds.push({
         cell: s.cell,
-        number: r.number,
-        agent: agentCell(page.outline, s.cell, r.tries.length > 0),
+        agent: cell !== undefined && cell.title !== null ? cell.agent : r.tries.length > 0,
         began: r.began,
-        // default: a round with no end yet ends now, and is marked `underWay`.
+        // default: a round with no end yet ends now.
         ended: Math.max(r.began, r.ended ?? now),
-        underWay: r.ended === null,
         spent: r.spent,
         context: r.context,
         compactions: r.compactions,
@@ -151,131 +131,110 @@ export function roundsOf(page: WorkPage, now: number): RoundOf[] {
         sentBack: r.given.kind === 'sentBack',
       });
     }
+    for (const h of s.halts) {
+      if (h.what.kind !== 'tool') continue;
+      // default: a call not done yet runs until now.
+      calls.push({ halt: h.halt, tool: h.what.name, made: h.made, done: Math.max(h.made, h.done ?? now) });
+    }
   }
-  return out.sort((a, b) => a.began - b.began);
-}
-
-/// Each stretch of the work's time from its first round's begin to its last round's end: a block for each round and
-/// each tool's call, and one for each stretch in which nothing ran.
-export function spansOf(rounds: RoundOf[], calls: HaltRow[], now: number): Span[] {
-  const ran: Span[] = [
-    ...rounds.map((r): Span => ({ kind: r.agent ? 'model' : 'tool', start: r.began, end: r.ended, round: r, call: null })),
-    ...calls
-      .filter((c) => c.what.kind === 'tool')
-      // default: a tool call not done yet runs until now.
-      .map((c): Span => ({ kind: 'tool', start: c.made, end: Math.max(c.made, c.done ?? now), round: null, call: c })),
-  ].sort((a, b) => a.start - b.start || a.end - b.end);
-  if (rounds.length === 0) return [];
-  const first = Math.min(...rounds.map((r) => r.began));
-  const last = Math.max(...rounds.map((r) => r.ended));
-  const out: Span[] = [];
-  let reached = first;
-  for (const s of ran) {
-    if (s.end < first || s.start > last) continue;
-    if (s.start > reached) out.push({ kind: 'gap', start: reached, end: s.start, round: null, call: null });
-    out.push(s);
-    reached = Math.max(reached, s.end);
-  }
-  return out;
-}
-
-/// Why each session of the line after its first began: the line's new sessions of an id of their own, in order; a
-/// session lost and begun again, or compacted, goes on as the one it was.
-function whyOf(steps: Step[], line: string): SessionWhy[] {
-  return steps.flatMap((s) =>
-    s.kind === 'session' && s.line === line && s.why.kind !== 'lost' && s.why.kind !== 'compacted' ? [s.why] : [],
-  );
-}
-
-/// What the work used, from its page.
-export function usageOf(page: WorkPage, now: number): Usage {
-  const rounds = roundsOf(page, now);
-  const calls = page.steps.flatMap((s) => (s.kind === 'run' ? s.halts : []));
-  const spans = spansOf(rounds, calls, now);
+  rounds.sort((a, b) => a.began - b.began);
   const start = rounds.length > 0 ? Math.min(...rounds.map((r) => r.began)) : 0;
   const end = rounds.length > 0 ? Math.max(...rounds.map((r) => r.ended)) : 0;
-  const length = (s: Span) => Math.max(0, s.end - s.start);
-  const time = {
-    model: rounds.filter((r) => r.agent).reduce((n, r) => n + (r.ended - r.began), 0),
-    engine: rounds.filter((r) => !r.agent).reduce((n, r) => n + (r.ended - r.began), 0),
-    tool: spans.filter((s) => s.call !== null).reduce((n, s) => n + length(s), 0),
-    notRunning: spans.filter((s) => s.kind === 'gap').reduce((n, s) => n + length(s), 0),
-  };
+  const [life] = split(rounds, calls, start, end);
 
-  const models = new Map<string, ModelRow>();
-  const cells = new Map<string, CellRow>();
-  for (const r of rounds) {
-    // default: the first round of a cell starts its row.
-    const cell = cells.get(r.cell) ?? { cell: r.cell, rounds: 0, usdMicros: 0 };
-    cell.rounds += 1;
-    // default: `spent` is none while a round is under way, as the interface says.
-    cell.usdMicros += r.spent?.usdMicros ?? 0;
-    cells.set(r.cell, cell);
-    if (!r.agent || r.spent === null) continue;
-    // default: an agent that ran with no effort is a model of its own with none.
-    const key = r.ran === null ? '' : `${r.ran.model}\u0000${r.ran.level}\u0000${r.ran.effort ?? ''}`;
-    // default: the first round of a model starts its row.
-    const m = models.get(key) ?? { ran: r.ran, spent: nothing() };
-    m.spent = add(m.spent, r.spent);
-    models.set(key, m);
-  }
-
-  const sessions = new Map<string, SessionRow>();
-  rounds.forEach((r, at) => {
-    if (r.session === null) return;
+  // The recent span: the whole time, or of a work that never ends, as the page tells one by what it spent lately, its
+  // latest days to now.
+  const never = page.summary.lately != null && rounds.length > 0;
+  const until = never ? Math.max(end, now) : end;
+  const since = never && until - RECENT_MS > start ? until - RECENT_MS : null;
+  // default: a work that ends, or one whose time is shorter than the recent days, shows its whole time.
+  const from = since ?? start;
+  const [time, stretches] = split(rounds, calls, from, until);
+  const within = rounds.filter((r) => r.ended >= from);
+  const context: UsedRecent['context'] = [];
+  within.forEach((r, at) => {
+    if (r.session === null || r.context === null) return;
     const { line, number } = r.session;
-    const key = `${line}\u0000${number}`;
-    // default: the first round of a session starts its row.
-    const s = sessions.get(key) ?? {
-      line,
-      number,
-      // default: a session with no reason in the steps has none to show.
-      why: number > 0 ? (whyOf(page.steps, line)[number - 1] ?? null) : null,
-      spent: nothing(),
-      context: null,
-      compactions: 0,
-      points: [],
-    };
-    if (r.spent) s.spent = add(s.spent, r.spent);
-    s.compactions += r.compactions;
-    if (r.context !== null) {
-      s.context = r.context;
-      s.points.push({ at, context: r.context, compacted: r.compactions > 0, round: r });
-    }
-    sessions.set(key, s);
+    const point = { at, context: r.context, compacted: r.compactions > 0, round: usedRound(r) };
+    const held = context.find((c) => c.line === line && c.number === number);
+    if (held === undefined) context.push({ line, number, points: [point] });
+    else held.points.push(point);
   });
 
-  const tools = new Map<string, ToolRow>();
-  for (const c of calls) {
-    if (c.what.kind !== 'tool') continue;
-    // default: the first call of a tool starts its row.
-    const t = tools.get(c.what.name) ?? { name: c.what.name, calls: 0, ms: 0 };
-    t.calls += 1;
-    // default: a tool call not done yet runs until now.
-    t.ms += Math.max(0, (c.done ?? now) - c.made);
-    tools.set(c.what.name, t);
+  const models: UsagePage['models'] = [];
+  const cells: UsagePage['cells'] = [];
+  for (const r of rounds) {
+    let cell = cells.find((c) => c.cell === r.cell);
+    if (cell === undefined) cells.push((cell = { cell: r.cell, rounds: 0, usdMicros: 0 }));
+    cell.rounds += 1;
+    // default: a round under way has spent nothing the records know yet.
+    cell.usdMicros += r.spent?.usdMicros ?? 0;
+    if (!r.agent || r.spent === null) continue;
+    const ran = r.ran;
+    const same = (a: RanOn | null) =>
+      a === null || ran === null
+        ? a === ran
+        : a.model === ran.model && a.level === ran.level && a.effort === ran.effort;
+    const row = models.find((m) => same(m.ran));
+    if (row === undefined) models.push({ ran: r.ran, spent: r.spent });
+    else row.spent = add(row.spent, r.spent);
   }
 
-  const byCost = <T extends { usdMicros: number }>(rows: T[]) => rows.sort((a, b) => b.usdMicros - a.usdMicros);
-  const modelsByCost = [...models.values()].sort((a, b) => b.spent.usdMicros - a.spent.usdMicros);
-  const ofRounds = rounds.reduce((s, r) => (r.spent ? add(s, r.spent) : s), nothing());
-  // default: `pinged` is absent from an engine that keeps none: nothing was spent.
-  const pinged = page.summary?.pinged ?? nothing();
-  // default: `forked` is absent from an engine that keeps none: nothing was spent.
-  const forked = page.summary?.forked ?? nothing();
+  // Each session of a line, in the order its first round began, why it began: the line's new sessions of an id of their
+  // own, in order; a session lost and begun again, or compacted, goes on as the one it was.
+  const whys = (line: string): SessionWhy[] =>
+    page.steps.flatMap((s) =>
+      s.kind === 'session' && s.line === line && s.why.kind !== 'lost' && s.why.kind !== 'compacted' ? [s.why] : [],
+    );
+  const sessions: UsedSession[] = [];
+  for (const r of rounds) {
+    if (r.session === null) continue;
+    const { line, number } = r.session;
+    let s = sessions.find((x) => x.line === line && x.number === number);
+    if (s === undefined) {
+      // default: a session whose reason the steps do not hold says none.
+      const why = number > 0 ? (whys(line)[number - 1] ?? null) : null;
+      sessions.push((s = { line, number, why, spent: nothing(), context: null, compactions: 0 }));
+    }
+    if (r.spent !== null) s.spent = add(s.spent, r.spent);
+    s.compactions += r.compactions;
+    if (r.context !== null) s.context = r.context;
+  }
+  // default: no place asked for is the latest page.
+  const below = Math.min(asked.before ?? sessions.length, sessions.length);
+  // default: no count asked for is a page's.
+  const first = Math.max(0, below - (asked.count ?? USAGE_SESSIONS));
+
+  const tools: UsagePage['tools'] = [];
+  for (const c of calls) {
+    let t = tools.find((x) => x.name === c.tool);
+    if (t === undefined) tools.push((t = { name: c.tool, calls: 0, ms: 0 }));
+    t.calls += 1;
+    t.ms += c.done - c.made;
+  }
+
+  const ofRounds = rounds.reduce((n, r) => (r.spent === null ? n : add(n, r.spent)), nothing());
+  // default: made-up data that keeps no pings spent nothing on them.
+  const pinged = page.summary.pinged ?? nothing();
+  // default: made-up data that keeps no forks spent nothing on them.
+  const forked = page.summary.forked ?? nothing();
   return {
-    rounds,
+    spent: { ...add(add(ofRounds, pinged), forked), workingMs: ofRounds.workingMs, rounds: ofRounds.rounds },
+    pinged,
+    forked,
+    rounds: rounds.length,
     agentRounds: rounds.filter((r) => r.agent).length,
     sentBack: rounds.filter((r) => r.sentBack).length,
-    spent: { ...add(add(ofRounds, pinged), forked), workingMs: ofRounds.workingMs, rounds: ofRounds.rounds },
     compactions: rounds.reduce((n, r) => n + r.compactions, 0),
     start,
     end,
-    time,
-    spans,
-    models: modelsByCost,
-    cells: byCost([...cells.values()]),
-    sessions: [...sessions.values()],
-    tools: [...tools.values()].sort((a, b) => b.ms - a.ms),
+    underWay: life.model + life.tool + life.engine,
+    models: models.sort((a, b) => b.spent.usdMicros - a.spent.usdMicros),
+    cells: cells.sort((a, b) => b.usdMicros - a.usdMicros),
+    tools: tools.sort((a, b) => b.ms - a.ms),
+    recent: { start: from, end: until, since, time, stretches, rounds: within.length, context },
+    sessions: sessions.slice(first, below).reverse(),
+    sessionCount: sessions.length,
+    earlier: first,
   };
 }

@@ -553,6 +553,7 @@ class History {
         spent: runs.reduce((s, r) => add(s, r.spent), nothing()),
         last: this.steps.length > 0 ? this.time : null,
         bar: barOf(this.steps, this.time),
+        sentBack: runs.reduce((n, r) => n + r.rounds.filter((x) => x.given.kind === 'sentBack').length, 0),
         level: '2',
         cellLevel: agentAt ? '2' : null,
       },

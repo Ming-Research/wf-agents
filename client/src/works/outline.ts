@@ -11,7 +11,7 @@ const NO_LIMITS = { runs: 0, returns: 0, calls: 0 };
 
 /// A cell of the version as a chart's head draws it. A cell the version does not have, or any of a version not kept,
 /// says so for its title, and is taken for an agent's where a try of its rounds was recorded, in the line of the session
-/// the first such round ran in, as the work's usage takes it (`used.ts`).
+/// the first such round ran in, as the engine's usage takes it (`crates/web/src/usage.rs`).
 function cellOf(c: OutlineCell, page: Pick<WorkPage, 'outline' | 'steps'>): Cell {
   const known = c.title !== null;
   const tried = page.steps

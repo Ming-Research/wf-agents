@@ -4283,7 +4283,7 @@ fn version_at(blocks: &Versions, block: &BlockId, at: Seq) -> Result<usize, Brok
 }
 
 /// The rounds that missed their session's prompt cache of these runs of a work, each given with how many rounds it has.
-type MissesOf<'d> = dyn Fn(&[(RunId, usize)]) -> Vec<driver::cache::Miss> + 'd;
+pub(crate) type MissesOf<'d> = dyn Fn(&[(RunId, usize)]) -> Vec<driver::cache::Miss> + 'd;
 
 /// The part of the work's history the cut asks for: every step of the work, or, of those before a place or of all, the
 /// latest [`RUNS`] runs and every other step from the oldest of them on, at most [`STEPS`] steps, so that a part may
@@ -4291,7 +4291,7 @@ type MissesOf<'d> = dyn Fn(&[(RunId, usize)]) -> Vec<driver::cache::Miss> + 'd;
 /// from before them, at its place; with what comes before the part, where anything does. A write from outside the work
 /// is no step. The records are read once to place each step, and only the steps of the part are worked out, its runs
 /// in detail, the misses of their rounds as `misses` gives them for each run and its number of rounds.
-fn history(
+pub(crate) fn history(
     kept: Kept<'_>,
     blocks: &Versions,
     cut: Cut,
@@ -6897,7 +6897,7 @@ pub(crate) mod tests {
     }
 
     /// A flow none of whose cells ends a work, as none of a project's architect's does: a writer alone.
-    fn endless() -> flow::Compiled {
+    pub(crate) fn endless() -> flow::Compiled {
         let text = r#"
             name = "endless"
             order = ["write"]

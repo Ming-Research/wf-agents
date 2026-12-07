@@ -43,6 +43,8 @@ import type {
   TalkAsked,
   TalkPage,
   ToldPage,
+  UsageAsked,
+  UsagePage,
   VersionPage,
   VersionsPart,
   WordsAsked,
@@ -79,6 +81,9 @@ export interface Source {
   /// A page of the record of the work's item, the latest entries made before the time asked for, as the engine gives it.
   /// Absent from a source that gives no record, whose reader says so.
   loadRecord?(work: number, asked?: RecordAsked): Promise<RecordPart>;
+  /// What the work used, as the engine works it out, with a page of its sessions. Absent from a source that gives no
+  /// usage, whose reader says so.
+  loadUsage?(work: number, asked?: UsageAsked): Promise<UsagePage>;
   loadSystem(work: number, line: string, session: number): Promise<SystemPage>;
   loadHalt(work: number, call: number): Promise<HaltPage>;
   /// What the owner does to a work: words said answer with the cell the engine gave them to, every other act with
@@ -112,6 +117,7 @@ export const INTERFACE: Source = {
   loadChanges: api.loadChanges,
   loadDiff: api.loadDiff,
   loadRecord: api.loadRecord,
+  loadUsage: api.loadUsage,
   loadSystem: api.loadSystem,
   loadHalt: api.loadHalt,
   act: api.act,
@@ -165,6 +171,7 @@ export const fixturesOf = (projects: number | null, states = false): Source => {
       // default: a version the made-up work holds no content of holds nothing.
       return wordsPartOf(versions, (n) => contents.get(n) ?? '', asked);
     },
+    loadUsage: async (work, asked) => (await import('./used')).usagePageOf(await made.loadWork(work), Date.now(), asked),
   };
 };
 

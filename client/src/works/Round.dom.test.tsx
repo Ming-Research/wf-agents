@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { REOPEN_MS } from '../changes';
-import type { Done, Following, WorkPage } from '../works-api';
+import { type Done, type Following, type UsageAsked, type UsagePage, USAGE_SESSIONS, type WorkPage } from '../works-api';
 import {
   fixtureHalt,
   fixtureCopies,
@@ -21,6 +21,7 @@ import {
   fixtureWork,
 } from './fixtures';
 import { type Source, SourceContext } from './source';
+import { usagePageOf } from './used';
 import { WorkScreen } from './WorkView';
 
 let unmounts: (() => void)[] = [];
@@ -57,6 +58,7 @@ function sourceOf(over: Partial<Source> = {}): Source & { reads: { doing: number
       return fixtureSystem(n, line, session);
     },
     loadHalt: async (n, call) => fixtureHalt(n, call),
+    loadUsage: async (n, asked) => usagePageOf(fixtureWork(n), Date.now(), asked),
     loadTalk: async (item) => fixtureTalk(item),
     sayInTalk: () => Promise.reject(new Error('not said here')),
     act: async () => null,
@@ -328,7 +330,8 @@ describe('what a work used', () => {
   it('lists its forks after its totals where it asked any, and no line where it asked none', async () => {
     const labels = async (forked: WorkPage['summary']['forked']) => {
       const page = fixtureWork(41);
-      const drawn = drawWork({ ...page, summary: { ...page.summary, forked } }, sourceOf());
+      const forking = { ...page, summary: { ...page.summary, forked } };
+      const drawn = drawWork(forking, sourceOf({ loadUsage: async (_, asked) => usagePageOf(forking, Date.now(), asked) }));
       await settle();
       const window = drawn.querySelector('aside') as HTMLElement;
       await click(button(window, 'Usage'));
@@ -359,5 +362,50 @@ describe('what a work used', () => {
       'output_tokens',
       'cached_tokens / (input_tokens + cache_written_tokens + cached_tokens)',
     ]);
+  });
+
+  // The engine says where the time and the context of a work that never ends begin, and the tab says the span; its
+  // sessions are read ten at a time, the latest first, and the earlier a press away until the first, the fold counting
+  // them all. Fails where the tab says nothing of a span shorter than the work's life, or where a press reads a page
+  // twice, skips one or loses the sessions held.
+  it('says the span a work that never ends is drawn over, and reads its sessions ten at a time', async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const asked: UsageAsked[] = [];
+    const base = usagePageOf(fixtureWork(41), Date.now());
+    const loadUsage = async (_: number, a: UsageAsked = {}): Promise<UsagePage> => {
+      asked.push(a);
+      const below = a.before ?? 25;
+      const from = Math.max(0, below - (a.count ?? USAGE_SESSIONS));
+      const sessions = Array.from({ length: below - from }, (_, i) => ({
+        line: 'engineer',
+        number: below - 1 - i,
+        why: null,
+        spent: base.spent,
+        context: null,
+        compactions: 0,
+      }));
+      const recent = { ...base.recent, since: base.recent.end - 7 * DAY };
+      return { ...base, recent, sessions, sessionCount: 25, earlier: from };
+    };
+    const drawn = drawWork(fixtureWork(41), sourceOf({ loadUsage }));
+    await settle();
+    const window = drawn.querySelector('aside') as HTMLElement;
+    await click(button(window, 'Usage'));
+    const panel = window.querySelector('.drawer-body') as HTMLElement;
+    const time = [...panel.querySelectorAll('section.cw-fold')][0];
+    expect(time.textContent).toContain('The latest 7 days, from ');
+    const fold = [...panel.querySelectorAll('section.cw-fold')][3];
+    expect(fold.querySelector('.cw-fold-count')?.textContent).toBe('25');
+    const numbers = () =>
+      [...fold.querySelectorAll('li.list-row > span:nth-child(2) > span:last-child')].map((n) => Number(n.textContent));
+    const down = (from: number, to: number) => Array.from({ length: from - to + 1 }, (_, i) => from - i);
+    expect(numbers()).toEqual(down(24, 15));
+    expect(fold.textContent).toContain('Context after each round of the latest 7 days');
+    await click(button(fold, 'Show 10 earlier'));
+    expect(numbers()).toEqual(down(24, 5));
+    await click(button(fold, 'Show 5 earlier'));
+    expect(numbers()).toEqual(down(24, 0));
+    expect(fold.querySelector('.cw-earlier-rows')).toBeNull();
+    expect(asked).toEqual([{ count: 10 }, { before: 15, count: 10 }, { before: 5, count: 10 }]);
   });
 });
