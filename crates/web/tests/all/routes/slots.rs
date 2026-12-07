@@ -61,7 +61,7 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
         file,
         read: Box::new(read),
         running: read(FILE).unwrap(),
-        declarations: Default::default(),
+        declarations: Box::new(Default::default),
         git: Box::new(|_, _| Err("git is not used here".to_string())),
         priced: Vec::new(),
     };

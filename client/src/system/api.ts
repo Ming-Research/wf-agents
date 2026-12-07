@@ -585,9 +585,10 @@ export interface ProjectSettings {
   declaration: DeclarationRead;
 }
 
-/// What the engine holds of a project's declaration, which it reads from the project's main only as it starts: the
-/// declaration as it read it, where, as `<main>:wf-agents.toml`, and its tables as it writes them; or why it holds the
-/// project, whose works pause, in its words; or none, the file not naming the project as the engine started.
+/// What the engine holds of a project's declaration, which it reads from the project's main as it starts and again as
+/// main moves: the declaration it went on with, where, as `<main>:wf-agents.toml`, and its tables as it writes them; or
+/// why it holds the project, whose works pause, in its words; or none, the file not naming the project as the engine
+/// started.
 export type DeclarationRead =
   | { kind: 'read'; at: string; tables: SettingsTable[] }
   | { kind: 'held'; why: string }

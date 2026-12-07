@@ -141,6 +141,7 @@ use crate::cli::{self, Calls, Compacted, InSession, Words};
 use crate::commit_lines::{self, Whose};
 use crate::guard::{Crossing, Guard};
 use crate::held::{Failing, Held, Stop};
+use crate::live::Swap;
 use crate::permissions::{self, Permissions, Told as _};
 use crate::process::{self, Ran};
 use crate::programs::{Git, Purpose};
@@ -215,7 +216,7 @@ async fn entries_given(
     number: usize,
     cell: &flow::CellSpec,
     dir: &Path,
-    of: &Of,
+    of: &Frozen,
 ) -> Result<BTreeMap<(BlockId, Seq), String>, String> {
     let mut given = BTreeMap::new();
     let naming: Vec<&BlockId> = (cell.given.iter().map(|g| &g.block))
@@ -242,7 +243,15 @@ async fn entries_given(
         let Some((at, names)) = latest(block) else {
             continue;
         };
-        let text = crate::tree::entries(dir, &of.project.tree, format, commit.as_deref(), names, words).await?;
+        let text = crate::tree::entries(
+            dir,
+            &of.declared().declaration.tree,
+            format,
+            commit.as_deref(),
+            names,
+            words,
+        )
+        .await?;
         given.insert((block.clone(), at), text);
     }
     Ok(given)
@@ -279,18 +288,53 @@ fn results_given(
     (given, marked)
 }
 
+/// What a project's declaration gives the rounds of its works, as one reading of it: a round takes the reading that is
+/// current as it begins and keeps it to its end.
+pub struct OfDeclaration {
+    /// The project's declaration, `wf-agents.toml` on its main, which the system prompts and the permissions are made
+    /// from.
+    pub declaration: Declaration,
+    /// What the engine puts into the texts its agents are sent: the settings they name, with their values, and the
+    /// places it fills alike for every line.
+    pub filling: system::Filling,
+    /// What says whether the engine can use a declaration a work's change leaves; none where it was not told.
+    pub judging: Option<crate::refresh::Judging>,
+}
+
+impl OfDeclaration {
+    /// What these settings and the files beside the flows make of a declaration for the rounds.
+    pub fn of(settings: &Settings, beside: &Beside, declaration: Declaration) -> OfDeclaration {
+        let filling = system::filling(settings, beside, &declaration);
+        OfDeclaration {
+            declaration,
+            filling,
+            judging: None,
+        }
+    }
+}
+
+/// What one round is run with: the project's [`Of`] as it stood as the round began, holding the reading of its declaration
+/// that was current then, whatever a refresh of the declaration gives after. Only [`Of::frozen`] makes one, and what a
+/// round does with the declaration takes this type, so that a round cannot be run on the cells a refresh replaces: the
+/// compiler refuses it.
+pub(crate) struct Frozen(Of);
+
+impl std::ops::Deref for Frozen {
+    type Target = Of;
+
+    fn deref(&self) -> &Of {
+        &self.0
+    }
+}
+
 /// What the rounds of the works of a project's items are run with.
 pub struct Of {
     /// The project's settings.
     project: Project,
     /// What is written beside the flows, which the form and the system prompts are made from.
-    beside: Beside,
-    /// The project's declaration, `wf-agents.toml` on its main, which the system prompts and the permissions are made
-    /// from.
-    declaration: Declaration,
-    /// What the engine puts into the texts its agents are sent: the settings they name, with their values, and the
-    /// places it fills alike for every line.
-    filling: system::Filling,
+    beside: Arc<Beside>,
+    /// What the project's declaration gives the rounds, which a refresh of the declaration replaces.
+    declared: Arc<Swap<OfDeclaration>>,
     /// The reference that holds the head of the project's main as its host last gave it, which a run that takes main
     /// in takes in.
     main: String,
@@ -301,14 +345,34 @@ impl Of {
     /// the flows, its declaration, and the reference of its repository that holds main's head as its host last gave
     /// it.
     pub fn new(settings: &Settings, project: Project, beside: Beside, declaration: Declaration, main: String) -> Of {
-        let filling = system::filling(settings, &beside, &declaration);
+        let declared = Swap::new(OfDeclaration::of(settings, &beside, declaration));
+        Of::sharing(project, beside, declared, main)
+    }
+
+    /// As [`Of::new`], reading the declaration from a cell the project's refresh of its declaration replaces.
+    pub fn sharing(project: Project, beside: Beside, declared: Arc<Swap<OfDeclaration>>, main: String) -> Of {
         Of {
             project,
-            beside,
-            declaration,
-            filling,
+            beside: Arc::new(beside),
+            declared,
             main,
         }
+    }
+
+    /// These rounds' project as it is now, with the reading of its declaration that is current held: what a round takes
+    /// as it begins, so that it is run from its start to its end with one reading, whatever a refresh gives after.
+    pub(crate) fn frozen(&self) -> Frozen {
+        Frozen(Of {
+            project: self.project.clone(),
+            beside: self.beside.clone(),
+            declared: Swap::pinned(self.declared()),
+            main: self.main.clone(),
+        })
+    }
+
+    /// What the declaration gives the rounds now.
+    pub(crate) fn declared(&self) -> Arc<OfDeclaration> {
+        self.declared.get()
     }
 
     /// What a new session of the cell's line begins with: its system prompt, which tells the line what `permissions`
@@ -327,17 +391,18 @@ impl Of {
         match what {
             system::Begun::System => {
                 let read = |path: &str| system::read_within(dir, path);
-                let tests = cell.tests_only.then(|| tests_only::paths(&self.declaration));
+                let declared = self.declared();
+                let tests = cell.tests_only.then(|| tests_only::paths(&declared.declaration));
                 let your_line = permissions.told(
                     &self.beside.your_line,
-                    &self.declaration.protected,
+                    &declared.declaration.protected,
                     tests,
-                    self.declaration.expected(),
+                    declared.declaration.expected(),
                 );
                 system::of_line(
                     &self.beside,
-                    &self.declaration,
-                    &self.filling,
+                    &declared.declaration,
+                    &declared.filling,
                     flow,
                     cell,
                     &your_line,
@@ -652,7 +717,7 @@ impl Inner {
 
     /// What the program is let run for a round of the cell, of the project.
     fn permissions(&self, of: &Of, cell: &flow::CellSpec, worktree: &Path) -> Permissions {
-        let refused = permissions::refused_commands(&of.beside, &of.declaration, &self.commands());
+        let refused = permissions::refused_commands(&of.beside, &of.declared().declaration, &self.commands());
         Permissions::of(
             cell.reads_only,
             &of.beside.allowed.may,
@@ -718,11 +783,13 @@ impl Inner {
             }) => return Ok(failed),
             left => left,
         };
-        // The project of the work's item, whose repository and declaration the round is run with.
-        let of = match crate::projects::of(&self.projects, &round.item) {
-            Ok(of) => of,
+        // The project of the work's item, whose repository and declaration the round is run with: the reading of the
+        // declaration current as the round begins, which it keeps to its end.
+        let frozen = match crate::projects::of(&self.projects, &round.item) {
+            Ok(of) => of.frozen(),
             Err(why) => return failed_before(left, why),
         };
+        let of = &frozen;
         // A round given anew runs on what the settings give its item's level and its cell, and is given the token of
         // the account it was handed out with, which every try of it is given, taken before anything changes the
         // worktree or the branch: one that cannot be given, as with no account in use, fails the round as a command line
@@ -779,7 +846,7 @@ impl Inner {
         // The branch may have new data where the round took main in, which only the run's first round does: a later
         // round of the run would find what an earlier one committed, which is that run's.
         let read_with = branch::Reading {
-            tree: of.project.tree.clone(),
+            tree: of.declared().declaration.tree.clone(),
             main: of.main.clone(),
         };
         let mut looking = branch::Looking::of(flow, work, read_with.clone(), Some(round.run));
@@ -895,6 +962,7 @@ impl Inner {
                 // and where each cut put what it added.
                 let (cut, added) = results_given(flow, work, &round.cell, &of.beside.tools);
                 given_as.extend(cut);
+                let declared = of.declared();
                 let carried = context::Carried {
                     about,
                     main: told.as_ref(),
@@ -902,7 +970,7 @@ impl Inner {
                     changes: &changes,
                     given_as: &given_as,
                     added: &added,
-                    named: &of.filling.named,
+                    named: &declared.filling.named,
                     results: &results,
                 };
                 let enter = |anew| context::enter(flow, &of.beside, work, round.run, round.number, &carried, anew);
@@ -1291,7 +1359,7 @@ impl Inner {
                 self.programs.in_use().as_ref(),
                 &self.data,
                 crate::programs::engine().iter().cloned(),
-                &of.declaration.environment,
+                &of.declared().declaration.environment,
                 &of.beside.refused.environment,
                 credential,
             ))
@@ -2084,7 +2152,7 @@ impl Inner {
                 // cannot be read.
                 .map_err(|e| NoLine::System(format!("{}: {e}", at.file_name().unwrap_or_default().to_string_lossy())))
         };
-        let refused = permissions::refused_commands(&of.beside, &of.declaration, &self.commands());
+        let refused = permissions::refused_commands(&of.beside, &of.declared().declaration, &self.commands());
         let worktree = git::place(&self.data, &git::tag(&self.installation), number).dir;
         Ok(SessionLine {
             id: self.session_id(
@@ -2850,7 +2918,7 @@ async fn kept_start(
 /// project protects, and each file of its expected values, where it does the cell's work. Why where a look could not be
 /// made, which fails the round.
 pub(crate) async fn looks_at_the_end(
-    of: &Of,
+    of: &Frozen,
     place: &git::Place,
     (flow, cell, kept): (&flow::Compiled, &flow::CellSpec, &Work),
     came: &mut Came,
@@ -2860,9 +2928,10 @@ pub(crate) async fn looks_at_the_end(
     // The look at the protected paths, where the line may change the work and the project protects a path, the look at
     // the project's expected values, and the look at the design tree's forms take the work's change from where the
     // branch left main, read once for all.
-    let paths = &of.declaration.protected.paths;
+    let declared = of.declared();
+    let paths = &declared.declaration.protected.paths;
     let protecting = !cell.reads_only && !paths.is_empty();
-    let expected_paths = of.declaration.expected();
+    let expected_paths = declared.declaration.expected();
     let expecting = !cell.reads_only && !expected_paths.is_empty();
     let forming = !cell.reads_only && !cell.tests_only && came.asks.is_empty();
     let unread = |why: String| format!("the change under the protected paths could not be looked at: {why}");
@@ -2875,7 +2944,9 @@ pub(crate) async fn looks_at_the_end(
     };
     if !cell.reads_only {
         let words = &of.beside.asks.protected;
-        let looked = (protected::look(place, base.as_deref(), paths, words, kept, given).await).map_err(unread)?;
+        let judging = declared.judging.clone();
+        let looked = (protected::look(place, base.as_deref(), (paths, judging.as_ref()), words, kept, given).await)
+            .map_err(unread)?;
         came.engine.extend(looked.asks);
         let unexplained = looked.unexplained.into_iter().map(|path| Unmet::Unexplained { path });
         came.found.extend(unexplained);
@@ -2890,7 +2961,7 @@ pub(crate) async fn looks_at_the_end(
         .filter(|h| (flow.blocks.get(&h.block)).is_some_and(|b| b.names_tree_entries))
         .map(|h| (h.block.clone(), h.content.clone()))
         .collect();
-    let (tree, head) = (of.project.tree.as_str(), place.reference());
+    let (tree, head) = (declared.declaration.tree.as_str(), place.reference());
     for (block, names) in &naming {
         let lines = crate::tree::unknown(&place.dir, tree, &of.beside.acts.tree.format, &head, names).await?;
         (came.found).extend(lines.into_iter().map(|line| Unmet::NotAnEntry {
@@ -2911,7 +2982,7 @@ pub(crate) async fn looks_at_the_end(
     // Every return of a line that changes only the project's tests is held to what its run changed, one that asks for
     // calls as well: taken, it ends the run, and the run entered for the results begins on the head it left.
     if cell.tests_only {
-        let tests = tests_only::paths(&of.declaration);
+        let tests = tests_only::paths(&declared.declaration);
         let outside = tests_only::outside_in_run(&of.project, place, &of.main, counted, ended, tests).await?;
         (came.found).extend(outside.into_iter().map(|path| Unmet::NotATest { path }));
     }
@@ -4088,6 +4159,23 @@ mod tests {
         (of, flow)
     }
 
+    // A round takes the reading of the project's declaration that is current as it begins and keeps it to its end, whatever
+    // a refresh of the declaration gives after; the next round takes the new one. Fails where the view a round is given
+    // follows the cell. Milliseconds alone; the one test of what `Of::frozen` holds.
+    #[test]
+    fn a_round_keeps_the_reading_of_the_declaration_it_began_with_and_the_next_takes_the_new_one() {
+        let repo = crate::git::tests::Repo::new("true");
+        let (of, _) = of_repo(&repo);
+        let settings = Settings::read(include_str!("../install.sample.toml"), &programs()).expect("the sample reads");
+        let round = of.frozen();
+        let mut later = declared(&of.beside);
+        later.tree = "docs/".to_string();
+        of.declared.set(OfDeclaration::of(&settings, &of.beside, later));
+        assert_eq!(round.declared().declaration.tree, "design/");
+        assert_eq!(of.declared().declaration.tree, "docs/");
+        assert_eq!(of.frozen().declared().declaration.tree, "docs/");
+    }
+
     /// A teller whose loop is not listened to.
     fn teller() -> Teller {
         let (to, _) = tokio::sync::mpsc::unbounded_channel();
@@ -4259,7 +4347,7 @@ mod tests {
         );
         let (of, flow) = of_repo(&repo);
         let reading = branch::Reading {
-            tree: of.project.tree.clone(),
+            tree: of.declared().declaration.tree.clone(),
             main: of.main.clone(),
         };
         let mut looking = branch::Looking::of(&flow, &Work::default(), reading, None);
@@ -4297,7 +4385,7 @@ mod tests {
             .expect("it was kept");
         assert!(!refused_now, "a take-in read back looked at no configuration now");
         let reading = branch::Reading {
-            tree: of.project.tree.clone(),
+            tree: of.declared().declaration.tree.clone(),
             main: of.main.clone(),
         };
         let mut looking = branch::Looking::of(&flow, &Work::default(), reading, None);
@@ -4323,7 +4411,7 @@ mod tests {
             .expect("the flow has a cell that writes")
             .clone();
         let reading = branch::Reading {
-            tree: of.project.tree.clone(),
+            tree: of.declared().declaration.tree.clone(),
             main: of.main.clone(),
         };
         let kept = Work::default();
@@ -4332,7 +4420,7 @@ mod tests {
         let end = async {
             read_at_the_end(&of.project, &place, &mut looking, false, &teller()).await?;
             looks_at_the_end(
-                &of,
+                &of.frozen(),
                 &place,
                 (&flow, &cell, &kept),
                 &mut came,
@@ -4345,6 +4433,73 @@ mod tests {
         ended.expect("the round's end looks");
         assert!(came.found.is_empty(), "{came:?}");
         crate::git::tests::starts::made(&starts, &[("git read", 15), ("git change", 1)]);
+    }
+
+    // A round's end that finds the work's change to the project's declaration one the engine that is running cannot use
+    // asks the owner about the file, with why beside the file's change, in the engine's words, where the round is run with
+    // a reading of the declaration that holds the judge the project's refresh gives; and asks the same question without
+    // the note where it holds none. Fails where the round's end gives the look at the protected paths no judge. Well under
+    // a second alone; the one test of the round's end taking the judge from the reading it was run with.
+    #[tokio::test]
+    async fn a_rounds_end_asks_the_owner_of_a_change_to_the_declaration_the_running_engine_cannot_use_with_why() {
+        use crate::git::tests::{Repo, commit};
+        let repo = Repo::new("true");
+        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main").await;
+        let place = started.expect("the work starts").place;
+        let (of, flow) = of_repo(&repo);
+        let settings = Settings::read(include_str!("../install.sample.toml"), &programs()).expect("the sample reads");
+        let given = |judging| OfDeclaration {
+            judging,
+            ..OfDeclaration::of(&settings, &of.beside, declared(&of.beside))
+        };
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let good = std::fs::read_to_string(root.join(flow::agents::DECLARATION)).expect("the declaration is read");
+        commit(
+            &place.dir,
+            flow::agents::DECLARATION,
+            &format!("{good}\n[nonsense]\nkey = 1\n"),
+        );
+        let cell = (flow.cells.iter())
+            .find(|c| !c.reads_only && !c.tests_only)
+            .expect("the flow has a cell that writes")
+            .clone();
+        let reasons = BTreeMap::from([(flow::agents::DECLARATION.to_string(), "A table.".to_string())]);
+        let kept = Work::default();
+        let asked = async |of: &Frozen| {
+            let mut came = Came::default();
+            let ends = (&tests_only::Counted::default(), None);
+            let looked = looks_at_the_end(
+                of,
+                &place,
+                (&flow, &cell, &kept),
+                &mut came,
+                (Some(&reasons), None),
+                ends,
+            );
+            looked.await.expect("the round's end looks");
+            match came.engine.as_slice() {
+                [work::Question::Asked { ask, .. }] => ask.clone(),
+                other => panic!("one question is asked: {other:?}"),
+            }
+        };
+        let lead = of
+            .beside
+            .asks
+            .protected
+            .declaration_unusable
+            .split("{why}")
+            .next()
+            .unwrap()
+            .to_string();
+        assert!(!lead.is_empty());
+        // A reading that holds the judge: the question has the note, with why.
+        of.declared.set(given(Some(crate::refresh::judging_for(&repo.project))));
+        let ask = asked(&of.frozen()).await;
+        assert!(ask.contains(&lead) && ask.contains("nonsense"), "{ask}");
+        // The same change under a reading that holds none is asked without it.
+        of.declared.set(given(None));
+        let ask = asked(&of.frozen()).await;
+        assert!(!ask.contains(&lead), "{ask}");
     }
 
     // A round's end of a line that may change the work names each commit of the branch that main does not hold and that
@@ -4373,7 +4528,8 @@ mod tests {
         let kept = Work::default();
         let found = async |cell: &flow::CellSpec, mut came: Came| {
             let ends = (&tests_only::Counted::default(), None);
-            let looked = looks_at_the_end(&of, &place, (&flow, cell, &kept), &mut came, (None, None), ends).await;
+            let frozen = of.frozen();
+            let looked = looks_at_the_end(&frozen, &place, (&flow, cell, &kept), &mut came, (None, None), ends).await;
             looked.expect("the round's end looks");
             came.found
         };
@@ -4457,7 +4613,8 @@ mod tests {
             };
             let given = given.map(said);
             let mut came = Came::asks(asks);
-            let at = (self.base.as_str(), self.of.declaration.expected());
+            let declared = self.of.declared();
+            let at = (self.base.as_str(), declared.declaration.expected());
             let flow = (&self.flow, kept);
             let looked = look_at_the_expected(&self.place, flow, &mut came, given.as_ref(), at).await;
             looked.expect("the look is made");

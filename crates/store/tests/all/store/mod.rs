@@ -6,6 +6,7 @@ mod actors;
 mod bridge_and_refusals;
 mod cache_written;
 mod changes;
+mod declarations;
 mod diverged;
 mod everything;
 mod halted;

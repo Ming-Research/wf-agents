@@ -129,7 +129,7 @@ async fn two_declared_workflows_are_each_read_once_in_a_reading_and_each_as_its_
         Some(("test-results", junit())),
     );
     let clock: Arc<dyn Clock> = Arc::new(TokioClock::new(Time(NIGHT)));
-    let nightly = GitHub::nightly(&hub.host, "wf", clock, NIGHTLY_EVERY).expect("it declares some");
+    let nightly = GitHub::nightly(&hub.host, "wf", clock, NIGHTLY_EVERY);
     let (said, mut readings) = unbounded_channel::<NightlyRead>();
     let running = tokio::spawn(nightly.run(move |read| {
         let _ = said.send(read);

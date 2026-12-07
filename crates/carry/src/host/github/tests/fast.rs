@@ -1671,6 +1671,59 @@ async fn a_measurement_the_project_cannot_run_is_refused_before_anything_is_push
     assert!(hub.trials().is_empty());
 }
 
+// A refusal that comes of the project's declaration says which reading of the declaration the engine made it from: the
+// commit of main and when it was read, and, where main holds a newer one the engine cannot use, which commit and why; a
+// host that holds no reading says the refusal as it is. A refusal that is not of the declaration says no reading.
+// Milliseconds alone; the one test of the words that name the reading, with the fault the item's own request met: a
+// measurement named that the reading the engine goes on with does not declare.
+#[tokio::test]
+async fn a_refusal_that_comes_of_the_declaration_says_which_reading_it_was_made_from_and_which_newer_one_it_cannot_use()
+{
+    use crate::host::github::{Behind, Given, Read};
+    let hub = Hub::new();
+    hub.committed().await;
+    let refused = "Nothing was run: the project declares no measurement, so none can be named. Nothing was pushed.";
+    let named = Named {
+        tests: vec!["tools::tests::a".to_string()],
+        ..measured(&["compare"])
+    };
+    assert_eq!(hub.named_check(&named).await.unwrap().expect("said"), refused);
+    let cell = hub.host.given_cell();
+    let read_at = |behind: Option<Behind>| Given {
+        read: Some(Read {
+            commit: "1111111".to_string(),
+            at: "2026-12-06 11:00:00".to_string(),
+            behind,
+        }),
+        ..(*cell.get()).clone()
+    };
+    cell.set(read_at(None));
+    let said = hub.named_check(&named).await.unwrap().expect("said");
+    assert_eq!(
+        said,
+        format!(
+            "{refused}\nThe engine read the project's declaration at the commit 1111111 of main, at 2026-12-06 11:00:00."
+        )
+    );
+    cell.set(read_at(Some(Behind {
+        commit: "2222222".to_string(),
+        why: "unknown key `nonsense`.".to_string(),
+    })));
+    let said = hub.named_check(&named).await.unwrap().expect("said");
+    assert_eq!(
+        said,
+        format!(
+            "{refused}\nThe engine read the project's declaration at the commit 1111111 of main, at 2026-12-06 11:00:00.\n\
+             Main holds a newer declaration, at the commit 2222222, which this engine cannot use: unknown key \
+             `nonsense`. Start the engine again, on a program that reads it, to use it."
+        )
+    );
+    // A request that is refused for something else says no reading.
+    let said = hub.named_check(&Named::default()).await.unwrap().expect("said");
+    assert!(!said.contains("2222222") && !said.contains("1111111"), "{said}");
+    assert!(hub.github().asked().is_empty(), "nothing was pushed or asked");
+}
+
 // A measurement's run is waited for as long as its own declaration says, not as long as the fast workflow's: one that
 // goes on past it is cancelled, and said so, with no metric given, and so is one a person cancels. The wait passes on
 // the stopped clock; the one test of the limit of a measurement's run and of one cancelled.
@@ -2026,11 +2079,12 @@ async fn the_check_gives_the_full_workflows_the_works_number_where_the_declarati
 #[test]
 fn a_call_has_its_projects_budget_or_else_the_tools_and_a_round_of_the_check_has_none() {
     let hub = Hub::new();
-    assert_eq!(hub.host.budget(hub.call()), Ok(Some(600)), "run_tests.toml's 10m");
-    assert_eq!(hub.host.budget(hub.round()), Ok(None));
+    let budget = |hub: &Hub, asking: Asking| hub.host.budget(&hub.host.given(), asking);
+    assert_eq!(budget(&hub, hub.call()), Ok(Some(600)), "run_tests.toml's 10m");
+    assert_eq!(budget(&hub, hub.round()), Ok(None));
     let hub = hub.with(|config| config.ci.as_mut().expect("a declaration").fast.budget = Some("90s".to_string()));
-    assert_eq!(hub.host.budget(hub.call()), Ok(Some(90)));
-    assert_eq!(hub.host.budget(hub.round()), Ok(None));
+    assert_eq!(budget(&hub, hub.call()), Ok(Some(90)));
+    assert_eq!(budget(&hub, hub.round()), Ok(None));
 }
 
 // A request is refused where the medians of its tests' times in earlier fast runs, one alone or together, are over the
@@ -2565,4 +2619,31 @@ fn the_work_a_merge_names_is_read_from_the_last_line_of_its_message() {
     assert_eq!(work_line("Item: 36\nWork: Wnone"), None);
     assert_eq!(work_line("A commit of the owner's"), None);
     assert_eq!(work_line(""), None);
+}
+
+// What is done once a reading of the declaration has replaced what the host goes on with: the machines the new
+// declaration names are told that the project measures there, once however often it is read. Fails where it does
+// nothing, or lists the project again each time. Milliseconds alone; the one test of that closure, which the engine gives
+// the refresh of each project on GitHub.
+#[tokio::test]
+async fn a_declaration_read_again_that_names_a_machine_has_the_project_listed_there_once() {
+    let hub = Hub::new();
+    let machines = hub.host.config.machines.clone();
+    GitHub::share_machines(&hub.host);
+    let reshare = GitHub::resharing(&hub.host);
+    assert_eq!(machines.sharing("newbox"), 0);
+    let mut given = (*hub.host.given()).clone();
+    given
+        .ci
+        .as_mut()
+        .expect("workflows")
+        .fast
+        .runners
+        .push("newbox".to_string());
+    hub.host.given.set(given);
+    assert_eq!(machines.sharing("newbox"), 0, "the host's own reading tells no machine");
+    reshare();
+    assert_eq!(machines.sharing("newbox"), 1);
+    reshare();
+    assert_eq!(machines.sharing("newbox"), 1);
 }

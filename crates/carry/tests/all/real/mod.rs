@@ -1232,7 +1232,6 @@ fn project(repo: &Path) -> Project {
         github: None,
         commits: Default::default(),
         identity: tester(),
-        tree: "design/".to_string(),
     }
 }
 

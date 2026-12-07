@@ -313,10 +313,6 @@ pub struct Project {
     /// as the carriers are made (`carry::carry`).
     #[serde(skip)]
     pub identity: Identity,
-    /// The directory of the repository that holds the project's design tree: not in the settings, but in the
-    /// project's declaration, `wf-agents.toml` on its main, put here as the carriers are made.
-    #[serde(skip)]
-    pub tree: String,
 }
 
 /// The project's repository on GitHub: the works' branches are pushed there, checked by its CI, which the engine runs
@@ -492,7 +488,7 @@ impl Agents {
         }
         // What every agent is refused, and the heavy commands of each project's declaration, are checked as the
         // engine starts, beside the flows and the declarations it reads (`permissions::faults`,
-        // `permissions::heavy_faults`).
+        // `permissions::heavy_faults`), and the heavy commands again for each declaration it reads after main moves.
         wrong
     }
 }

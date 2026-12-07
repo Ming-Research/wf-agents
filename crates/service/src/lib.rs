@@ -221,8 +221,11 @@ pub enum Message {
         project: String,
         read: Result<Option<driver::main_line::Read>, String>,
     },
-    /// The nightly workflows a project's declaration names, as the engine starts.
+    /// The nightly workflows a project's declaration names, as the engine starts and as a declaration it reads again
+    /// changes them.
     NightlyDeclared { project: String, workflows: Vec<String> },
+    /// The engine read a project's declaration, as it started or after main moved.
+    DeclarationRead { read: store::DeclarationReading },
     /// The owner pauses every work going on in one batch (`pause`), or lets on every work paused in a batch.
     Together {
         pause: bool,
@@ -509,6 +512,37 @@ impl Inbox {
     /// The next thing to take, once it has come.
     pub async fn recv(&mut self) -> Option<Message> {
         self.0.recv().await
+    }
+}
+
+/// What whoever watches a project's main and reads its declaration tells the loop: [`Handle`] does, and a test of what is
+/// told is given what records it.
+pub trait ToTheLoop: Send + Sync + 'static {
+    /// The engine read the project's declaration, for the loop to keep.
+    fn declaration_read(&self, read: store::DeclarationReading);
+    /// The nightly workflows the project's declaration names now.
+    fn nightly_declared(&self, project: &str, workflows: Vec<String>);
+    /// What the project's main says now, as the source [`driver::MAIN`].
+    fn main_said(&self, project: &str, content: &str);
+    /// The watch could not read the head of the project's main.
+    fn main_unreadable(&self, project: &str, why: &str);
+}
+
+impl ToTheLoop for Handle {
+    fn declaration_read(&self, read: store::DeclarationReading) {
+        Handle::declaration_read(self, read);
+    }
+
+    fn nightly_declared(&self, project: &str, workflows: Vec<String>) {
+        Handle::nightly_declared(self, project, workflows);
+    }
+
+    fn main_said(&self, project: &str, content: &str) {
+        self.outside(project, driver::MAIN, content);
+    }
+
+    fn main_unreadable(&self, project: &str, why: &str) {
+        Handle::main_unreadable(self, project, why);
     }
 }
 
@@ -838,6 +872,14 @@ impl Service {
                     .map_err(Fault::Driver)?;
                 // The observations changed, which whoever listens is told as with any the engine adds.
                 self.observed |= said > 0;
+            }
+            Message::DeclarationRead { read } => {
+                let now = self.now()?;
+                let said = (self.driver)
+                    .keep_declaration(now, &self.carriers.engine_project, &read)
+                    .map_err(Fault::Driver)?;
+                // The observations changed, which whoever listens is told as with any the engine adds.
+                self.observed |= said;
             }
             Message::NightlyDeclared { project, workflows } => {
                 self.driver.declare_nightly(&project, &workflows);
@@ -2107,7 +2149,14 @@ impl Handle {
         let _ = self.to.send(Message::Ending { how, why });
     }
 
-    /// Says the nightly workflows a project's declaration names, as the engine starts; nothing where the loop has ended.
+    /// Says that the engine read a project's declaration, for the loop to keep; nothing where the loop has ended.
+    pub fn declaration_read(&self, read: store::DeclarationReading) {
+        // default: the send fails only where the loop has ended, as the doc says.
+        let _ = self.to.send(Message::DeclarationRead { read });
+    }
+
+    /// Says the nightly workflows a project's declaration names, as the engine starts and as a declaration it reads again
+    /// changes them; nothing where the loop has ended.
     pub fn nightly_declared(&self, project: &str, workflows: Vec<String>) {
         let message = Message::NightlyDeclared {
             project: project.to_string(),

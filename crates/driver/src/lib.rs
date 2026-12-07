@@ -391,6 +391,8 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("observed.slower_title", &waits.observed.slower_title),
         ("observed.slower_text", &waits.observed.slower_text),
         ("observed.slower_text_unowned", &waits.observed.slower_text_unowned),
+        ("observed.declaration_title", &waits.observed.declaration_title),
+        ("observed.declaration_text", &waits.observed.declaration_text),
         ("observed.queue_title", &waits.observed.queue_title),
         ("observed.queue_text", &waits.observed.queue_text),
         ("observed.hold_title", &waits.observed.hold_title),
@@ -4106,6 +4108,64 @@ impl Driver {
             .extend(kept.into_iter().map(|reading| (run.project.clone(), reading)));
         let slower = timed::steps_slower(self.step_readings(), Some((Some(run.project.as_str()), &only)));
         self.say_slower(now, engine_project, slower)
+    }
+
+    /// Keeps a reading of a project's declaration, which the engine made as it started or after main moved, for the
+    /// launch this driver runs on, and, where the reading is the first of an unusable declaration after the start, says
+    /// it in an observation of the engine's own project, in the words beside the flows: those of the flow of a work of
+    /// the project, or else of any work, or else of an installed flow. Gives whether an observation was added. Where the
+    /// store fails, the driver stops.
+    pub fn keep_declaration(
+        &mut self,
+        now: Time,
+        engine_project: &str,
+        read: &store::DeclarationReading,
+    ) -> Result<bool, Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        // What a reading that cannot be used is said in; a reading that can be used says nothing.
+        let new = match read.unusable.as_deref() {
+            None => None,
+            Some(why) => {
+                let project = Some(read.project.as_str());
+                let held = (self.works.values())
+                    .find(|held| held.item.project.as_deref() == project)
+                    .or_else(|| self.works.values().next());
+                let installed = || self.flows.values().next().map(|installed| &installed.flow);
+                let Some(words) = held
+                    .map(|held| &held.flow)
+                    .or_else(installed)
+                    .map(|flow| flow.waits.observed.clone())
+                else {
+                    return Ok(false);
+                };
+                let slots = [
+                    ("project", read.project.as_str()),
+                    ("commit", read.commit.as_str()),
+                    ("why", why),
+                ];
+                Some(store::NewObservation {
+                    text: fill(&words.declaration_text, &slots),
+                    title: Some(fill(&words.declaration_title, &slots)),
+                    tags: Vec::new(),
+                    project: engine_project.to_string(),
+                    reported_by: read.project.clone(),
+                    engine_work: None,
+                })
+            }
+        };
+        match self
+            .store
+            .keep_declaration_reading(read, self.launched.id, now, new.as_ref())
+        {
+            Ok(said) => Ok(said.is_some()),
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                Err(fault)
+            }
+        }
     }
 
     /// Every run whose steps are judged, each with the project it is of: those of the works' and those of main.

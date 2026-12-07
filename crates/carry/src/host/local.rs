@@ -5,6 +5,7 @@
 //! or not.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use flow::agents::{CommitWords, LocalWords, Tool, fill};
 use store::Continues;
@@ -13,6 +14,7 @@ use tokio::sync::Mutex;
 use super::{Asking, Branch, Failed, Host, Named, NotMerged, ToRun, Verdict, commit_to_run, continuing};
 use crate::git;
 use crate::held::Stop;
+use crate::live::Swap;
 use crate::process::{self, Ran};
 use crate::programs::Git;
 use crate::settings::Project;
@@ -21,8 +23,9 @@ use crate::settings::Project;
 #[derive(Clone, Debug)]
 pub struct Local {
     project: Project,
-    /// The shell command whose exit with 0 means the work passes, from the project's declaration (`[local] check`).
-    check: String,
+    /// The shell command whose exit with 0 means the work passes, from the project's declaration (`[local] check`),
+    /// which a refresh of the declaration replaces.
+    check: Arc<Swap<String>>,
     /// The variables of the engine's environment the check command is given beside those always given.
     env: Vec<String>,
     /// What `run_tests` says here, from the tool's file beside the flows.
@@ -35,11 +38,17 @@ impl Local {
     pub fn new(project: Project, check: String) -> Local {
         Local {
             project,
-            check,
+            check: Swap::new(check),
             env: Vec::new(),
             words: None,
             commit: None,
         }
+    }
+
+    /// The host whose check command is what the cell holds, which a refresh of the project's declaration replaces.
+    pub fn checking(mut self, check: Arc<Swap<String>>) -> Local {
+        self.check = check;
+        self
     }
 
     /// The host that says what `run_tests` says in the words of the tool's file.
@@ -71,7 +80,8 @@ impl Local {
     /// it was told to stop. What the command left running in its group is said ([`Stop::left_behind`]).
     async fn run(&self, dir: &Path, asking: Asking, stop: &mut Stop) -> Result<Option<String>, String> {
         let words = self.words()?;
-        let check = &self.check;
+        let check = self.check.get();
+        let check = check.as_str();
         let ran = process::run(process::shell(check, dir, &self.env), None, None, stop).await?;
         let Ran::Ended {
             status, stdout, left, ..
@@ -128,7 +138,8 @@ impl Host for Local {
         repository: &Mutex<()>,
         stop: &mut Stop,
     ) -> Result<Option<Verdict>, Failed> {
-        let check = &self.check;
+        let held = self.check.get();
+        let check = held.as_str();
         let dir = {
             let _held = repository.lock().await;
             git::check_out(&self.project, branch.place, git::checking(branch.place), commit).await?
@@ -222,7 +233,8 @@ impl Host for Local {
                 .map_err(|why| format!("the checkout the check ran on could not be taken away: {why}"))?;
         }
         // What could not be run is said with the command, as what ran is.
-        let check = &self.check;
+        let held = self.check.get();
+        let check = held.as_str();
         // default: a check that could not be run is turned into the said words with the command and the reason, not
         // into a pass.
         let said = ran.unwrap_or_else(|why| Some(fill(&words.could_not, &[("command", check), ("why", &why)])));
@@ -342,6 +354,28 @@ mod tests {
         .await
         .expect("it runs")
         .expect("nothing stopped it")
+    }
+
+    // The check command is read from the cell the host is given each time it runs, so that a command a later reading of the
+    // declaration gives is the one run from then on, and one already run is not told again. Fails where the host keeps the
+    // command it was made with.
+    #[tokio::test]
+    async fn the_check_command_a_later_declaration_gives_is_the_one_run_from_then_on() {
+        let repo = Repo::new("echo the first command ran");
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+            .await
+            .unwrap();
+        commit(&started.place.dir, "first.txt", "One.\n");
+        let cell = Swap::new(repo.check.clone());
+        let host = local(&repo).checking(cell.clone());
+        let before = said(&host, &repo, 1, &Named::default()).await;
+        assert!(before.contains("the first command ran"), "{before}");
+        cell.set("echo the second command ran".to_string());
+        let after = said(&host, &repo, 2, &Named::default()).await;
+        assert!(
+            after.contains("the second command ran") && !after.contains("the first"),
+            "{after}"
+        );
     }
 
     // A file git does not track is in no commit: the command does not see it, and the result names it before it begins,

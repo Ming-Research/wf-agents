@@ -456,9 +456,10 @@ function FileTable({ table }: { table: SettingsTable }) {
 }
 
 /// A project's section, named by the project: what the installation's file holds of it, table by table as the file's
-/// other tables are shown; then, under the name of the file it declares itself in, its declaration as the engine read it
-/// from the project's main as it started, table by table, each key with its value as written; or why the engine holds
-/// the project, in the engine's words; or that the engine read none, the file not naming the project as it started.
+/// other tables are shown; then, under the name of the file it declares itself in, its declaration as the engine goes
+/// on with it, read from the project's main as it started or as main last moved, table by table, each key with its
+/// value as written; or why the engine holds the project, in the engine's words; or that the engine read none, the file
+/// not naming the project as it started.
 function ProjectPart({ project: p, file, declarationFile }: {
   project: ProjectSettings;
   /// The name of the installation's file.
@@ -486,8 +487,8 @@ function ProjectPart({ project: p, file, declarationFile }: {
         className="view-sub label"
         title={
           d.kind === 'read'
-            ? `The engine read it from ${d.at} as it started, and runs with it until it starts again`
-            : "The engine reads it from the project's main as it starts, and runs with what it read until it starts again"
+            ? `The engine read it from ${d.at} as it started or as main last moved, and runs with it until main gains one it can use`
+            : "The engine reads it from the project's main as it starts and again as main moves, and runs with the last it could use"
         }
       >
         Changed in {declarationFile} only

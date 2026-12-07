@@ -404,9 +404,14 @@ mod tests {
         let mut stop = crate::held::Stop::never();
         // The review saw the work's own commit, under the run's merge.
         let built = run(&place.dir, &["rev-parse", &format!("{merge}^1")]);
-        let (protecting, work) = (crate::acts::Protecting::default(), work::Work::default());
+        // The project's declaration gives the acts its design tree, `design/`, and protects nothing.
+        let protecting = crate::acts::Protecting {
+            tree: "design/".to_string(),
+            ..crate::acts::Protecting::default()
+        };
+        let work = work::Work::default();
         let reading = crate::branch::Reading {
-            tree: repo.project.tree.clone(),
+            tree: "design/".to_string(),
             main: "refs/heads/main".to_string(),
         };
         let mut looking = crate::branch::Looking::head_only(reading, Some(&built));

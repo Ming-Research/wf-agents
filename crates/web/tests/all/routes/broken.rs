@@ -192,6 +192,20 @@ impl Storage for Unreadable {
         self.store.nightly_reads()
     }
 
+    fn keep_declaration_reading(
+        &mut self,
+        read: &store::DeclarationReading,
+        launch: work::LaunchId,
+        at: work::Time,
+        new: Option<&store::NewObservation>,
+    ) -> Result<Option<u64>, Fault> {
+        self.store.keep_declaration_reading(read, launch, at, new)
+    }
+
+    fn declaration_readings(&self, project: &str) -> Result<Vec<store::DeclarationRow>, Fault> {
+        self.store.declaration_readings(project)
+    }
+
     fn keep_nightly(&mut self, read: &store::NightlyRead) -> Result<(), Fault> {
         self.store.keep_nightly(read)
     }

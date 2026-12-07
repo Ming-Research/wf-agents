@@ -15,7 +15,9 @@
 # says, a blank line between two: `{path}` its path, `{added}` and `{removed}` how many words the lines its change adds
 # and those it removes hold, as the engine counts them, `{why}` why the work says the change is needed, in its agent's
 # words, or `no_reason` where it says nothing, as where the check finds a change no round explained, and `{diff}` the
-# file's change itself, against where the work's branch left main.
+# file's change itself, against where the work's branch left main. Where the file is the project's declaration and the
+# engine that is running cannot use it as the change leaves it, `declaration_unusable` follows that file's text, `{why}`
+# being why; the question is asked again where it stands without it.
 [protected]
 name = "protected_files"
 ask = '''
@@ -29,6 +31,7 @@ file = '''
 {diff}
 ```'''
 no_reason = "it gives none."
+declaration_unusable = "The engine that is running cannot use the declaration as this change leaves it: {why} Once it merges, the engine goes on with the declaration it had, and says so, until it is started again on a program that reads this one."
 withdrawn = "The work changes no protected file that the owner has not let merge."
 merges = 1
 

@@ -275,10 +275,11 @@ struct Row {
 }
 
 /// What makes an observation the engine's, as a condition of a query on the table `observations`, in its own name
-/// `number`: it was added for a work, it says that a step became slower, or it says that a CI machine's load went past
-/// the line of its own history (the last two name no work).
+/// `number`: it was added for a work, it says that a step became slower, it says that a CI machine's load went past
+/// the line of its own history, or it says that a declaration of main cannot be used (the last three name no work).
 const ENGINE_OBSERVATION: &str = "(engine_work IS NOT NULL OR number IN (SELECT observation FROM reported_slow_steps) \
-     OR number IN (SELECT observation FROM reported_loads))";
+     OR number IN (SELECT observation FROM reported_loads) \
+     OR number IN (SELECT observation FROM declaration_readings WHERE observation IS NOT NULL))";
 
 impl Observations {
     /// Opens the store's file for the observations. The file is the store's: one whose migrations done are not the
@@ -399,7 +400,8 @@ impl Observations {
              LEFT JOIN finished f ON f.work = o.work AND f.run = o.run
              LEFT JOIN back b ON b.work = o.work AND b.run = o.run AND b.round = o.round
              WHERE ?1 = 0 OR (o.engine_work IS NOT NULL OR o.number IN (SELECT observation FROM reported_slow_steps)
-                 OR o.number IN (SELECT observation FROM reported_loads))
+                 OR o.number IN (SELECT observation FROM reported_loads)
+                 OR o.number IN (SELECT observation FROM declaration_readings WHERE observation IS NOT NULL))
              ORDER BY o.number DESC",
         )?;
         let rows = query
@@ -610,6 +612,13 @@ impl Observations {
     /// observations it makes.
     pub(crate) fn insert(db: &mut Connection, new: &NewObservation, at: Time) -> Result<u64, Fault> {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let number = Self::insert_in(&tx, new, at)?;
+        tx.commit()?;
+        Ok(number)
+    }
+
+    /// Adds an observation and its tags in the transaction given, which the caller commits. Gives its number.
+    pub(crate) fn insert_in(tx: &rusqlite::Transaction<'_>, new: &NewObservation, at: Time) -> Result<u64, Fault> {
         tx.execute(
             "INSERT INTO observations (text, project, reported_by, added_at, title, engine_work)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -633,7 +642,6 @@ impl Observations {
                 params![number, tag],
             )?;
         }
-        tx.commit()?;
         Ok(number)
     }
 

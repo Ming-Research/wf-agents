@@ -467,7 +467,6 @@ fn a_project_hosted_by_its_own_repository_that_names_nightly_workflows_is_refuse
         github: None,
         commits: flow::agents::Commits::default(),
         identity: Default::default(),
-        tree: String::new(),
     };
     assert_eq!(needs_of_its_host(&own, &declaration), Vec::<String>::new());
     declaration.ci.as_mut().expect("it declares CI").nightly = Some(flow::agents::CiNightly {
@@ -490,4 +489,31 @@ fn a_project_hosted_by_its_own_repository_that_names_nightly_workflows_is_refuse
         ..own
     };
     assert_eq!(needs_of_its_host(&hosted, &declaration), Vec::<String>::new());
+}
+
+// The declaration and the commit of main it was read at come of one start of git, once for each project as the engine
+// starts; a main that holds no file there, or a directory, is why it cannot be read, in the words that hold the project.
+// Fails where reading the commit takes a start of git of its own. Milliseconds.
+#[tokio::test]
+async fn the_declaration_and_the_commit_it_was_read_at_are_read_by_one_start_of_git() {
+    use crate::git::tests::starts::{counted, made};
+    use crate::git::tests::{Repo, commit, run};
+    let repo = Repo::new("true");
+    let text = "tree = \"design/\"\n";
+    let head = commit(&repo.project.repo, "wf-agents.toml", text);
+    let (read, starts) = counted(&repo, async { declaration_text(&repo.project) }).await;
+    let read = read.expect("the declaration is read");
+    assert_eq!((read.text.as_str(), read.commit.as_str()), (text, head.as_str()));
+    assert_eq!(read.at, "refs/heads/main:wf-agents.toml");
+    made(&starts, &[("git read", 1)]);
+    // A main with no such file, and one where the name is a directory.
+    let without = Repo::new("true");
+    let why = declaration_text(&without.project).expect_err("main holds no declaration");
+    assert!(why.starts_with(HELD), "{why}");
+    std::fs::create_dir(without.project.repo.join("wf-agents.toml")).expect("a directory");
+    std::fs::write(without.project.repo.join("wf-agents.toml/a"), "x").expect("a file");
+    run(&without.project.repo, &["add", "wf-agents.toml"]);
+    run(&without.project.repo, &["commit", "-q", "-m", "A directory"]);
+    let why = declaration_text(&without.project).expect_err("a directory is no declaration");
+    assert!(why.starts_with(HELD) && why.contains("a tree, not a file"), "{why}");
 }

@@ -255,6 +255,12 @@ pub struct ObservedWords {
     pub slower_text: String,
     /// Its text where none did, with the same, but `{work}`.
     pub slower_text_unowned: String,
+    /// The title of the one the engine adds where main holds a declaration of a project that the engine cannot use, so
+    /// that it goes on with the last one it could, with `{project}`.
+    pub declaration_title: String,
+    /// Its text, with `{project}`, `{commit}` the commit of main the declaration was read at and `{why}` why the engine
+    /// cannot use it.
+    pub declaration_text: String,
     /// The title of the one the engine adds where runs waited for a runner of a machine longer than the machine's jobs
     /// usually do, with `{machine}`.
     pub queue_title: String,
@@ -1793,6 +1799,9 @@ pub struct AskProtected {
     pub file: String,
     /// What stands for why, of a file the work changes and says nothing of.
     pub no_reason: String,
+    /// Said after the text of the project's declaration among the files, where the engine that is running cannot use it
+    /// as the change leaves it: `{why}` why.
+    pub declaration_unusable: String,
     pub options: Vec<AskOption>,
     /// The number of the option, counted from 1, by which the owner lets the change of each file asked about merge: the
     /// check before the merge passes a change under the protected paths only where each of its files was let merge so.
@@ -2409,6 +2418,12 @@ pub struct GithubWords {
     pub none_named: String,
     /// Tests or checks are named and the project declares no workflows to run them by.
     pub no_fast: String,
+    /// Said after a refusal that comes of the project's declaration, of which reading of it the refusal was made from:
+    /// `{commit}` the commit of main it was read at and `{at}` when.
+    pub declaration_read: String,
+    /// Said after it where main holds a newer declaration the engine cannot use: `{commit}` the commit it is at and
+    /// `{why}` why the engine cannot use it.
+    pub declaration_behind: String,
     /// Checks named that the fast workflow does not run by name: `{unknown}`, `{runs}` what it runs.
     pub unknown_checks: String,
     /// The workflow's runner is not one this installation has: `{runner}`, `{have}`.

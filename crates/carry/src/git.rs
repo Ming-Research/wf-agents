@@ -99,6 +99,20 @@ pub(crate) async fn said(purpose: Git, dir: &Path, args: &[&str]) -> Result<Said
     said_with(purpose, dir, &With::default(), args).await
 }
 
+/// The text of a file of a commit, `spec` being `<commit>:<path>`, as it is; or why it cannot be read.
+pub(crate) async fn blob(dir: &Path, spec: &str) -> Result<String, String> {
+    let output = crate::process::output(
+        command(Git::Read, dir, &With::default(), &["cat-file", "blob", spec]),
+        LIMIT,
+    )
+    .await?;
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("{spec} cannot be read: {}", said.trim()));
+    }
+    String::from_utf8(output.stdout).map_err(|_| format!("{spec} is not UTF-8"))
+}
+
 /// How long a git command may take before it is given up: a fetch or a push of a large repository over a slow
 /// connection, at the most. A connection that stalls is given up sooner, by the low-speed limit pushes and fetches
 /// are given.
@@ -347,13 +361,8 @@ pub(crate) async fn two(dir: &Path, one: &str, other: &str) -> Result<(String, S
 /// line; a line git would read as another is refused.
 async fn cat_file<S: AsRef<str>>(dir: &Path, lines: &[S], mode: &str) -> Result<Vec<u8>, String> {
     use tokio::io::AsyncWriteExt;
-    // Git ends a line of its input at a line break, ends a name at a NUL and drops a carriage return that ends a line,
-    // so that such a name would be read as another.
-    let unreadable = |line: &str| line.contains('\n') || line.contains('\0') || line.ends_with('\r');
     if let Some(line) = lines.iter().map(AsRef::as_ref).find(|line| unreadable(line)) {
-        return Err(format!(
-            "git cat-file cannot be given {line:?}, which holds a line break or a NUL, or ends in a carriage return"
-        ));
+        return Err(unreadable_said(line));
     }
     let mut reading = command(Git::Read, dir, &With::default(), &["cat-file", mode]);
     reading
@@ -389,9 +398,68 @@ async fn cat_file<S: AsRef<str>>(dir: &Path, lines: &[S], mode: &str) -> Result<
     Ok(output.stdout)
 }
 
+/// Whether git would read this line of its input as another: it ends a line at a line break, ends a name at a NUL and
+/// drops a carriage return that ends a line.
+fn unreadable(line: &str) -> bool {
+    line.contains('\n') || line.contains('\0') || line.ends_with('\r')
+}
+
+/// What is said of a line [`unreadable`] says git would read as another.
+fn unreadable_said(line: &str) -> String {
+    format!("git cat-file cannot be given {line:?}, which holds a line break or a NUL, or ends in a carriage return")
+}
+
+/// An object `git cat-file --batch` gave for a name.
+#[derive(Debug)]
+pub(crate) struct Found {
+    /// Its id, whole.
+    pub id: String,
+    /// What it is: `blob`, `commit`, `tree` or `tag`.
+    pub kind: String,
+    pub content: Vec<u8>,
+}
+
+/// The objects these names name, each with what it is and its content, in their order, as one run of
+/// `git cat-file --batch` in the directory gives them, waited for in the thread that calls as [`blocking`] is; none for
+/// a name that names no object, or more than one. The names are given on git's input, which they must fit in the pipe
+/// before git is read from: a few short names do. One start of git answers every name.
+pub(crate) fn blocking_found(purpose: Git, dir: &Path, names: &[&str]) -> Result<Vec<Option<Found>>, String> {
+    use std::io::Write;
+    if let Some(name) = names.iter().find(|name| unreadable(name)) {
+        return Err(unreadable_said(name));
+    }
+    let mut reading = build(purpose, dir, &With::default(), &["cat-file", "--batch"]);
+    reading
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = reading.spawn().map_err(|e| format!("git cannot be run: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("git cat-file was given no input")?;
+    let input: String = names.iter().map(|name| format!("{name}\n")).collect();
+    stdin
+        .write_all(input.as_bytes())
+        .map_err(|e| format!("git cat-file: {e}"))?;
+    // Closed once written, so that git ends.
+    drop(stdin);
+    let output = child.wait_with_output().map_err(|e| format!("git cat-file: {e}"))?;
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr).trim_end().to_string();
+        return Err(format!("git cat-file --batch failed in {}: {said}", dir.display()));
+    }
+    found(&output.stdout, names.len())
+}
+
 /// The objects a run of `git cat-file --batch` gave for this many lines of its input, in their order: each one's
 /// content after the line `<id> <type> <size>`, and none of one it said was missing.
 fn batch(out: &[u8], count: usize) -> Result<Vec<Option<Vec<u8>>>, String> {
+    Ok(found(out, count)?
+        .into_iter()
+        .map(|found| found.map(|found| found.content))
+        .collect())
+}
+
+/// The objects a run of `git cat-file --batch` gave as [`batch`] reads them, with what each is.
+fn found(out: &[u8], count: usize) -> Result<Vec<Option<Found>>, String> {
     let mut objects = Vec::with_capacity(count);
     let mut rest = out;
     for _ in 0..count {
@@ -402,13 +470,19 @@ fn batch(out: &[u8], count: usize) -> Result<Vec<Option<Vec<u8>>>, String> {
             objects.push(None);
             continue;
         }
-        let size = (header.rsplit(' ').next())
-            // default: a missing separator after the last object is harmless, and a size that cannot be read, or output
-            // that ends early, is an error.
-            .and_then(|size| size.parse::<usize>().ok())
-            .ok_or_else(|| format!("git cat-file --batch said {header:?}, which gives no size"))?;
+        let [id, kind, size] = header.split(' ').collect::<Vec<_>>()[..] else {
+            return Err(format!(
+                "git cat-file --batch said {header:?}, which is not `<id> <type> <size>`"
+            ));
+        };
+        let size = (size.parse::<usize>())
+            .map_err(|_| format!("git cat-file --batch said {header:?}, which gives no size"))?;
         let content = rest.get(..size).ok_or("git cat-file --batch ended within an object")?;
-        objects.push(Some(content.to_vec()));
+        objects.push(Some(Found {
+            id: id.to_string(),
+            kind: kind.to_string(),
+            content: content.to_vec(),
+        }));
         // default: a missing separator after the last object is harmless, and a size that cannot be read, or output
         // that ends early, is an error.
         rest = rest.get(size + 1..).unwrap_or_default();

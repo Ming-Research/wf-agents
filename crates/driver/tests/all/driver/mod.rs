@@ -12,6 +12,7 @@ mod batches;
 mod changing;
 mod children;
 mod continuing;
+mod declarations;
 mod delivering;
 mod dependencies;
 mod detours;

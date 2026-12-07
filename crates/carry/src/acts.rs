@@ -52,6 +52,7 @@ use crate::file_changes;
 use crate::git::{self, Started};
 use crate::held::{Failing, Held, Stop};
 use crate::host::{Asking, Branch, Failed, Host, NotMerged};
+use crate::live::Swap;
 use crate::programs::Git;
 use crate::protected;
 use crate::settings::Project;
@@ -119,12 +120,15 @@ pub struct Checked {
     pub asks: Option<Question>,
 }
 
-/// The paths the project protects, and the words of the question the engine asks of a change to them: none protected
-/// where the acts were not told of any.
+/// What the project's declaration gives the acts: the paths the project protects, the words of the question the engine
+/// asks of a change to them, and the directory of its design tree. None protected where the acts were not told of any.
 #[derive(Clone, Debug, Default)]
 pub struct Protecting {
     pub paths: Vec<String>,
     pub words: Option<AskProtected>,
+    pub tree: String,
+    /// What says whether the engine can use the declaration a work's change leaves; none where the acts were not told.
+    pub judging: Option<crate::refresh::Judging>,
 }
 
 /// The acts, done in the project's repository with the works' worktrees in the data directory, on this host.
@@ -150,7 +154,8 @@ struct Inner<H> {
     lined: Notify,
     /// What the watch of main's first-parent commits keeps between its looks.
     line: line::Kept,
-    protecting: Protecting,
+    /// What the declaration gives the acts, which a refresh of the declaration replaces.
+    protecting: Arc<Swap<Protecting>>,
     /// The look at the network to the host; none where no network reaches it.
     look: Option<Arc<dyn service::Network>>,
     /// What was worked out of what the works changed, by their heads.
@@ -180,7 +185,7 @@ impl<H: Host> Acts<H> {
                 merged: Notify::new(),
                 lined: Notify::new(),
                 line: line::Kept::default(),
-                protecting: Protecting::default(),
+                protecting: Swap::new(Protecting::default()),
                 look: None,
                 known: changed::Known::default(),
             }),
@@ -193,8 +198,9 @@ impl<H: Host> Acts<H> {
         self.inner.repository.clone()
     }
 
-    /// The same acts, the check holding a change to these paths until the owner lets it merge.
-    pub fn protecting(self, protecting: Protecting) -> Self {
+    /// The same acts, holding what they find under the protected paths to what the cell gives, which a refresh of the
+    /// project's declaration replaces.
+    pub fn declared_by(self, protecting: Arc<Swap<Protecting>>) -> Self {
         let mut inner = Arc::into_inner(self.inner).expect("the acts are not shared yet");
         inner.protecting = protecting;
         Acts { inner: Arc::new(inner) }
@@ -245,6 +251,12 @@ impl<H: Host> Acts<H> {
         Watch(Box::new(move |say| {
             Box::pin(async move { inner.watch(every, say).await })
         }))
+    }
+
+    /// Has the watch of main look at once, as a merge does, so that a test need not wait for the interval.
+    #[cfg(test)]
+    pub(crate) fn look_now(&self) {
+        self.inner.merged.notify_one();
     }
 }
 
@@ -437,6 +449,8 @@ impl<H: Host> Inner<H> {
         // named".
         let act = round.cell.act.as_deref().unwrap_or_default();
         let outputs = outputs(&round.flow, round);
+        // The declaration as it is as the act begins: what it gives is read once for the whole act.
+        let protecting = self.protecting.get();
         let project = &self.project;
         let words = &self.words;
         let place = git::place(&self.data, &self.tag, round.work);
@@ -452,7 +466,7 @@ impl<H: Host> Inner<H> {
         };
         // What an act reads of the work's branch is no round's commit: it is written from outside.
         let read_with = branch::Reading {
-            tree: project.tree.clone(),
+            tree: protecting.tree.clone(),
             main: self.host.kept_main(),
         };
         let looking = || Looking::of(&round.flow, &round.kept, read_with.clone(), Some(round.run));
@@ -490,7 +504,7 @@ impl<H: Host> Inner<H> {
                     branch: &mut looking,
                     wrote: &wrote,
                     reviewed: reviewed.as_deref(),
-                    protecting: &self.protecting,
+                    protecting: &protecting,
                     work: &round.kept,
                     tree: &words.tree,
                 };
@@ -538,7 +552,8 @@ impl<H: Host> Inner<H> {
             }
             "mergeable" => {
                 let kept = self.host.kept_main();
-                let found = mergeable(project, &place, &kept, &self.repository, &words.check, &words.tree).await?;
+                let tree = (&words.tree, protecting.tree.as_str());
+                let found = mergeable(project, &place, &kept, &self.repository, &words.check, tree).await?;
                 Ok(Done::HandsIn(Box::new(Came::hands_in(found_in(&outputs, found)))))
             }
             "merge" => {
@@ -905,7 +920,7 @@ pub(crate) async fn check(
         // out that the work names, is a fault of neither alone.
         // The commit judged holds main, which the check took in: the work's change is taken from main itself, by the look
         // at the design tree and by the one at the protected paths.
-        let unformed = crate::tree::unformed(place, &main, &project.tree, gate.tree, &commit).await?;
+        let unformed = crate::tree::unformed(place, &main, &gate.protecting.tree, gate.tree, &commit).await?;
         if !unformed.is_empty() {
             let faults = unformed.join("\n");
             let text = fill(
@@ -949,8 +964,9 @@ pub(crate) async fn check(
             }
         };
         // The check has no return to say why: it asks with what the question that stands says of each file as it is.
-        checked.asks = protected::asking(gate.work, ask, &change, &Default::default());
         let held = protected::held(gate.work, ask, &change);
+        let notes = protected::notes(gate.protecting.judging.as_ref(), ask, &held, &checked.commit).await;
+        checked.asks = protected::asking(gate.work, ask, &change, &Default::default(), &notes);
         if !held.is_empty() {
             let files: Vec<&str> = held.iter().map(|file| file.path.as_str()).collect();
             let failed = fill(
@@ -989,7 +1005,7 @@ pub(crate) async fn mergeable(
     kept_main: &str,
     repository: &Mutex<()>,
     words: &CheckWords,
-    rules: &flow::agents::Tree,
+    (rules, tree): (&flow::agents::Tree, &str),
 ) -> Result<Option<String>, Failed> {
     let _held = repository.lock().await;
     git::configuration(project, place).await?;
@@ -1008,7 +1024,7 @@ pub(crate) async fn mergeable(
         ))),
         git::Merged::Clean(merged) => {
             let base = git::git(Git::Read, &place.dir, &["merge-base", &main, &place.reference()]).await?;
-            let unformed = crate::tree::unformed(place, &base, &project.tree, rules, &merged).await?;
+            let unformed = crate::tree::unformed(place, &base, tree, rules, &merged).await?;
             Ok((!unformed.is_empty()).then(|| {
                 let faults = unformed.join("\n");
                 fill(
@@ -1664,7 +1680,7 @@ pub(crate) mod tests {
     /// As [`check_with`], with the kind of the failure the check fails with.
     async fn check_failing(repo: &Repo, host: &impl Host, stop: &mut Stop) -> Result<Option<Checked>, Failed> {
         let place = repo.place(WORK);
-        let (protecting, work) = (Protecting::default(), Work::default());
+        let (protecting, work) = (unprotected(), Work::default());
         let tree = words().tree;
         let mut looking = Looking::nothing();
         let mut gate = Gate {
@@ -1698,9 +1714,9 @@ pub(crate) mod tests {
     ) -> (Result<Option<Checked>, Failed>, Vec<(BlockId, String)>) {
         let place = repo.place(WORK);
         let (lock, mut stop, words, branch) = (Mutex::new(()), Stop::never(), words(), branch(&place));
-        let (protecting, work) = (Protecting::default(), Work::default());
+        let (protecting, work) = (unprotected(), Work::default());
         let reading = branch::Reading {
-            tree: repo.project.tree.clone(),
+            tree: "design/".to_string(),
             main: crate::host::kept_main(&repo.project),
         };
         let mut looking = Looking::head_only(reading, last);
@@ -1824,6 +1840,14 @@ pub(crate) mod tests {
         assert_eq!(told, head);
     }
 
+    /// What the declaration gives the acts of the tests' project where it protects nothing: its design tree is `design/`.
+    fn unprotected() -> Protecting {
+        Protecting {
+            tree: "design/".to_string(),
+            ..Protecting::default()
+        }
+    }
+
     /// Checks the work in the repository with the local host, which must give a verdict.
     async fn checked_locally(repo: &Repo) -> Checked {
         let host = Local::new(repo.project.clone(), repo.check.clone());
@@ -1841,6 +1865,8 @@ pub(crate) mod tests {
         Protecting {
             paths: paths.iter().map(|p| p.to_string()).collect(),
             words: Some(beside.asks.protected),
+            tree: "design/".to_string(),
+            judging: None,
         }
     }
 
@@ -1923,6 +1949,36 @@ pub(crate) mod tests {
             "{checked:?}"
         );
         assert_eq!(host.asked(), [Asked::Main], "the host is not asked for a verdict");
+    }
+
+    // A change to the project's declaration that the engine that is running cannot use is asked of the owner with why, in
+    // the check before the merge, beside the file; one it can use, and a change that leaves the declaration alone, are
+    // asked with no such note. Fails where the check does not pass the judge the declaration's cell gives to the question.
+    #[tokio::test]
+    async fn the_check_asks_the_owner_of_a_declaration_it_cannot_use_with_why_and_asks_nothing_of_one_not_changed() {
+        let repo = Repo::new("true");
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let started = start_with(&repo, &Fake::new(&main)).await.unwrap();
+        commit(
+            &started.place.dir,
+            flow::agents::DECLARATION,
+            "tree = \"design/\"\n[nonsense]\nkey = 1\n",
+        );
+        let mut protecting = protecting(&[flow::agents::DECLARATION]);
+        let said = |checked: &Checked| match &checked.asks {
+            Some(Question::Asked { ask, .. }) => ask.clone(),
+            other => panic!("the owner is not asked: {other:?}"),
+        };
+        let note = "cannot use the declaration as this change leaves it";
+        protecting.judging = Some(crate::refresh::judging_for(&repo.project));
+        let host = Fake::new(&main).judges(Ok(Some(passes())));
+        let ask = said(&check_held(&repo, &host, &protecting, &Work::default()).await);
+        assert!(ask.contains(note) && ask.contains("nonsense"), "{ask}");
+        // The acts given no judge ask as they did.
+        protecting.judging = None;
+        let host = Fake::new(&main).judges(Ok(Some(passes())));
+        let ask = said(&check_held(&repo, &host, &protecting, &Work::default()).await);
+        assert!(!ask.contains(note), "{ask}");
     }
 
     #[tokio::test]
@@ -2420,14 +2476,14 @@ pub(crate) mod tests {
             "# X\n\nCovers X.\n\n### decision keep-it\nIt holds.\n",
         );
         let host = Fake::new(&main).judges(Ok(Some(passes())));
-        let checked = check_held(&repo, &host, &Protecting::default(), &Work::default()).await;
+        let checked = check_held(&repo, &host, &unprotected(), &Work::default()).await;
         let fault = "design/decisions/x.md:6: decision keep-it: a decision has a `rejected` or a `replaced` line, or \
                      more, under its first line";
         assert_eq!(checked.failed, Some(not_in_form(&[fault])), "{checked:?}");
         assert_eq!(host.asked(), [Asked::Main], "the host is not asked for a verdict");
         commit(&place.dir, "design/decisions/x.md", &formed("X", "keep-it"));
         let host = Fake::new(&main).judges(Ok(Some(passes())));
-        let checked = check_held(&repo, &host, &Protecting::default(), &Work::default()).await;
+        let checked = check_held(&repo, &host, &unprotected(), &Work::default()).await;
         assert_eq!(checked.failed, None, "{checked:?}");
         assert_eq!(host.asked(), [Asked::Main, Asked::Verdict(checked.commit.clone())]);
     }
@@ -2445,7 +2501,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(repo.project.repo.join("design/decisions")).unwrap();
         let main = aside(&repo, "design/decisions/a.md", &formed("A", "keep-it"));
         let host = Fake::new(&main).judges(Ok(Some(passes())));
-        let checked = check_held(&repo, &host, &Protecting::default(), &Work::default()).await;
+        let checked = check_held(&repo, &host, &unprotected(), &Work::default()).await;
         let fault = "design/decisions/b.md:5: decision keep-it: the name is taken by design/decisions/a.md:5";
         assert_eq!(checked.failed, Some(not_in_form(&[fault])), "{checked:?}");
         assert!(
@@ -2470,7 +2526,7 @@ pub(crate) mod tests {
             "# A\n\nCovers A.\n\n### decision keep-it\nIt holds.\n",
         );
         let host = Fake::new(&main).judges(Ok(Some(passes())));
-        let checked = check_held(&repo, &host, &Protecting::default(), &Work::default()).await;
+        let checked = check_held(&repo, &host, &unprotected(), &Work::default()).await;
         assert_eq!(checked.failed, None, "{checked:?}");
         assert_eq!(host.asked(), [Asked::Main, Asked::Verdict(checked.commit.clone())]);
     }
@@ -2479,7 +2535,15 @@ pub(crate) mod tests {
     async fn what_the_look_finds(repo: &Repo, main: &str) -> Result<Option<String>, Failed> {
         let place = repo.place(WORK);
         let tree = words().tree;
-        mergeable(&repo.project, &place, main, &Mutex::new(()), &words().check, &tree).await
+        mergeable(
+            &repo.project,
+            &place,
+            main,
+            &Mutex::new(()),
+            &words().check,
+            (&tree, "design/"),
+        )
+        .await
     }
 
     // The look finds what the check finds without the host: a conflict with the main it is given, worked out without

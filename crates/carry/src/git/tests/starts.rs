@@ -101,6 +101,11 @@ pub(crate) async fn counted<T>(repo: &Repo, operation: impl Future<Output = T>) 
         .repo
         .parent()
         .expect("the repository is in the test's directory");
+    counted_under(root, operation).await
+}
+
+/// As [`counted`], of the starts made in a directory under `root`, or in none.
+pub(crate) async fn counted_under<T>(root: &Path, operation: impl Future<Output = T>) -> (T, Vec<Made>) {
     crate::programs::tell(record);
     let before = under(root).len();
     let made = operation.await;
@@ -236,11 +241,13 @@ async fn checked(repo: &Repo, host: &Fake, place: &Place) -> Result<Option<crate
     let protecting = crate::acts::Protecting {
         paths: vec!["AGENTS.md".to_string()],
         words: Some(crate::acts::beside().asks.protected),
+        tree: "design/".to_string(),
+        judging: None,
     };
     let work = work::Work::default();
     let tree = crate::acts::words().tree;
     let reading = crate::branch::Reading {
-        tree: repo.project.tree.clone(),
+        tree: "design/".to_string(),
         main: host.kept_main(),
     };
     let mut looking = crate::branch::Looking::tree_and_head(reading);
@@ -280,7 +287,7 @@ async fn the_look_at_whether_a_branch_merges() {
             "refs/heads/main",
             &Held::new(()),
             &words.check,
-            &words.tree,
+            (&words.tree, "design/"),
         ),
     )
     .await;

@@ -27,7 +27,9 @@ wf-agents runs coding agents through a defined flow.
   repositories, the tokens and the runners); what is a project's own (its files, tests, workflows, heavy and lock
   commands, the command that checks it where its repository is the host, and how its pull requests are merged) is its
   declaration, `wf-agents.toml` at the root of its repository, of which this repository's own is the example; a project
-  whose declaration cannot be read is held, and the others go on. Given `--script`, they follow the script instead.
+  whose declaration cannot be read as the engine starts is held, and the others go on; the engine reads the declaration
+  again as main moves, and goes on with the last one it could use where a newer one cannot be used, saying so in an
+  observation. Given `--script`, they follow the script instead.
   `wf-agents settings check --data <directory> --program-flow <name>...` (or `--flow <directory>...`) checks the
   installation without starting the engine: it reads the settings, the flows and each project's declaration as `run`
   does, says every fault at once, including each project the engine would hold, and then reads what the engine reads of

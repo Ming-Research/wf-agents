@@ -65,7 +65,7 @@ The engine places each fast, full and measurement run on a declared machine: the
 - rejected: an agent proposed the fast workflow on the 14900K, then the NUC where the 14900K has no idle runner; the owner rejected it, because a wait of 2 s at the median costs less than twice the run time and a first build from nothing (data: `research/nuc-fast-check-measured.md`).
 
 ### decision the-engine-reads-the-nightly-workflows-of-a-project
-The engine reads each `[ci.nightly]` workflow's latest runs on main as it starts and once an hour, one request each, and runs none; what it reads is kept in the installation's records, not a work's.
+The engine reads the latest runs on main of each `[ci.nightly]` workflow its declaration names, as it starts and hourly, one request each, and runs none; they are kept in the installation's records.
 - rejected: an agent proposed dispatching the nightly workflow once after each merge to main while it is red, so that a red goes sooner; the owner rejected it, because the engine would need a dispatch, a read of that run and a time limit for it, and every merge while red would cost a full run.
 - rejected: an agent proposed dispatching the nightly workflow after every merge to main; the owner rejected it, because the checks the project moved to the night would then run on every merge, against why they were moved, at the highest cost.
 

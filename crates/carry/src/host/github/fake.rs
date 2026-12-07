@@ -59,6 +59,9 @@ struct Kept {
     in_turn: BTreeMap<(String, String), Vec<ByHand>>,
     /// Why a run by hand is refused, where every one is.
     refuses_dispatch: Option<String>,
+    /// What is done each time a run by hand is asked for, as a refresh of the project's declaration is while a request
+    /// of the host runs.
+    on_dispatch: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     /// Why a run by hand of each workflow named here is refused, where it is.
     refuses_workflow: BTreeMap<String, String>,
     /// Why reading what a run uploaded is refused, where it is.
@@ -247,6 +250,11 @@ impl Fake {
 
     fn kept(&self) -> MutexGuard<'_, Kept> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Has this done each time a run by hand is asked for, after the ask is accepted and before it is answered.
+    pub(crate) fn on_dispatch(&self, hook: impl Fn() + Send + Sync + 'static) {
+        self.kept().on_dispatch = Some(std::sync::Arc::new(hook));
     }
 
     /// Gives a run by hand on the commit these jobs, and this artifact where one is given.
@@ -1077,7 +1085,11 @@ impl Api for Fake {
         {
             return Err(answered(why));
         }
+        let hook = kept.on_dispatch.clone();
         drop(kept);
+        if let Some(hook) = hook {
+            hook();
+        }
         self.head(branch)
             .ok_or_else(|| answered("HTTP 422: No ref found for the branch"))?;
         let commit = input("commit").ok_or_else(|| answered("HTTP 422: Required input 'commit' not provided"))?;

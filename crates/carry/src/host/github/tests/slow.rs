@@ -786,3 +786,71 @@ async fn the_second_reading_is_of_the_tests_still_over_the_line_and_of_those_alo
         ]
     );
 }
+
+impl Hub {
+    /// Has the limit the project declares for one test given up (`test_too_long` taken out) or changed to this, each time
+    /// GitHub is asked for a run by hand: a refresh of the project's declaration while a request runs.
+    pub(super) fn refresh_on_dispatch(&self, limit: Option<&'static str>) {
+        let cell = self.host.given_cell();
+        self.github().on_dispatch(move || {
+            let mut given = (*cell.get()).clone();
+            given.ci.as_mut().expect("the project declares workflows").test_too_long = limit.map(str::to_string);
+            cell.set(given);
+        });
+    }
+}
+
+// A call of `run_tests` says the time of its tests as the declaration it began with gives the line, whatever a refresh of
+// the declaration gives while its run is waited for: a test over the line it began with is still said over it. Fails where
+// the line is read again after the run.
+#[tokio::test]
+async fn a_call_of_run_tests_judges_the_time_of_its_tests_by_the_declaration_it_began_with() {
+    let tests: &[Case] = &[("carry", "tools::tests::over", true, 300)];
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    hub.github().fast(
+        &head,
+        jobs_of(tests),
+        Some(("test-results", junit_of("junit.xml", tests))),
+    );
+    hub.refresh_on_dispatch(None);
+    let said = hub
+        .named_check(&fast::named(&["tools::tests::over"], &[]))
+        .await
+        .unwrap()
+        .expect("nothing stopped it");
+    assert!(
+        said.contains("- tools::tests::over: passed in 0.300 s, over the 0.2 s one test may take"),
+        "{said}"
+    );
+    assert_eq!(
+        hub.host.given().ci.as_ref().expect("workflows").test_too_long,
+        None,
+        "the refresh was made"
+    );
+}
+
+// The check before a merge judges the time of the tests new to the project by the line its declaration gave as it began,
+// whatever a refresh gives while the full workflows run: a test over that line is run again, though the declaration now
+// gives a longer one. Fails where the line is read again after the full workflows ran.
+#[tokio::test]
+async fn the_check_judges_the_time_of_new_tests_by_the_declaration_it_began_with() {
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    full(&hub, &head, &[("carry", SLOW, true, 300)]);
+    fast_in_turn(&hub, &head, &[&[("carry", SLOW, true, 100)]]);
+    hub.refresh_on_dispatch(Some("1s"));
+    let (verdict, _) = hub.judged_with(&head, &[]).await;
+    assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
+    assert_eq!(
+        asked(&hub),
+        [
+            run_of("ci.yml", &head, ""),
+            run_of("fast.yml", &head, &format!("{SLOW}\n"))
+        ],
+        "the test over the line the check began with is run again"
+    );
+    let given = hub.host.given();
+    let limit = given.ci.as_ref().expect("workflows").test_too_long.as_deref();
+    assert_eq!(limit, Some("1s"), "the refresh was made");
+}

@@ -348,64 +348,76 @@ impl Nightly {
 
 impl<A: Api> GitHub<A> {
     /// The watch of the nightly workflows of this project, named `project`, reading every `every` by the time `clock`
-    /// tells; none where its declaration names none.
-    pub fn nightly(host: &Arc<GitHub<A>>, project: &str, clock: Arc<dyn Clock>, every: Duration) -> Option<Nightly> {
-        let declared = host.config.ci.as_ref()?.nightly.clone()?;
-        let workflows = declared.workflows.clone();
-        let step_seconds = declared.step_seconds.clone();
+    /// tells the workflows its declaration names at each reading, none where it names none; `workflows` and
+    /// `step_seconds` are those it names as the watch is made.
+    pub fn nightly(host: &Arc<GitHub<A>>, project: &str, clock: Arc<dyn Clock>, every: Duration) -> Nightly {
+        let declared = host.given().ci.as_ref().and_then(|ci| ci.nightly.clone());
+        let workflows = declared
+            .as_ref()
+            // default: a declaration with no `[ci.nightly]` names no nightly workflow.
+            .map_or_else(Vec::new, |declared| declared.workflows.clone());
+        let step_seconds = declared
+            .as_ref()
+            // default: a declaration with no `[ci.nightly]` names no workflow that reports the seconds of its steps.
+            .map_or_else(Vec::new, |declared| declared.step_seconds.clone());
         let (host, project) = (host.clone(), project.to_string());
-        Some(Nightly {
+        Nightly {
             workflows,
             step_seconds,
             run: Box::new(move |say, steps| {
-                Box::pin(async move { host.watch_nightly(&project, &declared, clock, every, say, steps).await })
+                Box::pin(async move { host.watch_nightly(&project, clock, every, say, steps).await })
             }),
-        })
+        }
     }
 
     async fn watch_nightly(
         &self,
         project: &str,
-        nightly: &CiNightly,
         clock: Arc<dyn Clock>,
         every: Duration,
         say: Say,
         steps: Option<Steps>,
     ) {
         let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
-        if let Some(steps) = &steps {
-            for workflow in &nightly.step_seconds {
-                // default: the store holds no readings of a workflow it has kept none of, so no run of it is held back.
-                let held = steps.kept.get(workflow).cloned().unwrap_or_default();
-                seen.entry(workflow.clone()).or_default().steps.kept = held;
-            }
-        }
         let mut failing: Option<String> = None;
         loop {
-            match clock.now() {
-                Ok(now) => {
+            // The workflows the declaration names now: a refresh of the declaration may have changed them.
+            let nightly = self.given().ci.as_ref().and_then(|ci| ci.nightly.clone());
+            match (clock.now(), nightly) {
+                (Ok(now), Some(nightly)) => {
                     failing = None;
                     for workflow in &nightly.workflows {
-                        let seen = seen.entry(workflow.clone()).or_default();
-                        let mut read = self.read_nightly(project, workflow, nightly, seen, now).await;
+                        let seen = seen.entry(workflow.clone()).or_insert_with(|| {
+                            let mut first = Seen::default();
+                            if let Some(steps) = &steps
+                                && nightly.step_seconds.contains(workflow)
+                            {
+                                // default: the store holds no readings of a workflow it has kept none of, so no run of
+                                // it is held back.
+                                first.steps.kept = steps.kept.get(workflow).cloned().unwrap_or_default();
+                            }
+                            first
+                        });
+                        let mut read = self.read_nightly(project, workflow, &nightly, seen, now).await;
                         if let Some(steps) = &steps
                             && nightly.step_seconds.contains(workflow)
                             && read.state != NightlyState::Unreadable
                         {
                             let hindered = self
-                                .read_steps(project, workflow, nightly, seen, steps.say.as_ref())
+                                .read_steps(project, workflow, &nightly, seen, steps.say.as_ref())
                                 .await;
                             mend(&mut read, &seen.steps, hindered);
                         }
                         say(read);
                     }
                 }
-                Err(why) if failing.as_ref() != Some(&why) => {
+                (Err(why), Some(_)) if failing.as_ref() != Some(&why) => {
                     engine_log::say!("The nightly workflows of {project} could not be read: {why}");
                     failing = Some(why);
                 }
-                // default: a failure of the clock the same as the one said last is said once, and not again each hour.
-                Err(_) => {}
+                // default: a failure of the clock the same as the one said last is said once, and not again each hour,
+                // and a project that names no nightly workflow is read of nothing.
+                (Err(_), Some(_)) | (_, None) => {}
             }
             tokio::time::sleep(every).await;
         }

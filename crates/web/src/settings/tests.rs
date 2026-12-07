@@ -147,7 +147,7 @@ fn install(dir: &Path, text: &str) -> Install {
         file,
         read: Box::new(read),
         running: read(text).unwrap(),
-        declarations: BTreeMap::new(),
+        declarations: Box::new(BTreeMap::new),
         git: Box::new(run_git),
         priced: vec!["other".to_string()],
     }

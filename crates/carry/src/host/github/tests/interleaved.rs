@@ -54,6 +54,48 @@ impl Busy for Quiet {
 
 const POLL: Duration = Duration::from_millis(2);
 
+/// A project that lists nothing on the machine and counts how often it is asked.
+#[derive(Default)]
+struct Counting(AtomicUsize);
+
+impl Busy for Counting {
+    fn going<'a>(
+        &'a self,
+        _machine: &'a str,
+        _engine_only: bool,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<String>, Failed>> + Send + 'a>> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn busy_runners<'a>(
+        &'a self,
+        _machine: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<String>, Failed>> + Send + 'a>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+// A project that says again that it measures on a machine, as its declaration is read again, is listed there once: the
+// turn there asks it once, and another project is asked beside it. Fails where each reading adds the project again, so
+// that the turn asks it as many times as it was said. Milliseconds alone; the one test of what a later reading of a
+// declaration does to the list of projects that share a machine.
+#[tokio::test]
+async fn a_project_that_says_again_it_measures_on_a_machine_is_asked_once_beside_the_others() {
+    let machines = Machines::new(Arc::new(Still));
+    let (once, other) = (Arc::new(Counting::default()), Arc::new(Counting::default()));
+    for _ in 0..3 {
+        machines.share("nuc", Arc::downgrade(&once) as Weak<dyn Busy>);
+    }
+    machines.share("nuc", Arc::downgrade(&other) as Weak<dyn Busy>);
+    let turn = machines
+        .turn("nuc", WorkNumber(1), POLL, &Stop::never())
+        .await
+        .expect("the machine is looked at");
+    assert!(turn.is_some());
+    assert_eq!((once.0.load(Ordering::SeqCst), other.0.load(Ordering::SeqCst)), (1, 1));
+}
+
 /// Machines whose `nuc` is engine-only, and a project that lists nothing there.
 fn engine_only_nuc() -> (Arc<Machines>, Arc<Quiet>) {
     let machines = Arc::new(Machines::new(Arc::new(Still)).engine_only(["nuc".to_string()]));

@@ -13,6 +13,7 @@ mod asking_forks;
 mod cancelling;
 mod continuing;
 mod contract;
+mod declarations;
 mod dependencies;
 mod failing;
 mod figures;

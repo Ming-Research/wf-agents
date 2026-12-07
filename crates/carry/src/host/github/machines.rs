@@ -526,15 +526,28 @@ impl Machines {
             .is_some_and(|machine| machine.turn.available_permits() == 0)
     }
 
-    /// A project measures on the machine of this label, and `busy` lists its runs there.
+    /// How many projects measure on the machine of this label, as they said; none where no project named it.
+    #[cfg(test)]
+    pub(crate) fn sharing(&self, label: &str) -> usize {
+        // default: a poisoned lock is taken over to count, which is sound.
+        let of = self.of.lock().unwrap_or_else(PoisonError::into_inner);
+        of.get(label).map_or(0, |machine| {
+            machine.sharing.lock().unwrap_or_else(PoisonError::into_inner).len()
+        })
+    }
+
+    /// A project measures on the machine of this label, and `busy` lists its runs there. A project that says it again, as
+    /// its declaration is read again, is listed once.
     pub fn share(&self, label: &str, busy: Weak<dyn Busy>) {
         let machine = self.machine(label);
-        machine
+        let mut sharing = machine
             .sharing
             .lock()
             // default: a poisoned lock is taken over to add to the list of projects sharing a machine, which is sound.
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(busy);
+            .unwrap_or_else(PoisonError::into_inner);
+        if !sharing.iter().any(|listed| Weak::ptr_eq(listed, &busy)) {
+            sharing.push(busy);
+        }
     }
 
     /// Waits for the turn on the machine of this label for the measurement of this work, saying that it waits for it,

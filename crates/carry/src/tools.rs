@@ -32,6 +32,7 @@ use tokio::sync::Mutex;
 use crate::git;
 use crate::held::{Held, Stop};
 use crate::host::{Asking, Branch, Failed, Host, Measure, Named};
+use crate::live::Swap;
 use crate::settings::Project;
 
 pub use lock::Locking;
@@ -65,8 +66,9 @@ struct Inner<H> {
     held: Held<(WorkNumber, HaltId, usize), CallReply>,
     /// The tool `query`, closed until the settings open it.
     query: Querying,
-    /// What a request for the lock files runs: the project's lock commands, and with what.
-    locking: Locking,
+    /// What a request for the lock files runs: the project's lock commands, and with what; a refresh of the project's
+    /// declaration replaces the commands, and the lock of the repository and the turns stay.
+    locking: Arc<Swap<Locking>>,
 }
 
 /// What came of a call.
@@ -148,13 +150,14 @@ impl<H: Host> Tools<H> {
                 said,
                 held: Held::new(),
                 query,
-                locking: Locking::none(),
+                locking: Swap::new(Locking::none()),
             }),
         }
     }
 
-    /// The same tools, a request for the lock files running these commands: those of the project's declaration.
-    pub fn locking(self, locking: Locking) -> Self {
+    /// The same tools, a request for the lock files running what the cell gives, which a refresh of the project's
+    /// declaration replaces.
+    pub fn declared_by(self, locking: Arc<Swap<Locking>>) -> Self {
         let mut inner = Arc::into_inner(self.inner).expect("the tools are not shared yet");
         inner.locking = locking;
         Tools { inner: Arc::new(inner) }
@@ -216,11 +219,13 @@ impl<H: Host> ToolsTrait for Tools<H> {
                     said: &inner.said,
                     tools: &tools,
                 };
+                // The commands the declaration gives as the call begins, one reading for the whole call.
+                let locking = inner.locking.get();
                 let asked = Call {
                     id: call.call,
                     name: &call.name,
                     input: &call.input,
-                    locking: &inner.locking,
+                    locking: &locking,
                     may_change: may_change(&call),
                 };
                 answer(
@@ -1562,11 +1567,15 @@ pub(crate) mod tests {
             &repo.project,
             &repo.data,
             TAG,
-            (crate::acts::words(), crate::acts::Protecting::default(), None),
+            (
+                crate::acts::words(),
+                crate::live::Swap::new(crate::acts::Protecting::default()),
+                None,
+            ),
             (
                 Querying::new(Limits::FIXED, None, &repo.data, ""),
                 said(),
-                Locking::none(),
+                crate::live::Swap::new(Locking::none()),
             ),
             std::sync::Arc::new(service::SystemClock),
         );
@@ -2073,10 +2082,10 @@ pub(crate) mod tests {
             Querying::new(Limits::FIXED, None, &repo.data, ""),
             said(),
         )
-        .locking(Locking {
+        .declared_by(crate::live::Swap::new(Locking {
             entries: vec![writing],
             ..Locking::none()
-        });
+        }));
         let file = repo.place(WORK).dir.join("a.lock");
         let cells = [(true, false, false), (false, true, false), (false, false, true)];
         for (n, (reads_only, tests_only, may_change)) in cells.into_iter().enumerate() {

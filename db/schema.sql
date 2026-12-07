@@ -1031,6 +1031,34 @@ CREATE TABLE reported_loads (
     PRIMARY KEY (observation)
 );
 
+-- The text of a project's declaration (`wf-agents.toml` on its main) as the engine read it, once for each text, by its
+-- digest (SHA-1, in hexadecimal).
+CREATE TABLE declaration_texts (
+    digest TEXT PRIMARY KEY,
+    text TEXT NOT NULL
+);
+
+-- Each reading the engine made of a project's declaration, in the order they were kept (`n`): the project, when
+-- (`at`, milliseconds since 1970), the launch that read it, the commit of main it was read at (`commit_id`, whole), its
+-- text (`digest`, a row of `declaration_texts`; null where main held no file there that could be read) and why the
+-- engine cannot use it (`unusable`; null where it can). The first reading of each project in a launch is kept whatever
+-- the reading before it was; a later reading of that launch is kept only where its text or its being usable differs from
+-- the launch's last. What a launch runs on is the last of its readings of the project that is usable: where it has none,
+-- the project is held, and where its last reading is unusable after a usable one, the engine runs on an older
+-- declaration than main's. `observation` is the engine observation that said an unusable declaration read after the start;
+-- the start's own reading of an unusable declaration says none, the project being held.
+CREATE TABLE declaration_readings (
+    n INTEGER PRIMARY KEY,
+    project TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    launch INTEGER NOT NULL REFERENCES launches (n),
+    commit_id TEXT NOT NULL,
+    digest TEXT REFERENCES declaration_texts (digest),
+    unusable TEXT,
+    observation INTEGER REFERENCES observations (number),
+    CHECK (observation IS NULL OR unusable IS NOT NULL)
+);
+
 -- A merge the engine made of the work's branch: the commit the check before the merge judged (`checked`) and the commit
 -- the merge landed on main (`commit_id`), both whole. Kept only where the two have the same tree, so that what the check
 -- found of the first holds of the second; a merge whose trees differ, or cannot be read, has no row.

@@ -149,7 +149,6 @@ impl Repo {
                 github: None,
                 commits: crate::acts::writes().commits,
                 identity: tester(),
-                tree: "design/".to_string(),
             },
             check: check.to_string(),
             data,
@@ -1321,4 +1320,28 @@ async fn a_worktree_is_off_the_works_branch_by_where_it_is_and_where_it_should_b
             branch,
         }))
     );
+}
+
+// What `git cat-file --batch` says of each object is `<id> <type> <size>` and then the content, or `<name> missing`: a
+// line of another shape is no object the engine can take for one.
+#[test]
+fn a_line_of_cat_file_that_is_not_an_id_a_type_and_a_size_is_refused_and_a_missing_object_is_none() {
+    let id = "0123456789abcdef0123456789abcdef01234567";
+    let said = format!("{id} blob 5\nhello\n{id}:wf-agents.toml missing\n");
+    let objects = found(said.as_bytes(), 2).unwrap();
+    let first = objects[0].as_ref().expect("an object");
+    assert_eq!(
+        (first.id.as_str(), first.kind.as_str(), first.content.as_slice()),
+        (id, "blob", &b"hello"[..])
+    );
+    assert!(objects[1].is_none());
+    for (said, why) in [
+        ("abc 5\nhello\n", "which is not `<id> <type> <size>`"),
+        ("abc blob 5 more\nhello\n", "which is not `<id> <type> <size>`"),
+        ("abc blob five\nhello\n", "which gives no size"),
+        ("abc blob 9\nhello\n", "ended within an object"),
+    ] {
+        let refused = found(said.as_bytes(), 1).expect_err(said);
+        assert!(refused.contains(why), "{said:?}: {refused}");
+    }
 }

@@ -443,7 +443,7 @@ async fn the_check_reads_a_workflow_with_2500_runs_by_one_look_at_the_latest_and
     )
     .unwrap();
     let gh = gh_script(dir.path(), "cat '{dir}/page'\n");
-    let github = GitHub::new(gh, hub.repo.project.clone(), hub.host.config.clone());
+    let github = GitHub::new(gh, hub.repo.project.clone(), hub.config_with_given());
     let looked = github.look(Time(NOW)).await;
     let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
     for workflow in ["fast.yml", "ci.yml"] {
@@ -505,7 +505,7 @@ async fn the_pages_said_of_the_runs_made_since_a_time_are_the_requests_made_whet
             "case \"$*\" in\n*created=*'&page=2'*) cat '{dir}/since2' ;;\n*created=*) cat '{dir}/since1' ;;\n\
              *) cat '{dir}/latest' ;;\nesac\n",
         );
-        let github = GitHub::new(gh, hub.repo.project.clone(), hub.host.config.clone());
+        let github = GitHub::new(gh, hub.repo.project.clone(), hub.config_with_given());
         let looked = github.look(Time(NOW)).await;
         let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
         for workflow in ["fast.yml", "ci.yml"] {

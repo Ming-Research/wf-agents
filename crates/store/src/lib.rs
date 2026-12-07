@@ -48,6 +48,7 @@ extern crate test_support;
 
 mod backups;
 pub mod before_migration;
+mod declarations;
 mod flows;
 mod items;
 mod launches;
@@ -77,6 +78,7 @@ use rusqlite::{CachedStatement, Connection, OptionalExtension, Params, Transacti
 use work::{Actor, LaunchId, Time, Work};
 
 pub use backups::{Backups, Failure, Kept, Records};
+pub use declarations::{DeclarationReading, DeclarationRow};
 pub use flows::{KeptFlow, KeptOutline};
 pub use items::{
     Change, Continues, Dependents, First, Item, ItemChange, ItemNumber, TAG_CHARS, WorkHead, WorkNumber, tag_is_bad,
@@ -602,6 +604,20 @@ pub trait Storage {
     /// never kept one.
     fn nightly_reads(&self) -> Result<Vec<NightlyRead>, Fault>;
 
+    /// Keeps a reading of a project's declaration for this launch, as [`DeclarationReading`] says, with, in the same
+    /// transaction, the observation `new` where the reading is unusable and not the start's, which is then refused
+    /// where it is given none. Gives the observation's number where one was added.
+    fn keep_declaration_reading(
+        &mut self,
+        read: &DeclarationReading,
+        launch: LaunchId,
+        at: Time,
+        new: Option<&NewObservation>,
+    ) -> Result<Option<u64>, Fault>;
+
+    /// The readings kept of a project's declaration, in the order they were kept.
+    fn declaration_readings(&self, project: &str) -> Result<Vec<DeclarationRow>, Fault>;
+
     /// Keeps a reading of a nightly workflow of a project. Whether it differs from the one before it is not the store's
     /// to judge ([`NightlyRead::same_as`]).
     fn keep_nightly(&mut self, read: &NightlyRead) -> Result<(), Fault>;
@@ -1122,6 +1138,20 @@ impl Storage for Store {
 
     fn nightly_reads(&self) -> Result<Vec<NightlyRead>, Fault> {
         nightly::all(&self.db)
+    }
+
+    fn keep_declaration_reading(
+        &mut self,
+        read: &DeclarationReading,
+        launch: LaunchId,
+        at: Time,
+        new: Option<&NewObservation>,
+    ) -> Result<Option<u64>, Fault> {
+        declarations::keep(&mut self.db, read, launch, at, new)
+    }
+
+    fn declaration_readings(&self, project: &str) -> Result<Vec<DeclarationRow>, Fault> {
+        declarations::of_project(&self.db, project)
     }
 
     fn keep_nightly(&mut self, read: &NightlyRead) -> Result<(), Fault> {

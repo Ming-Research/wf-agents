@@ -218,40 +218,42 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         let launch = with.launch();
         // The settings as the page shows them, beside those the engine runs with; a script has none.
         let mut install: Option<web::settings::Install> = None;
-        let (carriers, watches): (Carriers, Vec<carry::ProjectWatch>) = match with {
-            Read::Script(script) => (Scripted::new(script).carriers(), Vec::new()),
-            Read::Settings(settings, beside, _) => {
-                if let Some(file) = settings_file {
-                    match installed(file, &settings) {
-                        Ok(made) => install = Some(made),
+        let (carriers, watches, readings): (Carriers, Vec<carry::ProjectWatch>, Vec<store::DeclarationReading>) =
+            match with {
+                Read::Script(script) => (Scripted::new(script).carriers(), Vec::new(), Vec::new()),
+                Read::Settings(settings, beside, _) => {
+                    if let Some(file) = settings_file {
+                        match installed(file, &settings) {
+                            Ok(made) => install = Some(made),
+                            Err(why) => {
+                                engine_log::say!("{why}");
+                                return ExitCode::FAILURE;
+                            }
+                        }
+                    }
+                    match keeping(data, settings.backup.as_ref(), settings.github_app.as_ref()) {
+                        Ok(keeping) => copies = Some(keeping),
                         Err(why) => {
                             engine_log::say!("{why}");
                             return ExitCode::FAILURE;
                         }
                     }
-                }
-                match keeping(data, settings.backup.as_ref(), settings.github_app.as_ref()) {
-                    Ok(keeping) => copies = Some(keeping),
-                    Err(why) => {
-                        engine_log::say!("{why}");
-                        return ExitCode::FAILURE;
-                    }
-                }
-                match carry::carry(*settings, crate::programs(), data, *beside, &flows) {
-                    Ok((carriers, watches, declarations)) => {
-                        // The page shows each project's declaration as the carriers read it, or why it is held.
-                        if let Some(install) = install.as_mut() {
-                            install.declarations = declarations_shown(declarations);
+                    match carry::carry(*settings, crate::programs(), data, *beside, &flows) {
+                        Ok(carried) => {
+                            // The page shows each project's declaration as the carriers go on with it, or why it is held.
+                            if let Some(install) = install.as_mut() {
+                                let shown = carried.shown.clone();
+                                install.declarations = Box::new(move || declarations_shown(shown.now()));
+                            }
+                            (carried.carriers, carried.watches, carried.readings)
                         }
-                        (carriers, watches)
-                    }
-                    Err(why) => {
-                        engine_log::say!("The carriers cannot be made: {why}");
-                        return ExitCode::FAILURE;
+                        Err(why) => {
+                            engine_log::say!("The carriers cannot be made: {why}");
+                            return ExitCode::FAILURE;
+                        }
                     }
                 }
-            }
-        };
+            };
         // Each flow the engine starts with: the page says what an agent is sent from its files, and its version beside
         // the files it reads.
         let installed: Vec<(String, Arc<Compiled>)> = (flows.iter())
@@ -273,6 +275,10 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 return ExitCode::FAILURE;
             }
         };
+        // What the engine read of each project's declaration as it started is kept by the loop, as what it reads after.
+        for reading in readings {
+            service.handle().declaration_read(reading);
+        }
         // The watch of each project's main writes, through the loop, the block of main of each work of its items: the
         // check before a merge then runs again when main has moved since it passed. A head it cannot read is said to the
         // loop as well, which keeps it for the owner's page.
@@ -282,6 +288,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             watch,
             line,
             nightly,
+            refresh,
         } in watches
         {
             let (handle, main_says) = (service.handle(), main_says.clone());
@@ -307,18 +314,9 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             let lines = handle.clone();
             let named = project.clone();
             tokio::spawn(line.run(move |read| lines.main_line(&named, read)));
-            tokio::spawn(watch.run(move |head| match head {
-                Ok(head) => {
-                    let says = match &main_says {
-                        Some(text) => flow::agents::fill(text, &[("main", &main), ("head", &head)]),
-                        None => head,
-                    };
-                    handle.outside(&project, carry::MAIN, &says);
-                }
-                // The block of main keeps the last head that was read, which holds back no work: what is not read is
-                // kept for the owner's page.
-                Err(why) => handle.main_unreadable(&project, &why),
-            }));
+            // The project's declaration at each head is read again where it changed, in the order the heads come, and the
+            // carriers go on with it where the engine can use it; the loop keeps what was read.
+            carry::refresh::watching((&project, &main, main_says), (watch, &refresh), Arc::new(handle));
         }
         // The page lays out what an agent is sent as a cell is entered, read from beside each flow, with the project's own
         // files as its checkout holds them. The flows are offered in the order they were given, each by the name the
@@ -546,7 +544,7 @@ fn installed(file: PathBuf, settings: &carry::Settings) -> Result<web::settings:
             serde_json::to_value(&settings).map_err(|e| e.to_string())
         }),
         running,
-        declarations: BTreeMap::new(),
+        declarations: Box::new(BTreeMap::new),
         git: Box::new(carry::git::blocking_text),
         priced: (crate::programs().programs())
             .filter(|program| !program.reports_cost())
@@ -562,7 +560,7 @@ fn declarations_shown(
     (declarations.into_iter())
         .map(|(name, read)| {
             let read = read.map(|read| web::settings::DeclarationText {
-                at: read.at,
+                at: format!("{} ({})", read.at, read.commit),
                 text: read.text,
             });
             (name, read)

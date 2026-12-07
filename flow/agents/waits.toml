@@ -142,7 +142,9 @@ no_halt = "the work has no halt {halt}"
 # `{todo}` as `[paused] stray` says it and `{why}` the cause as it says it; `unsaved_title` and `unsaved_text` where the
 # store did not take it as the engine held it, `{work}` the work and `{why}` the cause as `[paused] unsaved` says it;
 # `held_title` and `held_text` where a work's records were refused as the engine started and it holds the work at fault,
-# `{work}`, `{what}` and `{why}` as `title` and `text` say them; `slower_title` and `slower_text` where a step became
+# `{work}`, `{what}` and `{why}` as `title` and `text` say them; `declaration_title` and `declaration_text` where main holds a
+# declaration of a project that the engine that is running cannot use, `{project}`, `{commit}` the commit of main it was read
+# at and `{why}` why it cannot; `slower_title` and `slower_text` where a step became
 # slower from a commit of main that a work this engine holds merged, `slower_text_unowned` where none did (`wait` lists
 # the observation all the same), `{command}`, `{step}` and `{unit}` the step as the commands name it, which are those of
 # the fast check or those of a nightly workflow that reports the seconds of its steps (the unit is empty where the step
@@ -174,6 +176,8 @@ held_text = "{what} was refused by the work {work}, so that the engine holds it 
 slower_title = "A step became slower: {step} ({command})"
 slower_text = "On the machine {machine}, the step {step} of the command {command} for the unit `{unit}` took a median of {before} s in the runs that stood on commits of main before {base}, and takes {after} s in the runs that stood on {base} or after it; the line of the history of the earlier runs is {line} s. {base} is the commit of main that the work {work} merged."
 slower_text_unowned = "On the machine {machine}, the step {step} of the command {command} for the unit `{unit}` took a median of {before} s in the runs that stood on commits of main before {base}, and takes {after} s in the runs that stood on {base} or after it; the line of the history of the earlier runs is {line} s. {base} is a commit of main that no work this engine holds merged."
+declaration_title = "The declaration of {project} on main cannot be used by this engine"
+declaration_text = "The declaration (`wf-agents.toml`) of the project {project} at the commit {commit} of its main cannot be used by the engine that is running: {why} The engine goes on with the last declaration of the project it could use. Start the engine again, on a program that reads the declaration, to use this one."
 queue_title = "Runs wait for a runner of the machine {machine}"
 queue_text = "{runs} run(s) of the works {works} have waited for a runner of the machine {machine}; the longest is the work {oldest_work}'s, which has waited {oldest}, past the line of {line} that the worst waits of the machine's earlier hours draw. {runners} The engine sees only the runs it waits for itself: a job it did not start is no run it knows, and shows only as a busy runner."
 hold_title = "Measurements hold the machine {machine}"

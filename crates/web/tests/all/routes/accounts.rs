@@ -189,7 +189,7 @@ fn serving_holding(tokens: Arc<KeptTokens>, records: &[AccountRecord]) -> (Route
         file,
         read: Box::new(|_| Ok(json!({}))),
         running: json!({ "agents": { "command": "claude" } }),
-        declarations: Default::default(),
+        declarations: Box::new(Default::default),
         git: Box::new(|_, _| Err("git is not used here".to_string())),
         priced: Vec::new(),
     };

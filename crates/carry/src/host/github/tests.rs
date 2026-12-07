@@ -165,6 +165,12 @@ fn merging() -> flow::agents::Merging {
 }
 
 /// What the engine writes on a pull request, as the files of this repository's flows say it.
+/// What a declaration that gives nothing gives, for a test of what a request does that reads nothing of it.
+pub(super) fn no_given() -> &'static Given {
+    static NONE: std::sync::OnceLock<Given> = std::sync::OnceLock::new();
+    NONE.get_or_init(Given::default)
+}
+
 fn words() -> flow::agents::PullRequest {
     crate::acts::beside().pull_request
 }
@@ -232,9 +238,34 @@ impl Hub {
         Asking::Call(HaltId(self.asked.fetch_add(1, Ordering::Relaxed) + 1))
     }
 
+    /// Changes the host's configuration, with what its declaration gives it (the workflows, how a pull request is merged,
+    /// whether its branch is deleted) put back in it for the change to read and set, as a test writes it.
     fn with(mut self, change: impl FnOnce(&mut Config)) -> Hub {
-        change(self.config_mut());
+        let host = Arc::get_mut(&mut self.host).expect("the host is changed before its machines know of it");
+        let given = host.given.get();
+        host.config.ci.clone_from(&given.ci);
+        host.config.merge_method.clone_from(&given.merge_method);
+        host.config.delete_branch = given.delete_branch;
+        change(&mut host.config);
+        host.given.set(Given {
+            ci: host.config.ci.take(),
+            merge_method: std::mem::take(&mut host.config.merge_method),
+            delete_branch: std::mem::take(&mut host.config.delete_branch),
+            read: given.read.clone(),
+        });
         self
+    }
+
+    /// A copy of the host's configuration with what its declaration gives it put back, to make another host of the same
+    /// project.
+    fn config_with_given(&self) -> Config {
+        let given = self.host.given();
+        Config {
+            ci: given.ci.clone(),
+            merge_method: given.merge_method.clone(),
+            delete_branch: given.delete_branch,
+            ..self.host.config.clone()
+        }
     }
 
     /// The host's configuration, to change before its machines know of it.
@@ -919,6 +950,24 @@ async fn a_full_run_no_runner_took_is_cancelled_and_held_and_a_project_with_no_w
         "Nothing was run: the project declares no workflows, so the check before the merge has none to run."
     );
     assert_eq!(failed.kind, Some(Failure::Other));
+    // The refusal comes of the declaration the engine goes on with, and says which reading that is, as a refusal of
+    // `run_tests` does.
+    let cell = hub.host.given_cell();
+    cell.set(crate::host::github::Given {
+        read: Some(crate::host::github::Read {
+            commit: "1111111".to_string(),
+            at: "2026-12-06 11:00:00".to_string(),
+            behind: None,
+        }),
+        ..(*cell.get()).clone()
+    });
+    let failed = hub.failing(&head).await.expect_err("the round fails");
+    assert_eq!(
+        failed.why,
+        "Nothing was run: the project declares no workflows, so the check before the merge has none to run.\n\
+         The engine read the project's declaration at the commit 1111111 of main, at 2026-12-06 11:00:00."
+    );
+    assert_eq!(failed.kind, Some(Failure::Other));
 }
 
 // A full run not complete in the time the project gives it is cancelled, and is what it is once it has ended: the check
@@ -1482,10 +1531,11 @@ fn github_as_the_settings_say_needs_the_engines_app() {
     let host = made(Some(app.clone()), Some(ci()));
     let host = host.expect("made");
     let config = &host.config;
+    let given = host.given();
     assert_eq!(config.url, "https://github.com/owner/name.git");
     assert_eq!(config.start, Duration::from_secs(600));
     assert_eq!(
-        (config.merge_method.as_str(), config.delete_branch),
+        (given.merge_method.as_str(), given.delete_branch),
         ("merge", true),
         "how a pull request is merged is the project's declaration"
     );
@@ -1495,7 +1545,7 @@ fn github_as_the_settings_say_needs_the_engines_app() {
         "an installation has GitHub's own machines unless it says otherwise"
     );
     assert_eq!(
-        config.ci,
+        given.ci,
         Some(ci()),
         "the project's workflows are the project's declaration"
     );

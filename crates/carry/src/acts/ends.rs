@@ -23,6 +23,15 @@ fn acts(repo: &Repo, host: Fake) -> Acts<Fake> {
         TAG.to_string(),
         super::words(),
     )
+    .declared_by(designed())
+}
+
+/// What the declaration gives the acts of the tests' project: its design tree is `design/`.
+fn designed() -> Arc<crate::live::Swap<super::Protecting>> {
+    crate::live::Swap::new(super::Protecting {
+        tree: "design/".to_string(),
+        ..Default::default()
+    })
 }
 
 /// The work's item, of this title.
@@ -1073,7 +1082,8 @@ async fn a_merge_driver_named_while_the_host_judges_refuses_the_checks_last_read
         repo.data.clone(),
         TAG.to_string(),
         super::words(),
-    );
+    )
+    .declared_by(designed());
     let mut round = checking(item("Greet the user"), Work::default());
     let flow = Arc::new(acts_flow_with_head());
     round.cell = (flow.cells.iter())

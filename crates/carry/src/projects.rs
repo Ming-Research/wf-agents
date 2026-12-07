@@ -10,10 +10,11 @@
 //! work's item ([`ByProject`]). A project whose declaration cannot be used is held, and says why: nothing of its works
 //! is carried out, each round of them fails with the reason, which pauses the work with it, and the other projects go
 //! on. The declaration is read as the engine starts, so that a held project is carried again by a start after it is
-//! mended. A work whose item has no project these settings name has its round fail, saying so, and its call answered
-//! in the words beside the flows: nothing of it is carried out in a repository that is not its own. A work whose item
-//! has no project at all, as one added before items had projects, made nothing in any repository the engine knows of
-//! now, and is let go of as it ends.
+//! mended, and read again as the project's main moves ([`crate::refresh`]): a newer one the engine cannot use holds
+//! nothing, and the project goes on with the last it could use. A work whose item has no project these settings name
+//! has its round fail, saying so, and its call answered in the words beside the flows: nothing of it is carried out in a
+//! repository that is not its own. A work whose item has no project at all, as one added before items had projects, made
+//! nothing in any repository the engine knows of now, and is let go of as it ends.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -47,10 +48,12 @@ pub struct Declared {
     pub beside: flow::agents::Agents,
 }
 
-/// A project's declaration as the engine read it: where, as `<main>:wf-agents.toml`, and its text.
+/// A project's declaration as the engine read it: where, as `<main>:wf-agents.toml`, the commit of main that is whole, and
+/// its text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeclarationText {
     pub at: String,
+    pub commit: String,
     pub text: String,
 }
 
@@ -77,7 +80,23 @@ pub fn declared(
     beside: &flow::agents::Agents,
     flows: &[Compiled],
 ) -> (BTreeMap<String, Result<Declared, String>>, Vec<String>) {
+    let (declared, faults, _) = declared_with_readings(settings, programs, beside, flows);
+    (declared, faults)
+}
+
+/// Each project the settings name, by its name, with its declaration, or with why it is held.
+type Projects = BTreeMap<String, Result<Declared, String>>;
+
+/// What [`declared`] gives, with the reading the engine makes of each project's declaration as it starts, in the order
+/// of the project's names, which the loop keeps.
+pub(crate) fn declared_with_readings(
+    settings: &Settings,
+    programs: &program::Registry,
+    beside: &flow::agents::Agents,
+    flows: &[Compiled],
+) -> (Projects, Vec<String>, Vec<store::DeclarationReading>) {
     let mut faults = Vec::new();
+    let mut readings = Vec::new();
     let mut by_repository: BTreeMap<PathBuf, Vec<&str>> = BTreeMap::new();
     for (name, project) in &settings.projects {
         // default: a repository path that cannot be made canonical is compared as written for the check of two projects
@@ -96,71 +115,133 @@ pub fn declared(
     let mut declared = BTreeMap::new();
     let mut of_flow: Vec<String> = Vec::new();
     for (name, project) in &settings.projects {
-        let (declaration, text) = match declaration(project, beside) {
-            Ok(read) => read,
-            Err(why) => {
-                declared.insert(name.clone(), Err(why));
-                continue;
-            }
-        };
-        // What the project's host makes of the words beside the flows, as its agents are sent them.
-        let mut beside = beside.clone();
-        if project.github.is_none() {
-            local_words(&mut beside);
-        }
-        let mut why = needs_of_its_host(project, &declaration);
-        why.extend(protects_itself(&declaration));
-        why.extend(crate::permissions::heavy_faults(&declaration));
-        why.extend(crate::cli::environment_faults(
-            &declaration.environment,
-            &settings.agents.env,
-            &beside.refused.environment,
-            &settings.programs(programs),
-        ));
-        for flow in flows {
-            let texts = crate::system::faults(settings, &beside, &declaration, flow);
-            why.extend(texts.of_project);
-            for fault in texts.of_flow {
-                if !of_flow.contains(&fault) {
-                    of_flow.push(fault);
+        let (read, result) = match declaration_text(project) {
+            Ok(read) => {
+                let judged = judge(settings, programs, beside, flows, project, &read.text, &read.at);
+                for fault in judged.of_flow {
+                    if !of_flow.contains(&fault) {
+                        of_flow.push(fault);
+                    }
                 }
+                let result = judged.result.map(|(declaration, beside)| Declared {
+                    settings: project.clone(),
+                    declaration,
+                    text: read.clone(),
+                    beside,
+                });
+                (Some(read), result)
             }
-        }
-        why.extend(crate::system::project_files(project, &beside, &declaration));
-        if !why.is_empty() {
-            declared.insert(name.clone(), Err(why.join("; ")));
-            continue;
-        }
-        declared.insert(
-            name.clone(),
-            Ok(Declared {
-                settings: project.clone(),
-                declaration,
-                text,
-                beside,
-            }),
-        );
+            Err(why) => (None, Err(why)),
+        };
+        // A declaration that could not be read has no text, and the reference to main that was asked of stands for the
+        // commit it was read at.
+        let (commit, text) = match &read {
+            Some(read) => (read.commit.clone(), Some(read.text.clone())),
+            None => (crate::host::kept_main(project), None),
+        };
+        readings.push(store::DeclarationReading {
+            project: name.clone(),
+            commit,
+            text,
+            unusable: result.as_ref().err().cloned(),
+            start: true,
+        });
+        declared.insert(name.clone(), result);
     }
     faults.extend(of_flow);
-    (declared, faults)
+    (declared, faults, readings)
 }
 
-/// The declaration of the project, read from its main as its host last gave it, where works branch from, and never from
-/// its checkout's files, which the engine does not move for a project hosted elsewhere, with its text as read there; or
-/// why it cannot be read.
-fn declaration(project: &Project, beside: &flow::agents::Agents) -> Result<(Declaration, DeclarationText), String> {
-    let at = format!("{}:{}", crate::host::kept_main(project), flow::agents::DECLARATION);
-    let read = crate::git::blocking(Git::Read, &project.repo, &["cat-file", "blob", &at])
-        .map_err(|e| format!("git could not be run to read {at}: {e}"))?;
-    if !read.status.success() {
-        let said = String::from_utf8_lossy(&read.stderr).trim().to_string();
-        return Err(format!(
-            "{at}, the project's declaration on main where works branch from, cannot be read: {said}"
-        ));
+/// What [`judge`] makes of a project's declaration text: the declaration with what the project's host makes of the words
+/// beside the flows, or why the project cannot be carried out with it, and what is wrong with the flows' texts whoever's
+/// declaration they are read with, which is none where the text could not be read.
+pub(crate) struct Judged {
+    pub(crate) result: Result<(Declaration, flow::agents::Agents), String>,
+    pub(crate) of_flow: Vec<String>,
+}
+
+/// Reads a project's declaration text, `at` where it was read from, and judges it with every reason at once, as
+/// [`declared`] says: the engine does it as it starts and again as main moves.
+pub(crate) fn judge(
+    settings: &Settings,
+    programs: &program::Registry,
+    beside: &flow::agents::Agents,
+    flows: &[Compiled],
+    project: &Project,
+    text: &str,
+    at: &str,
+) -> Judged {
+    let declaration = match Declaration::read(text, at, beside) {
+        Ok(declaration) => declaration,
+        Err(why) => {
+            return Judged {
+                result: Err(why),
+                of_flow: Vec::new(),
+            };
+        }
+    };
+    // What the project's host makes of the words beside the flows, as its agents are sent them.
+    let mut beside = beside.clone();
+    if project.github.is_none() {
+        local_words(&mut beside);
     }
-    let text = String::from_utf8(read.stdout).map_err(|_| format!("{at}: the declaration is not UTF-8"))?;
-    let declaration = Declaration::read(&text, &at, beside)?;
-    Ok((declaration, DeclarationText { at, text }))
+    let mut why = needs_of_its_host(project, &declaration);
+    why.extend(protects_itself(&declaration));
+    why.extend(crate::permissions::heavy_faults(&declaration));
+    why.extend(crate::cli::environment_faults(
+        &declaration.environment,
+        &settings.agents.env,
+        &beside.refused.environment,
+        &settings.programs(programs),
+    ));
+    let mut of_flow: Vec<String> = Vec::new();
+    for flow in flows {
+        let texts = crate::system::faults(settings, &beside, &declaration, flow);
+        why.extend(texts.of_project);
+        for fault in texts.of_flow {
+            if !of_flow.contains(&fault) {
+                of_flow.push(fault);
+            }
+        }
+    }
+    why.extend(crate::system::project_files(project, &beside, &declaration));
+    let result = match why.is_empty() {
+        true => Ok((declaration, beside)),
+        false => Err(why.join("; ")),
+    };
+    Judged { result, of_flow }
+}
+
+/// The text of the project's declaration, read from its main as its host last gave it, where works branch from, and
+/// never from its checkout's files, which the engine does not move for a project hosted elsewhere, with where it was
+/// read and the commit of main that is; or why it cannot be read.
+///
+/// One start of git gives both the file and the commit: the commit is the file's name resolved as `git cat-file --batch`
+/// does it, in the same run, once for each project as the engine starts.
+fn declaration_text(project: &Project) -> Result<DeclarationText, String> {
+    let main = crate::host::kept_main(project);
+    let at = format!("{main}:{}", flow::agents::DECLARATION);
+    let commit_name = format!("{main}^{{commit}}");
+    let read = crate::git::blocking_found(Git::Read, &project.repo, &[&at, &commit_name])
+        .map_err(|e| format!("git could not be run to read {at}: {e}"))?;
+    let cannot =
+        |why: &str| format!("{at}, the project's declaration on main where works branch from, cannot be read: {why}");
+    let [file, commit] = <[_; 2]>::try_from(read).map_err(|_| cannot("git gave another number of objects"))?;
+    let file = match file {
+        Some(file) if file.kind == "blob" => file,
+        Some(file) => return Err(cannot(&format!("it is a {}, not a file", file.kind))),
+        None => return Err(cannot("main holds no such file")),
+    };
+    let text = String::from_utf8(file.content).map_err(|_| format!("{at}: the declaration is not UTF-8"))?;
+    let commit = match commit {
+        Some(commit) if commit.kind == "commit" => commit.id,
+        _ => {
+            return Err(format!(
+                "{main}, main where works branch from, cannot be read: it names no commit"
+            ));
+        }
+    };
+    Ok(DeclarationText { at, commit, text })
 }
 
 /// What the project's host needs of its declaration and does not find: the command that checks it where its own

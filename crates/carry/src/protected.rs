@@ -41,6 +41,28 @@ use work::{Question, Way, Work};
 
 use crate::file_changes::{Change, File, Told, change};
 use crate::git::Place;
+use crate::refresh::Judging;
+
+/// What the engine says beside a file of the question, by the file's path: of the project's declaration, that the engine
+/// that is running cannot use it as the change leaves it. A question that stands without it is asked again.
+pub(crate) type Notes = BTreeMap<String, String>;
+
+/// The notes of these files, the change leaving the declaration as `commit` holds it, which `judging` judges.
+pub(crate) async fn notes(judging: Option<&Judging>, words: &AskProtected, held: &[&File], commit: &str) -> Notes {
+    let mut notes = Notes::new();
+    let Some(judging) = judging else {
+        return notes;
+    };
+    if held.iter().any(|file| file.path == flow::agents::DECLARATION)
+        && let Some(why) = judging.unusable_at(commit).await
+    {
+        notes.insert(
+            flow::agents::DECLARATION.to_string(),
+            fill(&words.declaration_unusable, &[("why", &why)]),
+        );
+    }
+    notes
+}
 
 /// A file's change as a version of the question keeps it.
 enum Kept {
@@ -88,15 +110,19 @@ struct Standing {
     stands: bool,
     of: BTreeMap<String, Kept>,
     reasons: BTreeMap<String, String>,
+    /// What it asks, with the notes beside its files.
+    ask: String,
     answered: bool,
 }
 
 fn standing(work: &Work, words: &AskProtected) -> Option<Standing> {
     let all = questions(&work.records);
     let q = all.get(words.name.as_str()).filter(|q| q.latest.engine)?;
-    let (of, reasons) = match work.question(q.latest) {
-        Some(Question::Asked { about, reasons, .. }) => (about.as_deref().map(kept), reasons.clone()),
-        _ => (None, BTreeMap::new()),
+    let (of, reasons, ask) = match work.question(q.latest) {
+        Some(Question::Asked {
+            about, reasons, ask, ..
+        }) => (about.as_deref().map(kept), reasons.clone(), ask.clone()),
+        _ => (None, BTreeMap::new(), String::new()),
     };
     Some(Standing {
         stands: q.stands(),
@@ -104,6 +130,7 @@ fn standing(work: &Work, words: &AskProtected) -> Option<Standing> {
         // question does not stay and is asked again.
         of: of.unwrap_or_default(),
         reasons,
+        ask,
         answered: q.answer.is_some(),
     })
 }
@@ -176,11 +203,12 @@ pub(crate) fn asking(
     words: &AskProtected,
     change: &Change,
     given: &BTreeMap<String, String>,
+    notes: &Notes,
 ) -> Option<Question> {
     let standing = standing(work, words);
     let held = held(work, words, change);
     let reasons = reasons(standing.as_ref(), &held, given);
-    asked(standing.as_ref(), words, change, &held, reasons, true)
+    asked(standing.as_ref(), words, change, (&held, reasons, notes), true)
 }
 
 /// What [`asking`] says, of a change and of the files of it the owner has not let merge, with the reasons of those; the
@@ -189,8 +217,7 @@ fn asked(
     standing: Option<&Standing>,
     words: &AskProtected,
     change: &Change,
-    held: &[&File],
-    reasons: BTreeMap<String, String>,
+    (held, reasons, notes): (&[&File], BTreeMap<String, String>, &Notes),
     waits: bool,
 ) -> Option<Question> {
     if held.is_empty() {
@@ -200,7 +227,9 @@ fn asked(
             why: words.withdrawn.clone(),
         });
     }
-    if standing.is_some_and(|s| s.of_all(held) && !s.answered && s.reasons == reasons) {
+    // A question that stands without a note the engine has for a file is asked again with it.
+    let noted = |s: &Standing| notes.values().all(|note| s.ask.contains(note.as_str()));
+    if standing.is_some_and(|s| s.of_all(held) && !s.answered && s.reasons == reasons && noted(s)) {
         return None;
     }
     let files: Vec<String> = (held.iter())
@@ -216,7 +245,11 @@ fn asked(
                 ("why", why.as_str()),
                 ("diff", file.diff.as_str()),
             ];
-            fill(&words.file, &places)
+            let text = fill(&words.file, &places);
+            match notes.get(&file.path) {
+                Some(note) => format!("{text}\n\n{note}"),
+                None => text,
+            }
         })
         .collect();
     let ask = fill(&words.ask, &[("files", &files.join("\n\n"))]);
@@ -256,7 +289,7 @@ pub(crate) struct Looked {
 pub(crate) async fn look(
     place: &Place,
     base: Option<&str>,
-    paths: &[String],
+    (paths, judging): (&[String], Option<&Judging>),
     words: &AskProtected,
     work: &Work,
     given: Option<&BTreeMap<String, String>>,
@@ -285,8 +318,9 @@ pub(crate) async fn look(
             unexplained,
         });
     }
+    let notes = notes(judging, words, &held, &place.reference()).await;
     Ok(Looked {
-        asks: asked(standing.as_ref(), words, &change, &held, reasons, false),
+        asks: asked(standing.as_ref(), words, &change, (&held, reasons, &notes), false),
         unexplained: Vec::new(),
     })
 }
@@ -394,7 +428,7 @@ pub(crate) mod tests {
             &["merge-base", "main", &place.reference()],
         )
         .await?;
-        look(place, Some(&base), &paths(), &words(), work, given).await
+        look(place, Some(&base), (&paths(), None), &words(), work, given).await
     }
 
     /// What the engine asks as a round ends with the work's branch as it is, its return saying why of every file the
@@ -694,7 +728,7 @@ pub(crate) mod tests {
         let head = place.reference();
         let change = change_at(&place, "main", &head, &paths()).await.unwrap();
         // The check's question says no reason: a reason a round gives after the owner's yes to it asks nothing.
-        let unexplained = asking(&Work::default(), &words(), &change, &BTreeMap::new()).unwrap();
+        let unexplained = asking(&Work::default(), &words(), &change, &BTreeMap::new(), &Notes::new()).unwrap();
         let let_it = asked_with(unexplained, Some(words().merges));
         assert_eq!(found(&repo, &place, &let_it, Some(&first)).await, Ok(Looked::default()));
     }
@@ -705,7 +739,8 @@ pub(crate) mod tests {
         commits(&place.dir, "AGENTS.md", "Rules.\n");
         let head = place.reference();
         let change = change_at(&place, "main", &head, &paths()).await.unwrap();
-        let Some(Question::Asked { ask, reasons, .. }) = asking(&Work::default(), &words(), &change, &BTreeMap::new())
+        let Some(Question::Asked { ask, reasons, .. }) =
+            asking(&Work::default(), &words(), &change, &BTreeMap::new(), &Notes::new())
         else {
             panic!("nothing is asked");
         };
@@ -713,7 +748,7 @@ pub(crate) mod tests {
         assert!(ask.contains(&says_none), "{ask}");
         assert!(reasons.is_empty());
         // The owner's yes to it as it is needs no reason after it: a later round is not sent back, and nothing is asked.
-        let backstop = asking(&Work::default(), &words(), &change, &BTreeMap::new()).unwrap();
+        let backstop = asking(&Work::default(), &words(), &change, &BTreeMap::new(), &Notes::new()).unwrap();
         let let_it = asked_with(backstop.clone(), Some(words().merges));
         assert_eq!(
             found(&repo, &place, &let_it, Some(&BTreeMap::new())).await,
@@ -738,13 +773,50 @@ pub(crate) mod tests {
             .unwrap();
         let other = if words().merges == 1 { 2 } else { 1 };
         let taken_back = asked_with(asked, Some(other));
-        let Some(Question::Asked { ask, .. }) = asking(&taken_back, &words(), &change, &BTreeMap::new()) else {
+        let Some(Question::Asked { ask, .. }) = asking(&taken_back, &words(), &change, &BTreeMap::new(), &Notes::new())
+        else {
             panic!("the change is not asked anew");
         };
         assert!(
             ask.contains(&file_head("AGENTS.md", 1, 0, "The guide must say it.")),
             "{ask}"
         );
+    }
+
+    // A note the engine has of a file, as of the declaration it cannot use as the change leaves it, is put beside the
+    // file in the question; a question that stands unanswered without the note is asked again with it, and one that
+    // has it is not asked again; a file the owner let merge asks nothing whatever the note. Milliseconds alone; the one
+    // test of the note in a question and of the question asked again for it.
+    #[tokio::test]
+    async fn a_note_of_the_declaration_is_asked_beside_its_file_and_a_question_that_stands_without_it_is_asked_again() {
+        let (_repo, place) = started().await;
+        let declaration = flow::agents::DECLARATION;
+        commits(&place.dir, declaration, "tree = \"design/\"\n");
+        let head = place.reference();
+        let protected = vec![declaration.to_string()];
+        let change = change_at(&place, "main", &head, &protected).await.unwrap();
+        let note = fill(&words().declaration_unusable, &[("why", "unknown key `nonsense`.")]);
+        assert!(note.contains("unknown key `nonsense`."), "{note}");
+        let notes = Notes::from([(declaration.to_string(), note.clone())]);
+        let plain = asking(&Work::default(), &words(), &change, &BTreeMap::new(), &Notes::new()).unwrap();
+        let Question::Asked { ask, .. } = &plain else {
+            panic!("nothing is asked");
+        };
+        assert!(!ask.contains("nonsense"), "{ask}");
+        // The question that stands has no note: it is asked again with it, beside the file.
+        let standing = asked_with(plain.clone(), None);
+        let Some(Question::Asked { ask, .. }) = asking(&standing, &words(), &change, &BTreeMap::new(), &notes) else {
+            panic!("a question without the note is not asked again");
+        };
+        assert!(ask.contains(&note), "{ask}");
+        let (before, after) = (ask.find("+tree"), ask.find(&note));
+        assert!(before < after, "the note comes after the file's change: {ask}");
+        // The one that has it is asked no more, and a file the owner let merge is asked of no more whatever the note.
+        let noted = asking(&standing, &words(), &change, &BTreeMap::new(), &notes).unwrap();
+        let standing = asked_with(noted, None);
+        assert_eq!(asking(&standing, &words(), &change, &BTreeMap::new(), &notes), None);
+        let let_it = asked_with(plain, Some(words().merges));
+        assert_eq!(asking(&let_it, &words(), &change, &BTreeMap::new(), &notes), None);
     }
 
     #[tokio::test]
@@ -810,20 +882,20 @@ pub(crate) mod tests {
         let unanswered = asked_with(asked.clone(), None);
         assert_eq!(holds(&place, &unanswered).await, ["AGENTS.md"], "not answered");
         assert_eq!(
-            asking(&unanswered, &words, &change, &none),
+            asking(&unanswered, &words, &change, &none, &Notes::new()),
             None,
             "it stands unanswered"
         );
         let let_it = asked_with(asked.clone(), Some(words.merges));
         assert_eq!(holds(&place, &let_it).await, Vec::<String>::new());
-        assert_eq!(asking(&let_it, &words, &change, &none), None);
+        assert_eq!(asking(&let_it, &words, &change, &none, &Notes::new()), None);
         let taken_back = asked_with(asked, Some(options().1));
         assert_eq!(
             holds(&place, &taken_back).await,
             ["AGENTS.md"],
             "another option is no yes"
         );
-        let anew = asking(&taken_back, &words, &change, &none);
+        let anew = asking(&taken_back, &words, &change, &none, &Notes::new());
         assert_eq!(
             files_of(&anew.expect("the change still there is asked anew")),
             ["AGENTS.md"]
@@ -1043,7 +1115,15 @@ pub(crate) mod tests {
     async fn a_project_that_protects_no_path_asks_nothing() {
         let (_repo, place) = started().await;
         commits(&place.dir, "AGENTS.md", "Rules.\n");
-        let asked = look(&place, None, &[], &words(), &Work::default(), Some(&BTreeMap::new())).await;
+        let asked = look(
+            &place,
+            None,
+            (&[], None),
+            &words(),
+            &Work::default(),
+            Some(&BTreeMap::new()),
+        )
+        .await;
         assert_eq!(asked, Ok(Looked::default()));
     }
 
@@ -1239,7 +1319,8 @@ index 4a67d05ec..dd504b920 100644
         let given: BTreeMap<String, String> = (files.iter())
             .map(|(path, why, _)| (path.to_string(), why.to_string()))
             .collect();
-        let Some(Question::Asked { ask, .. }) = asking(&Work::default(), &real_words(), &change, &given) else {
+        let Some(Question::Asked { ask, .. }) = asking(&Work::default(), &real_words(), &change, &given, &Notes::new())
+        else {
             panic!("the change is asked");
         };
         let expected = include_str!("../tests/fixtures/protected-question.txt");

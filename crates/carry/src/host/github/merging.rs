@@ -146,7 +146,7 @@ impl<A: Api> GitHub<A> {
 
     /// The method of the project's declaration, as the merge lands it; another is refused, as the declaration is.
     fn method(&self) -> Result<Method, NotMerged> {
-        match self.config.merge_method.as_str() {
+        match self.given().merge_method.as_str() {
             "squash" => Ok(Method::Squash),
             "merge" => Ok(Method::Merge),
             other => Err(NotMerged::refused(format!(

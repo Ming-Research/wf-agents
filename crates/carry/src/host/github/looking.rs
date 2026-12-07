@@ -53,7 +53,8 @@ impl<A: Api> GitHub<A> {
     /// Every read of GitHub the engine makes of this project, made once, as of the time `now`.
     pub async fn look(&self, now: Time) -> Vec<Looked> {
         let main = self.project.main.as_str();
-        let ci = self.config.ci.as_ref();
+        let given = self.given();
+        let ci = given.ci.as_ref();
         let mut looked = Vec::new();
         // The workflows the engine runs by hand on main.
         let mut by_hand: Vec<&str> = Vec::new();

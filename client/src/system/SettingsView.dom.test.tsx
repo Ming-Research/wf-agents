@@ -421,7 +421,7 @@ describe('the Settings view', () => {
     ]);
     const declared = own.querySelectorAll('h4.label')[1] as HTMLElement;
     expect(declared.title).toBe(
-      'The engine read it from refs/remotes/origin/main:wf-agents.toml as it started, and runs with it until it starts again',
+      'The engine read it from refs/remotes/origin/main:wf-agents.toml as it started or as main last moved, and runs with it until main gains one it can use',
     );
     // The installation's tables of the project as its other tables are shown, a key it leaves out with what the engine
     // runs with; the declaration's keys each with its value as written, one over lines kept so, and nothing beside it.
@@ -452,7 +452,7 @@ describe('the Settings view', () => {
       `Held, its works paused until the engine starts with its declaration mended: ${held.why}`,
     );
     expect((notes.querySelectorAll('h4.label')[1] as HTMLElement).title).toBe(
-      "The engine reads it from the project's main as it starts, and runs with what it read until it starts again",
+      "The engine reads it from the project's main as it starts and again as main moves, and runs with the last it could use",
     );
     const drafts = part(page, 'Project drafts');
     expect(heads(drafts)).toEqual(['Changed in install.toml only', '[projects.drafts]', 'Changed in wf-agents.toml only']);

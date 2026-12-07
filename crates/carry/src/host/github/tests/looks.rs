@@ -64,7 +64,7 @@ async fn the_waits_on_a_workflow_share_one_look_each_poll_however_many_wait() {
     hub.github()
         .fast(&commit, Vec::new(), Some(("test-results", junit_green())));
     hub.github().runs_go_on();
-    let ci = hub.host.config.ci.clone().expect("a declaration");
+    let ci = hub.host.given().ci.clone().expect("a declaration");
     let asked = named(&["tools::tests::a"], &[]);
     let (host, fast, asked) = (&hub.host, &ci.fast, &asked);
     let wait = |asking: Asking| {
@@ -75,6 +75,7 @@ async fn the_waits_on_a_workflow_share_one_look_each_poll_however_many_wait() {
                 commit,
                 asking,
                 again: 0,
+                given: no_given(),
             };
             let stop = Stop::never();
             host.run_role(Role::Fast(fast), request, asked, &stop).await

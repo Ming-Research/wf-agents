@@ -191,6 +191,11 @@ nothing_pushed = "Nothing was pushed."
 not_on_branch = "Nothing was run: the worktree {dir} is on {at}, not on the work's branch {branch}, and run_tests runs from the worktree of that branch. Nothing was pushed."
 none_named = "Nothing was run: you named no test and no check, and only what is named is run. Name what to run, and ask again. Nothing was pushed.{measure}"
 no_fast = "Nothing was run: the project declares no workflows, so nothing can be run through run_tests."
+# Said after a refusal that comes of the project's declaration, which reading of the declaration the engine made it
+# from: `{commit}` the commit of main it was read at, `{at}` when; and, where main holds a newer one the engine cannot use,
+# `{commit}` the commit it is at and `{why}` why.
+declaration_read = "The engine read the project's declaration at the commit {commit} of main, at {at}."
+declaration_behind = "Main holds a newer declaration, at the commit {commit}, which this engine cannot use: {why} Start the engine again, on a program that reads it, to use it."
 unknown_checks = "Nothing was run: the fast workflow runs only these checks by name: {runs}; not {unknown}."
 runner_missing = "Nothing was run: the workflow runs on {runner}, and this installation has only {have}."
 no_measure = "Nothing was run: the project declares no measurement, so none can be named. Nothing was pushed."

@@ -1,8 +1,8 @@
 //! The installation's settings on the page: its file shown as it writes them, table by table, each key with its value,
 //! beside what the engine runs with where that differs; and what the owner changes there written back into the file.
 //! Each project's tables of the file are shown with the project, beside its own declaration (`wf-agents.toml`) as the
-//! engine read it from the project's main as it started, table by table as it writes them, or why the engine holds the
-//! project: the engine reads a declaration only as it starts, and the page shows what the engine runs with.
+//! engine goes on with, read from the project's main as it started and again as main moved, table by table as it writes
+//! them, or why the engine holds the project: the page shows what the engine runs with.
 //!
 //! - `GET /api/v1/settings`: the file, and each project's declaration ([`SettingsPage`]).
 //! - `POST /api/v1/settings`: the owner's change of a few keys ([`SettingsChange`]), answered with what was changed in
@@ -68,15 +68,19 @@ pub struct Install {
     pub read: ReadSettings,
     /// The settings the engine runs with: those it read as it started.
     pub running: JsonValue,
-    /// Each project's declaration as the engine read it as it started, by the project's name, or why the engine holds
-    /// the project. A project the engine did not start with has none.
-    pub declarations: BTreeMap<String, Result<DeclarationText, String>>,
+    /// Each project's declaration as the engine goes on with it, by the project's name, or why the engine holds the
+    /// project, as the engine has it now: it reads a declaration as it starts and again as main moves. A project the
+    /// engine did not start with has none.
+    pub declarations: ShownDeclarations,
     /// How git is run, as the engine runs its own, so that nothing the repository's configuration names is run.
     pub git: RunGit,
     /// The agents' programs the engine's binary registers that report no cost of their rounds, by their names: the file
     /// gives the prices of each of their levels' models.
     pub priced: Vec<String>,
 }
+
+/// What the engine goes on with of each project's declaration, as it has it when the page asks.
+pub type ShownDeclarations = Box<dyn Fn() -> BTreeMap<String, Result<DeclarationText, String>> + Send + Sync>;
 
 /// A project's declaration as the engine read it: where, as `<main>:wf-agents.toml`, and its text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,7 +131,8 @@ pub struct ProjectSettings {
     pub declaration: DeclarationRead,
 }
 
-/// What the engine holds of a project's declaration, which it reads from the project's main only as it starts.
+/// What the engine holds of a project's declaration, which it reads from the project's main as it starts and again as
+/// main moves.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum DeclarationRead {
@@ -708,7 +713,7 @@ fn shown(install: &Install, slots: usize) -> Result<SettingsPage, Refused> {
         }
     }
     left_out(&running, &mut Vec::new(), &doc, &mut tables);
-    let projects = projects_of(&mut tables, &install.declarations)?;
+    let projects = projects_of(&mut tables, &(install.declarations)())?;
     Ok(SettingsPage {
         file: install.file.display().to_string(),
         base: digest(&text),

@@ -79,6 +79,7 @@ pub use nightly::{NIGHTLY_EVERY, Nightly};
 use super::{Asking, Branch, Failed, Host, Named, NotMerged, ToRun, Verdict, commit_to_run, continuing};
 use crate::git::{self, With};
 use crate::held::Stop;
+use crate::live::Swap;
 use crate::programs::Git;
 use crate::settings::{self, Project};
 
@@ -114,7 +115,8 @@ pub struct Config {
     pub remote: String,
     /// How long a workflow's run may be unlisted or queued before the CI is taken never to have started.
     pub start: Duration,
-    /// How a pull request is merged: `squash` or `merge` (`flow::agents::MERGE_METHODS`).
+    /// How a pull request is merged: `squash` or `merge` (`flow::agents::MERGE_METHODS`). The host takes it, with the
+    /// two below, into what the declaration gives it ([`Given`]) as it is made, and leaves it empty.
     pub merge_method: String,
     /// Whether the work's branch on GitHub is deleted once it is merged.
     pub delete_branch: bool,
@@ -167,11 +169,44 @@ impl std::fmt::Debug for Config {
     }
 }
 
+/// What the project's declaration gives the host: its workflows, how its pull requests are merged, and which reading of
+/// the declaration these are of. A refresh of the declaration replaces it whole, and a use of the host takes it once.
+#[derive(Clone, Debug, Default)]
+pub struct Given {
+    /// The project's workflows, as its declaration gives them; none where it declares none.
+    pub ci: Option<flow::agents::Ci>,
+    /// How a pull request is merged: `squash` or `merge` (`flow::agents::MERGE_METHODS`).
+    pub merge_method: String,
+    /// Whether the work's branch on GitHub is deleted once it is merged.
+    pub delete_branch: bool,
+    /// Which reading of the declaration the engine goes on with, and the newer one it could not use; none where the
+    /// host was made with no reading, as in a test.
+    pub read: Option<Read>,
+}
+
+/// The reading of the declaration the engine goes on with: the commit of main it was read at and when, and where main
+/// holds a newer one the engine cannot use, which.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Read {
+    pub commit: String,
+    pub at: String,
+    pub behind: Option<Behind>,
+}
+
+/// A declaration of main the engine cannot use: the commit it is at and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Behind {
+    pub commit: String,
+    pub why: String,
+}
+
 /// GitHub, reached through the API given.
 pub struct GitHub<A> {
     api: A,
     project: Project,
     config: Config,
+    /// What the project's declaration gives the host now.
+    given: Arc<Swap<Given>>,
     /// The last look at the runs of each workflow, which every wait for a run shares.
     looks: looks::Looks,
     /// What this process read on each head of main of the tests and checks that failed a check, which the checks that
@@ -232,14 +267,31 @@ impl GitHub<Gh> {
 }
 
 impl<A: Api> GitHub<A> {
-    pub fn new(api: A, project: Project, config: Config) -> GitHub<A> {
+    pub fn new(api: A, project: Project, mut config: Config) -> GitHub<A> {
+        let given = Swap::new(Given {
+            ci: config.ci.take(),
+            merge_method: std::mem::take(&mut config.merge_method),
+            delete_branch: std::mem::take(&mut config.delete_branch),
+            read: None,
+        });
         GitHub {
             api,
             project,
             config,
+            given,
             looks: looks::Looks::default(),
             flights: fast::Flights::default(),
         }
+    }
+
+    /// What the project's declaration gives the host now, which a use of the host takes once and keeps to its end.
+    pub(crate) fn given(&self) -> Arc<Given> {
+        self.given.get()
+    }
+
+    /// The cell that holds what the declaration gives the host, which a refresh of the declaration replaces.
+    pub fn given_cell(&self) -> Arc<Swap<Given>> {
+        self.given.clone()
     }
 
     /// Tells the machines this project's workflows may run on that it runs there, so that the measurement whose turn it
@@ -250,6 +302,13 @@ impl<A: Api> GitHub<A> {
             let busy: Weak<dyn machines::Busy> = weak;
             host.config.machines.share(&machine, busy);
         }
+    }
+
+    /// What is done once a reading of the project's declaration has replaced what the host goes on with: the machines the
+    /// declaration now names are told that this project measures there ([`GitHub::share_machines`]).
+    pub fn resharing(host: &Arc<GitHub<A>>) -> Box<dyn Fn() + Send + Sync> {
+        let host = host.clone();
+        Box::new(move || GitHub::share_machines(&host))
     }
 
     /// What git is given to push and fetch: neither the user's nor the system's configuration, no credential helper of
@@ -555,7 +614,7 @@ impl<A: Api> GitHub<A> {
 
     /// Deletes the work's branch on GitHub, where the settings say to.
     async fn delete(&self, branch: &Branch<'_>) -> Result<(), Failed> {
-        if self.config.delete_branch {
+        if self.given().delete_branch {
             self.api.delete(&branch.place.branch).await?;
         }
         Ok(())
@@ -617,11 +676,13 @@ impl<A: Api> Host for GitHub<A> {
         let pull = self.pull_request(branch).await?;
         self.supersede(branch, &pull).await?;
         stop.pulled(pull.number, &pull.url);
+        let given = self.given();
         let request = fast::Request {
             work: branch.work,
             commit,
             asking,
             again: 0,
+            given: &given,
         };
         self.judge_full(request, main, stop).await
     }
@@ -897,34 +958,35 @@ impl<A: Api> GitHub<A> {
         }
         // Only what is named is run: a request that names nothing is the agent's to ask again, and the full workflows
         // are the check before the merge's.
+        let given = self.given();
         if named.is_empty() {
             let measure = (self.config.tool.as_ref())
-                .and_then(|tool| crate::system::measure_words(tool, self.config.ci.as_ref()))
+                .and_then(|tool| crate::system::measure_words(tool, given.ci.as_ref()))
                 .ok_or("the words of run_tests (agents/tools/run_tests.toml) have no [places.measure]")?;
             return Ok(Some(fill(&words.none_named, &[("measure", &measure)])));
         }
         // Each workflow the request needs is asked for before anything is pushed, so that one the project cannot run
         // keeps the others from being run either: the fast workflow for the tests and checks named, the measure
         // workflow for the measurements.
-        let ci = self.config.ci.as_ref();
+        let ci = given.ci.as_ref();
         let fast = match named.tests.is_empty() && named.checks.is_empty() {
             true => None,
             false => match self.role(ci, named)? {
                 Ok(role) => Some(role),
-                Err(refused) => return Ok(Some(refused)),
+                Err(refused) => return Ok(Some(self.says_which_reading(refused, &given)?)),
             },
         };
         let measure = match named.measure.is_empty() {
             true => Vec::new(),
             false => match self.measurements(ci, &named.measure)? {
                 Ok(measure) => measure,
-                Err(refused) => return Ok(Some(refused)),
+                Err(refused) => return Ok(Some(self.says_which_reading(refused, &given)?)),
             },
         };
         // Tests known by the project's earlier fast runs to take longer than the budget refuse the whole request
         // before anything is pushed or run, measurements included.
         if fast.is_some()
-            && let Some(refused) = self.refused_for_time(named, asking, stop)?
+            && let Some(refused) = self.refused_for_time(&given, named, asking, stop)?
         {
             return Ok(Some(refused));
         }
@@ -957,6 +1019,7 @@ impl<A: Api> GitHub<A> {
                 commit: &commit,
                 asking,
                 again: 0,
+                given: &given,
             };
             // The fast workflow first, then each measurement in the order named, each given the commit the work's
             // change began from where its declaration says: the newest commit main and the work's commit have in

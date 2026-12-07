@@ -66,9 +66,37 @@ fn read(text: &str) -> Result<Value, String> {
     serde_json::to_value(&table).map_err(|e| e.to_string())
 }
 
+/// The declarations the engine has as the page of [`serving`] first finds them: `wf-agents` and `old`, read; `notes`,
+/// held.
+fn held_as_started() -> BTreeMap<String, Result<DeclarationText, String>> {
+    BTreeMap::from([
+        (
+            "wf-agents".to_string(),
+            Ok(DeclarationText {
+                at: "refs/remotes/origin/main:wf-agents.toml".to_string(),
+                text: DECLARATION.to_string(),
+            }),
+        ),
+        ("notes".to_string(), Err(HELD.to_string())),
+        (
+            "old".to_string(),
+            Ok(DeclarationText {
+                at: "refs/heads/main:wf-agents.toml".to_string(),
+                text: "tree = \"docs/\"\n".to_string(),
+            }),
+        ),
+    ])
+}
+
 /// The settings' routes over [`FILE`], the engine having started on another file: one without `drafts`, and with
 /// `old`, which the file has since lost; it read the declarations of `wf-agents` and `old`, and holds `notes`.
 fn serving() -> (Router, tempfile::TempDir) {
+    let declarations = held_as_started();
+    serving_with(Box::new(move || declarations.clone()))
+}
+
+/// [`serving`], the page asking the engine for its declarations by this.
+fn serving_with(shown: web::settings::ShownDeclarations) -> (Router, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
     let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
@@ -90,28 +118,11 @@ fn serving() -> (Router, tempfile::TempDir) {
     let projects = running["projects"].as_object_mut().unwrap();
     projects.remove("drafts");
     projects.insert("old".to_string(), json!({ "repo": "/repos/old", "main": "main" }));
-    let declarations = BTreeMap::from([
-        (
-            "wf-agents".to_string(),
-            Ok(DeclarationText {
-                at: "refs/remotes/origin/main:wf-agents.toml".to_string(),
-                text: DECLARATION.to_string(),
-            }),
-        ),
-        ("notes".to_string(), Err(HELD.to_string())),
-        (
-            "old".to_string(),
-            Ok(DeclarationText {
-                at: "refs/heads/main:wf-agents.toml".to_string(),
-                text: "tree = \"docs/\"\n".to_string(),
-            }),
-        ),
-    ]);
     let install = Install {
         file,
         read: Box::new(read),
         running,
-        declarations,
+        declarations: shown,
         git: Box::new(|_, _| Err("git is not used here".to_string())),
         priced: Vec::new(),
     };
@@ -197,5 +208,35 @@ async fn each_project_is_shown_with_its_tables_of_the_file_and_its_declaration_a
                 },
             },
         ])
+    );
+}
+
+// The declaration of a project is what the engine goes on with when the page asks, not what it was when the page was
+// made: the engine reading a later declaration of main changes the page's, with where it was read, and a project the
+// engine holds shows why. Fails where the page keeps the declarations it was given once.
+#[tokio::test(start_paused = true)]
+async fn a_declaration_the_engine_reads_later_is_the_one_the_page_shows_with_the_commit_it_was_read_at() {
+    let now = Arc::new(std::sync::Mutex::new(held_as_started()));
+    let shown = now.clone();
+    let (router, _dir) = serving_with(Box::new(move || shown.lock().unwrap().clone()));
+    let declaration_of = |page: &Value| {
+        let wf_agents = page["projects"].as_array().expect("projects")[0].clone();
+        assert_eq!(wf_agents["name"], "wf-agents");
+        wf_agents["declaration"].clone()
+    };
+    let before = declaration_of(&get_json(&router, PATH).await);
+    assert_eq!(before["at"], "refs/remotes/origin/main:wf-agents.toml");
+    now.lock().unwrap().insert(
+        "wf-agents".to_string(),
+        Ok(DeclarationText {
+            at: "refs/remotes/origin/main:wf-agents.toml (3333333)".to_string(),
+            text: "tree = \"docs/\"\n".to_string(),
+        }),
+    );
+    let after = declaration_of(&get_json(&router, PATH).await);
+    assert_eq!(after["at"], "refs/remotes/origin/main:wf-agents.toml (3333333)");
+    assert_eq!(
+        after["tables"],
+        json!([table("", false, vec![key("tree", Some("\"docs/\""), None)])])
     );
 }
