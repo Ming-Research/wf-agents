@@ -426,8 +426,8 @@ pub struct Tally {
     /// What its rounds that came back took in all, its keep-warm pings and its forks apart: what the work's summary
     /// gives of what it spent, read here rather than from every round.
     took: InAll,
-    /// The first record of what a call took that breaks the rule tokens are split by ([`TookInAll::of`]), or of a
-    /// round that came back and took nothing: what the work's summary is refused with.
+    /// The first record of what a call took that breaks the rule tokens are split by ([`TookInAll::of`]), of a round
+    /// given nothing, or of a round that came back and took nothing: what the work's summary is refused with.
     fault: Option<String>,
     /// How many of its rounds that began were given what the round before handed in, sent back.
     sent_back: usize,
@@ -713,9 +713,14 @@ impl Tally {
             let began = self.began.entry(round.run).or_default();
             began.push((first + i, round.at));
             let number = began.len();
-            // What a round is given is recorded in the step that begins it.
-            if matches!(work.given.get(&(round.run, number)), Some(work::Given::SentBack(_))) {
-                self.sent_back += 1;
+            // What a round is given is recorded in the step that begins it: a round given nothing cannot be read.
+            match work.given.get(&(round.run, number)) {
+                Some(work::Given::SentBack(_)) => self.sent_back += 1,
+                Some(work::Given::Task | work::Given::Results(_)) => {}
+                None => {
+                    (self.fault)
+                        .get_or_insert_with(|| format!("round {number} of run {} was given nothing", round.run.0));
+                }
             }
             if self.returns.get(&round.run).is_some_and(|ends| ends.len() >= number) {
                 complete.push((first + i, round.run, number));
@@ -1179,6 +1184,14 @@ pub(crate) fn has_unpriced(work: &Work) -> bool {
 pub(crate) fn took_read(work: &Work) -> Result<(InAll, u64), String> {
     let mut fault = None;
     let mut took = InAll::default();
+    let mut begun: BTreeMap<RunId, usize> = BTreeMap::new();
+    for round in &work.records.rounds {
+        let number = begun.entry(round.run).or_default();
+        *number += 1;
+        if !work.given.contains_key(&(round.run, *number)) {
+            fault.get_or_insert_with(|| format!("round {number} of run {} was given nothing", round.run.0));
+        }
+    }
     let mut counted: BTreeMap<RunId, usize> = BTreeMap::new();
     for ended in &work.records.returned {
         let number = counted.entry(ended.run).or_default();
