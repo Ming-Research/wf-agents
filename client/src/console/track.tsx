@@ -70,20 +70,26 @@ export const TRACK_WORDS: Record<BarKind, string> = {
 
 const pct = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0);
 
-/// One block of a track, in the colour of what it was, saying what it is on pointing at it: the track draws it where
-/// the time was, and the legend draws it as a sample of the colour.
-export function TrackBlock({ kind, style }: { kind: BarKind; style?: CSSProperties }) {
-  return <span className={`us-block us-${kind}`} title={TRACK_WORDS[kind]} style={style} />;
+/// One block of a track, in the colour of what it was, saying what it is on pointing at it, and then `note` where one is
+/// given: the track draws it where the time was, and the legend draws it as a sample of the colour.
+export function TrackBlock({ kind, style, note }: { kind: BarKind; style?: CSSProperties; note?: string }) {
+  const title = note === undefined ? TRACK_WORDS[kind] : `${TRACK_WORDS[kind]}\n${note}`;
+  return <span className={`us-block us-${kind}`} title={title} style={style} />;
 }
 
 /// A work's time laid out from its first round's start to its last round's end, each block at least two pixels wide,
-/// each saying what it is on pointing at it; the track itself says `title` on pointing at it, where it is given, as
-/// where it lays out only a work's latest days.
-export function TimeTrack({ spans, title }: { spans: TrackSpan[]; title?: string }) {
+/// each saying what it is on pointing at it, and `note` besides where it is given, as where the track lays out only a
+/// work's latest days: the blocks cover the track, so each says it, as does the track's bare end.
+export function TimeTrack({ spans, note }: { spans: TrackSpan[]; note?: string }) {
   return (
-    <div className="us-track" title={title}>
+    <div className="us-track" title={note}>
       {spans.map((s) => (
-        <TrackBlock key={s.key} kind={s.kind} style={{ left: `${s.left}%`, width: `max(${s.width}%, 2px)` }} />
+        <TrackBlock
+          key={s.key}
+          kind={s.kind}
+          note={note}
+          style={{ left: `${s.left}%`, width: `max(${s.width}%, 2px)` }}
+        />
       ))}
     </div>
   );

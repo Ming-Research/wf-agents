@@ -368,11 +368,11 @@ export interface Summary {
   /// `w` the items its item depends on, `q` its project's turn to check and merge, `s` a slot, `l` the account's usage
   /// limit, `n` no network, `u` the agents' service not serving, `g` GitHub's limit on its requests, `f` a fault of
   /// GitHub's, `r` no machine to run the project's CI, `.` anything else. Empty with no round; absent from an engine
-  /// that does not give it yet. Of a work whose flow never ends, only its latest seven days, from `barSince`.
+  /// that does not give it yet. Of a work whose flow never ends, only its latest days, as `barSpan` says.
   bar?: string;
-  /// Where the bar begins, where it lays out only the latest seven days of a work whose flow never ends; absent where
-  /// it lays out the work's whole time.
-  barSince?: number;
+  /// Where the bar begins and ends, where it lays out only the latest days of a work whose flow never ends, to the time
+  /// the engine worked it out; absent where it lays out the work's whole time.
+  barSpan?: { since: number; until: number };
   /// How many of its rounds were given back what the round before handed in; absent from an engine that does not give
   /// it yet.
   sentBack?: number;

@@ -183,6 +183,14 @@ import {
 
 const ago = (at: number) => age(Date.now() - at).label;
 
+/// How many milliseconds a day holds.
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/// What the track says of the span of a work's bar where it lays out only the latest days of a work that never ends:
+/// the days, as many as the engine laid out, and how long ago they begin and end.
+const spanWords = (span: { since: number; until: number }): string =>
+  BAR_WORDS.span(Math.round((span.until - span.since) / DAY_MS), ago(span.since), ago(span.until));
+
 export const STANDING_WORDS: Record<ItemStanding, string> = { open: 'Open', done: 'Done', cancelled: 'Cancelled' };
 
 /// Whether a work has ended: merged or cancelled.
@@ -1880,7 +1888,7 @@ function Progress({ w }: { w: Summary }) {
         <TimeTrack
           // default: made-up data that gives no bar draws an empty track, and the engine always gives one.
           spans={barSpans(w.bar ?? '')}
-          title={w.barSince === undefined ? undefined : BAR_WORDS.since(ago(w.barSince))}
+          note={w.barSpan === undefined ? undefined : spanWords(w.barSpan)}
         />
       </span>
     </span>

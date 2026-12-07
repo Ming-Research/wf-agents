@@ -6313,7 +6313,7 @@ mod tests {
         let mut endless = (*round.flow).clone();
         endless.flow = decide::Flow::new(vec![decide::Cell::new("keep")], Default::default(), Default::default())
             .expect("a flow of one cell");
-        assert!(endless.flow.ending().is_empty(), "no cell of it ends a work");
+        assert!(endless.flow.never_ends(), "no cell of it ends a work");
         let round = Round {
             flow: Arc::new(endless),
             ..round

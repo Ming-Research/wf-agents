@@ -748,14 +748,16 @@ describe("the work's state line, one part for every state", () => {
   // which the track says on pointing at it; and none is worked out of the work's page where the engine gives none.
   // Fails where the track of a work that never ends does not say it shows only its latest days, or where the page draws
   // a bar of its own.
-  it('draws the bar the engine gives, saying on the track where a work that never ends has it begin', () => {
+  it('draws the bar the engine gives, saying on each block where a work that never ends has it begin and end', () => {
     const i = itemOf(2);
-    const since = Date.now() - 7 * 24 * 3_600_000;
-    const el = draw({ ...i, work: { ...i.work, bar: 'mm..tt', barSince: since } }, answered([]));
-    const track = el.querySelector('.cw-track .us-track') as HTMLElement;
-    expect(track.title).toBe(BAR_WORDS.since(age(Date.now() - since).label));
-    expect(track.querySelectorAll('.us-block').length).toBeGreaterThan(0);
-    const bare = draw({ ...i, work: { ...i.work, bar: undefined, barSince: undefined } }, answered([]));
+    const until = Date.now() - 60_000;
+    const since = until - 7 * 24 * 3_600_000;
+    const el = draw({ ...i, work: { ...i.work, bar: 'mm..tt', barSpan: { since, until } } }, answered([]));
+    const said = BAR_WORDS.span(7, age(Date.now() - since).label, age(Date.now() - until).label);
+    const blocks = [...el.querySelectorAll<HTMLElement>('.cw-track .us-block')];
+    expect(blocks.length).toBeGreaterThan(0);
+    for (const block of blocks) expect(block.title.endsWith(`\n${said}`)).toBe(true);
+    const bare = draw({ ...i, work: { ...i.work, bar: undefined, barSpan: undefined } }, answered([]));
     expect(bare.querySelector('.cw-track .us-track')?.getAttribute('title')).toBeNull();
     expect(bare.querySelectorAll('.cw-track .us-block')).toHaveLength(0);
   });

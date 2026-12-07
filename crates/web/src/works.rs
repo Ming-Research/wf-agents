@@ -464,13 +464,13 @@ pub struct Summary {
     /// network, `u` the agents' service not serving, and where the engine held a call or an act's round for the host:
     /// `g` GitHub's limit on its requests, `f` a fault of GitHub's, `r` no machine to run the project's CI; and `.`
     /// anything else, a stalled work among it; empty for a work with no round or a span with no length. Of a work whose
-    /// flow never ends, only its latest [`RECENT_MS`] are laid out, from `bar_since`.
+    /// flow never ends, only its latest [`RECENT_MS`], to the time it was worked out, as `bar_span` says.
     #[serde(default)]
     pub bar: String,
-    /// Where the bar begins, where it lays out only the latest [`RECENT_MS`] of a work whose flow never ends; none where
-    /// it lays out the work's whole time.
+    /// Where the bar begins and ends, where it lays out only the latest [`RECENT_MS`] of a work whose flow never ends;
+    /// none where it lays out the work's whole time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bar_since: Option<u64>,
+    pub bar_span: Option<BarSpan>,
     /// How many of its rounds were given back what the round before handed in, sent back as it did not do.
     #[serde(default)]
     pub sent_back: usize,
@@ -737,9 +737,19 @@ fn ran() -> bool {
 /// How many equal cells a work's time bar is cut into.
 const BAR_CELLS: u64 = 96;
 
-/// How far back from its end the time of a work whose flow never ends is shown, in milliseconds: its latest seven days,
-/// as the owner's "such as a week" says, so that the bar of a work that runs a year does not lay the year into its
-/// cells.
+/// The span a work's time bar lays out, where it is not the work's whole time: from `since` to `until`, in
+/// milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BarSpan {
+    pub since: u64,
+    pub until: u64,
+}
+
+/// How far back from now the time of a work whose flow never ends is shown, in milliseconds: its latest seven days. Laid
+/// into the bar's 96 cells, a week gives each cell under two hours, about the length of a long round, so that what the
+/// work did in a day can still be told apart; its whole life, after a year, would give each cell four days, and no
+/// round or wait of its own could be seen.
 pub const RECENT_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 /// What a work does now.
@@ -3119,7 +3129,7 @@ impl Summary {
             last: work.moments.last().map(|moment| moment.at.0),
             from: (runs.iter().flat_map(|run| &run.rounds)).map(|round| round.began).min(),
             bar: drawn.cells,
-            bar_since: drawn.since,
+            bar_span: drawn.span,
             sent_back: (runs.iter().flat_map(|run| &run.rounds))
                 .filter(|round| matches!(round.given, Given::SentBack { .. }))
                 .count(),
@@ -3167,7 +3177,7 @@ impl Summary {
             last: work.moments.last().map(|moment| moment.at.0),
             from: None,
             bar: String::new(),
-            bar_since: None,
+            bar_span: None,
             sent_back: 0,
             waits,
             ahead: 0,
@@ -3411,31 +3421,34 @@ fn mark(went: Went) -> char {
     }
 }
 
-/// A work's time bar ([`Summary::bar`]), and where it begins where it lays out only the latest days of a work whose flow
-/// never ends ([`Summary::bar_since`]).
+/// A work's time bar ([`Summary::bar`]), and the span it lays out where that is only the latest days of a work whose
+/// flow never ends ([`Summary::bar_span`]).
 struct Bar {
     cells: String,
-    since: Option<u64>,
+    span: Option<BarSpan>,
 }
 
 /// The work's time bar ([`Summary::bar`]): its span from the owner's first letting it on, or its first round's begin
 /// where that was first, to the end of its last round or tool's call, cut into [`BAR_CELLS`] equal cells, each the
-/// character of what ran most of it: a model, or the tools. Of a work whose flow never ends, the span begins no earlier
-/// than [`RECENT_MS`] before its end, and what ran and what was waited for before then is not looked at. A cell less
-/// than half of which ran is the character of what the work waited for at its middle, `.` where nothing says, and `?`
-/// where what it waited for is not known ([`TimeOf`]). What is under way is counted to `now`, by the loop's clock.
+/// character of what ran most of it: a model, or the tools. Of a work whose flow never ends, the span ends now and
+/// begins no earlier than [`RECENT_MS`] before, and what ran and what was waited for before then is not looked at. A
+/// cell less than half of which ran is the character of what the work waited for at its middle, `.` where nothing says,
+/// and `?` where what it waited for is not known ([`TimeOf`]); one after the last of what ran is `.`, and nothing is
+/// looked up for it. What is under way is counted to `now`, by the loop's clock.
 fn bar(kept: Kept<'_>, all: &HeldAll, now: Time) -> Bar {
     let none = Bar {
         cells: String::new(),
-        since: None,
+        span: None,
     };
     let mut went = TimeOf::of(kept, all, now);
-    let until = went.ran().iter().map(|s| s.until.0).max();
-    let (Some(from), Some(until)) = (went.from(), until) else {
+    let ran_until = went.ran().iter().map(|s| s.until.0).max();
+    let (Some(from), Some(ran_until)) = (went.from(), ran_until) else {
         return none;
     };
-    // A work whose flow never ends shows its latest days, its span beginning there where it began earlier.
-    let since = (kept.flow.flow.never_ends())
+    // A work whose flow never ends shows its latest days to now, its span beginning there where it began earlier.
+    let never = kept.flow.flow.never_ends();
+    let until = if never { ran_until.max(now.0) } else { ran_until };
+    let since = (never)
         .then(|| until.saturating_sub(RECENT_MS))
         .filter(|since| *since > from);
     // default: a work that ends, or one whose time is shorter than the recent days, shows its whole time.
@@ -3484,19 +3497,20 @@ fn bar(kept: Kept<'_>, all: &HeldAll, now: Time) -> Bar {
             }
         })
         .collect();
+    let middle = |i: usize| from + (span * (2 * i as u64 + 1)) / (2 * BAR_CELLS);
+    // What the work waited for is looked up at the middle of each such cell before the last of what ran ended: after
+    // it, the work was idle up to now, and the cell stays `.`.
     let waiting: Vec<usize> = (in_cell.iter().enumerate())
-        .filter(|&(_, &(model, tool))| (model + tool) * 2 < span)
+        .filter(|&(i, &(model, tool))| (model + tool) * 2 < span && middle(i) < ran_until)
         .map(|(i, _)| i)
         .collect();
-    let middles: Vec<Time> = (waiting.iter())
-        .map(|&i| Time(from + (span * (2 * i as u64 + 1)) / (2 * BAR_CELLS)))
-        .collect();
+    let middles: Vec<Time> = waiting.iter().map(|&i| Time(middle(i))).collect();
     for (&i, mark) in waiting.iter().zip(went.waited_at(&middles)) {
         cells[i] = mark;
     }
     Bar {
         cells: cells.into_iter().collect(),
-        since,
+        span: since.map(|since| BarSpan { since, until }),
     }
 }
 
@@ -6898,7 +6912,8 @@ pub(crate) mod tests {
         assert!(never.flow.never_ends() && !ends.flow.never_ends());
         let stored = Stored::new(&never.name);
         let recent = bar(stored.kept(&never, &on, &work), &all, Time(30 * DAY));
-        assert_eq!(recent.since, Some(23 * DAY));
+        let span = |since: u64, until: u64| Some(BarSpan { since, until });
+        assert_eq!(recent.span, span(23 * DAY, 30 * DAY));
         assert_eq!(recent.cells.chars().count(), BAR_CELLS as usize);
         // Of every seven cells about one is a day: the first six days ran nothing, and the last ran a model.
         let day = (BAR_CELLS / 7) as usize;
@@ -6908,10 +6923,107 @@ pub(crate) mod tests {
             recent.cells
         );
         assert!(recent.cells.ends_with(&"m".repeat(day)), "{}", recent.cells);
+        // Two idle days later, the seven days end now: the last round stands two days from the end, and nothing is
+        // looked up after it. A day is 96 / 7 cells: the round lies over cells 54.9 to 68.6, and the idle end after.
+        let idle = bar(stored.kept(&never, &on, &work), &all, Time(32 * DAY));
+        assert_eq!(idle.span, span(25 * DAY, 32 * DAY));
+        assert!(idle.cells[56..66].chars().all(|cell| cell == 'm'), "{}", idle.cells);
+        assert!(idle.cells[70..].chars().all(|cell| cell == '.'), "{}", idle.cells);
         let stored = Stored::new(&ends.name);
         let whole = bar(stored.kept(&ends, &on, &work), &all, Time(30 * DAY));
-        assert_eq!(whole.since, None);
+        assert_eq!(whole.span, None);
         assert!(whole.cells.starts_with("mmm"), "{}", whole.cells);
+    }
+
+    // The bar of a work that never ends going on, its waits decided on the flow installed as the page draws a live
+    // architect's: its writer's round fails a day in, the owner lets it on twenty-two days in, and the round that begins
+    // then runs across the edge of the latest seven days, fails, waits on the owner two days, and runs once more. The
+    // span begins with the round across its edge and ends now, what the work waited on the owner for is drawn between,
+    // the retired pause of everything that held it before the span is not, and the idle end after the last round is
+    // nothing. Fails where a live architect's bar lays out more than its latest days, draws a wait from before them, or
+    // looks up what it waited for after its last round.
+    #[test]
+    fn the_bar_of_a_work_that_never_ends_going_on_begins_with_a_round_across_its_edge() {
+        use decide::run::Failure;
+        use engine::{Effect, Event, Gate};
+
+        const DAY: u64 = 24 * 60 * 60 * 1000;
+        let flow = endless();
+        let mut work = Work::default();
+        let round = |effects: &[Effect]| {
+            effects.iter().find_map(|effect| match effect {
+                Effect::Round { run, .. } => Some(*run),
+                _ => None,
+            })
+        };
+        let failed = |run| Event::Failed {
+            run,
+            why: "it broke".to_string(),
+            failure: Failure::Other,
+            resets: None,
+            hindrance: None,
+            spent: work::Spent::NOTHING,
+        };
+        let wrote = Event::Wrote {
+            block: "request".into(),
+            by: Outsider::Person,
+            content: "Keep the items.".to_string(),
+            matters: true,
+            value: None,
+        };
+        let effects = engine::handle(&flow, &mut work, Time(0).into(), wrote).expect("the request is taken");
+        let run = round(&effects).expect("the writer's round begins");
+        engine::handle(&flow, &mut work, Time(DAY).into(), failed(run)).expect("the round fails");
+        let free = decide::Room::FREE;
+        let let_on = |work: &mut Work, at: u64| {
+            engine::handle_held(&flow, work, Time(at).into(), Event::Resumed, free, Gate::Agents)
+                .expect("it is let on");
+            let effects = engine::handle_held(&flow, work, Time(at).into(), Event::Look, free, Gate::Open)
+                .expect("it is looked at");
+            round(&effects).expect("the round begins again")
+        };
+        let run = let_on(&mut work, 22 * DAY);
+        engine::handle(&flow, &mut work, Time(24 * DAY).into(), failed(run)).expect("the round fails");
+        let run = let_on(&mut work, 26 * DAY);
+        engine::handle(&flow, &mut work, Time(27 * DAY).into(), failed(run)).expect("the round fails");
+        let all = HeldAll {
+            retired: vec![driver::Span {
+                from: Time(2 * DAY),
+                until: Some(Time(20 * DAY)),
+            }],
+            stops: Vec::new(),
+            outside: Vec::new(),
+            turns: Vec::new(),
+        };
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let drawn = bar(stored.kept(&flow, &on, &work), &all, Time(30 * DAY));
+        assert_eq!(
+            drawn.span,
+            Some(BarSpan {
+                since: 23 * DAY,
+                until: 30 * DAY
+            })
+        );
+        let day = (BAR_CELLS / 7) as usize;
+        let cells = &drawn.cells;
+        assert!(
+            cells[..day].chars().all(|cell| cell == 'm'),
+            "the round across the edge: {cells}"
+        );
+        assert!(
+            cells[day + 2..3 * day].chars().all(|cell| cell == 'o'),
+            "the wait on the owner: {cells}"
+        );
+        assert!(
+            cells[3 * day + 2..4 * day].chars().all(|cell| cell == 'm'),
+            "the last round: {cells}"
+        );
+        assert!(
+            cells[4 * day + 3..].chars().all(|cell| cell == '.'),
+            "the idle end: {cells}"
+        );
+        assert!(!cells.contains('p'), "the pause before the span: {cells}");
     }
 
     /// A work on an earlier version of the asking writer ([`asking`]) whose writer is on the line `writing`, the flow

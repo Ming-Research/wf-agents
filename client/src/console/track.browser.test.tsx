@@ -1,6 +1,7 @@
 // A work's time track in a real browser (Chromium): each wait on the outside is drawn in the yellow of waiting its turn,
 // which only the browser works out from the tokens and the page's own styles, each says what it is on pointing at it,
-// and a stretch nothing says at the start of the bar is drawn as a block, which a track of bare ends would not.
+// a stretch nothing says at the start of the bar is drawn as a block, which a track of bare ends would not, and what
+// is said of the span of a work that never ends is said where the pointer is, though the blocks cover the track.
 
 import '../styles/tokens.css';
 import '../styles/parts.css';
@@ -14,12 +15,12 @@ import { barSpans, TimeTrack, TRACK_KINDS } from './track';
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 
-/// The track of this bar, drawn on the page.
-function draw(bar: string): HTMLElement {
+/// The track of this bar, drawn on the page, saying `note` of it where one is given.
+function draw(bar: string, note?: string): HTMLElement {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  flushSync(() => root?.render(<TimeTrack spans={barSpans(bar)} />));
+  flushSync(() => root?.render(<TimeTrack spans={barSpans(bar)} note={note} />));
   return host;
 }
 
@@ -61,5 +62,19 @@ describe("a work's time track, drawn", () => {
     const drawn = blocks(draw('..mm'));
     expect(drawn.map((b) => b.classList.contains('us-gap'))).toEqual([true, false]);
     expect(drawn[0].getBoundingClientRect().width).toBeGreaterThan(0);
+  });
+
+  // The blocks lie over the track, so what the track says of its span is said by the element under the pointer at any
+  // point of it: a block's words, then the span's. Fails where only the track holds the words, which the browser never
+  // shows under a block.
+  it("says the span of a work that never ends where the pointer is, on whatever block lies there", () => {
+    const note = 'The latest 7 days, from 7d ago to 1m ago';
+    const track = draw('mmmmoooottttmmmm', note).querySelector('.us-track') as HTMLElement;
+    const box = track.getBoundingClientRect();
+    for (const x of [0.1, 0.4, 0.6, 0.9]) {
+      const under = document.elementFromPoint(box.left + box.width * x, box.top + box.height / 2) as HTMLElement;
+      expect(under.classList.contains('us-block'), `at ${x}`).toBe(true);
+      expect(under.title.endsWith(`\n${note}`), `at ${x}: ${under.title}`).toBe(true);
+    }
   });
 });
