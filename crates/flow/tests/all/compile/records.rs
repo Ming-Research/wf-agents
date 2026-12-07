@@ -3,6 +3,7 @@
 //! (`interrupts`). The block's file says each, and no list of sources in the compiler does (principle
 //! engine-knows-no-cell).
 
+use flow::FLOW_FILE;
 use flow::FaultKind::*;
 
 use crate::support::{at, compiled, edit, faults, set, valid};
@@ -158,7 +159,8 @@ fn a_block_names_an_item_in_each_version_only_where_its_file_says_so_and_its_tex
 }
 
 /// The small flow with main a record of entries, interrupting the cells it runs too where `interrupts` says so, and its
-/// answering cell taking it as its new entries, three at most, as it names it (`watches` or `reads`).
+/// answering cell taking it as its new entries, three at most, as it names it: it `watches` it, `reads` it, or watches
+/// it and `writes` it too.
 fn main_as_new_entries(interrupts: bool, names: &str) -> flow::Source {
     let keys = match interrupts {
         true => "records_entries = true\ninterrupts = true",
@@ -166,12 +168,21 @@ fn main_as_new_entries(interrupts: bool, names: &str) -> flow::Source {
     };
     let source = edit(valid(), MAIN, "from = \"main\"", &format!("from = \"main\"\n{keys}"));
     let file = "cells/answer.toml";
-    let source = match names {
-        "watches" => edit(
+    let watches = |source| {
+        edit(
             source,
             file,
             "watches = [\"comments\", \"plan\"]",
             "watches = [\"comments\", \"plan\", \"main\"]",
+        )
+    };
+    let source = match names {
+        "watches" => watches(source),
+        "writes" => edit(
+            watches(source),
+            file,
+            "outputs = [\"reply\"]",
+            "outputs = [\"reply\", \"main\"]",
         ),
         _ => edit(
             source,
@@ -189,10 +200,11 @@ fn main_as_new_entries(interrupts: bool, names: &str) -> flow::Source {
 }
 
 // A record taken as the entries new to a cell is a queue the walk tells a run of up to its bound: the cell's file
-// watching it, the flow compiles with the bound in the cell the walk reads. A record the cell only reads, or one that
-// reaches a round under way, is refused it, since entries would be skipped: a datum only read is given from the latest
-// at each run, and a version put into a round under way is told past those given. Fails where either compiles, or the
-// walk's cell lacks the bound.
+// watching it, the flow compiles with the bound in the cell the walk reads. A record the cell only reads, one it writes
+// too, one that reaches a round under way, and one every agent cell reads, are refused it, since entries would be
+// skipped: a datum only read is given from the latest at each run, a cell's own entries move the version it last
+// worked from past the one its run was told of, and a version put into a round under way is told past those given.
+// Fails where any of them compiles, or the walk's cell lacks the bound.
 #[test]
 fn the_new_entries_are_taken_only_of_a_record_the_cell_watches_that_reaches_no_round_under_way() {
     let watched = compiled(&main_as_new_entries(false, "watches"));
@@ -212,7 +224,21 @@ fn the_new_entries_are_taken_only_of_a_record_the_cell_watches_that_reaches_no_r
         [at("cells/answer.toml", "kinds.main", queue())]
     );
     assert_eq!(
+        faults(&main_as_new_entries(false, "writes")),
+        [at("cells/answer.toml", "kinds.main", queue())]
+    );
+    assert_eq!(
         faults(&main_as_new_entries(true, "watches")),
         [at("cells/answer.toml", "kinds.main", queue())]
     );
+    let mut every = edit(
+        valid(),
+        MAIN,
+        "from = \"main\"",
+        "from = \"main\"\nrecords_entries = true",
+    );
+    every
+        .flow
+        .push_str("\n[every_agent]\nreads = [\"main\"]\n\n[every_agent.kinds]\nmain = { new_entries = 3 }\n");
+    assert_eq!(faults(&every), [at(FLOW_FILE, "every_agent.kinds.main", queue())]);
 }
