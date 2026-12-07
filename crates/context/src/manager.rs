@@ -901,7 +901,10 @@ fn result(work: &Work, halt: HaltId, given: &BTreeMap<HaltId, String>) -> messag
 /// result the store keeps is never left out, though the rest are then past the bound: one of a tool whose file keeps
 /// its results, as a run of the tests or a fork, which asking again would run again, and one of a call that brought in
 /// what the records hold nowhere else, as a view that read the project's host, which asking again would read again
-/// (principle what-grows-is-read-in-bounded-parts). `calls` are the calls of `results`, in the same order.
+/// (principle what-grows-is-read-in-bounded-parts). One exception stands until the mark of such a call is kept with the
+/// work: a work read back from the store marks no call so ([`Work::brought`]), and after the engine starts again a view
+/// that read the host before is left out as any result of its tool is, and read from the host again when asked again.
+/// `calls` are the calls of `results`, in the same order.
 fn leave_out(words: &Agents, work: &Work, calls: &[HaltId], results: &mut [message::Result]) {
     // default: a call with no result is given the words that say so, which are short.
     let size = |r: &message::Result| r.result.as_ref().map_or(0, String::len);
