@@ -188,12 +188,12 @@ fn changes() -> Vec<Change> {
         },
         |w| {
             let s = w.sessions.last_mut().expect("an entry");
-            s.line = "other".to_string();
+            s.line.push_str(" again");
             ("sessions", Entry::At(s.at))
         },
         |w| {
             let r = w.ran.last_mut().expect("an entry");
-            r.on.model = "another model".to_string();
+            r.on.model.push_str(" again");
             ("ran", Entry::At(r.at))
         },
         |w| {

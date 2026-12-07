@@ -2172,6 +2172,9 @@ fn placed_after<'a, V: PartialEq>(
     }
 }
 
+/// Versions of blocks, each by its block and the place of the entry that wrote it, with its content.
+type Versions<'a> = Vec<(&'a (BlockId, Seq), &'a String)>;
+
 /// The versions of the given contents written after the latest the store holds (`held`, the versions of every block
 /// written then): each version is named by the place of the entry that wrote it, so they are those of a later place,
 /// read block by block, a range of each. Refused where the given contents lack a version the store holds there, or hold
@@ -2179,7 +2182,7 @@ fn placed_after<'a, V: PartialEq>(
 fn contents_after<'a>(
     held: &BTreeMap<(BlockId, Seq), String>,
     given: &'a BTreeMap<(BlockId, Seq), String>,
-) -> Result<Vec<(&'a (BlockId, Seq), &'a String)>, Fault> {
+) -> Result<Versions<'a>, Fault> {
     for (key, content) in held {
         let entry = || Entry::Version {
             block: key.0.clone(),
