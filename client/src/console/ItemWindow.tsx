@@ -1702,8 +1702,8 @@ function ItemView({
           <Progress w={work} />
         </ItemLine>
         <WorkLine w={work} page={read} />
-        {/* default: a work with no batch is in none. */}
         {!ended(work) && (
+          // default: a work with no batch is in none.
           <Acts work={work.number} paused={work.paused === 'owner' || (work.batch ?? null) !== null} act={send} />
         )}
         <StopCards work={work} act={send} />
