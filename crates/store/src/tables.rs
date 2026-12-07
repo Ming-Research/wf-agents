@@ -67,7 +67,16 @@ impl Part {
         match self {
             Part::Whole => query.to_string(),
             Part::Ends => query.replacen("?1", &format!("?1 AND {}", end.condition()), 1),
-            Part::Places { .. } => query.replacen("?1", &format!("?1 AND {}", end.places()), 1),
+            Part::Places { .. } => {
+                let query = query.replacen("?1", &format!("?1 AND {}", end.places()), 1);
+                // A table whose rows are placed by what they are kept by is searched by that, and the few rows found
+                // are sorted in the order they came: ordered by the index of that order, the read would visit every
+                // row of the work.
+                match end.ordered_apart() {
+                    Some(by) => query.replacen(&format!("ORDER BY {by}"), &format!("ORDER BY +{by}"), 1),
+                    None => query,
+                }
+            }
         }
     }
 
@@ -177,6 +186,22 @@ impl End {
             table,
             by: "rowid",
             placed: Placed::Call,
+        }
+    }
+
+    /// The column the table's rows are ordered by, where a read of [`Part::Places`] finds them by another: by what they
+    /// are kept by, or by the row of another table they belong to.
+    fn ordered_apart(self) -> Option<&'static str> {
+        match self {
+            End::Row {
+                by,
+                placed: Placed::Of { .. } | Placed::Round | Placed::Call,
+                ..
+            } => Some(by),
+            End::Row {
+                placed: Placed::Own(_), ..
+            }
+            | End::Talk => None,
         }
     }
 

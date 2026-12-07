@@ -141,7 +141,7 @@ fn put(made: &mut Work, part: Work) {
     made.brought.extend(brought);
     for (key, value) in spent.in_order() {
         if !made.spent.contains_key(key) {
-            made.spent.insert(*key, value.clone());
+            made.spent.insert(*key, *value);
         }
     }
     made.moments.extend(moments);
