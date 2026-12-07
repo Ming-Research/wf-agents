@@ -4,9 +4,9 @@
 //!
 //! [`SharedVec`] is a list only added to, kept in chunks of [`WIDTH`] entries under a tree of nodes of as many children,
 //! with its last chunk apart (the persistent vector of Clojure). [`SharedMap`] is an ordered map, a B-tree whose nodes
-//! hold at most [`WIDTH`] entries, each value held on its own, so that a node copied shares its values. A clone of
-//! either copies one pointer; a change copies the nodes from the root to what it changes, each of at most [`WIDTH`]
-//! entries, where a copy shares them. Each counts the entries it copies ([`entries_copied`]), so that a test can hold
+//! hold at most [`WIDTH`] entries; its values are held in its nodes, and are themselves cheap to copy, as the index's
+//! are, being made of these structures. A clone of either copies one pointer; a change copies the nodes from the root
+//! to what it changes, each of at most [`WIDTH`] entries, where a copy shares them. Each counts the entries it copies ([`entries_copied`]), so that a test can hold
 //! that a change copies as much of a long list or map as of a short one.
 
 use std::borrow::Borrow;
@@ -428,7 +428,7 @@ pub struct SharedMap<K, V> {
 /// key under it. Every node but the root holds from [`LEAST`] to [`WIDTH`] of them, and the root at least one.
 #[derive(Clone)]
 enum MapNode<K, V> {
-    Entries(Vec<(K, Arc<V>)>),
+    Entries(Vec<(K, V)>),
     Nodes(Vec<Child<K, V>>),
 }
 
@@ -488,11 +488,7 @@ fn under<K: Borrow<Q>, Q: Ord + ?Sized, N>(nodes: &[(K, N)], key: &Q) -> usize {
 
 /// Puts the value under the key in the node, copied on the path where a copy shares it: whether the key is new, and the
 /// second half of the node where it grew past [`WIDTH`].
-fn insert_in<K: Ord + Clone, V: Clone>(
-    node: &mut Arc<MapNode<K, V>>,
-    key: K,
-    value: Arc<V>,
-) -> (bool, Option<Child<K, V>>) {
+fn insert_in<K: Ord + Clone, V: Clone>(node: &mut Arc<MapNode<K, V>>, key: K, value: V) -> (bool, Option<Child<K, V>>) {
     let node = unshared(node, MapNode::len);
     let new = match node {
         MapNode::Entries(entries) => match entries.binary_search_by(|(own, _)| own.cmp(&key)) {
@@ -619,7 +615,7 @@ impl<K: Ord + Clone, V: Clone> SharedMap<K, V> {
                 MapNode::Entries(entries) => {
                     // default: as in `get`, which found the key above.
                     let i = entries.binary_search_by(|(own, _)| own.borrow().cmp(key)).ok()?;
-                    return Some(unshared(&mut entries[i].1, |_| 1));
+                    return Some(&mut entries[i].1);
                 }
                 MapNode::Nodes(nodes) => {
                     let i = under(nodes, key);
@@ -631,7 +627,6 @@ impl<K: Ord + Clone, V: Clone> SharedMap<K, V> {
 
     /// Puts the value under the key, in place of the one it held: whether the key is new.
     pub fn insert(&mut self, key: K, value: V) -> bool {
-        let value = Arc::new(value);
         let new = match &mut self.root {
             None => {
                 self.root = Some(Arc::new(MapNode::Entries(vec![(key, value)])));
@@ -718,7 +713,7 @@ impl<K: Ord + Clone, V: Clone> SharedMap<K, V> {
 /// level, and the entries of the lowest node gone into.
 pub struct MapIter<'a, K, V> {
     nodes: Vec<std::slice::Iter<'a, Child<K, V>>>,
-    entries: std::slice::Iter<'a, (K, Arc<V>)>,
+    entries: std::slice::Iter<'a, (K, V)>,
 }
 
 impl<'a, K, V> Iterator for MapIter<'a, K, V> {
@@ -727,7 +722,7 @@ impl<'a, K, V> Iterator for MapIter<'a, K, V> {
     fn next(&mut self) -> Option<Self::Item> {
         loop {
             if let Some((key, value)) = self.entries.next() {
-                return Some((key, &**value));
+                return Some((key, value));
             }
             let level = self.nodes.last_mut()?;
             match level.next() {
@@ -805,7 +800,7 @@ fn grouped<X>(items: Vec<X>) -> Vec<Vec<X>> {
 impl<K: Ord + Clone, V: Clone> From<BTreeMap<K, V>> for SharedMap<K, V> {
     fn from(map: BTreeMap<K, V>) -> Self {
         let len = map.len();
-        let entries: Vec<(K, Arc<V>)> = map.into_iter().map(|(key, value)| (key, Arc::new(value))).collect();
+        let entries: Vec<(K, V)> = map.into_iter().collect();
         let mut level: Vec<Child<K, V>> = (grouped(entries).into_iter())
             .filter_map(|entries| {
                 let least = entries.first()?.0.clone();
