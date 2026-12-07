@@ -871,8 +871,8 @@ struct Held {
     tally: history::Tally,
     /// How the work stands as to the turn of its project to check and merge. Worked out again each time the work grows.
     turned: Turned,
-    /// The work's rounds as the waits every work shares read them, on the version it is on ([`outage::Rounds`]). Worked
-    /// out again each time the work grows.
+    /// The work's rounds as the waits every work shares read them, on the version it is on ([`outage::Rounds`]). Caught
+    /// up with the entries the work adds each time it grows.
     rounds: outage::Rounds,
     /// Each line's session the work keeps warm as its records, its item and the policy say ([`warm::of_records`]), which
     /// a wake takes its next ping from. Worked out again each time the work grows or its item changes.
@@ -5229,16 +5229,16 @@ impl Held {
         tally_up(&mut self.tally, &self.flow, &self.on, &self.work, policy);
     }
 
-    /// Works out again how the work stands, its rounds as the waits every work shares read them, the sessions it keeps
-    /// warm and what it adds to the judgments of its flow, and catches up the tally of its rounds, as it grew, and gives
-    /// it a new revision: how it stands by its end alone where no flow decides it now.
+    /// Works out again how the work stands, the sessions it keeps warm and what it adds to the judgments of its flow,
+    /// and catches up the tally of its rounds and its rounds as the waits every work shares read them, as it grew, and
+    /// gives it a new revision: how it stands by its end alone where no flow decides it now.
     fn update(&mut self, policy: Option<&Policy>) -> Result<(), Refused> {
         (self.standing, self.stalled) = match self.on.end() {
             Some(end) => (Standing::Ended(end), false),
             None => standing_of(&self.flow, &self.work),
         };
         self.tally_up(policy);
-        self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work)?;
+        (self.rounds).catch_up(self.head.number, self.on.version(), self.on.outline(), &self.work)?;
         if self.on.installed() {
             self.turned
                 .update(&self.flow.flow, &self.work, self.standing == Standing::Going);
