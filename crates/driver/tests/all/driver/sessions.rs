@@ -657,6 +657,11 @@ fn a_round_ending_with_more_context_than_the_installations_number_has_its_line_g
 /// (`anew_at_limit`), and whose `load` watches the datum `session` as the repository's `flow/data/session.toml` defines
 /// it, which the driver writes as it begins a new session of the line. Its build runs whatever the owner says.
 fn at_limit() -> Compiled {
+    at_limit_with(r#"["request", "context"]"#, &[])
+}
+
+/// The flow [`at_limit`] whose build watches these data, the files of the blocks beside the flow's own.
+fn at_limit_with(build_watches: &str, blocks: &[(&str, &str)]) -> Compiled {
     let flow = r#"
         name = "sessions"
         order = ["load", "build", "review", "merge"]
@@ -679,6 +684,7 @@ fn at_limit() -> Compiled {
         ("blocks/verdict.toml", ""),
         ("blocks/merged.toml", "shown = true\n"),
     ];
+    let parts: Vec<(&str, &str)> = parts.into_iter().chain(blocks.iter().copied()).collect();
     let cell = |line: &str, watches: &str, outputs: &str| {
         // Each datum it watches given as it last worked from it and as it is now.
         let kinds: Vec<String> = (watches.split('"').skip(1).step_by(2))
@@ -695,7 +701,7 @@ fn at_limit() -> Compiled {
         flow: flow.to_string(),
         cells: [
             ("load", cell("engineer", r#"["request", "session"]"#, r#"["context"]"#)),
-            ("build", cell("engineer", r#"["request", "context"]"#, r#"["code"]"#)),
+            ("build", cell("engineer", build_watches, r#"["code"]"#)),
             ("review", cell("review", r#"["code"]"#, r#"["verdict"]"#)),
             ("merge", merge.to_string()),
         ]
@@ -877,6 +883,46 @@ fn a_session_begun_at_the_limit_whose_build_asks_a_call_and_reaches_the_limit_is
     let looped = s.driver.looped(s.work);
     let found: Vec<(u32, usize)> = looped.iter().map(|l| (l.session, l.turns)).collect();
     assert_eq!(found, [(1, 1)]);
+}
+
+// A build given the results of its call together with a remark the owner wrote while it waited takes in new work: the
+// run given the results begins a turn of its own, so a session begun anew at the limit whose build asks a call, is
+// given its result with the remark and reaches the limit has done two turns and is no loop. Fails where every run
+// given results goes on with the turn that asked, so that a line whose cell keeps asking calls, each run given results
+// taking in what happened since, is said to go round after many turns of work.
+#[test]
+fn a_session_begun_at_the_limit_whose_build_is_given_its_call_results_with_a_new_remark_is_no_loop() {
+    let flow = at_limit_with(
+        r#"["request", "context", "remarks"]"#,
+        &[("blocks/remarks.toml", "from = \"owner\"\n")],
+    );
+    let mut s = S::on_flow(flow, policy("opus"), None);
+    to_a_session_begun_at_the_limit(&mut s);
+    s.hands_in(100, true);
+    assert_eq!(s.round().1, "build");
+    s.asks(200);
+    s.on(remark("Mind the edge."));
+    let call = s.kept().records.halted.last().expect("the build's call").halt;
+    s.on(Event::Done {
+        halt: call,
+        result: "the request".to_string(),
+    });
+    let (again, cell) = s.round();
+    assert_eq!(cell, "build");
+    assert_eq!(
+        s.engineer(again, 1),
+        (1, false),
+        "the build goes on in the session that asked"
+    );
+    s.hands_in(COMPACT_AT, true);
+    assert_eq!(
+        s.sessions().len(),
+        2,
+        "the session reached the limit: {:?}",
+        s.sessions()
+    );
+    let looped = s.driver.looped(s.work);
+    assert!(looped.is_empty(), "{looped:?}");
 }
 
 // A session begun anew at the limit that does two turns of work after its load before it reaches the limit is no loop:
