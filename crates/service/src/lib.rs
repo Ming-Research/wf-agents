@@ -53,7 +53,7 @@
 #[macro_use]
 extern crate test_support;
 
-mod act_tool;
+pub mod act_tool;
 mod carriers;
 mod clock;
 mod fork_tool;

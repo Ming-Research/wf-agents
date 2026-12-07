@@ -412,6 +412,13 @@ is given are in the data's table above; the page's are in part 2.
   a-save-writes-what-comes-after-where-the-store-ends). What a work keeps by a key that is no place (what each round
   was given and took, each call and its result) it keeps in the order the keys came, which is the order the store
   numbers its rows in.
+- What the work did: the runs that did something, a call of `act` or a finish that wrote a version holding something,
+  are kept by the tally in the order of each one's latest doing, as the records grow (`history::Detail::did`). The page
+  reads them a page at a time (`GET /api/v1/works/{work}/did`), found by halving that list, each with what woke it, its
+  batches and its writes, every text an agent wrote cut; the first page reaches back to the oldest run the owner has not
+  read, at most a hundred, and three read before them. A run that did something again moves to the end, which moves
+  only the runs that did something during its own life, and a catch-up of many entries at once orders them as one entry
+  at a time does.
 - The run guard's history: what each round of the work adds to the history of the lines, and what the work spent in
   all, is worked out once as the round comes back and kept, not read again from every round at each step (decision
   a-rounds-history-is-worked-out-once-as-it-ends). So is what it tells its line's session: each step reads from it, as

@@ -17,6 +17,9 @@
 //   given there (`TalkAdded`); what the owner says follows the item.
 // - `GET  /api/v1/projects`: the projects the installation names, in order of their names (`Projects`).
 // - `GET  /api/v1/works/{work}`: one work, as it is now and step by step from its start (`WorkPage`).
+// - `GET  /api/v1/works/{work}/did[?before=…|?since=…][&count=…]`: what the work did, its runs that did something,
+//   newest first: the first page back to the oldest the owner has not read, at most a hundred, and three before them; or
+//   the latest `count` (ten) before the place `before`, or at `since` and after (`DidPart`, read by the part `@did`).
 // - `GET  /api/v1/works/{work}/steps[?before=…]`: a part of a work's history (`StepsPart`): its latest 50 runs and every
 //   other step from the oldest of them on, at most 200 steps, with each run still open from before them, or the same
 //   before a place; with what comes before the part. The command line reads it; the page will.

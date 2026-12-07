@@ -503,6 +503,11 @@ pub struct Summary {
     /// the talk again when it changes, and only then: the talk of a project's root grows for as long as it runs.
     #[serde(default)]
     pub talked: u64,
+    /// Of a work whose card shows what it did (`@did`), the place of the latest change of what it did: a run's doing,
+    /// or the end of a run that did something (`history::Detail::did_changed`). The item window reads what the work did
+    /// again where it moves, and only then. None of any other work, and before a run did anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub did_changed: Option<u64>,
     /// The level its rounds run at, by the rule that gives a round its level ([`Levels::of_round`]): its item's, or
     /// the default where its item has none; none where that rule refuses it, the item's level being none an item may
     /// be at.
@@ -649,6 +654,9 @@ pub enum Region {
     Reply { block: String, at: u64, version: u64 },
     /// A message the architect said in the item's talk, by its number in the talk.
     Talk { n: u64 },
+    /// A part the page shows of every work that the card names and that is new: what the work did, by the part's word
+    /// as the card names it after its mark (`did`).
+    Part { part: String },
 }
 
 impl Region {
@@ -3136,6 +3144,14 @@ impl Summary {
             .collect();
         let ahead = QuestionPage::ahead(&QuestionPage::all(&kept)?, &waits);
         let news = driver::news::of_work(&kept);
+        // What the work did, where its card shows it: where its latest change is, and whether its latest doing is new.
+        let card = driver::news::card_of(&kept);
+        let did = flow::CardPart::Did;
+        let shows_did = card.contains(&flow::CardEntry::Part(did));
+        let detail = tally.detail();
+        let did_changed = (detail.did_changed).filter(|_| shows_did).map(|at| at.0);
+        let latest_doing = detail.did.last().map(|(at, _)| *at);
+        let did_new = driver::news::part_is_new(work, &card, did, latest_doing);
         let state = State::of(&now, &waits, &cells);
         let drawn = bar(kept, &every.held, tally, when);
         Ok(Summary {
@@ -3153,12 +3169,17 @@ impl Summary {
             waits,
             ahead,
             followed: news.followed,
-            news: (news.sections.iter()).map(Region::section).collect(),
+            news: (news.sections.iter().map(Region::section))
+                .chain(did_new.then(|| Region::Part {
+                    part: did.name().trim_start_matches(flow::CardPart::MARK).to_string(),
+                }))
+                .collect(),
             unread_messages: (news.unread.iter())
                 .map(|heard| Region::message(heard, &work.records))
                 .collect::<Result<Vec<_>, _>>()?,
             seen: news.seen.0,
             talked: work::talk::latest(work),
+            did_changed,
             now,
             state,
             cells,
@@ -3223,6 +3244,7 @@ impl Summary {
             unread_messages: Vec::new(),
             seen: 0,
             talked: work::talk::latest(work),
+            did_changed: None,
             level,
             cell_level,
             raise,

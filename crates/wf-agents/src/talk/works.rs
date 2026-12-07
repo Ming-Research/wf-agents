@@ -392,6 +392,7 @@ fn news_said(summary: &web::works::Summary) -> Vec<String> {
             Region::Section { block, .. } => format!("  section {block}"),
             Region::Reply { block, version, .. } => format!("  reply in {block}, version {version}"),
             Region::Talk { n } => format!("  message {n} of the architect in the item's talk"),
+            Region::Part { part } => format!("  what it shows of {part}"),
         });
     }
     if unread + sections > NEWS_SHOWN {

@@ -75,6 +75,21 @@ impl Talks {
         }
     }
 
+    /// What the message of this number of the item's talk says, read off the loop's thread; none where the talk has no
+    /// such message or the engine keeps no talks, and why where it cannot be read.
+    pub async fn message(&self, item: ItemNumber, n: u64) -> Result<Option<String>, String> {
+        let Some(kept) = self.kept.clone() else {
+            return Ok(None);
+        };
+        match tokio::task::spawn_blocking(move || kept.part(item, Some(n + 1), 1)).await {
+            Ok(Ok(talk)) => Ok(talk
+                .and_then(|talk| talk.messages.into_iter().find(|m| m.n == n))
+                .map(|m| m.text)),
+            Ok(Err(fault)) => Err(service::store_fault_words(&fault)),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
     /// The talks' file, where the engine has one.
     fn file(&self) -> Result<&store::Talks, String> {
         self.kept

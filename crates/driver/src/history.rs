@@ -500,6 +500,58 @@ pub struct Detail {
     /// words or the answers to questions come from are steps, and the others, most of the writes of a work that never
     /// ends, are none.
     pub outside: BTreeMap<decide::BlockId, Vec<(decide::Seq, usize)>>,
+    /// The runs that did something, each by the place of its latest doing, in the order of those places: a doing is a
+    /// call of the tool [`crate::batch::ACT`], and a finish that wrote a version holding something. What the page shows
+    /// of what a work did reads it a page at a time ([`Detail::did`]). It grows by an entry for each run that did
+    /// something, for the work's life, as the records do.
+    pub did: Vec<(decide::Seq, RunId)>,
+    /// The place of each run's latest doing, of the runs [`Detail::did`] holds; it grows with it.
+    pub did_at: BTreeMap<RunId, decide::Seq>,
+    /// The place of the latest change of what a run did: a doing, or the finish or abandonment of a run that did
+    /// something; none before a run did anything. The page reads what a work did again where it moves.
+    pub did_changed: Option<decide::Seq>,
+}
+
+impl Detail {
+    /// Takes in the doings and the ends of runs a catch-up of the records read, in the order of their places, so that
+    /// a catch-up of many entries at once, as when the driver holds a work anew, orders the runs as one entry at a time
+    /// does: a run that did something again is taken out of [`Detail::did`] at its earlier place and stands at the end.
+    /// Taking it out moves only the entries after it, the runs that did something during its own life.
+    fn take_doings(&mut self, mut doings: Vec<(decide::Seq, RunId)>, ends: &[(decide::Seq, RunId)]) {
+        doings.sort_unstable();
+        for (at, run) in doings {
+            if let Some(was) = self.did_at.insert(run, at)
+                && let Ok(i) = self.did.binary_search(&(was, run))
+            {
+                self.did.remove(i);
+            }
+            let i = self.did.partition_point(|entry| *entry <= (at, run));
+            self.did.insert(i, (at, run));
+            self.did_changed = self.did_changed.max(Some(at));
+        }
+        for (at, run) in ends {
+            if self.did_at.contains_key(run) {
+                self.did_changed = self.did_changed.max(Some(*at));
+            }
+        }
+    }
+}
+
+/// The doings among these calls and finishes: each call of the tool [`crate::batch::ACT`], and each finish that wrote a
+/// version holding something, by its place and its run.
+fn doings_of(work: &Work, halted: &[decide::Halted], finished: &[decide::Finished]) -> Vec<(decide::Seq, RunId)> {
+    let acts = (halted.iter())
+        .filter(|h| {
+            matches!(
+                work.halts.get(&h.halt),
+                Some(work::Halt::Asked(work::Ask::Tool { name, .. })) if name == crate::batch::ACT
+            )
+        })
+        .map(|h| (h.at, h.run));
+    let writes = (finished.iter())
+        .filter(|f| f.writes.iter().any(|write| !write.empty))
+        .map(|f| (f.at, f.run));
+    acts.chain(writes).collect()
 }
 
 /// Where a fault of a work's records stands in the order the work's page reads its runs, which refuses the work with the
@@ -1012,6 +1064,10 @@ impl Tally {
         for (j, a) in abandoned.iter().enumerate() {
             self.detail.abandoned.entry(a.run).or_insert(m.abandoned.len + j);
         }
+        let ends: Vec<(decide::Seq, RunId)> = (finished.iter().map(|f| (f.at, f.run)))
+            .chain(abandoned.iter().map(|a| (a.at, a.run)))
+            .collect();
+        self.detail.take_doings(doings_of(work, halted, finished), &ends);
         for (j, s) in sessions.iter().enumerate() {
             let kept = self.detail.line_sessions.entry(s.line.clone()).or_default();
             kept.insert(kept.partition_point(|(at, _)| *at <= s.at), (s.at, m.sessions.len + j));
@@ -1865,6 +1921,10 @@ pub(crate) fn detail_read(work: &Work, line_of: &dyn Fn(&CellId) -> Option<Strin
     for writes in detail.outside.values_mut() {
         writes.sort_by_key(|(at, _)| *at);
     }
+    let ends: Vec<(decide::Seq, RunId)> = (r.finished.iter().map(|f| (f.at, f.run)))
+        .chain(r.abandoned.iter().map(|a| (a.at, a.run)))
+        .collect();
+    detail.take_doings(doings_of(work, &r.halted, &r.finished), &ends);
     detail
 }
 
@@ -3277,6 +3337,78 @@ mod tests {
             last.at = decide::Seq(last.at.0 + 100);
         }
         check(&grown, "a list whose last entry read moved");
+    }
+
+    // The runs that did something are kept in the order of each one's latest doing, a call of the tool `act` or a finish
+    // that wrote a version holding something: a run that only read, one that wrote an empty version and a call of
+    // another tool are no doings; a run under way that acts again moves to the end; and the latest change moves with each
+    // doing and with the end of a run that did something. Caught up entry by entry, the tally equals the reading of the
+    // whole at every step, and so does a tally caught up once, as when the driver holds the work anew. Fails where the
+    // list is ordered by the order the catch-up reads its lists in, a run stands twice, or an end is missed.
+    #[test]
+    fn the_runs_that_did_something_stand_in_the_order_of_their_latest_doing_however_the_tally_catches_up() {
+        let now = |cell: &CellId| Some(cell.clone());
+        let mut grown = Grown::default();
+        let mut tally = Tally::default();
+        let calls = |grown: &mut Grown, run: u64, tool: &str| {
+            grown.call(run);
+            let halt = (grown.work.records.halted.last()).expect("a call was made").halt;
+            let ask = work::Ask::Tool {
+                name: tool.to_string(),
+                input: "{}".to_string(),
+            };
+            grown.work.halts.insert(halt, work::Halt::Asked(ask));
+        };
+        let writes = |grown: &mut Grown, run: u64, empty: bool| {
+            grown.finish(run, false);
+            let last = (grown.work.records.finished.last_mut()).expect("a run finished");
+            last.writes.push(decide::Write {
+                block: "notes".into(),
+                meaning_unchanged: false,
+                value: None,
+                empty,
+            });
+        };
+        // Run 1 acts and finishes writing nothing; run 2 only reads; run 3 writes an empty version.
+        grown.start(1, "keep");
+        calls(&mut grown, 1, crate::batch::ACT);
+        grown.finish(1, false);
+        grown.start(2, "keep");
+        calls(&mut grown, 2, "look");
+        grown.finish(2, false);
+        grown.start(3, "keep");
+        writes(&mut grown, 3, true);
+        agrees(
+            &mut tally,
+            &grown.work,
+            "1",
+            &now,
+            "after runs that did something and nothing",
+        );
+        assert_eq!(tally.detail().did, [(decide::Seq(2), RunId(1))]);
+        // Run 4 acts, run 5 writes something, then run 4 acts again and is abandoned.
+        grown.start(4, "keep");
+        calls(&mut grown, 4, crate::batch::ACT);
+        grown.start(5, "adopt");
+        writes(&mut grown, 5, false);
+        agrees(&mut tally, &grown.work, "1", &now, "after a run under way acted");
+        calls(&mut grown, 4, crate::batch::ACT);
+        grown.abandon(4);
+        agrees(
+            &mut tally,
+            &grown.work,
+            "1",
+            &now,
+            "after it acted again and was abandoned",
+        );
+        let did: Vec<RunId> = tally.detail().did.iter().map(|(_, run)| *run).collect();
+        assert_eq!(did, [RunId(1), RunId(5), RunId(4)]);
+        let abandoned = (grown.work.records.abandoned.last()).expect("run 4 was abandoned").at;
+        assert_eq!(tally.detail().did_changed, Some(abandoned));
+        // Caught up once, as when the driver holds the work anew, it reads the same.
+        let mut once = Tally::default();
+        agrees(&mut once, &grown.work, "1", &now, "caught up once");
+        assert_eq!(once.detail(), tally.detail());
     }
 
     // The rows of runs of a cell that each asked for calls and dealt with nothing are read from the runs that finished

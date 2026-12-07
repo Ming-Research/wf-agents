@@ -43,6 +43,7 @@ extern crate test_support;
 pub mod attention;
 pub mod build;
 pub mod copies;
+pub mod did;
 pub mod given;
 mod guard;
 pub mod interface;
