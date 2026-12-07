@@ -4069,7 +4069,29 @@ pub(crate) fn beside_rounds(
     within: &dyn Fn(u64) -> bool,
 ) -> Result<Vec<(u64, work::BesideKind, Spent)>, Broken> {
     count_whole_read();
-    (work.spent_beside_rounds().into_iter())
+    beside_of(work, work.spent_beside_rounds(), within)
+}
+
+/// What each call of the work beside its rounds after its first `pings` keep-warm pings and its first `forks` forks took,
+/// as [`beside_rounds`] gives each: what a reading that read those reads of what was added since.
+pub(crate) fn beside_after(
+    work: &work::Work,
+    pings: usize,
+    forks: usize,
+) -> Result<Vec<(u64, work::BesideKind, Spent)>, Broken> {
+    let added = work.spent_beside_after(pings, forks);
+    count_detail_read(added.len());
+    beside_of(work, added, &|_| true)
+}
+
+/// What each of these calls beside the rounds that ended at a time `within` took, each counted as a round, with the time
+/// of its place.
+fn beside_of(
+    work: &work::Work,
+    calls: Vec<work::SpentBeside>,
+    within: &dyn Fn(u64) -> bool,
+) -> Result<Vec<(u64, work::BesideKind, Spent)>, Broken> {
+    (calls.into_iter())
         .filter_map(|call| {
             let at = work.time_of(call.at).map(|at| at.0).filter(|at| within(*at))?;
             Some(Spent::of(&call.spent, 0).map(|one| (at, call.kind, one)))

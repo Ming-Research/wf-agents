@@ -38,8 +38,8 @@ The engine gives the System view's lists of merges, cancels, items added, rounds
 - replaced: Sending every list of the span whole, for the view to count and sum, was on main; the owner changed it, because the merges, cancels and items added grow with the project's life, and the architect's work never ends, and nothing read again and again may grow so.
 
 ### decision the-system-views-part-of-a-work-is-carried-on-from-the-part-before
-The System view's part of a work reads its runs, calls and the stretches it ran and held a slot in from what is new since its part before and from the tally, not from every run.
-- replaced: Working them out from every run and call at each change of the work was on main; the owner changed it, because the part is worked out again at every change, and a project's root never ends.
+The System view's part of a work reads its runs, calls, slots, pings, forks, processes left and readings of the CI from what is new since its part before and the tally, not from every run.
+- replaced: Working them out from every run, call, ping and reading at each change of the work was on main; the owner changed it, because the part is worked out again at every change, and a project's root never ends.
 
 ### decision a-works-summary-reads-its-whole-life-from-the-tally
 A work's summary reads what covers its whole life, what it spent, its rounds sent back and each cell's runs that finished, from what the driver keeps as the work's records grow, not from every run.

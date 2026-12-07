@@ -387,12 +387,23 @@ impl Work {
     /// What the work's calls beside its rounds took, in the order of what happened to it: each keep-warm ping and each
     /// fork. What a work spent in all is its rounds' and these.
     pub fn spent_beside_rounds(&self) -> Vec<SpentBeside> {
-        let pings = self.pinged.iter().map(|p| SpentBeside {
+        self.spent_beside_after(0, 0)
+    }
+
+    /// The calls beside the rounds after the first `pings` keep-warm pings and the first `forks` forks, as
+    /// [`Work::spent_beside_rounds`] gives them: what a reading that read those reads of what was added since. A count
+    /// past a list's end reads none of it.
+    pub fn spent_beside_after(&self, pings: usize, forks: usize) -> Vec<SpentBeside> {
+        // default: a count past a list's end leaves none of it to read, as documented.
+        let pinged = self.pinged.get(pings..).unwrap_or_default();
+        // default: as above.
+        let forked = self.forked.get(forks..).unwrap_or_default();
+        let pings = pinged.iter().map(|p| SpentBeside {
             at: p.at,
             kind: BesideKind::Ping,
             spent: p.spent,
         });
-        let forks = self.forked.iter().map(|f| SpentBeside {
+        let forks = forked.iter().map(|f| SpentBeside {
             at: f.at,
             kind: BesideKind::Fork,
             spent: Spent {

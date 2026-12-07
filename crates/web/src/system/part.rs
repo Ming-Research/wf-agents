@@ -12,8 +12,8 @@ use work::Time;
 use super::{LeftOf, RanOn, WaitReason};
 use crate::outside::{self, MergedBy};
 use crate::works::{
-    Back, Broken, Failure, Given, Halt, HeldAll, Run, Spent, Unmet, WholeLife, count_detail_read, runs, runs_in, time,
-    viewed_at,
+    Back, Broken, Failure, Given, Halt, HeldAll, Run, Spent, Unmet, WholeLife, beside_after, beside_rounds,
+    count_detail_read, runs, runs_in, time, viewed_at,
 };
 
 /// What one work adds to the System view, whatever the span: each thing of it that is counted, with when it happened,
@@ -69,6 +69,18 @@ pub(super) struct Part {
     pub(super) read: Read,
     /// Each run's position in `runs`, by its name.
     pub(super) placed: BTreeMap<u64, usize>,
+    /// What the runs of the CI it read were read for, those whose call or round has ended and whose stretches `ci`
+    /// counts, and those not yet ended, read again until they have ([`Askings`]).
+    pub(super) askings: Askings,
+}
+
+/// What the runs of the project's CI a part read were read for ([`driver::time::Asked`]): those whose call or round has
+/// ended, counted in its `ci` once, however many readings name them; and those whose call or round has not ended, or
+/// that the work does not hold, which the part after it reads again.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Askings {
+    counted: BTreeSet<driver::time::Asked>,
+    pending: BTreeSet<driver::time::Asked>,
 }
 
 /// What a part of a work was read by, so that the part after it reads only what changed since: the key the work's tally
@@ -87,6 +99,14 @@ pub(super) struct Read {
     finished: ListRead,
     abandoned: ListRead,
     ran: ListRead,
+    pinged: ListRead,
+    forked: ListRead,
+    left_behind: ListRead,
+    short_of_time: ListRead,
+    timed: ListRead,
+    /// The place of the latest keep-warm ping or fork read: those added since come after it, so that they are added
+    /// after those read in the order of their places.
+    beside_last: Option<decide::Seq>,
     ends: (usize, usize, usize),
     withdrawn: bool,
     latest: Option<Time>,
@@ -106,6 +126,12 @@ impl Read {
             finished: ListRead::of(&r.finished, |e| e.at),
             abandoned: ListRead::of(&r.abandoned, |e| e.at),
             ran: ListRead::of(&work.ran, |e| e.at),
+            pinged: ListRead::of(&work.pinged, |e| e.at),
+            forked: ListRead::of(&work.forked, |e| e.at),
+            left_behind: ListRead::of(&work.left_behind, |e| e.at),
+            short_of_time: ListRead::of(&work.short_of_time, |e| e.at),
+            timed: ListRead::of(&work.timed, |e| e.at),
+            beside_last: (work.pinged.last().map(|e| e.at)).max(work.forked.last().map(|e| e.at)),
             ends: (r.cancels.len(), r.reopens.len(), r.outside_merges.len()),
             withdrawn,
             latest: work.moments.last().map(|moment| moment.at),
@@ -113,9 +139,11 @@ impl Read {
     }
 
     /// Whether a part read so can be carried on to the work as it is now: its tally was read by the same key, each list
-    /// goes on from where it was read, and no cancel, reopen or merge from outside came since.
+    /// goes on from where it was read, the pings and forks added since come after those read, and no cancel, reopen or
+    /// merge from outside came since.
     fn goes_on(&self, tally: &Tally, work: &work::Work) -> bool {
         let r = &work.records;
+        let after = |at: decide::Seq| self.beside_last.is_none_or(|last| at > last);
         self.by.as_ref() == tally.by()
             && self.started.goes_on(&r.started, |e| e.at)
             && self.rounds.goes_on(&r.rounds, |e| e.at)
@@ -125,6 +153,13 @@ impl Read {
             && self.finished.goes_on(&r.finished, |e| e.at)
             && self.abandoned.goes_on(&r.abandoned, |e| e.at)
             && self.ran.goes_on(&work.ran, |e| e.at)
+            && self.pinged.goes_on(&work.pinged, |e| e.at)
+            && self.forked.goes_on(&work.forked, |e| e.at)
+            && self.left_behind.goes_on(&work.left_behind, |e| e.at)
+            && self.short_of_time.goes_on(&work.short_of_time, |e| e.at)
+            && self.timed.goes_on(&work.timed, |e| e.at)
+            && work.pinged[self.pinged.len..].iter().all(|e| after(e.at))
+            && work.forked[self.forked.len..].iter().all(|e| after(e.at))
             && self.ends == (r.cancels.len(), r.reopens.len(), r.outside_merges.len())
     }
 
@@ -240,8 +275,18 @@ pub(super) enum Ended {
 /// does not hold, by a call that is no tool's, or kept at no time, cannot be read: the work's part of the view is broken
 /// and says which, and no process is dropped from it unsaid.
 fn left_behind_of(kept: Kept<'_>, tally: &Tally) -> Result<Vec<(u64, LeftOf, usize)>, Broken> {
+    left_behind_in(kept, tally, &kept.work.left_behind)
+}
+
+/// Of these records of what the work's programs left running, what [`left_behind_of`] gives of each.
+fn left_behind_in(
+    kept: Kept<'_>,
+    tally: &Tally,
+    lefts: &[work::LeftBehind],
+) -> Result<Vec<(u64, LeftOf, usize)>, Broken> {
     let mut left_behind = Vec::new();
-    for left in &kept.work.left_behind {
+    for left in lefts {
+        count_detail_read(1);
         let place = left.at.0;
         let at = (kept.work.time_of(left.at))
             .map(|at| at.0)
@@ -307,9 +352,15 @@ fn left_behind_of(kept: Kept<'_>, tally: &Tally) -> Result<Vec<(u64, LeftOf, usi
 /// stopped, did not start and refused. One kept at no time cannot be placed: the work's part of the view is broken and
 /// says so, and the call is not left out unsaid.
 fn short_of_time_of(kept: Kept<'_>) -> Result<Vec<(u64, [usize; 3])>, Broken> {
-    (kept.work.short_of_time.iter())
+    short_of_time_in(kept.work, &kept.work.short_of_time)
+}
+
+/// Of these calls of `run_tests` whose budget kept tests from their end, what [`short_of_time_of`] gives of each.
+fn short_of_time_in(work: &work::Work, shorts: &[work::ShortOfTime]) -> Result<Vec<(u64, [usize; 3])>, Broken> {
+    (shorts.iter())
         .map(|short| {
-            let at = (kept.work.time_of(short.at)).map(|at| at.0).ok_or_else(|| {
+            count_detail_read(1);
+            let at = (work.time_of(short.at)).map(|at| at.0).ok_or_else(|| {
                 Broken(format!(
                     "the tests kept from their end at place {} were kept at no time",
                     short.at.0
@@ -400,8 +451,12 @@ impl Part {
                 None => withdrawn_now(&work.records),
             },
         );
-        let (runs, placed, taking, running) = match carried {
-            Some(before) => carried_on(kept, tally, before, read.withdrawn)?,
+        let (runs, placed, taking, running, lists) = match carried {
+            Some(mut before) => {
+                let lists = Lists::carried(kept, tally, &mut before, now)?;
+                let (runs, placed, taking, running) = carried_on(kept, tally, before, read.withdrawn)?;
+                (runs, placed, taking, running, lists)
+            }
             None => {
                 let runs = runs(kept, tally)?;
                 let (taking, running) = held_slots(kept, &runs);
@@ -409,11 +464,9 @@ impl Part {
                     .map(|run| part_run(kept, tally, run, read.withdrawn))
                     .collect::<Vec<PartRun>>();
                 let placed = placed_of(&part_runs);
-                (part_runs, placed, taking, running)
+                (part_runs, placed, taking, running, Lists::whole(kept, tally, now)?)
             }
         };
-        let left_behind = left_behind_of(kept, tally)?;
-        let short_of_time = short_of_time_of(kept)?;
         let ending = match how {
             Some(Ending::Merged(at)) => {
                 // What it took in all, and when its first round began, as the driver kept them as its records grew.
@@ -438,23 +491,14 @@ impl Part {
             _ => None,
         };
         let (stops, live) = stops_of(kept, held, ending.is_none(), now, &mut decided);
-        let ci = (driver::time::ci_waits(work, now).into_iter())
-            .filter(|(_, ended)| *ended)
-            .map(|(stretch, _)| (stretch.from.0, stretch.until.0))
-            .collect();
-        let queued = (work.timed.iter())
-            .filter_map(|timed| {
-                let at = work.time_of(timed.at)?.0;
-                Some(
-                    timed
-                        .reading
-                        .jobs
-                        .iter()
-                        .filter_map(move |job| Some((at, job.queued_millis?))),
-                )
-            })
-            .flatten()
-            .collect();
+        let Lists {
+            beside,
+            left_behind,
+            short_of_time,
+            queued,
+            ci,
+            askings,
+        } = lists;
         Ok(Part {
             work: kept.head.number.0,
             item: kept.item.number.0,
@@ -462,7 +506,7 @@ impl Part {
             flow: kept.head.flow.clone(),
             added: kept.item.added.0,
             work_added: kept.head.added.0,
-            beside: crate::works::beside_rounds(work, &|_| true)?,
+            beside,
             left_behind,
             short_of_time,
             runs,
@@ -479,8 +523,124 @@ impl Part {
             running,
             read,
             placed,
+            askings,
         })
     }
+}
+
+/// What a part reads entry by entry of the lists that only grow: the calls beside its rounds, what its programs left
+/// running, the calls whose budget kept tests from their end, how long each job of a run of the CI waited for a runner,
+/// and the stretches that waited for a run of the CI with what those runs were read for.
+struct Lists {
+    beside: Vec<(u64, work::BesideKind, Spent)>,
+    left_behind: Vec<(u64, LeftOf, usize)>,
+    short_of_time: Vec<(u64, [usize; 3])>,
+    queued: Vec<(u64, u64)>,
+    ci: Vec<(u64, u64)>,
+    askings: Askings,
+}
+
+impl Lists {
+    /// The lists of the work read whole.
+    fn whole(kept: Kept<'_>, tally: &Tally, now: Time) -> Result<Lists, Broken> {
+        let work = kept.work;
+        let (ci, askings) = ci_of(work, tally, Vec::new(), Askings::default(), &work.timed, now);
+        Ok(Lists {
+            beside: beside_rounds(work, &|_| true)?,
+            left_behind: left_behind_of(kept, tally)?,
+            short_of_time: short_of_time_of(kept)?,
+            queued: queued_in(work, &work.timed),
+            ci,
+            askings,
+        })
+    }
+
+    /// The lists of the part before, taken from it, each with the entries added since it read them.
+    fn carried(kept: Kept<'_>, tally: &Tally, before: &mut Part, now: Time) -> Result<Lists, Broken> {
+        let work = kept.work;
+        let r = &before.read;
+        let mut beside = std::mem::take(&mut before.beside);
+        beside.extend(beside_after(work, r.pinged.len, r.forked.len)?);
+        let mut left_behind = std::mem::take(&mut before.left_behind);
+        left_behind.extend(left_behind_in(kept, tally, &work.left_behind[r.left_behind.len..])?);
+        let mut short_of_time = std::mem::take(&mut before.short_of_time);
+        short_of_time.extend(short_of_time_in(work, &work.short_of_time[r.short_of_time.len..])?);
+        let mut queued = std::mem::take(&mut before.queued);
+        let added = &work.timed[r.timed.len..];
+        queued.extend(queued_in(work, added));
+        let (ci, askings) = ci_of(
+            work,
+            tally,
+            std::mem::take(&mut before.ci),
+            std::mem::take(&mut before.askings),
+            added,
+            now,
+        );
+        Ok(Lists {
+            beside,
+            left_behind,
+            short_of_time,
+            queued,
+            ci,
+            askings,
+        })
+    }
+}
+
+/// How long each job of these runs of the CI waited for a runner, with when its run was read: a run read at no time, or a
+/// job with no time of its wait, gives none.
+fn queued_in(work: &work::Work, readings: &[work::Timed]) -> Vec<(u64, u64)> {
+    (readings.iter())
+        .filter_map(|timed| {
+            count_detail_read(1);
+            let at = work.time_of(timed.at)?.0;
+            Some(
+                timed
+                    .reading
+                    .jobs
+                    .iter()
+                    .filter_map(move |job| Some((at, job.queued_millis?))),
+            )
+        })
+        .flatten()
+        .collect()
+}
+
+/// The stretches that waited for a run of the CI, `ci`, and what the runs were read for, `askings`, with those these
+/// readings of the CI add: each new asking is read until its call or round has ended, and then counted once, each of its
+/// stretches put in `ci` in the order of their times, however many readings name it ([`driver::time::ci_wait`]).
+fn ci_of(
+    work: &work::Work,
+    tally: &Tally,
+    mut ci: Vec<(u64, u64)>,
+    mut askings: Askings,
+    readings: &[work::Timed],
+    now: Time,
+) -> (Vec<(u64, u64)>, Askings) {
+    for timed in readings {
+        count_detail_read(1);
+        if let Some(asked) = driver::time::Asked::of(&timed.reading.asking)
+            && !askings.counted.contains(&asked)
+        {
+            askings.pending.insert(asked);
+        }
+    }
+    for asked in std::mem::take(&mut askings.pending) {
+        count_detail_read(1);
+        match driver::time::ci_wait(work, tally, asked, now) {
+            Some((stretches, true)) => {
+                askings.counted.insert(asked);
+                for stretch in stretches {
+                    let one = (stretch.from.0, stretch.until.0);
+                    ci.insert(ci.partition_point(|was| *was < one), one);
+                }
+            }
+            Some((_, false)) | None => {
+                askings.pending.insert(asked);
+            }
+        }
+    }
+    (ci, askings)
 }
 
 /// The runs, their positions and the stretches the work held a slot and ran in, carried on from the part before: each run
@@ -1004,19 +1164,83 @@ mod tests {
         }
     }
 
+    impl Built {
+        /// A run of the project's CI is read for what `asking` names, one of its jobs having waited this long for a
+        /// runner.
+        fn timed(&mut self, asking: &str, queued: u64) {
+            let at = self.next();
+            let job = work::timed::Job {
+                name: "test".to_string(),
+                millis: Some(1_000),
+                queued_millis: Some(queued),
+                passed: Some(true),
+                named_check: false,
+                machine: None,
+                runner: None,
+                created_at: None,
+            };
+            self.work.timed.push(work::Timed {
+                at,
+                reading: work::Reading {
+                    asking: asking.to_string(),
+                    source: work::Source::Fast,
+                    commit: "c".to_string(),
+                    workflow: "ci.yml".to_string(),
+                    again: 0,
+                    slice: 0,
+                    measure: String::new(),
+                    base: None,
+                    steps: Vec::new(),
+                    picked: None,
+                    jobs: vec![job],
+                    tests: Vec::new(),
+                },
+            });
+        }
+
+        /// A process the call left behind is stopped.
+        fn left(&mut self, call: u64) {
+            let at = self.next();
+            self.work.left_behind.push(work::LeftBehind {
+                at,
+                of: work::Left::Call { call: HaltId(call) },
+                processes: 1,
+            });
+        }
+
+        /// The call's budget kept a test from its end.
+        fn short(&mut self, call: u64) {
+            let at = self.next();
+            self.work.short_of_time.push(work::ShortOfTime {
+                at,
+                call: HaltId(call),
+                budget: 60,
+                tests: vec![work::Short {
+                    name: "slow".to_string(),
+                    how: work::ShortHow::Stopped,
+                    millis: Some(60_000),
+                }],
+            });
+        }
+    }
+
     /// A step of a work the tests build.
     type BuildStep = Box<dyn Fn(&mut Built)>;
 
     /// A work of the plain writer through a round, a call that has its result, a round sent back, a failed round tried
     /// again, a ping and a fork, two runs under way at once (the writer's and the merge's), a call that has its result
     /// after its run finished, an abandoned run with a call that has none, a cancel and a reopen, and a reading of the
-    /// records, as a reopen onto a version that renumbered the cells adds one.
+    /// records, as a reopen onto a version that renumbered the cells adds one. Runs of the CI are read for a call that
+    /// had its result, for a call before it had it and again after, and for a round; a call's budget keeps a test from
+    /// its end; and a process a call left behind is stopped after the call had its result.
     fn build_steps() -> Vec<BuildStep> {
         vec![
             Box::new(|b: &mut Built| b.start(1, "write")),
             Box::new(|b: &mut Built| b.round(1, "opus")),
             Box::new(|b: &mut Built| b.call(1, 100)),
+            Box::new(|b: &mut Built| b.short(100)),
             Box::new(|b: &mut Built| b.done(100)),
+            Box::new(|b: &mut Built| b.timed("call/100", 4_000)),
             Box::new(|b: &mut Built| b.back(1, false)),
             Box::new(|b: &mut Built| b.round(1, "opus")),
             Box::new(|b: &mut Built| b.back(1, true)),
@@ -1031,9 +1255,14 @@ mod tests {
             Box::new(|b: &mut Built| b.round(3, "none")),
             Box::new(|b: &mut Built| b.back(3, false)),
             Box::new(|b: &mut Built| b.call(2, 101)),
+            Box::new(|b: &mut Built| b.timed("call/101", 2_000)),
             Box::new(|b: &mut Built| b.back(2, false)),
             Box::new(|b: &mut Built| b.finish(2)),
             Box::new(|b: &mut Built| b.done(101)),
+            Box::new(|b: &mut Built| b.left(101)),
+            Box::new(|b: &mut Built| b.timed("call/101", 3_000)),
+            Box::new(|b: &mut Built| b.timed("run/1/round/2", 1_000)),
+            Box::new(|b: &mut Built| b.beside(None)),
             Box::new(|b: &mut Built| b.finish(3)),
             Box::new(|b: &mut Built| b.start(4, "write")),
             Box::new(|b: &mut Built| b.round(4, "opus")),
@@ -1061,18 +1290,16 @@ mod tests {
     }
 
     /// What of a part the tests hold step by step to the part worked out whole: its runs and their positions, the
-    /// stretches it held a slot and ran in, what was left behind, how it ended, and what it was read by.
+    /// stretches it held a slot and ran in, the calls beside its rounds, what was left behind, the calls short of time,
+    /// what waited for the CI and for a runner and what the CI was read for, how it ended, and what it was read by.
     fn compared(part: &Part) -> String {
         format!(
             "{:?}",
             (
-                &part.runs,
-                &part.placed,
-                &part.taking,
-                &part.running,
-                &part.left_behind,
-                &part.ending,
-                &part.read
+                (&part.runs, &part.placed, &part.taking, &part.running),
+                (&part.beside, &part.left_behind, &part.short_of_time),
+                (&part.ci, &part.queued, &part.askings),
+                (&part.ending, &part.read)
             )
         )
     }
@@ -1117,6 +1344,24 @@ mod tests {
             (carried.runs.iter().flat_map(|run| &run.calls)).any(|call| call.withdrawn),
             "the abandoned run's call is withdrawn"
         );
+        // What waited for the CI is what the whole reading of it gives, each asking once, in the order of their times.
+        let now = Time(1_000 * built.place + 500);
+        let mut waited: Vec<(u64, u64)> = (driver::time::ci_waits(&built.work, now).into_iter())
+            .filter(|(_, ended)| *ended)
+            .map(|(stretch, _)| (stretch.from.0, stretch.until.0))
+            .collect();
+        waited.sort_unstable();
+        assert_eq!(carried.ci, waited);
+        assert_eq!(carried.ci.len(), 3, "call 100, call 101 once, and round 2 of run 1");
+        assert_eq!(
+            (
+                carried.beside.len(),
+                carried.left_behind.len(),
+                carried.short_of_time.len(),
+                carried.queued.len()
+            ),
+            (3, 1, 1, 4)
+        );
         let at = 1_000 * built.place;
         let merged = part_at(&built.work, Some(Ending::Merged(at)), at, Some(carried));
         let whole = part_at(&built.work, Some(Ending::Merged(at)), at, None);
@@ -1125,24 +1370,32 @@ mod tests {
     }
 
     /// A work of the plain writer of `runs` runs of `write`, each a round with a try, a call of a tool that has its
-    /// result, and its return, then its finish.
+    /// result, a run of the CI read for the call and a process it left behind, its return, a keep-warm ping, then its
+    /// finish, and every other run a fork of its round.
     fn long_work(runs: u64) -> Built {
         let mut built = Built::default();
         for run in 1..=runs {
+            let call = 1_000 + run;
             built.start(run, "write");
             built.round(run, "opus");
-            built.call(run, 1_000 + run);
-            built.done(1_000 + run);
+            built.call(run, call);
+            built.done(call);
+            built.timed(&format!("call/{call}"), 1_000);
+            built.left(call);
             built.back(run, false);
+            built.beside(None);
+            if run.is_multiple_of(2) {
+                built.beside(Some(run));
+            }
             built.finish(run);
         }
         built
     }
 
     // One more run of a long work, its part carried on from the part before, reads as many entries with 200 runs before it
-    // as with 20, and no run of the work whole: the entries added, the run they touch and what reaches into the last
-    // stretch it held a slot and ran in. The calls beside the rounds are still read whole, in one pass. Fails where the
-    // part carried on reads every run, or reads more of a longer work.
+    // as with 20, and no run and no list of the work whole: the entries added, the run they touch, what reaches into the
+    // last stretch it held a slot and ran in, and the ping, the reading of the CI and the process left behind added.
+    // Fails where the part carried on reads every run, a list whole, or more of a longer work.
     #[test]
     fn one_more_run_carried_on_reads_as_much_of_a_long_work_as_of_a_short_one() {
         let visited = |runs: u64| {
@@ -1150,17 +1403,20 @@ mod tests {
             let before = part_at(&built.work, None, 1_000 * built.place, None);
             built.start(runs + 1, "write");
             built.round(runs + 1, "opus");
-            built.call(runs + 1, 1_000 + runs + 1);
+            let call = 1_000 + runs + 1;
+            built.call(runs + 1, call);
+            built.timed(&format!("call/{call}"), 1_000);
+            built.short(call);
+            built.beside(None);
             let now = 1_000 * built.place + 500;
             let whole_reads = crate::works::WHOLE_READS.with(std::cell::Cell::get);
             let read = crate::works::DETAIL_READ.with(std::cell::Cell::get);
             let carried = part_at(&built.work, None, now, Some(before));
             let read = crate::works::DETAIL_READ.with(std::cell::Cell::get) - read;
-            // The calls beside the rounds are still read whole, one pass, until they are read by index too.
             assert_eq!(
-                crate::works::WHOLE_READS.with(std::cell::Cell::get) - whole_reads,
-                1,
-                "no run is read whole"
+                crate::works::WHOLE_READS.with(std::cell::Cell::get),
+                whole_reads,
+                "no run, and no call beside the rounds, is read whole"
             );
             assert_eq!(compared(&carried), compared(&part_at(&built.work, None, now, None)));
             read

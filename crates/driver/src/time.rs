@@ -314,17 +314,7 @@ fn since_reading(
     }
     // The waits the engine made for the host of a call lie within the call: a hold that ended at or after `since`
     // is of a call read here.
-    let holds_of = |call: HaltId| -> Vec<(Time, Time, Obstacle)> {
-        // default: a call the engine held nothing of for the host has no hold.
-        let holds = kept.holds.get(&call).map_or(&[][..], Vec::as_slice);
-        count_read(holds.len());
-        (holds.iter())
-            .filter_map(|(wait, obstacle)| {
-                let (_, made) = kept.made.get(wait)?;
-                Some((work.time_of(*made)?, end_of(kept.done.get(wait).copied())?, *obstacle))
-            })
-            .collect()
-    };
+    let holds_of = |call: HaltId| kept_holds(work, tally, call, now);
     let mut held: Vec<(Time, Time, Went)> = Vec::new();
     for &call in &calls {
         let holds = holds_of(call);
@@ -378,6 +368,91 @@ fn since_reading(
     held.retain(|(_, until, _)| *until >= since);
     held.sort();
     (ran, held)
+}
+
+/// Each wait the engine made for the call of a tool the host could not carry out for now, as [`held_of`] gives them, read
+/// where the driver keeps them (`tally`): the holds of the call, and each wait's call and first result.
+fn kept_holds(work: &Work, tally: &Tally, call: HaltId, now: Time) -> Vec<(Time, Time, Obstacle)> {
+    let kept = tally.ran();
+    let end_of = |at: Option<Seq>| match at {
+        Some(at) => work.time_of(at),
+        None => Some(now),
+    };
+    // default: a call the engine held nothing of for the host has no hold.
+    let holds = kept.holds.get(&call).map_or(&[][..], Vec::as_slice);
+    count_read(holds.len());
+    (holds.iter())
+        .filter_map(|(wait, obstacle)| {
+            let (_, made) = kept.made.get(wait)?;
+            Some((work.time_of(*made)?, end_of(kept.done.get(wait).copied())?, *obstacle))
+        })
+        .collect()
+}
+
+/// What a run of the project's CI was read for, as the reading's asking names it ([`work::Timed`]): a call, by its name,
+/// or a round, by its run and its number in the run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Asked {
+    Call(HaltId),
+    Round(RunId, usize),
+}
+
+impl Asked {
+    /// What the asking names: `call/<call>` a call, `run/<run>/round/<round>` a round, as [`ci_waits`] reads them; none
+    /// where it names neither, as a run of the CI read for nothing the work keeps.
+    pub fn of(asking: &str) -> Option<Asked> {
+        let asked = match asking.strip_prefix("call/") {
+            // default: an asking whose call is no number names nothing the work keeps.
+            Some(call) => Asked::Call(HaltId(call.parse().ok()?)),
+            None => {
+                let (run, round) = asking.strip_prefix("run/")?.split_once("/round/")?;
+                // default: an asking whose run or round is no number names nothing the work keeps.
+                Asked::Round(RunId(run.parse().ok()?), round.parse().ok()?)
+            }
+        };
+        // The one way each is written: another spelling of the same numbers names nothing, as `ci_waits` finds it.
+        (asked.asking() == asking).then_some(asked)
+    }
+
+    /// The asking that names it.
+    fn asking(self) -> String {
+        match self {
+            Asked::Call(call) => format!("call/{}", call.0),
+            Asked::Round(run, round) => format!("run/{}/round/{round}", run.0),
+        }
+    }
+}
+
+/// The stretches in which what a run of the CI was read for waited for it, as [`ci_waits`] gives those of it, with
+/// whether it has ended, read where the driver keeps the work's rounds and calls (`tally`): a call's tools' time, from
+/// when it was made to its first result, one under way to `now`, less the engine's waits for the host; a round's, from
+/// its begin to its end, one under way to `now`. None where the work has no such call or round.
+pub fn ci_wait(work: &Work, tally: &Tally, asked: Asked, now: Time) -> Option<(Vec<Stretch>, bool)> {
+    match asked {
+        Asked::Call(call) => {
+            let (_, made) = tally.made(call)?;
+            let done = tally.done(call);
+            let holds = kept_holds(work, tally, call, now);
+            Some((call_stretches_of(work, made, done, holds, now), done.is_some()))
+        }
+        Asked::Round(run, number) => {
+            let began = tally.began_at(run, number)?;
+            let ended = tally.returned_at(run, number);
+            let until = match ended {
+                Some(at) => work.time_of(at),
+                None => Some(now),
+            };
+            let (Some(from), Some(until)) = (work.time_of(began), until) else {
+                return Some((Vec::new(), ended.is_some()));
+            };
+            let stretch = Stretch {
+                from,
+                until: until.max(from),
+                went: Went::Tools,
+            };
+            Some((vec![stretch], ended.is_some()))
+        }
+    }
 }
 
 /// What a wait on the host kept from running by this obstacle is.
