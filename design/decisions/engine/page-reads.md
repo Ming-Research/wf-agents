@@ -35,4 +35,4 @@ A work's summary reads what covers its whole life, what it spent, its rounds sen
 
 ### decision a-bar-of-a-work-that-never-ends-is-read-from-its-span
 The bar of a work that never ends reads what ran and what the engine held back for the host from the start of its span on, through what the driver keeps of the work as its records grow.
-- replaced: The bar reading every round, call, hold and moment of the work at each change of it was on main; the owner changed it, because the bar is read again at every change, and the work of a project's root never ends.
+- replaced: The bar reading every round, call, hold and moment of the work at each change of it was on main; the owner changed it, because the bar is read at every change, and the work of a project's root never ends (data: `research/reading-the-records-measured.md`).

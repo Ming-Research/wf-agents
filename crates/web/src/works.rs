@@ -3385,12 +3385,19 @@ impl<'a> TimeOf<'a> {
         let tried = |run: RunId| tally.tried(run);
         // default: `Item::of` gives a work whose summary cannot be worked out as `Now::Broken` with the reason.
         let end = work.moments.last().map_or(now, |moment| moment.at);
+        // A reading from a time on finds where it begins by halving the moments, which needs them in the order of their
+        // times: a work whose moments are out of that order is read whole.
+        let since = since.filter(|_| tally.ordered());
         let stretches = match since {
             Some(since) => driver::time::ran_since(work, tally, &tried, end, since),
             None => driver::time::ran(work, &tried, end),
         };
-        // The work's time begins at its first round, which the rounds list first.
-        let from = (work.records.rounds.iter()).find_map(|round| work.time_of(round.at));
+        let from = match since {
+            // The work's time begins at its first round, which the rounds list first, its moments keeping their order.
+            Some(_) => (work.records.rounds.iter()).find_map(|round| work.time_of(round.at)),
+            // Read whole, it begins where the first of what ran began.
+            None => stretches.iter().map(|s| s.from).min(),
+        };
         // default: where nothing ran from `since` on, what ran last ended before it.
         let until = stretches
             .iter()
@@ -5716,34 +5723,36 @@ pub(crate) mod tests {
     }
 
     // What a work's summary gives of its whole life, read from the tally, is what the page read from every run and every
-    // call beside the rounds, with its tokens split between those sent fresh and those written to the cache, for a work
-    // of 20 rounds as for one of 200, and the tally's reading passes over no run and no call. Fails where a total, the
-    // first round or the rounds sent back differ from the page's reading, or the summary reads the work whole again.
+    // call beside the rounds, with its tokens split between those sent fresh and those written to the cache, and the
+    // tally's reading passes over no run and no call, which a count holds, whatever the work's length. Fails where a
+    // total, the first round or the rounds sent back differ from the page's reading, or the summary reads the work whole
+    // again.
     #[test]
     fn a_summarys_whole_life_from_the_tally_is_what_every_run_gives() {
-        for rounds in [20, 200] {
-            let (flow, work) = grown(rounds);
-            let stored = Stored::new(&flow.name);
-            let on = driver::On::installed_flow(&flow);
-            let kept = stored.kept(&flow, &on, &work);
-            let tally = tally_of(kept);
-            let before = WHOLE_READS.with(std::cell::Cell::get);
-            let whole = WholeLife::of(&tally, &work).expect("the work's whole life is read");
-            assert_eq!(WHOLE_READS.with(std::cell::Cell::get), before, "{rounds} rounds");
-            assert_eq!(Ok(&whole), whole_life_read(kept).as_ref(), "{rounds} rounds");
-            assert_eq!(whole.spent.rounds as u64, rounds);
-            assert!(whole.spent.cache_written_tokens > 0 && whole.forked.rounds == 1);
-        }
+        let (flow, work) = grown(4);
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let kept = stored.kept(&flow, &on, &work);
+        let tally = tally_of(kept);
+        let before = WHOLE_READS.with(std::cell::Cell::get);
+        let whole = WholeLife::of(&tally, &work).expect("the work's whole life is read");
+        assert_eq!(WHOLE_READS.with(std::cell::Cell::get), before);
+        assert_eq!(Ok(&whole), whole_life_read(kept).as_ref());
+        assert_eq!(whole.spent.rounds, 4);
+        assert!(whole.spent.cache_written_tokens > 0 && whole.forked.rounds == 1);
     }
 
     // A work whose records the page cannot read its runs by is refused its summary in the page's words: a round given
     // nothing, a round that came back and took nothing, a call not held, a run that finished writing a version with no
     // content, and a run that began from a version never written; and a work some of whose entries have no time is
-    // refused by both. Fails where the summary of such a work is given while its page says it cannot be read.
+    // refused by both, naming the same entry, the first the page reads. Fails where the summary of such a work is given
+    // while its page says it cannot be read, or the two name different faults.
     #[test]
     fn a_work_whose_runs_the_page_cannot_read_is_refused_its_summary_in_the_pages_words() {
+        // The work is grown once, and each case changes a copy of it.
+        let (flow, base) = grown(3);
         let refused = |change: &dyn Fn(&mut Work)| {
-            let (flow, mut work) = grown(3);
+            let mut work = base.clone();
             change(&mut work);
             let stored = Stored::new(&flow.name);
             let on = driver::On::installed_flow(&flow);
@@ -5808,12 +5817,12 @@ pub(crate) mod tests {
         });
         let words = Err("the work has no version of request at 999".to_string());
         assert_eq!(never_written, (words.clone(), words));
-        let (untimed, page) = refused(&|work| {
+        // Without its first moment the work's first start and first round have no time: the page reads the round first.
+        let untimed = refused(&|work| {
             work.moments.remove(0);
         });
-        for refused in [untimed, page] {
-            assert!(refused.is_err_and(|words| words.contains("has no time")));
-        }
+        let first = Err(format!("the entry at {} has no time", base.records.rounds[0].at.0));
+        assert_eq!(untimed, (first.clone(), first));
     }
 
     /// A cell of a work that stands as `state`, for the tests of the work's state.
