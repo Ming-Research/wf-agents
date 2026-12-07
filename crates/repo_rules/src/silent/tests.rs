@@ -1,9 +1,782 @@
-//! Tests of the guard of defaults at the edges of what it reads as a default, a refusal, a reason and a test. A case
-//! takes its verdict from the language, not from the guard's own output: the Rust Reference says what `_ = x`, a path
-//! call, a nested pattern, a string and a module's file are; the guard's own head (`src/tests/silent.rs`) says what a
-//! reason and a refusal are.
+//! Tests of the guard of defaults: the checks of the repository itself, and its edges, at what it reads as a default, a
+//! refusal, a reason and a test. A case takes its verdict from the language, not from the guard's own output: the Rust
+//! Reference says what `_ = x`, a path call, a nested pattern, a string and a module's file are; the guard's own head
+//! (`crates/repo_rules/src/silent.rs`) says what a reason and a refusal are.
+
+use std::process::Command;
 
 use super::*;
+use crate::root;
+
+/// `read_declarations` by parsing the whole file, the reading that the tests compare the token reading with. It does
+/// not search for findings, and it does not visit an item whose lines hold no `mod` word, since such an item declares
+/// no module.
+fn read_whole(text: &str) -> Result<Scan, String> {
+    let file = parse_source(text)?;
+    let test = is_test(&file.attrs);
+    let mut finder = Finder {
+        testing: usize::from(test),
+        mod_lines: Some(text.split('\n').map(|line| line.contains("mod")).collect()),
+        ..Finder::default()
+    };
+    finder.visit_file(&file);
+    refuse_unread(&finder)?;
+    Ok(Scan {
+        test,
+        test_mods: finder.test_mods,
+        path_mods: finder.path_mods,
+        ..Scan::default()
+    })
+}
+
+/// A `Cargo.toml` for the package at the root of a sample, which makes the root's `src/bin`, `examples`, `benches` and
+/// `tests` directories targets of Cargo, and its `src/lib.rs` and `src/main.rs` crate roots.
+const PACKAGE: &str = "[package]\nname = \"a\"\nversion = \"0.1.0\"\n";
+
+#[test]
+fn a_test_module_must_follow_the_names() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let write = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap_or(dir.path())).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+        path
+    };
+    write("Cargo.toml", PACKAGE);
+    let lib = write(
+        "src/lib.rs",
+        "#[cfg(test)]\nmod helper;\n#[cfg(test)]\nmod plain;\n#[cfg(test)]\nmod tests;\n",
+    );
+    let helper_mod = write("src/helper/mod.rs", "fn h() {}\n");
+    let helper_more = write("src/helper/more.rs", "fn m() {}\n");
+    let plain = write("src/plain.rs", "fn p() {}\n");
+    // `src/tests.rs` is named by its pattern, so `sources()` leaves it out: it is declared, but not in `all`.
+    write("src/tests.rs", "fn t() {}\n");
+    let all = vec![lib, helper_mod.clone(), helper_more.clone(), plain.clone()];
+    let scanned = read_scans(&all);
+    let entries = test_entries(&scanned);
+    // The directory `helper` and the file `plain.rs` follow no name, so their files are all named.
+    let found = undeclared_test_modules(&entries, &all);
+    assert_eq!(found, vec![helper_mod, helper_more, plain]);
+}
+
+/// Each source of the crates takes no failed or missing value for a default without saying why beside the code. The
+/// name says only this, because `.config/nightly.toml` names this test, and a renamed test is a new one that the merge
+/// check judges by its time. The claim that each test module is a declared test path is checked by
+/// `every_test_module_is_a_declared_test_path`.
+#[test]
+fn no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why() {
+    let found = defaults_without_reason(&root());
+    assert!(
+        found.is_empty(),
+        "{} places take an absence or a failure for a value, or drop an error, with no `// default: <why this \
+         value is right>` on the line or in the comment lines directly above it; refuse the case or say why, as \
+         principle nothing-passes-for-normal asks:\n{}",
+        found.len(),
+        found.join("\n")
+    );
+}
+
+/// Each test module that a crate declares by `#[cfg(test)] mod name;` is named `tests.rs` or lies under a `tests/`
+/// directory, and each test module declared with a `#[path]` has its file declared as a test path. Only the sources
+/// that `may_declare_test_module` passes are read for it, and of those only the items that hold the word `mod` are
+/// parsed. The name says only this claim; the claim about default reasons is checked by its own test.
+#[test]
+fn every_test_module_is_a_declared_test_path() {
+    let failures = test_module_check(&root());
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
+fn the_prefilter_passes_every_form_of_a_declared_test_module() {
+    // Each form declares a test module, which `scan` must find, so that the form is a real sample for the prefilter.
+    let forms = [
+        "#[cfg(test)]\nmod a;\n",
+        "#[cfg(test)]\n#[path = \"x.rs\"]\nmod b;\n",
+        "#[cfg(\n    test\n)]\nmod c;\n",
+        "#[cfg(test)] /* note */ mod d;\n",
+        "#[cfg(test)]\n/// A doc comment.\npub(crate) mod e;\n",
+        "#[cfg(test)]\nmod /* c /* nested */ */ f /* g */ ;\n",
+        "#[cfg(test)]\nmod r#type;\n",
+        "#[cfg(test)]\npub(in crate::a) mod h;\n",
+        "#[cfg(test)]\n#[path = \"../y.rs\"]\n#[allow(dead_code)]\nmod i;\n",
+        // A space between `pub` and its visibility, which Rust allows.
+        "#[cfg(test)]\npub (crate) mod j;\n",
+        // A name that is not ASCII, which Rust allows.
+        "#[cfg(test)]\nmod tëst;\n",
+        // A module in an inline test module, which has no attribute of its own.
+        "#[cfg(test)]\nmod unit {\n    mod more;\n}\n",
+    ];
+    // Every form the prefilter misses is named in one failure, so one run shows each miss.
+    let mut missed = Vec::new();
+    for form in forms {
+        let one = scan(form).unwrap_or_else(|why| panic!("{form:?}: {why}"));
+        assert!(
+            !one.test_mods.is_empty() || !one.path_mods.is_empty(),
+            "the scan finds no test module in {form:?}, so the sample checks nothing"
+        );
+        if !may_declare_test_module(form) {
+            missed.push(form);
+        }
+    }
+    assert!(
+        missed.is_empty(),
+        "the prefilter passes over these forms, which declare a test module: {missed:?}"
+    );
+}
+
+#[test]
+fn the_prefilter_passes_every_spelling_of_a_declared_test_module() {
+    // A spelling is a list of words, and `NAME` stands for the name. Each variant puts one separator in one gap between
+    // two words, with a space in the other gaps, or one separator in every gap. The names are written in several
+    // scripts. Each variant declares a test module that `scan` must find, so each is a sample the prefilter must pass.
+    let spellings: [&[&str]; 4] = [
+        &["#[cfg(test)]", "mod", "NAME", ";"],
+        &["#[cfg(test)]", "pub", "(crate)", "mod", "NAME", ";"],
+        &["#[cfg(test)]", "pub", "mod", "NAME", ";"],
+        &["#[cfg(test)]", "#[path = \"x.rs\"]", "mod", "NAME", ";"],
+    ];
+    let separators = [" ", "\n", " // a comment\n", " /* nested /* comment */ */ "];
+    let names = ["t", "tëst", "测试", "δοκιμή"];
+    let join = |words: &[&str], sep: &dyn Fn(usize) -> String| -> String {
+        let mut text = String::new();
+        for (i, word) in words.iter().enumerate() {
+            if i > 0 {
+                text.push_str(&sep(i - 1));
+            }
+            text.push_str(word);
+        }
+        text
+    };
+    let mut missed = Vec::new();
+    for spelling in spellings {
+        for name in names {
+            let words: Vec<&str> = spelling
+                .iter()
+                .map(|word| if *word == "NAME" { name } else { *word })
+                .collect();
+            let mut variants = vec![join(&words, &|_: usize| " ".to_string())];
+            for gap in 0..words.len() - 1 {
+                for sep in separators {
+                    variants.push(join(&words, &|i: usize| {
+                        if i == gap { sep.to_string() } else { " ".to_string() }
+                    }));
+                }
+            }
+            for sep in separators {
+                variants.push(join(&words, &|_: usize| sep.to_string()));
+            }
+            for text in variants {
+                let one = scan(&text).unwrap_or_else(|why| panic!("{text:?}: {why}"));
+                assert!(
+                    !one.test_mods.is_empty() || !one.path_mods.is_empty(),
+                    "the scan finds no test module in {text:?}, so the sample checks nothing"
+                );
+                if !may_declare_test_module(&text) {
+                    missed.push(text);
+                }
+            }
+        }
+    }
+    assert!(
+        missed.is_empty(),
+        "the prefilter passes over these spellings, which declare a test module: {missed:?}"
+    );
+}
+
+#[test]
+fn the_prefilter_passes_over_a_source_that_declares_no_test_module() {
+    let forms = [
+        "fn f() {}\n",
+        "mod plain;\n",
+        "pub(crate) mod open;\n",
+        // A path module that is not a test module: no `cfg` in it.
+        "#[path = \"x.rs\"]\nmod plain;\n",
+        // An inline test module has no file to declare; a function is not a module.
+        "#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n",
+        "#[cfg(test)]\nfn only_a_function() {}\n",
+        "#[cfg(test)]\npub (crate) fn only_a_function() {}\n",
+    ];
+    for form in forms {
+        assert!(
+            !may_declare_test_module(form),
+            "the prefilter passes over {form:?}, which declares no test module"
+        );
+    }
+}
+
+/// The lines (from one) of what has no reason in a source, or the failure to read it.
+fn missing(text: &str) -> Vec<usize> {
+    scan(text)
+        .unwrap_or_else(|why| panic!("{why}"))
+        .missing
+        .into_iter()
+        .map(|(line, _)| line)
+        .collect()
+}
+
+/// A function of two lines around a statement, the statement being on the second.
+fn around(statement: &str) -> String {
+    format!("fn f(r: Result<u8, E>, o: Option<u8>) {{\n    {statement}\n}}\n")
+}
+
+/// Statements that default or drop an error, each written on one line.
+const DEFAULTS: [&str; 29] = [
+    "o.unwrap_or(0);",
+    "o.unwrap_or_default();",
+    "o.unwrap_or_else(|| 0);",
+    "o.unwrap_or_else(|| return 0);",
+    "o.map_or(false, |v| v > 1);",
+    "o.map_or_else(|| 1, |v| v);",
+    "r.ok();",
+    "let _ = g();",
+    "let _: () = g();",
+    "match r { Ok(v) => v, Err(_) => 0 };",
+    "match r { Ok(v) => v, Err(..) => 0 };",
+    "match r { Ok(v) => v, Err(_e) => 0 };",
+    "match r { Ok(v) => v, Err(_) => return 0 };",
+    "match r { Ok(v) => v, Err(_) => return false };",
+    "match r { Ok(v) => v, _ => 0 };",
+    "match r { Ok(Err(_)) => 1, _ => 0 };",
+    "let Ok(v) = r else { return };",
+    "let Ok(v) = r else { return Ok(()) };",
+    "<Option<u8>>::unwrap_or(o, 0);",
+    "if let Ok(v) = r { use_it(v); }",
+    "if let Ok(v) = r { use_it(v); } else { fallback(); }",
+    "while let Ok(v) = r { use_it(v); }",
+    "if let Err(_) = r { note(); }",
+    "format!(\"{}\", o.unwrap_or(0));",
+    "format!(\"{}\", o.map_or_else(|| 1, |v| v));",
+    "vec![r.ok()];",
+    "dbg!({ let _ = g(); });",
+    "format!(\"{}\", o.unwrap_or_else(|| 0));",
+    "format!(\"{}\", o.unwrap_or_else(|| return 0));",
+];
+
+/// Statements that do the same where the failure is refused or no value is given for it.
+const REFUSALS: [&str; 15] = [
+    "o.unwrap_or_else(|| panic!(\"none\"));",
+    "o.unwrap_or_else(|| unreachable!());",
+    "o.unwrap_or_else(|| { log(); panic!(\"none\") });",
+    "match r { Ok(v) => v, Err(_) => panic!(\"x\") };",
+    "match r { Ok(v) => v, Err(_) => return Err(E) };",
+    "match r { Ok(v) => v, Err(_) => Err(E::A) };",
+    "match r { Ok(v) => v, Err(e) => report(e) };",
+    "match r { Ok(v) => v, _ => std::process::exit(1) };",
+    "let Ok(v) = r else { panic!(\"x\") };",
+    "let Ok(v) = r else { return Err(E) };",
+    "if let Ok(v) = r { use_it(v); } else { return Err(E); }",
+    "format!(\"{}\", o.unwrap_or_else(|| panic!(\"none\")));",
+    "o.ok_or(E);",
+    "o.is_some_and(|v| v > 1);",
+    "r.unwrap(); r.expect(\"x\");",
+];
+
+#[test]
+fn each_way_to_default_or_drop_an_error_is_found_where_it_has_no_reason() {
+    for statement in DEFAULTS {
+        assert_eq!(missing(&around(statement)), vec![2], "{statement}");
+    }
+}
+
+#[test]
+fn each_way_to_default_or_drop_an_error_is_passed_with_its_reason_on_the_line_or_above_it() {
+    for statement in DEFAULTS {
+        let above = format!("fn f() {{\n    // default: the case is an empty answer\n    {statement}\n}}\n");
+        assert_eq!(missing(&above), Vec::<usize>::new(), "above: {statement}");
+        let beside = format!("fn f() {{\n    {statement} // default: the case is an empty answer\n}}\n");
+        assert_eq!(missing(&beside), Vec::<usize>::new(), "beside: {statement}");
+    }
+}
+
+#[test]
+fn what_refuses_the_failure_or_gives_no_value_for_it_needs_no_reason() {
+    for statement in REFUSALS {
+        assert_eq!(missing(&around(statement)), Vec::<usize>::new(), "{statement}");
+    }
+}
+
+#[test]
+fn a_reason_must_stand_on_the_line_or_in_the_comment_lines_directly_above_it() {
+    let cases: [(&str, &str, bool); 11] = [
+        ("// default: none is no count", "", true),
+        ("// default: none is no count\n    // and the caller says so", "", true),
+        ("// the caller says so\n    // default: none is no count", "", true),
+        ("// default: none is no count", "\n", false),
+        ("// default: none is no count\n    let a = 1;", "", false),
+        ("/// default: none is no count", "", false),
+        ("//! default: none is no count", "", false),
+        ("// default:", "", false),
+        ("// default:   ", "", false),
+        ("// the caller says so", "", false),
+        ("// Default: none is no count", "", false),
+    ];
+    for (comment, between, passes) in cases {
+        let text = format!("fn f(o: Option<u8>) {{\n    {comment}\n{between}    o.unwrap_or(0);\n}}\n");
+        let expected = if passes {
+            Vec::new()
+        } else {
+            vec![text.lines().count() - 1]
+        };
+        assert_eq!(missing(&text), expected, "{comment:?} then {between:?}");
+    }
+}
+
+#[test]
+fn an_item_marked_as_a_test_is_passed_over_and_one_marked_not_a_test_is_not() {
+    let in_test = "#[cfg(test)]\nmod tests {\n    fn t(o: Option<u8>) { o.unwrap_or(0); }\n}\n";
+    assert_eq!(missing(in_test), Vec::<usize>::new());
+    let a_test = "#[test]\nfn t(o: Option<u8>) {\n    o.unwrap_or(0);\n}\n";
+    assert_eq!(missing(a_test), Vec::<usize>::new());
+    let a_runtime_test = "#[tokio::test]\nasync fn t(o: Option<u8>) {\n    o.unwrap_or(0);\n}\n";
+    assert_eq!(missing(a_runtime_test), Vec::<usize>::new());
+    let helper = "struct S;\nimpl S {\n    #[cfg(test)]\n    fn t(o: Option<u8>) { o.unwrap_or(0); }\n}\n";
+    assert_eq!(missing(helper), Vec::<usize>::new());
+    let not_test = "#[cfg(not(test))]\nfn t(o: Option<u8>) {\n    o.unwrap_or(0);\n}\n";
+    assert_eq!(missing(not_test), vec![3]);
+}
+
+#[test]
+fn a_module_declared_as_a_test_is_named_and_a_source_that_is_a_test_whole_is_said_so() {
+    let declared = scan("#[cfg(test)]\nmod tests;\nmod other;\n").unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(declared.test_mods, vec!["tests".to_string()]);
+    let whole = scan("#![cfg(test)]\nfn t(o: Option<u8>) { o.unwrap_or(0); }\n").unwrap_or_else(|why| panic!("{why}"));
+    assert!(whole.test);
+}
+
+#[test]
+fn a_source_that_does_not_parse_stops_the_guard_and_is_not_passed_over() {
+    let why = scan("fn f( {").expect_err("a source that does not parse");
+    assert!(why.contains("line 1"), "{why}");
+}
+
+#[test]
+#[should_panic(expected = "does not parse")]
+fn a_file_of_the_list_that_does_not_parse_is_named_and_stops_the_guard() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let file = dir.path().join("broken.rs");
+    std::fs::write(&file, "fn f( {").unwrap_or_else(|e| panic!("{e}"));
+    unreasoned(dir.path(), &[file]);
+}
+
+#[test]
+#[should_panic(expected = "no-such-source.rs")]
+fn a_file_of_the_list_that_cannot_be_read_is_named_and_stops_the_guard() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    unreasoned(dir.path(), &[dir.path().join("no-such-source.rs")]);
+}
+
+#[test]
+#[should_panic(expected = "wf-agents.toml")]
+fn a_declaration_that_cannot_be_read_stops_the_guard() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    sources(dir.path());
+}
+
+#[test]
+#[should_panic(expected = "wf-agents.toml: it has no `[tests]` with `paths`")]
+fn a_declaration_with_no_tests_stops_the_guard() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(dir.path().join("wf-agents.toml"), "[ci]\nx = 1\n").unwrap_or_else(|e| panic!("{e}"));
+    sources(dir.path());
+}
+
+#[test]
+fn a_module_declared_as_a_test_leaves_its_file_and_the_files_under_it_out() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let bare = "fn f(o: Option<u8>) {\n    o.unwrap_or(0);\n}\n";
+    let write = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap_or(dir.path())).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+        path
+    };
+    // The crate root is `src/lib.rs` of the package at the root; a `lib.rs` elsewhere is not one.
+    write("Cargo.toml", PACKAGE);
+    let lib = write("src/lib.rs", "#[cfg(test)]\nmod tests;\nmod kept;\n");
+    let tests = write("src/tests.rs", bare);
+    let kept = write("src/kept.rs", bare);
+    let found = unreasoned(dir.path(), &[lib, tests, kept]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("src/kept.rs:2:"), "{found:?}");
+}
+
+#[test]
+fn a_lib_rs_or_main_rs_is_a_crate_root_only_beside_its_package() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    // Here `src/x` is a module named `src` in no package, so its `lib.rs` and `main.rs` are ordinary modules.
+    let lib = dir.path().join("src/x/src/lib.rs");
+    let main = dir.path().join("src/x/src/main.rs");
+    assert!(!mod_rs(&lib), "{}", lib.display());
+    assert!(!mod_rs(&main), "{}", main.display());
+    std::fs::create_dir_all(dir.path().join("src/x")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(dir.path().join("src/x/Cargo.toml"), PACKAGE).unwrap_or_else(|e| panic!("{e}"));
+    assert!(mod_rs(&lib), "{}", lib.display());
+    assert!(mod_rs(&main), "{}", main.display());
+}
+
+#[test]
+fn a_pathspec_of_the_declaration_is_turned_into_the_one_that_leaves_it_out() {
+    assert_eq!(
+        excluding(":(glob)crates/**/tests/**"),
+        ":(exclude,glob)crates/**/tests/**"
+    );
+    assert_eq!(excluding("crates/a/tests.rs"), ":(exclude)crates/a/tests.rs");
+}
+
+#[test]
+fn the_declaration_gives_the_paths_of_the_tests_or_says_why_it_cannot() {
+    let paths = declared_tests("[tests]\npaths = [\":(glob)a/**\", \"b\"]\n").unwrap_or_else(|why| panic!("{why}"));
+    assert_eq!(paths, vec![":(glob)a/**".to_string(), "b".to_string()]);
+    for (declaration, why) in [
+        ("[ci]\nx = 1\n", "no `[tests]`"),
+        ("[tests]\nexpected = []\n", "no `[tests]`"),
+        ("[tests]\npaths = []\n", "empty"),
+        ("[tests]\npaths = [1]\n", "not a text"),
+        ("[tests\n", "does not parse"),
+    ] {
+        let said = declared_tests(declaration).expect_err(declaration);
+        assert!(said.contains(why), "{declaration:?}: {said}");
+    }
+}
+
+#[test]
+#[should_panic(expected = "lists no source")]
+fn a_list_of_sources_that_is_empty_stops_the_guard_and_is_not_taken_as_clean() {
+    tracked(
+        &root(),
+        &[":(glob)crates/**/no-such-source-of-any-crate.rs".to_string()],
+    );
+}
+
+#[test]
+#[should_panic(expected = "git ls-files failed")]
+fn a_listing_that_git_cannot_make_stops_the_guard() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    tracked(dir.path(), &[":(glob)**/*.rs".to_string()]);
+}
+
+#[test]
+fn a_pattern_names_tests_by_its_last_part_only() {
+    for spec in [
+        ":(glob)crates/**/tests.rs",
+        "crates/a/tests.rs",
+        ":(glob)crates/**/tests/**",
+    ] {
+        assert!(names_tests(spec), "{spec} names no tests");
+    }
+    for spec in [":(glob)crates/**/latests.rs", ":(glob)crates/**/latests/**"] {
+        assert!(!names_tests(spec), "{spec} names tests");
+    }
+}
+
+#[test]
+#[should_panic(expected = "no pathspec")]
+fn a_listing_with_no_pathspec_stops_the_guard_instead_of_listing_every_file() {
+    // The pathspecs are git's own, so the listing is made by git: a repository with one tracked file, which an empty
+    // pathspec would list.
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .args(args)
+            .output()
+            .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "-q"]);
+    std::fs::write(dir.path().join("a.rs"), "fn a() {}\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&["add", "a.rs"]);
+    tracked(dir.path(), &[]);
+}
+
+#[test]
+fn a_test_module_declared_with_a_path_is_named_so_the_check_stops_on_it() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let lib = dir.path().join("src/lib.rs");
+    std::fs::create_dir_all(lib.parent().unwrap_or(dir.path())).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        &lib,
+        "#[cfg(test)]\n#[path = \"../elsewhere/moved.rs\"]\nmod moved;\n#[path = \"plain.rs\"]\nmod plain;\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let scanned = read_scans(std::slice::from_ref(&lib));
+    let found = path_test_modules(dir.path(), &scanned, &[]);
+    assert_eq!(found, vec!["src/lib.rs: `moved`".to_string()]);
+    // The path is `../elsewhere/moved.rs` from `src/`, that is `elsewhere/moved.rs` under the root: listing that file
+    // exempts the module, and the plain `#[path]` module that is not a test is never named.
+    let declared = [dir.path().join("elsewhere/moved.rs")];
+    let found = path_test_modules(dir.path(), &scanned, &declared);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn a_declared_file_of_a_path_module_is_exempt_whichever_way_the_root_is_spelled() {
+    // The guard's root is two directories up from the crate, so its paths carry `..`. The declared file and the file a
+    // `#[path]` names must match with either spelling, so the root here is `sub/..`.
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    std::fs::create_dir_all(dir.path().join("sub")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::create_dir_all(dir.path().join("src")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        dir.path().join("src/lib.rs"),
+        "#[cfg(test)]\n#[path = \"../elsewhere/moved.rs\"]\nmod moved;\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let root = dir.path().join("sub").join("..");
+    let lib = root.join("src/lib.rs");
+    let scanned = read_scans(std::slice::from_ref(&lib));
+    let declared = [root.join("elsewhere/moved.rs")];
+    let found = path_test_modules(&root, &scanned, &declared);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn a_path_attribute_without_a_text_names_its_module() {
+    // A value that is not a text (`concat!`) or no value at all gives no file the guard can list, so the module is
+    // named; passing it over would let a wrong change go through unseen.
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let lib = dir.path().join("src/lib.rs");
+    std::fs::create_dir_all(lib.parent().unwrap_or(dir.path())).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        &lib,
+        "#[cfg(test)]\n#[path = concat!(\"..\", \"/x.rs\")]\nmod built;\n#[cfg(test)]\n#[path]\nmod bare;\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let scanned = read_scans(std::slice::from_ref(&lib));
+    let found = path_test_modules(dir.path(), &scanned, &[]);
+    assert_eq!(
+        found,
+        vec!["src/lib.rs: `built`".to_string(), "src/lib.rs: `bare`".to_string()]
+    );
+}
+
+#[test]
+fn a_path_in_an_inline_module_is_taken_from_the_inline_modules_directory() {
+    // The Rust reference: a `#[path]` in an inline module of a mod-rs file (`lib.rs`, `main.rs`, `mod.rs`) is taken
+    // from the file's directory with the inline module as a directory; in another file (`foo.rs`) from `foo/`, with it.
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let write = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap_or(dir.path())).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+        path
+    };
+    write("Cargo.toml", PACKAGE);
+    let text = "mod outer {\n    #[cfg(test)]\n    #[path = \"x.rs\"]\n    mod m;\n}\n";
+    let lib = write("src/lib.rs", text);
+    let foo = write("src/foo.rs", text);
+    let root = dir.path();
+    let files = [lib, foo];
+    let scanned = read_scans(&files);
+    let declared = [root.join("src/outer/x.rs"), root.join("src/foo/outer/x.rs")];
+    let found = path_test_modules(root, &scanned, &declared);
+    assert!(found.is_empty(), "{found:?}");
+    // Listing the file that the attribute does not name, `src/x.rs`, leaves both modules named.
+    let found = path_test_modules(root, &scanned, &[root.join("src/x.rs")]);
+    assert_eq!(
+        found,
+        vec!["src/lib.rs: `outer/m`".to_string(), "src/foo.rs: `outer/m`".to_string()]
+    );
+}
+
+#[test]
+fn a_path_outside_an_inline_module_is_taken_from_the_files_directory_in_any_file() {
+    // The Rust reference: a `#[path]` on a module that is not inside an inline module is relative to the directory of
+    // the source file, whatever the kind of file. In `foo.rs` it names `src/x.rs`, not `src/foo/x.rs`.
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let foo = dir.path().join("src/foo.rs");
+    std::fs::create_dir_all(foo.parent().unwrap_or(dir.path())).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(&foo, "#[cfg(test)]\n#[path = \"x.rs\"]\nmod m;\n").unwrap_or_else(|e| panic!("{e}"));
+    let scanned = read_scans(std::slice::from_ref(&foo));
+    let found = path_test_modules(dir.path(), &scanned, &[dir.path().join("src/x.rs")]);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn the_sources_the_guard_reads_are_the_crates_less_what_the_declaration_names_as_tests() {
+    let root = root();
+    let files = sources(&root);
+    let relative: Vec<String> = (files.iter())
+        .map(|p| p.strip_prefix(&root).unwrap_or(p).display().to_string())
+        .collect();
+    // The build code is read: it is not a test, and the tests of the crates hold it through a shim under a test path.
+    for read in [
+        "crates/wf-agents/src/main.rs",
+        "crates/wf-agents/build.rs",
+        "crates/page/build_support/tree.rs",
+        "crates/wf-agents/build_support/commit.rs",
+        "crates/store/build_support/migrations.rs",
+        "crates/carry/src/host.rs",
+        // The four guards' own code is read as any code is: a change that only tests may make cannot reach it.
+        "crates/repo_rules/src/silent.rs",
+        "crates/repo_rules/src/names.rs",
+        "crates/repo_rules/src/third_party.rs",
+        "crates/repo_rules/src/test_programs.rs",
+    ] {
+        assert!(relative.iter().any(|p| p == read), "{read} is not read by the guard");
+    }
+    // Test files are not read: the test modules moved under a `tests/` directory, and the files a pattern names. A file
+    // outside the crates is not read at all.
+    for left_out in [
+        "crates/wf-agents/src/tests/names.rs",
+        "crates/repo_rules/src/silent/tests.rs",
+        "crates/repo_rules/src/names/tests.rs",
+        "crates/repo_rules/src/third_party/tests.rs",
+        "crates/repo_rules/src/test_programs/tests.rs",
+        "crates/carry/src/host/tests/fake.rs",
+        "crates/wf-agents/tests/all/check.rs",
+        "crates/carry/src/host/github/tests.rs",
+        "research/system-read-measured/system_read.rs",
+    ] {
+        assert!(
+            !relative.iter().any(|p| p == left_out),
+            "{left_out} is read by the guard"
+        );
+    }
+}
+
+/// Rust takes the Unicode white space of `Pattern_White_Space` as white space between tokens (the Rust reference,
+/// "Whitespace"): a vertical tab, a next line, the two bidi marks and the two line separators. The prefilter must
+/// pass a declaration with one of these before the module, or after `mod`, so each is a form in the sample below.
+#[test]
+fn the_prefilter_passes_the_white_space_that_rust_allows_before_a_module() {
+    let forms = [
+        "#[cfg(test)]\u{000B}mod vertical;\n",
+        "#[cfg(test)]\u{0085}mod next_line;\n",
+        "#[cfg(test)]\u{200E}mod left_to_right;\n",
+        "#[cfg(test)]\u{2028}mod line_separator;\n",
+        "#[cfg(test)]\u{2029}mod paragraph_separator;\n",
+        "#[cfg(test)]\nmod\u{2028}after_mod;\n",
+    ];
+    let mut failures = Vec::new();
+    for form in forms {
+        match scan(form) {
+            Ok(one) if one.test_mods.is_empty() => {
+                failures.push(format!(
+                    "the scan finds no test module in {form:?}, so the sample checks nothing"
+                ));
+            }
+            Ok(_) if !may_declare_test_module(form) => {
+                failures.push(format!(
+                    "the prefilter passes over {form:?}, which declares a test module"
+                ));
+            }
+            Ok(_) => {}
+            Err(why) => failures.push(format!("the scan does not parse {form:?}: {why}")),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// `cfg` on an inline module applies to everything in it (the Rust reference, "Conditional compilation"), so `helpers`
+/// and `more` exist only in test builds. Each is a test module: `helpers` is declared `#[cfg(test)]` itself, and `more`
+/// is test-only by its parent. The guard records the `#[cfg(test)] mod name;` declarations, so both must be recorded.
+#[test]
+fn a_module_inside_an_inline_test_module_is_a_test_module() {
+    let text = "#[cfg(test)]\nmod unit {\n    #[cfg(test)]\n    mod helpers;\n    mod more;\n}\n";
+    let one = scan(text).unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        one.test_mods.iter().any(|m| m == "unit/helpers"),
+        "the `#[cfg(test)]` module in an inline test module is not recorded: {:?}",
+        one.test_mods
+    );
+    assert!(
+        one.test_mods.iter().any(|m| m == "unit/more"),
+        "a module in an inline test module, which exists only in test builds, is not recorded: {:?}",
+        one.test_mods
+    );
+}
+
+/// Rust takes the directory of a module's own file from that file: a crate root and a `mod.rs` hold their modules
+/// beside them, and any other file holds them in a directory of its own name (the Rust reference, "Module source
+/// filenames"). A `lib.rs` outside `src`, and a file of `examples` inside `src` (which Cargo does not build as a
+/// target), are not roots, so the guard takes them for the second kind.
+#[test]
+fn a_file_that_is_not_a_crate_root_or_mod_rs_holds_its_modules_in_a_directory_of_its_name() {
+    for (file, expected) in [
+        ("crates/a/src/net/lib.rs", "crates/a/src/net/lib/t.rs"),
+        ("crates/a/src/examples/foo.rs", "crates/a/src/examples/foo/t.rs"),
+    ] {
+        let path = PathBuf::from(file);
+        let one = Scan {
+            test_mods: vec!["t".to_string()],
+            ..Scan::default()
+        };
+        let scanned = vec![(&path, one)];
+        let entries = test_entries(&scanned);
+        assert!(
+            entries.contains(&PathBuf::from(expected)),
+            "{file}: the test module's file is {expected}, but the entries are {entries:?}"
+        );
+    }
+    let got = path_base(Path::new("crates/a/src/net/lib.rs"), "inner/x");
+    assert_eq!(
+        got,
+        PathBuf::from("crates/a/src/net/lib/inner"),
+        "a `#[path]` in an inline module of `net/lib.rs`"
+    );
+}
+
+/// Control for the files that are roots, which the rule must keep as roots: `src/lib.rs`, a file of `src/bin`, a
+/// `main.rs` in a directory of a target, a file of `examples` beside `src`, and a `mod.rs`. Each holds its modules
+/// beside it. The package `crates/a` has its `Cargo.toml` beside it, which makes its targets.
+#[test]
+fn a_crate_root_and_a_mod_rs_hold_their_modules_beside_them() {
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let package = dir.path().join("crates/a");
+    std::fs::create_dir_all(&package).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        package.join("Cargo.toml"),
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let mut failures = Vec::new();
+    for (file, expected) in [
+        ("crates/a/src/lib.rs", "crates/a/src/t.rs"),
+        ("crates/a/src/bin/tool.rs", "crates/a/src/bin/t.rs"),
+        ("crates/a/src/bin/tool/main.rs", "crates/a/src/bin/tool/t.rs"),
+        ("crates/a/examples/foo.rs", "crates/a/examples/t.rs"),
+        ("crates/a/src/net/mod.rs", "crates/a/src/net/t.rs"),
+    ] {
+        let path = dir.path().join(file);
+        let one = Scan {
+            test_mods: vec!["t".to_string()],
+            ..Scan::default()
+        };
+        let scanned = vec![(&path, one)];
+        let entries = test_entries(&scanned);
+        let expected = dir.path().join(expected);
+        if !entries.contains(&expected) {
+            failures.push(format!(
+                "{file}: the test module's file is {}, but the entries are {entries:?}",
+                expected.display()
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Control for the same mapping on a file that is not a crate root: `outer` is a plain inline module, so `x` lies under
+/// `foo/outer/` for the file `foo.rs` (the Rust reference, "Module source filenames").
+#[test]
+fn a_test_module_inside_a_plain_inline_module_lies_under_that_module() {
+    let path = PathBuf::from("crates/a/src/foo.rs");
+    let one = Scan {
+        test_mods: vec!["outer/x".to_string()],
+        ..Scan::default()
+    };
+    let scanned = vec![(&path, one)];
+    let entries = test_entries(&scanned);
+    assert!(
+        entries.contains(&PathBuf::from("crates/a/src/foo/outer/x.rs")),
+        "the entries are {entries:?}"
+    );
+}
 
 /// Of the statements, those the guard does not find on the second line of a function around each.
 fn missed(statements: &[&str]) -> Vec<String> {

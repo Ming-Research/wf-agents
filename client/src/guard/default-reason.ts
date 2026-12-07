@@ -1,7 +1,7 @@
 // The rule of the page's guard of defaults (`default-reason.test.ts` runs it on every source of the page that is not a
 // test): a value that is missing, or a failure that is dropped, may not be taken for another value without saying why
 // beside the code (principle nothing-passes-for-normal). The Rust side of the guard is
-// `crates/wf-agents/src/tests/silent.rs`, and the two read the reason alike: a comment that begins `default:` and goes
+// `crates/repo_rules/src/silent.rs`, and the two read the reason alike: a comment that begins `default:` and goes
 // on to say something, on the line of the code or in the comments that end on the line above it.
 //
 // What needs the reason: `??` and `??=`; `||` and `||=` whose right side is a literal, a signed number, a template

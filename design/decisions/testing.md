@@ -74,7 +74,11 @@ Test paths: `tests.rs` files and `tests/` directories under `crates/`, `flow/` t
 - rejected: an agent proposed counting `test_support` as tests; the owner rejected it, because the default-reason check would then stop reading its code.
 - rejected: an agent proposed counting the runners' configuration as tests; the owner rejected it, because a change to which tests run would then reach the merge without the owner's yes, these files being unprotected.
 - rejected: an agent proposed taking the two new entries back out of `[tests].paths`, so these files stay out of the test paths; the owner rejected it, because a line that changes only tests must be able to change these tests, or a change to them is sent back.
-- rejected: an agent proposed keeping the guard files (`silent`, `names`, `third_party`, `test_programs`) in the test paths, with no item to move their logic; the owner rejected it, because a change to a guard's logic would then be found only by its own tests and the merge check.
+
+### decision the-checks-of-the-four-guards-are-the-code-of-a-crate-outside-the-test-paths
+The checks of the four guards are non-test code of the crate `repo_rules`, a dev-dependency of the engine; its `tests.rs` files run them, and the engine's test gives the names check its vocabulary.
+- replaced: The checks of the four guards as code in test files, under the test paths, was on main; the owner changed it, because a line that changes only tests could then change what judges the code, and the party checked could loosen its own check unseen.
+- rejected: an agent proposed keeping the guard files (`silent`, `names`, `third_party`, `test_programs`) in the test paths; the owner rejected it, because a change to a guard's logic would then be found only by its own tests and the merge check.
 
 ### decision the-python-test-steps-run-only-in-the-full-workflow
 Eight `_test.py` files run as steps in ci.yml, only in the full workflow; `.config/nightly_groups_test.py` runs inside the carry test `the_groups_script_keeps_its_cases`.

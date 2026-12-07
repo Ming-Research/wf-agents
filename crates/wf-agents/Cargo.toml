@@ -38,18 +38,15 @@ tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sig
 web = { path = "../web" }
 
 [dev-dependencies]
-# The guard of defaults (`src/tests/silent.rs`) reads each source with a Rust parser, with the line of each token,
-# and the project's declaration for which files are tests.
-proc-macro2 = { workspace = true, features = ["span-locations"] }
+# The guard of names, whose checks are the crate's, given what the engine itself declares (`src/tests/names.rs`).
+repo_rules = { path = "../repo_rules" }
 # The tests of the engine as a program read the launches it kept from its store's file, and the test of the check
 # makes a store as it was before a migration, which no function of the store's makes.
 rusqlite.workspace = true
 # The tests of the engine as a program send it a signal.
 rustix = { workspace = true, features = ["process"] }
-syn = { workspace = true, features = ["full", "visit"] }
 test_support = { path = "../test_support" }
 third-party = { path = "../third-party" }
-toml.workspace = true
 # The times of the accounts a test keeps in a store.
 work = { path = "../work" }
 

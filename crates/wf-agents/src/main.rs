@@ -7,11 +7,9 @@
 //! - `talk`: the commands that talk to a running engine.
 //! - `situations`: `wf-agents flow situations`, what each agent's cell is sent in every situation a search of works of
 //!   the flow found it in.
-//! - `names`, a test: no source names a cell, a line, a group or a block of a flow.
-//! - `silent`, a test: no source takes a failed or missing value for a default without saying why beside the code.
-//! - `test_programs`, a test: each crate has one test program, built from its `tests/` directory.
-//! - `third_party`, a test: every crate has the crate `third-party` as a dev-dependency, which names each third-party
-//!   crate with every feature the crates ask for.
+//! - `names`, a test: no source names a cell, a line, a group or a block of a flow. It gives the crate `repo_rules`,
+//!   which holds that check and the other three guards of the repository's sources, manifests and test programs, what
+//!   the engine itself declares.
 
 #![cfg_attr(
     test,
@@ -30,18 +28,9 @@ mod names;
 mod processor;
 mod reference;
 mod running;
-#[cfg(test)]
-#[path = "tests/silent.rs"]
-mod silent;
 mod situations;
 #[allow(clippy::print_stderr)] // the command line's own output, not the engine's log
 mod talk;
-#[cfg(test)]
-#[path = "tests/test_programs.rs"]
-mod test_programs;
-#[cfg(test)]
-#[path = "tests/third_party.rs"]
-mod third_party;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};

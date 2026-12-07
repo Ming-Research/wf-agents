@@ -1,0 +1,31 @@
+[package]
+name = "repo_rules"
+description = "The rules the repository's sources, manifests and test programs are held to, which the tests of the workspace run on the repository: the checks of the four guards, outside the test paths"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+# The tests of the other crates run these checks, and a line that changes only the tests must not be able to change
+# them: the checks are code of this crate, which no test path names, and only the crate's own tests are `tests.rs`
+# files. The engine's program does not have this crate; the crate `wf-agents` takes it as a dev-dependency alone.
+[dependencies]
+# Where the guard of names takes the engine's own words, and the compile of each flow.
+flow = { path = "../flow" }
+# The guard of defaults lists the files git tracks, by the entry that starts every program.
+carry_base = { path = "../carry_base" }
+# The guard of defaults reads each source with a Rust parser, with the line of each token.
+proc-macro2 = { workspace = true, features = ["span-locations"] }
+syn = { workspace = true, features = ["full", "visit"] }
+# The guard of third-party crates and the guard of defaults read the project's manifests and its declaration.
+toml.workspace = true
+
+[dev-dependencies]
+# The tests make a repository and sources of their own to read.
+tempfile.workspace = true
+test_support = { path = "../test_support" }
+third-party = { path = "../third-party" }
+
+[lints]
+workspace = true

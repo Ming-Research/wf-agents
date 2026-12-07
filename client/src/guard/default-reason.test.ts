@@ -2,7 +2,7 @@
 // missing value or a failure for another value without a comment `// default: <why>` beside it. The rule is in
 // `default-reason.ts`; this file runs it on every file of the repository the project's declaration does not name as
 // tests, and tests it on small sources. The other half of the guard, for Rust, is
-// `crates/wf-agents/src/tests/silent.rs`.
+// `crates/repo_rules/src/silent.rs`.
 //
 // The rule runs through ESLint's `Linter` here, with comments that switch rules off ignored, and not only in
 // `npm run lint`: a `/* eslint-disable */` cannot hide a place from it. Which files are tests is the declaration's

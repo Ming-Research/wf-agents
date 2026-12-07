@@ -68,7 +68,7 @@ of each part.
 
    Two tests read the source itself, not what it does (principle nothing-passes-for-normal): no source that is not a
    test takes a missing or failed value for another without saying why beside the code. For Rust it is the test
-   `silent` of the command crate, which parses each source with `syn`; for the page it is the test
+   `silent` of the crate `repo_rules`, which parses each source with `syn`; for the page it is the test
    `default-reason.test.ts`, which runs the rule of `default-reason.ts` through ESLint's `Linter` with the comments
    that switch rules off ignored, so that none can hide a place. Both find `unwrap_or`, `unwrap_or_default`,
    `unwrap_or_else`, `map_or`, `map_or_else`, any `.ok()` (also written `Option::unwrap_or(..)`,
@@ -85,7 +85,10 @@ of each part.
    `wf-agents.toml` by each guard, never listed again; a declaration, a file or a source that cannot be read, a source
    that the default check cannot parse, a source with a `cfg` of more than twelve atoms, and no source at all, fail the
    guard, and no file or
-   function is exempt by name. The silent test,
+   function is exempt by name. The checks of the four guards of the repository (defaults, names, third-party crates
+   and test programs) are the non-test code of the crate `repo_rules`, which no test path names, so a change that
+   only tests may make cannot change a guard; its `tests.rs` files run each check on the repository and on small
+   samples, and the engine's own test `names` gives the guard of names what the engine declares. The silent test,
    `no_source_takes_a_failed_or_missing_value_for_a_default_without_saying_why`, checks the default reasons. Its
    sibling `every_test_module_is_a_declared_test_path` checks that each test module the crates declare by
    `#[cfg(test)] mod name;` (found by name beside the declaring file; a directory module means every tracked file
