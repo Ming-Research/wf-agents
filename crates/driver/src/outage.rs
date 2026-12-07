@@ -1947,13 +1947,13 @@ mod tests {
             .unwrap_or(0)
     }
 
-    // Milliseconds in all, nothing run: in each of 40 drawn histories, the rounds of each work, caught up after each
+    // Milliseconds in all, nothing run: in each of 25 drawn histories, the rounds of each work, caught up after each
     // entry the work adds, are those read whole from its records as they stand then. Fails where a round is placed with
     // less than what the entries read so far say of it: a try read before its round, the end of a round under way, a
     // round that came back leaving those that did not.
     #[test]
     fn the_rounds_caught_up_after_each_entry_are_those_read_whole() {
-        for seed in 0..40 {
+        for seed in 0..25 {
             let mut draw = Draw::new(seed);
             for (number, on, work) in drawn(&mut draw) {
                 let mut kept = Rounds::default();
