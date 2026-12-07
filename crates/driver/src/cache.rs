@@ -27,9 +27,10 @@
 use std::collections::BTreeMap;
 
 use decide::{CellId, RunId};
-use flow::Compiled;
 use work::Work;
 
+use crate::history::Tally;
+#[cfg(test)]
 use crate::history::last_prompt_by;
 
 /// Parts of what comes before the messages that rows kept earlier hold and that are no cause of a miss: the effort,
@@ -119,64 +120,71 @@ fn cut_down(first_context: Option<u64>, held: u64) -> bool {
 }
 
 /// Each round of the work that missed its session's prompt cache, which keeps a session `life_ms` after its last call,
-/// in the order the rounds began.
-pub fn misses(flow: &Compiled, work: &Work, life_ms: u64) -> Vec<Miss> {
-    let line_of = |cell: &CellId| (flow.cells.iter()).find(|c| c.id == *cell).and_then(|c| c.line.clone());
-    misses_by(&line_of, work, life_ms)
-}
-
-/// Each round of the work that missed its session's prompt cache ([`misses`]), the line of each run's cell as
-/// `line_of` tells it, of the version the work ran on.
-pub fn misses_by(line_of: &dyn Fn(&CellId) -> Option<String>, work: &Work, life_ms: u64) -> Vec<Miss> {
-    let mut counted: Vec<RunId> = Vec::new();
+/// in the order the rounds began, the line of each run's cell as `line_of` tells it, of the version the work ran on, and
+/// its sessions as the work's tally, caught up with it, reads them ([`Tally`]). It reads every round of the work.
+pub fn misses(line_of: &dyn Fn(&CellId) -> Option<String>, work: &Work, tally: &Tally, life_ms: u64) -> Vec<Miss> {
+    let mut counted: BTreeMap<RunId, usize> = BTreeMap::new();
     let mut out = Vec::new();
     for round in &work.records.rounds {
-        counted.push(round.run);
-        let number = counted.iter().filter(|x| **x == round.run).count();
-        out.extend(miss_of(line_of, work, life_ms, round.run, number));
+        let number = counted.entry(round.run).or_default();
+        *number += 1;
+        out.extend(miss_of(line_of, work, tally, life_ms, round.run, *number));
     }
     out
 }
 
-/// Each round of these runs of the work that missed its session's prompt cache ([`misses_by`]), each run given with how
+/// Each round of these runs of the work that missed its session's prompt cache ([`misses`]), each run given with how
 /// many rounds it has, in the order of the runs and of their rounds: what a part of a work's history reads, rather than
 /// every round of the work.
 pub fn misses_of(
     line_of: &dyn Fn(&CellId) -> Option<String>,
     work: &Work,
+    tally: &Tally,
     life_ms: u64,
     runs: &[(RunId, usize)],
 ) -> Vec<Miss> {
     (runs.iter())
-        .flat_map(|&(run, rounds)| (1..=rounds).filter_map(move |number| miss_of(line_of, work, life_ms, run, number)))
+        .flat_map(|&(run, rounds)| {
+            (1..=rounds).filter_map(move |number| miss_of(line_of, work, tally, life_ms, run, number))
+        })
         .collect()
 }
 
-/// The round of this number of the run, which has ended, where it missed its session's prompt cache for a cause the
-/// agents' program does not make by design ([`Miss::expected`]), which pauses its work as it ends: a fault of
-/// wf-agents, or of a cause the records do not say. None for a round that hit, for one whose miss is expected, and
-/// for one that made no call to the model: how the round ended does not matter, its miss was paid for all the same.
-pub fn unexplained(line_of: &dyn Fn(&CellId) -> Option<String>, work: &Work, life_ms: u64, run: RunId) -> Option<Miss> {
-    let number = work.records.returned.iter().filter(|ended| ended.run == run).count();
+/// The round of the run that ended last, where it missed its session's prompt cache for a cause the agents' program
+/// does not make by design ([`Miss::expected`]), which pauses its work as it ends: a fault of wf-agents, or of a cause
+/// the records do not say. None for a round that hit, for one whose miss is expected, and for one that made no call to
+/// the model: how the round ended does not matter, its miss was paid for all the same. Read through the work's tally,
+/// caught up with it.
+pub fn unexplained(
+    line_of: &dyn Fn(&CellId) -> Option<String>,
+    work: &Work,
+    tally: &Tally,
+    life_ms: u64,
+    run: RunId,
+) -> Option<Miss> {
+    let number = tally.returns_of(run);
     (number > 0)
-        .then(|| miss_of(line_of, work, life_ms, run, number))
+        .then(|| miss_of(line_of, work, tally, life_ms, run, number))
         .flatten()
         .filter(|miss| !miss.expected())
 }
 
-/// The round of this number of the run, the first being one, where it missed its session's prompt cache
-/// ([`misses_by`]).
+/// The round of this number of the run, the first being one, where it missed its session's prompt cache ([`misses`]),
+/// read through the work's tally: its measures, the prompt its session had before it, the session's last call before
+/// it and its first try, each found where the tally keeps it.
 fn miss_of(
     line_of: &dyn Fn(&CellId) -> Option<String>,
     work: &Work,
+    tally: &Tally,
     life_ms: u64,
     run: RunId,
     number: usize,
 ) -> Option<Miss> {
-    let line = line_of_run(line_of, work, run)?;
-    let line = line.as_str();
-    let measures = work::measured::of_round(&work.measured, run, number)?;
-    let (Some(read), Some(held)) = (measures.first_read, last_prompt_by(line_of, work, line, run, number)) else {
+    let line = tally.cell_of(run).and_then(line_of)?;
+    let measures = tally.measures(work, run, number)?;
+    // default: a round not yet begun is placed at the next place, as `work::sessions::start` documents.
+    let start = tally.began_at(run, number).unwrap_or_else(|| work.tick());
+    let (Some(read), Some(held)) = (measures.first_read, tally.prompt_before(&line, start)) else {
         return None;
     };
     if !missed(read, held) {
@@ -188,8 +196,9 @@ fn miss_of(
     if compacted_before_its_first_call(measures.compacted_first, compactions, measures.first_context, held) {
         return None;
     }
-    let (last, before) = last_call(line_of, work, line, run, number)?;
-    let begun = work::sessions::first_try_at(work, run, number);
+    let (last, before) = tally.last_call(work, &line, start)?;
+    // default: a round with no try recorded is asked about from its start, as `work::sessions::first_try_at` documents.
+    let begun = tally.first_try(work, run, number).unwrap_or(start);
     let (Some(last), Some(began)) = (work.time_of(last), work.time_of(begun)) else {
         return None;
     };
@@ -203,11 +212,7 @@ fn miss_of(
         after_ms,
         read,
         held,
-        cause: cause(
-            before.as_ref(),
-            &measures.before,
-            cut_down(measures.first_context, held),
-        ),
+        cause: cause(before, &measures.before, cut_down(measures.first_context, held)),
     })
 }
 
@@ -237,11 +242,59 @@ fn cause(before: Option<&BTreeMap<String, String>>, now: &BTreeMap<String, Strin
     }
 }
 
+/// The round of this number of the run where it missed its session's prompt cache, read from the whole of the work's
+/// records with no tally ([`miss_of`]): what the tests hold the reading through the tally to.
+#[cfg(test)]
+pub(crate) fn miss_read(
+    line_of: &dyn Fn(&CellId) -> Option<String>,
+    work: &Work,
+    life_ms: u64,
+    run: RunId,
+    number: usize,
+) -> Option<Miss> {
+    let line = line_of_run(line_of, work, run)?;
+    let line = line.as_str();
+    let measures = work::measured::of_round(&work.measured, run, number)?;
+    let (Some(read), Some(held)) = (measures.first_read, last_prompt_by(line_of, work, line, run, number)) else {
+        return None;
+    };
+    if !missed(read, held) {
+        return None;
+    }
+    // default: a round with no spent record has no compaction to excuse a miss.
+    let compactions = work.spent.get(&(run, number)).map_or(0, |spent| spent.compactions);
+    if compacted_before_its_first_call(measures.compacted_first, compactions, measures.first_context, held) {
+        return None;
+    }
+    let (last, before) = last_call_read(line_of, work, line, run, number)?;
+    let begun = work::sessions::first_try_at(work, run, number);
+    let (Some(last), Some(began)) = (work.time_of(last), work.time_of(begun)) else {
+        return None;
+    };
+    let after_ms = began.0.saturating_sub(last.0);
+    if after_ms >= life_ms {
+        return None;
+    }
+    Some(Miss {
+        run,
+        round: number,
+        after_ms,
+        read,
+        held,
+        cause: cause(
+            before.as_ref(),
+            &measures.before,
+            cut_down(measures.first_context, held),
+        ),
+    })
+}
+
 /// The place of the session's last call before the round of this number of the run, on the line: the end of its
 /// latest round before it, or of its latest ping since that did not fail, which ran that round's command line; and
 /// what came before the messages in that round's prompt, where it said. None where the round begins its session.
+#[cfg(test)]
 #[allow(clippy::type_complexity)]
-fn last_call(
+pub(crate) fn last_call_read(
     line_of: &dyn Fn(&CellId) -> Option<String>,
     work: &Work,
     line: &str,
@@ -285,6 +338,7 @@ fn last_call(
 }
 
 /// The line of the run's cell, as `line_of` tells it.
+#[cfg(test)]
 fn line_of_run(line_of: &dyn Fn(&CellId) -> Option<String>, work: &Work, run: RunId) -> Option<String> {
     let started = work.records.started.iter().find(|s| s.run == run)?;
     line_of(&started.cell)

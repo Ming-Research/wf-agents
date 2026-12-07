@@ -40,16 +40,23 @@
 //! is filled with all its cell's data, the entries of the design tree that the work was worked from among them (design
 //! document `data-and-context`, 15, 25).
 
+#[cfg(test)]
+use decide::CellId;
+#[cfg(test)]
 use decide::run::Failure;
-use decide::{CellId, Decision, Outsider, RunId, decide};
+use decide::{Decision, Outsider, RunId, decide};
 use engine::Event;
 use flow::agents::fill;
 use flow::{CellSpec, Compiled, Texts};
 use store::{Item, WorkNumber};
-use work::sessions::{began_on, number_at, of_line, start};
-use work::{Back, Why, Work};
+#[cfg(test)]
+use work::Back;
+#[cfg(test)]
+use work::sessions::{of_line, start};
+use work::{Why, Work};
 
 use crate::budget::Budget;
+use crate::history::Tally;
 
 /// When a line begins a new session, and how its sessions are kept, as the installation sets it.
 pub struct Policy {
@@ -109,20 +116,29 @@ pub const SESSION_WORDS: [&str; 8] = [
 ];
 
 /// What follows, from outside the work of this number, from the work as it now is: each new session a line begins,
-/// after a round that failed so that it is tried again in another session, or as the policy says; and the write of
-/// each block of [`SESSION`] those sessions call for ([`told`]).
-pub fn follow(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, policy: Option<&Policy>) -> Vec<Event> {
+/// after a round that failed so that it is tried again in another session ([`Tally::tried_anew`]), or as the policy
+/// says; and the write of each block of [`SESSION`] those sessions call for ([`told`]). The work's sessions and rounds
+/// are read through its tally, caught up with the work as it now is, so that what is read does not grow with the
+/// work's history.
+pub fn follow(
+    flow: &Compiled,
+    number: WorkNumber,
+    work: &Work,
+    tally: &Tally,
+    item: &Item,
+    policy: Option<&Policy>,
+) -> Vec<Event> {
     // Nothing more is written to a work that has ended, whose sessions will run no round.
     if matches!(decide(&flow.flow, &work.records), Decision::Ended(_)) {
         return Vec::new();
     }
     let mut events: Vec<Event> = lines(flow)
-        .filter_map(|line| match tried_anew(flow, work, line) {
+        .filter_map(|line| match tally.tried_anew(line) {
             Some(why) => Some(Event::Anew {
                 line: line.to_string(),
                 why,
             }),
-            None => policy.and_then(|policy| due(flow, number, work, item, line, policy)),
+            None => policy.and_then(|policy| due(flow, number, work, tally, item, line, policy)),
         })
         .collect();
     let writes = told(flow, &events);
@@ -197,10 +213,9 @@ fn line_of_cell<'a>(flow: &'a Compiled, cell: &str) -> Option<&'a str> {
     (flow.cells.iter().find(|spec| spec.id.as_str() == cell)).and_then(|spec| spec.line.as_deref())
 }
 
-/// The line of the run's cell.
-fn line_of_run<'a>(flow: &'a Compiled, work: &Work, run: RunId) -> Option<&'a str> {
-    let started = work.records.started.iter().find(|s| s.run == run)?;
-    line_of_cell(flow, started.cell.as_str())
+/// The line of the run's cell, as the work's tally finds its cell.
+fn line_of_run<'a>(flow: &'a Compiled, tally: &Tally, run: RunId) -> Option<&'a str> {
+    line_of_cell(flow, tally.cell_of(run)?.as_str())
 }
 
 /// The new session the line of the work of this number begins at its next round, as the policy says: where its
@@ -211,18 +226,19 @@ fn line_of_run<'a>(flow: &'a Compiled, work: &Work, run: RunId) -> Option<&'a st
 /// record holding the context of the session it leaves where one was told; or, of a line whose file says
 /// `anew_at_limit`, where its session reached the installation's number ([`at_limit`]). One whose rounds ran under
 /// another account goes on, and the session of any other line past the installation's context is compacted by the
-/// agents' program and goes on (decision `a-session-is-compacted-at-the-installations-number`).
+/// agents' program and goes on (decision `a-session-is-compacted-at-the-installations-number`). The work's sessions are
+/// read through its tally, caught up with it.
 pub fn due(
     flow: &Compiled,
     number: WorkNumber,
     work: &Work,
+    tally: &Tally,
     item: &Item,
     line: &str,
     policy: &Policy,
 ) -> Option<Event> {
-    let on_line = |run: RunId| line_of_run(flow, work, run) == Some(line);
-    let session = number_at(work, line, work.tick());
-    let began = began_on(work, line, on_line, session);
+    let session = tally.number_at(line, work.tick());
+    let began = tally.began_on(work, line, session);
     if let Some(began) = began
         && began.program != policy.program
     {
@@ -253,16 +269,13 @@ pub fn due(
     if let (Some(changed), Some(cell)) = (&policy.changed, cell)
         && changed(flow, number, item, cell, session)
     {
-        let context = {
-            let line_of = |cell: &CellId| line_of_cell(flow, cell.as_str()).map(str::to_string);
-            crate::history::context_before(&line_of, work, line, session, work.tick())
-        };
+        let context = tally.context_before(line, session, work.tick());
         return Some(Event::Anew {
             line: line.to_string(),
             why: Why::Changed { context },
         });
     }
-    let why = cell.and_then(|cell| at_limit(flow, work, item, line, session, cell, policy))?;
+    let why = cell.and_then(|cell| at_limit(flow, (work, tally), item, line, session, cell, policy))?;
     Some(Event::Anew {
         line: line.to_string(),
         why,
@@ -278,7 +291,7 @@ pub fn due(
 /// its own reading reached would run it again without end. None otherwise.
 fn at_limit(
     flow: &Compiled,
-    work: &Work,
+    (work, tally): (&Work, &Tally),
     item: &Item,
     line: &str,
     session: u32,
@@ -289,42 +302,43 @@ fn at_limit(
         return None;
     }
     let limit = (policy.compact_at)(item, cell)?;
-    let line_of = |cell: &CellId| line_of_cell(flow, cell.as_str()).map(str::to_string);
-    let context = crate::history::context_before(&line_of, work, line, session, work.tick())?;
+    let context = tally.context_before(line, session, work.tick())?;
     if context < limit {
         return None;
     }
     let r = &work.records;
-    let on_line = |run: RunId| line_of_run(flow, work, run) == Some(line);
-    let ended = |run: RunId| r.finished.iter().any(|f| f.run == run) || r.abandoned.iter().any(|a| a.run == run);
-    let open = (r.started.iter()).any(|s| on_line(s.run) && !ended(s.run));
+    // The runs open, as the index kept of the records finds them.
+    let open = (r.open_runs().into_iter()).any(|run| line_of_run(flow, tally, run) == Some(line));
     let waiting = (decide::owed(&flow.flow, r).keys()).any(|cell| line_of_cell(flow, cell.as_str()) == Some(line));
     if open || waiting {
         return None;
     }
-    let last = (r.returned.iter().rev()).find(|returned| on_line(returned.run))?;
-    let last = r.started.iter().find(|s| s.run == last.run)?;
+    let (last, _) = tally.last_return(line)?;
+    let last = tally.cell_of(last)?;
     let loads = (flow.blocks.values())
         .filter(|b| b.writers.outside.as_deref() == Some(SESSION))
-        .any(|b| b.readers.cells.contains(&last.cell));
+        .any(|b| b.readers.cells.contains(last));
     (!loads).then_some(Why::Limit { context, limit })
 }
 
 /// Whether a session of the line with an id of its own was recorded after the round of this number of the run took its
 /// session: the session the round ran in has ended already.
+#[cfg(test)]
 fn begun_since(work: &Work, line: &str, run: RunId, number: usize) -> bool {
     let took = start(work, run, number);
     of_line(work, line).any(|s| s.why.own_id() && s.at > took)
 }
 
 /// Why the line begins a new session at once, where a round of it failed, in the session the line is in, as one the
-/// service's safety check flagged, the run guard stopped, or whose prompt was too long for the model: each is tried
-/// again in a session that does not give it the same context. A new session follows each such round as soon as it is
-/// taken, so that round is the line's last; any of them is looked at, since a store kept before new sessions were
-/// recorded holds flagged rounds that no recorded session follows, the line having gone on in a session of its own that
-/// only the failures counted: its line begins a new session as the store is opened, which holds nothing of that one and
-/// is told what a session that begins is told.
-fn tried_anew(flow: &Compiled, work: &Work, line: &str) -> Option<Why> {
+/// service's safety check flagged, the run guard stopped, or whose prompt was too long for the model, read from the
+/// whole of the work's records, the line of each run's cell as `line_of` tells it: what the tests hold
+/// [`Tally::tried_anew`] to. Each such round is tried again in a session that does not give it the same context. A new
+/// session follows each such round as soon as it is taken, so that round is the line's last; any of them is looked at,
+/// since a store kept before new sessions were recorded holds flagged rounds that no recorded session follows, the line
+/// having gone on in a session of its own that only the failures counted: its line begins a new session as the store
+/// is opened, which holds nothing of that one and is told what a session that begins is told.
+#[cfg(test)]
+pub(crate) fn tried_anew_read(line_of: &dyn Fn(&CellId) -> Option<String>, work: &Work, line: &str) -> Option<Why> {
     (work.back.iter()).find_map(|(&(run, number), back)| {
         let why = match back {
             Back::Failed {
@@ -341,7 +355,8 @@ fn tried_anew(flow: &Compiled, work: &Work, line: &str) -> Option<Why> {
             } => Why::TooLong,
             _ => return None,
         };
-        (line_of_run(flow, work, run) == Some(line) && !begun_since(work, line, run, number)).then_some(why)
+        let started = work.records.started.iter().find(|s| s.run == run)?;
+        (line_of(&started.cell).as_deref() == Some(line) && !begun_since(work, line, run, number)).then_some(why)
     })
 }
 

@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use decide::run::Failure;
 use decide::{CellId, RunId};
 use flow::Compiled;
-use work::{Back, Measures, Spent, Work};
+use work::{Back, Measures, RanOn, Spent, Why, Work};
 
 use crate::prices::ModelOf;
 use crate::timed::Suites;
@@ -251,7 +251,7 @@ thread_local! {
     /// How many entries the tallies read on this thread ([`Tally::catch_up`]): of the starts, the rounds, the returns,
     /// the tries and the pings as they catch up, of the measures and the tries of a round as it is worked out, and of
     /// the contexts of a session looked at for the prompt before a round. What a test of what one more round costs reads.
-    static TALLY_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static TALLY_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Counts entries a tally read ([`TALLY_READ`]).
@@ -321,6 +321,14 @@ struct SessionContexts {
     rounds: Vec<(decide::Seq, u64, decide::Seq)>,
     /// Of its pings that told the context they ended with: where each was recorded, and that context, in that order.
     pings: Vec<(decide::Seq, u64)>,
+    /// What it was begun on ([`Tally::began_on`]): of its rounds that have a try, the earliest in the list of rounds, by
+    /// its position there, with the position of its first try in the list of tries.
+    began_on: Option<(usize, usize)>,
+    /// Of its rounds that put their message into it: where each came back, where it began, its run and its number, in
+    /// the order of where they came back ([`Tally::last_call`]).
+    writers: Vec<(decide::Seq, decide::Seq, RunId, usize)>,
+    /// Where each of its pings that did not fail was recorded, in order: a call of the session's, as a round's is.
+    called: Vec<decide::Seq>,
 }
 
 /// How long a day is, in milliseconds: the stretch the 24-hour spend of a work is read over ([`Tally::lately`]).
@@ -401,8 +409,17 @@ pub struct Tally {
     returns: BTreeMap<RunId, Vec<decide::Seq>>,
     /// The position of the latest try of each round, by its run and number, in the list of tries.
     tries: BTreeMap<(RunId, usize), usize>,
+    /// The position of the first try of each round, by its run and number, in the list of tries.
+    first_tries: BTreeMap<(RunId, usize), usize>,
     /// The position of the latest measures of each round, by its run and number, in the list of measures.
     measures: BTreeMap<(RunId, usize), usize>,
+    /// Of each line, its latest round that came back, in the order of the list of returns: its run and where it came
+    /// back.
+    last_returns: BTreeMap<String, (RunId, decide::Seq)>,
+    /// Of each line, its rounds that failed so that the line begins a new session at once, flagged, stopped by the run
+    /// guard or too long for the model, after which no session of it with an id of its own began: by run and number,
+    /// with where each began and the reason of the session ([`Tally::tried_anew`]).
+    anew: BTreeMap<String, Vec<(RunId, usize, decide::Seq, Why)>>,
     /// The places of each line's sessions with an id of their own, in the order of their places.
     own: BTreeMap<String, Vec<decide::Seq>>,
     /// What each line's session of each number held, as its rounds and pings told it.
@@ -452,6 +469,23 @@ impl Tally {
             );
         }
         self.by = Some(by);
+    }
+
+    /// The tally of a work on the installed flow, read whole: each round's line and cell as the flow has them, its model
+    /// by the name its try recorded. For whoever reads one work beside the driver, which keeps a tally of each work it
+    /// holds and catches it up.
+    pub fn of_installed(flow: &Compiled, work: &Work) -> Tally {
+        let line_of = |cell: &CellId| (flow.cells.iter()).find(|c| c.id == *cell).and_then(|c| c.line.clone());
+        let mut tally = Tally::default();
+        let as_recorded = |_: &str, model: &str| model.to_string();
+        tally.catch_up(
+            (None, work.readings.len()),
+            work,
+            &line_of,
+            &|cell: &CellId| Some(cell.clone()),
+            &as_recorded,
+        );
+        tally
     }
 
     /// The work's rounds that are history, in the order of the list of rounds.
@@ -587,6 +621,19 @@ impl Tally {
             return false;
         }
         count_read(started.len() + rounds.len() + returned.len() + ran.len() + pinged.len());
+        // The cells of the runs, and the sessions with an id of their own, first: what is read after them names a run's
+        // line, and a round's session, by them.
+        for s in started {
+            self.cells.entry(s.run).or_insert_with(|| s.cell.clone());
+        }
+        for s in sessions.iter().filter(|s| s.why.own_id()) {
+            let own = self.own.entry(s.line.clone()).or_default();
+            own.insert(own.partition_point(|at| *at <= s.at), s.at);
+            // A round that failed so that its line begins a new session is tried again in this one, if it began before.
+            if let Some(anew) = self.anew.get_mut(&s.line) {
+                anew.retain(|&(.., began, _)| began > s.at);
+            }
+        }
         // The rounds that have both begun and come back now and had not before: each by its position in the list of
         // rounds, its run and its number in the run.
         let mut complete: Vec<(usize, RunId, usize)> = Vec::new();
@@ -603,6 +650,9 @@ impl Tally {
             let ends = self.returns.entry(ended.run).or_default();
             ends.push(ended.at);
             let number = ends.len();
+            if let Some(line) = self.cells.get(&ended.run).and_then(line_of) {
+                self.last_returns.insert(line, (ended.run, ended.at));
+            }
             // The engine records a round's spend with its return.
             if let Some(spent) = work.spent.get(&(ended.run, number)) {
                 self.spent += spent.took.usd_micros;
@@ -619,22 +669,37 @@ impl Tally {
         {
             return false;
         }
-        for s in started {
-            self.cells.entry(s.run).or_insert_with(|| s.cell.clone());
-        }
         let first = m.ran.len;
         for (j, t) in ran.iter().enumerate() {
             self.tries.insert((t.run, t.round), first + j);
+            let first_try = *self.first_tries.entry((t.run, t.round)).or_insert(first + j);
+            // What the round's session was begun on, where the round is the earliest of the session that has a try.
+            let round = self
+                .began
+                .get(&t.run)
+                .and_then(|began| began.get(t.round.checked_sub(1)?));
+            let line = self.cells.get(&t.run).and_then(line_of);
+            if let (Some(&(position, began)), Some(line)) = (round, line) {
+                let session = self.number_at(&line, began);
+                let contexts = self.contexts.entry((line, session)).or_default();
+                if contexts.began_on.is_none_or(|(earliest, _)| position < earliest) {
+                    contexts.began_on = Some((position, first_try));
+                }
+            }
         }
         let first = m.measured.len;
         for (j, t) in measured.iter().enumerate() {
             self.measures.insert((t.run, t.round), first + j);
         }
-        for s in sessions.iter().filter(|s| s.why.own_id()) {
-            let own = self.own.entry(s.line.clone()).or_default();
-            own.insert(own.partition_point(|at| *at <= s.at), s.at);
-        }
         for ping in pinged {
+            if ping.failed.is_none() {
+                let called = &mut self
+                    .contexts
+                    .entry((ping.line.clone(), ping.session))
+                    .or_default()
+                    .called;
+                called.insert(called.partition_point(|at| *at <= ping.at), ping.at);
+            }
             self.spent += ping.spent.took.usd_micros;
             self.unpriced |= ping.spent.took.unpriced;
             keep_spend(&mut self.spends, work.time_of(ping.at), &ping.spent.took);
@@ -743,7 +808,7 @@ impl Tally {
                 count_read(1);
                 model_of(&work.ran[j].on.program, &work.ran[j].on.model)
             });
-            let before = line.as_deref().and_then(|line| self.before(line, began));
+            let before = line.as_deref().and_then(|line| self.prompt_before(line, began));
             self.samples.push(Sample {
                 at: ended,
                 ended: to,
@@ -767,9 +832,30 @@ impl Tally {
         let wrote = (spent.is_some() || back.is_some())
             && (spent.is_some_and(|s| s.took.uncached_tokens + s.took.cached_tokens + s.took.output_tokens > 0)
                 || measures.is_some_and(|measures| measures.received));
+        // A round that failed so that its line begins a new session at once, after which no such session began.
+        let anew = match back {
+            Some(Back::Failed { failure, .. }) => match failure {
+                Failure::Flagged => Some(Why::Flagged),
+                Failure::Guarded => Some(Why::Guarded),
+                Failure::PromptTooLong => Some(Why::TooLong),
+                _ => None,
+            },
+            _ => None,
+        };
+        let begun_since = (self.own.get(&line)).is_some_and(|own| own.last().is_some_and(|last| *last > began));
+        if let Some(why) = anew.filter(|_| !begun_since) {
+            self.anew
+                .entry(line.clone())
+                .or_default()
+                .push((run, number, began, why));
+        }
         let contexts = self.contexts.entry((line, session)).or_default();
         if wrote && contexts.first_writer.is_none_or(|first| began < first) {
             contexts.first_writer = Some(began);
+        }
+        if wrote {
+            let at = contexts.writers.partition_point(|&(was, ..)| was <= ended);
+            contexts.writers.insert(at, (ended, began, run, number));
         }
         if let Some(context) = spent.and_then(|s| s.context_tokens) {
             let at = (contexts.rounds).partition_point(|&(was, held, _)| (was, held) <= (ended, context));
@@ -778,8 +864,8 @@ impl Tally {
     }
 
     /// Which of the line's sessions a round that began at this place runs in, as [`work::sessions::number_at`] counts
-    /// it.
-    fn number_at(&self, line: &str, at: decide::Seq) -> u32 {
+    /// it, of the sessions read.
+    pub fn number_at(&self, line: &str, at: decide::Seq) -> u32 {
         // default: a line with no session of an id of its own runs in its first, the nought.
         let own = self.own.get(line).map_or(0, |own| own.partition_point(|s| *s < at));
         // default: the u32 clamp only meets a count of sessions beyond four billion, which cannot happen.
@@ -789,11 +875,26 @@ impl Tally {
     /// The prompt the line's session had last before a round of it that began at this place, as [`last_prompt_by`]
     /// reads it: none where the round begins its session, no earlier round of it having put its message into it, or
     /// where nothing before it in the session tells its context.
-    fn before(&self, line: &str, at: decide::Seq) -> Option<u64> {
-        let contexts = self.contexts.get(&(line.to_string(), self.number_at(line, at)))?;
-        if contexts.first_writer.is_none_or(|first| first >= at) {
-            return None;
-        }
+    pub fn prompt_before(&self, line: &str, at: decide::Seq) -> Option<u64> {
+        let session = self.number_at(line, at);
+        self.went_on(line, session, at)?;
+        self.context_before(line, session, at)
+    }
+
+    /// The contexts of the line's session of this number, where a round of it that began before the place `at` put its
+    /// message into it: a round beginning at `at` goes on in the session, and does not begin it
+    /// ([`work::sessions::of_round`]).
+    fn went_on(&self, line: &str, session: u32, at: decide::Seq) -> Option<&SessionContexts> {
+        let contexts = self.contexts.get(&(line.to_string(), session))?;
+        contexts.first_writer.filter(|first| *first < at)?;
+        Some(contexts)
+    }
+
+    /// The context of the line's session of this number as it last told one before the place `at`, in tokens, as
+    /// [`context_before`] reads it: that of the latest of its rounds that began and came back before it, and of its
+    /// pings before it, that tells one; none where none does.
+    pub fn context_before(&self, line: &str, session: u32, at: decide::Seq) -> Option<u64> {
+        let contexts = self.contexts.get(&(line.to_string(), session))?;
         // The latest round that came back before it began, and began before it: the rounds of a work come back in the
         // order they began, so this is the last that came back before it, read alone.
         let ended_before = contexts.rounds.partition_point(|(ended, ..)| *ended < at);
@@ -804,6 +905,94 @@ impl Tally {
         let pinged_before = contexts.pings.partition_point(|(pinged, _)| *pinged < at);
         let ping = contexts.pings[..pinged_before].last().copied();
         round.max(ping).map(|(_, context)| context)
+    }
+
+    /// What the line's session of this number was begun on, as [`work::sessions::began_on`] reads it: what the first try
+    /// of the earliest of its rounds that has a try recorded ran on; none where none has.
+    pub fn began_on<'w>(&self, work: &'w Work, line: &str, session: u32) -> Option<&'w RanOn> {
+        let (_, first_try) = self.contexts.get(&(line.to_string(), session))?.began_on?;
+        count_read(1);
+        Some(&work.ran[first_try].on)
+    }
+
+    /// The place of the session's last call before the round of the line that begins at the place `at`, and what came
+    /// before the messages in the prompt of the latest of its rounds before it, where its measures say, as
+    /// [`crate::cache`] reads them: the end of the latest round of the session that put its message into it and began
+    /// and came back before it, or of its latest ping since that did not fail. None where the round begins its session.
+    pub fn last_call<'w>(
+        &self,
+        work: &'w Work,
+        line: &str,
+        at: decide::Seq,
+    ) -> Option<(decide::Seq, Option<&'w BTreeMap<String, String>>)> {
+        let contexts = self.went_on(line, self.number_at(line, at), at)?;
+        let ended_before = contexts.writers.partition_point(|&(ended, ..)| ended < at);
+        let &(ended, _, run, number) = (contexts.writers[..ended_before].iter().rev())
+            .inspect(|_| count_read(1))
+            .find(|&&(_, began, ..)| began < at)?;
+        let called_before = contexts.called.partition_point(|called| *called < at);
+        let pinged = contexts.called[..called_before]
+            .last()
+            .copied()
+            .filter(|pinged| *pinged > ended);
+        let before = self.measures(work, run, number).map(|measures| &measures.before);
+        // default: a session with no call since its last round's end last called the model at that end.
+        Some((pinged.unwrap_or(ended), before))
+    }
+
+    /// The round's latest measures, where it has any.
+    pub fn measures<'w>(&self, work: &'w Work, run: RunId, number: usize) -> Option<&'w Measures> {
+        let &j = self.measures.get(&(run, number))?;
+        count_read(1);
+        Some(&work.measured[j].measures)
+    }
+
+    /// Where the first try of the round began, where it has one recorded: what the prompt cache is asked about
+    /// ([`work::sessions::first_try_at`]).
+    pub fn first_try(&self, work: &Work, run: RunId, number: usize) -> Option<decide::Seq> {
+        let &j = self.first_tries.get(&(run, number))?;
+        count_read(1);
+        Some(work.ran[j].at)
+    }
+
+    /// Where the round of this number of the run began, where it began ([`work::sessions::began_at`]).
+    pub fn began_at(&self, run: RunId, number: usize) -> Option<decide::Seq> {
+        let began = self.began.get(&run)?.get(number.checked_sub(1)?)?;
+        Some(began.1)
+    }
+
+    /// Where the run's latest round began, where one began.
+    pub fn last_began(&self, run: RunId) -> Option<decide::Seq> {
+        self.began.get(&run)?.last().map(|began| began.1)
+    }
+
+    /// How many rounds of the run came back.
+    pub fn returns_of(&self, run: RunId) -> usize {
+        // default: a run none of whose rounds came back has none.
+        self.returns.get(&run).map_or(0, Vec::len)
+    }
+
+    /// The cell of the run, by its first start.
+    pub fn cell_of(&self, run: RunId) -> Option<&CellId> {
+        self.cells.get(&run)
+    }
+
+    /// The line's latest round that came back, in the order of the list of returns: its run and where it came back.
+    pub fn last_return(&self, line: &str) -> Option<(RunId, decide::Seq)> {
+        self.last_returns.get(line).copied()
+    }
+
+    /// Why the line begins a new session at once, where a round of it failed so, flagged, stopped by the run guard or too
+    /// long for the model, and no session of it with an id of its own began since: of such rounds, the first by run and
+    /// number, as the driver's sessions read them ([`crate::sessions`]).
+    pub fn tried_anew(&self, line: &str) -> Option<Why> {
+        let anew = self.anew.get(line)?;
+        count_read(anew.len());
+        let last = self.own.get(line).and_then(|own| own.last().copied());
+        (anew.iter())
+            .filter(|&&(.., began, _)| last.is_none_or(|last| last < began))
+            .min_by_key(|&&(run, number, ..)| (run, number))
+            .map(|(.., why)| why.clone())
     }
 }
 
@@ -1752,6 +1941,12 @@ mod tests {
     }
 
     impl Grown {
+        /// The next place, in the moment of the place before it: an entry the same step added.
+        fn in_step(&mut self) -> decide::Seq {
+            self.place += 1;
+            decide::Seq(self.place)
+        }
+
         /// The next place, with a moment of its own.
         fn next(&mut self) -> decide::Seq {
             self.place += 1;
@@ -1878,6 +2073,18 @@ mod tests {
             });
         }
 
+        /// A ping of the line's session that failed: it read nothing of the session's cache.
+        fn ping_failed(&mut self, line: &str, session: u32) {
+            let at = self.next();
+            self.work.pinged.push(work::Pinged {
+                at,
+                line: line.to_string(),
+                session,
+                spent: spent_of(100, None),
+                failed: Some("the cache was not read".to_string()),
+            });
+        }
+
         fn fork(&mut self, run: u64, usd_micros: u64) {
             let at = self.next();
             self.work.forked.push(work::Forked {
@@ -1901,6 +2108,100 @@ mod tests {
             given: 40,
             received: true,
             ..Measures::default()
+        }
+    }
+
+    /// Measures of a round as [`measures`] gives them, whose first call read `read` tokens of its session's cache.
+    fn read_measures(calls: u32, added: u64, first: u64, read: u64) -> Measures {
+        Measures {
+            first_read: Some(read),
+            ..measures(calls, added, first)
+        }
+    }
+
+    /// How long the tests' prompt cache keeps a session after its last call, in milliseconds.
+    const LIFE_MS: u64 = 3_600_000;
+
+    /// Holds what the tally reads of the work's sessions, its rounds and their misses to the same readings of the whole
+    /// records: what each line's sessions were begun on and the context each last told, the line's last return and the
+    /// round it tries again; of each round, the prompt its session had before it, the session's last call before it, its
+    /// first try and its measures, and its miss.
+    fn sessions_agree(tally: &Tally, work: &Work, what: &str) {
+        let first_cell = |run: RunId| (work.records.started.iter()).find(|s| s.run == run).map(|s| &s.cell);
+        let line_of_run = |run: RunId| first_cell(run).and_then(line_of_cell);
+        for line in ["engineer", "reviewer"] {
+            let on_line = |run: RunId| line_of_run(run).as_deref() == Some(line);
+            assert_eq!(
+                tally.tried_anew(line),
+                crate::sessions::tried_anew_read(&line_of_cell, work, line),
+                "the round {line} tries again, {what}"
+            );
+            let last = (work.records.returned.iter().rev()).find(|r| on_line(r.run));
+            assert_eq!(
+                tally.last_return(line),
+                last.map(|r| (r.run, r.at)),
+                "the last return of {line}, {what}"
+            );
+            let now = work.tick();
+            for session in 0..=tally.number_at(line, now) {
+                assert_eq!(
+                    tally.number_at(line, now),
+                    work::sessions::number_at(work, line, now),
+                    "the session of {line} now, {what}"
+                );
+                assert_eq!(
+                    tally.began_on(work, line, session),
+                    work::sessions::began_on(work, line, on_line, session),
+                    "what session {session} of {line} began on, {what}"
+                );
+                assert_eq!(
+                    tally.context_before(line, session, now),
+                    context_before(&line_of_cell, work, line, session, now),
+                    "the context session {session} of {line} last told, {what}"
+                );
+            }
+        }
+        let mut counted: BTreeMap<RunId, usize> = BTreeMap::new();
+        for round in &work.records.rounds {
+            let number = counted.entry(round.run).or_default();
+            *number += 1;
+            let (run, number) = (round.run, *number);
+            let start = work::sessions::start(work, run, number);
+            assert_eq!(
+                tally.first_try(work, run, number).unwrap_or(start),
+                work::sessions::first_try_at(work, run, number),
+                "the first try of round {number} of {run:?}, {what}"
+            );
+            assert_eq!(
+                tally.measures(work, run, number),
+                work::measured::of_round(&work.measured, run, number),
+                "the measures of round {number} of {run:?}, {what}"
+            );
+            let Some(line) = line_of_run(run) else {
+                continue;
+            };
+            assert_eq!(
+                tally.prompt_before(&line, start),
+                last_prompt_by(&line_of_cell, work, &line, run, number),
+                "the prompt before round {number} of {run:?}, {what}"
+            );
+            assert_eq!(
+                tally
+                    .last_call(work, &line, start)
+                    .map(|(at, before)| (at, before.cloned())),
+                crate::cache::last_call_read(&line_of_cell, work, &line, run, number),
+                "the last call before round {number} of {run:?}, {what}"
+            );
+        }
+        for (&run, &rounds) in &counted {
+            let read: Vec<crate::cache::Miss> = (1..=rounds)
+                .filter_map(|number| crate::cache::miss_read(&line_of_cell, work, LIFE_MS, run, number))
+                .collect();
+            assert_eq!(
+                crate::cache::misses_of(&line_of_cell, work, tally, LIFE_MS, &[(run, rounds)]),
+                read,
+                "the misses of {run:?}, {what}"
+            );
         }
     }
 
@@ -1948,6 +2249,7 @@ mod tests {
         let mut spends = tally.spends.clone();
         spends.sort_by_key(|spend| (spend.ended, spend.usd_micros, spend.unpriced));
         assert_eq!(spends, spends_read(work), "the spends with their times, {what}");
+        sessions_agree(tally, work, what);
     }
 
     /// One step of a work the tests build: what it adds to the work.
@@ -1966,6 +2268,18 @@ mod tests {
         let guarded = || Back::Failed {
             why: "its context grew past its lines".to_string(),
             failure: Failure::Guarded,
+            resets: None,
+            hindrance: None,
+        };
+        let flagged = || Back::Failed {
+            why: "the safety check flagged it".to_string(),
+            failure: Failure::Flagged,
+            resets: None,
+            hindrance: None,
+        };
+        let too_long = || Back::Failed {
+            why: "the prompt is too long".to_string(),
+            failure: Failure::PromptTooLong,
             resets: None,
             hindrance: None,
         };
@@ -2002,6 +2316,20 @@ mod tests {
             Box::new(|g: &mut Grown| g.ping("engineer", 1, spent_of(400, Some(1_700)))),
             Box::new(|g: &mut Grown| g.round(6, "opus", Some(measures(3, 400, 1_900)))),
             Box::new(|g: &mut Grown| g.back(6, Some(spent_of(6_000, Some(2_300))), Some(back_of(true)))),
+            // A failed ping, then a round whose first call read little of what its session held: a miss.
+            Box::new(|g: &mut Grown| g.ping_failed("engineer", 1)),
+            Box::new(|g: &mut Grown| g.round(6, "opus", Some(read_measures(3, 400, 2_400, 100)))),
+            Box::new(|g: &mut Grown| g.back(6, Some(spent_of(6_000, Some(2_700))), Some(back_of(true)))),
+            // A round flagged, tried again in a session begun for it, and one too long for the model, which no session
+            // followed yet.
+            Box::new(|g: &mut Grown| g.start(7, "build")),
+            Box::new(|g: &mut Grown| g.round(7, "opus", Some(measures(2, 300, 2_800)))),
+            Box::new(move |g: &mut Grown| g.back(7, Some(spent_of(4_000, Some(3_000))), Some(flagged()))),
+            Box::new(|g: &mut Grown| g.session("engineer", work::Why::Flagged)),
+            Box::new(|g: &mut Grown| g.round(7, "opus", Some(measures(2, 300, 900)))),
+            Box::new(move |g: &mut Grown| g.back(7, Some(spent_of(4_000, Some(1_100))), Some(too_long()))),
+            Box::new(|g: &mut Grown| g.round(2, "opus", Some(read_measures(5, 900, 1_400, 1_400)))),
+            Box::new(|g: &mut Grown| g.back(2, Some(spent_of(2_000, Some(1_600))), Some(back_of(true)))),
         ]
     }
 
@@ -2033,6 +2361,77 @@ mod tests {
         grown.work.read(decide::Seq(grown.place + 1), reading);
         assert_eq!(grown.work.readings.len(), 1, "a reading that renames is kept");
         agrees(&mut tally, &grown.work, "2", &renamed, "read through a reading");
+    }
+
+    // A step whose moment is recorded before its entries are read, as the engine records it before what follows from
+    // outside reads the work, and whose later entries come after that reading in the same moment: the tally caught up
+    // between them reads the step's entries at the step's time and goes on with the later ones, reading each entry once,
+    // and gives the reading of the whole each time. Fails where a catch-up inside a step makes the next start over, or
+    // reads a time of the step's entries from the moment before.
+    #[test]
+    fn a_tally_caught_up_inside_a_step_goes_on_with_the_steps_later_entries() {
+        let now = |cell: &CellId| Some(cell.clone());
+        let mut grown = Grown::default();
+        let mut tally = Tally::default();
+        for step in grown_steps() {
+            step(&mut grown);
+        }
+        agrees(&mut tally, &grown.work, "1", &now, "before the step");
+        // The step: its moment first, then the round's return and a new run's start and round, each at the next place
+        // with no moment of its own.
+        grown.place += 1;
+        let from = decide::Seq(grown.place);
+        grown.work.moments.push(work::Moment {
+            from,
+            at: work::Time(1_000 * grown.place),
+            launch: None,
+        });
+        grown.work.records.rounds.push(decide::Round {
+            run: RunId(7),
+            at: from,
+        });
+        let back = grown.in_step();
+        grown.work.records.returned.push(decide::Returned {
+            run: RunId(7),
+            at: back,
+            calls_line: None,
+        });
+        grown.work.spent.insert((RunId(7), 3), spent_of(3_000, Some(1_300)));
+        grown.work.back.insert((RunId(7), 3), back_of(true));
+        let inside = caught_up(&mut tally, &grown.work, &now);
+        agrees(&mut tally, &grown.work, "1", &now, "inside the step");
+        assert!(
+            tally.spends.iter().any(|spend| spend.ended == 1_000 * from.0),
+            "the round's spend is at the step's time"
+        );
+        // What follows from outside and the walk add more of the step, in the same moment.
+        let start = grown.in_step();
+        grown.work.records.started.push(decide::Started {
+            run: RunId(8),
+            cell: CellId::from("plan"),
+            at: start,
+            because: Vec::new(),
+            basis: Default::default(),
+        });
+        let round = grown.in_step();
+        grown.work.records.rounds.push(decide::Round {
+            run: RunId(8),
+            at: round,
+        });
+        let after = caught_up(&mut tally, &grown.work, &now);
+        agrees(&mut tally, &grown.work, "1", &now, "after the step");
+        assert_eq!(
+            (inside, after),
+            (2, 2),
+            "each catch-up reads what the step added, a round and its return, then a start and a round, not the work again"
+        );
+    }
+
+    /// How many entries the tally read as it caught up with the work, on the version `1`.
+    fn caught_up(tally: &mut Tally, work: &Work, now: &dyn Fn(&CellId) -> Option<CellId>) -> usize {
+        let read = TALLY_READ.with(std::cell::Cell::get);
+        tally.catch_up((Some("1"), work.readings.len()), work, &line_of_cell, now, &as_named);
+        TALLY_READ.with(std::cell::Cell::get) - read
     }
 
     // Records the engine does not write, and records the walk holds at fault, are read as the reading of the whole reads

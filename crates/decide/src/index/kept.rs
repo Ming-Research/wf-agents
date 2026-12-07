@@ -192,6 +192,12 @@ impl Records {
         })
     }
 
+    /// The runs that started and have neither finished nor been abandoned, in the order of their names, as the index
+    /// kept of the records finds them.
+    pub fn open_runs(&self) -> Vec<RunId> {
+        self.with_index(|index, _, _| index.runs.open.clone())
+    }
+
     /// Whether the run started and has neither finished nor been abandoned.
     pub fn run_open(&self, run: RunId) -> bool {
         self.with_index(|index, _, _| {

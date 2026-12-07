@@ -2071,11 +2071,9 @@ impl Driver {
                 held.on = installed.on();
             }
             let (number, item, policy) = (work, &held.item, self.policy.as_ref());
-            let then = |flow: &Compiled, work: &Work| {
-                let mut events = sessions::follow(flow, number, work, item, policy);
-                events.extend(start(flow, work));
-                events
-            };
+            let (tally, on) = (&mut held.tally, &held.on);
+            let mut then =
+                |flow: &Compiled, work: &Work| follows(flow, work, (&mut *tally, on), number, item, policy, None);
             let before = held.work.tick();
             let done = handle_then(
                 &held.flow,
@@ -2087,7 +2085,7 @@ impl Driver {
                 event,
                 room,
                 gate,
-                &then,
+                &mut then,
             )
             .map_err(|refused| Failed::refused(&held.flow, refused))?;
             stamp(&mut held.work, before, Some(&Acted::by(by.clone())));
@@ -3127,7 +3125,7 @@ impl Driver {
             .and_then(|policy| policy.warm.as_ref())
             .map(|warm| warm.life_ms);
         match (life, self.works.get(&work)) {
-            (Some(life), Some(held)) => cache::misses_of(&held.line_of(), &held.work, life, runs),
+            (Some(life), Some(held)) => cache::misses_of(&held.line_of(), &held.work, &held.tally, life, runs),
             _ => Vec::new(),
         }
     }
@@ -3139,7 +3137,7 @@ impl Driver {
             .and_then(|policy| policy.warm.as_ref())
             .map(|warm| warm.life_ms);
         match (life, self.works.get(&work)) {
-            (Some(life), Some(held)) => cache::misses_by(&held.line_of(), &held.work, life),
+            (Some(life), Some(held)) => cache::misses(&held.line_of(), &held.work, &held.tally, life),
             _ => Vec::new(),
         }
     }
@@ -5221,24 +5219,7 @@ impl Held {
     /// its model by the name the policy gives it. The policy is set only as the driver opens, so the names it gives do
     /// not change under a tally.
     fn tally_up(&mut self, policy: Option<&Policy>) {
-        let (flow, on, work) = (&*self.flow, &self.on, &self.work);
-        let version = match on {
-            On::Installed { version, .. } | On::Earlier { version, .. } => Some(version.as_str()),
-            On::NotKept { .. } => None,
-        };
-        let by = (version, work.readings.len());
-        let now = |cell: &CellId| cell_now(flow, on, cell);
-        match on {
-            On::Installed { .. } => {
-                let line_of = |cell: &CellId| (flow.cells.iter()).find(|c| c.id == *cell).and_then(|c| c.line.clone());
-                self.tally.catch_up(by, work, &line_of, &now, model_of(policy));
-            }
-            On::Earlier { outline, .. } => {
-                let line_of = |cell: &CellId| outline.cell(cell).and_then(|c| c.line.clone());
-                self.tally.catch_up(by, work, &line_of, &now, model_of(policy));
-            }
-            On::NotKept { .. } => self.tally.catch_up(by, work, &|_| None, &|_| None, model_of(policy)),
-        }
+        tally_up(&mut self.tally, &self.flow, &self.on, &self.work, policy);
     }
 
     /// Works out again how the work stands, its rounds as the waits every work shares read them, the sessions it keeps
@@ -5269,7 +5250,8 @@ impl Held {
         self.warm = match policy {
             Some(policy) if self.standing == Standing::Going => {
                 let spent = self.tally.totals().0;
-                warm::of_records(&self.flow, self.head.number, &self.work, &self.item, policy, spent)
+                let work = (&self.work, &self.tally);
+                warm::of_records(&self.flow, self.head.number, work, &self.item, policy, spent)
             }
             _ => Vec::new(),
         };
@@ -5396,17 +5378,13 @@ fn step(
         Event::Returned { run, .. } | Event::Failed { run, .. } => Some(*run),
         _ => None,
     };
-    let then = |flow: &Compiled, work: &Work| {
-        let mut events = sessions::follow(flow, number, work, item, policy);
-        events.extend(start(flow, work));
-        events.extend(ended.and_then(|run| paused_by_a_miss(flow, work, on, policy, run)));
-        events
-    };
+    let tally = &mut held.tally;
+    let mut then = |flow: &Compiled, work: &Work| follows(flow, work, (&mut *tally, on), number, item, policy, ended);
     let taken = Taken {
         at: now,
         launch: held.launch,
     };
-    let effects = match handle_then(&held.flow, &mut held.work, taken, event, room, gate, &then) {
+    let effects = match handle_then(&held.flow, &mut held.work, taken, event, room, gate, &mut then) {
         Ok(effects) => effects,
         // The deciding code goes round without end on the work's records: what was done to the work for this is let
         // go, the work is held at fault as the store keeps it, nothing more is decided of it, and the rest go on.
@@ -5588,6 +5566,7 @@ fn pause_unsaved_in(
 fn paused_by_a_miss(
     flow: &Compiled,
     work: &Work,
+    tally: &history::Tally,
     on: &On,
     policy: Option<&Policy>,
     run: decide::RunId,
@@ -5597,7 +5576,7 @@ fn paused_by_a_miss(
         let outline = on.outline()?;
         outline.cell(cell).and_then(|c| c.line.clone())
     };
-    let miss = cache::unexplained(&line_of, work, life, run)?;
+    let miss = cache::unexplained(&line_of, work, tally, life, run)?;
     let words = &flow.waits.paused;
     let text = if miss.fault() {
         &words.cache_miss_fault
@@ -5608,10 +5587,7 @@ fn paused_by_a_miss(
         text,
         &[("read", &miss.read.to_string()), ("held", &miss.held.to_string())],
     );
-    let began = (work.records.rounds.iter())
-        .filter(|round| round.run == run)
-        .map(|round| round.at)
-        .max()?;
+    let began = tally.last_began(run)?;
     let earlier = decide::pause(&work.records)
         .filter(|pause| pause.by == Pauser::Engine && pause.batch.is_none() && pause.at > began)
         .and_then(|pause| pause.why.as_deref());
@@ -5716,6 +5692,52 @@ fn as_recorded(_: &str, model: &str) -> String {
 /// The cell as the flow installed names it, of a cell as the version the work is on names it: through the renumberings
 /// since, for a work on an earlier version; none where the flow installed has no such cell, and for a work on no
 /// version kept.
+/// Catches the tally of a work's rounds up with its records ([`history::Tally`]), the work being on `on` and its flow
+/// `flow`: each round's line as the version the work is on tells it, its cell as it is on the flow installed, through
+/// the renumberings since for a work on an earlier version, and none for a work on no version kept, whose rounds are
+/// history of the flow's alone; its model by the name the policy gives it. The policy is set only as the driver opens,
+/// so the names it gives do not change under a tally. Called as a step reads the work, before the walk, and after it.
+fn tally_up(tally: &mut history::Tally, flow: &Compiled, on: &On, work: &Work, policy: Option<&Policy>) {
+    let version = match on {
+        On::Installed { version, .. } | On::Earlier { version, .. } => Some(version.as_str()),
+        On::NotKept { .. } => None,
+    };
+    let by = (version, work.readings.len());
+    let now = |cell: &CellId| cell_now(flow, on, cell);
+    match on {
+        On::Installed { .. } => {
+            let line_of = |cell: &CellId| (flow.cells.iter()).find(|c| c.id == *cell).and_then(|c| c.line.clone());
+            tally.catch_up(by, work, &line_of, &now, model_of(policy));
+        }
+        On::Earlier { outline, .. } => {
+            let line_of = |cell: &CellId| outline.cell(cell).and_then(|c| c.line.clone());
+            tally.catch_up(by, work, &line_of, &now, model_of(policy));
+        }
+        On::NotKept { .. } => tally.catch_up(by, work, &|_| None, &|_| None, model_of(policy)),
+    }
+}
+
+/// What follows from outside a work on the installed version as a step reads it, before the walk ([`engine::handle_then`]):
+/// the work's tally caught up with the work as the step grew it, then each new session its lines begin and the writes
+/// they call for ([`sessions::follow`]), the rounds to start ([`start`]), and, where the step ended a round of the run
+/// `ended`, the pause for a miss of its session's cache ([`paused_by_a_miss`]): each read through the tally, so that
+/// what a step reads does not grow with the work's history.
+pub(crate) fn follows(
+    flow: &Compiled,
+    work: &Work,
+    (tally, on): (&mut history::Tally, &On),
+    number: WorkNumber,
+    item: &Item,
+    policy: Option<&Policy>,
+    ended: Option<decide::RunId>,
+) -> Vec<Event> {
+    tally_up(tally, flow, on, work, policy);
+    let mut events = sessions::follow(flow, number, work, tally, item, policy);
+    events.extend(start(flow, work));
+    events.extend(ended.and_then(|run| paused_by_a_miss(flow, work, tally, on, policy, run)));
+    events
+}
+
 fn cell_now(flow: &Compiled, on: &On, cell: &CellId) -> Option<CellId> {
     match on {
         On::Installed { .. } => Some(cell.clone()),
@@ -6360,6 +6382,134 @@ mod tests {
         assert_ne!(driver.suites(next), given, "the merge of another work is in them");
         assert_eq!(driver.suites(next), driver.suites(next));
         assert_eq!(worked_out(), 1, "worked out once for the new merge, not for each ask");
+    }
+
+    /// The flow of [`flow`] whose writer the owner's request runs, and whose merge ends no work: a flow that never ends,
+    /// as a project's architect's.
+    fn endless() -> Compiled {
+        let text = r#"
+            name = "endless"
+            order = ["write", "merge"]
+            [limits]
+            runs = 2
+            returns = 2
+            calls = 3
+        "#;
+        let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
+                     watches = [\"request\"]\noutputs = [\"text\"]\n[kinds]\nrequest = \"last_and_latest\"\n";
+        let merge =
+            "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\noutputs = [\"merged\"]\n";
+        let act =
+            include_str!("../../../flow/agents/acts/merge.toml").replacen("ends_work = true", "ends_work = false", 1);
+        let source = Source {
+            flow: text.to_string(),
+            cells: [("write", write), ("merge", merge)]
+                .iter()
+                .map(|(id, text)| (id.to_string(), text.to_string()))
+                .collect(),
+            files: test_support::texts(&[
+                (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+                (&flow::act_file("merge"), act.as_str()),
+                ("lines/main.toml", ""),
+                ("blocks/text.toml", ""),
+                ("blocks/merged.toml", "shown = true\n"),
+                ("blocks/request.toml", "from = \"owner\"\n"),
+            ]),
+        };
+        let has = Has {
+            acts: ["merge".to_string()].into(),
+            ..Has::default()
+        };
+        let endless = compile(&source, &has).expect("the definition compiles");
+        assert!(endless.flow.ending().is_empty(), "no cell of it ends a work");
+        endless
+    }
+
+    /// How many entries the tally of a work of [`endless`] read through each whole step, as the step reads the work
+    /// before the walk, keeps it and works it out after, of one more request of the owner's, the writer's round it runs
+    /// and the merge's after it, once the work has handled `before` of them. Its sessions are kept warm, so that the
+    /// sessions it keeps warm are worked out at each step too, and a round that ends is looked at for a miss of its
+    /// session's cache.
+    fn read_by_one_more(before: usize) -> usize {
+        let dir = tempfile::tempdir().expect("a directory for the store");
+        let store = Store::open(dir.path().join("store.db")).expect("the store opens");
+        let mut now = Time(1_800_000_000_000);
+        let policy = Policy {
+            samples: 1,
+            program: "claude".to_string(),
+            model_of: Box::new(|_, model| model.to_string()),
+            compact_at: Box::new(|_, _| None),
+            model: Box::new(|_, _| Some("opus".to_string())),
+            changed: None,
+            warm: Some(Warm {
+                life_ms: 3_600_000,
+                after_ms: 3_300_000,
+                unmeasured_pings: 2,
+                shape: prices::Shape {
+                    written: 2.0,
+                    output: Some(5.0),
+                    read_most: 0.1,
+                },
+                budget: None,
+            }),
+        };
+        let (mut driver, _) = Driver::open(
+            Box::new(store),
+            vec![endless(), deliver()],
+            [("small".to_string(), 1)].into(),
+            Some(policy),
+            ToolWords::default(),
+            now,
+            Launch::new("test"),
+        )
+        .expect("the driver opens");
+        let home = home(&mut driver, &mut now);
+        now.0 += 1_000;
+        let new = NewItem {
+            title: "Endless".to_string(),
+            level: "1".to_string(),
+            project: "small".to_string(),
+            flow: "endless".to_string(),
+            under: vec![home],
+            ..NewItem::default()
+        };
+        let (_, work, _, _) = driver.add(now, new, &work::Actor::Owner).expect("the item is added");
+        (driver.happened(now, work, Event::Resumed)).expect("the work is let on");
+        let one_more = |driver: &mut Driver, now: &mut Time| {
+            now.0 += 1_000;
+            let request = Event::Wrote {
+                block: BlockId::from("request"),
+                by: decide::Outsider::Person,
+                content: "Write it.".to_string(),
+                matters: true,
+                value: None,
+            };
+            (driver.happened(*now, work, request)).expect("the request is taken");
+            hands_in(driver, now, work, "text");
+            hands_in(driver, now, work, "merged");
+        };
+        for _ in 0..before {
+            one_more(&mut driver, &mut now);
+        }
+        let read = history::TALLY_READ.with(std::cell::Cell::get);
+        one_more(&mut driver, &mut now);
+        history::TALLY_READ.with(std::cell::Cell::get) - read
+    }
+
+    // One more request of the owner's, the writer's round it runs and the merge's after it, read through whole steps:
+    // what each step reads before the walk, its new sessions, the sessions it keeps warm and the miss of a round that
+    // ended, comes from the work's tally, caught up inside the step and after it, which reads as many entries of a long
+    // history as of a short one. Fails where the tally starts over at a step, as where a step's moment came after a
+    // catch-up inside it, or where a reading inside a step reads every round of the work.
+    #[test]
+    fn a_step_reads_as_many_entries_of_the_tally_of_a_long_history_as_of_a_short_one() {
+        let short = read_by_one_more(2);
+        assert!(short > 0, "the steps read the tally");
+        assert_eq!(
+            read_by_one_more(6),
+            short,
+            "entries read after six requests and after two"
+        );
     }
 
     /// A driver on a store of its own file, with two works added and let on, and the directory the file is in, which

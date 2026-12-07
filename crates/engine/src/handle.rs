@@ -65,12 +65,14 @@ pub fn handle_held(
     room: Room,
     hold: impl Into<Hold>,
 ) -> Result<Vec<Effect>, Refused> {
-    handle_then(flow, work, now, event, room, hold, &|_, _| Vec::new())
+    handle_then(flow, work, now, event, room, hold, &mut |_, _| Vec::new())
 }
 
 /// Takes one thing that happened to the work as [`handle_held`] does, and then, before the deciding code is asked what
 /// follows, what `then` says follows from it: what someone who writes from outside the work, reading the work as it
-/// now is, adds in the same moment, so that the walk decides with it.
+/// now is, adds in the same moment, so that the walk decides with it. `then` is called once, and may keep what it read
+/// of the work, as the driver keeps what it reads of a work's rounds. The step's moment is recorded before `then` reads
+/// the work, where the step added an entry by then, so that every entry it reads has its time.
 pub fn handle_then(
     flow: &Compiled,
     work: &mut Work,
@@ -78,7 +80,7 @@ pub fn handle_then(
     event: Event,
     room: Room,
     hold: impl Into<Hold>,
-    then: &dyn Fn(&Compiled, &Work) -> Vec<Event>,
+    then: &mut dyn FnMut(&Compiled, &Work) -> Vec<Event>,
 ) -> Result<Vec<Effect>, Refused> {
     let hold: Hold = hold.into();
     let taken = now;
@@ -132,6 +134,13 @@ pub fn handle_then(
             finish(flow, work, run, &log, dealt_with, writes, &mut effects);
         }
     }
+    // Everything added for this thing that happened is added in one moment, which begins at its first entry: recorded
+    // now where something was added, so that what reads the work below, `then` first, reads the time of each entry.
+    let mut moment = false;
+    if work.tick() > from {
+        work.moments.push(Moment::of(from, taken));
+        moment = true;
+    }
     for event in then(flow, work) {
         take(flow, work, now, event, &mut effects)?;
     }
@@ -157,8 +166,8 @@ pub fn handle_then(
     if !releasing && let Some(end) = release(end, work) {
         effects.push(Effect::Release { end });
     }
-    // Everything added for this thing that happened was added now.
-    if work.tick() > from {
+    // Where only what followed added something, the moment is recorded now.
+    if !moment && work.tick() > from {
         work.moments.push(Moment::of(from, taken));
     }
     Ok(effects)

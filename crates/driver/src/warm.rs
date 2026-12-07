@@ -56,6 +56,7 @@ use store::{Item, WorkNumber};
 use work::{Time, Work};
 
 use crate::accounts::Accounts;
+use crate::history::Tally;
 use crate::sessions::{self, Policy, Warm};
 
 /// How long after a ping that failed the next is tried, in milliseconds, while the cache still keeps the session: a
@@ -92,7 +93,9 @@ pub fn kept(
     accounts: &Accounts,
     now: Time,
 ) -> Vec<Kept> {
-    let kept = of_records(flow, number, work, item, policy, crate::history::totals(work).0);
+    // Whoever reads one work beside the driver reads its rounds whole.
+    let tally = Tally::of_installed(flow, work);
+    let kept = of_records(flow, number, (work, &tally), item, policy, tally.totals().0);
     as_of(&kept, keep_warm, accounts, now).cloned().collect()
 }
 
@@ -104,11 +107,12 @@ pub fn kept(
 /// session at its next round; and none past as many pings as a wait is worth. The driver keeps what this gives for
 /// each work, worked out again as the work grows or its item changes, so that a wake does not go through every work's
 /// sessions again. `spent` is what the work has spent in all, its pings and forks with its rounds, in millionths of a
-/// dollar ([`crate::history::Tally::totals`]).
+/// dollar ([`crate::history::Tally::totals`]); `tally` is the work's tally, caught up with it, which its sessions are read
+/// through.
 pub fn of_records(
     flow: &Compiled,
     number: WorkNumber,
-    work: &Work,
+    (work, tally): (&Work, &Tally),
     item: &Item,
     policy: &Policy,
     spent: f64,
@@ -130,7 +134,7 @@ pub fn of_records(
     (lines(flow))
         .filter(|line| back.contains(*line))
         .filter(|line| !line_busy(flow, work, line))
-        .filter_map(|line| next(flow, number, work, item, line, policy))
+        .filter_map(|line| next(flow, number, (work, tally), item, line, policy))
         .collect()
 }
 
@@ -208,10 +212,17 @@ fn over_budget(work: &Work, warm: &Warm, spent: f64) -> bool {
 /// How a line's session stands for keeping it warm: the session, when its next ping is due, whether or not that time
 /// has come, when the cache lets the session go, and the account its last call ran under; none where it is not to be
 /// kept warm.
-fn next(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, line: &str, policy: &Policy) -> Option<Kept> {
+fn next(
+    flow: &Compiled,
+    number: WorkNumber,
+    (work, tally): (&Work, &Tally),
+    item: &Item,
+    line: &str,
+    policy: &Policy,
+) -> Option<Kept> {
     let warm = policy.warm.as_ref()?;
     let on_line = |run: RunId| line_of_run(flow, work, run) == Some(line);
-    let session = work::sessions::number_at(work, line, work.tick());
+    let session = tally.number_at(line, work.tick());
     // The session's latest round that called the model, by the place it ended. A round whose cost is not known may
     // have called it, and its session is kept warm.
     let r = &work.records;
@@ -252,7 +263,7 @@ fn next(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, line: &st
         return None;
     }
     // The line is not to begin a new session at its next round, which holds nothing of this one.
-    if sessions::due(flow, number, work, item, line, policy).is_some() {
+    if sessions::due(flow, number, work, tally, item, line, policy).is_some() {
         return None;
     }
     let read = pings.iter().filter(|p| p.failed.is_none()).map(|p| p.at).max();
