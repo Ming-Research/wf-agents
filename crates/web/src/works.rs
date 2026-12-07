@@ -3020,18 +3020,18 @@ impl State {
 /// ([`driver::history::Tally`]), not from every run: what it spent, with its keep-warm pings and its forks apart, its
 /// first round's begin, and its rounds given a return sent back.
 #[derive(Debug, PartialEq, Eq)]
-struct WholeLife {
-    spent: Spent,
+pub(crate) struct WholeLife {
+    pub(crate) spent: Spent,
     pinged: Spent,
     forked: Spent,
-    from: Option<u64>,
+    pub(crate) from: Option<u64>,
     sent_back: usize,
 }
 
 impl WholeLife {
     /// The work's whole life as the tally kept it; refused, in the words the work's page refuses its runs with, where
     /// the tally found an entry the page could not read them by.
-    fn of(tally: &Tally, work: &Work) -> Result<WholeLife, Broken> {
+    pub(crate) fn of(tally: &Tally, work: &Work) -> Result<WholeLife, Broken> {
         let (took, working_ms) = tally.took().map_err(|fault| Broken(fault.to_string()))?;
         Ok(WholeLife {
             spent: Spent::in_all(&took.rounds, working_ms)
@@ -4568,7 +4568,7 @@ fn version_at(blocks: &Versions, block: &BlockId, at: Seq) -> Result<usize, Brok
 thread_local! {
     /// How many times a read passed over the records of every run of a work ([`of_runs`]) or every call beside its
     /// rounds ([`beside_rounds`]) on this thread: what a test of a read that must not pass over the whole work counts.
-    static WHOLE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static WHOLE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Counts a pass over the records of every run of a work, or every call beside its rounds ([`WHOLE_READS`]).
@@ -4585,9 +4585,10 @@ fn count_whole_read() {}
 thread_local! {
     /// How many entries of a work's records a reading of a part of its history or of one run visited on this thread: the
     /// steps a part is read back over ([`part_back_from_the_cut`]) or every step placed ([`part_of_every_step`]), and
-    /// what its runs read in detail ([`of_runs`], [`in_detail`], [`begun_by`]): what a test of a part, or of one run,
-    /// counts.
-    static DETAIL_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// what its runs read in detail ([`of_runs`], [`in_detail`], [`begun_by`]), and what the System view's part of a
+    /// work reads of what changed since its part before (`crate::system`): what a test of a part, of one run, or of the
+    /// System view's part counts.
+    pub(crate) static DETAIL_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many versions a reading of one run looked through on this thread to find those the run wrote ([`RunPage`]):
     /// every version of each block it can have written ([`can_have_written`]), what the tests of a run's page count.
     static VERSIONS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -4605,13 +4606,13 @@ fn count_versions_read(_: usize) {}
 
 /// Counts entries a reading of some of a work's runs in detail visited ([`DETAIL_READ`]).
 #[cfg(test)]
-fn count_detail_read(entries: usize) {
+pub(crate) fn count_detail_read(entries: usize) {
     DETAIL_READ.with(|read| read.set(read.get() + entries));
 }
 
 /// Counts nothing outside the tests.
 #[cfg(not(test))]
-fn count_detail_read(_: usize) {}
+pub(crate) fn count_detail_read(_: usize) {}
 
 /// The rounds that missed their session's prompt cache of these runs of a work, each given with how many rounds it has.
 type MissesOf<'d> = dyn Fn(&[(RunId, usize)]) -> Vec<driver::cache::Miss> + 'd;
@@ -5711,6 +5712,27 @@ pub(crate) fn runs(kept: Kept<'_>, tally: &Tally) -> Result<Vec<Run>, Broken> {
             let run = (of.remove(&started.run))
                 .ok_or_else(|| Broken(format!("the records of run {} were not read", started.run.0)))?;
             run_of(kept, started, run)
+        })
+        .collect()
+}
+
+/// The runs of these names that started, each as [`runs`] gives it, in the order of their first starts: what a reading
+/// of some of the work's runs reads, each run's entries found where the driver keeps them ([`of_runs`]), and no other
+/// run's.
+pub(crate) fn runs_in(kept: Kept<'_>, tally: &Tally, names: &BTreeSet<RunId>) -> Result<Vec<Run>, Broken> {
+    let records = &kept.work.records;
+    let detail = tally.detail();
+    let mut started: Vec<(usize, RunId)> = (names.iter())
+        .filter_map(|run| detail.started.get(run).map(|&start| (start, *run)))
+        .collect();
+    started.sort_unstable();
+    let named: BTreeSet<RunId> = started.iter().map(|(_, run)| *run).collect();
+    let mut of = of_runs(kept.work, tally, &named);
+    (started.iter())
+        .map(|&(start, run)| {
+            let read =
+                (of.remove(&run)).ok_or_else(|| Broken(format!("the records of run {} were not read", run.0)))?;
+            run_of(kept, &records.started[start], read)
         })
         .collect()
 }

@@ -224,22 +224,19 @@ pub fn ran_since(work: &Work, tally: &Tally, model: &dyn Fn(RunId) -> bool, now:
     since_reading(work, tally, model, now, since).0
 }
 
-/// What ran from `since` on ([`ran_since`]), and what the engine held back for the host that ended at or after it, as
-/// [`held_waits`] gives it.
+/// The rounds, each by its run and its number, and the calls that reach into the stretch of the work's time from `since`
+/// on: those that began or ended at the first place of the work at or after `since` or later, found by halving the
+/// lists of rounds, returns, calls and results, and those still under way, as the driver keeps them (`tally`). None
+/// where the records' lists are not in the order of their places ([`decide::Records::orderly`]) or their moments not in
+/// the order of their times ([`Tally::ordered`]): such lists are not found by halving. Every reader of a stretch from a
+/// time on reads through this, and so shares its guard.
 #[allow(clippy::type_complexity)]
-fn since_reading(
-    work: &Work,
-    tally: &Tally,
-    model: &dyn Fn(RunId) -> bool,
-    now: Time,
-    since: Time,
-) -> (Vec<Stretch>, Vec<(Time, Time, Went)>) {
+pub fn reaching(work: &Work, tally: &Tally, since: Time) -> Option<(BTreeSet<(RunId, usize)>, BTreeSet<HaltId>)> {
     let r = &work.records;
+    if !(tally.ordered() && r.orderly()) {
+        return None;
+    }
     let kept = tally.ran();
-    let end_of = |at: Option<Seq>| match at {
-        Some(at) => work.time_of(at),
-        None => Some(now),
-    };
     // The first place at or after `since`: every place after it came at or after `since`, and every place before it
     // came before, as the moments keep the order of their times.
     let first = work.moments.partition_point(|m| m.at < since);
@@ -269,9 +266,37 @@ fn since_reading(
         count_read(r.done.len() - done);
         calls.extend(r.done[done..].iter().map(|done| done.halt));
     }
-    count_read(kept.open_rounds.len() + kept.open_calls.len() + kept.held_waiting.len());
+    count_read(kept.open_rounds.len() + kept.open_calls.len());
     rounds.extend(kept.open_rounds.iter().copied());
     calls.extend(kept.open_calls.iter().copied());
+    Some((rounds, calls))
+}
+
+/// What ran from `since` on ([`ran_since`]), and what the engine held back for the host that ended at or after it, as
+/// [`held_waits`] gives it. Of records that cannot be read from a time on ([`reaching`]), both are read whole, and what
+/// ended before `since` is left out.
+#[allow(clippy::type_complexity)]
+fn since_reading(
+    work: &Work,
+    tally: &Tally,
+    model: &dyn Fn(RunId) -> bool,
+    now: Time,
+    since: Time,
+) -> (Vec<Stretch>, Vec<(Time, Time, Went)>) {
+    let Some((rounds, calls)) = reaching(work, tally, since) else {
+        let mut ran = ran(work, model, now);
+        ran.retain(|stretch| stretch.until >= since);
+        let mut held = held_waits(work, now);
+        held.retain(|(_, until, _)| *until >= since);
+        held.sort();
+        return (ran, held);
+    };
+    let kept = tally.ran();
+    let end_of = |at: Option<Seq>| match at {
+        Some(at) => work.time_of(at),
+        None => Some(now),
+    };
+    count_read(kept.held_waiting.len());
     let mut ran = Vec::new();
     for &(run, number) in &rounds {
         let (Some(began), ended) = (tally.began_at(run, number), tally.returned_at(run, number)) else {
@@ -2856,6 +2881,61 @@ mod tests {
         assert_eq!(
             (ran, read.1),
             whole_since(super::ran(&open, &model, now), held_waits(&open, now), since)
+        );
+    }
+
+    // Records whose lists are out of the order of their places, their moments in order, are read whole from a time on,
+    // by every reader that reads from a time on: halved, the round of run 1, which began and came back after the time but
+    // is listed before the round of run 2, which ended before it, would be left out. Fails where a reading from a time
+    // on halves lists that are not in order.
+    #[test]
+    fn records_out_of_the_order_of_their_places_are_read_whole_from_a_time_on() {
+        use decide::{Returned, Round, Started};
+
+        let mut work = Work::default();
+        for place in 1..=10 {
+            work.moments.push(work::Moment {
+                from: Seq(place),
+                at: Time(1_000 * place),
+                launch: None,
+            });
+        }
+        for (run, started) in [(1, 1), (2, 2)] {
+            work.records.started.push(Started {
+                run: RunId(run),
+                cell: "write".into(),
+                at: Seq(started),
+                because: Vec::new(),
+                basis: Default::default(),
+            });
+            work.given.insert((RunId(run), 1), work::Given::Task);
+            work.spent.insert((RunId(run), 1), Spent::NOTHING);
+        }
+        for (run, began, returned) in [(1, 8, 9), (2, 3, 4)] {
+            work.records.rounds.push(Round {
+                run: RunId(run),
+                at: Seq(began),
+            });
+            work.records.returned.push(Returned {
+                run: RunId(run),
+                at: Seq(returned),
+                calls_line: None,
+            });
+        }
+        assert!(!work.records.orderly());
+        let tally = tally_of(&work);
+        let model = |_: RunId| true;
+        let (now, since) = (Time(20_000), Time(5_000));
+        let read = since_reading(&work, &tally, &model, now, since);
+        let whole = whole_since(super::ran(&work, &model, now), held_waits(&work, now), since);
+        assert_eq!(read, whole);
+        assert_eq!(
+            ran_since(&work, &tally, &model, now, since),
+            [Stretch {
+                from: Time(8_000),
+                until: Time(9_000),
+                went: Went::Model,
+            }]
         );
     }
 
