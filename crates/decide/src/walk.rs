@@ -1112,7 +1112,7 @@ fn guard_abandons_in(flow: &Flow, ix: &Indexed<'_>, run: RunId) -> bool {
     let since = |r: &Returned| let_on.is_none_or(|at| r.at > at);
     // The row of failed rounds from the latest back, since the latest own letting on: stopped by the guard last, and
     // stopped so before, whatever failed between.
-    let mut row = (ix.returns_back(run)).take_while(|r| since(*r) && r.ended != Ending::CameBack);
+    let mut row = (ix.returns_back(run)).take_while(|r| since(r) && r.ended != Ending::CameBack);
     let guarded_again = row.next().is_some_and(|last| last.ended == Ending::Guarded)
         && row.any(|before| before.ended == Ending::Guarded);
     if !guarded_again {
