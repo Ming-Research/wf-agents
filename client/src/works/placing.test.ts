@@ -20,7 +20,8 @@ import type {
 } from '../works-api';
 import { keyed, outlineOf } from '../testing';
 import { FLOW, fixtureWork } from './fixtures';
-import { type HistoryRow, LAST_FIRST, orderWorks, placeSteps, runState, sessionsBegun, standingRun } from './placing';
+import { sessionsBegun } from './pages';
+import { type HistoryRow, LAST_FIRST, orderWorks, placeSteps, runState, standingRun } from './placing';
 import { partsText } from './words';
 
 /// The outline of the fixtures' flow, as a work on its version is given it.

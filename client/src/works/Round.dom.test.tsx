@@ -20,6 +20,7 @@ import {
   fixtureVersion,
   fixtureWork,
 } from './fixtures';
+import { runPageOf } from './pages';
 import { type Source, SourceContext } from './source';
 import { WorkScreen } from './WorkView';
 
@@ -84,9 +85,11 @@ function drawWork(page: WorkPage, source: Source): HTMLElement {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
+  // Each run is read whole from the page drawn, as the engine would give it, where the source reads none itself.
+  const reading: Source = { loadRun: async (_work, run) => runPageOf(page, run), ...source };
   act(() =>
     root.render(
-      <SourceContext.Provider value={source}>
+      <SourceContext.Provider value={reading}>
         <WorkScreen page={page} onActed={() => undefined} />
       </SourceContext.Provider>,
     ),
@@ -359,5 +362,26 @@ describe('what a work used', () => {
       'output_tokens',
       'cached_tokens / (input_tokens + cache_written_tokens + cached_tokens)',
     ]);
+  });
+});
+
+describe("a run's Step", () => {
+  // The Step reads the run it shows whole from the engine, once for a run that ended, and draws the sessions and the
+  // versions that read gives, not what the work's page holds of the run. Fails where the Step draws the run from the
+  // work's page, or reads it again for nothing.
+  it('draws the run it shows as the engine gives it whole', async () => {
+    const page = fixtureWork(41);
+    const asked: number[] = [];
+    const loadRun = async (_work: number, run: number) => {
+      asked.push(run);
+      const whole = runPageOf(page, run);
+      const session = { kind: 'session' as const, at: 999, time: whole.run.time, line: 'line-of-the-engine', why: { kind: 'owner' as const } };
+      return { ...whole, sessions: [session] };
+    };
+    const panel = await runPanel(page, 0, sourceOf({ loadRun }));
+    // Each run shown is read once: the run the window showed before the row was chosen, if any, and the one chosen.
+    expect(asked.length).toBeGreaterThan(0);
+    expect(new Set(asked).size).toBe(asked.length);
+    expect(panel.querySelector('.drawer-body')?.textContent).toContain('line-of-the-engine');
   });
 });

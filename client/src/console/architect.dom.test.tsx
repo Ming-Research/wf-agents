@@ -293,6 +293,8 @@ describe("the window of a project's root, whose card names the parts of every wo
     const open = el.querySelector('[data-run="7"] .status-line button.link') as HTMLButtonElement;
     expect(open.title).toBe(PART_WORDS.open);
     await act(async () => open.click());
+    // The run is read whole from the engine as the Step tab shows it.
+    for (let i = 0; i < 4; i += 1) await act(async () => undefined);
     expect(words(el.querySelector('[role="tab"][aria-selected="true"]'))).toBe('Step');
     expect(el.querySelector('.cw-body')).toBeNull();
     // The run that ended, not the one under way the Step tab shows by itself.

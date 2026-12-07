@@ -24,6 +24,7 @@ import {
   fixtureWork,
 } from './fixtures';
 import { pauseDiffers } from './marks';
+import { runPageOf } from './pages';
 import { placeSteps } from './placing';
 import { type Source, SourceContext, readerOf } from './source';
 import { CHOSEN_SECTION, NOT_KEPT, RESULT_NOT_KEPT, clock, dollars, duration, ranLast, runTook } from './words';
@@ -84,6 +85,8 @@ function fixtureSource(over: Partial<Source> = {}): TestSource {
       return fixtureWork(n);
     },
     loadVersion: async (n, block, number) => fixtureVersion(n, block, number),
+    // One run in full, out of the work this source gives, as the engine would give it.
+    loadRun: async (n, run) => runPageOf(over.loadWork === undefined ? fixtureWork(n) : await over.loadWork(n), run),
     loadRound: async (n, run, round) => {
       s.reads.round += 1;
       return fixtureRound(n, run, round);

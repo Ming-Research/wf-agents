@@ -316,6 +316,26 @@ async fn a_part_of_a_works_history_is_read_by_its_own_route() {
     assert_eq!(refused(router, "/api/v1/works/9/steps").await.0, StatusCode::NOT_FOUND);
 }
 
+// One run is read whole by its own route, whatever its age: the run as the work's page gives it, with the sessions it
+// began and the versions it wrote, none of either here; a run the work has not, or a work there is none of, is refused.
+// Fails where the route gives the run otherwise than the page does.
+#[tokio::test(start_paused = true)]
+async fn a_run_is_read_whole_by_its_own_route() {
+    let running = running();
+    let router = &running.router;
+    greeted(router).await;
+    let page = get_json(router, "/api/v1/works/2").await;
+    let mut run = (page["steps"].as_array().unwrap().iter())
+        .find(|step| step["kind"] == json!("run") && step["run"] == json!(1))
+        .unwrap()
+        .clone();
+    run.as_object_mut().unwrap().remove("kind");
+    let read = get_json(router, "/api/v1/works/2/runs/1").await;
+    assert_eq!(read, json!({ "run": run, "sessions": [], "blocks": [] }));
+    assert_eq!(refused(router, "/api/v1/works/2/runs/9").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(refused(router, "/api/v1/works/9/runs/1").await.0, StatusCode::NOT_FOUND);
+}
+
 // A block's versions are read a page at a time by a route of their own: the versions that hold something, as the work's
 // page gives them where the block is short, none before the first, and a page of one; a request that cannot be read, a
 // page larger than a page holds, a block the work does not have, or a work there is none of, is refused, and so is a page
