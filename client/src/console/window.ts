@@ -117,8 +117,9 @@ export function afterWords(
 
 /// Which sections of the Item tab start folded as the window opens an item, though the owner has not folded them: a
 /// section of the card by its title, the talk with the architect, and the owner's words to the cells with their
-/// answers.
-export type Shut = { section: (title: string) => boolean; talk: boolean; agents: boolean };
+/// answers; and whether any section that holds nothing new starts folded (`anyFolded`), which a section of the card
+/// that draws several data reads of all of them.
+export type Shut = { section: (title: string) => boolean; talk: boolean; agents: boolean; anyFolded: boolean };
 
 /// Where something in the item is new in its card or a message of it is unread, and nothing in it waits on the owner,
 /// each section that holds nothing of that, so that it stands near the top; else none, so that no question to answer is
@@ -129,6 +130,7 @@ export function shutAtFirst(news: readonly Region[], unread: readonly Region[], 
     section: (title) => folds && !sectionIsNew(news, title),
     talk: folds && !unread.some((r) => r.kind === 'talk'),
     agents: folds && !unread.some((r) => r.kind === 'reply'),
+    anyFolded: folds,
   };
 }
 

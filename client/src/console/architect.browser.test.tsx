@@ -198,6 +198,63 @@ function inView(el: HTMLElement): boolean {
   return at.top >= view.top - 1 && at.bottom <= view.bottom + 1;
 }
 
+describe("the section Policy, as the browser lays it out", () => {
+  // The draft that waits for the owner stands in a frame inside Policy, and the line of it that is not in the policy in
+  // force stands on the ground of what is new, inside the frame and as wide as the frame's text with its margin, as a
+  // changed passage of a new section is. Fails where the lit line runs out of the frame, or stands on no ground.
+  it('lights the line of the draft that is not in the policy on the ground of what is new, inside its frame', async () => {
+    const { item, page } = architectPage(Date.now(), true);
+    const el = draw({ ...item, work: page.summary }, page);
+    await expect.poll(() => el.querySelector('.cw-section-frame .cw-md [data-edit]')).not.toBeNull();
+    const frame = el.querySelector('.cw-section-frame') as HTMLElement;
+    const lit = frame.querySelector('.cw-md [data-edit]') as HTMLElement;
+    expect(lit.textContent).toBe('The flow chart comes next.');
+    const ground = getComputedStyle(document.documentElement).getPropertyValue('--new-ground').trim();
+    const probe = document.createElement('div');
+    probe.style.background = ground;
+    document.body.append(probe);
+    const expected = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    expect(getComputedStyle(lit).backgroundColor).toBe(expected);
+    const [outer, inner] = [box(frame), box(lit)];
+    expect(inner.left).toBeGreaterThanOrEqual(outer.left);
+    expect(inner.right).toBeLessThanOrEqual(outer.right);
+    // The lines the policy holds are not lit.
+    expect(frame.querySelectorAll('.cw-md [data-edit]')).toHaveLength(1);
+  });
+});
+
+describe("the section Policy new to the owner, as the browser lays it out", () => {
+  // The owner follows the root and the draft is new to them, as it is while a draft waits: only what changed is lit.
+  // The section's body stands on the window's own ground, the frame of the draft too, and the draft's line that is not
+  // in the policy stands on the ground of what is new; the policy in force, which the owner read, stands on none. Fails
+  // where the whole section is drawn on the ground of what is new, so that the changed line cannot be told apart.
+  it('lights only the line of the new draft that is not in the policy, not the whole section', async () => {
+    const { item, page } = architectPage(Date.now(), true);
+    const summary = {
+      ...page.summary,
+      followed: true,
+      news: [{ kind: 'section' as const, block: 'policy_draft', read: null }],
+    };
+    const el = draw({ ...item, work: summary }, { ...page, summary });
+    await expect.poll(() => el.querySelector('.cw-section-frame .cw-md [data-edit]')).not.toBeNull();
+    const probe = document.createElement('div');
+    probe.style.background = getComputedStyle(document.documentElement).getPropertyValue('--new-ground').trim();
+    document.body.append(probe);
+    const ground = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    const none = 'rgba(0, 0, 0, 0)';
+    const frame = el.querySelector('.cw-section-frame') as HTMLElement;
+    const body = frame.closest('.cw-fold-body') as HTMLElement;
+    expect(getComputedStyle(body).backgroundColor).toBe(none);
+    expect(getComputedStyle(frame).backgroundColor).toBe(none);
+    const lit = [...frame.querySelectorAll<HTMLElement>('.cw-md [data-edit]')];
+    expect(lit.map((l) => l.textContent)).toEqual(['The flow chart comes next.']);
+    expect(getComputedStyle(lit[0]).backgroundColor).toBe(ground);
+    expect(body.querySelectorAll('.cw-md [data-edit]')).toHaveLength(1);
+  });
+});
+
 describe("P1's words read a page at a time, as the browser lays them out", () => {
   it('draws the page before the oldest message above it at a press, the message the owner read standing where it stood', async () => {
     const el = drawWords();

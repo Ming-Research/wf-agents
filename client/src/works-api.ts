@@ -57,7 +57,7 @@
 //   page reads again what it shows.
 
 import { read } from './api';
-import type { Flow, GivenBlock, Read, SentPiece, Watch } from './api';
+import type { CardShown, Flow, GivenBlock, Read, SentPiece, Watch } from './api';
 
 /// A person a recorded call was put to: only the owner, as the engine no longer puts a call to anyone else.
 export type Person = 'owner';
@@ -805,6 +805,9 @@ export interface Block {
   /// The cell whose runs wrote every version of it that holds something, where one cell alone did; none where the
   /// owner or the outside wrote one, or two cells did. Absent from made-up data, which gives every version to tell it.
   writer?: string | null;
+  /// How many lines its latest version that holds something has, as its file's `most_lines` counts them: what a folded
+  /// section of the card says of it. None where no version holds anything; absent from made-up data that says none.
+  lines?: number | null;
   versions: Version[];
 }
 
@@ -1065,9 +1068,24 @@ export interface Outline {
   /// Each line with its cells in the order of the walk.
   lines: { name: string; cells: string[] }[];
   groups: { name: string; blocks: string[] }[];
-  /// What the item's card shows, in its order, each by its name as the flow writes it: a datum, or a part the page
-  /// shows of every work, whose name begins with `@` (`cardEntries`); of a work on no version kept, its data alone.
-  card: string[];
+  /// What the item's card shows, in its order: a datum, or a part the page shows of every work, whose name begins with
+  /// `@`, each by its name as the flow writes it; or a section (`cardEntries`). Of a work on no version kept, its data
+  /// alone.
+  card: CardShown[];
+  /// What the owner's page says of each block whose file says it in the version (`[page]`), in place of the words it
+  /// says of every block, by the block's name. Absent from made-up data that says none.
+  page?: Record<string, BlockPage>;
+}
+
+/// What the owner's page says of a block in place of the words it says of every block, as the block's file writes it:
+/// of a run's write of it, the words and whether the write is big; the line of the version it shows in a section of the
+/// card, `{age}` how long ago it was written; the button of its earlier versions, `{n}` how many; and the title of the
+/// box that stands with it there, in which the owner writes to a cell. Each absent where the file says nothing of it.
+export interface BlockPage {
+  written?: { words: string; big: boolean };
+  version?: string;
+  earlier?: string;
+  box?: string;
 }
 
 /// A cell of the version a work runs on.
