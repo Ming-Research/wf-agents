@@ -6662,7 +6662,10 @@ mod tests {
         let (mut driver, work) = endless_work(&mut now);
         one_more(&mut driver, &mut now, work);
         let mut held = driver.works[&work].clone();
-        reload(driver.store.as_mut(), &mut held, None).expect("the work is read again");
+        assert!(
+            reload(driver.store.as_mut(), &mut held, None).is_ok(),
+            "the work is read again"
+        );
         let failed = held.rounds.failed();
         assert!(!failed.is_empty(), "the run guard stopped a round");
         for (run, number, back) in failed {
