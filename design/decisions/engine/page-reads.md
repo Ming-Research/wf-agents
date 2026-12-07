@@ -36,3 +36,19 @@ The engine works out a work's usage: its totals over the work's life, its time a
 ### decision the-system-views-long-lists-are-cut-by-the-engine
 The engine gives the System view's lists of merges, cancels, items added, rounds sent back or failed, costliest works and what went past its line, each cut to its first 50, with its count and sums.
 - replaced: Sending every list of the span whole, for the view to count and sum, was on main; the owner changed it, because the merges, cancels and items added grow with the project's life, and the architect's work never ends, and nothing read again and again may grow so.
+
+### decision a-works-summary-reads-its-whole-life-from-the-tally
+A work's summary reads what covers its whole life, what it spent, its rounds sent back and each cell's runs that finished, from what the driver keeps as the work's records grow, not from every run.
+- replaced: The summary working these out from every run, round and call beside the rounds at each change of the work was on main; the owner changed it, because the summary is read at every change, and the work of a project's root never ends (data: `research/summary-from-the-tally-measured.md`).
+
+### decision a-bar-of-a-work-that-never-ends-is-read-from-its-span
+The bar of a work that never ends reads what ran and what the engine held back for the host from the start of its span on, through what the driver keeps of the work as its records grow.
+- replaced: The bar reading every round, call, hold and moment of the work at each change of it was on main; the owner changed it, because the bar is read at every change, and the work of a project's root never ends (data: `research/reading-the-records-measured.md`).
+
+### decision a-part-of-a-works-history-reads-its-own-runs-from-the-tally
+A part of a work's history is read back from its cut over its steps; it and one run read their runs' rounds, calls, tries, fills and sessions as the driver keeps them, and number versions by halving.
+- replaced: Placing every step, and reading every round, call, try and fill of the work, for each part and each run, and counting a round's session and numbering a version over the whole work, was on main; the owner changed it, because these are read at each change, and a project's root never ends.
+
+### decision a-page-reads-the-versions-of-the-blocks-it-can-show-alone
+A page of a block's versions or of a cell's words reads that block's versions alone, and a run's page those of the blocks its finish wrote and of every block of answers, asked or not.
+- replaced: Reading the versions of every block of the work through a walk of its flow for each such page was on main; the owner changed it, because these pages are read at each change, and the versions of a work that never ends grow for as long as it runs.

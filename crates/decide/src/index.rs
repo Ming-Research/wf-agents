@@ -63,9 +63,10 @@ pub(crate) struct Index {
     /// The latest place of the records' entries.
     latest: Option<Seq>,
     /// Whether the records can be read as they stood before a place through this index ([`Indexed::before`]): each list
-    /// the index reads is in the order of its entries' places, each run finished after it started, and none returned
-    /// after it finished. The engine writes records so; records that are not are read before a place by a copy of
-    /// them.
+    /// the index reads, and each list of the steps a work's history is read back through (its cancels, reopens and
+    /// merges from outside), is in the order of its entries' places, each run finished after it started, and none
+    /// returned after it finished. The engine writes records so; records that are not are read before a place by a copy
+    /// of them.
     orderly: bool,
     /// Where the runs are, and what became of each.
     runs: Runs,
@@ -504,7 +505,10 @@ fn orderly(r: &Records, index: &Index) -> bool {
         && in_order(&r.questions, |e| e.at)
         && in_order(&r.answers, |e| e.at)
         && in_order(&r.let_go, |e| e.at)
-        && in_order(&r.pauses, |e| e.at);
+        && in_order(&r.pauses, |e| e.at)
+        && in_order(&r.cancels, |at| *at)
+        && in_order(&r.reopens, |at| *at)
+        && in_order(&r.outside_merges, |e| e.at);
     lists && (index.runs.runs.values()).all(|run| run_in_order(r, run))
 }
 

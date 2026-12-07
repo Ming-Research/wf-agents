@@ -3110,6 +3110,12 @@ impl Driver {
         outage::limits(self.rounds(), &self.answered)
     }
 
+    /// What the driver has worked out of the work's rounds as its records grew ([`history::Tally`]): what a reader gives
+    /// of the work's whole life without reading every round. None for a work the driver does not hold.
+    pub fn tally(&self, work: WorkNumber) -> Option<&history::Tally> {
+        self.works.get(&work).map(|held| &held.tally)
+    }
+
     /// What a work whose flow never ends spent over the 24 hours to `now`, against what it usually spends in 24 hours
     /// ([`history::Tally::lately`]): none for a work whose flow has a cell that ends it, which its budget holds instead
     /// (decision a-work-that-never-ends-is-held-to-no-budget), and for a work the driver does not hold. What it usually
@@ -4673,6 +4679,22 @@ impl Driver {
             // A work no flow decides now has ended: its blocks' versions are read from its records alone, as its view's.
             Some(_) => decide::versions(&kept.work.records),
             None => decide::ruled_versions(&kept.flow.flow, &kept.work.records),
+        })
+    }
+
+    /// The versions of these blocks of the work of this number, as [`Driver::versions_of`] gives them of every block,
+    /// read from these blocks alone: what a page that shows some of a work's blocks reads. None for a work the driver
+    /// does not hold.
+    pub fn versions_of_blocks(
+        &self,
+        number: WorkNumber,
+        blocks: &[decide::BlockId],
+    ) -> Option<BTreeMap<decide::BlockId, Vec<decide::VersionView>>> {
+        let kept = self.work(number)?;
+        Some(match kept.on.end() {
+            // A work no flow decides now has ended: its blocks' versions are read from its records alone.
+            Some(_) => decide::versions_of_blocks(&kept.work.records, blocks),
+            None => decide::ruled_versions_of_blocks(&kept.flow.flow, &kept.work.records, blocks),
         })
     }
 

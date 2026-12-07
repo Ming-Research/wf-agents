@@ -277,7 +277,9 @@ impl UsagePage {
         let Some(kept) = driver.work(number) else {
             return Ok(None);
         };
-        let runs = works::runs(kept)?;
+        let tally = (driver.tally(number))
+            .ok_or_else(|| Broken(format!("the driver shows {number} and has no tally of it")))?;
+        let runs = works::runs(kept, tally)?;
         let beside = works::spent_beside_rounds(kept.work, &|_| true)?;
         let placed = Placed::of(kept);
         Ok(Some(UsagePage::from_runs(
