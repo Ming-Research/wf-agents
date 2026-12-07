@@ -3452,8 +3452,19 @@ impl<'a> TimeOf<'a> {
         }
     }
 
+    /// Carries what the work waited for on to `until`, where that is later than the last of what ran, for a work the
+    /// flow installed decides: after its last round it waits for what that flow decides on its records, as
+    /// [`driver::time::stretches_to`] carries it, which a work going on waits for now. What a work that ended kept, or
+    /// what ran read from records alone, says nothing after the last of what ran.
+    fn carry_to(&mut self, until: u64) {
+        if let TimeOf::Decided(waits) = self {
+            waits.until = waits.until.map(|last| last.max(Time(until)));
+        }
+    }
+
     /// Where the last of what ran ended: of a reading from a time on, where nothing ran from then, that time, before
-    /// which it ended. None where no round of the work began.
+    /// which it ended; of a work the flow installed decides, where its waits were carried on to ([`TimeOf::carry_to`]).
+    /// None where no round of the work began.
     fn until(&self) -> Option<u64> {
         match self {
             TimeOf::Kept(_) => self.ran().iter().map(|s| s.until.0).max(),
@@ -3540,8 +3551,10 @@ pub(crate) fn recent_span(kept: Kept<'_>, from: u64, ran_until: u64, now: u64) -
 /// character of what ran most of it: a model, or the tools. Of a work whose flow never ends, the span ends now and
 /// begins no earlier than [`RECENT_MS`] before, and what ran and what was waited for before then is not looked at. A
 /// cell less than half of which ran is the character of what the work waited for at its middle, `.` where nothing says,
-/// and `?` where what it waited for is not known ([`TimeOf`]); one after the last of what ran is `.`, and nothing is
-/// looked up for it. What is under way is counted to `now`, by the loop's clock.
+/// and `?` where what it waited for is not known ([`TimeOf`]). After the last of what ran, the span of a work that never
+/// ends goes on to now: a work the flow installed decides is drawn there as waiting for what it waits for, so that a
+/// wait on the owner shows up to now and an idle work, which waits for no one, is `.`; one that ended is `.` there,
+/// and nothing is looked up for it. What is under way is counted to `now`, by the loop's clock.
 fn bar(kept: Kept<'_>, all: &HeldAll, tally: &Tally, now: Time) -> Bar {
     let none = Bar {
         cells: String::new(),
@@ -3603,10 +3616,14 @@ fn bar(kept: Kept<'_>, all: &HeldAll, tally: &Tally, now: Time) -> Bar {
         })
         .collect();
     let middle = |i: usize| from + (span * (2 * i as u64 + 1)) / (2 * BAR_CELLS);
-    // What the work waited for is looked up at the middle of each such cell before the last of what ran ended: after
-    // it, the work was idle up to now, and the cell stays `.`.
+    // What the work waited for is looked up at the middle of each such cell up to where what it waited for is read to:
+    // the bar's end, for a work the flow installed decides, which waits now for what it waited for after its last
+    // round; else the end of the last of what ran, after which a work that ended waited for nothing.
+    went.carry_to(until);
+    // default: `went.until()` is some here, `ran_until` having been.
+    let waited_until = went.until().unwrap_or(ran_until);
     let waiting: Vec<usize> = (in_cell.iter().enumerate())
-        .filter(|&(i, &(model, tool))| (model + tool) * 2 < span && middle(i) < ran_until)
+        .filter(|&(i, &(model, tool))| (model + tool) * 2 < span && middle(i) < waited_until)
         .map(|(i, _)| i)
         .collect();
     let middles: Vec<Time> = waiting.iter().map(|&i| Time(middle(i))).collect();
@@ -8504,11 +8521,11 @@ pub(crate) mod tests {
 
     // The bar of a work that never ends going on, its waits decided on the flow installed as the page draws a live
     // architect's: its writer's round fails a day in, the owner lets it on twenty-two days in, and the round that begins
-    // then runs across the edge of the latest seven days, fails, waits on the owner two days, and runs once more. The
-    // span begins with the round across its edge and ends now, what the work waited on the owner for is drawn between,
-    // the retired pause of everything that held it before the span is not, and the idle end after the last round is
-    // nothing. Fails where a live architect's bar lays out more than its latest days, draws a wait from before them, or
-    // looks up what it waited for after its last round.
+    // then runs across the edge of the latest seven days, fails, waits on the owner two days, and runs once more, failing
+    // again. The span begins with the round across its edge and ends now, what the work waited on the owner for is drawn
+    // between, the retired pause of everything that held it before the span is not, and the wait on the owner after the
+    // last round, which it waits in now, is drawn up to now. Fails where a live architect's bar lays out more than its
+    // latest days, draws a wait from before them, or hides what it waits for now after its last round.
     #[test]
     fn the_bar_of_a_work_that_never_ends_going_on_begins_with_a_round_across_its_edge() {
         use decide::run::Failure;
@@ -8587,10 +8604,97 @@ pub(crate) mod tests {
             "the last round: {cells}"
         );
         assert!(
-            cells[4 * day + 3..].chars().all(|cell| cell == '.'),
-            "the idle end: {cells}"
+            cells[4 * day + 3..].chars().all(|cell| cell == 'o'),
+            "the wait on the owner now: {cells}"
         );
         assert!(!cells.contains('p'), "the pause before the span: {cells}");
+    }
+
+    /// A flow that never ends, whose writer a source outside the work runs, as the architect's is run by the talks and
+    /// what happened: a writer alone, which runs on each new version of `main` and writes the text no cell reads.
+    fn listening() -> flow::Compiled {
+        let text = r#"
+            name = "listening"
+            order = ["write"]
+            [limits]
+            runs = 3
+            returns = 2
+            calls = 3
+        "#;
+        let parts = [
+            ("lines/main.toml", ""),
+            ("blocks/main.toml", "from = \"main\"\n"),
+            ("blocks/text.toml", "shown = true\n"),
+        ];
+        let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
+                     watches = [\"main\"]\noutputs = [\"text\"]\n[kinds]\nmain = \"last_and_latest\"\n";
+        compiled(text, &parts, &[("write", write)])
+    }
+
+    // The bar of a work that never ends going on, idle at its end: a source outside the work runs its writer, the round
+    // hands in its text a day later, and nothing new runs it in the four days since. The bar lays out the work's five
+    // days, to now: the round is the model's, and the idle stretch after it, in which the work waits for no one, is
+    // nothing, as the page says such a work is Idle. Fails where an idle work is drawn as waiting on someone after its
+    // last round.
+    #[test]
+    fn the_idle_end_of_a_work_that_never_ends_is_nothing() {
+        use engine::{Came, Effect, Event};
+
+        const DAY: u64 = 24 * 60 * 60 * 1000;
+        let flow = listening();
+        assert!(flow.flow.never_ends());
+        let mut work = Work::default();
+        let head = Event::Wrote {
+            block: "main".into(),
+            by: Outsider::Outside,
+            content: "Main is at 1.".to_string(),
+            matters: true,
+            value: None,
+        };
+        let effects = engine::handle(&flow, &mut work, Time(30 * DAY).into(), head).expect("the head is taken");
+        let run = (effects.iter())
+            .find_map(|effect| match effect {
+                Effect::Round { run, .. } => Some(*run),
+                _ => None,
+            })
+            .expect("the writer's round begins");
+        let text = work::Handed {
+            block: "text".into(),
+            content: "The items stand.".to_string(),
+            matters: true,
+            value: None,
+        };
+        let came = Event::Returned {
+            run,
+            came: Came::hands_in(vec![text]),
+            spent: work::Spent::NOTHING,
+        };
+        engine::handle(&flow, &mut work, Time(31 * DAY).into(), came).expect("the round hands in its text");
+        assert!(
+            matches!(decide::decide(&flow.flow, &work.records), Decision::Wait { ref on, .. }
+                if on.iter().all(|waited| matches!(waited, decide::Waited::New { .. }))),
+            "the work is idle at its last cell"
+        );
+        let all = HeldAll {
+            retired: Vec::new(),
+            stops: Vec::new(),
+            outside: Vec::new(),
+            turns: Vec::new(),
+        };
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let drawn = bar_of(stored.kept(&flow, &on, &work), &all, Time(35 * DAY));
+        // The work's time is shorter than the latest seven days: the bar lays it out whole, from its first round to now.
+        assert_eq!(drawn.span, None);
+        // Of every five cells about one is a day: 19.2 cells for the round.
+        let day = (BAR_CELLS / 5) as usize;
+        let cells = &drawn.cells;
+        assert_eq!(cells.chars().count(), BAR_CELLS as usize);
+        assert!(cells[..day].chars().all(|cell| cell == 'm'), "the round: {cells}");
+        assert!(
+            cells[day + 1..].chars().all(|cell| cell == '.'),
+            "the idle end: {cells}"
+        );
     }
 
     /// A work on an earlier version of the asking writer ([`asking`]) whose writer is on the line `writing`, the flow

@@ -175,6 +175,25 @@ describe('what a work does now, in words', () => {
     expect(waitsItsTurn(idle)).toBe(false);
   });
 
+  // A precondition that several cells can make hold is made by any one of them: the state names them with "or", as the
+  // wait's own words do. Fails where the state says "and", which reads as though every one of them were needed.
+  it('names the cells that can make a precondition hold with "or", as the wait says them', () => {
+    const either: Waited = {
+      kind: 'precondition',
+      test: 'ready',
+      words: 'The plan is ready',
+      by: [
+        { kind: 'cell', cell: 'R1' },
+        { kind: 'cell', cell: 'R2' },
+      ],
+    };
+    const waiting = doing({ kind: 'waits', at: 'M1', on: [either] });
+    expect(waiting.state).toBe('waiting');
+    expect(stateOf(waiting)).toEqual({ tone: 'quiet', word: 'Waiting for R1 or R2', which: 'waiting', cell: 'M1' });
+    expect(waitedWords(either)).toBe('The plan is ready, which cell R1 or cell R2 can make hold');
+    expect(nowWords(waiting)).toBe('Waiting for R1 or R2 · M1 · The plan is ready, which cell R1 or cell R2 can make hold');
+  });
+
   it('names the cell a work is stopped at, for the owner or by the engine, and none while it is not so stopped', () => {
     expect(stoppedAt(doing({ kind: 'waits', at: 'merge', on: [precondition] }, [limit]))).toBe('merge');
     expect(stoppedAt(doing({ kind: 'stalled', at: 'I1', on: [], by: [], why: 'x' }))).toBe('I1');

@@ -794,10 +794,11 @@ export const RECORD_WORDS = {
 export const REMARK_WORDS = { before: 'on what was asked before' } as const;
 
 /// Who gives what a work waits for that is not the owner's: the engine for a call it makes, a slot and the wait every
-/// work shares, the source outside the work, or else the cells, for a precondition only they make hold, any one of
-/// them as it writes a block the precondition reads, the source a work waits on, and the work that holds the project's
-/// turn. None for what waits on the owner, which the engine's list says, and for a new version of what runs the last
-/// cell, which a work waits for only where it is idle and waits for no one.
+/// work shares, the sources outside the work, or else the cells, for a precondition only they make hold, any one of
+/// them as it writes a block the precondition reads, so that they are said with "or", as the wait's own words say them;
+/// the source a work waits on, and the work that holds the project's turn. None for what waits on the owner, which the
+/// engine's list says, and for a new version of what runs the last cell, which a work waits for only where it is idle
+/// and waits for no one.
 function whoGives(w: Waited): string | null {
   switch (w.kind) {
     case 'halt':
@@ -806,7 +807,7 @@ function whoGives(w: Waited): string | null {
       const sources = w.by.flatMap((m) => (m.kind === 'outside' ? [m.source] : []));
       const cells = w.by.flatMap((m) => (m.kind === 'cell' ? [m.cell] : []));
       const who = sources.length > 0 ? sources : cells;
-      return who.length > 0 ? who.join(' and ') : null;
+      return who.length > 0 ? who.join(' or ') : null;
     }
     case 'slot':
     case 'agents':
