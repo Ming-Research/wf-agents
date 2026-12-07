@@ -5,6 +5,7 @@ use decide::run::Limit;
 use decide::{BlockId, Seq};
 use engine::{Back, Given, Halt, Moment};
 use store::{Divergence, Entry, Fault};
+use work::Keyed;
 
 use super::*;
 
@@ -42,6 +43,18 @@ fn held_as(kept: Work) -> (Db, Store, WorkNumber, Work) {
 /// Each way of changing an entry the store holds: the table that holds it, and the entry it changes.
 pub(super) type Change = fn(&mut Work) -> (&'static str, Entry);
 
+/// Takes the entry that came last out of the map and puts it in again as `change` leaves it, so that it still came
+/// last: a key is inserted once. Gives its key.
+fn change_last<K: Ord + Clone, V>(map: &mut Keyed<K, V>, change: impl FnOnce(&mut V)) -> K {
+    let key = map.last_came().expect("an entry").0.clone();
+    let mut value = map.remove(&key).expect("an entry");
+    change(&mut value);
+    map.insert(key.clone(), value);
+    key
+}
+
+/// Each way of changing the entry a table of the store ends with, one for each table but `released`, whose entries are
+/// a place alone, with nothing else to change: a place changed is an entry lacking, which [`removals`] makes.
 fn changes() -> Vec<Change> {
     vec![
         |w| {
@@ -149,36 +162,33 @@ fn changes() -> Vec<Change> {
             ("contents", entry)
         },
         |w| {
-            let (run, round) = *w.given.last_came().expect("a round given").0;
-            let other = match w.given.get(&(run, round)) {
-                Some(Given::Task) => Given::Results(vec![]),
-                _ => Given::Task,
-            };
-            w.given.insert((run, round), other);
+            let (run, round) = change_last(&mut w.given, |given| {
+                *given = match given {
+                    Given::Task => Given::Results(vec![]),
+                    _ => Given::Task,
+                }
+            });
             ("given", Entry::Round { run, round })
         },
         |w| {
-            let (run, round) = *w.back.last_came().expect("a round come back").0;
-            let back = w.back.get_mut(&(run, round)).expect("a round come back");
-            *back = match back {
-                Back::Asked(_) => Back::HandedIn(vec![]),
-                Back::HandedIn(_) | Back::Failed { .. } | Back::Returned { .. } => Back::Asked(vec![]),
-            };
+            let (run, round) = change_last(&mut w.back, |back| {
+                *back = match back {
+                    Back::Asked(_) => Back::HandedIn(vec![]),
+                    Back::HandedIn(_) | Back::Failed { .. } | Back::Returned { .. } => Back::Asked(vec![]),
+                }
+            });
             ("back", Entry::Round { run, round })
         },
         |w| {
-            let call = *w.halts.last_came().expect("a call").0;
-            w.halts.insert(call, Halt::AtLimit(Limit::Calls { made: 99 }));
+            let call = change_last(&mut w.halts, |what| *what = Halt::AtLimit(Limit::Calls { made: 99 }));
             ("halts", Entry::Halt(call))
         },
         |w| {
-            let call = *w.results.last_came().expect("a result").0;
-            w.results.get_mut(&call).expect("a result").push_str(", changed");
+            let call = change_last(&mut w.results, |result| result.push_str(", changed"));
             ("results", Entry::Halt(call))
         },
         |w| {
-            let (run, round) = *w.spent.last_came().expect("a cost").0;
-            w.spent.get_mut(&(run, round)).expect("a cost").took.usd_micros += 1;
+            let (run, round) = change_last(&mut w.spent, |spent| spent.took.usd_micros += 1);
             ("spent", Entry::Round { run, round })
         },
         |w| {
@@ -321,6 +331,7 @@ fn a_work_changed_at_the_entry_a_table_ends_with_is_refused_for_every_table_and_
     let (db, mut store, work, kept) = held();
     let changes = changes();
     let tables: BTreeSet<&str> = changes.iter().map(|change| change(&mut kept.clone()).0).collect();
+    // Every table of the records and of the work, but `released` (see [`changes`]).
     assert_eq!(tables.len(), 29, "a table has no change: {tables:?}");
     for change in changes {
         let mut given = kept.clone();

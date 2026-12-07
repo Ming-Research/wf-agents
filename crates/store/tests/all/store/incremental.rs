@@ -56,3 +56,55 @@ fn two_works_are_kept_apart() {
     assert_eq!(store.load(earlier), Ok(d.work.clone()));
     assert_eq!(store.load(second), Ok(short.work.clone()));
 }
+
+// Keys that come out of their order across saves are each kept, the work being saved after each thing that happens and
+// loaded back each time: the round of a run abandoned ends after the first round of a later run, so that what it took
+// comes after a greater key, and two calls are answered in the reverse of the order they were made. A save writes what
+// came after the key the store kept last, in the order the keys came. Fails where a save takes what comes after the
+// greatest key the store holds, which leaves out a key that came after a greater one.
+#[test]
+fn keys_that_come_out_of_their_order_across_saves_are_each_kept() {
+    let mut d = Driver::saved();
+    d.wrote("request", Outsider::Person, None);
+    let (abandoned, _) = d.under_way();
+    d.on(Event::Cancelled { why: None });
+    d.on(Event::Reopened {
+        why: "wanted after all".into(),
+    });
+    d.on(Event::Resumed);
+    let (later, _) = d.under_way();
+    assert!(later > abandoned, "a later run is under way");
+    d.end(hands_in(&[("text", None)]));
+    // The stopped round of the run abandoned ends only now.
+    let spent = d.spent();
+    let came = hands_in(&[("text", None)]);
+    d.on(Event::Returned {
+        run: abandoned,
+        came,
+        spent,
+    });
+    let rounds: Vec<(RunId, usize)> = d.work.spent.in_order().map(|(round, _)| *round).collect();
+    assert_eq!(
+        rounds,
+        [(later, 1), (abandoned, 1)],
+        "what the rounds took, in the order it came"
+    );
+
+    // The judge asks for two calls, which are answered the last first.
+    d.end(Came::asks(vec![tool("a"), tool("b")]));
+    let calls: Vec<HaltId> = (pending(&d.flow, &d.work).into_iter())
+        .filter_map(|e| match e {
+            Effect::Halt { halt, .. } => Some(halt),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls.len(), 2, "both calls are made");
+    for call in calls.iter().rev() {
+        let result = format!("the result of {}", call.0);
+        d.on(Event::Done { halt: *call, result });
+    }
+    let answered: Vec<HaltId> = d.work.results.in_order().map(|(call, _)| *call).collect();
+    assert_eq!(answered, [calls[1], calls[0]], "the results, in the order they came");
+    let saving = d.saving.as_ref().expect("saved after each event");
+    assert_eq!(saving.db.open().load(saving.work), Ok(d.work.clone()));
+}

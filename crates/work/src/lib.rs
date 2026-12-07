@@ -51,25 +51,29 @@ pub struct Work {
     /// The content of each version of each block; the version is named by the place of the entry that wrote it.
     pub contents: BTreeMap<(BlockId, Seq), String>,
     /// What each round that began was given, by its run and its number in the run, the first being one, in the order
-    /// the rounds began ([`Keyed`]).
+    /// the rounds began ([`Keyed`]). Rows a store kept before it kept that order come back in the order of their keys
+    /// within each save that kept them.
     pub given: Keyed<(RunId, usize), Given>,
     /// Each time something was filled into the session of a try of a round, in order: what a session holds is read
     /// from here, and from what the rounds that ran in it handed in, never worked out again (design document
     /// `data-and-context`, 13). A try may be filled more than once, as when its session is begun anew under it.
     pub filled: Vec<Filled>,
     /// What came back at the end of each round that ended while its run was open, by its run and its number in the
-    /// run, the first being one, in the order the rounds ended ([`Keyed`]). A round that ended after its run was
+    /// run, the first being one, in the order the rounds ended ([`Keyed`]); rows a store kept before it kept that order
+    /// come back in the order of their keys within each save that kept them. A round that ended after its run was
     /// abandoned has none: what came back was dropped.
     pub back: Keyed<(RunId, usize), Back>,
     /// What the engine asked the owner as a run finished, by the place of the version of the question it is: the
     /// question a test of an answer names, in the words the test gave as it was asked, which no return holds. What it
     /// asks as a round ends is kept with what came back from the round.
     pub asked_at_finish: BTreeMap<Seq, Question>,
-    /// What each halt is, in the order the halts were made ([`Keyed`]).
+    /// What each halt is, in the order the halts were made ([`Keyed`]). Rows a store kept before it kept that order
+    /// come back in the order of their keys within each save that kept them.
     pub halts: Keyed<HaltId, Halt>,
     /// The result of each halt that has one, but of a call of a tool whose results are not kept once the work was read
     /// from the store again: the records keep no text of those, which is held here only from the call's answer on, for
-    /// the rounds given it (module [`made_again`]); in the order the halts had their results ([`Keyed`]).
+    /// the rounds given it (module [`made_again`]); in the order the halts had their results ([`Keyed`]). Rows a store
+    /// kept before it kept that order come back in the order of their keys within each save that kept them.
     pub results: Keyed<HaltId, String>,
     /// Each call that had its result and was made again, because the work did not hold its result, in order (module
     /// [`made_again`]).
@@ -79,7 +83,8 @@ pub struct Work {
     /// answer on, until the text is kept; a work read from the store again holds the text itself, and none of these.
     pub brought: BTreeSet<HaltId>,
     /// What each round that ended took, by its run and its number in the run, the first being one, in the order the
-    /// rounds ended ([`Keyed`]).
+    /// rounds ended ([`Keyed`]). Rows a store kept before it kept that order come back in the order of their keys
+    /// within each save that kept them.
     pub spent: Keyed<(RunId, usize), Spent>,
     /// When each thing that happened was taken, in order: the first place given to its entries, and the time.
     pub moments: Vec<Moment>,

@@ -8,9 +8,8 @@ Rows are only added to the tables the deciding code is given, each row in its pl
 - rejected: an agent proposed a log of every event that is only added to, with snapshots now and then and the current state in memory; the owner rejected it, because the SQL would take a detour for nothing, when one transaction gives the state, its acts and its history together.
 
 ### decision a-save-writes-what-comes-after-where-the-store-ends
-A save reads of the store only where each of the work's tables ends, and writes what the work holds after it: what came before is never read again.
-- replaced: Reading the whole stored work at each save and comparing it entry by entry with the one in memory was on main; the owner changed it, because a work that never ends is saved after each step and grows as long as it runs, and outside tests no entry changes once added.
-- rejected: an agent proposed that the store work out the new keys of the maps that have no place from the entries that bring them; the owner rejected it, because the store would copy which step adds which key, and a key added by a step it does not know of would be lost unseen.
+A save reads only where each table of the work ends in the store, and writes what comes after; outside tests no entry changes once added, which store tests check by loading after each save.
+- replaced: Reading the whole stored work at each save and comparing it entry by entry with the one in memory was on main; the owner changed it, because no path the engine takes at every step is to read the work's whole history (principle what-grows-is-read-in-bounded-parts).
 
 ### decision migrations-are-found-by-name-and-the-store-records-which-were-done
 The build lists `db/migrations` by name and the store records each migration done by name, does the missing ones in name order and refuses an unknown name.

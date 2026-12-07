@@ -1028,7 +1028,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         &part.of(
             "SELECT at, asking, source, commit_id, workflow, again, base_commit, base_time, base_work, measure, \
-         picked_machine, picked_why, slice FROM timed WHERE work = ?1 ORDER BY at",
+             picked_machine, picked_why, slice FROM timed WHERE work = ?1 ORDER BY at",
             End::at("timed"),
         ),
         w,
@@ -1053,7 +1053,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         &part.of(
             "SELECT at, name, millis, queued_millis, passed, named_check, machine, runner, created_at FROM timed_jobs \
-         WHERE work = ?1 ORDER BY at, name",
+             WHERE work = ?1 ORDER BY at, name",
             End::at("timed"),
         ),
         w,
@@ -1080,8 +1080,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         &part.of(
             "SELECT t.at, n.unit, n.name, t.passed, t.millis, m.name, t.over_line FROM timed_tests t \
-         JOIN test_names n ON n.test = t.test LEFT JOIN machines m ON m.machine = t.machine \
-         WHERE t.work = ?1 ORDER BY t.at, n.unit, n.name",
+             JOIN test_names n ON n.test = t.test LEFT JOIN machines m ON m.machine = t.machine \
+             WHERE t.work = ?1 ORDER BY t.at, n.unit, n.name",
             End::at("timed"),
         ),
         w,
@@ -1106,8 +1106,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         &part.of(
             "SELECT r.at, t.command, t.step, t.unit, m.name, t.millis FROM timed_steps t \
-         JOIN timed r ON r.reading = t.reading LEFT JOIN machines m ON m.machine = t.machine \
-         WHERE r.work = ?1 ORDER BY r.at, t.command, t.step, t.unit, m.name",
+             JOIN timed r ON r.reading = t.reading LEFT JOIN machines m ON m.machine = t.machine \
+             WHERE r.work = ?1 ORDER BY r.at, t.command, t.step, t.unit, m.name",
             End::at("timed"),
         ),
         w,
@@ -1283,7 +1283,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         &part.of(
             "SELECT t.place, t.n, t.who, t.after, t.text FROM item_talk t JOIN works w ON w.item = t.item \
-         WHERE w.number = ?1 ORDER BY t.n",
+             WHERE w.number = ?1 ORDER BY t.n",
             End::Talk,
         ),
         w,

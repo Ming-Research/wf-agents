@@ -246,10 +246,16 @@ fn kept_before() -> Work {
     d.end_recording_a_question(Came::asks(vec![tool("search")]));
     // Its rounds were kept before a round said the context it ended with and how often it was compacted, and its
     // runs before a return said what it dealt with.
-    for spent in d.work.spent.values_mut() {
-        spent.context_tokens = None;
-        spent.compactions = 0;
-    }
+    d.work.spent = (d.work.spent.in_order())
+        .map(|(round, spent)| {
+            let spent = Spent {
+                context_tokens: None,
+                compactions: 0,
+                ..spent.clone()
+            };
+            (*round, spent)
+        })
+        .collect();
     for finished in &mut d.work.records.finished {
         finished.dealt_with = None;
     }
@@ -279,9 +285,13 @@ pub(crate) fn before_held_calls(work: &mut Work) {
 /// A work as a file made before it was said where a cost is not known holds it: the cost of every round, keep-warm ping and fork is
 /// known, no table saying where it was not.
 pub(crate) fn before_unpriced(work: &mut Work) {
-    for spent in work.spent.values_mut() {
-        spent.took.unpriced = false;
-    }
+    work.spent = (work.spent.in_order())
+        .map(|(round, spent)| {
+            let mut spent = spent.clone();
+            spent.took.unpriced = false;
+            (*round, spent)
+        })
+        .collect();
     for ping in &mut work.pinged {
         ping.spent.took.unpriced = false;
     }

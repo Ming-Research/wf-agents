@@ -387,6 +387,11 @@ is given are in the data's table above; the page's are in part 2.
     reads every version of every block, and every start and version put in;
   - the engine's tally of runs and calls (`Tally::of` in crate `engine`), a pass over every run, round, return, call
     and result as what is under way and what is to be done are worked out.
+- The save after each step: the store reads of a work only where each of its tables ends, and writes what the work
+  holds after that, so that a save costs the same however long the work's history (decision
+  a-save-writes-what-comes-after-where-the-store-ends). What a work keeps by a key that is no place (what each round
+  was given and took, each call and its result) it keeps in the order the keys came, which is the order the store
+  numbers its rows in.
 - The run guard's history: what each round of the work adds to the history of the lines, and what the work spent in
   all, is worked out once as the round comes back and kept, not read again from every round at each step (decision
   a-rounds-history-is-worked-out-once-as-it-ends). What is kept grows by a few entries for each round, in memory, for as

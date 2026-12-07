@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, btree_map};
 use std::ops::Deref;
 
 /// A map read as a [`BTreeMap`], which also keeps the order its keys came in: a key inserted comes after every key
-/// before it; a value written again under a key keeps the key where it came; a key taken out leaves the order, and
-/// comes last where it is inserted again. Two are equal where their maps are, whatever order their keys came in, as a
-/// work read from the store is equal to the work it was kept from.
+/// before it, and is inserted once, as the store keeps each row once; a key taken out leaves the order, and comes last
+/// where it is inserted again. Two are equal where their maps are, whatever order their keys came in, as a work read
+/// from the store is equal to the work it was kept from.
 #[derive(Clone)]
 pub struct Keyed<K, V> {
     map: BTreeMap<K, V>,
@@ -34,9 +34,11 @@ impl<K: Ord + Clone, V> Keyed<K, V> {
         }
     }
 
-    /// Writes the value under the key, which comes last where the map does not hold it; gives the value it held, where
-    /// it held one.
+    /// Writes the value under a key the map does not hold, which comes last. A key it holds keeps where it came and is
+    /// written over, which a build for debugging refuses: what is kept once is not written again, and the store would
+    /// not keep the new value; gives the value it held, where it held one.
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
+        debug_assert!(!self.came.contains_key(&key), "a key is inserted once");
         if !self.came.contains_key(&key) {
             self.order.insert(self.next, key.clone());
             self.came.insert(key.clone(), self.next);
@@ -58,25 +60,10 @@ impl<K: Ord + Clone, V> Keyed<K, V> {
         *self = Keyed::new();
     }
 
-    /// The value under the key, to be changed in its place: the key keeps where it came.
-    pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
-        self.map.get_mut(key)
-    }
-
     /// The key that came last, with its value; none where the map holds none.
     pub fn last_came(&self) -> Option<(&K, &V)> {
         let (_, key) = self.order.last_key_value()?;
         self.map.get_key_value(key)
-    }
-
-    /// Each value, to be changed in its place: a key keeps where it came.
-    pub fn values_mut(&mut self) -> btree_map::ValuesMut<'_, K, V> {
-        self.map.values_mut()
-    }
-
-    /// Each key with its value, to be changed in its place, in the keys' order: a key keeps where it came.
-    pub fn iter_mut(&mut self) -> btree_map::IterMut<'_, K, V> {
-        self.map.iter_mut()
     }
 
     /// Each key with its value, in the order the keys came.
@@ -155,35 +142,23 @@ impl<'a, K, V> IntoIterator for &'a Keyed<K, V> {
     }
 }
 
-/// In the keys' order, each value to be changed in its place.
-impl<'a, K, V> IntoIterator for &'a mut Keyed<K, V> {
-    type Item = (&'a K, &'a mut V);
-    type IntoIter = btree_map::IterMut<'a, K, V>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.map.iter_mut()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // The keys come in the order they were inserted, whatever their order as keys: a value written again keeps its key
-    // where it came, a key taken out leaves the order and comes last where it is inserted again, and what came after a
-    // key is read from it. Two maps holding the same entries are equal, whatever order their keys came in. Fails where
-    // the order is the keys' own, or a key written again moves.
+    // The keys come in the order they were inserted, whatever their order as keys: a key taken out leaves the order and
+    // comes last where it is inserted again, and what came after a key is read from it. Two maps holding the same
+    // entries are equal, whatever order their keys came in. Fails where the order is the keys' own.
     #[test]
     fn the_keys_come_in_the_order_they_were_inserted_and_the_map_is_read_as_a_map() {
         let mut keyed: Keyed<u32, &str> = Keyed::new();
         keyed.insert(3, "three");
         keyed.insert(1, "one");
         keyed.insert(2, "two");
-        keyed.insert(3, "three again");
         let order: Vec<u32> = keyed.in_order().map(|(key, _)| *key).collect();
         assert_eq!(order, [3, 1, 2]);
         assert_eq!(keyed.last_came(), Some((&2, &"two")));
-        assert_eq!(keyed.get(&3), Some(&"three again"));
+        assert_eq!(keyed.get(&3), Some(&"three"));
         let after: Vec<u32> = keyed.after(&1).expect("1 is held").map(|(key, _)| *key).collect();
         assert_eq!(after, [2]);
         assert!(keyed.after(&9).is_none(), "a key not held");
@@ -191,7 +166,7 @@ mod tests {
         keyed.insert(1, "one again");
         let order: Vec<u32> = keyed.in_order().map(|(key, _)| *key).collect();
         assert_eq!(order, [3, 2, 1]);
-        let same: Keyed<u32, &str> = BTreeMap::from([(1, "one again"), (2, "two"), (3, "three again")]).into();
+        let same: Keyed<u32, &str> = BTreeMap::from([(1, "one again"), (2, "two"), (3, "three")]).into();
         assert_eq!(keyed, same);
         let keys: Vec<u32> = (&keyed).into_iter().map(|(key, _)| *key).collect();
         assert_eq!(keys, [1, 2, 3], "read as a map, in the keys' order");

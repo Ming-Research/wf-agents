@@ -761,12 +761,16 @@ pub(crate) fn connect(path: &Path) -> Result<Connection, Fault> {
 /// its next run.
 pub(crate) fn cached<'c>(db: &'c Connection, sql: &str) -> rusqlite::Result<CachedStatement<'c>> {
     let statement = db.prepare_cached(sql)?;
-    // How often SQLite compiled the statement again at a run since it was last taken out, and the statement, which the
-    // tests read.
+    // How often SQLite compiled the statement again at a run since it was last taken out, the steps its runs took since
+    // then where it reads, and the statement, which the tests read.
     #[cfg(test)]
     {
         tests::RECOMPILED
             .with(|count| count.set(count.get() + statement.reset_status(rusqlite::StatementStatus::RePrepare)));
+        let steps = statement.reset_status(rusqlite::StatementStatus::VmStep);
+        if sql.starts_with("SELECT") {
+            tests::READ_STEPS.with(|count| count.set(count.get() + i64::from(steps)));
+        }
         tests::TAKEN.with(|taken| taken.borrow_mut().push(sql.to_string()));
     }
     Ok(statement)

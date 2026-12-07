@@ -408,15 +408,21 @@ impl Driver {
         let called = self.work.records.halted.last_mut().expect("a call");
         called.on = Some(Who::Owner);
         let (call, run) = (called.halt, called.run);
+        // The call and what came back of the round, neither saved yet, are taken out and put in again as recorded: a key
+        // is inserted once.
+        self.work.halts.remove(&call);
         self.work.halts.insert(call, engine::Halt::Asked(question.clone()));
-        for ((of, _), back) in &mut self.work.back {
-            if *of == run
-                && let engine::Back::Returned { asks, .. } = back
-                && let Some(last) = asks.last_mut()
-            {
-                *last = question.clone();
-            }
+        let round = *(self.work.back.keys())
+            .filter(|(of, _)| *of == run)
+            .next_back()
+            .expect("what came back of the round");
+        let mut back = self.work.back.remove(&round).expect("what came back of the round");
+        if let engine::Back::Returned { asks, .. } = &mut back
+            && let Some(last) = asks.last_mut()
+        {
+            *last = question.clone();
         }
+        self.work.back.insert(round, back);
         self.check_saved();
     }
 
@@ -818,6 +824,8 @@ fn of_the_new_form() -> Work {
             ("verdict", None),
         ],
     );
+    // The round entered is given the result, in place of the task it was given as it was entered.
+    b.w.given.remove(&(judge, 1));
     b.w.given.insert((judge, 1), Given::Results(vec![call]));
     b.filled(judge, 1, vec![Fill::Results(vec![call])]);
     b.anew("other");
