@@ -1080,7 +1080,7 @@ export interface Outline {
 /// What the owner's page says of a block in place of the words it says of every block, as the block's file writes it:
 /// of a run's write of it, the words and whether the write is big; the line of the version it shows in a section of the
 /// card, `{age}` how long ago it was written; the button of its earlier versions, `{n}` how many; and the title of the
-/// box in which the owner writes to the cell that writes it. Each absent where the file says nothing of it.
+/// box that stands with it there, in which the owner writes to a cell. Each absent where the file says nothing of it.
 export interface BlockPage {
   written?: { words: string; big: boolean };
   version?: string;

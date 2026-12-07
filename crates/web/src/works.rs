@@ -8911,9 +8911,6 @@ pub(crate) mod tests {
         assert_eq!((first.versions.len(), first.earlier), (4, 0));
     }
 
-    // A block says how many of its versions hold something and the one cell that wrote them: the cell whose runs wrote
-    // every version that holds something, where one did; none where the owner wrote one of them, two cells did, or none
-    // holds anything. Fails where a version that holds nothing is counted, or a block of two writers is given one.
     // The lines of a block are those of its latest version that holds something, counted as `most_lines` counts them,
     // blank lines among them and the whitespace at the end cut; a block whose file bounds no lines, and one with no
     // version that holds something, give none. Fails where an empty latest version is counted, or a block with no
@@ -8941,6 +8938,9 @@ pub(crate) mod tests {
         assert_eq!(lines_of(true, &[at(5, true)], content), None);
     }
 
+    // A block says how many of its versions hold something and the one cell that wrote them: the cell whose runs wrote
+    // every version that holds something, where one did; none where the owner wrote one of them, two cells did, or none
+    // holds anything. Fails where a version that holds nothing is counted, or a block of two writers is given one.
     #[test]
     fn a_block_says_how_many_versions_hold_something_and_the_one_cell_that_wrote_them() {
         let version = |at: u64, by: Writer, empty: bool| Version {

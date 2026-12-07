@@ -6,7 +6,7 @@ import { type Root, createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { ItemTitlesProvider } from '../itemNumbers';
-import type { Act, HaltPage, Item, TalkPage, VersionPage, WordsAsked, WorkPage } from '../works-api';
+import type { Act, HaltPage, Item, Question, TalkPage, VersionPage, Wait, WordsAsked, WorkPage } from '../works-api';
 import { INTERFACE, type Source, SourceContext } from '../works/source';
 import { ACTOR_WORDS, PART_WORDS, VERSION_WORDS, WINDOW_SECTIONS } from '../works/words';
 import {
@@ -425,6 +425,75 @@ describe("the window of a project's root, whose card names the parts of every wo
     const notes = section(el, 'Notes');
     expect(notes.querySelector('.cw-fold-head')?.getAttribute('aria-expanded')).toBe('false');
     expect(words(notes.querySelector('.cw-fold-note'))).toMatch(/^1 line · written \S+ ago$/);
+  });
+
+  // A new architect has not written its notes yet: Notes says nothing of them in its head, and opened it says that
+  // nothing is written yet. Fails where an unwritten text opens to a blank section.
+  it('opens Notes not yet written to say that nothing is written yet', async () => {
+    const { item, page } = architectPage(Date.now());
+    const unwritten = { ...page, blocks: page.blocks.filter((b) => b.name !== 'notes') };
+    const el = await draw(item, unwritten);
+    const notes = section(el, 'Notes');
+    expect(notes.querySelector('.cw-fold-note')).toBeNull();
+    await act(async () => (notes.querySelector('.cw-fold-head') as HTMLButtonElement).click());
+    expect(words(notes.querySelector('.cw-fold-body'))).toBe('Nothing is written yet');
+  });
+
+  // A text new as a whole, of which the owner read no version, stands whole on the ground of what is new; of a text
+  // the owner read an earlier version of, only what changed is lit. Fails where a text new as a whole is not marked so,
+  // or a text of which the owner read the rest stands whole as new.
+  it('stands a text new as a whole on the ground of what is new, and lights only what changed in one read before', async () => {
+    const { item, page } = architectPage(Date.now());
+    const news = [
+      { kind: 'section' as const, block: 'notes', read: null },
+      { kind: 'section' as const, block: 'policy', read: 31 },
+    ];
+    const summary = { ...page.summary, followed: true, news };
+    const el = await draw({ ...item, work: summary }, { ...page, summary });
+    const notes = section(el, 'Notes');
+    await act(async () => (notes.querySelector('.cw-fold-head') as HTMLButtonElement).click());
+    expect(words(notes.querySelector('.cw-section-whole-new .cw-md'))).toBe(CONTENTS['notes/1']);
+    const policy = section(el, 'Policy');
+    expect(policy.querySelector('.cw-section-whole-new')).toBeNull();
+    const lit = [...policy.querySelectorAll('.cw-md [data-edit]')].map(words);
+    expect(lit).toContain('The tree can wait.');
+    expect(lit).not.toContain('Finish the console first.');
+  });
+
+  // The last text drawn, the notes, stands in Notes, which the card folds: a question no text and no part of the card
+  // places, and a ruling the work waits for, stand in view at the end of the body, out of every fold, and not folded
+  // away with the notes. Fails where what waits on the owner is drawn in a section the owner does not see.
+  it('draws a question the card does not place and a ruling at the end of the body, out of the folded Notes', async () => {
+    const { item, page } = architectPage(Date.now());
+    const limit: Question = {
+      name: 'go_on',
+      cell: 'K1',
+      version: 1,
+      engine: true,
+      waits: true,
+      withdrawn: null,
+      ask: 'Is K1 to run past its limit?',
+      options: [
+        { does: 'go on', follows: 'K1 runs again.' },
+        { does: 'stop', follows: 'K1 waits for you.' },
+      ],
+      recommends: 1,
+      answer: null,
+    };
+    const waits: Wait[] = [
+      { key: 'answer-go_on', why: 'K1 waits for your answer.', ends: { kind: 'answer', question: 'go_on', version: 1 } },
+      { key: 'write-merge', why: 'K1 waits for you to say whether it may merge.', ends: { kind: 'write', block: 'merge', value: 'yes' } },
+    ];
+    const summary = { ...page.summary, waits };
+    const el = await draw({ ...item, work: summary }, { ...page, summary, questions: [...(page.questions ?? []), limit] });
+    expect(section(el, 'Notes').querySelector('.cw-fold-head')?.getAttribute('aria-expanded')).toBe('false');
+    const body = el.querySelector('.cw-body') as HTMLElement;
+    const asked = body.querySelector('[data-wait="answer-go_on"]') as HTMLElement;
+    expect(words(asked)).toContain('Is K1 to run past its limit?');
+    expect(asked.closest('.cw-fold')).toBeNull();
+    const ruling = body.querySelector('[data-wait="write-merge"]') as HTMLElement;
+    expect(ruling).not.toBeNull();
+    expect(ruling.closest('.cw-fold')).toBeNull();
   });
 });
 
