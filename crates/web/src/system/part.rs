@@ -1099,6 +1099,11 @@ mod tests {
                 run,
                 at,
                 calls_line: None,
+                ended: if failed {
+                    decide::Ending::Failed
+                } else {
+                    decide::Ending::CameBack
+                },
             });
             let number = self.work.records.returned.iter().filter(|r| r.run == run).count();
             self.work.spent.insert((run, number), work::Spent::NOTHING);
@@ -1150,10 +1155,11 @@ mod tests {
 
         fn abandon(&mut self, run: u64) {
             let at = self.next();
-            self.work
-                .records
-                .abandoned
-                .push(decide::Abandoned { run: RunId(run), at });
+            self.work.records.abandoned.push(decide::Abandoned {
+                run: RunId(run),
+                at,
+                guarded: false,
+            });
         }
 
         /// A process the call left behind is stopped.

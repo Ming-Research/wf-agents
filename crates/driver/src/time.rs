@@ -3010,6 +3010,7 @@ mod tests {
                 run: RunId(run),
                 at: Seq(returned),
                 calls_line: None,
+                ended: decide::Ending::CameBack,
             });
         }
         assert!(!work.records.orderly());
