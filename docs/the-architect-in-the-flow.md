@@ -364,6 +364,9 @@ is given are in the data's table above; the page's are in part 2.
 
 - The work's records: the engine reads a work's whole records each time it decides what runs next, which is a defect of
   the engine, being mended by #724, which has a decision read only the records it uses.
+- The run guard's history: what each round of the work adds to the history of the lines, and what the work spent in
+  all, is worked out once as the round comes back and kept, not read again from every round at each step (decision
+  a-rounds-history-is-worked-out-once-as-it-ends).
 - Tool results: a tool's result is kept whole only where it brings in what the store does not hold (`run_tests`,
   `fork`), as decision a-tools-result-is-kept-whole-and-given-cut says. What the engine works out from its own records
   is not kept again: the records keep what was asked and when. `query`, `version` and `look` say so in their files

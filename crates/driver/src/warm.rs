@@ -92,7 +92,7 @@ pub fn kept(
     accounts: &Accounts,
     now: Time,
 ) -> Vec<Kept> {
-    let kept = of_records(flow, number, work, item, policy);
+    let kept = of_records(flow, number, work, item, policy, crate::history::totals(work).0);
     as_of(&kept, keep_warm, accounts, now).cloned().collect()
 }
 
@@ -103,14 +103,22 @@ pub fn kept(
 /// with a round under way (`line_busy`), whatever the work's other lines run; none of a line that is to begin a new
 /// session at its next round; and none past as many pings as a wait is worth. The driver keeps what this gives for
 /// each work, worked out again as the work grows or its item changes, so that a wake does not go through every work's
-/// sessions again.
-pub fn of_records(flow: &Compiled, number: WorkNumber, work: &Work, item: &Item, policy: &Policy) -> Vec<Kept> {
+/// sessions again. `spent` is what the work has spent in all, its pings and forks with its rounds, in millionths of a
+/// dollar ([`crate::history::Tally::totals`]).
+pub fn of_records(
+    flow: &Compiled,
+    number: WorkNumber,
+    work: &Work,
+    item: &Item,
+    policy: &Policy,
+    spent: f64,
+) -> Vec<Kept> {
     let Some(warm) = policy.warm.as_ref() else {
         return Vec::new();
     };
     let decision = decide(&flow.flow, &work.records);
     let stopped = work.records.stopped().is_some();
-    if stopped || matches!(decision, Decision::Ended(_) | Decision::Fault(_)) || over_budget(work, warm) {
+    if stopped || matches!(decision, Decision::Ended(_) | Decision::Fault(_)) || over_budget(work, warm, spent) {
         return Vec::new();
     }
     let back = coming_back(flow, work, &decision);
@@ -178,18 +186,18 @@ fn line_busy(flow: &Compiled, work: &Work, line: &str) -> bool {
 }
 
 /// Whether the engine paused the work because it spent more than it may: the pause that holds the work is the
-/// engine's, and what the work has spent in all, its pings with its rounds, is past the bar its budget sets
+/// engine's, and what the work has spent in all, its pings with its rounds, `spent`, is past the bar its budget sets
 /// ([`Warm::budget`]). A ping counts in that spend, and the bar its budget sets is the refusal to let the work spend
 /// more; let on by the owner, who alone lets a work on, the work is kept warm as any other, to the bar that
 /// letting-on raised ([`crate::budget`]). A round judges its spend by the pings as the work stood when it began, so
 /// that the pings of other lines that end while it runs count at the next judgment, and not before.
-fn over_budget(work: &Work, warm: &Warm) -> bool {
+fn over_budget(work: &Work, warm: &Warm, spent: f64) -> bool {
     let Some(budget) = warm.budget else {
         return false;
     };
     let engine =
         (decide::pause(&work.records)).is_some_and(|pause| pause.by == Pauser::Engine && pause.batch.is_none());
-    engine && crate::history::totals(work).0 > budget.bar(work) as f64
+    engine && spent > budget.bar(work) as f64
 }
 
 /// How a line's session stands for keeping it warm: the session, when its next ping is due, whether or not that time
