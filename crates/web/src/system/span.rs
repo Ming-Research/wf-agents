@@ -11,7 +11,7 @@ use super::part::{Cause, Ended, Part, Parts, Spans};
 use super::{
     Added, Cancelled, CellSpent, CiWaited, FailedRound, LeftBehind, Merged, ModelSpent, NightlyUnknown, Occupancy,
     Past, ProjectSpent, RanOn, RedMain, Rest, SentBack, ShortDay, Stop, Stopped, System, TestTimes, UnderWay,
-    UnreadableMain, WaitReason, WaitedBy, WaitedFor, Week, WeekWaited, WorkSpent, rest_of_rounds,
+    UnreadableMain, WaitReason, WaitedBy, WaitedFor, Week, WeekWaited, Whole, WorkSpent, rest_of_rounds,
 };
 use crate::outside::{self, OutsideMain};
 use crate::works::{Against, Beside, Broken, Judged, Spent};
@@ -99,6 +99,7 @@ impl System {
             waited: WaitedFor::default(),
             outside_main: Vec::new(),
             load: crate::load::Load::default(),
+            whole: Whole::default(),
         };
         let judged = driver.judged(None, now);
         let mut short_days: BTreeMap<(u64, Option<String>), ShortDay> = BTreeMap::new();
@@ -404,6 +405,7 @@ impl System {
             at_once: stop.at_once,
             rest: rest_of_rounds(&system.under_way),
         });
+        system.cut();
         Ok(system)
     }
 }

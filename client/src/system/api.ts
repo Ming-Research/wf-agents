@@ -279,6 +279,70 @@ export interface System {
   /// How the engine's own load went over the span, day by day and route by route. Absent from an engine that does not
   /// say.
   load?: Load;
+  /// What the view shows of the long lists above as wholes, worked out by the engine from them before it cut each to
+  /// its first `LISTED` rows.
+  whole: Whole;
+}
+
+/// How many rows of each long list of the span the engine gives: the first, in the list's order, which is all the view
+/// draws of one.
+export const LISTED = 50;
+
+/// What the view shows of the span's long lists as wholes: how many rows each has, and what is worked out from all.
+export interface Whole {
+  counts: Counts;
+  /// What a work merged in the span took on average; none where none merged.
+  mergedAverage: MergedAverage | null;
+  /// What the rounds sent back took together; a round still under way adds nothing.
+  sentBackSpent: Spent;
+  /// What the rounds that failed took together.
+  failedSpent: Spent;
+  /// The rounds sent back, by item: the items most sent back first, and of as many the one sent back latest first; the
+  /// first `LISTED`, `counts.sentBackItems` counting them all.
+  sentBackByItem: ItemSentBack[];
+}
+
+/// How many rows each long list of the span has.
+export interface Counts {
+  merged: number;
+  cancelled: number;
+  added: number;
+  sentBack: number;
+  failed: number;
+  byWork: number;
+  past: number;
+  leftBehind: number;
+  /// The items whose rounds were sent back.
+  sentBackItems: number;
+}
+
+/// What a work merged in the span took on average: from its first round to its merge, of the works whose first round
+/// is known (none where none is), and its cost over its whole life; each rounded to the nearest whole.
+export interface MergedAverage {
+  tookMs: number | null;
+  usdMicros: number;
+}
+
+/// A name with how many of an item's rounds sent back it holds of: a reason by its key and the block or name it is
+/// about, or a cell.
+export interface Counted {
+  name: string;
+  rounds: number;
+}
+
+/// What one item's rounds sent back in the span come to: how many there were; each reason they were told, by its key
+/// in `[faults]` of `agents/return/sent_back.toml` and what it is about, with how many of them were told it; each cell
+/// they ran, with how many ran it; what they took, the rounds still under way counted in `underWay` and not in
+/// `spent`; when the latest began; and the work of the latest, which the item's row opens.
+export interface ItemSentBack {
+  item: number;
+  work: number;
+  rounds: number;
+  reasons: Counted[];
+  cells: Counted[];
+  spent: Spent;
+  underWay: number;
+  latest: number;
 }
 
 /// Why the engine cannot say which commits of a project's main came in through the flow: its commits could not be read,

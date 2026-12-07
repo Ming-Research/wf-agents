@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 
 use hyper::Method;
 use web::outside::{By, Cannot};
-use web::system::{Figure, Going, LatestStanding, LeftOf, Past, Rest, System, UnderWay, WaitReason, WaitedFor};
+use web::system::{Figure, Going, LISTED, LatestStanding, LeftOf, Past, Rest, System, UnderWay, WaitReason, WaitedFor};
 use web::works::{Against, Engine, EngineAct};
 
 use super::said::{call_past, cost_past, dollars, duration, given_by, spent, time_past, utc};
@@ -375,6 +375,32 @@ fn outside_said(system: &System, limit: usize, more: &dyn Fn(usize) -> String) -
 /// How the system ran over the last `days`: what its rounds took, what ended past the lines of its history, the latest
 /// first, and what is under way against its own, the oldest first, each agent's round with what its calls have come to
 /// so far as `going` says it, at most `limit` of each, with how many more there are and how to see them.
+/// What is said of the rest of a list of the span that has `total` rows, of which the engine gave `listed`, the first
+/// [`LISTED`] at most, and `limit` are said: how many more there are, how to see those the engine gave, and how many it
+/// did not give; none where none is left.
+fn rest_said(total: usize, listed: usize, limit: usize, days: u64) -> Option<String> {
+    let shown = listed.min(limit);
+    let left = total.max(listed).saturating_sub(shown);
+    if left == 0 {
+        return None;
+    }
+    let mut said = if listed > shown {
+        format!(
+            "  And {left} more: wf-agents system --days {days} --limit {}",
+            limit + (listed - shown)
+        )
+    } else {
+        format!("  And {left} more")
+    };
+    let unlisted = total.saturating_sub(listed);
+    if unlisted > 0 {
+        said.push_str(&format!(
+            ", {unlisted} of them past the first {LISTED} the engine lists: fewer --days reach them"
+        ));
+    }
+    Some(said)
+}
+
 fn system_said(system: &System, going: &[Going], days: u64, limit: usize) -> String {
     let mut lines = vec![format!(
         "Over the last {days} {}: {}.",
@@ -438,9 +464,7 @@ fn system_said(system: &System, going: &[Going], days: u64, limit: usize) -> Str
             ),
         });
     }
-    if system.past.len() > limit {
-        lines.push(more(system.past.len() - limit));
-    }
+    lines.extend(rest_said(system.whole.counts.past, system.past.len(), limit, days));
     if let Some(stop) = &system.stopping {
         let how = if stop.at_once {
             "at once"
@@ -584,9 +608,12 @@ fn system_said(system: &System, going: &[Going], days: u64, limit: usize) -> Str
             if left.processes == 1 { "process" } else { "processes" }
         ));
     }
-    if system.left_behind.len() > limit {
-        lines.push(more(system.left_behind.len() - limit));
-    }
+    lines.extend(rest_said(
+        system.whole.counts.left_behind,
+        system.left_behind.len(),
+        limit,
+        days,
+    ));
     if !system.short_of_time.is_empty() {
         lines.push(
             "Calls of run_tests the fast check's budget kept tests of from their end, by day, the latest first:"
@@ -698,6 +725,7 @@ fn tests_said(tests: &web::system::TestTimes, days: u64, limit: usize) -> Vec<St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use web::system::{Counts, Whole};
     use web::works::Spent;
 
     // The system view says, by project and day, the latest first and bounded as every list is, how many calls of
@@ -740,6 +768,7 @@ mod tests {
             outside_main: Vec::new(),
             load: Default::default(),
             waited: WaitedFor::default(),
+            whole: Default::default(),
         };
         let said = system_said(&system, &[], 7, 2);
         assert!(
@@ -819,6 +848,7 @@ mod tests {
                 },
                 uncounted: 2,
             },
+            whole: Default::default(),
         };
         let said = system_said(&system, &[], 7, 2);
         let waited: Vec<&str> = said
@@ -934,6 +964,7 @@ mod tests {
             outside_main: Vec::new(),
             load: Default::default(),
             waited: WaitedFor::default(),
+            whole: Default::default(),
         };
         let said = system_said(&system, &[], 7, 10);
         assert!(
@@ -947,6 +978,28 @@ mod tests {
             ),
             "{said}"
         );
+    }
+
+    // A list the engine cut to its first `LISTED` rows says how many it did not give, and that fewer days reach them;
+    // a list it gave whole says how to see the rest as before. Fails where a cut list reads as whole.
+    #[test]
+    fn a_list_the_engine_cut_says_how_many_of_its_rows_it_did_not_give() {
+        assert_eq!(
+            rest_said(300, LISTED, 10, 7).as_deref(),
+            Some(
+                "  And 290 more: wf-agents system --days 7 --limit 50, 250 of them past the first 50 the engine lists: \
+                 fewer --days reach them"
+            )
+        );
+        assert_eq!(
+            rest_said(300, LISTED, 60, 7).as_deref(),
+            Some("  And 250 more, 250 of them past the first 50 the engine lists: fewer --days reach them")
+        );
+        assert_eq!(
+            rest_said(12, 12, 10, 7).as_deref(),
+            Some("  And 2 more: wf-agents system --days 7 --limit 12")
+        );
+        assert_eq!(rest_said(12, 12, 12, 7), None);
     }
 
     #[test]
@@ -1000,6 +1053,13 @@ mod tests {
             outside_main: Vec::new(),
             load: Default::default(),
             waited: WaitedFor::default(),
+            whole: Whole {
+                counts: Counts {
+                    past: 12,
+                    ..Counts::default()
+                },
+                ..Whole::default()
+            },
         };
         let said = system_said(&system, &[], 7, 10);
         let lines: Vec<&str> = said.lines().collect();
@@ -1045,6 +1105,7 @@ mod tests {
             outside_main: Vec::new(),
             load: Default::default(),
             waited: WaitedFor::default(),
+            whole: Default::default(),
         };
         let unread = web::system::UnreadableMain {
             project: "Firn-wf".to_string(),
@@ -1096,6 +1157,7 @@ mod tests {
             outside_main,
             load: Default::default(),
             waited: WaitedFor::default(),
+            whole: Default::default(),
         };
         let commit = |n: u64| OutsideCommit {
             sha: format!("{n}{}", "0".repeat(39)),
@@ -1362,6 +1424,7 @@ mod tests {
             outside_main: Vec::new(),
             load: Default::default(),
             waited: WaitedFor::default(),
+            whole: Default::default(),
         };
         let going = [Going {
             work: 3,
@@ -1440,6 +1503,7 @@ mod tests {
             outside_main: Vec::new(),
             load: Default::default(),
             waited: WaitedFor::default(),
+            whole: Default::default(),
         };
         let listed =
             "  W1 of #11 at I1: 10m 00s so far, about 2m 00s more\n  W2 of #12 at I1: 1m 00s so far, about 5m 00s more";
@@ -1547,6 +1611,7 @@ mod tests {
             outside_main: Vec::new(),
             load: Default::default(),
             waited: WaitedFor::default(),
+            whole: Default::default(),
         };
         let said = system_said(&system, &[], 7, 10);
         let lines: Vec<&str> = said.lines().collect();

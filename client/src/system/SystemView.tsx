@@ -33,7 +33,17 @@ import {
   tokensWords,
   waitCounted,
 } from '../works/words';
-import { type Figure, type Going, type RanOn, type Rest, type System, type UnderWay, useSystemSource } from './api';
+import {
+  type Counted,
+  type Figure,
+  type Going,
+  LISTED,
+  type RanOn,
+  type Rest,
+  type System,
+  type UnderWay,
+  useSystemSource,
+} from './api';
 import { copiesTone, copiesWords } from './copies';
 import { LoadPart } from './LoadPart';
 import { ItemName, ProjectName, Tile, Tiles, ViewTable, WorkLink } from './parts';
@@ -66,16 +76,12 @@ import {
 } from './waited';
 import {
   cacheShare,
-  type Counted,
-  mergeAverages,
   percent,
-  sentBackByItem,
   STANDING_WORDS,
   STANDINGS,
   type Standing,
   standingOf,
   spentPerMerge,
-  summed,
   nextWeekStart,
   weekStarts,
 } from './standing';
@@ -92,8 +98,8 @@ const SPANS: { value: Period; name: string; href: string; title: string }[] = [
   { value: 'all', name: 'All time', href: hashOf({ view: 'system', period: 'all' }), title: 'Everything the engine recorded' },
 ];
 
-/// How many rows of a long list are drawn before the rest are counted.
-const ROWS = 50;
+/// How many rows of a long list are drawn before the rest are counted: as many as the engine gives of one.
+const ROWS = LISTED;
 
 export function SystemView({ period, active = true }: { period: Period; active?: boolean }) {
   const works = useSource();
@@ -545,26 +551,28 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
   const notBy = notByRows(mains);
   // How many rows the list unfolded holds, of those it draws at most `ROWS` of.
   const lists = {
-    added: s.added.length,
+    merged: s.whole.counts.merged,
+    cancelled: s.whole.counts.cancelled,
+    added: s.whole.counts.added,
     outside: commits.length,
     unreachable: unreachable.length,
     notBy: notBy.length,
   };
   const listed =
-    open === 'added' || open === 'outside' || open === 'unreachable' || open === 'notBy' ? lists[open] : 0;
-  const avg = mergeAverages(s.merged);
-  const perMerge = spentPerMerge(s.spent, s.merged);
+    open === null ? 0 : lists[open];
+  const avg = s.whole.mergedAverage;
+  const perMerge = spentPerMerge(s.spent, s.whole.counts.merged);
   return (
     <PanelPart label="Produced">
       <Tiles>
-        <Tile value={s.merged.length} label="Works merged" open={open === 'merged'} onOpen={toggle('merged', s.merged.length)} />
+        <Tile value={lists.merged} label="Works merged" open={open === 'merged'} onOpen={toggle('merged', lists.merged)} />
         <Tile
-          value={s.cancelled.length}
+          value={lists.cancelled}
           label="Works cancelled"
           open={open === 'cancelled'}
-          onOpen={toggle('cancelled', s.cancelled.length)}
+          onOpen={toggle('cancelled', lists.cancelled)}
         />
-        <Tile value={s.added.length} label="Items added" open={open === 'added'} onOpen={toggle('added', s.added.length)} />
+        <Tile value={lists.added} label="Items added" open={open === 'added'} onOpen={toggle('added', lists.added)} />
         {mains.length > 0 && (
           <>
             <Tile
@@ -596,7 +604,7 @@ function Produced({ s, items }: { s: System; items: Map<number, Item> }) {
           </>
         )}
         <Tile
-          value={avg?.took == null ? 'none' : duration(avg.took)}
+          value={avg?.tookMs == null ? 'none' : duration(avg.tookMs)}
           label="To merge, on average"
           title="From a merged work's first round to its merge"
         />
@@ -1008,7 +1016,7 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
               </tr>
             ))}
           </ViewTable>
-          {s.byWork.length > 10 && <p className="small muted">and {s.byWork.length - 10} more</p>}
+          {s.whole.counts.byWork > 10 && <p className="small muted">and {s.whole.counts.byWork - 10} more</p>}
         </>
       )}
     </PanelPart>
@@ -1039,24 +1047,22 @@ const countedWords = (list: Counted[]) => list.map((c) => `${c.name} ×${c.round
 /// its cause.
 function GoneWrong({ s, items }: { s: System; items: Map<number, Item> }) {
   const [openSent, setOpenSent] = useState(false);
-  const sentBack = summed(s.sentBack);
-  const byItem = useMemo(() => sentBackByItem(s.sentBack), [s.sentBack]);
-  const failed = summed(s.failed);
+  const { counts, sentBackSpent: sentBack, failedSpent: failed, sentBackByItem: byItem } = s.whole;
   return (
     <PanelPart label="Gone wrong">
       <Tiles>
         <Tile
-          value={s.sentBack.length}
+          value={counts.sentBack}
           label="Rounds sent back"
-          more={s.sentBack.length > 0 ? costWords(sentBack) : undefined}
+          more={counts.sentBack > 0 ? costWords(sentBack) : undefined}
           title="Rounds given back what the round before handed in, which did not meet what the flow requires; pressed, they are listed by item"
           open={openSent}
-          onOpen={s.sentBack.length > 0 ? () => setOpenSent(!openSent) : undefined}
+          onOpen={counts.sentBack > 0 ? () => setOpenSent(!openSent) : undefined}
         />
         <Tile
-          value={s.failed.length}
+          value={counts.failed}
           label="Rounds failed"
-          more={s.failed.length > 0 ? costWords(failed) : undefined}
+          more={counts.failed > 0 ? costWords(failed) : undefined}
         />
       </Tiles>
       {openSent && (
@@ -1097,7 +1103,7 @@ function GoneWrong({ s, items }: { s: System; items: Map<number, Item> }) {
         </ViewTable>
       )}
       {openSent && (
-        <More shown={Math.min(ROWS, byItem.length)} of={byItem.length} which="the items sent back least" />
+        <More shown={Math.min(ROWS, byItem.length)} of={counts.sentBackItems} which="the items sent back least" />
       )}
       <h4 className="view-sub label">The latest rounds that failed</h4>
       {s.failed.length === 0 ? (
@@ -1122,7 +1128,7 @@ function GoneWrong({ s, items }: { s: System; items: Map<number, Item> }) {
               </tr>
             ))}
           </ViewTable>
-          <More shown={Math.min(ROWS, s.failed.length)} of={s.failed.length} />
+          <More shown={Math.min(ROWS, s.failed.length)} of={counts.failed} />
         </>
       )}
     </PanelPart>

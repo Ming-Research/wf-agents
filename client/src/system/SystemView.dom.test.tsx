@@ -13,7 +13,7 @@ import { fixtureCopies, fixtureItems, fixtureWork } from '../works/fixtures';
 import { type Source, SourceContext } from '../works/source';
 import type { Spent } from '../works-api';
 import { FIXTURES, type ProjectSpent, type SystemSource, SystemSourceContext } from './api';
-import { fixtureAccounts, fixtureSettings, fixtureSystem, fixtureUnderWay } from './fixtures';
+import { fixtureAccounts, fixtureSettings, fixtureSystem, fixtureUnderWay, withWhole } from './fixtures';
 import { STANDING_WORDS, standingOf } from './standing';
 import { SPAN_EVERY_MS } from './paced';
 import { SystemView } from './SystemView';
@@ -213,7 +213,7 @@ describe('the System view', () => {
   it('opens the work with the round of its row chosen from each row of the rounds under way and failed, and the work from each item sent back', async () => {
     const s = sources();
     const sentBack = { work: 41, item: 141, cell: 'plan', run: 2, round: 3, began: Date.now(), spent: null, unmet: [] };
-    s.system.loadSystem = async (weeks) => ({ ...fixtureSystem(weeks), sentBack: [sentBack] });
+    s.system.loadSystem = async (weeks) => withWhole({ ...fixtureSystem(weeks), sentBack: [sentBack] });
     const { container } = draw(<SystemView period="week" />, s);
     await settle();
     const hrefs = (root: ParentNode) =>
@@ -258,7 +258,7 @@ describe('the System view', () => {
       round(52, 152, 'implement', 3, at + 2000, 1_000_000, ['not_handed_in', 'not_handed_in', 'written_twice']),
       round(52, 152, 'review', 2, at + 1000, 2_000_000, ['not_handed_in']),
     ];
-    s.system.loadSystem = async (weeks) => ({ ...fixtureSystem(weeks), sentBack });
+    s.system.loadSystem = async (weeks) => withWhole({ ...fixtureSystem(weeks), sentBack });
     const { container } = draw(<SystemView period="week" />, s);
     await settle();
     const wrong = part(container, 'Gone wrong');
@@ -951,7 +951,7 @@ describe('the System view', () => {
     expect(tile.querySelector('.tile-more')?.textContent?.trim()).toBe(`the merged works' own: ${dollar(own)}`);
     expect(tile.getAttribute('title')).toContain('for each work merged in it');
     // No merge in the span: none, and nothing beside it.
-    s.system.loadSystem = async (weeks) => ({ ...fixtureSystem(weeks), merged: [] });
+    s.system.loadSystem = async (weeks) => withWhole({ ...fixtureSystem(weeks), merged: [] });
     const none = draw(<SystemView period="4w" />, s);
     await settle();
     const empty = tileOf(none.container);
@@ -1234,7 +1234,8 @@ describe('the System view', () => {
     await settle();
     const rows = [...tableUnder(part(container, 'Spent'), 'By project').querySelectorAll('tbody tr')];
     expect(rows.map((r) => texts(r, 'td'))).toEqual([['wf-agents', '7', '1m 0s', '$2.00', '100%']]);
-    s.system.loadSystem = async (weeks) => ({ ...fixtureSystem(weeks), spent: spending(0, 0, 0), byProject: [], byWork: [] });
+    s.system.loadSystem = async (weeks) =>
+      withWhole({ ...fixtureSystem(weeks), spent: spending(0, 0, 0), byProject: [], byWork: [] });
     const none = draw(<SystemView period="4w" />, s);
     await settle();
     expect(texts(part(none.container, 'Spent'), 'h4')).not.toContain('By project');

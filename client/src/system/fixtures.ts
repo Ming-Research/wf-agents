@@ -24,6 +24,7 @@ import type {
   System,
   Week,
 } from './api';
+import { wholeOf } from './standing';
 import { writtenValue } from './written';
 
 const nothing = (): Spent => ({
@@ -97,6 +98,12 @@ function byProject(spent: Spent, projects: number | null): System['byProject'] {
 
 /// How the system went over these weeks, worked out from the works' fixtures, its spending split between as many
 /// projects as `projects` asks for.
+/// The span with what the engine works out of its long lists as wholes ([`wholeOf`]), as a test that changes a list of
+/// a made-up span gives it.
+export function withWhole(span: Omit<System, 'whole'>): System {
+  return { ...span, whole: wholeOf(span) };
+}
+
 export function fixtureSystem(starts: number[], projects: number | null = null): System {
   const now = Date.now();
   const from = starts[0] ?? null;
@@ -153,7 +160,7 @@ export function fixtureSystem(starts: number[], projects: number | null = null):
       occupancy: n === weeks - 1 ? occupancy(2400, 2900) : occupancy(0, 0),
     },
   });
-  return {
+  return withWhole({
     now,
     from,
     spent,
@@ -227,7 +234,7 @@ export function fixtureSystem(starts: number[], projects: number | null = null):
       uncounted: 1,
     },
     load: fixtureLoad(now, occupancy),
-  };
+  });
 }
 
 /// The engine's load over three days ending now: the latest two sampled, the one before it not, as a day before the
