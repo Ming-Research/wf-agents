@@ -648,9 +648,10 @@ pub enum FaultKind {
     /// last worked from past the one its run was told of, and a version put into a round under way is told past those
     /// given, each skipping entries never given. Every agent cell reads, and does not watch, what it is given alike.
     CannotQueue { block: String },
-    /// The block's file says the most lines a version of it holds (`most_lines`), and the block is a choice or has a
-    /// shape of its own: only a text is counted in lines.
-    LinesOfNoText { block: String },
+    /// The block's file says the most lines a version of it holds (`most_lines`), and no return is held to it: the
+    /// block is a choice or has a shape of its own, and only a text is counted in lines; or no agent's cell writes it,
+    /// and only an agent's return is read for it.
+    LinesNotChecked { block: String },
     /// A cell, or every agent cell, is given the block as its open questions and those answered since it last worked
     /// from them (`open_and_newly_answered`), and the block is no cell's questions (of the source [`ANSWER`]).
     NotQuestions { block: String },
@@ -1918,8 +1919,10 @@ impl<'a> Definition<'a> {
                 };
                 faults.push(at("writes", what));
             }
-            if block.most_lines.is_some() && (block.values.is_some() || block.shape.is_some()) {
-                faults.push(at("most_lines", FaultKind::LinesOfNoText { block: name.clone() }));
+            let by_agent = (self.uses[name.as_str()].writers.iter())
+                .any(|&(_, writer)| self.cells.get(writer).is_some_and(|file| file.kind == Kind::Agent));
+            if block.most_lines.is_some() && (block.values.is_some() || block.shape.is_some() || !by_agent) {
+                faults.push(at("most_lines", FaultKind::LinesNotChecked { block: name.clone() }));
             }
             if block.names_tree_entries && !has_tree {
                 let what = FaultKind::EntriesWithoutTree { block: name.clone() };

@@ -1,13 +1,15 @@
 # What a round is told of the results of the halts it is given: `heading`, then each halt with its result, then `after`.
 # A halt is headed by what it was: `tool` a tool run on `{input}`, or `tool_alone` one run on nothing, `{name}` the
 # tool's name; `at_limit` the owner's word at a limit; `unknown` a halt the work does not hold, `{halt}` its number.
-# `none` stands in place of a result where a halt has none. A message gives at most `bytes` of results: where they come
-# to more, it leaves out results of tools that keep none (`kept = false` in their files), which are worked out again
-# when asked again, the earliest calls' first, until the rest fit, and never leaves out a kept tool's result, as of a
-# run of the tests or a fork, which would cost the run again; `not_given` stands in place of each left out, `{most}`
-# the bound. 192 KB, what two requests of `look` give at most, is about 50,000 tokens at four bytes a token (worked out,
-# not measured), a tenth of the 500,000 at which the sample installation (`crates/carry/install.sample.toml`) has a
-# session compacted or begun anew (principle what-grows-is-read-in-bounded-parts).
+# `none` stands in place of a result where a halt has none. Where the results of a message come to more than `bytes`,
+# it leaves out those the store keeps no text of, of tools that keep none (`kept = false` in their files), which are
+# worked out again when asked again, the earliest calls' first, until the rest fit or only kept results are left. A
+# result the store keeps is never left out, so a message may pass the bound: of a tool that keeps its results, as a run
+# of the tests or a fork, which asking again would run again, and of a call that read the project's host, which
+# asking again would read again. `not_given` stands in place of each left out, `{most}` the bound. 192 KB, what two
+# requests of `look` give at most, is about 50,000 tokens at four bytes a token (worked out, not measured), a tenth of
+# the 500,000 at which the sample installation (`crates/carry/install.sample.toml`) has a session compacted or begun
+# anew (principle what-grows-is-read-in-bounded-parts).
 heading = "## The results of what you asked for"
 tool = "### The tool `{name}`, on: {input}"
 tool_alone = "### The tool `{name}`"
@@ -16,4 +18,4 @@ unknown = "### Call {halt}, which the work does not have"
 none = "(It has no result.)"
 after = "Go on with the task."
 bytes = 196608
-not_given = "(Not given here: the results in this message came to the {most} bytes one message gives. Ask for it again if you need it.)"
+not_given = "(Not given here: the results in this message came to more than the {most} bytes one message gives. Ask for it again if you need it.)"

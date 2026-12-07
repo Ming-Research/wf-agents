@@ -289,18 +289,20 @@ return like every tool (decision tools-are-asked-for-in-the-return), and `query`
 view is made only for what the engine works out or what `query` cannot read, never for a plain read of the records.
 
 - `look` only reads; `act` changes items, and each act is kept with the architect of the project, the round, and why.
-- Each tool's file says how many requests of it one return holds (`requests`), set above the most any return asked
-  (`research/requests-per-return-measured.md`): one of `act` and one of `look`, 32 of `query` and 8 of `version`. The
-  form of a return holds each tool's list to it, and the engine sends back a return that asks more, saying how many.
+- Each tool's file says how many requests of it one return holds (`requests`): one of `act` and one of `look` by
+  design, as one batch makes every act and one request of `look` holds ten views; 32 of `query` and 8 of `version`,
+  above the most any return asked (`research/requests-per-return-measured.md`). The form of a return holds each tool's
+  list to it, and the engine sends back a return that asks more, saying how many.
   The `look`, `query` and `version` requests of a return run after its batch of `act`, and see what it made. A `look`
   request holds at most ten views.
 - What `look` gives is worked out by the engine at that moment, by the same code as the page. What the engine does not
   know is said as not known, never as none or as normal.
 - Bounds are in bytes, as every tool's are; one return's views come to at most 96 KB, and a view past the total is not
-  run and is named. A cut says how much is left and how to ask for it. A round is given at most 192 KB of results:
-  past it the results of `look`, `query` and `version`, which are worked out again when asked again, are left out, the
-  earliest first, each said in its place, and a result of `run_tests` or of a fork never is (principle
-  what-grows-is-read-in-bounded-parts).
+  run and is named. A cut says how much is left and how to ask for it. Where a round's results come to more than 192
+  KB, those the store keeps no text of, of `look`, `query` and `version`, which are worked out again when asked again,
+  are left out, the earliest first, each said in its place, until the rest fit or only kept results are left: the
+  result of `act` and of a `look` that read the project's host are kept, and never left out, so such a round may pass
+  the bound (principle what-grows-is-read-in-bounded-parts).
 - Each result begins with the moment it was worked out, and a time is written as a moment with how long ago it was.
 - Talks and remarks are given of the project's own items only; a search of another project reads titles and
   backgrounds.

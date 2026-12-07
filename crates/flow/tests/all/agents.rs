@@ -2103,3 +2103,39 @@ fn a_file_that_is_not_among_those_held_is_refused_with_its_path() {
     let refused = agents::from_files(&beside(), &none).unwrap_err();
     assert!(refused.contains("agents/tools"), "{refused}");
 }
+
+// A tool's file says how many requests of it one return holds, at least one, and the words of one `tell` are bounded
+// where the tool `act` takes them, and only there: a file asking none, the file of `act` with no bound of a `tell`,
+// and another tool's file with one, are each refused, said with the path of the file. Fails where any of them is read.
+#[test]
+fn a_tool_s_requests_and_the_bound_of_a_tell_are_refused_where_they_could_not_hold() {
+    let wrong = |file: &str, from: &str, to: &str, said: &str| {
+        let dir = copy("tool-bounds");
+        change(&dir, &format!("agents/tools/{file}"), from, to);
+        let refused = agents::read(&dir).unwrap_err();
+        let path = dir.join("agents/tools").join(file);
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(refused.contains(&path.display().to_string()), "{refused}");
+        assert!(refused.contains(said), "{refused}");
+    };
+    wrong("query.toml", "requests = 32", "requests = 0", "requests is 0");
+    wrong("act.toml", "tell_bytes = 4096\n", "", "gives no tell_bytes");
+    wrong(
+        "query.toml",
+        "requests = 32",
+        "requests = 32\ntell_bytes = 4096",
+        "gives tell_bytes",
+    );
+}
+
+// What the words of `act` say of the bound of a `tell` is the bound its file gives, so that the two cannot drift
+// apart. Fails where the words name another bound than the file's.
+#[test]
+fn the_words_of_act_name_the_bound_of_a_tell_its_file_gives() {
+    let read = agents::read(&beside()).unwrap();
+    let act = &read.tools["act"];
+    let most = act.tell_bytes.expect("the file of act bounds a tell");
+    assert_eq!(most % 1024, 0, "the bound is a whole number of KB");
+    let said = format!("your words to another project's architect, at most {} KB.", most / 1024);
+    assert!(act.words.contains(&said), "{}", act.words);
+}

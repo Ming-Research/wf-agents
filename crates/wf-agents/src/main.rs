@@ -1577,11 +1577,10 @@ fn words(what: &FaultKind, field: &str) -> String {
             "{block} is given as the entries new to the cell, of which a run is told of the earliest so many, so the \
              cell must watch it, not write it, and no version of it may reach a round under way"
         ),
-        F::LinesOfNoText { block } => {
-            format!(
-                "{block} says the most lines a version holds, but is a choice or has a shape of its own, not a text"
-            )
-        }
+        F::LinesNotChecked { block } => format!(
+            "{block} says the most lines a version holds, but no return is held to it: it is a choice, has a shape of \
+             its own, or no agent's cell writes it"
+        ),
         F::NotQuestions { block } => {
             format!("{block} is given as its open and newly answered questions, but is no cell's questions")
         }

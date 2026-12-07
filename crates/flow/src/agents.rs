@@ -2419,8 +2419,8 @@ pub struct Tool {
     pub request: toml::Value,
     /// The most requests of it one return holds (at least one): the form of a return holds the tool's list to as many,
     /// and the engine sends back a return that asks it more often, so that what a round is given of the results of
-    /// one return stays bounded (principle what-grows-is-read-in-bounded-parts). Each tool's is set above the most any
-    /// return asked of it (data: `research/requests-per-return-measured.md`).
+    /// one return stays bounded (principle what-grows-is-read-in-bounded-parts). One of `act` and of `look` by design;
+    /// each other tool's set above the most any return asked of it (data: `research/requests-per-return-measured.md`).
     pub requests: usize,
     /// Of the tool `act`, the most bytes of the words of one `tell`: a batch with a longer one is refused, since what
     /// one architect says to another is given to the other's rounds, as many entries at once as its bound lets. Every

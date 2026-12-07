@@ -1,6 +1,6 @@
 # The engine asks the owner whether the work is to follow each version of it, in the words of the test that P2's
 # condition names (`tests/followed.toml`).
-what = "The whole new policy, waiting for the owner's answer to whether the work is to follow it: what goes first and what can wait for now, each with its reason, in at most fifty lines."
+what = "The whole new policy, waiting for the owner's answer to whether the work is to follow it: what goes first and what can wait for now, each with its reason, in at most 50 lines."
 shown = true
 # Taken as the policy, which every round of the architect's line is given, so it may not grow with the project
 # (principle what-grows-is-read-in-bounded-parts): a return that writes more lines is sent back, saying how many over.

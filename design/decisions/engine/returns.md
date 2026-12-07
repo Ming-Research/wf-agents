@@ -32,11 +32,3 @@ The engine makes the form of return and the words about returning from the flow'
 ### decision a-return-that-leaves-the-work-unable-to-go-on-is-sent-back-naming-what-it-lacks
 The first cell after the implementation requires its code, title and evidence to hold content, and the check that sends back a return that would stall the work names blocks missing together.
 - rejected: an agent proposed a rule, in a cell's file, that some blocks must have a version when the cell ends, checked as the return is taken; the owner rejected it, because it is a new mechanism saying a block was not handed in, beside the precondition and the check, to be kept alike.
-
-### decision a-block-says-the-most-lines-a-version-holds
-A block's file may say the most lines a version of it holds (`most_lines`), and the engine sends back a return that writes more, saying how many lines over.
-- rejected: an agent proposed holding the block to `maxLength` in its `shape`; the owner rejected it, because the engine checks no keyword of a shape, it counts characters and not lines, and whether the agents' program takes it was not known.
-
-### decision a-tool-says-how-many-requests-one-return-holds
-Each tool's file says how many requests of it one return holds (`requests`), above the most any return asked; the form holds the list to it, and the engine sends back a return over it.
-- rejected: an agent proposed holding a return to the bound only as the engine reads it; the owner rejected it, because the agent would learn of the bound only once a return was sent back, where the form tells it before it asks (data: `research/requests-per-return-measured.md`).
