@@ -145,6 +145,30 @@ async fn an_item_with_no_work_going_on_has_a_talk_that_is_said_listed_and_read_b
     );
 }
 
+// A page of a talk asked with nothing holds its latest eight messages, four exchanges of the owner's and the
+// architect's, with how many the talk holds; the page before them holds the rest. Fails where the page is of another
+// size, or of the earliest messages.
+#[tokio::test(start_paused = true)]
+async fn a_talks_page_asked_with_nothing_is_its_latest_eight_messages() {
+    let running = running();
+    let router = &running.router;
+    let item = added(router, "Greet the user", "trial").await;
+    for n in 1..=10u64 {
+        let (status, body) = says(router, item, "owner", 0, &format!("message {n}")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let numbers = |page: &Value| -> Vec<u64> {
+        (page["messages"].as_array().unwrap().iter())
+            .map(|m| m["n"].as_u64().unwrap())
+            .collect()
+    };
+    let latest = get_json(router, &format!("/api/v1/items/{item}/talk")).await;
+    assert_eq!(numbers(&latest), (3..=10).collect::<Vec<u64>>());
+    assert_eq!(latest["latest"], json!(10));
+    let before = get_json(router, &format!("/api/v1/items/{item}/talk?before=3")).await;
+    assert_eq!(numbers(&before), [1, 2]);
+}
+
 // The list is read in the order the architect reads it: the items whose owner's words are unanswered first, the one that
 // waited longest first, then the others, the newest talk first; with a project, only its items; and only the items the
 // owner follows, an item where the owner spoke being followed for it (#556). Fails where an item with unanswered words

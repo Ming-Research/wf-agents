@@ -12,5 +12,5 @@ Each item has a talk between the owner and its project's architect, each message
 - rejected: an agent proposed refusing a longer message as it is said, in the page's box and in `wf-agents talk-say`; the owner rejected it, because neither could then say a long thing, such as a pasted log, and the page's input and the engine's interface would change.
 
 ### decision an-items-talk-is-read-a-page-at-a-time
-The page and `wf-agents talk` read an item's talk a page at a time, the latest first; the page reads it again only when a message is said in it, and `m` reads back to what is unread.
+The page and `wf-agents talk` read an item's talk a page at a time, the latest first; the page reads what is said in it as it is said, and `m` and `M` read back to what is unread.
 - replaced: Reading an item's talk whole, again at each new entry of its work, was on main; the owner changed it, because the talk of a project's root grows for as long as the project runs, and nothing read again and again may grow with it.

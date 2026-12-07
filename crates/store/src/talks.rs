@@ -250,15 +250,19 @@ impl Talks {
         crate::connect(&self.path)
     }
 
-    /// How each item's talk stands, for the items that have one, in the order of their numbers.
+    /// How each item's talk stands, for the items that have one, in the order of their numbers, read in one transaction,
+    /// so that a message said between two of its queries is not read in part.
     pub fn standing(&self) -> Result<Vec<TalkStanding>, Fault> {
-        standings(&self.connect()?)
+        let mut db = self.connect()?;
+        let read = db.transaction()?;
+        standings(&read)
     }
 
     /// How each item's talk stands, with the item's title and project, for the items that have one, in the order of
-    /// their numbers. Only the rows of the items that have a talk are read of the items.
+    /// their numbers, read in one transaction. Only the rows of the items that have a talk are read of the items.
     pub fn listed(&self) -> Result<Vec<TalkListed>, Fault> {
-        let db = self.connect()?;
+        let mut db = self.connect()?;
+        let db = db.transaction()?;
         let talks = standings(&db)?;
         let numbers: Vec<u64> = talks.iter().map(|standing| standing.item.0).collect();
         let items: BTreeMap<ItemNumber, (String, Option<String>)> = (crate::items::items_of(&db, Some(&numbers))?
@@ -285,9 +289,10 @@ impl Talks {
 
     /// A page of an item's talk: its latest messages numbered below `before` (all where none), at most `count` of them,
     /// in the order they were said; none where there is no item of this number. An item with no message has a talk of
-    /// none.
+    /// none. It is read in one transaction, so that how far each side is answered and the page agree.
     pub fn part(&self, item: ItemNumber, before: Option<u64>, count: u64) -> Result<Option<Talk>, Fault> {
-        let db = self.connect()?;
+        let mut db = self.connect()?;
+        let db = db.transaction()?;
         let Some(found) = crate::items::items_of(&db, Some(&[item.0]))?.into_iter().next() else {
             return Ok(None);
         };

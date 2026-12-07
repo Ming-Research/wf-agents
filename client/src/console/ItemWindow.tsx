@@ -17,8 +17,7 @@
 // Discuss; and last, each block the owner may write that keeps the work from going on, drawn as such a question is, its
 // values the options, with a button that writes the one picked), what each section the engine says is new to the owner holds on the ground of what is new, the word New by
 // its title; under the body, Architect, the item's talk with the architect, which no agent is given: its messages, the
-// owner's and the architect's, a page of the latest first and the earlier a press away, and a box to say something to
-// the architect, which keeps what is typed until the engine
+// owner's and the architect's, and a box to say something to the architect, which keeps what is typed until the engine
 // takes it, saying it follows the item; and under it Agents, the messages of the owner and the work's cells: the
 // owner's and the replies, what the owner said from the window standing under them until a read of the work brings
 // it, and a box to write one to a line of the work's flow, picked above it among those on which the engine has a cell
@@ -30,7 +29,7 @@
 // words, the owner's words to the cell and its replies stand there, not in Agents, with a box to write to the cell,
 // into which Discuss quotes a question of that cell; and where it names a cell's questions, each datum of that cell
 // stands only while one of them waits for an answer (`cardData`). A section of a datum with earlier versions says who
-// wrote the version shown and when, and shows the earlier ones a press away. As the
+// wrote the version shown and when, and shows the earlier ones a press away, as the talk does its earlier pages. As the
 // window opens an item with something new and nothing that waits on the owner, each section that holds nothing new
 // starts folded (`shutAtFirst`). Under the work's state line, each other stop of the work, in the same look:
 // one sentence of why and the buttons that end it, from the engine's list, and a fault or a stall, which no one waits
@@ -609,19 +608,28 @@ function ItemView({
     if (followAsked === mock.followed) setFollowAsked(null);
   }, [followAsked, mock.followed]);
   // The item's talk with the architect, read a page at a time (`talk.ts`): the latest page as the window opens the item,
-  // and again only when the number of the talk's latest message changes, which each message said in it does; a page
-  // before the oldest held where the owner asks for it, or where `m` needs it to reach a message the owner has not read.
-  // None until it is read, and why where it could not be. What the owner said in it from this window stands under it
-  // until a read holds it, by its number.
+  // then what is said in it, only when the number of the talk's latest message changes, added after what is held; a
+  // page before the oldest held where the owner asks for it, or where `m` needs it to reach a message the owner has not
+  // read. None until it is read, and why where it could not be, with the latest place of the work then: the read is made
+  // again at the work's next change. What the owner said in it from this window stands under it until a read holds it,
+  // by its number.
   const [talk, setTalk] = useState<TalkHeld | null>(null);
   const talkNow = useRef(talk);
   useEffect(() => {
     talkNow.current = talk;
   });
-  const [talkFailed, setTalkFailed] = useState<string | null>(null);
+  const [talkFailed, setTalkFailed] = useState<{ why: string; at: number } | null>(null);
   const [talkSaid, setTalkSaid] = useState<TalkMessage[]>([]);
   // default: an item not read yet, or made-up data that says no number, has said nothing in its talk, so 0.
   const talked = Math.max(read?.summary.talked ?? 0, work.talked ?? 0);
+  // default: an item not read yet has seen nothing, so its latest place is the work's own or 0.
+  const latestPlace = Math.max(read?.summary.seen ?? 0, work.seen ?? 0);
+  const placeNow = useRef(latestPlace);
+  useEffect(() => {
+    placeNow.current = latestPlace;
+  });
+  // A read that failed is made again once the work has changed since.
+  const again = talkFailed !== null && latestPlace > talkFailed.at ? latestPlace : null;
   useEffect(() => {
     const next = nextRead(talkNow.current, item.number, talked);
     if (next === null) return;
@@ -634,12 +642,12 @@ function ItemView({
         setTalkSaid((was) => was.filter((m) => !t.messages.some((x) => x.n === m.n)));
         setTalkFailed(null);
       },
-      (e: unknown) => alive && setTalkFailed(refusal(e)),
+      (e: unknown) => alive && setTalkFailed({ why: refusal(e), at: placeNow.current }),
     );
     return () => {
       alive = false;
     };
-  }, [loadTalk, item.number, talked]);
+  }, [loadTalk, item.number, talked, again]);
   // The talk held of this item, each message marked answered as the latest read says.
   const talkHere = talk !== null && talk.item === item.number ? talk : null;
   const talkHeld = talkHere === null ? [] : talkHere.messages.map((m) => answeredNow(m, talkHere.answered));
@@ -704,6 +712,8 @@ function ItemView({
   // Reads the page of the talk before the oldest message held, of this many messages; the oldest drawn stays where it
   // stands on the screen once the page is drawn above it (principle owner-keeps-their-place).
   const talkAnchor = useRef<{ n: number; top: number } | null>(null);
+  // The oldest message held before which `m` last had a page read, so that it asks for each page once.
+  const talkReached = useRef<number | null>(null);
   const talkBefore = useCallback(
     (count: number) => {
       const held = talkNow.current;
@@ -717,7 +727,10 @@ function ItemView({
           setTalk((was) => took(was, t, 'before'));
           setTalkFailed(null);
         },
-        (e: unknown) => setTalkFailed(refusal(e)),
+        (e: unknown) => {
+          talkReached.current = null;
+          setTalkFailed({ why: refusal(e), at: placeNow.current });
+        },
       );
     },
     [loadTalk, item.number],
@@ -971,7 +984,6 @@ function ItemView({
   const talkReach = reachBack(talkHere, unread.flatMap((r) => (r.kind === 'talk' ? [r.n] : [])));
   const reachBefore = talkReach === null ? null : talkReach.before;
   const reachCount = talkReach === null ? 0 : talkReach.count;
-  const talkReached = useRef<number | null>(null);
   useEffect(() => {
     if (area === undefined || shownArea.current === area.seq) return;
     if (tab !== 'item') {
@@ -1260,7 +1272,7 @@ function ItemView({
       earlier={(talkOldest ?? 1) - 1}
       onEarlier={() => talkBefore(TALK_PAGE)}
       read={talkHere !== null}
-      failed={talkFailed}
+      failed={talkFailed === null ? null : talkFailed.why}
       isUnread={(m) => m.from === 'architect' && talkIsUnread(unread, m.n)}
       followed={followed}
       mark={(m, readNow) => mark({ kind: 'talk', n: m.n }, { kind: 'talk', n: m.n }, readNow)}

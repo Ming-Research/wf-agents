@@ -1,7 +1,7 @@
 // The talk with the architect read a page at a time, in a real browser (Chromium): a press on the button above the
 // oldest message drawn draws the page before it above it, and the message the owner was reading stays where it stood
-// on the screen (principle owner-keeps-their-place). Where things stand on the screen is a browser's to say: a stand-in
-// for the browser lays nothing out.
+// on the screen (principle owner-keeps-their-place); and a message of the architect `m` reads back to is brought into
+// view after that. Where things stand on the screen is a browser's to say: a stand-in for the browser lays nothing out.
 
 import '../styles/tokens.css';
 import '../styles/parts.css';
@@ -41,10 +41,20 @@ const long = (count: number): TalkMessage[] =>
   }));
 
 /// The window of an item with a talk of `count` messages, drawn as the console draws it in a panel of a fixed height that
-/// scrolls it.
-function draw(count: number): HTMLElement {
+/// scrolls it; the owner follows the item and has not read the architect's messages `unread`, and `m` asks for the
+/// first of the item's unread messages where `walk`.
+function draw(count: number, unread: number[] = [], walk = false): HTMLElement {
   const i = fixtureItems().items.find((x) => x.number === 2) as Item;
-  const item: Item = { ...i, work: { ...i.work, talked: count } };
+  const item: Item = {
+    ...i,
+    work: {
+      ...i.work,
+      talked: count,
+      followed: true,
+      news: [],
+      unreadMessages: unread.map((n) => ({ kind: 'talk' as const, n })),
+    },
+  };
   const page: WorkPage = {
     summary: item.work,
     title: item.title,
@@ -77,6 +87,7 @@ function draw(count: number): HTMLElement {
             loadTalk={async (_, asked) => talkPageOf(talk, asked)}
             sayInTalk={async () => null}
             onTitle={() => undefined}
+            area={walk ? { way: 1, begin: true, seq: 1 } : undefined}
           />
         </ItemTitlesProvider>
       </SourceContext.Provider>,
@@ -88,6 +99,19 @@ function draw(count: number): HTMLElement {
 
 /// The message of the talk of this number, where it is drawn.
 const message = (host: HTMLElement, n: number) => host.querySelector<HTMLElement>(`[data-talk="${n}"]`);
+
+/// Whether the element stands whole in what scrolls it, the nearest ancestor whose content is taller than it.
+function inView(el: HTMLElement): boolean {
+  let up = el.parentElement;
+  while (up !== null) {
+    const flow = getComputedStyle(up).overflowY;
+    if ((flow === 'auto' || flow === 'scroll') && up.scrollHeight > up.clientHeight) break;
+    up = up.parentElement;
+  }
+  const at = el.getBoundingClientRect();
+  const view = up === null ? { top: 0, bottom: window.innerHeight } : up.getBoundingClientRect();
+  return at.top >= view.top - 1 && at.bottom <= view.bottom + 1;
+}
 
 describe('the talk with the architect read a page at a time', () => {
   it('draws the page before the oldest message above it at a press, the message the owner read standing where it stood', async () => {
@@ -108,5 +132,13 @@ describe('the talk with the architect read a page at a time', () => {
     expect((message(host, 22) as HTMLElement).getBoundingClientRect().bottom).toBeLessThanOrEqual(
       oldest.getBoundingClientRect().top + 1,
     );
+  });
+
+  it('brings a message of the architect the owner has not read into view as m reads back to it, after the place is kept', async () => {
+    const host = draw(30, [4], true);
+    await expect.poll(() => message(host, 4)).not.toBeNull();
+    await expect.poll(() => inView(message(host, 4) as HTMLElement)).toBe(true);
+    // The pages before the latest were read down to it, and no further.
+    expect(message(host, 3)).toBeNull();
   });
 });

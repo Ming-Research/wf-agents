@@ -1,20 +1,18 @@
 // The talk between the owner and the architect as the item's window holds it, read a page at a time: the talk of a
-// project's root grows for as long as the project runs, so the window holds its latest page, and the pages before it
-// that the owner asked for, or that `m` needed to reach a message the owner has not read. Pure, so that the rules of
-// what is read and what is kept are tested without drawing.
+// project's root grows for as long as the project runs, so the window holds its latest page as it opens the item, the
+// messages said while it stays open, and the pages before that the owner asked for, or that `m` needed to reach a
+// message the owner has not read. Pure, so that the rules of what is read and what is kept are tested without drawing.
 
 import { TALK_MOST, TALK_PAGE, type TalkAnswered, type TalkAsked, type TalkMessage, type TalkPage } from '../works-api';
 
 /// The talk of an item as the window holds it: the messages read, in the order they were said, numbered with no gap from
-/// the oldest held to the newest; the number of the talk's latest message and how far each side's messages are
-/// answered, as the latest read said; and whether the owner holds pages before the latest page, which later reads then
-/// add to rather than replace.
+/// the oldest held to the newest; and the number of the talk's latest message and how far each side's messages are
+/// answered, as the read that knew of most messages said.
 export interface TalkHeld {
   item: number;
   messages: TalkMessage[];
   latest: number;
   answered: TalkAnswered;
-  earlier: boolean;
 }
 
 /// How a read of a page of the talk is taken: as the latest page, in place of what is held; as the messages said after
@@ -22,35 +20,32 @@ export interface TalkHeld {
 export type TalkRead = 'latest' | 'after' | 'before';
 
 /// What the window reads of the talk when the number of its latest message is `talked`: the latest page, where nothing
-/// of this item's talk is held or the owner holds no page before the latest, so that what is held does not grow while
-/// the window stays open; else the messages said after the newest held, where there are some and no more than one page
-/// holds; past that, the latest page again, so that no gap is left between what is held and what was said. None where
-/// the owner holds earlier pages and nothing was said since.
+/// of this item's talk is held; else the messages said after the newest held, up to `talked`, so that they join what is
+/// held with no gap and what is in view stays where it is (principle owner-keeps-their-place); past the most a page
+/// holds, the latest page again, in place of what is held. None where nothing was said since the newest held.
 export function nextRead(held: TalkHeld | null, item: number, talked: number): { asked: TalkAsked; how: TalkRead } | null {
   const latest = { asked: { count: TALK_PAGE }, how: 'latest' as const };
-  if (held === null || held.item !== item || !held.earlier) return latest;
+  if (held === null || held.item !== item) return latest;
   // default: a talk held with no message has its newest at none, 0.
   const newest = held.messages.at(-1)?.n ?? 0;
   const since = talked - newest;
   if (since <= 0) return null;
-  return since <= TALK_MOST ? { asked: { count: since }, how: 'after' } : latest;
+  return since <= TALK_MOST ? { asked: { before: talked + 1, count: since }, how: 'after' } : latest;
 }
 
 /// What the window holds once a page of the talk read so is taken. The latest page replaces what was held. The messages
-/// said after the newest held are added after them, the latest read saying the talk's latest number and how far each
-/// side is answered; where they do not reach the newest held, as when more was said between the window learning of it
-/// and reading it, the latest page replaces what was held. A page before the oldest held is added before it, and the
-/// owner then holds an earlier page.
+/// said after the newest held are added after them; where they do not begin right after it, the latest page replaces
+/// what was held, so that no gap is left. A page before the oldest held is added before it where it ends right below
+/// it, and else dropped: what was held was replaced while it was read. Of the two reads, the one that knew of more
+/// messages says how the talk stands.
 export function took(held: TalkHeld | null, page: TalkPage, how: TalkRead): TalkHeld {
   const latest: TalkHeld = {
     item: page.item,
     messages: page.messages.slice(-TALK_PAGE),
     latest: page.latest,
     answered: page.answered,
-    earlier: false,
   };
   if (held === null || held.item !== page.item || how === 'latest') return latest;
-  // Of two reads, the one that knew of more messages says how the talk stands.
   const standing = page.latest >= held.latest ? { latest: page.latest, answered: page.answered } : held;
   if (how === 'after') {
     // default: a talk held with no message has its newest at none, 0.
@@ -59,10 +54,11 @@ export function took(held: TalkHeld | null, page: TalkPage, how: TalkRead): Talk
     if (added.length > 0 && added[0].n !== newest + 1) return latest;
     return { ...held, ...standingOf(standing), messages: [...held.messages, ...added] };
   }
-  // default: a talk held with no message has its oldest past every number.
-  const oldest = held.messages[0]?.n ?? Infinity;
+  const oldest = held.messages[0]?.n;
+  if (oldest === undefined) return held;
   const before = page.messages.filter((m) => m.n < oldest);
-  return { ...held, ...standingOf(standing), messages: [...before, ...held.messages], earlier: true };
+  if (before.at(-1)?.n !== oldest - 1) return held;
+  return { ...held, ...standingOf(standing), messages: [...before, ...held.messages] };
 }
 
 const standingOf = ({ latest, answered }: { latest: number; answered: TalkAnswered }) => ({ latest, answered });

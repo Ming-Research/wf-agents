@@ -1,6 +1,6 @@
-// What the item's window reads of the talk with the architect and what it holds (`talk.ts`): the latest page, read again
-// in place of what is held while the owner holds no earlier page; what came after the newest held, added after it, where
-// the owner does; never a gap; the page before the oldest held where the owner asks for it or `m` needs it.
+// What the item's window reads of the talk with the architect and what it holds (`talk.ts`): the latest page as it
+// opens the item; what was said after the newest held, added after it, so that what is in view stays; never a gap; the
+// page before the oldest held where the owner asks for it or `m` needs it, dropped where what is held was replaced.
 
 import { describe, expect, it } from 'vitest';
 
@@ -33,31 +33,39 @@ describe("the window's reads of the talk", () => {
     ]);
   });
 
-  it('reads the latest page where nothing is held, where another item is, or where the owner holds no earlier page', () => {
+  it('reads the latest page where nothing of the item is held', () => {
     const latest = { asked: { count: TALK_PAGE }, how: 'latest' };
     expect(nextRead(null, 7, 30)).toEqual(latest);
-    const held = took(null, talkPageOf(talk(30)), 'latest');
-    expect(nextRead(held, 8, 40)).toEqual(latest);
-    expect(nextRead(held, 7, 40)).toEqual(latest);
+    expect(nextRead(took(null, talkPageOf(talk(30)), 'latest'), 8, 40)).toEqual(latest);
   });
 
-  it('reads what came after the newest held where the owner holds an earlier page, nothing where nothing came, and the latest page where more than one page holds came', () => {
-    const held = took(took(null, talkPageOf(talk(30)), 'latest'), talkPageOf(talk(30), { before: 23 }), 'before');
-    expect([numbers(held), held.earlier]).toEqual([range(15, 30), true]);
+  it('reads what was said after the newest held, up to the latest number, nothing where nothing was, and the latest page where more than one page holds was', () => {
+    const held = took(null, talkPageOf(talk(30)), 'latest');
     expect(nextRead(held, 7, 30)).toBeNull();
-    expect(nextRead(held, 7, 40)).toEqual({ asked: { count: 10 }, how: 'after' });
+    expect(nextRead(held, 7, 31)).toEqual({ asked: { before: 32, count: 1 }, how: 'after' });
+    expect(nextRead(held, 7, 40)).toEqual({ asked: { before: 41, count: 10 }, how: 'after' });
     expect(nextRead(held, 7, 30 + TALK_MOST + 1)).toEqual({ asked: { count: TALK_PAGE }, how: 'latest' });
   });
 
-  it('adds what came after the newest held with no gap, and takes the latest page where a gap would be left', () => {
-    const held = took(took(null, talkPageOf(talk(30)), 'latest'), talkPageOf(talk(30), { before: 23 }), 'before');
-    const added = took(held, talkPageOf(talk(40), { count: 10 }), 'after');
-    expect([numbers(added), added.latest, added.earlier]).toEqual([range(15, 40), 40, true]);
-    // More was said between the window learning of it and reading it: what came does not reach the newest held.
+  it('adds what was said after the newest held, so that what is in view stays, and takes the latest page where a gap would be left', () => {
+    const held = took(null, talkPageOf(talk(30)), 'latest');
+    const added = took(held, talkPageOf(talk(40), { before: 41, count: 10 }), 'after');
+    expect([numbers(added), added.latest]).toEqual([range(23, 40), 40]);
+    // What came does not begin right after the newest held: the latest page is taken.
     const gap = took(held, talkPageOf(talk(45), { count: 10 }), 'after');
-    expect([numbers(gap), gap.earlier]).toEqual([range(38, 45), false]);
+    expect(numbers(gap)).toEqual(range(38, 45));
     // The latest page held is never more than a page.
     expect(numbers(took(null, talkPageOf(talk(30), { count: 20 }), 'latest'))).toEqual(range(23, 30));
+  });
+
+  it('adds a page before the oldest held where it ends right below it, and drops one read before what is held was replaced', () => {
+    const held = took(null, talkPageOf(talk(30)), 'latest');
+    const earlier = talkPageOf(talk(30), { before: 23 });
+    expect(numbers(took(held, earlier, 'before'))).toEqual(range(15, 30));
+    // While the page before 23 was read, more than a page holds was said and the latest page was taken in place of
+    // what was held: the page read lands nowhere, rather than above a gap.
+    const replaced = took(held, talkPageOf(talk(200)), 'latest');
+    expect(took(replaced, earlier, 'before')).toBe(replaced);
   });
 
   it('reads the page before the oldest held, of as many as reach the oldest message the owner has not read, at most the most a page holds', () => {

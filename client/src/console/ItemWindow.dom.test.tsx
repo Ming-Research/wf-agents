@@ -2216,35 +2216,52 @@ describe('the talk with the architect in the window', () => {
     expect(marks(el).slice(-3)).toEqual([REPLY_READ.read, TALK_WORDS.answered, REPLY_READ.read]);
   });
 
-  it('replaces the latest page as messages come while the owner holds no earlier one, adds what came after the newest held where the owner does, and leaves no gap', async () => {
+  it('adds what is said after the newest drawn, so that what is in view stays, the latest page again only where more than a page holds came', async () => {
     let talk = long(10);
-    let reads = 0;
+    const asked: (TalkAsked | undefined)[] = [];
     const t: Talking = {
       ...talking(),
-      loadTalk: (item, asked) => {
-        reads += 1;
-        return talking(talk).loadTalk(item, asked);
+      loadTalk: (item, a) => {
+        asked.push(a);
+        return talking(talk).loadTalk(item, a);
       },
     };
     const { el, render, item } = await talkPanel({ talk: t });
     expect(drawnNumbers(el)).toEqual(numbers(3, 10));
-    // Twenty more came between two reads: the latest page is drawn in place of the one held, which holds no more.
+    // Twenty more came between two reads: they are added after the newest drawn, and nothing drawn goes.
     talk = long(30);
     render({ ...item, work: { ...item.work, talked: 30 } });
     await act(async () => undefined);
-    expect(drawnNumbers(el)).toEqual(numbers(23, 30));
-    // The owner reads the page before: ten more that come are added after the newest held, with no gap.
-    await act(async () => button(architect(el), PART_WORDS.earlier(8)).click());
-    talk = long(40);
-    render({ ...item, work: { ...item.work, talked: 40 } });
-    await act(async () => undefined);
-    expect(drawnNumbers(el)).toEqual(numbers(15, 40));
+    expect(drawnNumbers(el)).toEqual(numbers(3, 30));
     // More than a page holds came: the latest page is drawn again, rather than a gap left.
     talk = long(200);
     render({ ...item, work: { ...item.work, talked: 200 } });
     await act(async () => undefined);
     expect(drawnNumbers(el)).toEqual(numbers(193, 200));
-    expect(reads).toBe(5);
+    expect(asked).toEqual([{ count: 8 }, { before: 31, count: 20 }, { count: 8 }]);
+  });
+
+  it('reads the talk again at the next change of the work where a read failed, and not before', async () => {
+    let fails = true;
+    let reads = 0;
+    const t: Talking = {
+      ...talking(),
+      loadTalk: (item, a) => {
+        reads += 1;
+        return fails ? Promise.reject(new Error('the engine is down')) : talking(long(10)).loadTalk(item, a);
+      },
+    };
+    const { el, render, item } = await talkPanel({ talk: t });
+    expect(text(architect(el), 'p.failed')).toEqual([TALK_WORDS.unreadable('the engine is down')]);
+    render(item);
+    await act(async () => undefined);
+    expect(reads).toBe(1);
+    fails = false;
+    render({ ...item, work: { ...item.work, seen: 31 } });
+    await act(async () => undefined);
+    expect(reads).toBe(2);
+    expect(drawnNumbers(el)).toEqual(numbers(3, 10));
+    expect(text(architect(el), 'p.failed')).toEqual([]);
   });
 
   it('reads the pages before the oldest drawn until m reaches a message of the architect the owner has not read', async () => {
