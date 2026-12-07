@@ -1027,7 +1027,7 @@ fn texts_of(page: &WorkPage, block: Option<&str>) -> Result<Vec<(String, u64)>, 
             // the version it ran on shows (decision a-works-past-is-drawn-from-its-outline).
             let people = |name: &str| match &page.flow {
                 Some(flow) => (flow.blocks.iter()).any(|b| b.name == name && b.written_by.people),
-                None => page.outline.card.iter().any(|shown| shown == name),
+                None => page.outline.data().any(|shown| shown == name),
             };
             Ok((page.blocks.iter())
                 .filter(|b| people(&b.name) && b.versions.last().is_some_and(|v| v.by == Writer::Owner))
@@ -2003,6 +2003,7 @@ mod tests {
             name: name.to_string(),
             count: 1,
             held: 1,
+            lines: None,
             writer: match &by {
                 Writer::Run { cell, .. } => Some(cell.clone()),
                 Writer::Owner | Writer::Outside => None,
@@ -2038,7 +2039,7 @@ mod tests {
         assert_eq!(texts_of(&page, None), Ok(vec![("request".to_string(), 1)]));
         // A work that ended is given no flow: its item's text is what the card of its version shows.
         page.flow = None;
-        page.outline.card = vec!["request".to_string()];
+        page.outline.card = vec![web::view::CardShown::Name("request".to_string())];
         assert_eq!(texts_of(&page, None), Ok(vec![("request".to_string(), 1)]));
     }
 

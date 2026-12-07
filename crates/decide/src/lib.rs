@@ -40,8 +40,8 @@ pub use flow::{
 pub use index::{KeptIndex, entries_read};
 pub use reading::Reading;
 pub use records::{
-    Abandoned, Answered, CallsLine, Cause, Cleared, Done, Finished, Follow, FollowCause, HaltId, Halted, Heard, Held,
-    Hindrance, Hurried, LetGo, MergeSent, MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn,
+    Abandoned, Answered, CallsLine, Cause, Cleared, Done, Ending, Finished, Follow, FollowCause, HaltId, Halted, Heard,
+    Held, Hindrance, Hurried, LetGo, MergeSent, MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn,
     Questioned, Reach, ReadMark, RecordFault, Records, Retry, Returned, Round, RunId, Seq, Started, Who, Write,
     Written, holds_nothing,
 };
@@ -53,7 +53,7 @@ pub use view::{
 };
 pub use walk::{
     Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, calls_line, decide,
-    decide_and_count, decide_in, ended, ended_at, engine_hold, hold, hold_in, judges, keeping, latest_letting_on,
-    latest_pause, lettings_on, new_to, owed, pause, paused, reached, skipped, stopping, streaks, streaks_after,
-    stuck_blocks, told, told_and_count, told_before,
+    decide_and_count, decide_in, ended, ended_at, engine_hold, guard_abandons, hold, hold_in, judges, keeping,
+    latest_letting_on, latest_pause, lettings_on, new_to, owed, pause, paused, reached, skipped, stopping, streaks,
+    streaks_after, stuck_blocks, told, told_and_count, told_before,
 };

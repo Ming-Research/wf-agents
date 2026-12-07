@@ -1598,6 +1598,14 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::PageWordsEmpty { block } => {
             format!("{block} gives words the owner's page says of it, but they are empty")
         }
+        F::PageWordsUnshown { block } => {
+            format!("{block} gives words for a section of the card, but no section of the card draws it")
+        }
+        F::PageWordsPlace { block, place } => {
+            format!(
+                "{block} gives words the owner's page says of it that hold {{{place}}}, a place their key does not fill"
+            )
+        }
         F::WrittenByNoCell { block } => {
             format!("{block} gives words for the owner's page to show of a run's write of it, but no cell writes it")
         }
@@ -1611,6 +1619,11 @@ fn words(what: &FaultKind, field: &str) -> String {
             "the cell names {question} as the question in which it asks how its work is to be split, but only an \
              agent's cell that writes questions of its own can ask it"
         ),
+        F::SectionUntitled => "a section of the card has no title".to_string(),
+        F::EmptySection { title } => format!("the section {title} of the card names no datum"),
+        F::PartInSection { name } => {
+            format!("a section of the card names {name}, a part the page shows of every work, and draws only data")
+        }
         F::NoSuchCardPart { name } => {
             let parts: Vec<&str> = flow::CardPart::ALL.iter().map(|part| part.name()).collect();
             format!(

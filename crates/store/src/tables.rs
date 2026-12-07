@@ -6,9 +6,9 @@ use std::ops::Bound::{Excluded, Included, Unbounded};
 use std::sync::Arc;
 
 use decide::{
-    Abandoned, Answered, BlockId, CallsLine, CellId, Cleared, Done, Finished, Follow, FollowCause, HaltId, Halted,
-    Heard, Held, Hurried, LetGo, MergeSent, MergeSettled, OutsideMerge, Pause, PutIn, Questioned, Reach, ReadMark,
-    Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
+    Abandoned, Answered, BlockId, CallsLine, CellId, Cleared, Done, Ending, Finished, Follow, FollowCause, HaltId,
+    Halted, Heard, Held, Hurried, LetGo, MergeSent, MergeSettled, OutsideMerge, Pause, PutIn, Questioned, Reach,
+    ReadMark, Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
 };
 use rusqlite::types::ToSql;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
@@ -282,10 +282,11 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             })
         },
     )?;
-    r.returned = rows(
+    let returned = rows(
         db,
         &part.of(
-            "SELECT at, run, calls_allowed, calls_samples, calls_whole_flow FROM returned WHERE work = ?1 ORDER BY at",
+            "SELECT at, run, calls_allowed, calls_samples, calls_whole_flow, ended FROM returned WHERE work = ?1 \
+             ORDER BY at",
             End::at("returned"),
         ),
         &values,
@@ -293,9 +294,10 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             let allowed: Option<u32> = row.get(2)?;
             let samples: Option<u32> = row.get(3)?;
             let whole_flow: Option<bool> = row.get(4)?;
-            Ok(Returned {
+            let returned = Returned {
                 at: Seq(row.get(0)?),
                 run: RunId(row.get(1)?),
+                ended: Ending::CameBack,
                 calls_line: match (allowed, samples, whole_flow) {
                     (Some(allowed), Some(samples), Some(whole_flow)) => Some(CallsLine {
                         allowed,
@@ -305,9 +307,19 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                     // default: the schema holds the three null together, which no line is.
                     _ => None,
                 },
-            })
+            };
+            Ok((returned, row.get::<_, String>(5)?))
         },
     )?;
+    r.returned = (returned.into_iter())
+        .map(|(returned, ended)| match Ending::named(&ended) {
+            Some(ended) => Ok(Returned { ended, ..returned }),
+            None => Err(Fault::Value {
+                table: "returned",
+                message: format!("{ended:?} is no way a round ends"),
+            }),
+        })
+        .collect::<Result<_, _>>()?;
 
     let called = rows(
         db,
@@ -425,7 +437,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     r.abandoned = rows(
         db,
         &part.of(
-            "SELECT at, run FROM abandoned WHERE work = ?1 ORDER BY at",
+            "SELECT at, run, guarded FROM abandoned WHERE work = ?1 ORDER BY at",
             End::at("abandoned"),
         ),
         &values,
@@ -433,6 +445,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             Ok(Abandoned {
                 at: Seq(row.get(0)?),
                 run: RunId(row.get(1)?),
+                guarded: row.get(2)?,
             })
         },
     )?;
@@ -1613,15 +1626,16 @@ pub(crate) fn save(
     for e in returned {
         execute(
             db,
-            "INSERT INTO returned (work, at, run, calls_allowed, calls_samples, calls_whole_flow) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO returned (work, at, run, calls_allowed, calls_samples, calls_whole_flow, ended) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 w,
                 e.at.0,
                 e.run.0,
                 e.calls_line.map(|l| l.allowed),
                 e.calls_line.map(|l| l.samples),
-                e.calls_line.map(|l| l.whole_flow)
+                e.calls_line.map(|l| l.whole_flow),
+                e.ended.as_str()
             ],
         )?;
     }
@@ -1675,8 +1689,8 @@ pub(crate) fn save(
     for a in abandoned {
         execute(
             db,
-            "INSERT INTO abandoned (work, at, run) VALUES (?1, ?2, ?3)",
-            params![w, a.at.0, a.run.0],
+            "INSERT INTO abandoned (work, at, run, guarded) VALUES (?1, ?2, ?3, ?4)",
+            params![w, a.at.0, a.run.0, a.guarded],
         )?;
     }
     for d in put_in {

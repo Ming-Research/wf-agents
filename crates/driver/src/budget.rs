@@ -93,6 +93,7 @@ mod tests {
             work.records.returned.push(Returned {
                 run,
                 at: Seq(*at),
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             });
             let spent = Spent {
@@ -224,6 +225,7 @@ mod tests {
         work.records.returned.push(Returned {
             run,
             at: Seq(3),
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         work.spent.insert(

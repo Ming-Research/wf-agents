@@ -293,6 +293,7 @@ fn runs(count: u64) -> Work {
         work.records.returned.push(Returned {
             run,
             at: Seq(at + 4),
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         work.back.insert((run, 1), Back::HandedIn(Vec::new()).into());

@@ -4,7 +4,7 @@ Each project gets an architect that runs in the engine, as a flow of its own, an
 cells' inputs and outputs. It takes the place of the architect session that now runs beside the engine. This is the
 design: part 1 is the flow and how the architect and the engine deal with each other, part 2 is the owner's page. The
 owner settled part 1 cell by cell; part 2 the assistant designed by common sense, as the owner asked, for the owner to
-tune as he uses it. Both parts are built; "The order of building" says which steps are left. The work that builds a
+tune as he uses it. Both parts are built but for what "The order of building" lists as left. The work that builds a
 part writes the decisions it makes true.
 
 The owner's assistant stays outside the engine (decision the-assistant-works-outside-the-engine): the owner and the
@@ -467,14 +467,27 @@ when the engine does.
 The item window keeps its four tabs. The Work, Step and Usage tabs are the same for every flow. The Item tab shows what
 the item's flow names, in the order it names it: each flow says in its `card` which of its data stand there, and, beside
 the data, which of a few parts the page knows of every work: what the work does now, the rounds it ran with what each
-did, and the item's talk. So the page names no flow and no cell (principle engine-knows-no-cell), and a flow whose work
-is not one change gets an Item tab fit for it. The engineer's and the study's Item tab stay as they are.
+did, and the item's talk. The card may also name a section: a table of the title the page shows over it, as the flow
+writes it, the data drawn in it, and whether it starts folded. The first datum of a section is the one it shows; each
+later text stands inside it, in a frame of its own, lit against the first, while it was written after the first's
+latest version or a question of its cell waits, as a draft stands until the policy is written from it; the cell's
+questions stand with it, and the cell's words and box with it too, or, while a reply of the cell is unread, under the
+first. A cell's words the card names never stand in Agents, and where the card names the words of every cell that
+takes the owner's words, Agents is not drawn. So the page names no flow and no cell (principle engine-knows-no-cell),
+and a flow whose work is not one change gets an Item tab fit for it. The engineer's and the study's Item tab stay as
+they are.
 
-A block's file may say what the page says of the block in place of the words it says of every block (`[page]`), and
-the page shows it as the file writes it (principle definitions-shown-as-written). Of a run's write of the block, among
-what a work did, it gives the words and whether the write is one of the big things the work did (`[page.written]`): a
-run of P1 that wrote a draft is "Proposed a new policy", its words semibold, all of them, as a big thing the
-architect did, and a block whose file says nothing is "Wrote" and its name.
+A block's file may say what the page says of the block in place of the words it says of every block (`[page]`), and the
+page shows it as the file writes it (principle definitions-shown-as-written). Of a run's write of the block, among what
+a work did, it gives the words and whether the write is one of the big things the work did (`[page.written]`): a run of
+P1 that wrote a draft is "Proposed a new policy", its words semibold, all of them, as a big thing the architect did, and
+a block whose file says nothing is "Wrote" and its name. In a section of the card it gives the line of the version shown
+(`version`, `{age}` how long ago it was written), the button of the earlier versions (`earlier`, `{n}` how many) and the
+title of the box that stands with the block, in which the owner writes to a cell (`box`): in the block's frame, the box
+of the cell that writes it, and under the section's first datum, the box of a cell whose text does not stand; a block
+whose file gives none of them is said in the words of every block: who wrote the version and when, "Show N earlier
+versions", and the box named by its cell. A folded section says in its head how many lines its datum holds, as the
+engine counts them for `most_lines`, and when it was written.
 
 ### The architect's Item tab
 
@@ -485,16 +498,21 @@ The project's root item opens like any item, and its Item tab shows, in this ord
 2. **What it did**: its rounds, newest first, one line each: what it dealt with and what it did, each act with the item
    it changed as a link and the reason it gave. What it said to another project's architect, and what that architect
    said to it, stands in the round that dealt with it. A line opens to the round as the Step tab shows it.
-3. **Policy**: the policy as it stands, with who wrote it and when, the earlier versions folded, each with what changed;
-   while the question `follow` is not answered, the draft, the question and the owner's words to P1 (`p1_words`), with
-   a box that keeps what was typed (principle typed-words-are-kept). Answered questions are not shown.
-4. **Notes**: the architect's notes as they stand, with who wrote them and when, the earlier versions folded, each with
-   what changed, since the owner can read what an agent keeps for its own use (principle
-   what-an-agent-keeps-is-readable).
+3. **Policy**: the policy in force, "In force since 2d ago, when you followed it", and, inside it while the draft is
+   not adopted, the draft in a frame, "A new draft waits for you · 40m ago", its new lines lit against the policy, with
+   the question `follow`, "Follow this policy?", and the owner's words to P1 (`p1_words`) with the box "What to change
+   in the draft", which keeps what was typed (principle typed-words-are-kept); P1's words stand under the policy while
+   a reply of P1 is unread, and nowhere else. The earlier policies are a press away, "Earlier policies (2)". Answered
+   questions are not shown.
+4. **Notes**: folded at first, its head saying how many lines the notes hold and when they were written; opened, the
+   notes as they stand, the earlier versions a press away, each with what changed, since the owner can read what an
+   agent keeps for its own use (principle what-an-agent-keeps-is-readable).
 5. **Talk**: the root's talk, as every item's talk is drawn, with the box to write in.
 
-The flow's `card` names these in this order: `@now`, `@rounds`, `policy`, `policy_draft`, `p1_questions`, `p1_words`,
-`notes` and `@talk`.
+There is no Agents section: the only cell that takes the owner's words is P1, whose box stands by the draft. The flow's
+`card` names these in this order: `@now`, `@rounds`, the section `Policy` of `policy`, `policy_draft`, `p1_questions`
+and `p1_words`, the section `Notes` of `notes`, folded, and `@talk`; the words of the policy section are in the files
+of `policy` and `policy_draft`.
 
 What grows is shown by its live part first, with the earlier a press away. On the Console the root stands at the left
 of the project's tree, its card saying the architect's state in a few words and counting what it waits on the owner for,
@@ -503,7 +521,21 @@ over the last 24 hours: the amount alone, in the warning colour where it is past
 over each of its own past days, back four weeks, and plain while fewer than the 19 whole past days a line needs have
 passed: the first warning can come 20 days after the architect was added, its 19 past days and the last 24 hours (decision
 a-work-that-never-ends-is-held-to-no-budget). A line is drawn unless the architect spent nothing on nearly every one of
-those days. The architect has no budget, and waits for none of its spend or its time.
+those days. The architect has no budget, and waits for none of its spend or its time. Nor does it wait where the run
+guard stops a round of its run twice in a row of failed rounds, whatever failed between, as the guard's pause of any
+work counts them: the run is abandoned, and what it was given is new to its cell again, for a run whose first round
+begins a session of its own. Only the third run of a cell in a row so abandoned, with no run of the cell finished or
+abandoned otherwise and no letting on of the architect's own between, pauses the architect, as the guard pauses any
+work, and once the owner lets it on its round runs past the guard (decision
+a-never-ending-works-run-the-guard-stops-twice-is-abandoned). Start all after the engine starts again is no letting on
+of its own, and starts no count anew.
+
+The owner is told of a run so abandoned on the root's card, not by a wait: while a run of the architect was abandoned
+for the guard in the last 24 hours, the card draws a mark beside the spend, in the warning colour, with how many such
+runs. Pointing at it says when, which cell, and that what the run was given is new to its cell again, and names the
+round the guard stopped last as copyable text (`W12 run 340 round 2`); clicking it opens that round in the item
+window. The mark is explained in the legend. It is not built yet (step 6 of "The order of building"): until it is,
+such a run shows only on the work's page, as abandoned, having written nothing.
 
 ### The other items' windows
 
@@ -540,3 +572,6 @@ The architect is built in the owner's session, beside a test installation, and t
 5. The real installation: each project's root added over its deliver items, its architect let on with a policy the
    owner settled, and the architect session, `assemble.py`, the notebook and the script around `wait` taken away.
    Pull request 695, whose changes of the architect's rules are in the `architect` rule set, is then closed.
+6. The mark on the root's card of the runs abandoned for the run guard in the last 24 hours, with the words of the
+   abandonment on the run's page. Left: it is built after the change that reads a work's history for the page in
+   bounded parts, as it reads that history where that change rewrites it.

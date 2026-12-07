@@ -230,6 +230,10 @@ export function faultWords(fault: Fault): string {
       return `${w.block} says the most lines a version holds, but no return is held to it: it is a choice, has a shape of its own, or no agent's cell writes it.`;
     case 'pageWordsEmpty':
       return `${w.block} gives words the owner's page says of it, but they are empty.`;
+    case 'pageWordsPlace':
+      return `${w.block} gives words the owner's page says of it that hold {${w.place}}, a place their key does not fill.`;
+    case 'pageWordsUnshown':
+      return `${w.block} gives words for a section of the card, but no section of the card draws it.`;
     case 'writtenByNoCell':
       return `${w.block} gives words for the owner's page to show of a run's write of it, but no cell writes it.`;
     case 'notQuestions':
@@ -240,6 +244,12 @@ export function faultWords(fault: Fault): string {
       return `The cell names ${w.question} as the question in which it asks how its work is to be split, but only an agent's cell that writes questions of its own can ask it.`;
     case 'noSuchCardPart':
       return `The card names ${w.name}, which is no part the page shows of every work.`;
+    case 'sectionUntitled':
+      return 'A section of the card has no title.';
+    case 'emptySection':
+      return `The section ${w.title} of the card names no datum.`;
+    case 'partInSection':
+      return `A section of the card names ${w.name}, a part the page shows of every work, and draws only data.`;
     case 'notWatched':
       return `There is a do for ${w.block}, but ${w.block} is not watched.`;
     case 'neverNew':

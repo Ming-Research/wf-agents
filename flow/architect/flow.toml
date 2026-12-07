@@ -20,10 +20,17 @@ order = ["S1", "L1", "P1", "P2", "K1"]
 data = ["start", "main", "tree", "session", "happened", "talks", "architects"]
 
 # What the item's card shows the owner of the work, in this order: what the work does now and the rounds it ran; the
-# policy and, while the question about its draft is not answered, the draft, P1's questions and the owner's words to
-# P1; the notes, which the architect keeps for its own use and the owner reads (principle
-# what-an-agent-keeps-is-readable); and the item's talk. The page shows what this names, and names no datum of its own.
-card = ["@now", "@rounds", "policy", "policy_draft", "p1_questions", "p1_words", "notes", "@talk"]
+# section Policy, which shows the policy in force and, inside it, the draft while it is not adopted, with P1's questions
+# and the owner's words to P1 beside it; the section Notes, which the architect keeps for its own use and the owner
+# reads (principle what-an-agent-keeps-is-readable), folded at first, as the owner reads it now and then; and the
+# item's talk. The page shows what this names, and names no datum of its own.
+card = [
+  "@now",
+  "@rounds",
+  { title = "Policy", data = ["policy", "policy_draft", "p1_questions", "p1_words"] },
+  { title = "Notes", data = ["notes"], folded = true },
+  "@talk",
+]
 
 # The engine's tools every agent cell of the flow may ask for, each defined once in `../agents/tools/`. The form of a
 # return holds them, the same for every line of the flow (`../agents/return/return.toml`), and so does the system prompt

@@ -997,6 +997,7 @@ impl Building {
         self.w.records.returned.push(Returned {
             run,
             at,
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
     }

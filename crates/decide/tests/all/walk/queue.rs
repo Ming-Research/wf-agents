@@ -94,7 +94,11 @@ fn a_run_abandoned_after_being_told_of_the_earliest_entries_consumes_none_and_th
     );
     w.stopped(run);
     let at = w.tick();
-    w.records.abandoned.push(Abandoned { run, at });
+    w.records.abandoned.push(Abandoned {
+        run,
+        at,
+        guarded: false,
+    });
     assert_eq!(told(&w), Some(written[7]));
     let Decision::Run { because, .. } = w.decide() else {
         panic!("nothing runs: {:?}", w.decide())

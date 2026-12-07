@@ -13,7 +13,7 @@ reads = ["policy_draft"]
 name = "follow"
 asked_in = "P1"
 option = 1
-ask = "Is the architect to keep this project's items by the new draft of its policy, in place of the policy in force?"
+ask = "Follow this policy?"
 
 [[question.options]]
 does = "Follow"

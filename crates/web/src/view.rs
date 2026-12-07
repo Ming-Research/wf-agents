@@ -129,9 +129,9 @@ pub struct Flow {
     pub tools: Vec<String>,
     /// The groups of the flow's blocks, by name, each with its blocks as the flow names them.
     pub groups: Vec<Group>,
-    /// What the item's card shows the owner of the work, in the order the flow names them, each by its name as the flow
-    /// writes it: a datum's, or a part's the page shows of every work; none where it names none.
-    pub card: Vec<String>,
+    /// What the item's card shows the owner of the work, in the order the flow names them: a datum or a part the page
+    /// shows of every work, each by its name as the flow writes it, or a section; none where it names none.
+    pub card: Vec<CardShown>,
     /// What every agent's cell reads beside what its own file names, as `flow.toml` writes it.
     pub every_agent: EveryAgent,
     /// The cells, in the order of the walk.
@@ -286,11 +286,54 @@ pub struct OutlineView {
     /// The lines, each with its cells in the order of the walk.
     pub lines: Vec<OutlineLine>,
     pub groups: Vec<Group>,
-    /// What the item's card shows, in the order the version names it, each by its name as the flow writes it: a datum,
-    /// or a part the page shows of every work, whose name begins with [`flow::CardPart::MARK`]. Of a work on no version
-    /// kept, each datum the card of the flow installed names that the work has a version of, in the order that card
-    /// names them, and no part: the page shows such a work as it showed it before cards named parts.
-    pub card: Vec<String>,
+    /// What the item's card shows, in the order the version names it: a datum, or a part the page shows of every work,
+    /// whose name begins with [`flow::CardPart::MARK`], each by its name as the flow writes it; or a section. Of a work on
+    /// no version kept, each datum the card of the flow installed names that the work has a version of, in the order
+    /// that card names them, and no part or section: the page shows such a work as it showed it before cards named
+    /// parts.
+    pub card: Vec<CardShown>,
+    /// What the owner's page says of each block whose file says it in the version (`[page]`), in place of the words it
+    /// says of every block, by the block's name; none of a work on no version kept, and left out where it holds none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub page: BTreeMap<String, flow::BlockPage>,
+}
+
+/// An entry of the item's card as the page reads it: a name, of a datum or of a part the page shows of every work by
+/// its mark and word; or a section, with its title as the flow writes it, its data in order, the first the one it shows
+/// and each later one drawn inside it, and whether it is drawn folded at first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum CardShown {
+    Name(String),
+    Section {
+        title: String,
+        data: Vec<String>,
+        folded: bool,
+    },
+}
+
+impl CardShown {
+    /// The entry of a card as the page reads it.
+    pub fn of(entry: &CardEntry) -> CardShown {
+        match entry {
+            CardEntry::Datum(block) => CardShown::Name(block.to_string()),
+            CardEntry::Part(part) => CardShown::Name(part.name().to_string()),
+            CardEntry::Section(section) => CardShown::Section {
+                title: section.title.clone(),
+                data: names(&section.data),
+                folded: section.folded,
+            },
+        }
+    }
+
+    /// The data it draws, in order: a datum itself, each datum of a section, and of a part none.
+    pub fn data(&self) -> impl Iterator<Item = &str> {
+        let (one, section) = match self {
+            CardShown::Name(name) => ((!name.starts_with(flow::CardPart::MARK)).then_some(name.as_str()), None),
+            CardShown::Section { data, .. } => (None, Some(data.iter().map(String::as_str))),
+        };
+        one.into_iter().chain(section.into_iter().flatten())
+    }
 }
 
 /// A cell of the version a work runs on.
@@ -361,9 +404,9 @@ impl OutlineView {
             questions: None,
         };
         let Some(outline) = outline else {
-            let card = data_of(installed_card)
+            let card = (installed_card.iter().flat_map(CardEntry::data))
                 .filter(|block| records.place([*block], 1).is_some())
-                .map(ToString::to_string)
+                .map(|block| CardShown::Name(block.to_string()))
                 .collect();
             return OutlineView {
                 kept: false,
@@ -371,6 +414,7 @@ impl OutlineView {
                 lines: Vec::new(),
                 groups: Vec::new(),
                 card,
+                page: BTreeMap::new(),
             };
         };
         let mut cells: Vec<OutlineCell> = (outline.cells.iter())
@@ -442,26 +486,18 @@ impl OutlineView {
                     blocks: names(&g.blocks),
                 })
                 .collect(),
-            card: outline.card.iter().map(|entry| entry.name().to_string()).collect(),
+            card: outline.card.iter().map(CardShown::of).collect(),
+            page: (outline.page.iter())
+                .map(|(block, page)| (block.to_string(), page.clone()))
+                .collect(),
         }
     }
 
-    /// The data the card names, in its order: what the item's card draws as its sections. A part the page shows of
-    /// every work is no datum, and has no versions to draw as a section.
+    /// The data the card names, in its order, those of its sections included: what the item's card draws. A part the
+    /// page shows of every work is no datum, and has no versions to draw.
     pub fn data(&self) -> impl Iterator<Item = &str> {
-        (self.card.iter())
-            .map(String::as_str)
-            .filter(|name| !name.starts_with(flow::CardPart::MARK))
+        self.card.iter().flat_map(CardShown::data)
     }
-}
-
-/// The data a card names, in its order: what the item's card draws as its sections. A part the page shows of every
-/// work is no datum, and has no versions to draw as a section.
-fn data_of(card: &[CardEntry]) -> impl Iterator<Item = &decide::BlockId> {
-    card.iter().filter_map(|entry| match entry {
-        CardEntry::Datum(block) => Some(block),
-        CardEntry::Part(_) => None,
-    })
 }
 
 /// A datum or group a cell watches: its name as the definition writes it, the blocks it stands for (of a datum, the
@@ -787,6 +823,15 @@ pub enum What {
     WrittenByNoCell {
         block: String,
     },
+    /// A block's file gives words the owner's page says of it that hold a place their key does not fill.
+    PageWordsPlace {
+        block: String,
+        place: String,
+    },
+    /// A block's file gives words for a section of the item's card, and no section of the card draws it.
+    PageWordsUnshown {
+        block: String,
+    },
     /// A cell is given a block as its open and newly answered questions, and the block is no cell's questions.
     NotQuestions {
         block: String,
@@ -802,6 +847,16 @@ pub enum What {
     },
     /// The item's card names a part of every work that the page does not know.
     NoSuchCardPart {
+        name: String,
+    },
+    /// A section of the item's card has no title.
+    SectionUntitled,
+    /// A section of the item's card names no datum.
+    EmptySection {
+        title: String,
+    },
+    /// A section of the item's card names a part the page shows of every work.
+    PartInSection {
         name: String,
     },
     /// The cell watches a datum or group whose every block's every writer runs only where the cell cannot.
@@ -1157,7 +1212,7 @@ impl Flow {
                     blocks: blocks.clone(),
                 })
                 .collect(),
-            card: compiled.card.iter().map(|entry| entry.name().to_string()).collect(),
+            card: compiled.card.iter().map(CardShown::of).collect(),
             every_agent: EveryAgent::of(&compiled.every_agent),
             cells,
             blocks,
@@ -1293,10 +1348,15 @@ impl What {
             F::LinesNotChecked { block } => What::LinesNotChecked { block },
             F::PageWordsEmpty { block } => What::PageWordsEmpty { block },
             F::WrittenByNoCell { block } => What::WrittenByNoCell { block },
+            F::PageWordsPlace { block, place } => What::PageWordsPlace { block, place },
+            F::PageWordsUnshown { block } => What::PageWordsUnshown { block },
             F::NotQuestions { block } => What::NotQuestions { block },
             F::CannotBeAskedIn { cell } => What::CannotBeAskedIn { cell },
             F::CannotAskHowToSplit { question } => What::CannotAskHowToSplit { question },
             F::NoSuchCardPart { name } => What::NoSuchCardPart { name },
+            F::SectionUntitled => What::SectionUntitled,
+            F::EmptySection { title } => What::EmptySection { title },
+            F::PartInSection { name } => What::PartInSection { name },
             F::NeverNew {
                 watched,
                 block,
@@ -1461,12 +1521,75 @@ mod tests {
                 .all(|c| c.title.is_none() && c.line.is_none() && c.words.is_none())
         );
         assert!(outline.lines.is_empty() && outline.groups.is_empty());
-        assert_eq!(outline.card, ["background", "plan_owner"]);
+        assert_eq!(shown(&outline.card), ["background", "plan_owner"]);
         let reversed = OutlineView::of(None, &installed(&["plan_owner", "background"]), &records, &|_| None);
-        assert_eq!(reversed.card, ["plan_owner", "background"]);
+        assert_eq!(shown(&reversed.card), ["plan_owner", "background"]);
         let unplanned = records.before(Seq(6));
         let unplanned = OutlineView::of(None, &installed(&["background", "plan_owner"]), &unplanned, &|_| None);
-        assert_eq!(unplanned.card, ["background"]);
+        assert_eq!(shown(&unplanned.card), ["background"]);
+    }
+
+    // The page reads a section of the card as its title, its data and its fold, beside the names, and the data of the
+    // card with those of its sections; and what the version says of a block in place of the words the page says of
+    // every block, by the block. Fails where a section reaches the page as a name, its data are left out of the card's
+    // data, or a block's words for the page are lost.
+    #[test]
+    fn the_page_reads_a_section_of_the_card_and_the_words_a_block_gives_the_page() {
+        let mut page = BTreeMap::new();
+        let words = flow::BlockPage {
+            version: Some("In force since {age}".to_string()),
+            ..flow::BlockPage::default()
+        };
+        page.insert(decide::BlockId::from("policy"), words.clone());
+        let outline = flow::Outline {
+            name: "keeping".to_string(),
+            cells: Vec::new(),
+            lines: Vec::new(),
+            groups: Vec::new(),
+            card: vec![
+                CardEntry::Part(flow::CardPart::Talk),
+                CardEntry::Section(flow::CardSection {
+                    title: "Policy".to_string(),
+                    data: vec!["policy".into(), "draft".into()],
+                    folded: true,
+                }),
+                CardEntry::Datum("notes".into()),
+            ],
+            earlier_ids: Vec::new(),
+            own: Vec::new(),
+            from: BTreeMap::new(),
+            root: false,
+            page,
+        };
+        let view = OutlineView::of(Some(&outline), &[], &Records::default(), &|_| None);
+        assert_eq!(
+            view.card,
+            [
+                CardShown::Name("@talk".to_string()),
+                CardShown::Section {
+                    title: "Policy".to_string(),
+                    data: vec!["policy".to_string(), "draft".to_string()],
+                    folded: true,
+                },
+                CardShown::Name("notes".to_string()),
+            ]
+        );
+        assert_eq!(view.data().collect::<Vec<_>>(), ["policy", "draft", "notes"]);
+        assert_eq!(view.page.get("policy"), Some(&words));
+        assert_eq!(
+            serde_json::to_value(&view.card).expect("the card is written"),
+            serde_json::json!(["@talk", {"title": "Policy", "data": ["policy", "draft"], "folded": true}, "notes"])
+        );
+    }
+
+    /// Each name of a card that names no section, as the page reads it.
+    fn shown(card: &[CardShown]) -> Vec<&str> {
+        (card.iter())
+            .map(|entry| match entry {
+                CardShown::Name(name) => name.as_str(),
+                CardShown::Section { .. } => panic!("the card names a section"),
+            })
+            .collect()
     }
 
     fn outlined(id: &str, title: &str, line: Option<&str>, agent: bool) -> flow::outline::OutlinedCell {
@@ -1580,7 +1703,7 @@ mod tests {
         let view = OutlineView::of(Some(&outline), &installed, &Records::default(), &|_| None);
         assert!(view.kept);
         assert_eq!(
-            view.card,
+            shown(&view.card),
             ["text", "@now", "plan"],
             "the version's card, not the flow installed's"
         );
