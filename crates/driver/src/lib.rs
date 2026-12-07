@@ -3109,8 +3109,7 @@ impl Driver {
         if !held.flow.flow.ending().is_empty() {
             return None;
         }
-        // default: with no policy no line is drawn, as no round is judged without one.
-        let least = self.policy.as_ref().map_or(usize::MAX, |policy| policy.samples);
+        let least = self.policy.as_ref().map(|policy| policy.samples);
         Some(held.tally.lately(now, held.head.added, least))
     }
 

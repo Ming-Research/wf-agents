@@ -110,13 +110,26 @@ export function lineWords(line: Line): string {
   return `${line.samples} ${of[line.scope]} give`;
 }
 
+/// What a project's root card writes of its architect's spend over the last 24 hours: the amount, `$1.20`, and
+/// `$1.20 and more` where some of it is not known, which the card has no room to say whole ([`latelyWords`] does).
+export function latelyFigure(lately: Pick<Lately, 'usdMicros' | 'unpriced'>): string {
+  return lately.unpriced ? `${dollars(lately.usdMicros)} and more` : dollars(lately.usdMicros);
+}
+
 /// What pointing at a project's architect's spend over the last 24 hours says on its root card: the amount, whether
 /// some of it is not known, and whether it is far above what the architect usually spends in 24 hours, by the line of
-/// its own past days; or that too few of them give a line yet.
+/// its own past days; or why it is not judged: no policy judges it, too few past days have passed, or they give no
+/// line, the architect having spent nothing on nearly all of them.
 export function latelyWords(lately: Lately): string {
   const more = lately.unpriced ? ' and more not known' : '';
   const spent = `Spent over the last 24 hours: ${dollars(lately.usdMicros)}${more}.`;
-  if (lately.line === null) return `${spent} Too few past days of its own give a line of what it usually spends.`;
+  if (lately.line === null) {
+    if (lately.least === null) return `${spent} No policy is loaded, so nothing judges it.`;
+    if (lately.days < lately.least) {
+      return `${spent} Not judged yet: ${lately.days} of the ${lately.least} past days of its own a line needs have passed.`;
+    }
+    return `${spent} Not judged: its ${lately.days} past days give no line, as it spent nothing on nearly all of them.`;
+  }
   const how = lately.past ? 'Far above what it usually spends' : 'Within what it usually spends';
   return `${spent} ${how}: its line is ${dollars(lately.line.value)}, which ${lineWords(lately.line)}.`;
 }

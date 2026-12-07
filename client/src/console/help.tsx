@@ -34,6 +34,7 @@ export const CONSOLE_MARKS: MarkKey[] = [
   'notTakenIn',
   'takenIn',
   'age',
+  'spentLately',
   'ended',
   'funnel',
   'folded',

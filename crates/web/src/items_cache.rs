@@ -101,6 +101,10 @@ enum LastLook {
 struct Entry {
     key: Inputs,
     built_at: Time,
+    /// Of a work whose flow never ends, the next time its spend over the last 24 hours, or the line it is judged by,
+    /// may change with nothing recorded ([`driver::history::Lately::until`]): it is worked out again then, and the pages
+    /// are told to read it.
+    due: Option<Time>,
     /// Whether a round of the work or a tool run for it was under way as the summary was worked out: only then does
     /// time change it with no record.
     under_way: bool,
@@ -130,6 +134,9 @@ struct Inner {
     outages: Option<Outages>,
     /// What the whole installation waits on the owner for as the last check found it.
     waits: Vec<InstallationWait>,
+    /// The time at which the pages are to be told to read the items again, where a wait for it is under way: the
+    /// earliest time an item is due ([`Entry::due`]).
+    waking: Option<Time>,
 }
 
 /// The items the pages read, worked out again only where they changed.
@@ -162,6 +169,7 @@ impl ItemsCache {
                 entries: BTreeMap::new(),
                 outages: None,
                 waits: Vec::new(),
+                waking: None,
             }),
             looked: tokio::sync::Notify::new(),
             built: AtomicUsize::new(0),
@@ -207,6 +215,7 @@ impl ItemsCache {
                     everything_changed
                         || entry.key != key
                         || (entry.under_way && now.0.saturating_sub(entry.built_at.0) >= self.bound)
+                        || entry.due.is_some_and(|due| now >= due)
                 }
             };
             if stale {
@@ -225,6 +234,7 @@ impl ItemsCache {
                 let mut entry = Entry {
                     key,
                     built_at: now,
+                    due: (driver.spent_lately(number, now)).and_then(|lately| lately.until),
                     under_way: kept.work.under_way(),
                     base,
                     looked,
@@ -262,7 +272,35 @@ impl ItemsCache {
         inner.waits = (driver.installation_waits(&at_once).into_iter())
             .map(InstallationWait::of)
             .collect();
+        let due = inner.entries.values().filter_map(|entry| entry.due).min();
+        if let Some(due) = due
+            && inner.waking.is_none_or(|waking| due < waking)
+        {
+            inner.waking = Some(due);
+            self.wake(due, due.0.saturating_sub(now.0));
+        }
         Ok(checked)
+    }
+
+    /// Tells the pages to read the items again once this many milliseconds have passed, at the time `due`, when an
+    /// item changes with nothing recorded ([`Entry::due`]): the read works it out again. A later wait for an earlier
+    /// time stands in for this one, which then tells the pages nothing.
+    fn wake(self: &Arc<Self>, due: Time, in_ms: u64) {
+        let cache = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(in_ms)).await;
+            let ours = {
+                let mut inner = cache.lock();
+                let ours = inner.waking == Some(due);
+                if ours {
+                    inner.waking = None;
+                }
+                ours
+            };
+            if ours {
+                cache.handle.items_changed();
+            }
+        });
     }
 
     /// Starts a look at this item's work, off the loop, which was asked as the work stood after this many things had

@@ -27,8 +27,8 @@ The driver works out what each round of a work adds to the history of the lines,
 - replaced: Working out every round of a work again after each step of it was on main; the owner changed it, because a work that never ends would read its whole history at every step, which grew faster than the square of its rounds (data: `research/round-history-kept-measured.md`).
 
 ### decision a-work-that-never-ends-is-held-to-no-budget
-A work whose flow never ends waits for none of its spend or time; its root card shows its last 24 hours' spend in place of its age, in the warning colour past its own days' line, from day 19 on.
-- replaced: Pausing the architect at its work budget, then at each let-on allowance, and at its spend and time since a let-on past the flow's other works' lines, was on main; the owner changed it, because an item over its budget stops alone, while the architect stopped stops the whole project.
+A work whose flow never ends waits for none of its spend or time; its root card shows its last 24 hours' spend in place of its age, in the warning colour past its own days' line, from day 20 on.
+- replaced: Holding every work to the installation's budget, and to its spend and time since a let-on past the flow's other works' lines, was on main; the owner changed it, because an item over its budget stops alone, while the architect stopped stops the whole project.
 - rejected: an agent proposed a budget per day that paused the architect until the day turned and let it on by itself at the turn; the owner rejected it, because a warning, or the spend shown where it is seen at once, is enough.
 - rejected: an agent proposed a rate limit past a day's line that spaced the architect's rounds instead of pausing it; the owner rejected it, because a warning, or the spend shown where it is seen at once, is enough.
 

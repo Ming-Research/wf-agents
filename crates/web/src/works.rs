@@ -550,11 +550,15 @@ pub struct Lately {
     pub usd_micros: u64,
     /// Whether some of it is not known: it cost more, by an amount not known.
     pub unpriced: bool,
-    /// The line of what it spent over each of its own past days; none where too few days, or days of nothing, give
-    /// one.
+    /// The line of what it spent over each of its own past days; none where too few days give one, where they give
+    /// none above nothing, or where nothing judges it.
     pub line: Option<Line>,
     /// Whether it is past that line: far above what the work usually spends in 24 hours.
     pub past: bool,
+    /// How many of its own past days it was judged from: whole days since it was added, at most four weeks.
+    pub days: usize,
+    /// How many past days a line needs; none where no policy judges it.
+    pub least: Option<usize>,
 }
 
 impl Lately {
@@ -564,6 +568,8 @@ impl Lately {
             unpriced: lately.unpriced,
             line: lately.line.as_ref().map(Line::of),
             past: lately.past(),
+            days: lately.days,
+            least: lately.least,
         }
     }
 }

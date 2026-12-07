@@ -72,8 +72,8 @@ import { MARK, RUN_STATES, type RunState, cellRunState, pulses } from '../works/
 import type { CellNow, CellState } from '../works-api';
 import {
   NO_LEVEL,
-  dollars,
   itemName,
+  latelyFigure,
   latelyWords,
   linesAdded,
   linesRemoved,
@@ -643,9 +643,13 @@ export function dimmed(was: number, to: number, step: number, ms = FADE_MS): num
 const SETTLED = 1e-3;
 
 /// What a card never draws of its item, left out of what tells whether it draws the same as before ([`show`]): what its
-/// work has spent, when something last happened to it, and where its time went, which change with every round.
-const undrawn = (key: string, value: unknown) =>
-  key === 'usdMicros' || key === 'last' || key === 'bar' ? undefined : value;
+/// work has spent in all, when something last happened to it, and where its time went, which change with every round.
+/// What a root card draws of its architect's spend over the last 24 hours (`lately`, which holds `past`) is drawn, and
+/// stays in.
+function undrawn(this: unknown, key: string, value: unknown): unknown {
+  const ofLately = typeof this === 'object' && this !== null && 'past' in this;
+  return (key === 'usdMicros' && !ofLately) || key === 'last' || key === 'bar' ? undefined : value;
+}
 
 /// Where the level stands on a card, in the card's own coordinates, and what pointing at it says: kept by the card's
 /// view, which the cache of cards keeps with it.
@@ -2492,14 +2496,15 @@ export class SnapScene {
       view.addChild(added, removed);
     }
     // Of a work whose flow never ends, as a project's architect's, at the right where how long a work has gone on stands,
-    // which it has none of: what it spent over the last 24 hours, the amount alone, in the warning colour where it is far
-    // above what it usually spends in 24 hours, as the System view writes a figure past its line, and in the card's quiet
-    // grey otherwise. Pointing at it says what it is (`latelyWords`).
+    // which it has none of: what it spent over the last 24 hours, the amount alone, `and more` after it where some of it
+    // is not known (`latelyFigure`), in the warning colour where it is far above what it usually spends in 24 hours, as
+    // the System view writes a figure past its line, and in the card's quiet grey otherwise. Pointing at it says what it
+    // is (`latelyWords`).
     const lately = w.lately;
     if (lately != null) {
       const amount = new BitmapText({
-        text: dollars(lately.usdMicros),
-        style: s.mono(lately.past ? token('--orange-text', PALETTE.orange) : quiet()),
+        text: latelyFigure(lately),
+        style: s.mono(lately.past ? PALETTE.amber : quiet()),
       });
       amount.position.set(NODE_W - 8 - amount.width, row2 - amount.height / 2);
       view.addChild(amount);

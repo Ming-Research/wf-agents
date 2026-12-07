@@ -16,6 +16,7 @@ import {
   isWayRound,
   itemName,
   itemsWords,
+  latelyFigure,
   latelyWords,
   listedState,
   nowTone,
@@ -665,12 +666,22 @@ describe('what a cost says where some of it is not known', () => {
 describe("what pointing at a project's architect's spend over the last 24 hours says", () => {
   it('says the amount, any of it not known, and whether it is far above the line of its own past days, or that there is none yet', () => {
     const line = { value: 2_000_000, samples: 21, scope: 'days' as const };
-    expect(latelyWords({ usdMicros: 1_500_000, unpriced: false, line: null, past: false })).toBe(
-      'Spent over the last 24 hours: $1.50. Too few past days of its own give a line of what it usually spends.',
+    const none = { usdMicros: 1_500_000, unpriced: false, line: null, past: false };
+    expect(latelyWords({ ...none, days: 7, least: 19 })).toBe(
+      'Spent over the last 24 hours: $1.50. Not judged yet: 7 of the 19 past days of its own a line needs have passed.',
     );
-    expect(latelyWords({ usdMicros: 9_000_000, unpriced: true, line, past: true })).toBe(
+    expect(latelyWords({ ...none, days: 28, least: 19 })).toBe(
+      'Spent over the last 24 hours: $1.50. Not judged: its 28 past days give no line, as it spent nothing on nearly all of them.',
+    );
+    expect(latelyWords({ ...none, days: 28, least: null })).toBe(
+      'Spent over the last 24 hours: $1.50. No policy is loaded, so nothing judges it.',
+    );
+    expect(latelyWords({ usdMicros: 9_000_000, unpriced: true, line, past: true, days: 21, least: 19 })).toBe(
       'Spent over the last 24 hours: $9.00 and more not known. Far above what it usually spends: its line is $2.00, which 21 past days of its own give.',
     );
-    expect(latelyWords({ usdMicros: 1_500_000, unpriced: false, line, past: false })).toContain('Within what it usually spends');
+    expect(latelyWords({ usdMicros: 1_500_000, unpriced: false, line, past: false, days: 21, least: 19 })).toContain(
+      'Within what it usually spends',
+    );
+    expect(latelyFigure({ usdMicros: 9_000_000, unpriced: true })).toBe('$9.00 and more');
   });
 });

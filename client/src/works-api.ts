@@ -432,6 +432,9 @@ export interface Lately {
   unpriced: boolean;
   line: Line | null;
   past: boolean;
+  /// How many of its own past days it was judged from, and how many a line needs; none where no policy judges it.
+  days: number;
+  least: number | null;
 }
 
 /// What held a cell below the level its line asks it to run at: how many levels above its item's the line asks, and the

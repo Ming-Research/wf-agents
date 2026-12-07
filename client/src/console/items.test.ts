@@ -709,7 +709,7 @@ describe('what a card shows of an item', () => {
   });
 
   it("carries what a work whose flow never ends spent over the last 24 hours, as the engine gives it of it alone", () => {
-    const lately = { usdMicros: 2_500_000, unpriced: false, line: null, past: false };
+    const lately = { usdMicros: 2_500_000, unpriced: false, line: null, past: false, days: 3, least: 19 };
     const endless: Item = { ...item(1, 'open'), work: { ...work(1, NOW.open, ['done', 'resting', 'notYet']), lately } };
     const [shown] = markedTree({ items: [endless] });
     expect(shown.work?.lately).toEqual(lately);

@@ -637,6 +637,54 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_while
     );
 }
 
+// A work whose flow never ends changes with time alone as what it spent leaves the last 24 hours: its summary is worked
+// out again then, and the pages are told to read the items, though nothing was recorded. The trial flow's merge is made
+// an act that ends no work; the work waits for the owner at its plan's limit, after three rounds that each cost
+// something, and nothing happens to it for a day.
+#[tokio::test(start_paused = true)]
+async fn a_work_whose_flow_never_ends_is_worked_out_again_and_told_as_its_spend_leaves_the_last_24_hours() {
+    let mut flow = trial_flow();
+    let merge = flow::act_file("merge");
+    let act = (flow.files.get(&merge).expect("the trial flow's merge act")).replacen(
+        "ends_work = true",
+        "ends_work = false",
+        1,
+    );
+    flow.files.insert(merge, act);
+    let (running, _, handle, _) = kept_on(trial_script(), BOUND_MS, None, &flow);
+    let router = &running.router;
+    assert_eq!(
+        add_item(router, &item("Endless", json!([]), "trial")).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    pass(60_000).await;
+    let spent = |read: &Value| -> u64 {
+        let items = read["items"].as_array().unwrap();
+        let item = items.iter().find(|item| item["number"] == 2).expect("the item");
+        item["work"]["lately"]["usdMicros"]
+            .as_u64()
+            .expect("the spend of a work that never ends")
+    };
+    let first = read(router, None).await;
+    assert!(spent(&first) > 0, "its rounds cost something: {first}");
+    let mut changes = handle.changes();
+    pass(24 * 60 * 60 * 1000 + 60_000).await;
+    let mut told = false;
+    while let Ok(changed) = changes.try_recv() {
+        told |= changed.items;
+    }
+    assert!(told, "the pages were told to read the items, with nothing recorded");
+    let after = read(router, Some(&cursor(&first))).await;
+    assert!(numbers(&after).contains(&2), "the item changed: {after}");
+    assert_eq!(spent(&after), 0, "what it spent has left the last 24 hours");
+}
+
 // A work with a round under way changes with time with no record: its summary is worked out again once the bound has
 // passed and not before, a work with nothing under way is not, and git is never asked again for time passing alone.
 #[tokio::test(start_paused = true)]

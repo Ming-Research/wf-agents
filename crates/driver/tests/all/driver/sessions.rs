@@ -22,6 +22,22 @@ use super::*;
 /// The flow: `load` begins the engineer's line, `build` goes on in its session unless a person stops it, and `review`
 /// has a line of its own.
 fn flow() -> Compiled {
+    compiled_sessions(&flow_source())
+}
+
+/// The flow of [`flow`], whose merge ends no work: a flow that never ends, as a project's architect's.
+fn endless() -> Compiled {
+    let mut source = flow_source();
+    let merge = flow::act_file("merge");
+    let act = (source.files.get(&merge).expect("the merge act")).replacen("ends_work = true", "ends_work = false", 1);
+    source.files.insert(merge, act);
+    let endless = compiled_sessions(&source);
+    assert!(endless.flow.ending().is_empty(), "no cell of it ends a work");
+    endless
+}
+
+/// The files of [`flow`].
+fn flow_source() -> flow::Source {
     let flow = r#"
         name = "sessions"
         order = ["load", "build", "review", "merge"]
@@ -63,7 +79,7 @@ fn flow() -> Compiled {
     let review = cell("review", r#"["code"]"#, r#"["verdict"]"#);
     let merge =
         "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"verdict\"]\noutputs = [\"merged\"]\n";
-    let source = flow::Source {
+    flow::Source {
         flow: flow.to_string(),
         cells: [
             ("load", load),
@@ -75,13 +91,17 @@ fn flow() -> Compiled {
         .map(|(id, text)| (id.to_string(), text))
         .collect(),
         files: beside_with(&parts),
-    };
+    }
+}
+
+/// A flow of these files, compiled against the tree's source and the merge.
+fn compiled_sessions(source: &flow::Source) -> Compiled {
     let has = Has {
         sources: ["tree".to_string()].into(),
         acts: ["merge".to_string()].into(),
         ..Default::default()
     };
-    flow::compile(&source, &has).expect("the flow compiles")
+    flow::compile(source, &has).expect("the flow compiles")
 }
 
 /// The account the owner took in a test of keeping sessions warm, which a session is kept warm only under.
@@ -2810,6 +2830,60 @@ fn no_session_of_a_work_the_engine_paused_for_spending_more_than_it_may_is_pinge
     s.on(Event::Resumed);
     let todos = s.driver.tick(Time(at), None, None).unwrap();
     assert_eq!(pings(&s, &todos), [("engineer".to_string(), 0)]);
+}
+
+// A work whose flow never ends is held to no budget: paused by the engine for another reason while it has spent past
+// what a work may, its sessions are pinged all the same, where a work of a flow that ends is not. Fails where the
+// budget holds such a work. Microseconds.
+#[test]
+fn a_session_of_a_work_whose_flow_never_ends_is_pinged_whatever_it_spent() {
+    let budget = Some(BUDGET);
+    let pinged_after_a_pause = |flow: Compiled| {
+        let mut s = S::warmed_on(flow, warm_within("opus", budget));
+        s.usd = 600_000;
+        s.hands_in(100, true);
+        s.asks(100);
+        let at = kept_warm_on(&s, &warm_within("opus", budget))
+            .first()
+            .expect("a session kept warm")
+            .at
+            .0;
+        // Its two rounds spent $1.20 of the $1.00 a work may spend, and the engine paused it, for the host not answering.
+        s.on(Event::Paused {
+            by: Pauser::Engine,
+            why: Some("the host did not answer".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+        });
+        let todos = s.driver.tick(Time(at), None, None).unwrap();
+        pings(&s, &todos)
+    };
+    assert!(
+        pinged_after_a_pause(flow()).is_empty(),
+        "a work of a flow that ends is held to its budget"
+    );
+    assert_eq!(pinged_after_a_pause(endless()), [("engineer".to_string(), 0)]);
+}
+
+// What a work spent over the last 24 hours is given of a work whose flow never ends and of no other, judged by its own
+// past days since it was added: nine whole days after ten, the four weeks after forty. Fails where a work of a flow that
+// ends is given it, or the days are counted from another time than the work's adding. Microseconds.
+#[test]
+fn the_spend_of_the_last_24_hours_is_given_of_a_work_whose_flow_never_ends_from_the_days_since_it_was_added() {
+    let day = 24 * 60 * 60 * 1000;
+    let mut ends = S::warmed(warm("opus"));
+    ends.usd = 600_000;
+    ends.hands_in(100, true);
+    assert_eq!(ends.driver.spent_lately(ends.work, Time(ends.clock)), None);
+    let mut never = S::warmed_on(endless(), warm("opus"));
+    never.usd = 600_000;
+    never.hands_in(100, true);
+    let lately = (never.driver.spent_lately(never.work, Time(never.clock))).expect("a work that never ends");
+    assert_eq!((lately.usd_micros, lately.days), (600_000, 0));
+    let added = never.driver.work(never.work).expect("the work").head.added.0;
+    let after = |days: u64| (never.driver.spent_lately(never.work, Time(added + days * day))).expect("the work");
+    assert_eq!(after(10).days, 9, "whole days since it was added");
+    assert_eq!((after(40).days, after(40).usd_micros), (28, 0));
 }
 
 // A cost that is not known keeps no session from being pinged: the engine's pause of a work for a round whose cost is
