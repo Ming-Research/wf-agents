@@ -1040,7 +1040,8 @@ async fn a_look_at_the_latest_runs_that_holds_a_run_it_cannot_read_or_no_list_of
         let dir = tempfile::tempdir().unwrap();
         let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);
         match gh.latest_runs("nightly.yml", "main", None).await {
-            Err(refused) if refused.why.contains("1 of its 2") => {}
+            Err(refused)
+                if refused.why.contains("1 of its 2") && refused.kind == Some(decide::run::Failure::Passing) => {}
             other => accepted.push(format!("with no `{left_out}`: {other:?}")),
         }
     }
@@ -1350,7 +1351,9 @@ async fn a_list_of_jobs_that_says_no_total_or_pages_it_cannot_be_read_by_is_refu
 }
 
 // A job that gives no status is not one that passed or is pending: it is broken, saying so; one that gives no name is
-// not read at all, and the list that holds it is refused. Fails where such a job is left out of the list.
+// not read at all, and the list that holds it is refused as a failure in passing, which GitHub gives of a job just
+// begun and gives whole a moment later, and the round is tried again. Fails where such a job is left out of the list, or
+// the refusal is of a kind no wait mends.
 #[tokio::test]
 async fn a_job_that_gives_no_status_is_broken_and_one_with_no_name_refuses_the_list() {
     let dir = tempfile::tempdir().unwrap();
@@ -1366,6 +1369,8 @@ async fn a_job_that_gives_no_status_is_broken_and_one_with_no_name_refuses_the_l
     let gh = gh_with_pages(dir.path(), &[answer("200 OK", &body.to_string())]);
     let refused = gh.jobs(9, None).await.expect_err("a job with no name");
     assert!(refused.why.contains("1 of its 2"), "{}", refused.why);
+    assert_eq!(refused.kind, Some(decide::run::Failure::Passing), "{refused:?}");
+    assert_eq!(refused.hindrance, None, "{refused:?}");
 }
 
 // The jobs of a response that lists a job as in progress with its conclusion and the time it completed at are read as
@@ -1401,6 +1406,8 @@ async fn a_list_of_runs_that_holds_a_run_with_no_status_is_refused() {
         .await
         .expect_err("a run with no status");
     assert!(refused.why.contains("1 of its 1"), "{}", refused.why);
+    assert_eq!(refused.kind, Some(decide::run::Failure::Passing), "{refused:?}");
+    assert_eq!(refused.hindrance, None, "{refused:?}");
 }
 
 // A layer of runners whose answer holds no `runners` is unread, saying so, and is not a layer with none.
@@ -1902,6 +1909,8 @@ async fn a_job_with_no_name_on_a_later_page_refuses_the_list() {
         "{}",
         refused.why
     );
+    assert_eq!(refused.kind, Some(decide::run::Failure::Passing), "{refused:?}");
+    assert_eq!(refused.hindrance, None, "{refused:?}");
 }
 
 // The latest runs of a workflow are one page of them, whatever the total GitHub says, which is the number of all that
@@ -2195,6 +2204,8 @@ async fn a_run_is_read_by_its_number_and_a_304_to_its_tag_is_unchanged() {
     let gh = gh_with_body(dir.path(), &no_time);
     let refused = gh.one_run(11, None).await.expect_err("a run with no time it was made");
     assert!(refused.why.contains("time to read the run by"), "{}", refused.why);
+    assert_eq!(refused.kind, Some(decide::run::Failure::Passing), "{refused:?}");
+    assert_eq!(refused.hindrance, None, "{refused:?}");
 }
 
 // The question of which pull requests commits are part of is one GraphQL request, with an aliased lookup of each commit
