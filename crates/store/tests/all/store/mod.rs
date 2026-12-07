@@ -413,8 +413,7 @@ impl Driver {
         self.work.halts.remove(&call);
         self.work.halts.insert(call, engine::Halt::Asked(question.clone()));
         let round = *(self.work.back.keys())
-            .filter(|(of, _)| *of == run)
-            .next_back()
+            .rfind(|(of, _)| *of == run)
             .expect("what came back of the round");
         let mut back = self.work.back.remove(&round).expect("what came back of the round");
         if let engine::Back::Returned { asks, .. } = &mut back

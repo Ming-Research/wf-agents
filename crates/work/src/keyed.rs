@@ -1,9 +1,8 @@
 //! A map that keeps the order its keys came in ([`Keyed`]): what a work keeps by a key that is no place of its records,
 //! as what each round was given and what came back of it by the run and the round, or what each call is and what it
-//! answered by the call, comes in an order its keys do not give, as a round of a run abandoned ends after a later run
-//! began, or calls are answered in another order than they were made. The store keeps what comes after the key it holds
-//! last, in the order the keys came, so that a save reads no more of what it holds than where it ends (principle
-//! what-grows-is-read-in-bounded-parts).
+//! answered by the call, may come in an order its keys do not give, as calls are answered in another order than they
+//! were made. The store keeps what comes after the key it holds last, in the order the keys came, so that a save reads
+//! no more of what it holds than where it ends (principle what-grows-is-read-in-bounded-parts).
 
 use std::collections::{BTreeMap, btree_map};
 use std::ops::Deref;

@@ -251,7 +251,7 @@ fn kept_before() -> Work {
             let spent = Spent {
                 context_tokens: None,
                 compactions: 0,
-                ..spent.clone()
+                ..*spent
             };
             (*round, spent)
         })
@@ -287,7 +287,7 @@ pub(crate) fn before_held_calls(work: &mut Work) {
 pub(crate) fn before_unpriced(work: &mut Work) {
     work.spent = (work.spent.in_order())
         .map(|(round, spent)| {
-            let mut spent = spent.clone();
+            let mut spent = *spent;
             spent.took.unpriced = false;
             (*round, spent)
         })
