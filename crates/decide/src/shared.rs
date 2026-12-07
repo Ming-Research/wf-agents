@@ -397,8 +397,11 @@ pub struct SharedMap<K, V> {
 #[derive(Clone)]
 enum MapNode<K, V> {
     Entries(Vec<(K, Arc<V>)>),
-    Nodes(Vec<(K, Arc<MapNode<K, V>>)>),
+    Nodes(Vec<Child<K, V>>),
 }
+
+/// A node of the level below, with the least key under it.
+type Child<K, V> = (K, Arc<MapNode<K, V>>);
 
 impl<K, V> MapNode<K, V> {
     /// How many entries or nodes it holds.
@@ -430,7 +433,7 @@ impl<K: Clone, V> MapNode<K, V> {
     }
 
     /// Takes its second half out, as a node of its own with its least key, where it holds more than [`WIDTH`].
-    fn split(&mut self) -> Option<(K, Arc<MapNode<K, V>>)> {
+    fn split(&mut self) -> Option<Child<K, V>> {
         if self.len() <= WIDTH {
             return None;
         }
@@ -457,7 +460,7 @@ fn insert_in<K: Ord + Clone, V: Clone>(
     node: &mut Arc<MapNode<K, V>>,
     key: K,
     value: Arc<V>,
-) -> (bool, Option<(K, Arc<MapNode<K, V>>)>) {
+) -> (bool, Option<Child<K, V>>) {
     let node = unshared(node, MapNode::len);
     let new = match node {
         MapNode::Entries(entries) => match entries.binary_search_by(|(own, _)| own.cmp(&key)) {
@@ -490,6 +493,8 @@ fn insert_in<K: Ord + Clone, V: Clone>(
 fn remove_in<K: Ord + Clone + Borrow<Q>, Q: Ord + ?Sized, V: Clone>(node: &mut Arc<MapNode<K, V>>, key: &Q) {
     match unshared(node, MapNode::len) {
         MapNode::Entries(entries) => {
+            // default: the node holds the key, as the map found it before taking it out: one that did not would have
+            // nothing to take out.
             if let Ok(i) = entries.binary_search_by(|(own, _)| own.borrow().cmp(key)) {
                 entries.remove(i);
             }
@@ -509,12 +514,13 @@ fn remove_in<K: Ord + Clone + Borrow<Q>, Q: Ord + ?Sized, V: Clone>(node: &mut A
 
 /// Joins the node at this position, left with fewer than [`LEAST`], to the one beside it, or, where the two hold more
 /// than [`WIDTH`], shares their entries out between them: the node beside it is copied where a copy shares it.
-fn rebalance<K: Ord + Clone, V: Clone>(nodes: &mut Vec<(K, Arc<MapNode<K, V>>)>, i: usize) {
+fn rebalance<K: Ord + Clone, V: Clone>(nodes: &mut Vec<Child<K, V>>, i: usize) {
     if nodes.len() < 2 {
         return;
     }
     let first = if i + 1 < nodes.len() { i } else { i - 1 };
     let (_, after) = nodes.remove(first + 1);
+    // default: a node a copy shares is copied, and counted, in place of being taken whole.
     let after = Arc::try_unwrap(after).unwrap_or_else(|shared| {
         let copied = shared.len() as u64;
         ENTRIES_COPIED.with(|count| count.set(count.get() + copied));
@@ -679,7 +685,7 @@ impl<K: Ord + Clone, V: Clone> SharedMap<K, V> {
 /// The keys of a [`SharedMap`] with their values, in the order of the keys: the nodes still to be gone through, level by
 /// level, and the entries of the lowest node gone into.
 pub struct MapIter<'a, K, V> {
-    nodes: Vec<std::slice::Iter<'a, (K, Arc<MapNode<K, V>>)>>,
+    nodes: Vec<std::slice::Iter<'a, Child<K, V>>>,
     entries: std::slice::Iter<'a, (K, Arc<V>)>,
 }
 
