@@ -2892,8 +2892,9 @@ mod tests {
             let mut work = days_of_work(days);
             let now = Time(days * 24 * hour);
             // The engine paused the work once for each day, and nobody let it on.
-            for _ in 0..days {
-                let at = work.tick();
+            let next = work.tick().0;
+            for day in 0..days {
+                let at = Seq(next + day);
                 work.moments.push(work::Moment {
                     from: at,
                     at: now,

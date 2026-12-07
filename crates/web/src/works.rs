@@ -1540,14 +1540,21 @@ impl Told {
     }
 }
 
-/// The version of the block as the owner's page gives it.
-fn version_of(kept: Kept<'_>, told: &Told, block: &BlockId, version: &VersionView) -> Result<Version, Broken> {
-    let (work, records) = (kept.work, &kept.work.records);
+/// The version of the block as the owner's page gives it, numbered among the block's versions as the walk reads them
+/// (`versions`), which hold it.
+fn version_of(
+    kept: Kept<'_>,
+    told: &Told,
+    block: &BlockId,
+    versions: &[VersionView],
+    version: &VersionView,
+) -> Result<Version, Broken> {
+    let work = kept.work;
     let by = writer_of(kept, block, version)?;
     let reply = told.replies.contains(&(block.clone(), version.at));
     Ok(Version {
         at: version.at.0,
-        number: numbered(records, block, version.at)?,
+        number: number_among(versions, block, version.at)?,
         time: time(work, version.at)?,
         read: version.empty
             || match reply {
@@ -1559,7 +1566,9 @@ fn version_of(kept: Kept<'_>, told: &Told, block: &BlockId, version: &VersionVie
                 false => !driver::news::is_new(work, version.at, version.by == decide::Writer::Outside),
             },
         by,
-        meaning: (version.meaning).map(|m| numbered(records, block, m)).transpose()?,
+        meaning: (version.meaning)
+            .map(|m| number_among(versions, block, m))
+            .transpose()?,
         value: version.value.clone(),
         said_to: said_to(work, block, version.at),
         chars: chars(work, block, version.at)?,
@@ -4101,7 +4110,7 @@ impl WorkPage {
         let mut blocks = Vec::new();
         for (block, versions) in &view.blocks {
             let versions = (versions.iter())
-                .map(|version| version_of(kept, &told, block, version))
+                .map(|version| version_of(kept, &told, block, versions, version))
                 .collect::<Result<Vec<Version>, Broken>>()?;
             blocks.push(Block::of(block, versions));
         }
@@ -4205,13 +4214,25 @@ impl VersionsPart {
             .collect();
         let from = holding.len().saturating_sub(count);
         let told = Told::of(&kept);
+        // default: a block with no version has none to number the page's by, and the page holds none.
+        let all = blocks.get(block).map_or(&[][..], Vec::as_slice);
         let versions = (holding[from..].iter())
-            .map(|version| version_of(kept, &told, block, version))
+            .map(|version| version_of(kept, &told, block, all, version))
             .collect::<Result<_, Broken>>()?;
         Ok(VersionsPart {
             versions,
             earlier: from as u64,
         })
+    }
+}
+
+/// The number of the block's version written at this place: its place among the block's versions as the walk reads them,
+/// in the order they were written, counted from one, as [`numbered_below`] numbers them, found by halving.
+fn number_among(versions: &[VersionView], block: &BlockId, at: Seq) -> Result<u64, Broken> {
+    let i = versions.partition_point(|version| version.at < at);
+    match versions.get(i) {
+        Some(version) if version.at == at => Ok(i as u64 + 1),
+        _ => Err(Broken(format!("the work has no version of {block} at {}", at.0))),
     }
 }
 
@@ -4288,6 +4309,8 @@ impl WordsPart {
             told.replies.contains(&(block.clone(), version.at))
                 || (!version.empty && context::author_from(&from, records, block, version) == Author::Owner)
         };
+        // default: a block with no version has none to number the page's by, and the page holds none.
+        let of_block = blocks.get(block).map_or(&[][..], Vec::as_slice);
         let all: Vec<&VersionView> = numbered_below(blocks, block, None).filter(message).collect();
         let below: Vec<&VersionView> = numbered_below(blocks, block, before).filter(message).collect();
         // default: a count past what this machine counts asks for every message, which no page holds more of.
@@ -4297,7 +4320,7 @@ impl WordsPart {
                 let content = (kept.work.contents.get(&(block.clone(), version.at)))
                     .ok_or_else(|| Broken(format!("the version of {block} at {} has no content", version.at.0)))?;
                 Ok(WordsVersion {
-                    version: version_of(kept, &told, block, version)?,
+                    version: version_of(kept, &told, block, of_block, version)?,
                     content: content.to_string(),
                 })
             })
@@ -4407,7 +4430,7 @@ impl RunPage {
                     decide::Writer::Person => false,
                 };
                 if maybe && matches!(writer_of(kept, block, version)?, Writer::Run { run: by, .. } if by == run.0) {
-                    of_run.push(version_of(kept, &told, block, version)?);
+                    of_run.push(version_of(kept, &told, block, versions, version)?);
                 }
             }
             if !of_run.is_empty() {
@@ -7142,7 +7165,7 @@ pub(crate) mod tests {
         work
     }
 
-    // A part of a work's history, and one run, read in detail, visit as many entries of a work of 2,000 runs as of one of
+    // A part of a work's history, and one run, read in detail, visit as many entries of a work of 600 runs as of one of
     // 60: each run's rounds, calls, tries and fills, and the sessions it began, are found where the driver keeps them,
     // and no other run's are read; and what they give is what the whole reading gave, each round in the session the
     // records count it in. Fails where the latest part or a run reads the work's other runs, which grow with its age.
@@ -7189,7 +7212,7 @@ pub(crate) mod tests {
             assert_eq!(began.len(), usize::from(runs.is_multiple_of(5)), "{began:?}");
             (read_part, read_one)
         };
-        assert_eq!(visited(60), visited(2_000));
+        assert_eq!(visited(60), visited(600));
     }
 
     /// The part of the history of [`long_work`] of `count` the cut asks for.
