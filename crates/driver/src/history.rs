@@ -995,8 +995,8 @@ impl Tally {
         }
         for (j, s) in started.iter().enumerate() {
             let detail = &mut self.detail;
-            if !detail.started.contains_key(&s.run) {
-                detail.started.insert(s.run, m.started.len + j);
+            if let std::collections::btree_map::Entry::Vacant(first) = detail.started.entry(s.run) {
+                first.insert(m.started.len + j);
                 if !detail.finished.contains_key(&s.run) && !detail.abandoned.contains_key(&s.run) {
                     detail.open.insert(s.run, m.started.len + j);
                 }
