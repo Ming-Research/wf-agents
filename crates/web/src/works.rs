@@ -6861,7 +6861,7 @@ pub(crate) mod tests {
             dealt_with: None,
             waits_for: None,
         });
-        work.contents.insert(("text".into(), Seq(3)), "Written.".to_string());
+        work.contents.insert(("text".into(), Seq(3)), "Written.".into());
         for (at, why) in [(4, Why::Owner), (8, Why::Compacted), (9, Why::Flagged), (10, Why::Lost)] {
             work.sessions.push(work::Session {
                 at: Seq(at),
@@ -6911,7 +6911,7 @@ pub(crate) mod tests {
             said_to: None,
             at: Seq(3),
         });
-        (work.contents).insert(("write_questions".into(), Seq(3)), "Which name?".to_string());
+        (work.contents).insert(("write_questions".into(), Seq(3)), "Which name?".into());
         let stored = Stored::new(&flow.name);
         let on = driver::On::installed_flow(&flow);
         let kept = stored.kept(&flow, &on, &work);
