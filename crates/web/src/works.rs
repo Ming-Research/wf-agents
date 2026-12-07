@@ -1097,10 +1097,10 @@ pub struct WorkPage {
 pub enum Cut {
     /// Every step, from the work's first.
     Whole,
-    /// The latest [`RUNS`] runs and every other step from the oldest of them on, and each run still open from before
-    /// them, at its place.
+    /// The latest [`RUNS`] runs and every other step from the oldest of them on, at most [`STEPS`] steps, and each run
+    /// still open from before them, at its place.
     Latest,
-    /// The [`RUNS`] runs before this place and every other step from the oldest of them to it.
+    /// The [`RUNS`] runs before this place and every other step from the oldest of them to it, at most [`STEPS`] steps.
     Before(u64),
 }
 
@@ -1108,12 +1108,19 @@ pub enum Cut {
 /// them: as many as the history chart of a work draws at first, and reads more of at a press (the owner's choice).
 pub const RUNS: usize = 50;
 
+/// How many steps a part of a work's history holds at most, besides those runs still open: a part ends at [`RUNS`] runs
+/// or at this many steps, whichever comes first, so that a work with many steps of the owner's between its runs, or with
+/// none, is not given whole. Four for each run, a run, the owner's write before it, a pause and a new session (chosen,
+/// not measured).
+pub const STEPS: usize = 4 * RUNS;
+
 /// What comes before a part of a work's history.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Earlier {
-    /// The place of the oldest of the part's [`RUNS`] runs, where the part begins, never of a run still open the latest
-    /// part holds from before them: the part before it is read before this place.
+    /// The place where the part begins: of the oldest of its [`RUNS`] runs, or of its oldest step where it holds
+    /// [`STEPS`] steps first, never of a run still open the latest part holds from before them; the part before it is
+    /// read before this place.
     pub before: u64,
     /// How many runs started before it, among them each run still open that the latest part holds from before it: what
     /// was read of them is told apart by its place.
@@ -3905,7 +3912,7 @@ impl WorkPage {
             .collect::<Result<_, Broken>>()?;
         let judged = driver.judged(Some(number), now);
         let misses = |runs: &[(RunId, usize)]| driver.misses_of(number, runs);
-        let StepsPart { steps, earlier } = history(kept, &view, cut, &misses, &judged)?;
+        let StepsPart { steps, earlier } = history(kept, &view.blocks, cut, &misses, &judged)?;
         // A work that ended is drawn from its outline alone, which no later flow changes; and no cell of it takes the
         // owner's words.
         let ended = matches!(view.decision, Decision::Ended(_));
@@ -3943,12 +3950,15 @@ impl StepsPart {
         let Some(kept) = driver.work(number) else {
             return Ok(None);
         };
-        let view = viewed_at(driver, number, &driver.at_once())?;
+        // The versions of the work's blocks, as its view gives them, read without walking its cells, which a part of
+        // its history does not show.
+        let blocks = (driver.versions_of(number))
+            .ok_or_else(|| Broken(format!("the driver shows {number} and has no versions of it")))?;
         // default: a part asked for before no place is the latest part.
         let cut = before.map_or(Cut::Latest, Cut::Before);
         let judged = driver.judged(Some(number), now);
         let misses = |runs: &[(RunId, usize)]| driver.misses_of(number, runs);
-        history(kept, &view, cut, &misses, &judged).map(Some)
+        history(kept, &blocks, cut, &misses, &judged).map(Some)
     }
 }
 
@@ -3966,11 +3976,14 @@ enum Entry {
     Session(usize),
 }
 
+/// The versions of each block of a work, in the order they were written, as the deciding code's view gives them.
+type Versions = BTreeMap<BlockId, Vec<VersionView>>;
+
 /// The place, among the deciding code's versions of its block in the order they were written, of the version written at
 /// this place.
-fn version_at(view: &View, block: &BlockId, at: Seq) -> Result<usize, Broken> {
+fn version_at(blocks: &Versions, block: &BlockId, at: Seq) -> Result<usize, Broken> {
     let missing = || Broken(format!("the write of {block} at {} is no version", at.0));
-    let versions = view.blocks.get(block).ok_or_else(missing)?;
+    let versions = blocks.get(block).ok_or_else(missing)?;
     versions
         .binary_search_by_key(&at, |version| version.at)
         .map_err(|_| missing())
@@ -3980,13 +3993,14 @@ fn version_at(view: &View, block: &BlockId, at: Seq) -> Result<usize, Broken> {
 type MissesOf<'d> = dyn Fn(&[(RunId, usize)]) -> Vec<driver::cache::Miss> + 'd;
 
 /// The part of the work's history the cut asks for: every step of the work, or, of those before a place or of all, the
-/// latest [`RUNS`] runs and every other step from the oldest of them on, and, in the latest part, each run still open
+/// latest [`RUNS`] runs and every other step from the oldest of them on, at most [`STEPS`] steps, so that a part may
+/// begin between two runs, and, in the latest part, each run still open
 /// from before them, at its place; with what comes before the part, where anything does. A write from outside the work
 /// is no step. The records are read once to place each step, and only the steps of the part are worked out, its runs
 /// in detail, the misses of their rounds as `misses` gives them for each run and its number of rounds.
 fn history(
     kept: Kept<'_>,
-    view: &View,
+    blocks: &Versions,
     cut: Cut,
     misses: &MissesOf<'_>,
     judged: &driver::judged::Judged,
@@ -3997,10 +4011,10 @@ fn history(
         .map(|(i, started)| (started.at, Entry::Run(i)))
         .collect();
     for (i, written) in records.written.iter().enumerate() {
-        let version = version_at(view, &written.block, written.at)?;
+        let version = version_at(blocks, &written.block, written.at)?;
         // A write from outside the work is a version of its block and no step: nothing reads it as one, and for a work
         // that never ends it would be most of the steps.
-        let wrote = &view.blocks[&written.block][version];
+        let wrote = &blocks[&written.block][version];
         if writer_of(kept, &written.block, wrote)? == Writer::Outside {
             continue;
         }
@@ -4025,8 +4039,9 @@ fn history(
             .rev()
             .filter(|(_, entry)| is_run(entry))
             .nth(RUNS - 1)
-            // default: with fewer runs than a part holds before the place, the part reaches back to the first step.
-            .map_or(0, |(i, _)| i),
+            // default: with fewer runs than a part holds before the place, the runs reach back to the first step.
+            .map_or(0, |(i, _)| i)
+            .max(below.saturating_sub(STEPS)),
     };
     let ended: BTreeSet<RunId> = (records.finished.iter().map(|finished| finished.run))
         .chain(records.abandoned.iter().map(|abandoned| abandoned.run))
@@ -4059,10 +4074,10 @@ fn history(
             _ => None,
         })
         .collect();
-    let mut of = of_runs(records, &chosen);
+    let mut of = of_runs(work, &chosen);
     let mut steps = Vec::with_capacity(part.len());
     for (_, entry) in part {
-        steps.push(step_of(kept, view, entry, &mut of)?);
+        steps.push(step_of(kept, blocks, entry, &mut of)?);
     }
     let counted: Vec<(RunId, usize)> = (steps.iter())
         .filter_map(|step| match step {
@@ -4080,7 +4095,12 @@ fn history(
 }
 
 /// The step the entry of the work's history is, worked out from its record; of a run, from what `of` holds of it.
-fn step_of(kept: Kept<'_>, view: &View, entry: Entry, of: &mut BTreeMap<RunId, OfRun<'_>>) -> Result<Step, Broken> {
+fn step_of(
+    kept: Kept<'_>,
+    blocks: &Versions,
+    entry: Entry,
+    of: &mut BTreeMap<RunId, OfRun<'_>>,
+) -> Result<Step, Broken> {
     let work = kept.work;
     let records = &work.records;
     Ok(match entry {
@@ -4093,7 +4113,7 @@ fn step_of(kept: Kept<'_>, view: &View, entry: Entry, of: &mut BTreeMap<RunId, O
         }
         Entry::Wrote(i, version) => {
             let written = &records.written[i];
-            let version = &view.blocks[&written.block][version];
+            let version = &blocks[&written.block][version];
             Step::Wrote {
                 at: written.at.0,
                 time: time(work, written.at)?,
@@ -4642,20 +4662,28 @@ fn wait_obstacle(work: &Work, wait: HaltId) -> Option<Obstacle> {
     }
 }
 
-/// The first try of a round whose message gave the result of the call, where the work does not hold the result: what
-/// was filled into its session, as its records keep it, holds the call's result. None where the work holds the result,
-/// or no try was given it yet.
-fn sent_in(work: &Work, halt: HaltId) -> Option<TryOf> {
-    if work.results.contains_key(&halt) {
-        return None;
+/// Of each of these calls whose result the work does not hold, the first try of a round whose message gave its result:
+/// what was filled into its session, as its records keep it, holds the call's result. None of a call whose result the
+/// work holds, or that no try was given yet. What was filled is read once for all of them.
+fn sent_in(work: &Work, halts: &BTreeSet<HaltId>) -> BTreeMap<HaltId, TryOf> {
+    let mut sent = BTreeMap::new();
+    for filled in &work.filled {
+        for fill in &filled.fills {
+            let FillOf::Results(given) = fill else {
+                continue;
+            };
+            for halt in given {
+                if halts.contains(halt) && !work.results.contains_key(halt) {
+                    sent.entry(*halt).or_insert(TryOf {
+                        run: filled.run.0,
+                        round: filled.round,
+                        attempt: filled.attempt,
+                    });
+                }
+            }
+        }
     }
-    let filled = (work.filled.iter())
-        .find(|f| (f.fills.iter()).any(|fill| matches!(fill, FillOf::Results(halts) if halts.contains(&halt))))?;
-    Some(TryOf {
-        run: filled.run.0,
-        round: filled.round,
-        attempt: filled.attempt,
-    })
+    sent
 }
 
 /// What the halt is.
@@ -4796,7 +4824,7 @@ fn in_detail<'r>(
 pub(crate) fn runs(kept: Kept<'_>) -> Result<Vec<Run>, Broken> {
     let records = &kept.work.records;
     let all: BTreeSet<RunId> = records.started.iter().map(|started| started.run).collect();
-    let mut of = of_runs(records, &all);
+    let mut of = of_runs(kept.work, &all);
     (records.started.iter())
         .map(|started| {
             let run = (of.remove(&started.run))
@@ -4807,18 +4835,20 @@ pub(crate) fn runs(kept: Kept<'_>) -> Result<Vec<Run>, Broken> {
 }
 
 /// What the records hold of a run, each list in the order of its places: where its rounds began and ended, its halts
-/// each with what was done of it, and how it finished or was abandoned, the first of each where the records hold more.
+/// each with what was done of it and the try its result was sent in ([`sent_in`]), and how it finished or was
+/// abandoned, the first of each where the records hold more.
 #[derive(Debug, Default)]
 struct OfRun<'w> {
     began: Vec<Seq>,
     ended: Vec<Seq>,
-    halted: Vec<(&'w decide::Halted, Option<&'w decide::Done>)>,
+    halted: Vec<(&'w decide::Halted, Option<&'w decide::Done>, Option<TryOf>)>,
     finished: Option<&'w decide::Finished>,
     abandoned: Option<&'w decide::Abandoned>,
 }
 
 /// What the records hold of each of these runs, read in one pass over each list of the records.
-fn of_runs<'w>(records: &'w Records, runs: &BTreeSet<RunId>) -> BTreeMap<RunId, OfRun<'w>> {
+fn of_runs<'w>(work: &'w Work, runs: &BTreeSet<RunId>) -> BTreeMap<RunId, OfRun<'w>> {
+    let records = &work.records;
     let mut of: BTreeMap<RunId, OfRun<'w>> = runs.iter().map(|run| (*run, OfRun::default())).collect();
     for round in &records.rounds {
         if let Some(run) = of.get_mut(&round.run) {
@@ -4843,9 +4873,13 @@ fn of_runs<'w>(records: &'w Records, runs: &BTreeSet<RunId>) -> BTreeMap<RunId, 
             *slot = Some(d);
         }
     }
+    let sent = sent_in(work, &done.keys().copied().collect());
     for halted in &records.halted {
         if let Some(run) = of.get_mut(&halted.run) {
-            run.halted.push((halted, done.get(&halted.halt).copied().flatten()));
+            let done = done.get(&halted.halt).copied().flatten();
+            // Where a halt whose result the work does not hold was sent is read only of a halt that was done.
+            let sent = done.and_then(|_| sent.get(&halted.halt).copied());
+            run.halted.push((halted, done, sent));
         }
     }
     for finished in &records.finished {
@@ -4948,14 +4982,14 @@ fn run_of(kept: Kept<'_>, started: &decide::Started, of: OfRun<'_>) -> Result<Ru
         });
     }
     let mut halts = Vec::new();
-    for (halted, done) in halted {
+    for (halted, done, sent) in halted {
         halts.push(HaltRow {
             halt: halted.halt.0,
             what: halt_of(work, halted.halt)?,
             made: time(work, halted.at)?,
             done: done.map(|done| time(work, done.at)).transpose()?,
             chars: work.result_text(halted.halt).map(|result| result.chars().count()),
-            sent_in: done.and_then(|_| sent_in(work, halted.halt)),
+            sent_in: sent,
             time: None,
             size: None,
         });
@@ -6185,7 +6219,14 @@ pub(crate) mod tests {
         let on = driver::On::installed_flow(&flow);
         let kept = stored.kept(&flow, &on, &work);
         let view = decide::view(&flow.flow, &work.records);
-        history(kept, &view, cut, &|_| Vec::new(), &driver::judged::Judged::default()).expect("the history is read")
+        history(
+            kept,
+            &view.blocks,
+            cut,
+            &|_| Vec::new(),
+            &driver::judged::Judged::default(),
+        )
+        .expect("the history is read")
     }
 
     // A work's history is read a part at a time: the latest part holds the latest 50 runs and every other step from the
@@ -6263,6 +6304,120 @@ pub(crate) mod tests {
         assert_eq!(read, places(&whole));
         // A work ten times as long gives a latest part of as many steps.
         assert_eq!(part_of(1000, Cut::Latest).steps.len(), latest.steps.len());
+    }
+
+    /// A work of the flow `asking` whose request the owner wrote at place 1, and then, `runs` times, `words` of the owner's
+    /// words to `write` and a run of `write` that began and finished; with no run, `words` of the owner's words alone.
+    fn wordy_work(runs: u64, words: u64) -> Work {
+        use decide::{Finished, Started};
+
+        let mut work = Work::default();
+        work.moments.push(work::Moment {
+            from: Seq(0),
+            at: Time(1000),
+            launch: None,
+        });
+        let wrote = |block: &str, by: Outsider, at: u64| Written {
+            block: block.into(),
+            by,
+            matters: true,
+            value: None,
+            empty: false,
+            said_to: None,
+            at: Seq(at),
+        };
+        let mut written = vec![wrote("request", Outsider::Person, 1)];
+        let mut place = 1;
+        for n in 0..runs.max(1) {
+            for _ in 0..words {
+                place += 1;
+                written.push(wrote("write_words", Outsider::Outside, place));
+            }
+            if n < runs {
+                work.records.started.push(Started {
+                    run: RunId(n + 1),
+                    cell: "write".into(),
+                    at: Seq(place + 1),
+                    because: Vec::new(),
+                    basis: BTreeMap::new(),
+                });
+                work.records.finished.push(Finished {
+                    run: RunId(n + 1),
+                    at: Seq(place + 2),
+                    writes: Vec::new(),
+                    dealt_with: None,
+                    waits_for: None,
+                });
+                place += 2;
+            }
+        }
+        for write in &written {
+            work.contents
+                .insert((write.block.clone(), write.at), "Words.".to_string());
+        }
+        work.records.written = written;
+        work
+    }
+
+    /// The part of the history of the work the cut asks for.
+    fn part_in(work: &Work, cut: Cut) -> StepsPart {
+        let flow = asking();
+        let stored = Stored::new("asking");
+        let on = driver::On::installed_flow(&flow);
+        let kept = stored.kept(&flow, &on, work);
+        let view = decide::view(&flow.flow, &work.records);
+        history(
+            kept,
+            &view.blocks,
+            cut,
+            &|_| Vec::new(),
+            &driver::judged::Judged::default(),
+        )
+        .expect("the history is read")
+    }
+
+    // A part ends at its fifty runs or at two hundred steps, whichever comes first: a work with nine of the owner's words
+    // before each of its hundred runs, or with five hundred words and no run, is read a part of two hundred steps at a
+    // time, a part beginning between two runs where it must, and walked back the parts give every step once. Fails where a
+    // part grows with the steps between its runs, or where a work with few runs or none is given whole.
+    #[test]
+    fn a_part_of_a_works_history_ends_at_its_steps_where_they_come_before_its_runs() {
+        for (runs, words) in [(100, 9), (0, 500)] {
+            let work = wordy_work(runs, words);
+            let whole = part_in(&work, Cut::Whole);
+            let mut read: Vec<u64> = Vec::new();
+            let mut cut = Cut::Latest;
+            loop {
+                let part = part_in(&work, cut);
+                assert!(
+                    part.steps.len() <= STEPS,
+                    "{runs} runs: a part of {} steps",
+                    part.steps.len()
+                );
+                read.extend(part.steps.iter().map(Step::at));
+                match part.earlier {
+                    Some(earlier) => cut = Cut::Before(earlier.before),
+                    None => break,
+                }
+            }
+            assert_eq!(part_in(&work, Cut::Latest).steps.len(), STEPS, "{runs} runs");
+            read.sort_unstable();
+            assert_eq!(
+                read,
+                whole.steps.iter().map(Step::at).collect::<Vec<u64>>(),
+                "{runs} runs"
+            );
+        }
+        // The latest part of the wordy work begins at an owner's write, between two runs, and counts the runs before it.
+        let latest = part_in(&wordy_work(100, 9), Cut::Latest);
+        assert!(matches!(latest.steps[0], Step::Wrote { .. }), "{:?}", latest.steps[0]);
+        assert_eq!(latest.earlier.map(|earlier| earlier.runs), Some(80));
+        assert_eq!(
+            part_in(&wordy_work(0, 500), Cut::Latest)
+                .earlier
+                .map(|earlier| earlier.runs),
+            Some(0)
+        );
     }
 
     // What a return was sent back for is given as the key its words have in `sent_back.toml` and the values recorded,
@@ -7676,9 +7831,13 @@ pub(crate) mod tests {
             round: 1,
             attempt: 1,
         };
-        assert_eq!(sent_in(&work, HaltId(1)), Some(first));
-        assert_eq!(sent_in(&work, HaltId(3)), None, "no try was given it");
+        let asked = BTreeSet::from([HaltId(1), HaltId(3)]);
+        assert_eq!(
+            sent_in(&work, &asked),
+            BTreeMap::from([(HaltId(1), first)]),
+            "no try was given 3"
+        );
         work.results.insert(HaltId(1), "rows".to_string());
-        assert_eq!(sent_in(&work, HaltId(1)), None, "the work holds it");
+        assert_eq!(sent_in(&work, &asked), BTreeMap::new(), "the work holds it");
     }
 }

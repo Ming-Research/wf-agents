@@ -606,8 +606,8 @@ fn placed_said(step: &Step) -> Vec<String> {
 /// before them, where any do, with the command that gives those back from a place. The place is the oldest given among
 /// those at or after where the oldest part read begins, so that a run still open read with the latest part from before
 /// that skips none; where fewer were read than `most`, it is where the oldest part read begins. How many come before
-/// it are those what comes before the oldest part read counts, and the entries read from where that part begins to the
-/// place.
+/// it, and are not given, are those what comes before the oldest part read counts, less the runs still open from before
+/// it that are given, and the entries read from where that part begins to the place.
 fn latest_placed(steps: &[Step], earlier: Option<&Earlier>, work: u64, back: Placed, most: usize) -> Vec<String> {
     let all: Vec<&Step> = steps.iter().filter(|step| back.holds(step)).collect();
     let shown = &all[all.len().saturating_sub(most)..];
@@ -624,7 +624,9 @@ fn latest_placed(steps: &[Step], earlier: Option<&Earlier>, work: u64, back: Pla
     let mut lines = Vec::new();
     if let Some(from) = from {
         // default: with nothing before the parts read, no entry is counted before them.
-        let unread = earlier.map_or(0, |earlier| back.before(earlier));
+        let before = earlier.map_or(0, |earlier| back.before(earlier));
+        let given = shown.iter().filter(|step| step.at() < begins).count() as u64;
+        let unread = before.saturating_sub(given);
         let read = (all.iter()).filter(|step| (begins..from).contains(&step.at())).count() as u64;
         if unread + read > 0 {
             lines.push(format!(
@@ -1591,7 +1593,7 @@ mod tests {
     // before the oldest part read counts, and those read from where it begins; the place is the oldest given among those
     // from where the oldest part read begins, never a run still open read with the latest part from before it, which
     // would skip every run between; where fewer runs were read than are given, the earlier ones are given back from where
-    // the oldest part read begins, the command giving each of them, the open run among them again. Fails where an open
+    // the oldest part read begins, those left out counted, the open run given already not among them. Fails where an open
     // run read from before is taken for the place, where a run read twice is counted twice, or where what was not read
     // is left uncounted.
     #[test]
@@ -1608,9 +1610,9 @@ mod tests {
         let shown = latest_placed(&steps, Some(&earlier), 1, Placed::Runs, SHOWN);
         assert_eq!(shown[0], "  And 50 earlier: wf-agents show 1 runs --before 51");
         assert!(shown[1].starts_with("  run 51 of plan: "), "{shown:?}");
-        // Fewer read than given: all are given, and the earlier ones, run 3 among them, from where the part begins.
+        // Fewer read than given: all are given, run 3 among them, and the 39 left out from where the part begins.
         let few = latest_placed(&steps, Some(&earlier), 1, Placed::Runs, 100);
-        assert_eq!(few[0], "  And 40 earlier: wf-agents show 1 runs --before 41");
+        assert_eq!(few[0], "  And 39 earlier: wf-agents show 1 runs --before 41");
         assert!(few[1].starts_with("  run 3 of plan: "), "{few:?}");
         // A hundred given, run 3 the oldest of them: the place is the oldest of those the parts read in their order.
         let page = work(200, 0, 0, 0, 0);
@@ -1622,7 +1624,7 @@ mod tests {
             sessions: 0,
         };
         let hundred = latest_placed(&steps, Some(&earlier), 1, Placed::Runs, LISTED);
-        assert_eq!(hundred[0], "  And 101 earlier: wf-agents show 1 runs --before 102");
+        assert_eq!(hundred[0], "  And 100 earlier: wf-agents show 1 runs --before 102");
         assert!(
             hundred[1].starts_with("  run 3 of plan: ") && hundred[2].starts_with("  run 102 of plan: "),
             "{hundred:?}"

@@ -4564,6 +4564,17 @@ impl Driver {
         self.view_at(number, &self.at_once())
     }
 
+    /// The versions of each block of the work of this number, as its view gives them ([`Driver::view_at`]), read without
+    /// walking its cells: what a part of its history is drawn with. None for a work the driver does not hold.
+    pub fn versions_of(&self, number: WorkNumber) -> Option<BTreeMap<decide::BlockId, Vec<decide::VersionView>>> {
+        let kept = self.work(number)?;
+        Some(match kept.on.end() {
+            // A work no flow decides now has ended: its blocks' versions are read from its records alone, as its view's.
+            Some(_) => decide::versions(&kept.work.records),
+            None => decide::ruled_versions(&kept.flow.flow, &kept.work.records),
+        })
+    }
+
     /// The work as it is now ([`Driver::view`]), in the room what holds every work at once leaves it.
     pub fn view_at(&self, number: WorkNumber, at_once: &AtOnce) -> Option<View> {
         let kept = self.work(number)?;

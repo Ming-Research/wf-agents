@@ -18,8 +18,8 @@
 // - `GET  /api/v1/projects`: the projects the installation names, in order of their names (`Projects`).
 // - `GET  /api/v1/works/{work}`: one work, as it is now and step by step from its start (`WorkPage`).
 // - `GET  /api/v1/works/{work}/steps[?before=…]`: a part of a work's history (`StepsPart`): its latest 50 runs and every
-//   other step from the oldest of them on, with each run still open from before them, or the 50 runs before a place
-//   and the steps between; with what comes before the part. The command line reads it; the page will.
+//   other step from the oldest of them on, at most 200 steps, with each run still open from before them, or the same
+//   before a place; with what comes before the part. The command line reads it; the page will.
 // - `GET  /api/v1/works/{work}/versions/{block}/{version}`: the content of a version of a block, by its number
 //   (`VersionPage`).
 // - `GET  /api/v1/works/{work}/runs/{run}/rounds/{number}`: one round in full (`RoundPage`).
@@ -944,12 +944,10 @@ export interface WorkPage {
   questions?: Question[];
 }
 
-/// The dependencies between an item and the others, both ways: `on` the items it depends on, `by` those that depend on
-/// it, each in the order of their numbers.
-/// What comes before a part of a work's history: the place of the oldest of its runs, where it begins, never of a run
-/// still open the latest part holds from before them, before which the part before it is read; how many runs started
-/// before it, the runs still open the latest part holds from before it among them; and how many new sessions of a line
-/// began before it.
+/// What comes before a part of a work's history: the place where it begins, of the oldest of its 50 runs, or of its
+/// oldest step where it holds 200 steps first, never of a run still open the latest part holds from before them, before
+/// which the part before it is read; how many runs started before it, the runs still open the latest part holds from
+/// before it among them; and how many new sessions of a line began before it.
 export interface Earlier {
   before: number;
   runs: number;
@@ -963,6 +961,8 @@ export interface StepsPart {
   earlier: Earlier | null;
 }
 
+/// The dependencies between an item and the others, both ways: `on` the items it depends on, `by` those that depend on
+/// it, each in the order of their numbers.
 export interface Dependencies {
   on: Dependency[];
   by: Dependency[];

@@ -466,8 +466,8 @@ struct Before {
     before: Option<u64>,
 }
 
-/// A part of a work's history ([`StepsPart`]): the steps before the place asked for, or its latest steps with each run
-/// still open from before them.
+/// A part of a work's history ([`StepsPart`], [`crate::works::Cut`]): its latest runs and the steps from the oldest of
+/// them on, with each run still open from before them; or the runs before the place asked for and the steps between.
 async fn steps(
     State(handle): State<Handle>,
     path: Result<Path<u64>, PathRejection>,
