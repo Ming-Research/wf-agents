@@ -54,6 +54,10 @@ Why: Starting over wastes what was done, and a round in progress has already spe
 Nothing spends again and again unseen: a run that repeats or runs away is stopped, and a work that cannot go on by itself waits, saying why, for the one who decides.
 Why: A cell could be sent back, rerun and paid for without end; retrying during an outage wrote the whole input into one session until it was full; a long round judged only at its end has already spent the money; after a restart the owner must see the state before works go on. (Article 3)
 
+### principle what-grows-is-read-in-bounded-parts
+Whatever grows for as long as a work runs is read in bounded parts: the page fetches and draws it a page at a time, an agent's round is given a bounded share and the rest later, and no step the engine takes reads its whole history.
+Why: The architect's work never ends: its talk, records and rounds grow for months. Read whole, every look, round and step gets slower and dearer each day, until the page, the engine or a round's context cannot hold it. (Article 3)
+
 ### principle nothing-passes-for-normal
 Nothing is taken or shown as other than it is: what is unknown, missing or failed is refused or said, never ignored or shown as empty, zero or normal.
 Why: A misspelled setting that is silently ignored makes the owner believe it is in force; a wrong data directory looked like an empty view; a missing cost would read as no cost; a work sat at a cell with no visible reason and the owner had to guess. (Article 2)
