@@ -1461,13 +1461,15 @@ fn a_file_before_the_accounts_were_kept_is_migrated_keeping_every_row_it_holds_i
             assert!(!after.contains_key(table), "the migrated file still has {table}");
             continue;
         }
-        // The migration that keeps the line of calls adds three columns to `returned`, null in each row kept before.
+        // The migration that keeps the line of calls adds three columns to `returned`, null in each row kept before, and
+        // the one that keeps whether the run guard stopped a round adds one more, zero in each.
         if table == "returned" {
             let mut with_no_line: Vec<Vec<String>> = rows
                 .iter()
                 .map(|row| {
                     let mut row = row.clone();
                     row.extend(["Null"; 3].map(str::to_string));
+                    row.push("Integer(0)".to_string());
                     row
                 })
                 .collect();
