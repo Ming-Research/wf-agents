@@ -754,11 +754,6 @@ impl Tally {
         returns.binary_search(&at).ok().map(|i| i + 1)
     }
 
-    /// Where the round of this number of the run began.
-    pub(crate) fn began_at(&self, run: RunId, number: usize) -> Option<decide::Seq> {
-        Some(self.began.get(&run)?.get(number.checked_sub(1)?)?.1)
-    }
-
     /// Where the round of this number of the run came back.
     pub(crate) fn returned_at(&self, run: RunId, number: usize) -> Option<decide::Seq> {
         self.returns.get(&run)?.get(number.checked_sub(1)?).copied()
