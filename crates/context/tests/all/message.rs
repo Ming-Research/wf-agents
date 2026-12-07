@@ -806,6 +806,43 @@ fn the_results_past_what_a_message_gives_leave_out_the_earliest_of_tools_that_ke
     leaves_out_the_first_two(&entered.text, &results);
 }
 
+// A result that brought in what the records hold nowhere else, as a `look` that read the project's host, is kept past
+// the bound though it is the earliest: a `look` of about 150 KB that read the host and a `query` of about 100 KB after
+// it, together past the bound, leave out the query and give the look. Fails where the mark of a call that read the
+// host is not looked at, so that the look is left out first and asking again would read the host again.
+#[test]
+fn a_look_that_read_the_host_is_kept_past_the_bound_and_a_later_query_is_left_out() {
+    let mut sim = reviewed();
+    carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
+    carry(&mut sim, &[("code", CODE, None)]);
+    let round = sim.round().expect("the review is entered again");
+    let entered = sim.enter(&round, false);
+    sim.tries(&round, 1, entered.fills);
+    sim.returns(&round, Came::asks(vec![asked("look", 1), asked("query", 2)]), 0);
+    let bytes = told().results.bytes;
+    // Each within the bound alone, and together past it.
+    let (look, query) = ("l".repeat(bytes * 3 / 4), "q".repeat(bytes / 2));
+    let calls = sim.calls();
+    assert_eq!(calls.len(), 2, "the look and the query are asked");
+    sim.take(Event::Brought {
+        halt: calls[0],
+        result: look.clone(),
+    });
+    sim.done(calls[1], &query);
+    let round = sim.round().expect("the review is entered for the results");
+    let text = sim.enter(&round, false).text;
+    assert!(
+        text.contains(&look),
+        "the look is given: {}",
+        test_support::cut(&text, 2_000)
+    );
+    assert!(
+        !text.contains(&query) && text.matches(&not_given()).count() == 1,
+        "the query alone is left out: {}",
+        test_support::cut(&text, 2_000)
+    );
+}
+
 // The round after one whose return was sent back, in a session that holds nothing, as one begun again under it, is
 // given every result of its run again, which the bound holds as it held the first: the earliest left out, each said.
 // Fails where results given again pass the bound, or where a session that holds nothing is given none.

@@ -310,11 +310,13 @@ view is made only for what the engine works out or what `query` cannot read, nev
 - What `look` gives is worked out by the engine at that moment, by the same code as the page. What the engine does not
   know is said as not known, never as none or as normal.
 - Bounds are in bytes, as every tool's are; one return's views come to at most 96 KB, and a view past the total is not
-  run and is named. A cut says how much is left and how to ask for it. Where a round's results come to more than 192
-  KB, those the store keeps no text of, of `look`, `query` and `version`, which are worked out again when asked again,
-  are left out, the earliest first, each said in its place, until the rest fit or only kept results are left: the
-  result of `act` and of a `look` that read the project's host are kept, and never left out, so such a round may pass
-  the bound (principle what-grows-is-read-in-bounded-parts).
+  run and is named. A cut says how much is left and how to ask for it. Where a round's results come to more than 192 KB,
+  those the store keeps no text of, of `look`, `query` and `version`, which are worked out again when asked again, are
+  left out, the earliest first, each said in its place, until the rest fit or only kept results are left: the result of
+  `act` and of a `look` that read the project's host are kept, and never left out, so such a round may pass the bound
+  (principle what-grows-is-read-in-bounded-parts). One exception stands until the engine keeps, with the work in the
+  store, which calls read the host: after the engine starts again, a `look` that read the host before is left out as any
+  other `look` is, and asked again it reads the host again.
 - Each result begins with the moment it was worked out, and a time is written as a moment with how long ago it was.
 - Talks and remarks are given of the project's own items only; a search of another project reads titles and
   backgrounds.
