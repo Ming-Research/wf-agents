@@ -1345,6 +1345,7 @@ mod tests {
             observations: false,
             going,
             nightly: false,
+            main: false,
         }
     }
 

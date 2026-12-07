@@ -1024,6 +1024,7 @@ async fn everything(handle: &Handle) -> Result<Changed, service::Refusal> {
         observations: true,
         going: true,
         nightly: false,
+        main: false,
     })
 }
 

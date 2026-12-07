@@ -13,8 +13,9 @@ import { fixtureCopies, fixtureItems, fixtureWork } from '../works/fixtures';
 import { type Source, SourceContext } from '../works/source';
 import type { Spent } from '../works-api';
 import { FIXTURES, type ProjectSpent, type SystemSource, SystemSourceContext } from './api';
-import { fixtureAccounts, fixtureSettings, fixtureSystem, fixtureUnderWay } from './fixtures';
+import { fixtureAccounts, fixtureSettings, fixtureSystem, fixtureUnderWay, withWhole } from './fixtures';
 import { STANDING_WORDS, standingOf } from './standing';
+import { SPAN_EVERY_MS } from './paced';
 import { SystemView } from './SystemView';
 
 let unmounts: (() => void)[] = [];
@@ -212,7 +213,7 @@ describe('the System view', () => {
   it('opens the work with the round of its row chosen from each row of the rounds under way and failed, and the work from each item sent back', async () => {
     const s = sources();
     const sentBack = { work: 41, item: 141, cell: 'plan', run: 2, round: 3, began: Date.now(), spent: null, unmet: [] };
-    s.system.loadSystem = async (weeks) => ({ ...fixtureSystem(weeks), sentBack: [sentBack] });
+    s.system.loadSystem = async (weeks) => withWhole({ ...fixtureSystem(weeks), sentBack: [sentBack] });
     const { container } = draw(<SystemView period="week" />, s);
     await settle();
     const hrefs = (root: ParentNode) =>
@@ -257,7 +258,7 @@ describe('the System view', () => {
       round(52, 152, 'implement', 3, at + 2000, 1_000_000, ['not_handed_in', 'not_handed_in', 'written_twice']),
       round(52, 152, 'review', 2, at + 1000, 2_000_000, ['not_handed_in']),
     ];
-    s.system.loadSystem = async (weeks) => ({ ...fixtureSystem(weeks), sentBack });
+    s.system.loadSystem = async (weeks) => withWhole({ ...fixtureSystem(weeks), sentBack });
     const { container } = draw(<SystemView period="week" />, s);
     await settle();
     const wrong = part(container, 'Gone wrong');
@@ -579,18 +580,97 @@ describe('the System view', () => {
     expect(texts(part(quiet.container, 'Now'), 'dt').filter((dt) => dt.startsWith('Nightly'))).toEqual([]);
   });
 
-  it('reads the span again when the stream says the engine read a nightly workflow, and not the engine', async () => {
+  // A read of the span took the engine 132 ms on average, and a minute held up to 51 reads of it
+  // (research/system-span-read-rate-measured.md). Fails where each change of a work reads the span, where a change is
+  // left unread, or where the stream opening again or a nightly workflow read waits.
+  it('reads the span again at most once a minute as works change or a nightly workflow is read, and at once as the stream opens again', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    try {
+      const pass = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      const s = sources();
+      draw(<SystemView period="week" />, s);
+      await pass(0);
+      const read = s.asked.length;
+      const quiet = { works: [], items: false, copies: false, accounts: false, observations: false };
+      for (let i = 0; i < 10; i += 1) {
+        act(() => s.changed({ ...quiet, works: [41] }));
+        await pass(5_000);
+      }
+      expect(s.asked.length, 'ten changes in under a minute read nothing yet').toBe(read);
+      await pass(SPAN_EVERY_MS - 50_000);
+      expect(s.asked.length, 'and once a minute after the read before').toBe(read + 1);
+      // A change that says nothing of the works or the nightly workflows reads nothing.
+      act(() => s.changed({ ...quiet, copies: true }));
+      await pass(SPAN_EVERY_MS);
+      expect(s.asked.length).toBe(read + 1);
+      // A nightly workflow read reads the span at once: what the Now part says of it may have changed.
+      act(() => s.changed({ ...quiet, nightly: true }));
+      await pass(0);
+      expect(s.asked.length).toBe(read + 2);
+      act(() => s.opened());
+      await pass(0);
+      expect(s.asked.length).toBe(read + 3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // What the Now part says of how things stand now is read at once where it may have changed: here a stop that comes
+  // to stand, within the minute the span is otherwise read once in. Fails where the Now part is a minute late.
+  it('reads the span at once where a stop comes to stand', async () => {
+    const s = sources();
+    let engine: Engine = {
+      slots: [{ project: 'wf', slots: 2, taken: 1 }],
+      going: 2,
+      pausedTogether: { byOwner: 0, byEngine: 0, since: null },
+      keepWarm: true,
+    };
+    s.works.loadEngine = async () => engine;
+    draw(<SystemView period="week" />, s);
+    await settle();
+    const read = s.asked.length;
+    engine = { ...engine, stopping: { since: Date.now(), atOnce: false } };
+    act(() => s.changed({ works: [41], items: false, copies: false, accounts: false, observations: false }));
+    await settle();
+    expect(s.asked.length).toBe(read + 1);
+  });
+
+  // A main that turned red, could not be read or came right is said by the engine's notice, `main`, and read at once,
+  // within the minute the span is otherwise read once in, with no work changed. Fails where the Now part says a main a
+  // minute late.
+  it('reads the span at once where the engine says a main turned red or could not be read', async () => {
     const s = sources();
     draw(<SystemView period="week" />, s);
     await settle();
     const read = s.asked.length;
-    const quiet = { works: [], items: false, copies: false, accounts: false, observations: false };
-    act(() => s.changed({ ...quiet, nightly: true }));
+    act(() => s.changed({ works: [], items: false, copies: false, accounts: false, observations: false, main: true }));
     await settle();
     expect(s.asked.length).toBe(read + 1);
-    act(() => s.changed(quiet));
+  });
+
+  // The engine gives the first rows of a long list with how many it has, and what the view shows of it whole: the
+  // tiles and the rest each list holds read the counts, not the rows. Fails where the view counts the rows it was given.
+  it('counts what the engine counted, not the rows it gave', async () => {
+    const s = sources();
+    s.system.loadSystem = async (weeks) => {
+      const span = fixtureSystem(weeks);
+      const counts = { ...span.whole.counts, merged: 300, added: 781, sentBack: 954, failed: 832 };
+      return { ...span, whole: { ...span.whole, counts } };
+    };
+    const { container } = draw(<SystemView period="week" />, s);
     await settle();
-    expect(s.asked.length, 'a change that says nothing of the nightly workflows or a work reads nothing').toBe(read + 1);
+    const tile = (part_: string, label: string) =>
+      [...part(container, part_).querySelectorAll('.tile')]
+        .find((t) => t.querySelector('.label')?.textContent === label)
+        // The count itself, before what the tile says beside it.
+        ?.querySelector('.tile-value')?.firstChild?.textContent;
+    expect(tile('Produced', 'Works merged')).toBe('300');
+    expect(tile('Produced', 'Items added')).toBe('781');
+    expect(tile('Gone wrong', 'Rounds sent back')).toBe('954');
+    expect(tile('Gone wrong', 'Rounds failed')).toBe('832');
   });
 
   it('says no rest of a round, and nothing of a stop, while no stop stands', async () => {
@@ -755,13 +835,6 @@ describe('the System view', () => {
       ['4 weeks', null],
       ['All time', 'true'],
     ]);
-    const before = s.asked.length;
-    act(() => s.changed({ works: [41], items: false, copies: false, accounts: false, observations: false }));
-    await settle();
-    expect(s.asked.length).toBe(before + 1);
-    act(() => s.changed({ works: [], items: false, copies: true, accounts: false, observations: false }));
-    await settle();
-    expect(s.asked.length).toBe(before + 1);
   });
 
   it("cuts the week anew once Monday's midnight has passed, and reads the span then", async () => {
@@ -886,20 +959,20 @@ describe('the System view', () => {
     await settle();
     expect(s.goingRead.count).toBe(2);
     expect(s.asked.length, 'what the span holds is not read again for it').toBe(read);
-    // A change of a work reads the span and not what the rounds have come to.
+    // A change of a work does not read what the rounds have come to; the span it reads within a minute (the test above).
     act(() => s.changed({ ...only, works: [41], going: false }));
     await settle();
     expect(s.goingRead.count).toBe(2);
-    expect(s.asked.length).toBe(read + 1);
+    expect(s.asked.length).toBe(read);
     // One that says both is for both.
     act(() => s.changed({ ...only, works: [41] }));
     await settle();
     expect(s.goingRead.count).toBe(3);
-    expect(s.asked.length).toBe(read + 2);
-    // The stream opening again, when changes may have been missed, reads it too.
+    // The stream opening again, when changes may have been missed, reads it too, and the span at once.
     act(() => s.opened());
     await settle();
     expect(s.goingRead.count).toBe(4);
+    expect(s.asked.length).toBe(read + 1);
     // Hidden, the view is told nothing; shown again, it reads once what it missed.
     render(<SystemView period="week" active={false} />);
     await settle();
@@ -933,7 +1006,7 @@ describe('the System view', () => {
     expect(tile.querySelector('.tile-more')?.textContent?.trim()).toBe(`the merged works' own: ${dollar(own)}`);
     expect(tile.getAttribute('title')).toContain('for each work merged in it');
     // No merge in the span: none, and nothing beside it.
-    s.system.loadSystem = async (weeks) => ({ ...fixtureSystem(weeks), merged: [] });
+    s.system.loadSystem = async (weeks) => withWhole({ ...fixtureSystem(weeks), merged: [] });
     const none = draw(<SystemView period="4w" />, s);
     await settle();
     const empty = tileOf(none.container);
@@ -1216,7 +1289,8 @@ describe('the System view', () => {
     await settle();
     const rows = [...tableUnder(part(container, 'Spent'), 'By project').querySelectorAll('tbody tr')];
     expect(rows.map((r) => texts(r, 'td'))).toEqual([['wf-agents', '7', '1m 0s', '$2.00', '100%']]);
-    s.system.loadSystem = async (weeks) => ({ ...fixtureSystem(weeks), spent: spending(0, 0, 0), byProject: [], byWork: [] });
+    s.system.loadSystem = async (weeks) =>
+      withWhole({ ...fixtureSystem(weeks), spent: spending(0, 0, 0), byProject: [], byWork: [] });
     const none = draw(<SystemView period="4w" />, s);
     await settle();
     expect(texts(part(none.container, 'Spent'), 'h4')).not.toContain('By project');

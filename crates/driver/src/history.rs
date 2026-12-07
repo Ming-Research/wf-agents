@@ -266,14 +266,14 @@ fn count_read(_: usize) {}
 
 /// How far a list was read: how many of its entries, and the place of the last of them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct ListRead {
-    len: usize,
+pub(crate) struct ListRead {
+    pub(crate) len: usize,
     last: Option<decide::Seq>,
 }
 
 impl ListRead {
     /// The list read to its end as it is now.
-    fn of<T>(list: &[T], at: impl Fn(&T) -> decide::Seq) -> ListRead {
+    pub(crate) fn of<T>(list: &[T], at: impl Fn(&T) -> decide::Seq) -> ListRead {
         ListRead {
             len: list.len(),
             last: list.last().map(at),
@@ -282,7 +282,7 @@ impl ListRead {
 
     /// Whether the list goes on from where it was read: it is no shorter, and its entry at the last position read is
     /// still at the same place. An entry changed before that position, keeping its place, is not seen here.
-    fn goes_on<T>(&self, list: &[T], at: impl Fn(&T) -> decide::Seq) -> bool {
+    pub(crate) fn goes_on<T>(&self, list: &[T], at: impl Fn(&T) -> decide::Seq) -> bool {
         match self.len.checked_sub(1) {
             None => true,
             Some(last) => list.get(last).map(at) == self.last,

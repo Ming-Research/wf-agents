@@ -130,7 +130,7 @@ describe('what the span adds up to', () => {
         { work: 2, item: 2, at: 9000, from: 7000, spent: spent(4_000_000) },
         { work: 3, item: 3, at: 9000, from: null, spent: spent(0) },
       ]),
-    ).toEqual({ took: 3000, usdMicros: 2_000_000 });
+    ).toEqual({ tookMs: 3000, usdMicros: 2_000_000 });
     expect(summed([{ spent: spent(10) }, { spent: null }, { spent: spent(5) }]).usdMicros).toBe(15);
   });
 
