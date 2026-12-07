@@ -315,6 +315,8 @@ fn every_list() -> Work {
         after: 0,
         text: "Why?".to_string(),
     });
+    // What came back of the first round of the first run, which its observation belongs to.
+    w.back.insert((run, 1), work::Back::HandedIn(Vec::new()).into());
     w.observed.push(work::Observed { run, round: 1, n: 1 });
     w
 }
