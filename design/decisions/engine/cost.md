@@ -29,7 +29,7 @@ The driver works out what each round of a work adds to the history of the lines,
 ### decision a-work-that-never-ends-is-held-to-no-budget
 A work whose flow has no cell that ends it waits for no money; its project's root card shows what it spent over the last 24 hours, in the warning colour past the line of its own past days.
 - replaced: Holding a work that never ends to the installation's budget of a work, and its spend to the flow's other works' line, was on main; the owner changed it, because both count over the work's life, so a work that never ends would be paused for good.
-- rejected: an agent proposed holding such a work to a budget of each day, a setting of its own; the owner rejected it, choosing to see what it spends over the last 24 hours on its root card, judged by its own past days, with no new setting.
+- rejected: an agent proposed holding such a work to a budget of each day, a setting of its own; the owner rejected it, because he would rather see what it spends over the last 24 hours on its root card, judged by its own past days, with no new setting.
 
 ### decision a-miss-nothing-expects-pauses-its-work
 A round that ends after a miss that is wf-agents' fault or of unknown cause, however it ends, pauses its work as it ends, saying the tokens it read of those its session held.
