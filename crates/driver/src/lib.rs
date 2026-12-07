@@ -871,8 +871,8 @@ struct Held {
     tally: history::Tally,
     /// How the work stands as to the turn of its project to check and merge. Worked out again each time the work grows.
     turned: Turned,
-    /// The work's rounds as the waits every work shares read them, on the version it is on ([`outage::Rounds`]). Worked
-    /// out again each time the work grows.
+    /// The work's rounds as the waits every work shares read them, on the version it is on ([`outage::Rounds`]). Caught
+    /// up with the entries the work adds each time it grows.
     rounds: outage::Rounds,
     /// Each line's session the work keeps warm as its records, its item and the policy say ([`warm::of_records`]), which
     /// a wake takes its next ping from. Worked out again each time the work grows or its item changes.
@@ -5229,16 +5229,16 @@ impl Held {
         tally_up(&mut self.tally, &self.flow, &self.on, &self.work, policy);
     }
 
-    /// Works out again how the work stands, its rounds as the waits every work shares read them, the sessions it keeps
-    /// warm and what it adds to the judgments of its flow, and catches up the tally of its rounds, as it grew, and gives
-    /// it a new revision: how it stands by its end alone where no flow decides it now.
+    /// Works out again how the work stands, the sessions it keeps warm and what it adds to the judgments of its flow,
+    /// and catches up the tally of its rounds and its rounds as the waits every work shares read them, as it grew, and
+    /// gives it a new revision: how it stands by its end alone where no flow decides it now.
     fn update(&mut self, policy: Option<&Policy>) -> Result<(), Refused> {
         (self.standing, self.stalled) = match self.on.end() {
             Some(end) => (Standing::Ended(end), false),
             None => standing_of(&self.flow, &self.work),
         };
         self.tally_up(policy);
-        self.rounds = outage::Rounds::of(self.head.number, self.on.outline(), &self.work)?;
+        (self.rounds).catch_up(self.head.number, self.on.version(), self.on.outline(), &self.work)?;
         if self.on.installed() {
             self.turned
                 .update(&self.flow.flow, &self.work, self.standing == Standing::Going);
@@ -5434,6 +5434,8 @@ fn reload(store: &mut dyn Storage, held: &mut Held, policy: Option<&Policy>) -> 
     held.stored = kept.results.keys().copied().collect();
     held.work = kept;
     held.tally = history::Tally::default();
+    // Read whole again, so that what the rounds keep of a failed round is the work's as read again, not a second copy.
+    held.rounds = outage::Rounds::default();
     held.update(policy).map_err(StepFailed::Refused)?;
     Ok(())
 }
@@ -6649,6 +6651,27 @@ mod tests {
             (page_short, 1),
             "entries read for the misses of the latest run after two requests and after one"
         );
+    }
+
+    // Read again from the store, as where the store does not take what the driver holds, a work's rounds as the waits
+    // read them keep what came back of each failed round as the work read again holds it. Fails where they keep what the
+    // work held before it was read again: every such return then in memory twice, for as long as the process runs.
+    #[test]
+    fn the_rounds_of_a_work_read_again_share_what_came_back_with_it() {
+        let mut now = Time(1_800_000_000_000);
+        let (mut driver, work) = endless_work(&mut now);
+        one_more(&mut driver, &mut now, work);
+        let mut held = driver.works[&work].clone();
+        assert!(
+            reload(driver.store.as_mut(), &mut held, None).is_ok(),
+            "the work is read again"
+        );
+        let failed = held.rounds.failed();
+        assert!(!failed.is_empty(), "the run guard stopped a round");
+        for (run, number, back) in failed {
+            let kept = &held.work.back[&(run, number)];
+            assert!(Arc::ptr_eq(back, kept), "round {number} of run {}", run.0);
+        }
     }
 
     /// A driver on a store of its own file, with two works added and let on, and the directory the file is in, which

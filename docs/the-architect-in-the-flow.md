@@ -405,6 +405,14 @@ is given are in the data's table above; the page's are in part 2.
   held, the round a line tries again, and whether the round that ended missed its session's cache; the page reads the
   misses of a part of the history from it too. What is kept grows by a few entries for each round, in memory, for as
   long as the engine's process runs; the store keeps none of it.
+- The waits every work shares: what they read of each work's rounds (the latest round that came back under each
+  account, each round that did not, and when each began) is caught up with the entries the work adds after each step,
+  not read again from every round (`outage::Rounds`); what came back of a round that failed is shared with the work,
+  not copied, and read again whole where the work is read again from the store. What is kept grows with each round: by
+  its time; by the places it began and ended at, with whether it came back; by the account of its last try; and, for
+  a round that did not come back, by an entry pointing to what came back of it. What the work adds to the judgments
+  of its flow (`judged::Part::of`) and the sessions it keeps warm are still worked out from its whole records after
+  each step.
 - Tool results: a tool's result is kept whole only where it brings in what the store does not hold (`run_tests`,
   `fork`), as decision a-tools-result-is-kept-whole-and-given-cut says. What the engine works out from its own records
   is not kept again: the records keep what was asked and when. `query`, `version` and `look` say so in their files

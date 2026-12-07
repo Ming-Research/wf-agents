@@ -1476,7 +1476,7 @@ fn finish(
     // where the deciding code took it, which it does where the block does not say it already (decision
     // a-version-read-at-a-rounds-end-is-that-rounds).
     for r in read.into_iter().filter(|r| writes.iter().any(|w| w.block == r.block)) {
-        work.contents.entry((r.block, at)).or_insert(r.content.into());
+        work.contents.entry((r.block, at)).or_insert_with(|| r.content.into());
     }
     let cell = (work.records.started.iter())
         .find(|s| s.run == run)
