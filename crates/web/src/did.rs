@@ -273,10 +273,11 @@ struct Acting {
 impl Acting {
     fn of(kept: &driver::Kept<'_>) -> Acting {
         let path = format!("../{}/tools/{}.toml", flow::agents::AGENTS_DIR, driver::batch::ACT);
-        let made = (kept.flow.files.iter())
-            .find(|(file, _)| *file == path)
-            .and_then(|(_, text)| toml::from_str::<toml::Table>(text).ok())
-            .and_then(|table| table.get("texts")?.get("made")?.as_str().map(str::to_string));
+        let text = (kept.flow.files.iter()).find(|(file, _)| *file == path);
+        // default: a version that keeps no such file, or one that does not read, gives no words to tell a batch made
+        // by, and whether each batch was made is said as not known.
+        let table = text.and_then(|(_, text)| toml::from_str::<toml::Table>(text).ok());
+        let made = (table.as_ref()).and_then(|table| table.get("texts")?.get("made")?.as_str().map(str::to_string));
         Acting { made }
     }
 
@@ -372,10 +373,9 @@ fn woke_of(kept: &driver::Kept<'_>, started: &decide::Started) -> (Vec<Woke>, u6
             told.push((block.clone(), to, false));
             continue;
         }
+        let last = ((*worked).or(*was)).and_then(|at| decide::version_number(records, block, at));
         // default: a cell that worked from none was told of every version up to the one it began from.
-        let from = ((*worked).or(*was))
-            .and_then(|at| decide::version_number(records, block, at))
-            .map_or(1, |n| n + 1);
+        let from = last.map_or(1, |n| n + 1);
         told.extend((from..=to).map(|n| (block.clone(), n, true)));
     }
     let more = told.len().saturating_sub(WOKE) as u64;
@@ -405,22 +405,20 @@ fn said_of(kept: &driver::Kept<'_>, block: &BlockId, content: &str) -> Said {
     let talk = declared
         .filter(|declared| declared.writers.outside.as_deref() == Some(TALKS))
         .and_then(|declared| {
-            let item = declared
-                .item_named(content)?
-                .trim_start_matches('#')
-                .parse::<u64>()
-                .ok()?;
-            let content = content.trim_end_matches('\n');
+            let item = declared.item_named(content)?.trim_start_matches('#');
+            let lines = content.trim_end_matches('\n');
             let message = (declared.writes.0.iter())
-                .find_map(|(_, text)| flow::agents::filled_place(text, content, MESSAGE_PLACE))?
-                .parse::<u64>()
-                .ok()?;
+                .find_map(|(_, text)| flow::agents::filled_place(text, lines, MESSAGE_PLACE))?;
+            // default: an entry whose item or message is no number is shown as the engine wrote it, as any entry is.
+            let (item, message) = (item.parse::<u64>().ok()?, message.parse::<u64>().ok()?);
             Some(Said::Talk {
                 item,
                 message,
                 text: None,
             })
         });
+    // default: an entry of any other record, and one of the talks that names no item and message, is shown as the
+    // engine wrote it.
     talk.unwrap_or_else(|| Said::Entry {
         text: Cut::of(content, TEXT_CHARS),
     })
@@ -460,15 +458,16 @@ fn read_batch(
     acting: &Acting,
 ) -> DidBatch {
     let made = answer.and_then(|answer| acting.made(answer));
-    let read: Option<(String, Vec<serde_json::Map<String, Value>>)> =
-        serde_json::from_str::<Value>(input).ok().and_then(|value| {
-            let why = value.get("why")?.as_str()?.to_string();
-            let acts = (value.get("acts")?.as_array()?.iter())
-                .filter_map(|act| act.as_object().cloned())
-                .collect();
-            Some((why, acts))
-        });
     // default: a call given no batch it can read is drawn with no acts and no reason, and its answer says why.
+    let value: Option<Value> = serde_json::from_str(input).ok();
+    let read = value.and_then(|value| {
+        let why = value.get("why")?.as_str()?.to_string();
+        let acts: Vec<serde_json::Map<String, Value>> = (value.get("acts")?.as_array()?.iter())
+            .filter_map(|act| act.as_object().cloned())
+            .collect();
+        Some((why, acts))
+    });
+    // default: as above, a batch that does not read has no acts and no reason.
     let (why, acts) = read.unwrap_or_default();
     let names = act_names();
     // The name each add gives its item, in the order of the adds.
@@ -484,11 +483,13 @@ fn read_batch(
                 .or_else(|| fields.keys().next())?
                 .clone();
             let value = &fields[&named];
+            // default: what an act names that is no text, as a list, is shown as it was written.
             let names = value.as_str().map_or_else(|| value.to_string(), str::to_string);
             let item = if named == "add" {
                 adds_seen += 1;
                 adds.get(adds_seen - 1).map(|item| item.0)
             } else if let Some(number) = names.trim().strip_prefix('#') {
+                // default: an act that names an item by no number reaches none, and its answer says so.
                 number.parse::<u64>().ok()
             } else {
                 (labels.iter().position(|label| *label == Some(names.as_str())))

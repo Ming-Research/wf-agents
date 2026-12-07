@@ -520,9 +520,9 @@ impl Detail {
     fn take_doings(&mut self, mut doings: Vec<(decide::Seq, RunId)>, ends: &[(decide::Seq, RunId)]) {
         doings.sort_unstable();
         for (at, run) in doings {
-            if let Some(was) = self.did_at.insert(run, at)
-                && let Ok(i) = self.did.binary_search(&(was, run))
-            {
+            let was = self.did_at.insert(run, at);
+            // default: a run the list holds stands at the place it was held at, and a run new to it has none to leave.
+            if let Some(i) = was.and_then(|was| self.did.binary_search(&(was, run)).ok()) {
                 self.did.remove(i);
             }
             let i = self.did.partition_point(|entry| *entry <= (at, run));

@@ -552,12 +552,13 @@ async fn did(
         other => return found(other, number, format!("There is no work {number}.")),
     };
     for (item, message, text) in part.talks() {
+        let item = store::ItemNumber(item);
         // A message the talk does not hold is said by its item and number alone, with no words.
-        match talks.message(store::ItemNumber(item), message).await {
+        match talks.message(item, message).await {
             Ok(said) => *text = said.map(|said| crate::did::Cut::of(&said, crate::did::TEXT_CHARS)),
             Err(fault) => {
                 let words =
-                    format!("It cannot be shown: message {message} of the talk of #{item} cannot be read: {fault}.");
+                    format!("It cannot be shown: message {message} of the talk of {item} cannot be read: {fault}.");
                 return fail(StatusCode::INTERNAL_SERVER_ERROR, words);
             }
         }
