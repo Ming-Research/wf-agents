@@ -5,6 +5,10 @@
 //! speaks of its own answers, are the tool's file in the flow (`agents/tools/query.toml`); what the code makes is JSON
 //! and a query.
 //!
+//! A stored value longer than a value may be fails the query that reads it, so that every function costs what a value of
+//! that length costs, however the value is made; the function `part` reads such a value in parts on a connection of its
+//! own (see [`register_part`]).
+//!
 //! The answer is `{"rows": [...]}`, each row an object by the column names. Where the rows past a bound were not kept,
 //! it holds `"cut": {"count": n, "rest": "<query>"}` too; and a message gives a result longer than the tool's file
 //! says cut to its first rows, with `"cut": {"count": n, "bytes": <the whole's size>, "file": "<path>", "rest":
@@ -18,10 +22,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use flow::agents::{Tool, fill};
+use rusqlite::functions::FunctionFlags;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::limits::Limit;
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, ErrorCode, InterruptHandle, OpenFlags};
+use rusqlite::{Connection, ErrorCode, InterruptHandle, OpenFlags, OptionalExtension};
 use serde_json::{Map, Value, json};
 
 /// The name of the tool.
@@ -30,6 +35,10 @@ pub const QUERY: &str = "query";
 /// What the comment of a table or of a column says to keep it from the agents: it is not described to them and a query
 /// of theirs may not read it. Matched without regard to case.
 pub const HIDDEN: &str = "hidden from agents";
+
+/// The name of the function of a query that gives part of a stored value, of any length: `part(table, column, rowid,
+/// from, length)`.
+pub const PART: &str = "part";
 
 /// The name of the table the engine makes on each query's connection, which holds the description of each table agents
 /// may read: one row for each, by its `name`, with its `description`. It is a temporary table, so that it is not in the
@@ -217,7 +226,8 @@ pub struct Limits {
     /// The longest a string or a blob may be, whatever makes it. A function's cost grows with the length of what it is
     /// given, and the progress handler that holds a query to its time runs between the VM's instructions, so that one
     /// call over very long values is not stopped by it: no value is longer than this, which holds every call to what
-    /// such values cost, however it is made, with no function named.
+    /// such values cost, however it is made, with no function named. A stored value longer than this is read in parts by
+    /// [`PART`], whose connection has no such bound and runs no query of the agent's.
     pub max_value_bytes: usize,
 }
 
@@ -235,6 +245,8 @@ impl Limits {
 #[derive(Default)]
 pub struct Cancel {
     told: AtomicBool,
+    /// Set when a call of [`PART`] was refused, because the query's time had run out or the query was told to stop.
+    part_stopped: AtomicBool,
     handle: Mutex<Option<InterruptHandle>>,
 }
 
@@ -251,6 +263,10 @@ impl Cancel {
 
     fn told(&self) -> bool {
         self.told.load(Ordering::SeqCst)
+    }
+
+    fn part_stopped(&self) -> bool {
+        self.part_stopped.load(Ordering::SeqCst)
     }
 
     /// The connection the query runs on, which is interrupted at once where it was told to stop already.
@@ -276,6 +292,8 @@ struct Open {
     hidden_columns: Vec<(String, String)>,
     /// The description of each table a query may read, by the table's name, as [`DESCRIPTIONS`] holds them.
     descriptions: Arc<Vec<(String, String)>>,
+    /// Every table of the schema with its columns, of which [`PART`] reads only those not hidden.
+    tables: Arc<Vec<Table>>,
 }
 
 /// The tool `query` on this installation: its file in the flow, and the store, which is always open to it.
@@ -316,6 +334,7 @@ impl Querying {
                 hidden,
                 hidden_columns,
                 descriptions,
+                tables: Arc::new(all),
             },
         }
     }
@@ -360,6 +379,7 @@ impl Querying {
             Err(Failed::Timeout) => self.text("timeout", &[("ms", &open.limits.timeout.as_millis().to_string())]),
             Err(Failed::Store) => self.unavailable(),
             Err(Failed::Row) => self.text("row_too_long", &[("bytes", &open.limits.max_bytes.to_string())]),
+            Err(Failed::TooBig) => self.text("too_big", &[("bytes", &open.limits.max_value_bytes.to_string())]),
             Err(Failed::Sql(why)) => self.text("error", &[("why", &why)]),
         }
     }
@@ -438,6 +458,8 @@ enum Failed {
     Store,
     /// A row was longer than the bytes a result is kept with.
     Row,
+    /// A value, read or made, was longer than the bytes a value may be: SQLite gives one code for both.
+    TooBig,
     /// The SQL's own failure, in SQLite's words.
     Sql(String),
 }
@@ -504,13 +526,19 @@ fn next_is(b: &[u8], at: usize, byte: u8) -> bool {
     b.get(at) == Some(&byte)
 }
 
+/// The store's file opened read-only as SQLite opens a file, waiting as long as a query may for a lock.
+fn read_only_file(open: &Open) -> rusqlite::Result<Connection> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(&open.store, flags)?;
+    conn.busy_timeout(open.limits.timeout)?;
+    Ok(conn)
+}
+
 /// The store's file opened for a query, read-only as SQLite opens a file, with the temporary table [`DESCRIPTIONS`] made
 /// and filled, and then with `query_only` on, which refuses every write by itself, the table's too; with nothing
 /// attached, and no value longer than the bytes a value may be.
 fn open_read_only(open: &Open) -> rusqlite::Result<Connection> {
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let conn = Connection::open_with_flags(&open.store, flags)?;
-    conn.busy_timeout(open.limits.timeout)?;
+    let conn = read_only_file(open)?;
     keep_descriptions(&conn, &open.descriptions)?;
     conn.pragma_update(None, "query_only", true)?;
     conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;
@@ -567,7 +595,81 @@ fn connect(open: &Open, cancel: &Arc<Cancel>) -> rusqlite::Result<Connection> {
     let (deadline, told) = (Instant::now() + open.limits.timeout, cancel.clone());
     conn.progress_handler(1000, Some(move || Instant::now() > deadline || told.told()))?;
     cancel.on(conn.get_interrupt_handle());
+    register_part(&conn, open, deadline, cancel)?;
     Ok(conn)
+}
+
+/// Makes the function [`PART`] on the connection of a query. A value longer than the bytes a value may be cannot be read
+/// by the query's own connection, whose bound holds the cost of every function however its value is made; so the
+/// function reads it on a connection of its own with no such bound, opened at its first call and kept for the query's
+/// later calls. That connection runs only the one statement the function makes, of a column the schema does not hide: a
+/// lookup by row id whose cost is that of reading one value (about 8 ms for 16 MiB, measured in
+/// `research/query-value-read-measured.md`). So it has no authorizer, which the names checked against the schema and
+/// the fixed statement make needless, and no progress handler: the statement is 35 VM instructions, and a handler that
+/// runs every 1000 is never called in it. It is held to the query's time at its edges instead: a call made after the
+/// query's time or after the query was told to stop is refused, and the query is then answered as stopped, and the
+/// connection waits for a lock no longer than the time that is left.
+fn register_part(conn: &Connection, open: &Open, deadline: Instant, cancel: &Arc<Cancel>) -> rusqlite::Result<()> {
+    let (open, cancel) = (open.clone(), cancel.clone());
+    let wide: Mutex<Option<Connection>> = Mutex::new(None);
+    conn.create_scalar_function(PART, 5, FunctionFlags::SQLITE_UTF8, move |ctx| {
+        let (table, column): (String, String) = (ctx.get(0)?, ctx.get(1)?);
+        let (rowid, from, length): (i64, i64, i64) = (ctx.get(2)?, ctx.get(3)?, ctx.get(4)?);
+        if Instant::now() >= deadline || cancel.told() {
+            cancel.part_stopped.store(true, Ordering::SeqCst);
+            return Err(rusqlite::Error::UserFunctionError("The query was stopped.".into()));
+        }
+        // default: a poisoned lock holds the connection, or none, and either is used as it is.
+        let mut kept = wide.lock().unwrap_or_else(PoisonError::into_inner);
+        let opened = match kept.take() {
+            Some(conn) => Ok(conn),
+            None => open_wide(&open, deadline),
+        };
+        let part = opened.and_then(|conn| {
+            let part = read_part(&open, &conn, &table, &column, [rowid, from, length]);
+            *kept = Some(conn);
+            part
+        });
+        part.map_err(|why| rusqlite::Error::UserFunctionError(why.into()))
+    })
+}
+
+/// The connection [`PART`] reads on: the store's file read-only, with no bound on the length of a value, and no
+/// attached file, waiting for a lock no longer than until `deadline`.
+fn open_wide(open: &Open, deadline: Instant) -> Result<Connection, String> {
+    let wide = || -> rusqlite::Result<Connection> {
+        let conn = read_only_file(open)?;
+        conn.busy_timeout(deadline.saturating_duration_since(Instant::now()))?;
+        conn.pragma_update(None, "query_only", true)?;
+        conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;
+        conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, i32::MAX)?;
+        Ok(conn)
+    };
+    wide().map_err(|e| e.to_string())
+}
+
+/// The part of a value that [`PART`] gives: its `from`th character on, as many as `length`, as `substr` counts them;
+/// none where the row is not there. `at` is the row's id, `from` and `length`.
+fn read_part(
+    open: &Open,
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    at: [i64; 3],
+) -> Result<Option<String>, String> {
+    let readable = (open.tables.iter())
+        .filter(|t| t.name == table && !t.hidden())
+        .any(|t| t.columns.iter().any(|c| c.name == column && !c.hidden()));
+    if !readable {
+        // The names are given as escaped text: a NUL in one would end the error's text in SQLite, and the agent would be
+        // told no reason.
+        return Err(format!("{table:?}.{column:?} is no column that can be read."));
+    }
+    let [rowid, from, length] = at;
+    let sql = format!("SELECT substr(\"{column}\", ?1, ?2) FROM \"{table}\" WHERE rowid = ?3");
+    let mut statement = conn.prepare_cached(&sql).map_err(|e| e.to_string())?;
+    let found = statement.query_row((from, length, rowid), |row| row.get::<_, Option<String>>(0));
+    found.optional().map(Option::flatten).map_err(|e| e.to_string())
 }
 
 /// Why a failure of the library is the query's or not: only SQL's own failures are told in SQLite's words.
@@ -586,12 +688,21 @@ fn failed(error: rusqlite::Error) -> Failed {
         | ErrorCode::DiskFull
         | ErrorCode::OutOfMemory
         | ErrorCode::NotFound => Failed::Store,
+        ErrorCode::TooBig => Failed::TooBig,
         _ => Failed::Sql(error.to_string()),
     }
 }
 
-/// Runs the query and gives its rows within the bounds.
+/// Runs the query and gives its rows within the bounds. Where a call of [`PART`] was refused, the query failed with its
+/// error, whatever code SQLite gives it: it is the query's own time that ran out, or the stop it was told.
 fn run(open: &Open, sql: &str, cancel: &Arc<Cancel>) -> Result<Value, Failed> {
+    match rows_of(open, sql, cancel) {
+        Err(_) if cancel.part_stopped() => Err(Failed::Timeout),
+        other => other,
+    }
+}
+
+fn rows_of(open: &Open, sql: &str, cancel: &Arc<Cancel>) -> Result<Value, Failed> {
     // Whatever goes wrong in opening the connection is not the query's.
     let conn = connect(open, cancel).map_err(|_| Failed::Store)?;
     let mut statement = conn.prepare(sql).map_err(failed)?;

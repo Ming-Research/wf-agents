@@ -32,7 +32,7 @@ hyper = { workspace = true, features = ["client", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 proc-macro2 = { workspace = true, features = ["span-locations"] }
 roxmltree.workspace = true
-rusqlite = { workspace = true, features = ["hooks", "limits"] }
+rusqlite = { workspace = true, features = ["functions", "hooks", "limits"] }
 rustix = { workspace = true, features = ["process", "time"] }
 serde.workspace = true
 serde_ignored.workspace = true

@@ -8,8 +8,10 @@ words = '''
   `cut` says in `count` how many rows are given, and holds in `rest` the query that reads the rest. A result too large
   to give whole is cut in the same way, with its size in `bytes`, the file that holds the whole result in `file`, and
   `trimmed` if the first row alone was too long and its long values were shortened (read them in parts with
-  `substr`). However a query is written, no value it gives is longer than the engine allows, and a stored value longer
-  than that is not read at all, not even by `substr`.'''
+  `substr`). No value is longer than the engine allows, and a row with a stored value longer than that fails the whole
+  query, even for `substr`: read such a value, a block's content for one, only with
+  `part(table, column, rowid, from, length)`, which counts characters as `substr` does and gives a shorter part, then
+  an empty one, at the end.'''
 # What the words use that this tool defines: the keys of its result `{"rows": [...]}`, the SQL function it points to and
 # the table, with its columns, that the engine makes for the descriptions.
 defines = ["rows", "cut", "count", "rest", "bytes", "file", "trimmed", "substr", "table_descriptions", "name", "description"]
@@ -17,9 +19,9 @@ defines = ["rows", "cut", "count", "rest", "bytes", "file", "trimmed", "substr",
 given_bytes = 12000
 
 # What the engine says of its own answers: `{why}` the reason, `{ms}` the milliseconds a query may take, `{bytes}` the
-# bytes a row may take. `store` is what fills `{store}`: `{opening}`, what the schema says of every table, and `{tables}`,
-# each of which is `store_table` (`{table}` and `{columns}`, the names of its columns). The row of `table_descriptions`
-# of a table holds `description` (`{comment}` and `{columns}`, which are `description_column`, or
+# bytes a row or a value may take. `store` is what fills `{store}`: `{opening}`, what the schema says of every table,
+# and `{tables}`, each of which is `store_table` (`{table}` and `{columns}`, the names of its columns). The row of
+# `table_descriptions` of a table holds `description` (`{comment}` and `{columns}`, which are `description_column`, or
 # `description_column_commented` where a column has a comment, with `{column}`, `{type}` and `{comment}`).
 [texts]
 unreadable = "The request is not read: ask as `{\"sql\": \"...\"}`."
@@ -27,6 +29,7 @@ error = "The query failed: {why}"
 timeout = "The query ran longer than {ms} milliseconds, or was withdrawn, and was stopped."
 unavailable = "The store could not be read; ask again."
 row_too_long = "A row of the query is over {bytes} bytes, and is not given: ask for fewer or shorter columns, or part of a value with `substr`."
+too_big = "A value, read or made by the query, is over {bytes} bytes. A stored value is read only in parts, with `part(table, column, rowid, from, length)`."
 store = '''
 {opening}
 What each table and column holds is in `table_descriptions` (`name`, `description`), one row for each table below: read a table's row before you query it.

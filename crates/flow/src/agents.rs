@@ -71,6 +71,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "timeout",
             "unavailable",
             "row_too_long",
+            "too_big",
             "store",
             "store_table",
             "description",
