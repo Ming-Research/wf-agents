@@ -269,6 +269,7 @@ fn summed(spent: impl Iterator<Item = Spent>) -> Spent {
 
 /// The whole divided by how many, to the nearest whole; none of none.
 fn average(whole: u64, count: usize) -> Option<u64> {
+    // default: a count past what a `u64` holds is not a count of rows held in memory, and averages nothing.
     let count = u64::try_from(count).ok().filter(|&count| count > 0)?;
     Some((whole + count / 2) / count)
 }
