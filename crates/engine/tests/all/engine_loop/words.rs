@@ -22,7 +22,13 @@ impl W {
 fn versions(w: &W, block: &str) -> Vec<(Outsider, bool, String)> {
     (w.work.records.written.iter())
         .filter(|v| v.block.as_str() == block)
-        .map(|v| (v.by, v.matters, w.work.contents[&(BlockId::from(block), v.at)].clone()))
+        .map(|v| {
+            (
+                v.by,
+                v.matters,
+                w.work.contents[&(BlockId::from(block), v.at)].to_string(),
+            )
+        })
         .collect()
 }
 
@@ -77,7 +83,7 @@ fn words_said_to_a_cell_are_the_next_version_of_its_words_which_runs_it_and_tell
     );
     let finish = w.last_finished();
     assert_eq!(
-        w.work.contents[&(BlockId::from("research_words"), finish)],
+        &*w.work.contents[&(BlockId::from("research_words"), finish)],
         "Shortened."
     );
 }

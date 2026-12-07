@@ -82,8 +82,8 @@ fn a_hand_in_sent_back_for_what_it_lacks_is_completed_by_the_next_that_gives_onl
     let expected = vec![("opinions".into(), None), ("verdict".into(), Some("no".to_string()))];
     assert_eq!(written, expected);
     for block in ["opinions", "verdict"] {
-        let content = w.work.contents.get(&(block.into(), finished.at));
-        assert_eq!(content, Some(&format!("the {block}")), "{block}");
+        let content = w.work.contents.get(&(block.into(), finished.at)).map(|c| c.to_string());
+        assert_eq!(content, Some(format!("the {block}")), "{block}");
     }
 }
 

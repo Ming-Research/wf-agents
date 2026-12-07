@@ -101,7 +101,7 @@ async fn a_merge_refused_for_a_main_that_moved_is_checked_again_on_its_new_head_
     assert!(!real.paused(work), "the work is paused");
     let merge = real.run_of(work, "merge");
     let kept = real.work(work);
-    let Some(Back::Failed { failure, why, .. }) = kept.back.get(&(merge, 1)) else {
+    let Some(Back::Failed { failure, why, .. }) = kept.back.get(&(merge, 1)).map(|b| &**b) else {
         panic!("the merge did not fail: {:?}", kept.back);
     };
     assert_eq!(*failure, Failure::Passing);

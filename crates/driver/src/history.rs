@@ -197,7 +197,7 @@ pub(crate) fn samples_read(
         let number = counted.iter().filter(|run| **run == round.run).count();
         let key = (round.run, number);
         let guarded = matches!(
-            work.back.get(&key),
+            work.back.get(&key).map(|back| &**back),
             Some(Back::Failed {
                 failure: Failure::Guarded,
                 ..
@@ -775,7 +775,7 @@ impl Tally {
         if let Some(ms) = ms {
             self.ms += ms;
         }
-        let back = work.back.get(&key);
+        let back = work.back.get(&key).map(|back| &**back);
         let cell = self.cells.get(&run).cloned();
         // A round dropped with its run has nothing kept of what came back, and a failed one is no measure either.
         if !matches!(back, None | Some(Back::Failed { .. }))
@@ -1075,7 +1075,10 @@ pub(crate) fn act_rounds_read(work: &Work, now: &dyn Fn(&CellId) -> Option<CellI
             *n
         };
         // A round dropped with its run has nothing kept of what came back, and a failed one is no measure either.
-        if matches!(work.back.get(&(round.run, number)), None | Some(Back::Failed { .. })) {
+        if matches!(
+            work.back.get(&(round.run, number)).map(|back| &**back),
+            None | Some(Back::Failed { .. })
+        ) {
             continue;
         }
         let (Some(cell), Some(ended)) = (
@@ -1359,7 +1362,7 @@ pub fn last_return<'a>(flow: &Compiled, work: &'a Work, line: &str, run: RunId, 
         }
         let began = work::sessions::start(work, round.run, k);
         let ended = (r.returned.iter()).filter(|e| e.run == round.run).nth(k - 1);
-        let (Some(ended), Some(back)) = (ended, work.back.get(&(round.run, k))) else {
+        let (Some(ended), Some(back)) = (ended, work.back.get(&(round.run, k)).map(|back| &**back)) else {
             continue;
         };
         if matches!(back, Back::Failed { .. }) {
@@ -1602,7 +1605,7 @@ mod tests {
                 });
                 moment(place + 2, began + took);
                 let kept = back_of(*returned);
-                work.back.insert((run, 1), kept);
+                work.back.insert((run, 1), kept.into());
             }
             place += 3;
         }
@@ -1671,8 +1674,8 @@ mod tests {
                 });
             }
         }
-        work.back.insert((run, 1), back_of(false));
-        work.back.insert((run, 2), back_of(true));
+        work.back.insert((run, 1), back_of(false).into());
+        work.back.insert((run, 2), back_of(true).into());
         let read = act_rounds_read(&work, &|cell| Some(cell.clone()));
         assert_eq!(
             read,
@@ -2017,7 +2020,7 @@ mod tests {
                 self.work.spent.insert((run, number), spent);
             }
             if let Some(back) = back {
-                self.work.back.insert((run, number), back);
+                self.work.back.insert((run, number), back.into());
             }
         }
 
@@ -2424,7 +2427,7 @@ mod tests {
             calls_line: None,
         });
         grown.work.spent.insert((RunId(7), 3), spent_of(3_000, Some(1_300)));
-        grown.work.back.insert((RunId(7), 3), back_of(true));
+        grown.work.back.insert((RunId(7), 3), back_of(true).into());
         let inside = caught_up(&mut tally, &grown.work, &now);
         agrees(&mut tally, &grown.work, "1", &now, "inside the step");
         assert!(

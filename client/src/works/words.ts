@@ -1230,6 +1230,12 @@ export const RESULT_NOT_KEPT = {
   none: 'its result is not kept, and no round was given it yet',
 } as const;
 
+/// What the Step tab says while it reads the run it shows, and where the read failed.
+export const RUN_WORDS = {
+  reading: 'Reading the run',
+  unreadable: (why: string): string => `The page could not read the run: ${why}`,
+} as const;
+
 /// A call's state in words: when it was made and, once it has one, when its result came; a call with no result of a
 /// run that was abandoned was withdrawn with it.
 export function callState(row: HaltRow, abandoned = false): string {

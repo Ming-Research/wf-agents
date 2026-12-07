@@ -32,7 +32,7 @@ fn a_round_that_fails_ends_and_pauses_its_work_with_the_reason_in_one_moment() {
     let r = &w.work.records;
     assert_eq!(r.returned.iter().filter(|e| e.run == write).count(), 1);
     assert_eq!(
-        w.work.back.get(&(write, 1)),
+        w.work.back.get(&(write, 1)).map(|b| &**b),
         Some(&Back::Failed {
             why: WHY.to_string(),
             failure: Failure::Other,
@@ -123,7 +123,7 @@ fn a_round_that_fails_after_its_work_was_cancelled_ends_and_pauses_nothing() {
     assert_eq!(w.on(failed(write)), release);
     assert!(!decide::paused(&w.work.records));
     // What came of it is dropped, as what comes back from a stopped round is; what it took is kept.
-    assert_eq!(w.work.back.get(&(write, 1)), None);
+    assert_eq!(w.work.back.get(&(write, 1)).map(|b| &**b), None);
     assert_eq!(w.work.spent.get(&(write, 1)), Some(&spent(1)));
     assert_eq!(pending(&w.flow, &w.work), release);
     assert_eq!(w.decision(), Decision::Ended(End::Cancelled));
@@ -207,7 +207,7 @@ fn a_return_that_asks_for_a_person_hands_nothing_in_and_keeps_what_the_round_too
     assert!(w.work.records.halted.is_empty());
     assert_eq!(w.work.spent.get(&(write, 1)), Some(&spent(7)));
     assert!(matches!(
-        w.work.back.get(&(write, 1)),
+        w.work.back.get(&(write, 1)).map(|b| &**b),
         Some(Back::Failed {
             failure: Failure::Other,
             ..
@@ -227,7 +227,7 @@ fn a_return_that_asks_for_a_person_after_its_work_was_cancelled_ends_and_pauses_
     );
     assert!(!decide::paused(&w.work.records));
     // What came back is dropped, as what comes back from a stopped round is; what it took is kept.
-    assert_eq!(w.work.back.get(&(write, 1)), None);
+    assert_eq!(w.work.back.get(&(write, 1)).map(|b| &**b), None);
     assert_eq!(w.work.spent.get(&(write, 1)), Some(&spent(1)));
     assert!(w.work.records.halted.is_empty());
     assert_eq!(w.decision(), Decision::Ended(End::Cancelled));

@@ -742,7 +742,7 @@ async fn a_program_whose_stream_says_it_will_not_end_is_stopped_and_its_round_fa
     real.until(|real| real.paused(work)).await;
     let kept = real.work(work);
     let plan_run = real.run_of(work, "plan");
-    let Some(work::Back::Failed { why, failure, .. }) = kept.back.get(&(plan_run, 1)) else {
+    let Some(work::Back::Failed { why, failure, .. }) = kept.back.get(&(plan_run, 1)).map(|b| &**b) else {
         panic!("the plan's round did not fail: {:?}", kept.back);
     };
     assert_eq!(*failure, Failure::PromptTooLong);
@@ -955,7 +955,7 @@ async fn a_round_runs_with_the_programs_own_arguments_token_and_form_and_its_ret
         .map(|f| f.at)
         .max()
         .expect("the plan was written");
-    assert_eq!(kept.contents[&(plan, at)], "Greet by name.");
+    assert_eq!(&*kept.contents[&(plan, at)], "Greet by name.");
     // What its agents may do, in its flags, and none of Claude's.
     assert!(given.all("--allow").contains(&"shell"), "{:?}", given.args);
     assert!(given.all("--deny").contains(&"git push"), "{:?}", given.args);
@@ -1418,10 +1418,10 @@ async fn a_round_under_a_login_whose_directory_is_gone_fails_saying_to_sign_in_a
     logins.remove("plan").expect("no round runs in it");
     let work = real.add().await;
     real.act(work, Act::Resume { why: None });
-    real.until(|real| (real.work(work).back.values()).any(|back| matches!(back, Back::Failed { .. })))
+    real.until(|real| (real.work(work).back.values()).any(|back| matches!(&**back, Back::Failed { .. })))
         .await;
     let kept = real.work(work);
-    let failed = (kept.back.values()).find_map(|back| match back {
+    let failed = (kept.back.values()).find_map(|back| match &**back {
         Back::Failed { why, failure, .. } => Some((why.clone(), *failure)),
         _ => None,
     });

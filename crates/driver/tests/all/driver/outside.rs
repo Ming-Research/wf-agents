@@ -69,7 +69,7 @@ fn said(h: &H, work: WorkNumber, block: &str) -> (Option<String>, usize) {
     };
     let now = written
         .last()
-        .and_then(|v| kept.work.contents.get(&(block.into(), v.at)).cloned());
+        .and_then(|v| kept.work.contents.get(&(block.into(), v.at)).map(|c| c.to_string()));
     (now, written.len())
 }
 

@@ -89,7 +89,7 @@ pub fn sent_back_for(work: &Work, run: RunId, round: usize) -> Vec<String> {
         return paths;
     };
     for number in first.round..round {
-        let Some(Back::Returned { found, .. }) = work.back.get(&(run, number)) else {
+        let Some(Back::Returned { found, .. }) = work.back.get(&(run, number)).map(|back| &**back) else {
             continue;
         };
         for unmet in found {
@@ -196,9 +196,9 @@ mod tests {
             began_on: vec![began(3, 7, 1, Some("aaa")), began(4, 8, 1, None)],
             ..Work::default()
         };
-        work.back.insert((RunId(7), 1), returned(&["a.rs", "b.rs"]));
-        work.back.insert((RunId(7), 2), returned(&["b.rs", "c.rs"]));
-        work.back.insert((RunId(8), 1), returned(&["other.rs"]));
+        work.back.insert((RunId(7), 1), returned(&["a.rs", "b.rs"]).into());
+        work.back.insert((RunId(7), 2), returned(&["b.rs", "c.rs"]).into());
+        work.back.insert((RunId(8), 1), returned(&["other.rs"]).into());
         assert_eq!(sent_back_for(&work, RunId(7), 3), ["a.rs", "b.rs", "c.rs"]);
         assert_eq!(sent_back_for(&work, RunId(7), 2), ["a.rs", "b.rs"]);
         assert!(sent_back_for(&work, RunId(7), 1).is_empty());
@@ -215,9 +215,9 @@ mod tests {
             &[(1, 7), (2, 7), (3, 7), (4, 7)],
             vec![began(7, 7, 3, Some("ccc")), began(8, 7, 4, Some("ccc"))],
         );
-        work.back.insert((RunId(7), 1), returned(&["old.rs"]));
-        work.back.insert((RunId(7), 2), returned(&["older.rs"]));
-        work.back.insert((RunId(7), 3), returned(&["own.rs"]));
+        work.back.insert((RunId(7), 1), returned(&["old.rs"]).into());
+        work.back.insert((RunId(7), 2), returned(&["older.rs"]).into());
+        work.back.insert((RunId(7), 3), returned(&["own.rs"]).into());
         assert_eq!(run_began_on(&work, RunId(7)), Some(Some("ccc".to_string())));
         assert_eq!(sent_back_for(&work, RunId(7), 5), ["own.rs"]);
         assert_eq!(sent_back_for(&work, RunId(7), 3), Vec::<String>::new());
@@ -225,7 +225,7 @@ mod tests {
         let work_without = work_of(&[(1, 7), (2, 7)], vec![]);
         assert_eq!(start(&work_without, RunId(7), 3), Start::Read);
         let mut no_entry = work_of(&[(1, 7)], vec![]);
-        no_entry.back.insert((RunId(7), 1), returned(&["old.rs"]));
+        no_entry.back.insert((RunId(7), 1), returned(&["old.rs"]).into());
         assert!(sent_back_for(&no_entry, RunId(7), 2).is_empty());
         assert_eq!(run_began_on(&no_entry, RunId(7)), None);
     }

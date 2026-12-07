@@ -3251,7 +3251,10 @@ fn merge_wrote(kept: &Kept<'_>) -> Option<String> {
     let records = &kept.work.records;
     let merged = records.finished.iter().max_by_key(|f| f.at)?;
     let write = merged.writes.first()?;
-    kept.work.contents.get(&(write.block.clone(), merged.at)).cloned()
+    kept.work
+        .contents
+        .get(&(write.block.clone(), merged.at))
+        .map(|c| c.to_string())
 }
 
 /// The level a work's rounds run at, the level of the cell it stands at, how far that cell really runs above its level
@@ -4226,7 +4229,7 @@ impl WordsPart {
                     .ok_or_else(|| Broken(format!("the version of {block} at {} has no content", version.at.0)))?;
                 Ok(WordsVersion {
                     version: version_of(kept, &told, block, version)?,
-                    content: content.clone(),
+                    content: content.to_string(),
                 })
             })
             .collect::<Result<_, Broken>>()?;
@@ -4260,6 +4263,139 @@ impl StepsPart {
         let misses = |runs: &[(RunId, usize)]| driver.misses_of(number, runs);
         history(kept, &blocks, cut, &misses, &judged).map(Some)
     }
+}
+
+/// One run of a work in full, as the Step tab draws it, read by itself whatever its age: the run with its rounds in
+/// detail; each new session it began, in the order they were recorded; and each block it wrote, with the versions of it
+/// the run wrote, in the order written.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunPage {
+    pub run: Run,
+    /// Each a [`Step::Session`]: a session with an id of its own is the run's where the run's round is the first of its
+    /// line in it; one begun again under its id, or compacted, where the run's round of its line began last before it
+    /// was recorded. A session whose first round has not begun is no run's yet.
+    pub sessions: Vec<Step>,
+    pub blocks: Vec<RunBlock>,
+}
+
+/// A block a run wrote, with the versions of it the run wrote, in the order written.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunBlock {
+    pub name: String,
+    pub versions: Vec<Version>,
+}
+
+impl RunPage {
+    /// The run of this number of the work of this number, as the driver holds it now; none where the driver has no such
+    /// work, or the work no such run.
+    pub fn of(driver: &Driver, number: WorkNumber, run: u64, now: Time) -> Result<Option<RunPage>, Broken> {
+        let Some(kept) = driver.work(number) else {
+            return Ok(None);
+        };
+        let blocks = (driver.versions_of(number))
+            .ok_or_else(|| Broken(format!("the driver shows {number} and has no versions of it")))?;
+        let judged = driver.judged(Some(number), now);
+        let misses = |runs: &[(RunId, usize)]| driver.misses_of(number, runs);
+        RunPage::in_work(kept, &blocks, RunId(run), &misses, &judged)
+    }
+
+    /// The run of the work kept, whose blocks have these versions, with the misses of its rounds as `misses` gives them
+    /// and its rounds and calls as judged; none where the work has no such run.
+    fn in_work(
+        kept: Kept<'_>,
+        blocks: &Versions,
+        run: RunId,
+        misses: &MissesOf<'_>,
+        judged: &driver::judged::Judged,
+    ) -> Result<Option<RunPage>, Broken> {
+        let work = kept.work;
+        let Some(started) = work.records.started.iter().find(|started| started.run == run) else {
+            return Ok(None);
+        };
+        let read = (of_runs(work, &BTreeSet::from([run])).remove(&run))
+            .ok_or_else(|| Broken(format!("the records of run {} were not read", run.0)))?;
+        let mut detailed = run_of(kept, started, read)?;
+        let missed = misses(&[(run, detailed.rounds.len())]);
+        in_detail(kept, std::iter::once(&mut detailed), &missed, judged)?;
+        let sessions = begun_by(kept, started)?;
+        let told = Told::of(&kept);
+        let mut wrote = Vec::new();
+        for (block, versions) in blocks {
+            let mut of_run = Vec::new();
+            for version in versions {
+                // A version written from outside the work may be a run's, as an answer to the question it asked.
+                let maybe = match version.by {
+                    decide::Writer::Run(by) => by == run,
+                    decide::Writer::Outside => true,
+                    decide::Writer::Person => false,
+                };
+                if maybe && matches!(writer_of(kept, block, version)?, Writer::Run { run: by, .. } if by == run.0) {
+                    of_run.push(version_of(kept, &told, block, version)?);
+                }
+            }
+            if !of_run.is_empty() {
+                wrote.push(RunBlock {
+                    name: block.to_string(),
+                    versions: of_run,
+                });
+            }
+        }
+        Ok(Some(RunPage {
+            run: detailed,
+            sessions,
+            blocks: wrote,
+        }))
+    }
+}
+
+/// The new sessions the run began, in the order they were recorded, each as a [`Step::Session`]. Of the line its cell
+/// runs in, a session with an id of its own is begun by the first round of the line after it, where that round runs in
+/// it, no later session with an id of its own coming first; one begun again under its id, or compacted, by the round of
+/// the line that began last before it, which was under way as it was recorded. Each round is placed where it began, as
+/// a round's session is counted ([`sessions::of_round`]).
+fn begun_by(kept: Kept<'_>, started: &decide::Started) -> Result<Vec<Step>, Broken> {
+    let work = kept.work;
+    let line_of = |cell: &CellId| kept.cell(cell).and_then(|cell| cell.line.as_deref());
+    let Some(line) = line_of(&started.cell) else {
+        return Ok(Vec::new());
+    };
+    let on_line: BTreeSet<RunId> = (work.records.started.iter())
+        .filter(|other| line_of(&other.cell) == Some(line))
+        .map(|other| other.run)
+        .collect();
+    // Where each round of the line began, and its run, in the order of their places.
+    let rounds: Vec<(Seq, RunId)> = (work.records.rounds.iter())
+        .filter(|round| on_line.contains(&round.run))
+        .map(|round| (round.at, round.run))
+        .collect();
+    let own: Vec<Seq> = (sessions::of_line(work, line))
+        .filter(|session| session.why.own_id())
+        .map(|session| session.at)
+        .collect();
+    let mut began = Vec::new();
+    for session in sessions::of_line(work, line) {
+        let by = if session.why.own_id() {
+            let next = own.iter().find(|at| **at > session.at);
+            let first = rounds.partition_point(|(at, _)| *at <= session.at);
+            (rounds.get(first))
+                .filter(|(at, _)| next.is_none_or(|next_own| at < next_own))
+                .map(|(_, by)| *by)
+        } else {
+            let before = rounds.partition_point(|(at, _)| *at < session.at);
+            before.checked_sub(1).map(|last| rounds[last].1)
+        };
+        if by == Some(started.run) {
+            began.push(Step::Session {
+                at: session.at.0,
+                time: time(work, session.at)?,
+                line: session.line.clone(),
+                why: SessionWhy::of(&session.why),
+            });
+        }
+    }
+    Ok(began)
 }
 
 /// A step of a work's history before it is worked out: which record it is made from, by its place in its list of the
@@ -4623,7 +4759,7 @@ impl VersionPage {
         Some(VersionPage {
             block: block.to_string(),
             number,
-            content: content.clone(),
+            content: content.to_string(),
         })
     }
 }
@@ -4645,7 +4781,7 @@ impl RoundPage {
                 .collect::<Result<_, Broken>>()?,
             GivenOf::Task | GivenOf::SentBack(_) => Vec::new(),
         };
-        let handed = match work.back.get(&(run, number)) {
+        let handed = match work.back.get(&(run, number)).map(|back| &**back) {
             Some(BackOf::HandedIn(handed) | BackOf::Returned { handed, .. }) => (handed.iter())
                 .map(|h| HandedContent {
                     block: h.block.to_string(),
@@ -4965,7 +5101,10 @@ fn ran_a_round(work: &Work) -> bool {
 /// Whether the run's last round that ended failed.
 fn failed(work: &Work, run: RunId) -> bool {
     let ended = work.records.returned.iter().filter(|r| r.run == run).count();
-    matches!(work.back.get(&(run, ended)), Some(BackOf::Failed { .. }))
+    matches!(
+        work.back.get(&(run, ended)).map(|back| &**back),
+        Some(BackOf::Failed { .. })
+    )
 }
 
 /// The cell the run is of.
@@ -4986,7 +5125,7 @@ fn outside(work: &Work, source: &str, run: RunId, block: &BlockId) -> Result<Wai
     Ok(Waited::Outside {
         source: source.to_string(),
         cell: cell_of(work, run)?,
-        why: why.clone(),
+        why: why.to_string(),
     })
 }
 
@@ -5024,7 +5163,7 @@ fn wait_obstacle(work: &Work, wait: HaltId) -> Option<Obstacle> {
     let ended = (work.records.returned.iter())
         .filter(|returned| returned.run == called.run && returned.at < called.at)
         .count();
-    match work.back.get(&(called.run, ended)) {
+    match work.back.get(&(called.run, ended)).map(|back| &**back) {
         Some(BackOf::Failed {
             failure: FailureOf::Held,
             hindrance: Some(hindrance),
@@ -5301,7 +5440,7 @@ fn run_of(kept: Kept<'_>, started: &decide::Started, of: OfRun<'_>) -> Result<Ru
             None => return Err(Broken(format!("round {number} of run {} was given nothing", run.0))),
         };
         // A return asks for calls or does the cell's work, and is shown as one that asked or one that handed in.
-        let back = work.back.get(&(run, number)).map(|back| match back {
+        let back = work.back.get(&(run, number)).map(|back| match &**back {
             BackOf::Asked(asks) => Back::Asked {
                 asks: asks.iter().map(Ask::of).collect(),
             },
@@ -6292,7 +6431,8 @@ pub(crate) mod tests {
                 seen: Vec::new(),
                 protected: BTreeMap::new(),
                 expected: BTreeMap::new(),
-            },
+            }
+            .into(),
         );
     }
 
@@ -6576,8 +6716,7 @@ pub(crate) mod tests {
             }
         }
         for write in &written {
-            work.contents
-                .insert((write.block.clone(), write.at), "Words.".to_string());
+            work.contents.insert((write.block.clone(), write.at), "Words.".into());
         }
         work.records.written = written;
         work
@@ -6678,6 +6817,159 @@ pub(crate) mod tests {
         assert_eq!(part_of(1000, Cut::Latest).steps.len(), latest.steps.len());
     }
 
+    /// A work of the plain writer ([`flow`]), whose writer's line is `main`: run 1 of `write` began at place 1, ran a
+    /// round at 2 in the line's first session and finished at 3, writing `text`; the owner began a new session of the
+    /// line at 4; run 2 began at 5 and ran rounds at 6 and 7 in that session; the line's session was compacted at 8, a
+    /// new session begun for a flagged round at 9, whose first round has not begun, and the line's session lost and
+    /// begun again under its id at 10.
+    fn sessions_work() -> Work {
+        use decide::{Finished, Round, Started, Write};
+
+        let mut work = Work::default();
+        work.moments.push(work::Moment {
+            from: Seq(0),
+            at: Time(1000),
+            launch: None,
+        });
+        let started = |run: u64, at: u64| Started {
+            run: RunId(run),
+            cell: "write".into(),
+            at: Seq(at),
+            because: Vec::new(),
+            basis: BTreeMap::new(),
+        };
+        work.records.started = vec![started(1, 1), started(2, 5)];
+        work.records.rounds = [(1, 2), (2, 6), (2, 7)]
+            .into_iter()
+            .map(|(run, at)| Round {
+                run: RunId(run),
+                at: Seq(at),
+            })
+            .collect();
+        for round in [(1, 1), (2, 1), (2, 2)] {
+            work.given.insert((RunId(round.0), round.1), GivenOf::Task);
+        }
+        work.records.finished.push(Finished {
+            run: RunId(1),
+            at: Seq(3),
+            writes: vec![Write {
+                block: "text".into(),
+                meaning_unchanged: false,
+                value: None,
+                empty: false,
+            }],
+            dealt_with: None,
+            waits_for: None,
+        });
+        work.contents.insert(("text".into(), Seq(3)), "Written.".into());
+        for (at, why) in [(4, Why::Owner), (8, Why::Compacted), (9, Why::Flagged), (10, Why::Lost)] {
+            work.sessions.push(work::Session {
+                at: Seq(at),
+                line: "main".to_string(),
+                why,
+            });
+        }
+        work
+    }
+
+    // A version written from outside the work is the run's where it is the question the run asked and the owner has
+    // not answered: the run of the flow `asking` whose agent asked a question has its version among what it wrote,
+    // though the engine wrote it. Fails where a run's writes are read from the versions its own runs wrote alone.
+    #[test]
+    fn a_question_a_run_asked_is_among_what_it_wrote() {
+        use decide::{Questioned, Started};
+
+        let flow = asking();
+        let mut work = Work::default();
+        work.moments.push(work::Moment {
+            from: Seq(0),
+            at: Time(1000),
+            launch: None,
+        });
+        work.records.started.push(Started {
+            run: RunId(1),
+            cell: "write".into(),
+            at: Seq(1),
+            because: Vec::new(),
+            basis: BTreeMap::new(),
+        });
+        work.records.questions.push(Questioned {
+            name: "name".to_string(),
+            cell: "write".into(),
+            run: RunId(1),
+            engine: false,
+            waits: true,
+            withdrawn: false,
+            at: Seq(2),
+        });
+        work.records.written.push(Written {
+            block: "write_questions".into(),
+            by: Outsider::Outside,
+            matters: true,
+            value: None,
+            empty: false,
+            said_to: None,
+            at: Seq(3),
+        });
+        (work.contents).insert(("write_questions".into(), Seq(3)), "Which name?".into());
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let kept = stored.kept(&flow, &on, &work);
+        let view = decide::view(&flow.flow, &work.records);
+        let judged = driver::judged::Judged::default();
+        let read = RunPage::in_work(kept, &view.blocks, RunId(1), &|_| Vec::new(), &judged)
+            .expect("the run is read")
+            .expect("the work has run 1");
+        let written: Vec<(&str, Vec<u64>)> = (read.blocks.iter())
+            .map(|block| (block.name.as_str(), block.versions.iter().map(|v| v.number).collect()))
+            .collect();
+        assert_eq!(written, [("write_questions", vec![1])]);
+    }
+
+    // A run is read by itself, whatever its age: its rounds in detail, each in the session its line was in as it began;
+    // the new sessions it began, a session with an id of its own given to the run whose round is the first of its line in
+    // it, one compacted or lost to the run whose round was the last to begin before it, and one whose first round has not
+    // begun to none; and the versions it wrote. A run the work has not is none. The cases are those the page numbered the sessions by. Fails
+    // where a session is given to the wrong run or to none, or a version the run wrote is left out.
+    #[test]
+    fn a_run_is_read_by_itself_with_the_sessions_it_began_and_what_it_wrote() {
+        let flow = flow();
+        let work = sessions_work();
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let kept = stored.kept(&flow, &on, &work);
+        let view = decide::view(&flow.flow, &work.records);
+        let judged = driver::judged::Judged::default();
+        let read = |run: u64| {
+            RunPage::in_work(kept, &view.blocks, RunId(run), &|_| Vec::new(), &judged).expect("the run is read")
+        };
+        let whys = |page: &RunPage| -> Vec<SessionWhy> {
+            (page.sessions.iter())
+                .map(|step| match step {
+                    Step::Session { why, .. } => why.clone(),
+                    other => panic!("{other:?} is no session"),
+                })
+                .collect()
+        };
+        let first = read(1).expect("the work has run 1");
+        assert!(whys(&first).is_empty());
+        let written: Vec<(&str, Vec<u64>)> = (first.blocks.iter())
+            .map(|block| (block.name.as_str(), block.versions.iter().map(|v| v.number).collect()))
+            .collect();
+        assert_eq!(written, [("text", vec![1])]);
+        let second = read(2).expect("the work has run 2");
+        assert_eq!(
+            whys(&second),
+            [SessionWhy::Owner, SessionWhy::Compacted, SessionWhy::Lost]
+        );
+        let numbers: Vec<Option<u32>> = (second.run.rounds.iter())
+            .map(|round| round.session.as_ref().map(|session| session.number))
+            .collect();
+        assert_eq!(numbers, [Some(1), Some(1)]);
+        assert!(second.blocks.is_empty());
+        assert_eq!(read(3), None);
+    }
+
     /// A work of the flow `asking` whose request the owner wrote at place 1, and then, `runs` times, `words` of the owner's
     /// words to `write` and a run of `write` that began and finished; with no run, `words` of the owner's words alone.
     fn wordy_work(runs: u64, words: u64) -> Work {
@@ -6724,8 +7016,7 @@ pub(crate) mod tests {
             }
         }
         for write in &written {
-            work.contents
-                .insert((write.block.clone(), write.at), "Words.".to_string());
+            work.contents.insert((write.block.clone(), write.at), "Words.".into());
         }
         work.records.written = written;
         work
@@ -8427,7 +8718,7 @@ pub(crate) mod tests {
             BTreeMap::from([(HaltId(1), first)]),
             "no try was given 3"
         );
-        work.results.insert(HaltId(1), "rows".to_string());
+        work.results.insert(HaltId(1), "rows".into());
         assert_eq!(sent_in(&work, &asked), BTreeMap::new(), "the work holds it");
     }
 
@@ -8452,12 +8743,12 @@ pub(crate) mod tests {
             at: Seq(at),
         };
         let mut written = vec![wrote("request", Outsider::Person, 1)];
-        work.contents.insert(("request".into(), Seq(1)), "Write.".to_string());
+        work.contents.insert(("request".into(), Seq(1)), "Write.".into());
         for n in 0..runs {
             let place = 2 + 3 * n;
             written.push(wrote("write_words", Outsider::Outside, place));
             work.contents
-                .insert(("write_words".into(), Seq(place)), format!("Words {n}."));
+                .insert(("write_words".into(), Seq(place)), format!("Words {n}.").into());
             let empty = n % 5 == 4;
             work.records.started.push(Started {
                 run: RunId(n + 1),
@@ -8479,7 +8770,8 @@ pub(crate) mod tests {
                 waits_for: None,
             });
             let answer = if empty { String::new() } else { format!("Answer {n}.") };
-            work.contents.insert(("write_words".into(), Seq(place + 2)), answer);
+            work.contents
+                .insert(("write_words".into(), Seq(place + 2)), answer.into());
         }
         work.records.written = written;
         work

@@ -586,7 +586,7 @@ fn what_the_driver_writes_as_the_owner_starts_a_work_is_the_flow_s_words() {
         .expect("the start is written")
         .at;
     assert_eq!(
-        kept.contents.get(&(start, at)).map(String::as_str),
+        kept.contents.get(&(start, at)).map(|c| &**c),
         Some("The owner started the work.")
     );
 }

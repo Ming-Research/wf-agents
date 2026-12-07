@@ -198,33 +198,6 @@ function runRow(
   };
 }
 
-/// The new sessions each run began, by the run's number. A session with an id of its own is begun by the run whose
-/// round is the first of its line in it, the line's sessions with ids of their own up to it numbering it; one begun
-/// again under its id, or compacted, by the run whose round of its line was under way as it was recorded, the latest to
-/// begin by then. A session whose first round has not begun is with no run yet.
-export function sessionsBegun(steps: Step[]): Map<number, SessionStep[]> {
-  const runs = steps.filter((s): s is Step & { kind: 'run' } => s.kind === 'run');
-  const rounds = runs.flatMap((run) => run.rounds.map((round) => ({ run: run.run, round })));
-  const begun = new Map<number, SessionStep[]>();
-  const counted = new Map<string, number>();
-  for (const step of steps) {
-    if (step.kind !== 'session') continue;
-    const onLine = rounds.filter((r) => r.round.session?.line === step.line);
-    let by: number | undefined;
-    if (step.why.kind === 'lost' || step.why.kind === 'compacted') {
-      by = onLine.filter((r) => r.round.began <= step.time).sort((a, b) => b.round.began - a.round.began)[0]?.run;
-    } else {
-      // default: the first session of a line is the first, number 1.
-      const number = (counted.get(step.line) ?? 0) + 1;
-      counted.set(step.line, number);
-      by = onLine.find((r) => r.round.session?.number === number)?.run;
-    }
-    // default: the first session a run begins has none before it.
-    if (by !== undefined) begun.set(by, [...(begun.get(by) ?? []), step]);
-  }
-  return begun;
-}
-
 /// How a run ended or stands, in the console's strip's states: it finished; it was abandoned, and its cell runs again;
 /// the work is stopped at its cell; a round of it runs, or it waits for a call or an act carried out for it; its next
 /// round is its last again, that round having failed or what it returned being sent back, as the engine says of its

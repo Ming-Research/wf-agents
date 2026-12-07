@@ -232,7 +232,7 @@ async fn entries_given(
     // The latest version of the block written before the round began, read through the index kept of the records.
     let latest = |block: &BlockId| {
         let at = decide::latest_version(&work.records, block, Some(began))?;
-        Some((at, work.contents.get(&(block.clone(), at))?.as_str()))
+        Some((at, &**work.contents.get(&(block.clone(), at))?))
     };
     let tree = (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(crate::tree::TREE));
     let commit = tree
@@ -271,7 +271,7 @@ fn results_given(
             .range((block.clone(), Seq(0))..=(block.clone(), Seq(u64::MAX)));
         for ((_, at), content) in versions {
             let (shorter, added) = words.given_marked(content);
-            if shorter != *content {
+            if *shorter != **content {
                 given.insert((block.clone(), *at), shorter);
                 marked.insert((block.clone(), *at), added);
             }
@@ -3050,7 +3050,7 @@ async fn look_at_the_expected(
     let latest =
         decide::latest_version(&kept.records, block, None).and_then(|at| kept.contents.get(&(block.clone(), at)));
     let says_another = match latest {
-        Some(latest) => *latest != looked.text,
+        Some(latest) => **latest != *looked.text,
         None => !looked.explained.is_empty(),
     };
     if says_another {
@@ -3128,11 +3128,13 @@ impl Unit {
 /// The rounds of the run before the one of this number that ran to an end of their own, newest first: those that
 /// failed for another cause than `kind`, or were cut off, passed over.
 fn ended_before(work: &Work, run: RunId, number: usize, kind: Failure) -> Option<(usize, &Back)> {
-    (1..number).rev().find_map(|k| match work.back.get(&(run, k)) {
-        Some(back @ Back::Failed { failure, .. }) if *failure == kind => Some((k, back)),
-        Some(Back::Failed { .. }) | None => None,
-        Some(back) => Some((k, back)),
-    })
+    (1..number)
+        .rev()
+        .find_map(|k| match work.back.get(&(run, k)).map(|back| &**back) {
+            Some(back @ Back::Failed { failure, .. }) if *failure == kind => Some((k, back)),
+            Some(Back::Failed { .. }) | None => None,
+            Some(back) => Some((k, back)),
+        })
 }
 
 /// Whether the round of the run before this one, passing over those that failed otherwise, failed of this kind.
@@ -3985,7 +3987,7 @@ mod tests {
                 },
                 None => Back::HandedIn(Vec::new()),
             };
-            work.back.insert((run, k + 1), back);
+            work.back.insert((run, k + 1), back.into());
         }
         // The round the questions are about, under way.
         work.records.rounds.push(Began { run, at: Seq(1000) });
@@ -4118,9 +4120,10 @@ mod tests {
         );
         let mut work = Work::default();
         for (at, content) in [(5, &whole_long), (9, &whole_short)] {
-            work.contents.insert(("check".into(), Seq(at)), content.clone());
+            work.contents.insert(("check".into(), Seq(at)), content.as_str().into());
         }
-        work.contents.insert(("plan_agent".into(), Seq(6)), long.clone());
+        work.contents
+            .insert(("plan_agent".into(), Seq(6)), long.as_str().into());
         let cell = |id: &str| {
             flow.cells
                 .iter()
@@ -4167,7 +4170,7 @@ mod tests {
             );
         }
         // The records hold every version as it was written.
-        assert_eq!(work.contents[&("check".into(), Seq(5))], whole_long);
+        assert_eq!(*work.contents[&("check".into(), Seq(5))], *whole_long);
     }
 
     /// The repository's own declaration, `wf-agents.toml` at its root, read as the engine reads a project's.
@@ -4606,7 +4609,7 @@ mod tests {
         let block = BlockId::from("expected_files");
         for (n, text) in versions.iter().enumerate() {
             let at = Seq(n as u64 + 1);
-            work.contents.insert((block.clone(), at), text.to_string());
+            work.contents.insert((block.clone(), at), (*text).into());
             work.records.written.push(Written {
                 block: block.clone(),
                 by: Outsider::Outside,
@@ -4632,7 +4635,8 @@ mod tests {
                     seen: Vec::new(),
                     protected: Default::default(),
                     expected: came.expected.clone(),
-                },
+                }
+                .into(),
             );
         }
         work

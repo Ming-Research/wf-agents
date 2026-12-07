@@ -26,6 +26,8 @@
 //   something, the latest numbered below `before`, ten or `count`, with how many come before them (`VersionsPart`).
 // - `GET  /api/v1/works/{work}/words/{block}[?before=…][&count=…]`: a page of a cell's words, its latest messages among
 //   the versions numbered below `before`, at most `count` of them, each with what it holds (`WordsPart`).
+// - `GET  /api/v1/works/{work}/runs/{run}`: one run in full, whatever its age: the run with its rounds in detail, the
+//   new sessions it began and the versions it wrote (`RunPage`).
 // - `GET  /api/v1/works/{work}/runs/{run}/rounds/{number}`: one round in full (`RoundPage`).
 // - `GET  /api/v1/works/{work}/runs/{run}/rounds/{number}/told`: what the round was told and what came back of it, as
 //   its carrier kept them (`ToldPage`); no try where it kept nothing.
@@ -1217,6 +1219,14 @@ export interface HaltPage {
   result: string | null;
 }
 
+/// One run in full, as the Step tab draws it: the run with its rounds in detail; each new session it began, in the order
+/// they were recorded; and each block it wrote, with the versions of it the run wrote, in the order written.
+export interface RunPage {
+  run: Run;
+  sessions: (Step & { kind: 'session' })[];
+  blocks: { name: string; versions: Version[] }[];
+}
+
 /// One round in full: the results it was given, and the content of each block it handed in.
 export interface RoundPage {
   run: number;
@@ -1592,6 +1602,7 @@ export const loadWords = (work: number, block: string, asked: WordsAsked = {}) =
 };
 export const loadVersion = (work: number, block: string, version: number) =>
   read<VersionPage>(`/api/v1/works/${work}/versions/${encodeURIComponent(block)}/${version}`);
+export const loadRun = (work: number, run: number) => read<RunPage>(`/api/v1/works/${work}/runs/${run}`);
 export const loadRound = (work: number, run: number, round: number) =>
   read<RoundPage>(`/api/v1/works/${work}/runs/${run}/rounds/${round}`);
 export const loadTold = (work: number, run: number, round: number) =>

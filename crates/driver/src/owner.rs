@@ -535,7 +535,8 @@ mod tests {
                 seen: Vec::new(),
                 protected: Default::default(),
                 expected: Default::default(),
-            },
+            }
+            .into(),
         );
         for (i, (name, waits)) in asked.iter().enumerate() {
             work.records.questions.push(Questioned {

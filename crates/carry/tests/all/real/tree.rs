@@ -224,7 +224,7 @@ async fn a_line_naming_no_entry_is_sent_back_and_a_reader_is_given_each_entry_na
     let block = decide::BlockId::from("entries");
     let versions = decide::versions(&kept.records).remove(&block).unwrap_or_default();
     let names: Vec<&str> = (versions.iter())
-        .map(|v| kept.contents[&(block.clone(), v.at)].as_str())
+        .map(|v| &*kept.contents[&(block.clone(), v.at)])
         .collect();
     assert_eq!(
         names,

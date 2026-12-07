@@ -150,7 +150,7 @@ mod tests {
             });
         }
         for (halt, result) in held {
-            work.results.insert(HaltId(*halt), result.to_string());
+            work.results.insert(HaltId(*halt), (*result).into());
         }
         work
     }
@@ -215,7 +215,7 @@ mod tests {
         }
         assert!(asked.waits_for_answer(HaltId(3)), "a call with no result waits");
         assert!(asked.waits_for_answer(HaltId(1)), "an open run lacks its text");
-        asked.results.insert(HaltId(1), "rows".to_string());
+        asked.results.insert(HaltId(1), "rows".into());
         assert!(!asked.waits_for_answer(HaltId(1)), "its text is held");
         asked.results.remove(&HaltId(1));
         asked.records.abandoned.push(decide::Abandoned {

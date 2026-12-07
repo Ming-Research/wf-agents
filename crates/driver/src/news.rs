@@ -1026,7 +1026,7 @@ mod tests {
             ("notes", 9, "Written."),
         ] {
             work.contents
-                .insert((BlockId::from(name), Seq(at)), content.to_string());
+                .insert((BlockId::from(name), Seq(at)), content.to_string().into());
         }
         let kept = |work: &Work| -> News {
             let kept = Kept {
@@ -1100,7 +1100,7 @@ mod tests {
             ("notes", 9, "Written."),
         ] {
             work.contents
-                .insert((BlockId::from(name), Seq(at)), content.to_string());
+                .insert((BlockId::from(name), Seq(at)), content.to_string().into());
         }
         let news_on = |on: &crate::On| -> News {
             let kept = Kept {
@@ -1181,7 +1181,7 @@ mod tests {
         run(&mut work, "write_words", 7, false);
         for (at, content) in [(5, "An agent:\n\nIt is done."), (7, "An agent:\n\n")] {
             work.contents
-                .insert((BlockId::from("write_words"), Seq(at)), content.to_string());
+                .insert((BlockId::from("write_words"), Seq(at)), content.to_string().into());
         }
         // The cell the words are said to began a run from them, on the version it was on then.
         began(&mut work, 4, "write", "write_words", Some(3));

@@ -340,7 +340,7 @@ fn begun_since(work: &Work, line: &str, run: RunId, number: usize) -> bool {
 #[cfg(test)]
 pub(crate) fn tried_anew_read(line_of: &dyn Fn(&CellId) -> Option<String>, work: &Work, line: &str) -> Option<Why> {
     (work.back.iter()).find_map(|(&(run, number), back)| {
-        let why = match back {
+        let why = match &**back {
             Back::Failed {
                 failure: Failure::Flagged,
                 ..

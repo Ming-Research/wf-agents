@@ -29,7 +29,7 @@ import type {
 import { type Recorded, recordPartOf } from '../works/record';
 import type { Watch } from '../api';
 import { stateKeyOf } from '../testing';
-import { versionsPartOf, wordsPartOf } from '../works/pages';
+import { runPageOf, versionsPartOf, wordsPartOf } from '../works/pages';
 import type { Source } from '../works/source';
 
 const MINUTE = 60_000;
@@ -88,12 +88,16 @@ export const CONTENTS: Record<string, string> = {
   'p1_words/2': `An agent:\n\n${P1_REPLIED}`,
 };
 
-/// The pages of a block's versions and of a cell's words of this work's page, as the engine would give them, with the
-/// contents kept here or those given, each by its block and number as `CONTENTS` keeps them.
+/// The pages of a block's versions, of a cell's words and of one run of this work's page, as the engine would give them,
+/// with the contents kept here or those given, each by its block and number as `CONTENTS` keeps them.
 export function pagesOf(
   page: WorkPage,
   contents: Record<string, string> = CONTENTS,
-): { loadVersions: NonNullable<Source['loadVersions']>; loadWords: NonNullable<Source['loadWords']> } {
+): {
+  loadVersions: NonNullable<Source['loadVersions']>;
+  loadWords: NonNullable<Source['loadWords']>;
+  loadRun: NonNullable<Source['loadRun']>;
+} {
   // default: a block the page does not hold has no version.
   const versions = (block: string) => page.blocks.find((b) => b.name === block)?.versions ?? [];
   return {
@@ -101,6 +105,7 @@ export function pagesOf(
     loadWords: (_work, block, asked) =>
       // default: a version the fixtures keep no content of holds nothing.
       Promise.resolve(wordsPartOf(versions(block), (n) => contents[`${block}/${n}`] ?? '', asked)),
+    loadRun: (_work, run) => Promise.resolve(runPageOf(page, run)),
   };
 }
 
