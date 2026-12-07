@@ -22,6 +22,7 @@ mod nightly;
 mod observations;
 mod only_added;
 mod opening;
+mod parts;
 mod remarks;
 mod results_kept;
 mod round_trip;

@@ -69,6 +69,10 @@ impl Storage for Unreadable {
         self.store.works()
     }
 
+    fn part(&self, work: WorkNumber, from: decide::Seq, to: decide::Seq) -> Result<Work, Fault> {
+        self.store.part(work, from, to)
+    }
+
     fn load(&self, work: WorkNumber) -> Result<Work, Fault> {
         let mut loaded = self.store.load(work)?;
         if work == WorkNumber(2) {

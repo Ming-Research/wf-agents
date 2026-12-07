@@ -563,6 +563,16 @@ pub trait Storage {
     /// Everything kept of the work.
     fn load(&self, work: WorkNumber) -> Result<Work, Fault>;
 
+    /// What is kept of the work at the places from `from` up to `to`, not including it: for whoever holds only a part of
+    /// a work, to read what lies before it. Each entry of every list at those places, with what belongs to it: the
+    /// content of each version written there, the writes of each run that finished there and the observations it kept,
+    /// the basis of each run that started there, and the moments and the messages of the item's talk there. What the
+    /// work keeps by a run and a round, what each round was given, came back with and took, comes whole for each run
+    /// with a round that began or ended there; what it keeps by a call, each call and its result, for each call made
+    /// there. Parts read one after another so make up the work read whole, but that a run whose rounds lie in several
+    /// comes with each. What is read grows with the places asked for, not with the work.
+    fn part(&self, work: WorkNumber, from: Seq, to: Seq) -> Result<Work, Fault>;
+
     /// Keeps what the work has that the store does not hold yet, in one transaction: each observation its runs kept is
     /// numbered then, as the installation's, and where it was cancelled or reopened, the main dependencies as that
     /// leaves them. The given work only adds to what the store holds of it: what comes after where each of its tables
@@ -1050,6 +1060,11 @@ impl Storage for Store {
     fn load(&self, work: WorkNumber) -> Result<Work, Fault> {
         items::known(&self.db, work)?;
         tables::load(&self.db, work)
+    }
+
+    fn part(&self, work: WorkNumber, from: Seq, to: Seq) -> Result<Work, Fault> {
+        items::known(&self.db, work)?;
+        tables::part(&self.db, work, from, to)
     }
 
     fn results_not_kept(&self) -> &BTreeSet<String> {

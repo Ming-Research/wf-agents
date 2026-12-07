@@ -95,6 +95,10 @@ impl Storage for Failing {
         self.store.works()
     }
 
+    fn part(&self, work: WorkNumber, from: decide::Seq, to: decide::Seq) -> Result<Work, store::Fault> {
+        self.store.part(work, from, to)
+    }
+
     fn load(&self, work: WorkNumber) -> Result<Work, store::Fault> {
         let mut loaded = self.store.load(work)?;
         if *self.untimed.lock().unwrap() == Some(work) {

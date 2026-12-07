@@ -222,6 +222,88 @@ fn saving_the_next_call_reads_as_much_of_a_work_of_ten_thousand_entries_as_of_on
     );
 }
 
+// What a read of a part of a work by places reads of what the store holds of it is at those places: each read
+// searches an index, by the work and a place, or by what a run or a call is kept by, and none visits the rows of the
+// work alone. Fails where a read of a part scans a table or the rows of the work, or where an index it needs is missing.
+// Milliseconds, in memory.
+#[test]
+fn a_part_by_places_reads_by_a_search_of_an_index() {
+    let mut store = Store::in_memory().expect("the store opens");
+    let (_, work) = (store.add(&item("one"), "a flow", Time(1), &Work::default(), Dependents::default()))
+        .expect("the item is added");
+    TAKEN.with(|taken| taken.borrow_mut().clear());
+    store.part(work, Seq(1), Seq(10)).expect("the part is read");
+    let reads = reads_taken();
+    assert!(reads.len() > 50, "every table is read: {reads:?}");
+    for sql in &reads {
+        let steps = plan(&store, sql);
+        let searched = |(step, _): &(String, bool)| {
+            step.starts_with("SEARCH ")
+                || step.contains("LIST SUBQUERY")
+                || step.starts_with("COMPOUND QUERY")
+                || step.starts_with("LEFT-MOST SUBQUERY")
+                || step.starts_with("UNION ")
+                // A sort of the rows after the first terms of the order, which the index gives: those of one entry.
+                || step.starts_with("USE TEMP B-TREE FOR LAST")
+                || step.starts_with("USE TEMP B-TREE FOR RIGHT PART")
+                || step.starts_with("USE TEMP B-TREE FOR ORDER BY")
+        };
+        assert!(steps.iter().all(searched), "{sql} searches an index alone: {steps:?}");
+        let whole =
+            |(step, within): &(String, bool)| !within && (step.ends_with("(work=?)") || step.ends_with("(item=?)"));
+        assert!(
+            !steps.iter().any(whole),
+            "{sql} searches more than the rows at the places: {steps:?}"
+        );
+    }
+}
+
+/// The steps SQLite ran for the reads of a part of a work of this many calls: the part of the places of its last four
+/// calls, read once to set its reads aside and once more to count them.
+fn steps_of_a_part(calls: u64) -> i64 {
+    let mut store = Store::in_memory().expect("the store opens");
+    let added = store.add(
+        &item("grown"),
+        "a flow",
+        Time(1),
+        &Work::default(),
+        Dependents::default(),
+    );
+    let (_, number): (_, WorkNumber) = added.expect("the item is added");
+    let work = grown(calls);
+    store.save(number, &work).expect("the work is saved");
+    let (from, to) = (Seq(2 + 2 * (calls - 4)), Seq(2 + 2 * calls));
+    TAKEN.with(|taken| taken.borrow_mut().clear());
+    store.part(number, from, to).expect("the part is read");
+    let reads = reads_taken();
+    steps_of(&store, &reads);
+    let part = store.part(number, from, to).expect("the part is read again");
+    assert_eq!(
+        (
+            part.records.halted.len(),
+            part.records.written.len(),
+            part.results.len()
+        ),
+        (4, 4, 4),
+        "the last four calls, their results and the versions beside them"
+    );
+    steps_of(&store, &reads)
+}
+
+// Reading a part of a work by places reads as many rows of the store for a work of 50 entries as for one of 1,500:
+// what a part reads grows with the places asked for, not with the work. The rows are counted as the steps SQLite's
+// machine ran for the part's reads. Fails where a read of a part visits rows of the work outside its places. A tenth of
+// a second, in memory: the larger work is saved first whole.
+#[test]
+fn a_part_reads_as_much_of_a_work_of_fifteen_hundred_entries_as_of_one_of_fifty() {
+    let (few, many) = (steps_of_a_part(10), steps_of_a_part(300));
+    assert!(few > 0, "the reads of a part are counted");
+    assert_eq!(
+        few, many,
+        "the steps of a part's reads of a work of 50 entries and of one of 1,500"
+    );
+}
+
 /// Adds an item of this title, depending on nothing, with its work.
 fn add(store: &mut Store, title: &str) -> Result<(), Fault> {
     let added = store.add(&item(title), "a flow", Time(1), &Work::default(), Dependents::default());

@@ -36,6 +36,11 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     read(db, work, Part::Whole)
 }
 
+/// What is kept of the work at the places from `from` up to `to`, not including it ([`Part::Places`]).
+pub(crate) fn part(db: &Connection, work: WorkNumber, from: Seq, to: Seq) -> Result<Work, Fault> {
+    read(db, work, Part::Places { from, to })
+}
+
 /// Which rows of a work a read takes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
@@ -46,29 +51,81 @@ enum Part {
     /// another table, those of that table's row where it ends. Each is found by a search of an index, so that what is
     /// read does not grow with the work.
     Ends,
+    /// The rows at the places from `from` up to `to`, not including it, each table's as its [`Placed`] says: of a table
+    /// kept by place, its rows at those places; of the rows that belong to a row of another table, those of its rows
+    /// at those places; of a map kept by a round, the rows of each run with a round that began or ended there; of a map
+    /// kept by a call, the rows of the calls made there. Each is found by a search of an index by place, so that what is
+    /// read grows with the places asked for, not with the work.
+    Places { from: Seq, to: Seq },
 }
 
 impl Part {
     /// The query of the rows of this part: the query of the whole, or that query also asking, after its first
-    /// condition, which is on the work (`?1`), for the rows where the table ends.
+    /// condition, which is on the work (`?1`), for the rows where the table ends, or for those at the places asked for
+    /// (`?2` up to `?3`).
     fn of(self, query: &str, end: End) -> String {
         match self {
             Part::Whole => query.to_string(),
             Part::Ends => query.replacen("?1", &format!("?1 AND {}", end.condition()), 1),
+            Part::Places { .. } => query.replacen("?1", &format!("?1 AND {}", end.places()), 1),
+        }
+    }
+
+    /// What the query of this part is bound to: the work's number, and for a part by place, where it begins and where
+    /// it ends.
+    fn values(self, work: u64) -> Vec<u64> {
+        match self {
+            Part::Whole | Part::Ends => vec![work],
+            Part::Places { from, to } => vec![work, from.0, to.0],
         }
     }
 }
 
-/// Where the rows of a table of a work end, as a read of [`Part::Ends`] takes them.
+/// Where the rows of a table of a work lie by place, as a read of [`Part::Places`] takes them.
+#[derive(Clone, Copy)]
+enum Placed {
+    /// The row's own column of this name holds its place.
+    Own(&'static str),
+    /// The row belongs to the row of `table` it names by `column`, placed by its own `at`.
+    Of { column: &'static str, table: &'static str },
+    /// The row is kept by a run and a round: it lies wherever a round of its run began or ended.
+    Round,
+    /// The row is kept by a call: it lies where the call was made.
+    Call,
+}
+
+impl Placed {
+    /// The condition of a query that takes the rows at the places `?2` up to `?3`, of the work `?1`, each found by a
+    /// search of an index by place.
+    fn condition(self) -> String {
+        let at = "at >= ?2 AND at < ?3";
+        match self {
+            Placed::Own(column) => format!("{column} >= ?2 AND {column} < ?3"),
+            Placed::Of { column, table } => {
+                format!("{column} IN (SELECT {column} FROM {table} WHERE work = ?1 AND {at})")
+            }
+            Placed::Round => format!(
+                "run IN (SELECT run FROM rounds WHERE work = ?1 AND {at} \
+                 UNION SELECT run FROM returned WHERE work = ?1 AND {at})"
+            ),
+            Placed::Call => format!("halt IN (SELECT halt FROM halted WHERE work = ?1 AND {at})"),
+        }
+    }
+}
+
+/// Where the rows of a table of a work end, as a read of [`Part::Ends`] takes them, and where they lie by place, as a
+/// read of [`Part::Places`] takes them.
 #[derive(Clone, Copy)]
 enum End {
-    /// The rows whose `column` holds what that column holds in the row of `table` with the latest value of `by`.
+    /// The rows whose `column` holds what that column holds in the row of `table` with the latest value of `by`; lying
+    /// by place as `placed` says.
     Row {
         column: &'static str,
         table: &'static str,
         by: &'static str,
+        placed: Placed,
     },
-    /// The latest message of the talk of the work's item.
+    /// The latest message of the talk of the work's item; its messages lie by their places in the work.
     Talk,
 }
 
@@ -79,15 +136,17 @@ impl End {
             column: "at",
             table,
             by: "at",
+            placed: Placed::Own("at"),
         }
     }
 
-    /// The row of the latest value of this column of the table.
+    /// The row of the latest value of this column of the table, which holds the row's place.
     fn latest(table: &'static str, column: &'static str) -> End {
         End::Row {
             column,
             table,
             by: column,
+            placed: Placed::Own(column),
         }
     }
 
@@ -97,6 +156,35 @@ impl End {
             column,
             table,
             by: "at",
+            placed: Placed::Of { column, table },
+        }
+    }
+
+    /// The row kept last of a map the table keeps by a run and a round, in the order its keys came.
+    fn by_round(table: &'static str) -> End {
+        End::Row {
+            column: "rowid",
+            table,
+            by: "rowid",
+            placed: Placed::Round,
+        }
+    }
+
+    /// The row kept last of a map the table keeps by a call, in the order its keys came.
+    fn by_call(table: &'static str) -> End {
+        End::Row {
+            column: "rowid",
+            table,
+            by: "rowid",
+            placed: Placed::Call,
+        }
+    }
+
+    /// The condition of a query that takes the rows at the places `?2` up to `?3` ([`Placed`]).
+    fn places(self) -> String {
+        match self {
+            End::Row { placed, .. } => placed.condition(),
+            End::Talk => "t.place >= ?2 AND t.place < ?3".to_string(),
         }
     }
 
@@ -104,7 +192,7 @@ impl End {
     /// index of the table that orders the work's rows by `by`, as one row.
     fn condition(self) -> String {
         match self {
-            End::Row { column, table, by } => {
+            End::Row { column, table, by, .. } => {
                 format!("{column} = (SELECT {column} FROM {table} WHERE work = ?1 ORDER BY {by} DESC LIMIT 1)")
             }
             End::Talk => {
@@ -116,7 +204,7 @@ impl End {
 
 /// What the store keeps of the work, as the part says: the whole, or where each of its tables ends.
 fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
-    let w = work.0;
+    let values = part.values(work.0);
     let mut out = Work::default();
     let r = &mut out.records;
 
@@ -127,7 +215,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT run, block, version FROM basis WHERE work = ?1",
             End::of("run", "started"),
         ),
-        w,
+        &values,
         |row| {
             Ok((
                 RunId(row.get(0)?),
@@ -144,7 +232,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, run, cell, because FROM started WHERE work = ?1 ORDER BY at",
             End::at("started"),
         ),
-        w,
+        &values,
         |row| {
             Ok((
                 Seq(row.get(0)?),
@@ -171,7 +259,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, run FROM rounds WHERE work = ?1 ORDER BY at",
             End::at("rounds"),
         ),
-        w,
+        &values,
         |row| {
             Ok(Round {
                 at: Seq(row.get(0)?),
@@ -185,7 +273,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, run, calls_allowed, calls_samples, calls_whole_flow FROM returned WHERE work = ?1 ORDER BY at",
             End::at("returned"),
         ),
-        w,
+        &values,
         |row| {
             let allowed: Option<u32> = row.get(2)?;
             let samples: Option<u32> = row.get(3)?;
@@ -212,7 +300,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, halt, run, who FROM halted WHERE work = ?1 ORDER BY at",
             End::at("halted"),
         ),
-        w,
+        &values,
         |row| {
             Ok((
                 Seq(row.get(0)?),
@@ -235,7 +323,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     r.done = rows(
         db,
         &part.of("SELECT at, halt FROM done WHERE work = ?1 ORDER BY at", End::at("done")),
-        w,
+        &values,
         |row| {
             Ok(Done {
                 at: Seq(row.get(0)?),
@@ -250,7 +338,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, halt, wait, obstacle FROM held WHERE work = ?1 ORDER BY at",
             End::at("held"),
         ),
-        w,
+        &values,
         |row| {
             Ok((
                 Seq(row.get(0)?),
@@ -277,7 +365,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT run, block, matters, value, empty FROM writes WHERE work = ?1 ORDER BY run, n",
             End::of("run", "finished"),
         ),
-        w,
+        &values,
         |row| {
             let write = Write {
                 block: BlockId(row.get(1)?),
@@ -296,7 +384,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, run, dealt_with, waits_for FROM finished WHERE work = ?1 ORDER BY at",
             End::at("finished"),
         ),
-        w,
+        &values,
         |row| {
             Ok((
                 Seq(row.get(0)?),
@@ -325,7 +413,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, run FROM abandoned WHERE work = ?1 ORDER BY at",
             End::at("abandoned"),
         ),
-        w,
+        &values,
         |row| {
             Ok(Abandoned {
                 at: Seq(row.get(0)?),
@@ -340,7 +428,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, run, block, version FROM put_in WHERE work = ?1 ORDER BY at",
             End::at("put_in"),
         ),
-        w,
+        &values,
         |row| {
             Ok(PutIn {
                 at: Seq(row.get(0)?),
@@ -357,7 +445,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, run, block, version FROM hurried WHERE work = ?1 ORDER BY at",
             End::at("hurried"),
         ),
-        w,
+        &values,
         |row| {
             Ok(Hurried {
                 at: Seq(row.get(0)?),
@@ -374,7 +462,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, block, writer, matters, value, said_to, empty FROM written WHERE work = ?1 ORDER BY at",
             End::at("written"),
         ),
-        w,
+        &values,
         |row| {
             Ok((
                 Seq(row.get(0)?),
@@ -405,7 +493,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, name, cell, run, engine, waits, withdrawn FROM questions WHERE work = ?1 ORDER BY at",
             End::at("questions"),
         ),
-        w,
+        &values,
         |row| {
             Ok(Questioned {
                 at: Seq(row.get(0)?),
@@ -424,7 +512,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, question, version, option, why FROM answers WHERE work = ?1 ORDER BY at",
             End::at("answers"),
         ),
-        w,
+        &values,
         |row| {
             Ok(Answered {
                 at: Seq(row.get(0)?),
@@ -442,7 +530,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, cell FROM let_go WHERE work = ?1 ORDER BY at",
             End::at("let_go"),
         ),
-        w,
+        &values,
         |row| {
             Ok(LetGo {
                 at: Seq(row.get(0)?),
@@ -456,7 +544,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, followed, cause, why, baseline FROM follows WHERE work = ?1 ORDER BY at",
             End::at("follows"),
         ),
-        w,
+        &values,
         |row| {
             Ok((
                 Seq(row.get(0)?),
@@ -493,7 +581,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, upto, reaches FROM clears WHERE work = ?1 ORDER BY at",
             End::at("clears"),
         ),
-        w,
+        &values,
         |row| Ok((Seq(row.get(0)?), Seq(row.get(1)?), row.get::<_, String>(2)?)),
     )?;
     for (at, upto, reach) in clears {
@@ -518,7 +606,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, kind, block, reply_at, talk, read FROM read_marks WHERE work = ?1 ORDER BY at",
             End::at("read_marks"),
         ),
-        w,
+        &values,
         |row| {
             Ok((
                 Seq(row.get(0)?),
@@ -552,7 +640,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, paused, pauser, why, batch FROM pauses WHERE work = ?1 ORDER BY at",
             End::at("pauses"),
         ),
-        w,
+        &values,
         |row| {
             Ok((
                 Seq(row.get(0)?),
@@ -569,7 +657,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, item FROM pause_waits WHERE work = ?1 ORDER BY at, item",
             End::at("pauses"),
         ),
-        w,
+        &values,
         |row| Ok((Seq(row.get(0)?), row.get::<_, u64>(1)?)),
     )?;
     for (at, paused, pauser, why, batch) in pauses {
@@ -591,7 +679,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, why FROM cancelled WHERE work = ?1 ORDER BY at",
             End::at("cancelled"),
         ),
-        w,
+        &values,
         |row| Ok((Seq(row.get(0)?), row.get::<_, Option<String>>(1)?)),
     )?;
     for (at, why) in cancels {
@@ -606,7 +694,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, pull, why FROM merged_outside WHERE work = ?1 ORDER BY at",
             End::at("merged_outside"),
         ),
-        w,
+        &values,
         |row| {
             Ok(OutsideMerge {
                 at: Seq(row.get(0)?),
@@ -621,7 +709,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, why FROM reopened WHERE work = ?1 ORDER BY at",
             End::at("reopened"),
         ),
-        w,
+        &values,
         |row| Ok((Seq(row.get(0)?), row.get::<_, String>(1)?)),
     )?;
     for (at, why) in reopens {
@@ -634,7 +722,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at FROM released WHERE work = ?1 ORDER BY at",
             End::at("released"),
         ),
-        w,
+        &values,
         |row| Ok(Seq(row.get(0)?)),
     )?;
 
@@ -644,7 +732,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT block, version, content FROM contents WHERE work = ?1",
             End::latest("contents", "version"),
         ),
-        w,
+        &values,
         |row| Ok(((BlockId(row.get(0)?), Seq(row.get(1)?)), row.get(2)?)),
     )?
     .into_iter()
@@ -656,9 +744,9 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         &part.of(
             "SELECT run, round, given FROM given WHERE work = ?1 ORDER BY rowid",
-            End::latest("given", "rowid"),
+            End::by_round("given"),
         ),
-        w,
+        &values,
         |row| Ok(((RunId(row.get(0)?), row.get(1)?), row.get::<_, String>(2)?)),
     )? {
         out.given.insert(round, parse("given", &given)?);
@@ -669,7 +757,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, run, round, attempt, filled FROM filled WHERE work = ?1 ORDER BY at",
             End::at("filled"),
         ),
-        w,
+        &values,
         |row| {
             Ok((
                 Seq(row.get(0)?),
@@ -693,9 +781,9 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         &part.of(
             "SELECT run, round, back FROM back WHERE work = ?1 ORDER BY rowid",
-            End::latest("back", "rowid"),
+            End::by_round("back"),
         ),
-        w,
+        &values,
         |row| Ok(((RunId(row.get(0)?), row.get(1)?), row.get::<_, String>(2)?)),
     )? {
         out.back.insert(round, Arc::new(parse::<work::Back>("back", &back)?));
@@ -706,7 +794,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, question FROM asked_at_finish WHERE work = ?1",
             End::at("asked_at_finish"),
         ),
-        w,
+        &values,
         |row| Ok((Seq(row.get(0)?), row.get::<_, String>(1)?)),
     )? {
         out.asked_at_finish.insert(at, parse("asked_at_finish", &question)?);
@@ -716,9 +804,9 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         &part.of(
             "SELECT halt, what FROM halts WHERE work = ?1 ORDER BY rowid",
-            End::latest("halts", "rowid"),
+            End::by_call("halts"),
         ),
-        w,
+        &values,
         |row| Ok((HaltId(row.get(0)?), row.get::<_, String>(1)?)),
     )? {
         out.halts.insert(call, parse("halts", &what)?);
@@ -727,9 +815,9 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         &part.of(
             "SELECT halt, result FROM results WHERE work = ?1 ORDER BY rowid",
-            End::latest("results", "rowid"),
+            End::by_call("results"),
         ),
-        w,
+        &values,
         |row| Ok((HaltId(row.get(0)?), row.get(1)?)),
     )?
     .into_iter()
@@ -740,7 +828,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, halt FROM made_again WHERE work = ?1 ORDER BY at",
             End::at("made_again"),
         ),
-        w,
+        &values,
         |row| {
             Ok(MadeAgain {
                 at: Seq(row.get(0)?),
@@ -757,9 +845,9 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 took_columns!(),
                 ", context_tokens, compactions FROM spent WHERE work = ?1 ORDER BY rowid"
             ),
-            End::latest("spent", "rowid"),
+            End::by_round("spent"),
         ),
-        w,
+        &values,
         |row| {
             let spent = Spent {
                 took: took_at(row, 2)?,
@@ -778,7 +866,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, line, why FROM sessions WHERE work = ?1 ORDER BY at",
             End::at("sessions"),
         ),
-        w,
+        &values,
         |row| Ok((Seq(row.get(0)?), row.get::<_, String>(1)?, row.get::<_, String>(2)?)),
     )?
     .into_iter()
@@ -797,7 +885,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
              WHERE work = ?1 ORDER BY at",
             End::at("ran"),
         ),
-        w,
+        &values,
         |row| {
             Ok(Ran {
                 at: Seq(row.get(0)?),
@@ -823,7 +911,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
              compacted_first FROM measured WHERE work = ?1 ORDER BY at",
             End::at("measured"),
         ),
-        w,
+        &values,
         |row| {
             let measures = Measures {
                 input_tokens: row.get(4)?,
@@ -862,7 +950,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, run, round, attempt, id FROM said_sessions WHERE work = ?1 ORDER BY at",
             End::at("said_sessions"),
         ),
-        w,
+        &values,
         |row| {
             Ok(SaidSession {
                 at: Seq(row.get(0)?),
@@ -879,7 +967,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, of, processes FROM left_behind WHERE work = ?1 ORDER BY at",
             End::at("left_behind"),
         ),
-        w,
+        &values,
         |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?, row.get::<_, usize>(2)?)),
     )? {
         out.left_behind.push(LeftBehind {
@@ -898,7 +986,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             ),
             End::at("pinged"),
         ),
-        w,
+        &values,
         |row| {
             Ok(Pinged {
                 at: Seq(row.get(0)?),
@@ -919,7 +1007,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, run, round, n FROM fork_began WHERE work = ?1 ORDER BY at",
             End::at("fork_began"),
         ),
-        w,
+        &values,
         |row| {
             Ok(ForkBegan {
                 at: Seq(row.get(0)?),
@@ -935,7 +1023,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, run, round, head FROM began_on WHERE work = ?1 ORDER BY at",
             End::at("began_on"),
         ),
-        w,
+        &values,
         |row| {
             Ok(BeganOn {
                 at: Seq(row.get(0)?),
@@ -955,7 +1043,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             ),
             End::at("forked"),
         ),
-        w,
+        &values,
         |row| {
             Ok(Forked {
                 at: Seq(row.get(0)?),
@@ -971,7 +1059,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, checked, commit_id FROM merges WHERE work = ?1 ORDER BY at",
             End::at("merges"),
         ),
-        w,
+        &values,
         |row| {
             Ok(Merged {
                 at: Seq(row.get(0)?),
@@ -986,7 +1074,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, pull, checked FROM merge_sent WHERE work = ?1 ORDER BY at",
             End::at("merge_sent"),
         ),
-        w,
+        &values,
         |row| {
             Ok(MergeSent {
                 at: Seq(row.get(0)?),
@@ -1001,7 +1089,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, sent, landed FROM merge_settled WHERE work = ?1 ORDER BY at",
             End::at("merge_settled"),
         ),
-        w,
+        &values,
         |row| {
             Ok(MergeSettled {
                 at: Seq(row.get(0)?),
@@ -1016,7 +1104,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, number, url FROM pulls WHERE work = ?1 ORDER BY at",
             End::at("pulls"),
         ),
-        w,
+        &values,
         |row| {
             Ok(Pulled {
                 at: Seq(row.get(0)?),
@@ -1032,7 +1120,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
              picked_machine, picked_why, slice FROM timed WHERE work = ?1 ORDER BY at",
             End::at("timed"),
         ),
-        w,
+        &values,
         |row| {
             Ok((
                 Seq(row.get(0)?),
@@ -1057,7 +1145,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
              WHERE work = ?1 ORDER BY at, name",
             End::at("timed"),
         ),
-        w,
+        &values,
         |row| {
             Ok((
                 Seq(row.get(0)?),
@@ -1085,7 +1173,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
              WHERE t.work = ?1 ORDER BY t.at, n.unit, n.name",
             End::at("timed"),
         ),
-        w,
+        &values,
         |row| {
             Ok((
                 Seq(row.get(0)?),
@@ -1111,7 +1199,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
              WHERE r.work = ?1 ORDER BY r.at, t.command, t.step, t.unit, m.name",
             End::at("timed"),
         ),
-        w,
+        &values,
         |row| {
             Ok((
                 Seq(row.get(0)?),
@@ -1164,7 +1252,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, name, how, millis FROM short_tests WHERE work = ?1 ORDER BY at, n",
             End::at("short_of_time"),
         ),
-        w,
+        &values,
         |row| {
             Ok((
                 Seq(row.get(0)?),
@@ -1186,7 +1274,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, call, budget FROM short_of_time WHERE work = ?1 ORDER BY at",
             End::at("short_of_time"),
         ),
-        w,
+        &values,
         |row| {
             Ok(ShortOfTime {
                 at: Seq(row.get(0)?),
@@ -1206,7 +1294,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, version FROM on_flow WHERE work = ?1 ORDER BY at",
             End::at("on_flow"),
         ),
-        w,
+        &values,
         |row| {
             Ok(OnFlow {
                 at: Seq(row.get(0)?),
@@ -1220,7 +1308,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, stretches, turn, separated FROM kept_time WHERE work = ?1 ORDER BY at",
             End::at("kept_time"),
         ),
-        w,
+        &values,
         |row| {
             Ok((
                 Seq(row.get(0)?),
@@ -1245,7 +1333,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT place, time, launch FROM moments WHERE work = ?1 ORDER BY place",
             End::latest("moments", "place"),
         ),
-        w,
+        &values,
         |row| {
             Ok(Moment {
                 from: Seq(row.get(0)?),
@@ -1261,7 +1349,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT place, by, why FROM acted WHERE work = ?1 ORDER BY place",
             End::latest("acted", "place"),
         ),
-        w,
+        &values,
         |row| {
             Ok((
                 row.get::<_, u64>(0)?,
@@ -1287,7 +1375,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
              WHERE w.number = ?1 ORDER BY t.n",
             End::Talk,
         ),
-        w,
+        &values,
         |row| {
             Ok((
                 Seq(row.get(0)?),
@@ -1313,7 +1401,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             "SELECT at, question, version, text FROM remarks WHERE work = ?1 ORDER BY at",
             End::at("remarks"),
         ),
-        w,
+        &values,
         |row| {
             Ok(Remark {
                 at: Seq(row.get(0)?),
@@ -1328,9 +1416,17 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         &part.of(
             "SELECT run, round, n FROM observations WHERE work = ?1 ORDER BY number",
-            End::latest("observations", "number"),
+            End::Row {
+                column: "number",
+                table: "observations",
+                by: "number",
+                placed: Placed::Of {
+                    column: "run",
+                    table: "finished",
+                },
+            },
         ),
-        w,
+        &values,
         |row| {
             Ok(Observed {
                 run: RunId(row.get(0)?),
@@ -2107,15 +2203,15 @@ fn took_params(took: &Took) -> [&dyn ToSql; 6] {
     ]
 }
 
-/// The rows the query finds for the work, each as the closure reads it.
+/// The rows the query finds bound to these values, the work's number first, each as the closure reads it.
 fn rows<T>(
     db: &Connection,
     sql: &str,
-    work: u64,
+    values: &[u64],
     read: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
 ) -> Result<Vec<T>, Fault> {
     let mut query = cached(db, sql)?;
-    let rows = query.query_map([work], read)?;
+    let rows = query.query_map(params_from_iter(values), read)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
