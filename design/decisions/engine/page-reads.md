@@ -11,3 +11,7 @@ The engine keeps each item's summary and gives the page, on a cursor, only the i
 The engine looks at what a work changed once for each new record of the work, counts only what its branch committed since it left main, and lists files and diffs from the head that look read.
 - replaced: Looking again every 30 seconds while a round or a call was under way was on main; the owner changed it, because each look started git 5 times, about 10 a minute for each work under way, and the number need not be live (data: `research/works-changes-look-counted.md`).
 - replaced: Counting what the work's worktree holds uncommitted, files git does not track included, was on main; the owner changed it, because each look then read git's configuration and compared the worktree, and he reads only the numbers (data: `research/works-changes-look-counted.md`).
+
+### decision a-write-from-outside-a-work-is-no-step-of-its-history
+A work's history, as the engine gives it to the page and the command line, holds no write from outside the work as a step: such a write is a version of its block.
+- replaced: Every write of a block a step of the work's history, a write from outside the work too, was on main; the owner changed it, because nothing read those steps, and the work of a project's root would have them as most of its history.

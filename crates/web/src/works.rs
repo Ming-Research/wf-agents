@@ -1075,8 +1075,12 @@ pub struct WorkPage {
     pub cells: Vec<CellDetail>,
     /// Every block that has a version, by name, with its versions in the order they were written.
     pub blocks: Vec<Block>,
-    /// Everything that happened to the work, in the order it happened; a run stands where it started.
+    /// What happened to the work, in the order it happened, a run standing where it started: every step, or the part of
+    /// them a read asks for ([`Cut`]); a write from outside the work is no step, but a version of its block.
     pub steps: Vec<Step>,
+    /// What comes before the steps given, where they are a part and anything does.
+    #[serde(default)]
+    pub earlier: Option<Earlier>,
     /// Each question put to the owner, as it stands, in the order of their names.
     #[serde(default)]
     pub questions: Vec<QuestionPage>,
@@ -1084,6 +1088,44 @@ pub struct WorkPage {
     /// names of the lines, then about each question that stands, in the order of their names.
     #[serde(default)]
     pub speaking: Vec<Speaking>,
+}
+
+/// Which part of a work's history a read gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cut {
+    /// Every step, from the work's first.
+    Whole,
+    /// The latest [`STEPS`] steps, and each run still open from before them, at its place.
+    Latest,
+    /// The [`STEPS`] steps at places before this one.
+    Before(u64),
+}
+
+/// How many steps a part of a work's history holds, besides the runs still open that its latest part holds from before
+/// them: enough for the history to fill a screen, and more than the rounds a window shows first (not measured).
+pub const STEPS: usize = 50;
+
+/// What comes before a part of a work's history.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Earlier {
+    /// The place of the oldest of the part's [`STEPS`] steps, never of a run still open the latest part holds from
+    /// before them: the part before it is read before this place.
+    pub before: u64,
+    /// How many runs started before it, among them each run still open that the latest part holds from before it: what
+    /// was read of them is told apart by its place.
+    pub runs: u64,
+    /// How many new sessions of a line began before it.
+    pub sessions: u64,
+}
+
+/// A part of a work's history: its steps, in the order of their places, each run still open from before them first in
+/// the latest part; and what comes before it, where anything does.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepsPart {
+    pub steps: Vec<Step>,
+    pub earlier: Option<Earlier>,
 }
 
 /// What the owner's words said to a line, or about a question, would reach now, as the engine chooses it: the cell,
@@ -1362,6 +1404,9 @@ pub struct Input {
 #[serde(rename_all = "camelCase")]
 pub struct Block {
     pub name: String,
+    /// How many versions it has, those the page is not given among them.
+    #[serde(default)]
+    pub count: u64,
     pub versions: Vec<Version>,
 }
 
@@ -3776,9 +3821,20 @@ pub(crate) fn spent_beside_rounds(work: &work::Work, within: &dyn Fn(u64) -> boo
 }
 
 impl WorkPage {
-    /// The work of this number, as the driver holds it now, its rounds at these levels; none where the driver has no
-    /// such work.
+    /// The work of this number, as the driver holds it now, its rounds at these levels, with its whole history; none
+    /// where the driver has no such work.
     pub fn of(driver: &Driver, levels: &Levels, number: WorkNumber, now: Time) -> Result<Option<WorkPage>, Broken> {
+        WorkPage::cut(driver, levels, number, now, Cut::Whole)
+    }
+
+    /// [`WorkPage::of`], with the part of its history the cut asks for.
+    pub fn cut(
+        driver: &Driver,
+        levels: &Levels,
+        number: WorkNumber,
+        now: Time,
+        cut: Cut,
+    ) -> Result<Option<WorkPage>, Broken> {
         let Some(kept) = driver.work(number) else {
             return Ok(None);
         };
@@ -3817,9 +3873,10 @@ impl WorkPage {
                         taken: taken.contains(&(block.clone(), version.at)),
                     })
                 })
-                .collect::<Result<_, Broken>>()?;
+                .collect::<Result<Vec<Version>, Broken>>()?;
             blocks.push(Block {
                 name: block.to_string(),
+                count: versions.len() as u64,
                 versions,
             });
         }
@@ -3845,97 +3902,7 @@ impl WorkPage {
             .collect::<Result<_, Broken>>()?;
         let misses = driver.misses(number);
         let judged = driver.judged(Some(number), now);
-        let mut runs = runs(kept)?;
-        in_detail(kept, &mut runs, &misses, &judged)?;
-        let mut steps: Vec<Step> = runs.into_iter().map(Step::Run).collect();
-        for written in &work.records.written {
-            let version = (view.blocks.get(&written.block))
-                .and_then(|versions| versions.iter().find(|v| v.at == written.at))
-                .ok_or_else(|| {
-                    Broken(format!(
-                        "the write of {} at {} is no version",
-                        written.block, written.at.0
-                    ))
-                })?;
-            steps.push(Step::Wrote {
-                at: written.at.0,
-                time: time(work, written.at)?,
-                block: written.block.to_string(),
-                by: writer_of(kept, &written.block, version)?,
-                changed: version.meaning == Some(version.at),
-                value: written.value.clone(),
-                chars: chars(work, &written.block, written.at)?,
-                // What the engine wrote in the moment of a person's act is the engine's.
-                actor: actor_of(work, written.at).filter(|_| written.by == decide::Outsider::Person),
-                why: (work
-                    .acted_for(written.at)
-                    .filter(|_| written.by == decide::Outsider::Person))
-                .and_then(|acted| acted.why.clone()),
-            });
-        }
-        for let_go in &work.records.let_go {
-            steps.push(Step::LetGo {
-                at: let_go.at.0,
-                time: time(work, let_go.at)?,
-                cell: let_go.cell.to_string(),
-                actor: actor_of(work, let_go.at),
-            });
-        }
-        for pause in &work.records.pauses {
-            let (at, time) = (pause.at.0, time(work, pause.at)?);
-            steps.push(if pause.paused {
-                Step::Paused {
-                    at,
-                    time,
-                    by: Pauser::of(pause.by),
-                    why: pause.why.clone(),
-                    actor: actor_of(work, pause.at).filter(|_| pause.by == decide::Pauser::Person),
-                }
-            } else {
-                // A letting on has no reason among the records: one given is kept with who let the work on.
-                let acted = work.acted_for(pause.at).filter(|_| pause.by == decide::Pauser::Person);
-                Step::Resumed {
-                    at,
-                    time,
-                    actor: acted.map(|acted| acted.by.clone()),
-                    why: acted.and_then(|acted| acted.why.clone()),
-                }
-            });
-        }
-        for at in &work.records.cancels {
-            steps.push(Step::Cancelled {
-                at: at.0,
-                time: time(work, *at)?,
-                why: work.why_cancelled.get(at).cloned(),
-                actor: actor_of(work, *at),
-            });
-        }
-        for merge in &work.records.outside_merges {
-            steps.push(Step::MergedOutside {
-                at: merge.at.0,
-                time: time(work, merge.at)?,
-                why: merge.why.clone(),
-                actor: actor_of(work, merge.at),
-            });
-        }
-        for at in &work.records.reopens {
-            steps.push(Step::Reopened {
-                at: at.0,
-                time: time(work, *at)?,
-                // default: a reopen always has its entry of why in `why_reopened`.
-                why: work.why_reopened.get(at).cloned().unwrap_or_default(),
-                actor: actor_of(work, *at),
-            });
-        }
-        for session in &work.sessions {
-            steps.push(Step::Session {
-                at: session.at.0,
-                time: time(work, session.at)?,
-                line: session.line.clone(),
-                why: SessionWhy::of(&session.why),
-            });
-        }
-        steps.sort_by_key(Step::at);
+        let StepsPart { steps, earlier } = history(kept, &view, cut, &misses, &judged)?;
         // A work that ended is drawn from its outline alone, which no later flow changes; and no cell of it takes the
         // owner's words.
         let ended = matches!(view.decision, Decision::Ended(_));
@@ -3954,15 +3921,176 @@ impl WorkPage {
             cells: if ended { Vec::new() } else { cells },
             blocks,
             steps,
+            earlier,
             questions: QuestionPage::all(&kept)?,
             speaking: if ended { Vec::new() } else { Speaking::all(&kept) },
         }))
     }
 }
 
+impl StepsPart {
+    /// The part of the history of the work of this number before this place, or its latest part where none is given, as
+    /// the driver holds it now; none where the driver has no such work.
+    pub fn of(
+        driver: &Driver,
+        number: WorkNumber,
+        before: Option<u64>,
+        now: Time,
+    ) -> Result<Option<StepsPart>, Broken> {
+        let Some(kept) = driver.work(number) else {
+            return Ok(None);
+        };
+        let every = EveryWork::of(driver);
+        let view = viewed_at(driver, number, &every.at_once)?;
+        // default: a part asked for before no place is the latest part.
+        let cut = before.map_or(Cut::Latest, Cut::Before);
+        let (misses, judged) = (driver.misses(number), driver.judged(Some(number), now));
+        history(kept, &view, cut, &misses, &judged).map(Some)
+    }
+}
+
+/// The part of the work's history the cut asks for: every step of the work, its runs in detail, in the order of their
+/// places, but no write from outside the work; or of those before a place, or of all, the latest [`STEPS`], and, in the
+/// latest part, each run still open from before them, at its place; with what comes before the part, where anything
+/// does.
+fn history(
+    kept: Kept<'_>,
+    view: &View,
+    cut: Cut,
+    misses: &[driver::cache::Miss],
+    judged: &driver::judged::Judged,
+) -> Result<StepsPart, Broken> {
+    let work = kept.work;
+    let mut steps: Vec<Step> = runs(kept)?.into_iter().map(Step::Run).collect();
+    for written in &work.records.written {
+        let version = (view.blocks.get(&written.block))
+            .and_then(|versions| versions.iter().find(|v| v.at == written.at))
+            .ok_or_else(|| {
+                Broken(format!(
+                    "the write of {} at {} is no version",
+                    written.block, written.at.0
+                ))
+            })?;
+        // A write from outside the work is a version of its block and no step: nothing reads it as one, and for a work
+        // that never ends it would be most of the steps.
+        let by = writer_of(kept, &written.block, version)?;
+        if by == Writer::Outside {
+            continue;
+        }
+        steps.push(Step::Wrote {
+            at: written.at.0,
+            time: time(work, written.at)?,
+            block: written.block.to_string(),
+            by,
+            changed: version.meaning == Some(version.at),
+            value: written.value.clone(),
+            chars: chars(work, &written.block, written.at)?,
+            // What the engine wrote in the moment of a person's act is the engine's.
+            actor: actor_of(work, written.at).filter(|_| written.by == decide::Outsider::Person),
+            why: (work
+                .acted_for(written.at)
+                .filter(|_| written.by == decide::Outsider::Person))
+            .and_then(|acted| acted.why.clone()),
+        });
+    }
+    for let_go in &work.records.let_go {
+        steps.push(Step::LetGo {
+            at: let_go.at.0,
+            time: time(work, let_go.at)?,
+            cell: let_go.cell.to_string(),
+            actor: actor_of(work, let_go.at),
+        });
+    }
+    for pause in &work.records.pauses {
+        let (at, time) = (pause.at.0, time(work, pause.at)?);
+        steps.push(if pause.paused {
+            Step::Paused {
+                at,
+                time,
+                by: Pauser::of(pause.by),
+                why: pause.why.clone(),
+                actor: actor_of(work, pause.at).filter(|_| pause.by == decide::Pauser::Person),
+            }
+        } else {
+            // A letting on has no reason among the records: one given is kept with who let the work on.
+            let acted = work.acted_for(pause.at).filter(|_| pause.by == decide::Pauser::Person);
+            Step::Resumed {
+                at,
+                time,
+                actor: acted.map(|acted| acted.by.clone()),
+                why: acted.and_then(|acted| acted.why.clone()),
+            }
+        });
+    }
+    for at in &work.records.cancels {
+        steps.push(Step::Cancelled {
+            at: at.0,
+            time: time(work, *at)?,
+            why: work.why_cancelled.get(at).cloned(),
+            actor: actor_of(work, *at),
+        });
+    }
+    for merge in &work.records.outside_merges {
+        steps.push(Step::MergedOutside {
+            at: merge.at.0,
+            time: time(work, merge.at)?,
+            why: merge.why.clone(),
+            actor: actor_of(work, merge.at),
+        });
+    }
+    for at in &work.records.reopens {
+        steps.push(Step::Reopened {
+            at: at.0,
+            time: time(work, *at)?,
+            // default: a reopen always has its entry of why in `why_reopened`.
+            why: work.why_reopened.get(at).cloned().unwrap_or_default(),
+            actor: actor_of(work, *at),
+        });
+    }
+    for session in &work.sessions {
+        steps.push(Step::Session {
+            at: session.at.0,
+            time: time(work, session.at)?,
+            line: session.line.clone(),
+            why: SessionWhy::of(&session.why),
+        });
+    }
+    steps.sort_by_key(Step::at);
+    let below = match cut {
+        Cut::Whole | Cut::Latest => steps.len(),
+        Cut::Before(place) => steps.partition_point(|step| step.at() < place),
+    };
+    let (mut part, earlier) = match cut {
+        Cut::Whole => (steps, None),
+        Cut::Latest | Cut::Before(_) => {
+            let from = below.saturating_sub(STEPS);
+            let mut part = steps.split_off(from);
+            part.truncate(below - from);
+            // `steps` holds what comes before the part. The latest part holds each run still open from before it.
+            let open = |step: &Step| matches!(step, Step::Run(run) if run.end.is_none());
+            let held: Vec<Step> = match cut {
+                Cut::Latest => steps.iter().filter(|step| open(step)).cloned().collect(),
+                Cut::Whole | Cut::Before(_) => Vec::new(),
+            };
+            let earlier = part.first().filter(|_| from > 0).map(|first| Earlier {
+                before: first.at(),
+                runs: steps.iter().filter(|step| matches!(step, Step::Run(_))).count() as u64,
+                sessions: steps.iter().filter(|step| matches!(step, Step::Session { .. })).count() as u64,
+            });
+            (held.into_iter().chain(part).collect(), earlier)
+        }
+    };
+    let runs = (part.iter_mut()).filter_map(|step| match step {
+        Step::Run(run) => Some(run),
+        _ => None,
+    });
+    in_detail(kept, runs, misses, judged)?;
+    Ok(StepsPart { steps: part, earlier })
+}
+
 impl Step {
     /// The place of the entry the step stands at.
-    fn at(&self) -> u64 {
+    pub fn at(&self) -> u64 {
         match self {
             Step::Run(run) => run.at,
             Step::Wrote { at, .. }
@@ -4498,9 +4626,9 @@ impl Unmet {
 /// hold, with what was filled into its session, how it missed its session's cache, of these misses, and how it went
 /// against the lines of its history, as each call of a tool did, as judged: what a work's page shows of a round, and
 /// nothing else needs, since working out a round's session counts the line's rounds before it.
-fn in_detail(
+fn in_detail<'r>(
     kept: Kept<'_>,
-    runs: &mut [Run],
+    runs: impl IntoIterator<Item = &'r mut Run>,
     misses: &[driver::cache::Miss],
     judged: &driver::judged::Judged,
 ) -> Result<(), Broken> {
@@ -5828,6 +5956,130 @@ pub(crate) mod tests {
         assert_eq!(named("write_questions", 9), the_run);
         assert_eq!(named("write_questions", 11), owner);
         assert_eq!(named("write_questions", 13), outside);
+    }
+
+    /// A work of the flow `asking` whose request the owner wrote at place 1, whose run 1 of `write` began at place 2 and
+    /// is still open, and then, `count` times, four places each: a write of `main` from outside the work, the owner's
+    /// words to `write`, and a run of `write` that began and finished.
+    fn long_work(count: u64) -> Work {
+        use decide::{Finished, Started};
+
+        let mut work = Work::default();
+        work.moments.push(work::Moment {
+            from: Seq(0),
+            at: Time(1000),
+            launch: None,
+        });
+        let wrote = |block: &str, by: Outsider, at: u64| Written {
+            block: block.into(),
+            by,
+            matters: true,
+            value: None,
+            empty: false,
+            said_to: None,
+            at: Seq(at),
+        };
+        let started = |run: u64, at: u64| Started {
+            run: RunId(run),
+            cell: "write".into(),
+            at: Seq(at),
+            because: Vec::new(),
+            basis: BTreeMap::new(),
+        };
+        let mut written = vec![wrote("request", Outsider::Person, 1)];
+        work.records.started.push(started(1, 2));
+        for n in 0..count {
+            let at = 3 + 4 * n;
+            written.push(wrote("main", Outsider::Outside, at));
+            written.push(wrote("write_words", Outsider::Outside, at + 1));
+            work.records.started.push(started(n + 2, at + 2));
+            work.records.finished.push(Finished {
+                run: RunId(n + 2),
+                at: Seq(at + 3),
+                writes: Vec::new(),
+                dealt_with: None,
+                waits_for: None,
+            });
+        }
+        for write in &written {
+            work.contents
+                .insert((write.block.clone(), write.at), "Words.".to_string());
+        }
+        work.records.written = written;
+        work
+    }
+
+    /// The part of the history of [`long_work`] of `count` the cut asks for.
+    fn part_of(count: u64, cut: Cut) -> StepsPart {
+        let flow = asking();
+        let work = long_work(count);
+        let stored = Stored::new("asking");
+        let on = driver::On::installed_flow(&flow);
+        let kept = stored.kept(&flow, &on, &work);
+        let view = decide::view(&flow.flow, &work.records);
+        history(kept, &view, cut, &[], &driver::judged::Judged::default()).expect("the history is read")
+    }
+
+    // A work's history is read a part at a time: the latest part holds the latest 50 steps and the run still open from
+    // before them, the place it is read back from being the oldest of the 50, never the open run's; each part before
+    // holds the 50 before its place; walked back, the parts give every step once; and a part is as large for a work of a
+    // thousand runs as for one of a hundred. A write from outside the work is no step; the owner's writes are. Fails where
+    // a part grows with the work, where the open run moves the place read back from, or where a step is lost or given
+    // twice.
+    #[test]
+    fn a_works_history_is_read_a_part_at_a_time_from_the_latest_back() {
+        let places = |part: &StepsPart| part.steps.iter().map(Step::at).collect::<Vec<u64>>();
+        let whole = part_of(100, Cut::Whole);
+        assert_eq!(
+            whole.steps.len(),
+            202,
+            "the request, the open run, and each owner's words and run"
+        );
+        assert_eq!(whole.earlier, None);
+        let writes: Vec<(&str, &Writer)> = (whole.steps.iter())
+            .filter_map(|step| match step {
+                Step::Wrote { block, by, .. } => Some((block.as_str(), by)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(writes.len(), 101);
+        assert!(
+            writes
+                .iter()
+                .all(|(block, by)| *block != "main" && **by == Writer::Owner),
+            "{writes:?}"
+        );
+        let latest = part_of(100, Cut::Latest);
+        assert_eq!(latest.steps.len(), STEPS + 1);
+        assert!(matches!(&latest.steps[0], Step::Run(run) if run.run == 1 && run.end.is_none()));
+        assert_eq!(
+            latest.earlier,
+            Some(Earlier {
+                before: 304,
+                runs: 76,
+                sessions: 0
+            })
+        );
+        assert_eq!(places(&latest)[1], 304);
+        let before = part_of(100, Cut::Before(304));
+        assert_eq!(before.steps.len(), STEPS);
+        assert_eq!(places(&before)[0], 204);
+        assert_eq!(before.earlier.as_ref().map(|earlier| earlier.before), Some(204));
+        // Walked back from the latest, the parts give every step of the whole once, in order.
+        let mut walked = places(&latest);
+        let mut at = latest.earlier.map(|earlier| earlier.before);
+        while let Some(place) = at {
+            let part = part_of(100, Cut::Before(place));
+            let mut read = places(&part);
+            read.retain(|step| !walked.contains(step));
+            read.append(&mut walked);
+            walked = read;
+            at = part.earlier.map(|earlier| earlier.before);
+        }
+        walked.sort_unstable();
+        assert_eq!(walked, places(&whole));
+        // A work ten times as long gives a latest part of as many steps.
+        assert_eq!(part_of(1000, Cut::Latest).steps.len(), latest.steps.len());
     }
 
     // What a return was sent back for is given as the key its words have in `sent_back.toml` and the values recorded,

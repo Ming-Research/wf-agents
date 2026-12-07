@@ -539,15 +539,21 @@ enum Command {
     /// one of the item depended on said to be, its cells and its blocks, and the latest ten of what happened to its
     /// item, of its runs and of its sessions, and ten of its questions, those not answered first, saying how many more
     /// there are. Each free text of it (a reason, a fault, a question, the input of a tool's call) is given up to 2,000
-    /// characters, saying how many were left out; with --whole, each is given whole.
-    /// With a part, that part alone, a hundred at a time.
+    /// characters, saying how many were left out; with --whole, each is given whole. Its history is read from the engine
+    /// a part at a time.
+    /// With a part, that part alone, a hundred at a time: its history and its questions from the first, its runs and its
+    /// sessions the latest first, back from a place of its history.
     Show {
         work: u64,
         /// The part to give alone.
         part: Option<talk::Part>,
-        /// The place in the part to give it from, the first being one.
+        /// The place in the history or the questions to give them from, the first being one.
         #[arg(long, requires = "part", value_name = "N")]
         from: Option<usize>,
+        /// The place of the work's history to give its runs or its sessions back from, those before it; the latest
+        /// where none is given. Each answer says the place to give the earlier ones from.
+        #[arg(long, requires = "part", conflicts_with = "from", value_name = "PLACE")]
+        before: Option<u64>,
         /// Give each free text of the work whole.
         #[arg(long, conflicts_with = "part")]
         whole: bool,
@@ -1155,6 +1161,7 @@ fn main() -> ExitCode {
             work,
             part,
             from,
+            before,
             whole,
             at,
         } => talk::ask(
@@ -1163,6 +1170,7 @@ fn main() -> ExitCode {
                 work,
                 part,
                 from,
+                before,
                 whole,
             },
         ),

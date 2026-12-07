@@ -31,9 +31,7 @@ async fn each_act_is_taken_as_what_happened_to_the_work() {
         .collect();
     assert_eq!(
         kinds,
-        [
-            "paused", "wrote", "wrote", "resumed", "run", "paused", "resumed", "wrote"
-        ]
+        ["paused", "wrote", "resumed", "run", "paused", "resumed", "wrote"]
     );
     let opinions = &page["blocks"]
         .as_array()

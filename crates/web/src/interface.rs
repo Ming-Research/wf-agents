@@ -33,8 +33,8 @@ use crate::pulls::Pulls;
 use crate::talks::Talks;
 use crate::works::{
     Act, Added, Broken, Changed, ChangesPage, DiffPage, DoingPage, Done, Engine, EngineAct, ForkAsked, ForkPage,
-    HaltPage, ItemChanges, ItemsChanged, NewItem, ProjectsPage, Refusal, RoundPage, Said, SystemPage, ToldPage,
-    VersionPage, Warned, WorkPage, warnings,
+    HaltPage, ItemChanges, ItemsChanged, NewItem, ProjectsPage, Refusal, RoundPage, Said, StepsPart, SystemPage,
+    ToldPage, VersionPage, Warned, WorkPage, warnings,
 };
 
 /// The routes of the items and the works, over the engine's loop; an item is added at one of these levels, to one of
@@ -105,6 +105,7 @@ pub fn router_over(
         .route("/api/v1/pulls", get(pulls))
         .route("/api/v1/projects", get(move || async move { Json(named.clone()) }))
         .route("/api/v1/works/{work}", get(work))
+        .route("/api/v1/works/{work}/steps", get(steps))
         .route("/api/v1/works/{work}/versions/{block}/{version}", get(version))
         .route("/api/v1/works/{work}/runs/{run}/rounds/{number}", get(round))
         .route("/api/v1/works/{work}/runs/{run}/rounds/{number}/told", get(told))
@@ -456,6 +457,39 @@ async fn work(
         Err(refusal) => Err(refusal),
     };
     found(page, number, missing)
+}
+
+/// Which part of a work's history is asked for: the one before this place, or the latest where none is given.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Before {
+    before: Option<u64>,
+}
+
+/// A part of a work's history ([`StepsPart`]): the steps before the place asked for, or its latest steps with each run
+/// still open from before them.
+async fn steps(
+    State(handle): State<Handle>,
+    path: Result<Path<u64>, PathRejection>,
+    asked: Result<Query<Before>, QueryRejection>,
+) -> Response {
+    let number = match path {
+        Ok(Path(number)) => WorkNumber(number),
+        Err(rejection) => return unreadable(&rejection),
+    };
+    let before = match asked {
+        Ok(Query(asked)) => asked.before,
+        Err(rejection) => {
+            return fail(
+                StatusCode::BAD_REQUEST,
+                format!("The request cannot be read: {}.", rejection.body_text()),
+            );
+        }
+    };
+    let missing = format!("There is no work {number}.");
+    let part =
+        handle.read_at(move |driver, now| driver.work(number).map(|_| StepsPart::of(driver, number, before, now)));
+    found(part.await, number, missing)
 }
 
 /// The content of a version of a block, the version by its number among the block's versions.
