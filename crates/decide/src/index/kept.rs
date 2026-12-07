@@ -396,6 +396,9 @@ impl Kept {
             if at.finish.is_some() {
                 return None;
             }
+            if at.abandoned.is_none() {
+                at.for_guard = a.guarded;
+            }
             let earliest = at.abandoned.get_or_insert(a.at);
             *earliest = (*earliest).min(a.at);
             touched.insert(a.run);
@@ -533,7 +536,13 @@ impl Kept {
                 holding.insert(name.to_string(), standing.latest.cell.clone());
             }
         }
+        let read = index.pauses.len();
         index.pauses.extend(from[PAUSES]..r.pauses.len());
+        for k in read..index.pauses.len() {
+            if super::own_letting_on(r, &index.pauses, k) {
+                index.own_letting_on = Some(index.pauses[k]);
+            }
+        }
 
         // The new entries checked as the whole check checks them, against the index brought up: any fault sends the
         // index to be built anew, whose check names the first fault of the records.

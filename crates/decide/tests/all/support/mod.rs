@@ -333,7 +333,7 @@ impl World {
         self.records.returned.push(Returned {
             run,
             at,
-            guarded: false,
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
     }
@@ -421,7 +421,7 @@ impl World {
             self.records.returned.push(Returned {
                 run,
                 at,
-                guarded: false,
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             });
         }
@@ -488,7 +488,8 @@ impl World {
             panic!("nothing to abandon: {:?}", self.decide())
         };
         let at = self.tick();
-        self.records.abandoned.push(Abandoned { run, at });
+        let guarded = matches!(because, Abandoning::Guarded);
+        self.records.abandoned.push(Abandoned { run, at, guarded });
         because
     }
 
@@ -534,7 +535,7 @@ impl World {
         self.records.returned.push(Returned {
             run,
             at,
-            guarded: false,
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
     }

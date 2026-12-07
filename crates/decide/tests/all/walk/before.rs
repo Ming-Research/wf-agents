@@ -40,13 +40,13 @@ pub(super) fn every_kind() -> Records {
             Returned {
                 run: a,
                 at: Seq(4),
-                guarded: false,
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             },
             Returned {
                 run: a,
                 at: Seq(10),
-                guarded: false,
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             },
         ],
@@ -86,7 +86,11 @@ pub(super) fn every_kind() -> Records {
             dealt_with: Some(vec!["p".into(), "words".into()]),
             waits_for: None,
         }],
-        abandoned: vec![Abandoned { run: b, at: Seq(14) }],
+        abandoned: vec![Abandoned {
+            run: b,
+            at: Seq(14),
+            guarded: false,
+        }],
         put_in: vec![PutIn {
             run: a,
             block: "words".into(),

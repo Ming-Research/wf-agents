@@ -338,7 +338,11 @@ fn the_owners_words_told_to_a_run_that_was_abandoned_enter_the_waiting_cell_agai
     let answering = w.start("research");
     // The run entered for the words is abandoned with its round under way, and nothing it returned is taken.
     let at = w.tick();
-    w.records.abandoned.push(decide::Abandoned { run: answering, at });
+    w.records.abandoned.push(decide::Abandoned {
+        run: answering,
+        at,
+        guarded: false,
+    });
     w.stopped(answering);
     let Decision::Run { because, .. } = w.decide() else {
         panic!("nothing runs: {:?}", w.decide())

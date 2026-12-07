@@ -1084,18 +1084,37 @@ fn lines_of_calls(path: &Path) -> Vec<(Option<i64>, Option<i64>, Option<i64>)> {
 }
 
 // A file made before a round kept the line of calls is migrated: each return it kept came with no line of calls, so its
-// three columns hold nothing and it loads as it was kept, a return the run guard did not stop, and a return written to
-// the file afterwards with a line, and stopped by the guard, keeps both. Fails where the migration leaves a column out,
-// fills one in, or makes an old row fail the checks of the new columns, or where the line of a return, or whether the
-// guard stopped it, is not written or read. Milliseconds.
+// three columns hold nothing and it loads as it was kept, a round that failed or that the run guard stopped read as
+// ended so from what came back of it; and a return written to the file afterwards with a line, and stopped by the
+// guard, keeps both. Fails where the migration leaves a column out, fills one in, or makes an old row fail the checks of
+// the new columns, where it reads a round as ending otherwise than what came back of it says, or where the line of a
+// return, or how its round ended, is not written or read. Milliseconds.
 #[test]
 fn a_file_before_a_round_kept_the_line_of_calls_is_migrated_and_each_return_it_kept_reads_as_one_that_came_with_no_line()
  {
     let mut d = Driver::new();
     d.wrote("request", Outsider::Person, None);
     d.end(hands_in(&[("text", None)]));
+    // The judge's round is stopped by the run guard and tried again, and then fails, and the work is let on.
+    let (run, _) = d.under_way();
+    let spent = d.spent();
+    d.on(Event::Failed {
+        run,
+        why: "the run guard stopped the round".to_string(),
+        failure: decide::run::Failure::Guarded,
+        resets: None,
+        hindrance: None,
+        spent,
+    });
+    d.fail("The agent's program could not start.");
+    d.on(Event::Resumed);
     d.end_recording_a_question(Came::asks(vec![tool("search")]));
     let work = d.work;
+    let ended: Vec<decide::Ending> = work.records.returned.iter().map(|r| r.ended).collect();
+    assert!(
+        ended.contains(&decide::Ending::Guarded) && ended.contains(&decide::Ending::Failed),
+        "a round failed and one was stopped by the guard: {ended:?}"
+    );
     let (old, new) = kept_in("202611302130", &work);
     assert!(
         (Connection::open(&old.path).expect("the database opens"))
@@ -1113,10 +1132,6 @@ fn a_file_before_a_round_kept_the_line_of_calls_is_migrated_and_each_return_it_k
     let mut loaded = store.load(WorkNumber(1)).expect("the work loads");
     assert_eq!(loaded, work, "the work is read as it was kept");
     assert!(loaded.records.returned.len() >= 2, "the work kept more than one return");
-    assert!(
-        loaded.records.returned.iter().all(|r| !r.guarded),
-        "an old return reads as one the guard did not stop"
-    );
     assert_eq!(
         lines_of_calls(&old.path),
         vec![(None, None, None); loaded.records.returned.len()],
@@ -1133,7 +1148,7 @@ fn a_file_before_a_round_kept_the_line_of_calls_is_migrated_and_each_return_it_k
     loaded.records.returned.push(decide::Returned {
         run,
         at,
-        guarded: true,
+        ended: decide::Ending::Guarded,
         calls_line: Some(line),
     });
     store.save(WorkNumber(1), &loaded).expect("the work is saved");
@@ -1416,19 +1431,36 @@ fn a_file_before_the_accounts_were_kept_is_migrated_keeping_every_row_it_holds_i
             continue;
         }
         // The migration that keeps the line of calls adds three columns to `returned`, null in each row kept before, and
-        // the one that keeps whether the run guard stopped a round adds one more, zero in each.
+        // the one that keeps how a round ended adds one more, read from what came back of the round, which the work
+        // loaded at the end holds as it was kept.
         if table == "returned" {
             let mut with_no_line: Vec<Vec<String>> = rows
                 .iter()
                 .map(|row| {
                     let mut row = row.clone();
                     row.extend(["Null"; 3].map(str::to_string));
-                    row.push("Integer(0)".to_string());
                     row
                 })
                 .collect();
             with_no_line.sort();
-            assert_eq!(after.get(table), Some(&with_no_line), "the rows of {table}");
+            let mut lines: Vec<Vec<String>> = (after[table].iter()).map(|row| row[..row.len() - 1].to_vec()).collect();
+            lines.sort();
+            assert_eq!(lines, with_no_line, "the rows of {table}");
+            continue;
+        }
+        // The migration that keeps whether a run was abandoned for the run guard adds a column to `abandoned`, zero in
+        // each row kept before.
+        if table == "abandoned" {
+            let mut for_another_reason: Vec<Vec<String>> = rows
+                .iter()
+                .map(|row| {
+                    let mut row = row.clone();
+                    row.push("Integer(0)".to_string());
+                    row
+                })
+                .collect();
+            for_another_reason.sort();
+            assert_eq!(after.get(table), Some(&for_another_reason), "the rows of {table}");
             continue;
         }
         // The migration that keeps each launch of the engine adds a column to `moments`, null in each row kept before: no

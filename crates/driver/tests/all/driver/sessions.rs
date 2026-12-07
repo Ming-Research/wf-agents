@@ -1887,6 +1887,33 @@ fn a_never_ending_works_run_the_guard_stops_twice_is_abandoned_and_the_third_in_
     assert!(!abandoned(&s, third), "the run is kept");
     s.on(Event::Resumed);
     assert_eq!(s.round().0, third, "let on, the work goes on with the run kept");
+    // Its next round runs past the guard: carry lets the round of a run run past what stopped the round before it where
+    // that round, the run's second, was stopped by the guard and the work was let on since it ended, which is what the
+    // records hold.
+    let kept = s.kept();
+    assert_eq!(
+        kept.records.rounds_of(third),
+        (3, 2),
+        "the run's third round is under way"
+    );
+    assert!(
+        matches!(
+            kept.back.get(&(third, 2)).map(|back| &**back),
+            Some(work::Back::Failed {
+                failure: decide::run::Failure::Guarded,
+                ..
+            })
+        ),
+        "the round before it was stopped by the guard"
+    );
+    let ended = (kept.records.returned.iter())
+        .filter(|r| r.run == third)
+        .nth(1)
+        .expect("its second round ended");
+    assert!(
+        decide::latest_letting_on(&kept.records).is_some_and(|p| p.at > ended.at),
+        "the work was let on since that round ended"
+    );
 }
 
 /// The policy where every round runs on this model, and a line that waits has its session pinged 55 minutes after its

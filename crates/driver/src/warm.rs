@@ -430,12 +430,16 @@ mod tests {
             !line_busy(&flow, &work, "second"),
             "another line's session is not in use"
         );
-        work.records.abandoned.push(Abandoned { run, at: Seq(3) });
+        work.records.abandoned.push(Abandoned {
+            run,
+            at: Seq(3),
+            guarded: false,
+        });
         assert!(line_busy(&flow, &work, "main"), "its round is being stopped");
         work.records.returned.push(Returned {
             run,
             at: Seq(4),
-            guarded: false,
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         assert!(!line_busy(&flow, &work, "main"), "its round has ended");

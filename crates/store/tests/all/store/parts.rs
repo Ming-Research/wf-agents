@@ -117,6 +117,7 @@ fn every_list() -> Work {
     w.records.abandoned.push(decide::Abandoned {
         run: abandoned,
         at: place,
+        guarded: false,
     });
     let place = at(&w);
     w.records.let_go.push(decide::LetGo {

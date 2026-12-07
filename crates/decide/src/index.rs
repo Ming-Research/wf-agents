@@ -81,6 +81,8 @@ pub(crate) struct Index {
     questions: BTreeMap<String, questions::Entries>,
     /// The pauses and lettings on, by their positions, in the order of their places.
     pauses: Vec<usize>,
+    /// The latest of the work's own lettings on, by its position ([`own_letting_on`]).
+    own_letting_on: Option<usize>,
 }
 
 /// Where a work's runs are, and what became of each: their starts, rounds, returns, finishes and abandonings. It is the
@@ -107,6 +109,9 @@ struct RunAt {
     finish: Option<usize>,
     /// The earliest place it was abandoned at.
     abandoned: Option<Seq>,
+    /// Whether the walk abandoned it because the run guard stopped its round twice in a row, as the first entry that
+    /// abandoned it says ([`crate::Abandoned::guarded`]).
+    for_guard: bool,
     /// The places its rounds began at, in the order of the list.
     rounds: Vec<Seq>,
     /// Its returns, in the order of the list.
@@ -342,7 +347,11 @@ impl Runs {
             runs.entry(f.run).or_default().finish.get_or_insert(i);
         }
         for a in &records.abandoned {
-            let earliest = runs.entry(a.run).or_default().abandoned.get_or_insert(a.at);
+            let run = runs.entry(a.run).or_default();
+            if run.abandoned.is_none() {
+                run.for_guard = a.guarded;
+            }
+            let earliest = run.abandoned.get_or_insert(a.at);
             *earliest = (*earliest).min(a.at);
         }
         let mut cells: BTreeMap<CellId, CellRuns> = BTreeMap::new();
@@ -480,6 +489,10 @@ impl Index {
         }
         index.pauses = (0..records.pauses.len()).collect();
         index.pauses.sort_by_key(|&i| records.pauses[i].at);
+        index.own_letting_on = (0..index.pauses.len())
+            .rev()
+            .find(|&k| own_letting_on(records, &index.pauses, k))
+            .map(|k| index.pauses[k]);
         index.orderly = orderly(records, &index);
         index
     }
@@ -538,6 +551,11 @@ impl Index {
         &self.pauses
     }
 
+    /// The latest of the work's own lettings on, by its position ([`own_letting_on`]).
+    pub(crate) fn own_letting_on(&self) -> Option<usize> {
+        self.own_letting_on
+    }
+
     /// Where the entries of each question are, by its name.
     pub(crate) fn question_entries(&self) -> impl Iterator<Item = &questions::Entries> {
         self.questions.values()
@@ -560,6 +578,16 @@ impl Index {
     }
 }
 
+/// Whether the pause at this position of the pauses in the order of their places (`in_order`) is a letting on of the
+/// work's own: a letting on that lifts a pause written in no batch, or that lifts none (the first, of a work added
+/// paused). A letting on lifts the pause just before it, where that is one. Start all, or the owner's switch of a work
+/// paused in a batch, lets on a pause of every work going on, which is no letting on of this work as it stood.
+pub(crate) fn own_letting_on(records: &Records, in_order: &[usize], k: usize) -> bool {
+    let pause = &records.pauses[in_order[k]];
+    let lifted = (k.checked_sub(1).map(|j| &records.pauses[in_order[j]])).filter(|p| p.paused);
+    !pause.paused && lifted.is_none_or(|lifted| lifted.batch.is_none())
+}
+
 /// Two indexes are alike where they find the same entries: what one keeps of a cell that it finds nothing of is no
 /// difference, as such a cell reads as one the index does not name.
 impl PartialEq for Index {
@@ -580,6 +608,7 @@ impl PartialEq for Index {
             && self.halts == other.halts
             && self.questions == other.questions
             && self.pauses == other.pauses
+            && self.own_letting_on == other.own_letting_on
     }
 }
 
@@ -641,6 +670,8 @@ pub(crate) struct RunView<'a> {
     /// Its first finish.
     pub(crate) finished: Option<&'a Finished>,
     pub(crate) abandoned: bool,
+    /// Whether it was abandoned because the run guard stopped its round twice in a row.
+    pub(crate) for_guard: bool,
     /// How many of its rounds began, and how many ended.
     pub(crate) began: usize,
     pub(crate) ended: usize,
@@ -802,6 +833,7 @@ impl<'a> RunsRead<'a> {
             started,
             finished: supposed.or(finished),
             abandoned: at.abandoned.is_some_and(|a| self.reads(a)),
+            for_guard: at.for_guard && at.abandoned.is_some_and(|a| self.reads(a)),
             began: self.read_of(&at.rounds, |r| *r),
             ended: self.read_of(&at.returns, |&i| self.records.returned[i].at),
         })
@@ -1429,6 +1461,22 @@ impl<'a> Indexed<'a> {
     pub(crate) fn latest_pause(&self) -> Option<&'a Pause> {
         self.note();
         self.pauses_read().last().map(|&i| &self.records.pauses[i])
+    }
+
+    /// The latest of the work's own lettings on that is read ([`own_letting_on`]): as the index keeps it, one entry,
+    /// where the records are read whole; else read back from the latest pause read.
+    pub(crate) fn latest_letting_on(&self) -> Option<&'a Pause> {
+        if self.before.is_none() {
+            let latest = self.index.own_letting_on.map(|i| &self.records.pauses[i]);
+            self.noted(usize::from(latest.is_some()));
+            return latest;
+        }
+        let read = self.pauses_read();
+        let k = (0..read.len()).rev().find(|&k| {
+            self.note();
+            own_letting_on(self.records, read, k)
+        })?;
+        Some(&self.records.pauses[read[k]])
     }
 
     /// The pauses and lettings on, from the latest place back.

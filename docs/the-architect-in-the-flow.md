@@ -4,7 +4,7 @@ Each project gets an architect that runs in the engine, as a flow of its own, an
 cells' inputs and outputs. It takes the place of the architect session that now runs beside the engine. This is the
 design: part 1 is the flow and how the architect and the engine deal with each other, part 2 is the owner's page. The
 owner settled part 1 cell by cell; part 2 the assistant designed by common sense, as the owner asked, for the owner to
-tune as he uses it. Both parts are built; "The order of building" says which steps are left. The work that builds a
+tune as he uses it. Both parts are built but for what "The order of building" lists as left. The work that builds a
 part writes the decisions it makes true.
 
 The owner's assistant stays outside the engine (decision the-assistant-works-outside-the-engine): the owner and the
@@ -494,10 +494,20 @@ over each of its own past days, back four weeks, and plain while fewer than the 
 passed: the first warning can come 20 days after the architect was added, its 19 past days and the last 24 hours (decision
 a-work-that-never-ends-is-held-to-no-budget). A line is drawn unless the architect spent nothing on nearly every one of
 those days. The architect has no budget, and waits for none of its spend or its time. Nor does it wait where the run
-guard stops a round of its run twice: the run is abandoned, and what it was given is new to its cell again, for a run
-whose first round begins a session of its own. Only the third run of a cell in a row so stopped, with no run of the
-cell finished and no letting on between, pauses the architect, as the guard pauses any work, and once the owner lets it
-on its round runs past the guard (decision a-never-ending-works-run-the-guard-stops-twice-is-abandoned).
+guard stops a round of its run twice in a row of failed rounds, whatever failed between, as the guard's pause of any
+work counts them: the run is abandoned, and what it was given is new to its cell again, for a run whose first round
+begins a session of its own. Only the third run of a cell in a row so abandoned, with no run of the cell finished or
+abandoned otherwise and no letting on of the architect's own between, pauses the architect, as the guard pauses any
+work, and once the owner lets it on its round runs past the guard (decision
+a-never-ending-works-run-the-guard-stops-twice-is-abandoned). Start all after the engine starts again is no letting on
+of its own, and starts no count anew.
+
+The owner is told of a run so abandoned on the root's card, not by a wait: while a run of the architect was abandoned
+for the guard in the last 24 hours, the card draws a mark beside the spend, in the warning colour, with how many such
+runs. Pointing at it says when, which cell, and that what the run was given is new to its cell again, and names the
+round the guard stopped last as copyable text (`W12 run 340 round 2`); clicking it opens that round in the item
+window. The mark is explained in the legend. It is not built yet (step 6 of "The order of building"): until it is,
+such a run shows only on the work's page, as abandoned, having written nothing.
 
 ### The other items' windows
 
@@ -534,3 +544,6 @@ The architect is built in the owner's session, beside a test installation, and t
 5. The real installation: each project's root added over its deliver items, its architect let on with a policy the
    owner settled, and the architect session, `assemble.py`, the notebook and the script around `wait` taken away.
    Pull request 695, whose changes of the architect's rules are in the `architect` rule set, is then closed.
+6. The mark on the root's card of the runs abandoned for the run guard in the last 24 hours, with the words of the
+   abandonment on the run's page. Left: it is built after the change that reads a work's history for the page in
+   bounded parts, as it reads that history where that change rewrites it.

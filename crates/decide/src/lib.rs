@@ -40,8 +40,8 @@ pub use flow::{
 pub use index::{KeptIndex, entries_read};
 pub use reading::Reading;
 pub use records::{
-    Abandoned, Answered, CallsLine, Cause, Cleared, Done, Finished, Follow, FollowCause, HaltId, Halted, Heard, Held,
-    Hindrance, Hurried, LetGo, MergeSent, MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn,
+    Abandoned, Answered, CallsLine, Cause, Cleared, Done, Ending, Finished, Follow, FollowCause, HaltId, Halted, Heard,
+    Held, Hindrance, Hurried, LetGo, MergeSent, MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn,
     Questioned, Reach, ReadMark, RecordFault, Records, Retry, Returned, Round, RunId, Seq, Started, Who, Write,
     Written, holds_nothing,
 };

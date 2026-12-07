@@ -77,7 +77,11 @@ fn a_run_both_finished_and_abandoned_is_a_fault() {
     w.run("a", &[]);
     let run = w.records.finished[0].run;
     let at = w.tick();
-    w.records.abandoned.push(Abandoned { run, at });
+    w.records.abandoned.push(Abandoned {
+        run,
+        at,
+        guarded: false,
+    });
     assert_eq!(w.decide(), Decision::Fault(RecordFault::FinishedAndAbandoned(run)));
 }
 
@@ -90,7 +94,7 @@ fn more_rounds_ended_than_began_is_a_fault() {
     w.records.returned.push(Returned {
         run,
         at,
-        guarded: false,
+        ended: decide::Ending::CameBack,
         calls_line: None,
     });
     assert_eq!(w.decide(), Decision::Fault(RecordFault::ReturnedWithoutRound(run)));
@@ -261,7 +265,11 @@ fn a_version_put_in_while_its_run_has_no_round_under_way_is_a_fault() {
     // After the run was abandoned and its round ended.
     let (mut w, run, version) = begun();
     let gone = w.tick();
-    w.records.abandoned.push(Abandoned { run, at: gone });
+    w.records.abandoned.push(Abandoned {
+        run,
+        at: gone,
+        guarded: false,
+    });
     w.stopped(run);
     let at = put(&mut w, run, version);
     assert_eq!(w.decide(), Decision::Fault(RecordFault::PutInNoRound(at)));
@@ -279,7 +287,11 @@ fn a_version_put_into_the_round_of_a_run_abandoned_while_it_is_still_under_way_i
     // What its hook gave the round before it was stopped: its session holds it.
     let (mut w, run, version) = begun();
     let gone = w.tick();
-    w.records.abandoned.push(Abandoned { run, at: gone });
+    w.records.abandoned.push(Abandoned {
+        run,
+        at: gone,
+        guarded: false,
+    });
     put(&mut w, run, version);
     assert!(!matches!(w.decide(), Decision::Fault(_)), "{:?}", w.decide());
 }
@@ -354,7 +366,11 @@ fn a_call_made_after_its_run_ended_is_a_fault() {
     // After it was abandoned.
     let (mut w, run, _) = begun();
     let gone = w.tick();
-    w.records.abandoned.push(Abandoned { run, at: gone });
+    w.records.abandoned.push(Abandoned {
+        run,
+        at: gone,
+        guarded: false,
+    });
     called(&mut w, run);
     assert_eq!(w.decide(), Decision::Fault(RecordFault::HaltedAfterEnd(HaltId(99))));
     // A call made as the return is taken, before the run's finish, is none.

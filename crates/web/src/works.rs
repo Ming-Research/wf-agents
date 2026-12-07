@@ -6481,13 +6481,13 @@ pub(crate) mod tests {
         r.returned.push(decide::Returned {
             run: RunId(1),
             at: Seq(8),
-            guarded: false,
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         r.returned.push(decide::Returned {
             run: RunId(2),
             at: Seq(9),
-            guarded: false,
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         r.questions.push(asked("how", "design", 1, 10));
@@ -6551,7 +6551,7 @@ pub(crate) mod tests {
         r.returned.push(decide::Returned {
             run: RunId(1),
             at: Seq(3),
-            guarded: false,
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         r.questions.push(Questioned {
@@ -7162,7 +7162,7 @@ pub(crate) mod tests {
             r.returned.push(Returned {
                 run: RunId(run),
                 at: Seq(begun + 1),
-                guarded: false,
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             });
         }
@@ -7253,7 +7253,7 @@ pub(crate) mod tests {
             r.returned.push(Returned {
                 run: RunId(run),
                 at: Seq(begun + 1),
-                guarded: false,
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             });
             work.ran.push(Ran {
@@ -7442,7 +7442,7 @@ pub(crate) mod tests {
         r.returned.push(Returned {
             run,
             at: Seq(5),
-            guarded: false,
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         r.questions.push(Questioned {

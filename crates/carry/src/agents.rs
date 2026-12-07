@@ -3976,7 +3976,7 @@ mod tests {
             work.records.returned.push(Returned {
                 run,
                 at: Seq(at + 1),
-                guarded: false,
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             });
             let back = match back {
@@ -4733,7 +4733,7 @@ mod tests {
         work.records.returned.push(Returned {
             run: RunId(7),
             at: Seq(4),
-            guarded: false,
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         work.ran.push(work::Ran {
@@ -5713,7 +5713,7 @@ mod tests {
         let ended = |run, at| Returned {
             run: RunId(run),
             at: Seq(at),
-            guarded: false,
+            ended: decide::Ending::CameBack,
             calls_line: None,
         };
         work.records.returned.extend([ended(7, 6), ended(8, 12)]);
@@ -6459,7 +6459,7 @@ mod tests {
         work.records.returned.push(Returned {
             at: Seq(3),
             run: RunId(6),
-            guarded: false,
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         let spent = Spent {

@@ -307,7 +307,7 @@ fn asked_for_a_call(entered: bool) -> Work {
     records.returned.push(Returned {
         run,
         at: Seq(3),
-        guarded: false,
+        ended: decide::Ending::CameBack,
         calls_line: None,
     });
     records.halted.push(Halted {
@@ -337,7 +337,7 @@ fn asked_for_a_call(entered: bool) -> Work {
         records.returned.push(Returned {
             run,
             at: Seq(9),
-            guarded: false,
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         records.finished.push(Finished {
@@ -391,7 +391,7 @@ fn asked_by(mut work: Work, run: u64, cell: &str, call: u64) -> Work {
     work.records.returned.push(Returned {
         run,
         at: Seq(13),
-        guarded: false,
+        ended: decide::Ending::CameBack,
         calls_line: None,
     });
     work.records.halted.push(Halted {

@@ -357,11 +357,42 @@ pub struct Returned {
     /// (principle `the-past-as-it-ran`). Records kept before the engine kept it have none, and read so.
     #[serde(default)]
     pub calls_line: Option<CallsLine>,
-    /// Whether the run guard stopped the round: what the walk reads, from the records alone, to abandon the run of a
-    /// work that never ends whose round it stopped twice ([`crate::Abandoning::Guarded`]). Records kept before the
-    /// engine kept it have none, and read so.
+    /// How the round ended ([`Ending`]). Records kept before the engine kept it read every round as come back.
     #[serde(default)]
-    pub guarded: bool,
+    pub ended: Ending,
+}
+
+/// How a round ended, as the walk reads it to abandon the run of a work that never ends whose round the run guard
+/// stopped twice in a row of failed rounds ([`crate::Abandoning::Guarded`]): the row the engine's pause reads
+/// (`run::pausing`), read from the records alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ending {
+    /// It came back with a return, which ends a row of failed rounds.
+    #[default]
+    CameBack,
+    /// It failed, otherwise than by the run guard: it stays in a row of failed rounds.
+    Failed,
+    /// The run guard stopped it.
+    Guarded,
+}
+
+impl Ending {
+    /// The name the store keeps it by.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Ending::CameBack => "came_back",
+            Ending::Failed => "failed",
+            Ending::Guarded => "guarded",
+        }
+    }
+
+    /// The ending of this name; none where the name is no ending's.
+    pub fn named(name: &str) -> Option<Ending> {
+        [Ending::CameBack, Ending::Failed, Ending::Guarded]
+            .into_iter()
+            .find(|ending| ending.as_str() == name)
+    }
 }
 
 /// How many of a cell's runs in a row may each ask for calls and deal with nothing, as the history of the cell, or of
@@ -483,6 +514,11 @@ pub struct Write {
 pub struct Abandoned {
     pub run: RunId,
     pub at: Seq,
+    /// Whether the walk abandoned it because the run guard stopped its round twice in a row
+    /// ([`crate::Abandoning::Guarded`]): what the walk reads to count such runs of its cell in a row. Records kept
+    /// before the engine kept it read every run as abandoned for another reason.
+    #[serde(default)]
+    pub guarded: bool,
 }
 
 /// A version of a block was put into the round of the run that was under way, after the round began, so that the

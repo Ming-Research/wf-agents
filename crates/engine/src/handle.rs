@@ -5,9 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::run::{self, Answer, Failure, Pausing, Requires, Step, Told, Unmet};
 use decide::{
-    Abandoned, BlockId, CellId, Cleared, Decision, Done, End, Finished, Follow, FollowCause, HaltId, Halted, Heard,
-    Held, LetGo, MergeSent, MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn, Reach, ReadMark,
-    Retry, Returned, Room, Round, RunId, Seq, Started, Waited, Who, Write, Written, decide, decide_in, hold_in, told,
+    Abandoned, Abandoning, BlockId, CellId, Cleared, Decision, Done, End, Ending, Finished, Follow, FollowCause,
+    HaltId, Halted, Heard, Held, LetGo, MergeSent, MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Pauser,
+    PutIn, Reach, ReadMark, Retry, Returned, Room, Round, RunId, Seq, Started, Waited, Who, Write, Written, decide,
+    decide_in, hold_in, told,
 };
 use flow::{Compiled, Kind};
 
@@ -182,14 +183,15 @@ pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Taken, event: 
     let taken = now;
     let from = work.tick();
     let releasing = release(Some(end), work).is_some();
-    // Whether the run guard stopped the round, where the event ends one.
-    let guarded = matches!(
-        event,
+    // How the round ended, where the event ends one.
+    let ending = match &event {
         Event::Failed {
             failure: Failure::Guarded,
             ..
-        }
-    );
+        } => Ending::Guarded,
+        Event::Failed { .. } => Ending::Failed,
+        _ => Ending::CameBack,
+    };
     match event {
         // A call of a work that has ended is withdrawn, and is not held.
         Event::Held { .. } => {}
@@ -207,7 +209,7 @@ pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Taken, event: 
             work.records.returned.push(Returned {
                 run,
                 at,
-                guarded,
+                ended: ending,
                 calls_line: None,
             });
             let number = ended(work, run);
@@ -651,7 +653,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             work.records.returned.push(Returned {
                 run,
                 at,
-                guarded: false,
+                ended: Ending::CameBack,
                 calls_line: came.calls_line,
             });
             let number = ended(work, run);
@@ -711,7 +713,10 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             work.records.returned.push(Returned {
                 run,
                 at,
-                guarded: failure == Failure::Guarded,
+                ended: match failure {
+                    Failure::Guarded => Ending::Guarded,
+                    _ => Ending::Failed,
+                },
                 calls_line: None,
             });
             let number = ended(work, run);
@@ -1261,14 +1266,15 @@ fn advance(flow: &Compiled, work: &mut Work, at: At<'_>, effects: &mut Vec<Effec
                 spoken::hurry(work, run, block, version, effects);
                 continue;
             }
-            Decision::Abandon { run, .. } => {
+            Decision::Abandon { run, because, .. } => {
                 // What the run had under way is stopped, and what it rested at is withdrawn.
                 if began(work, run) > ended(work, run) {
                     effects.push(Effect::Stop { run });
                 }
                 effects.extend(open_halts(work, run).into_iter().map(|halt| Effect::Withdraw { halt }));
                 let at = work.tick();
-                work.records.abandoned.push(Abandoned { run, at });
+                let guarded = matches!(because, Abandoning::Guarded);
+                work.records.abandoned.push(Abandoned { run, at, guarded });
                 continue;
             }
             Decision::Fault(_)
@@ -2176,7 +2182,7 @@ mod tests {
         work.records.returned.push(Returned {
             run: RUN,
             at: Seq(3),
-            guarded: false,
+            ended: Ending::CameBack,
             calls_line: None,
         });
         let before = work.clone();
@@ -2200,7 +2206,7 @@ mod tests {
         work.records.returned.push(Returned {
             run: RUN,
             at: Seq(3),
-            guarded: false,
+            ended: Ending::CameBack,
             calls_line: None,
         });
         work.moments.push(Moment {

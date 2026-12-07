@@ -2056,13 +2056,13 @@ mod tests {
             Returned {
                 run: RunId(2),
                 at: Seq(6),
-                guarded: false,
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             },
             Returned {
                 run: RunId(3),
                 at: Seq(10),
-                guarded: false,
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             },
         ];
@@ -2285,7 +2285,7 @@ mod tests {
         work.records.returned = vec![Returned {
             run: RunId(2),
             at: Seq(9),
-            guarded: false,
+            ended: decide::Ending::CameBack,
             calls_line: None,
         }];
         work.moments = [

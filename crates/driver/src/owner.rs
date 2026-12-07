@@ -504,7 +504,7 @@ mod tests {
         work.records.returned.push(Returned {
             run: RunId(1),
             at: Seq(2),
-            guarded: false,
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
         let questions = (asked.iter())
@@ -789,7 +789,7 @@ mod tests {
             work.records.returned.push(Returned {
                 run: RunId(1),
                 at: Seq(2),
-                guarded: false,
+                ended: decide::Ending::CameBack,
                 calls_line: Some(decide::CallsLine {
                     allowed: 5,
                     samples: 30,

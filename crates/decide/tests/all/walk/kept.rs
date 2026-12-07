@@ -226,7 +226,7 @@ fn the_check_of_the_entries_added_finds_what_the_whole_check_finds_at_every_plac
             w.records.returned.push(Returned {
                 run,
                 at,
-                guarded: false,
+                ended: decide::Ending::CameBack,
                 calls_line: None,
             });
         }),
@@ -247,7 +247,11 @@ fn the_check_of_the_entries_added_finds_what_the_whole_check_finds_at_every_plac
         }),
         ("a run finished and abandoned", |w, run| {
             let at = w.tick();
-            w.records.abandoned.push(Abandoned { run, at });
+            w.records.abandoned.push(Abandoned {
+                run,
+                at,
+                guarded: false,
+            });
         }),
         ("the result of a call never made", |w, _| {
             let at = w.tick();
@@ -485,10 +489,11 @@ fn read_for_one_more(mut records: Records) -> [u64; 3] {
 
 // One more version of a block read for its number, its place and the next number, and the latest letting on read beside
 // them, read as many entries of records of a thousand versions and pauses as of ten: the version brought into the
-// index, the version found by its place and by its number, and the pauses back to the latest letting on of the work's
-// own, and nothing of the earlier ones. Each reading counts what it reads, so that one that reads the writes or the
-// pauses one by one reads more of the longer records, and one that reads them without counting reads none. Fails where
-// a reading goes through the writes or the pauses one by one, or reads what it does not count.
+// index, the version found by its place and by its number, and the latest letting on of the work's own as the index
+// keeps it, past the lettings on of batches after it, and nothing of the earlier ones. Each reading counts what it
+// reads, so that one that reads the writes or the pauses one by one reads more of the longer records, and one that
+// reads them without counting reads none. Fails where a reading goes through the writes or the pauses one by one, or
+// reads what it does not count.
 #[test]
 fn one_more_version_is_numbered_reading_as_many_entries_of_a_long_history_as_of_a_short_one() {
     let (short, long) = (
@@ -500,11 +505,9 @@ fn one_more_version_is_numbered_reading_as_many_entries_of_a_long_history_as_of_
         short[1], 2,
         "the version is read once for its number and once for its place"
     );
-    // The latest letting on and the pause in a batch it lifts, that pause again as the next back, then a letting on of
-    // the work's own and the pause it lifts.
     assert_eq!(
-        short[2], 5,
-        "the pauses read back to the latest letting on of the work's own"
+        short[2], 1,
+        "the latest letting on of the work's own, as the index keeps it"
     );
     assert_eq!(long, short);
 }
