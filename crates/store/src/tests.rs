@@ -4,8 +4,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
-use decide::{HaltId, Halted, Outsider, RunId, Seq, Started, Written};
-use work::{Ask, Halt, Moment, Time, Work};
+use decide::{Done, Finished, HaltId, Halted, Outsider, Returned, Round, RunId, Seq, Started, Write, Written};
+use work::{Ask, Back, Given, Halt, Moment, Spent, Time, Work};
 
 use crate::{Dependents, Fault, First, Scoping, Storage, Store, WorkNumber};
 
@@ -219,6 +219,149 @@ fn saving_the_next_call_reads_as_much_of_a_work_of_ten_thousand_entries_as_of_on
     assert_eq!(
         few, many,
         "the steps of a save's reads of a work of 10 entries and of one of 10,000"
+    );
+}
+
+// What a read of a part of a work by places reads of what the store holds of it is at those places: each read
+// searches an index, by the work and a place, or by what a run or a call is kept by, and none visits the rows of the
+// work alone. Fails where a read of a part scans a table or the rows of the work, or where an index it needs is missing.
+// Milliseconds, in memory.
+#[test]
+fn a_part_by_places_reads_by_a_search_of_an_index() {
+    let mut store = Store::in_memory().expect("the store opens");
+    let (_, work) = (store.add(&item("one"), "a flow", Time(1), &Work::default(), Dependents::default()))
+        .expect("the item is added");
+    TAKEN.with(|taken| taken.borrow_mut().clear());
+    store.part(work, Seq(1), Seq(10)).expect("the part is read");
+    let reads = reads_taken();
+    assert!(reads.len() > 50, "every table is read: {reads:?}");
+    for sql in &reads {
+        let steps = plan(&store, sql);
+        let searched = |(step, _): &(String, bool)| {
+            step.starts_with("SEARCH ")
+                || step.contains("LIST SUBQUERY")
+                // The runs of the rounds that began, and of those that ended, at the places, put together.
+                || step == "MERGE (UNION)"
+                || step == "LEFT"
+                || step == "RIGHT"
+                // A sort of the rows after the first terms of the order, which the index gives: those of one entry.
+                || step.starts_with("USE TEMP B-TREE FOR LAST")
+                || step.starts_with("USE TEMP B-TREE FOR RIGHT PART")
+                || step.starts_with("USE TEMP B-TREE FOR ORDER BY")
+        };
+        assert!(steps.iter().all(searched), "{sql} searches an index alone: {steps:?}");
+        // A part reads no step whole, not even within a subquery: each runs on the rows at the places alone.
+        let whole = |(step, _): &(String, bool)| step.ends_with("(work=?)") || step.ends_with("(item=?)");
+        assert!(
+            !steps.iter().any(whole),
+            "{sql} searches more than the rows at the places: {steps:?}"
+        );
+    }
+}
+
+/// A work of this many runs, one after another, each with an entry of every list a run fills: its start and its basis,
+/// its round and what the round was given, a call the round made, what the call is and its result, the round's end,
+/// what came back of it and what it took, and the run's finish, which writes a version of a block.
+fn runs(count: u64) -> Work {
+    let mut work = Work::default();
+    work.moments.push(Moment {
+        from: Seq(1),
+        at: Time(1),
+        launch: None,
+    });
+    for k in 0..count {
+        let (run, halt, at) = (RunId(k + 1), HaltId(k + 1), 1 + 6 * k);
+        work.records.started.push(Started {
+            run,
+            cell: "write".into(),
+            at: Seq(at),
+            because: Vec::new(),
+            basis: BTreeMap::from([("request".into(), None)]),
+        });
+        work.records.rounds.push(Round { run, at: Seq(at + 1) });
+        work.given.insert((run, 1), Given::Task);
+        work.records.halted.push(Halted {
+            halt,
+            run,
+            on: None,
+            at: Seq(at + 2),
+        });
+        let (name, input) = ("search".to_string(), format!("the call {k}"));
+        work.halts.insert(halt, Halt::Asked(Ask::Tool { name, input }));
+        work.records.done.push(Done { halt, at: Seq(at + 3) });
+        work.results.insert(halt, format!("the result of {k}").into());
+        work.records.returned.push(Returned {
+            run,
+            at: Seq(at + 4),
+            calls_line: None,
+        });
+        work.back.insert((run, 1), Back::HandedIn(Vec::new()).into());
+        work.spent.insert((run, 1), Spent::NOTHING);
+        work.records.finished.push(Finished {
+            run,
+            at: Seq(at + 5),
+            writes: vec![Write {
+                block: "text".into(),
+                meaning_unchanged: false,
+                value: None,
+                empty: false,
+            }],
+            dealt_with: None,
+            waits_for: None,
+        });
+        work.contents
+            .insert(("text".into(), Seq(at + 5)), format!("the text of {k}").into());
+    }
+    work
+}
+
+/// The steps SQLite ran for the reads of a part of a work of this many runs ([`runs`]): the part of the places of its
+/// last four runs, read once to set its reads aside and once more to count them.
+fn steps_of_a_part(count: u64) -> i64 {
+    let mut store = Store::in_memory().expect("the store opens");
+    let added = store.add(
+        &item("grown"),
+        "a flow",
+        Time(1),
+        &Work::default(),
+        Dependents::default(),
+    );
+    let (_, number): (_, WorkNumber) = added.expect("the item is added");
+    let work = runs(count);
+    store.save(number, &work).expect("the work is saved");
+    let (from, to) = (Seq(1 + 6 * (count - 4)), Seq(1 + 6 * count));
+    TAKEN.with(|taken| taken.borrow_mut().clear());
+    store.part(number, from, to).expect("the part is read");
+    let reads = reads_taken();
+    steps_of(&store, &reads);
+    let part = store.part(number, from, to).expect("the part is read again");
+    let r = &part.records;
+    assert_eq!(
+        (
+            r.started.len(),
+            r.finished.len(),
+            part.given.len(),
+            part.back.len(),
+            part.results.len()
+        ),
+        (4, 4, 4, 4, 4),
+        "the last four runs, each whole"
+    );
+    steps_of(&store, &reads)
+}
+
+// Reading a part of a work by places reads as many rows of the store for a work of 10 runs as for one of 300, each
+// with an entry of every list a run fills: what a part reads grows with the places asked for, not with the work. The
+// rows are counted as the steps SQLite's machine ran for the part's reads. Fails where a read of a part, or a subquery
+// of one, visits rows of the work outside its places. A tenth of a second, in memory: the larger work is saved first
+// whole.
+#[test]
+fn a_part_reads_as_much_of_a_work_of_three_hundred_runs_as_of_one_of_ten() {
+    let (few, many) = (steps_of_a_part(10), steps_of_a_part(300));
+    assert!(few > 0, "the reads of a part are counted");
+    assert_eq!(
+        few, many,
+        "the steps of a part's reads of a work of 10 runs and of one of 300"
     );
 }
 
