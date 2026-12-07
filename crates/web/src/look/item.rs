@@ -638,7 +638,10 @@ fn run_entry(said: &Said<'_>, run: &Run) -> String {
     let end = match &run.end {
         None => said.text("run_open", &[]),
         Some(RunEnd::Finished { time, .. }) => said.text("run_finished", &[("at", &said.moment(*time))]),
-        Some(RunEnd::Abandoned { time, .. }) => said.text("run_abandoned", &[("at", &said.moment(*time))]),
+        Some(RunEnd::Abandoned { time, why: None, .. }) => said.text("run_abandoned", &[("at", &said.moment(*time))]),
+        Some(RunEnd::Abandoned {
+            time, why: Some(why), ..
+        }) => said.text("run_abandoned_why", &[("at", &said.moment(*time)), ("why", why)]),
     };
     let failed = match run.rounds.last().and_then(|round| round.back.as_ref()) {
         Some(Back::Failed { why, .. }) => {

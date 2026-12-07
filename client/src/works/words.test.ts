@@ -16,8 +16,10 @@ import {
   isWayRound,
   itemName,
   itemsWords,
+  guardedWords,
   latelyFigure,
   latelyWords,
+  roundName,
   listedState,
   nowTone,
   nowWords,
@@ -683,5 +685,25 @@ describe("what pointing at a project's architect's spend over the last 24 hours 
       'Within what it usually spends',
     );
     expect(latelyFigure({ usdMicros: 9_000_000, unpriced: true })).toBe('$9.00 and more');
+  });
+});
+
+describe("what pointing at the mark of a project's architect's runs abandoned for the run guard says", () => {
+  it("says how many, the engine's words once, each run's time and cell, how many more, and what a click opens", () => {
+    const why = 'The run guard stopped the round twice.';
+    const at = (h: number) => new Date(2026, 11, 7, h, 5).getTime();
+    const run = (n: number, h: number) => ({ time: at(h), run: n, round: 2, cell: 'write' });
+    const words = guardedWords(12, { count: 5, why, runs: [run(340, 14), run(338, 11), run(331, 9)] });
+    expect(words).toBe(
+      '5 runs abandoned for the run guard over the last 24 hours. The run guard stopped the round twice. ' +
+        '12-07 14:05, run 340 of `write`; 12-07 11:05, run 338 of `write`; 12-07 09:05, run 331 of `write`; ' +
+        'and 2 more. A click opens W12 run 340 round 2.',
+    );
+    expect(words.split(why)).toHaveLength(2);
+    expect(guardedWords(12, { count: 1, why, runs: [run(340, 14)] })).toBe(
+      '1 run abandoned for the run guard over the last 24 hours. The run guard stopped the round twice. ' +
+        '12-07 14:05, run 340 of `write`. A click opens W12 run 340 round 2.',
+    );
+    expect(roundName(12, 340, 2)).toBe('W12 run 340 round 2');
   });
 });

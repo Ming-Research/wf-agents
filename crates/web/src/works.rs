@@ -547,8 +547,9 @@ pub struct Summary {
 }
 
 /// What a work whose flow never ends spent over the last 24 hours, against what it usually spends in 24 hours: the
-/// line of what it spent over each of its own past days, where enough of them give one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// line of what it spent over each of its own past days, where enough of them give one; and its runs abandoned for the
+/// run guard over those hours.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Lately {
     /// In millionths of a dollar.
@@ -564,10 +565,46 @@ pub struct Lately {
     pub days: usize,
     /// How many past days a line needs; none where no policy judges it.
     pub least: Option<usize>,
+    /// Its runs abandoned because the run guard stopped their round twice, over the last 24 hours: what the root card's
+    /// mark says; none where there were none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guarded: Option<GuardedLately>,
+}
+
+/// A work's runs abandoned for the run guard over the last 24 hours, as the project's root card says them: how many,
+/// the engine's words of why such a run is abandoned, said once, and the latest few, the latest first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuardedLately {
+    pub count: u64,
+    pub why: String,
+    pub runs: Vec<GuardedRun>,
+}
+
+/// A run abandoned for the run guard: when, its number, its last round, the second the guard stopped, which the card's
+/// mark opens, and its cell.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuardedRun {
+    pub time: u64,
+    pub run: u64,
+    pub round: u64,
+    pub cell: String,
 }
 
 impl Lately {
-    pub(crate) fn of(lately: &driver::history::Lately) -> Lately {
+    /// What the driver says of the work kept, its runs' cells as its tally keeps them and the words of why such a run
+    /// is abandoned as the flow says them.
+    pub(crate) fn of(lately: &driver::history::Lately, kept: Kept<'_>, tally: &Tally) -> Lately {
+        let runs = (lately.latest_guarded.iter())
+            .map(|guarded| GuardedRun {
+                time: guarded.at,
+                run: guarded.run.0,
+                round: guarded.round as u64,
+                // default: a run the tally names no cell of is said by no cell, as the records name none.
+                cell: tally.cell(guarded.run).map_or_else(String::new, ToString::to_string),
+            })
+            .collect();
         Lately {
             usd_micros: lately.usd_micros,
             unpriced: lately.unpriced,
@@ -575,6 +612,11 @@ impl Lately {
             past: lately.past(),
             days: lately.days,
             least: lately.least,
+            guarded: (lately.guarded > 0).then(|| GuardedLately {
+                count: lately.guarded as u64,
+                why: kept.flow.waits.abandoned.guarded.clone(),
+                runs,
+            }),
         }
     }
 }
@@ -2081,8 +2123,14 @@ pub struct TryOf {
 pub enum RunEnd {
     /// It finished, and wrote these blocks: each is the version of its block written at `at`.
     Finished { at: u64, time: u64, writes: Vec<Handed> },
-    /// It was abandoned, and wrote nothing.
-    Abandoned { at: u64, time: u64 },
+    /// It was abandoned, and wrote nothing; with why, where the engine says why it abandoned it, as of a run whose
+    /// round the run guard stopped twice (`[abandoned]` of the flow's waits words).
+    Abandoned {
+        at: u64,
+        time: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    },
 }
 
 /// The content of a version of a block, the version by its number.
@@ -3179,7 +3227,9 @@ impl Summary {
             changed: None,
             look_failed: None,
             unreadable: false,
-            lately: driver.spent_lately(number, when).map(|lately| Lately::of(&lately)),
+            lately: driver
+                .spent_lately(number, when)
+                .map(|lately| Lately::of(&lately, kept, tally)),
         })
     }
 
@@ -5886,6 +5936,7 @@ fn run_of(kept: Kept<'_>, started: &decide::Started, of: OfRun<'_>) -> Result<Ru
         (None, Some(abandoned)) => Some(RunEnd::Abandoned {
             at: abandoned.at.0,
             time: time(work, abandoned.at)?,
+            why: (abandoned.guarded).then(|| kept.flow.waits.abandoned.guarded.clone()),
         }),
         (None, None) => None,
     };
@@ -6173,6 +6224,55 @@ pub(crate) mod tests {
         assert_eq!(Ok(&whole), whole_life_read(kept).as_ref());
         assert_eq!(whole.spent.rounds, 4);
         assert!(whole.spent.cache_written_tokens > 0 && whole.forked.rounds == 1);
+    }
+
+    // A run the walk abandoned for the run guard says why on its page, in the words of the flow, and the work's spend over
+    // the last 24 hours counts it with its last round and its cell; a run abandoned for another reason says nothing more
+    // and is not counted. Fails where the page or the summary loses why a run was abandoned, or says it of another run.
+    #[test]
+    fn a_run_abandoned_for_the_guard_says_why_and_is_counted_over_the_last_24_hours() {
+        let (flow, grown) = grown(2);
+        let abandoned = |guarded: bool| {
+            let mut work = grown.clone();
+            let run = work.records.started.last().expect("a run").run;
+            let at = work.tick();
+            work.records.abandoned.push(decide::Abandoned { run, at, guarded });
+            (run, work)
+        };
+        let why = flow.waits.abandoned.guarded.clone();
+        assert!(!why.is_empty(), "the flow's words say why");
+        for guarded in [true, false] {
+            let (run, work) = abandoned(guarded);
+            let stored = Stored::new(&flow.name);
+            let on = driver::On::installed_flow(&flow);
+            let kept = stored.kept(&flow, &on, &work);
+            let tally = tally_of(kept);
+            let runs = runs(kept, &tally).expect("the runs are read");
+            let shown = runs.iter().find(|shown| shown.run == run.0).expect("the run abandoned");
+            let Some(RunEnd::Abandoned { time, why: said, .. }) = &shown.end else {
+                panic!("the run is abandoned: {:?}", shown.end);
+            };
+            assert_eq!(said.as_deref(), guarded.then_some(why.as_str()));
+            let now = Time(time + 60_000);
+            let lately = Lately::of(&tally.lately(now, Time(0), None), kept, &tally);
+            let counted = guarded.then(|| GuardedLately {
+                count: 1,
+                why: why.clone(),
+                runs: vec![GuardedRun {
+                    time: *time,
+                    run: run.0,
+                    round: shown.rounds.len() as u64,
+                    cell: shown.cell.clone(),
+                }],
+            });
+            assert_eq!(lately.guarded, counted, "guarded: {guarded}");
+            let day_later = Lately::of(
+                &tally.lately(Time(time + driver::history::DAY_MS + 1), Time(0), None),
+                kept,
+                &tally,
+            );
+            assert_eq!(day_later.guarded, None, "it has left the last 24 hours");
+        }
     }
 
     // A work whose records the page cannot read its runs by is refused its summary in the page's words: a round given

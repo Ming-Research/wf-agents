@@ -7,8 +7,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ItemTitlesProvider } from '../itemNumbers';
 import { levelWords } from '../marks';
+import { hashOf } from '../route';
 import { keyed, outlineOf } from '../testing';
+import { fixtureWork } from '../works/fixtures';
 import { cellNowWords } from '../works/marks';
+import { runPageOf } from '../works/pages';
 import { INTERFACE, type Source, SourceContext } from '../works/source';
 import { cellRunState, pulses } from '../works/state-marks';
 import {
@@ -23,6 +26,7 @@ import {
   TALK_WORDS,
   UNREAD_WORD,
   WINDOW_SECTIONS,
+  roundName,
   stateOf,
   stoppedAt,
   waitsItsTurn,
@@ -2526,5 +2530,59 @@ describe('the window of a cancelled item', () => {
     draw(16, answered([]), read([], before));
     expect(reason(el)).toBeNull();
     expect(muted(el)).not.toContain(CANCELLED_WHY.none);
+  });
+});
+
+describe('a round asked for from outside the window', () => {
+  // A round asked for from outside, as a click on a root card's mark of runs abandoned for the run guard asks, opens
+  // Step on that round's run, read by its number though the part of the work's history the window holds has no row of
+  // it, and names the round above it as a link that can be selected and copied. Fails where the window looks for the run
+  // among the rows it read, or names the round only where it cannot be copied.
+  it('opens Step on the run read by its number, and names the round as a link', async () => {
+    const whole = fixtureWork(42);
+    const run = whole.steps.find((s) => s.kind === 'run');
+    if (run?.kind !== 'run') throw new Error('the work has no run');
+    const asked: number[] = [];
+    const source: Source = {
+      ...INTERFACE,
+      loadRun: async (_work, n) => {
+        asked.push(n);
+        return runPageOf(whole, n);
+      },
+    };
+    const item = ITEMS.items.find((i) => i.work != null);
+    if (item?.work == null) throw new Error('no item has a work');
+    // The history the window holds has no row of any run.
+    const page = pageOf(item);
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+    const r = root;
+    act(() =>
+      r.render(
+        <SourceContext.Provider value={source}>
+          <ItemTitlesProvider items={null}>
+            <ItemPanel
+              item={item}
+              page={page}
+              act={answered([])}
+              loadTalk={SILENT.loadTalk}
+              sayInTalk={SILENT.sayInTalk}
+              round={{ run: run.run, round: 1, seq: 1 }}
+            />
+          </ItemTitlesProvider>
+        </SourceContext.Provider>,
+      ),
+    );
+    for (let i = 0; i < 3; i += 1) await act(async () => undefined);
+    expect(container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Step');
+    // Read by its number alone: once, or again where it may still change as the page draws again.
+    expect([...new Set(asked)]).toEqual([run.run]);
+    const number = item.work.number;
+    const link = container.querySelector<HTMLAnchorElement>(
+      `a[href="${hashOf({ view: 'work', work: number, run: run.run, round: 1 })}"]`,
+    );
+    expect(link?.textContent).toBe(roundName(number, run.run, 1));
+    expect(container.textContent).not.toContain('Nothing has run yet');
   });
 });

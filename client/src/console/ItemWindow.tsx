@@ -100,6 +100,8 @@ import {
 import { CallsTook, type Got, Loaded, Parts, Strip, useNow, useWanted } from '../works/marks';
 import { type HistoryRow, placeSteps, standingRun } from '../works/placing';
 import { type Reader, readerOf, useSource } from '../works/source';
+import { hashOf } from '../route';
+import { ChosenRound, type NamedRound } from '../works/chosen-round';
 import { StepTab } from '../works/StepPanel';
 import { UsageTab } from '../works/Usage';
 import { type Wait, actOf, aheadOf, drawnInBody, waitsOf } from '../works/waiting';
@@ -127,6 +129,7 @@ import {
   count,
   itemName,
   partsText,
+  roundName,
   stateOf,
   stateParts,
   waitedWords,
@@ -429,6 +432,9 @@ export type ItemPanelProps = {
   stop?: { at: number; seq: number };
   /// Told that the owner chose the stop at `at` by a click on its frame, from which the walk goes on.
   onStopChosen?: (at: number) => void;
+  /// The round the window is to open on Step, its run read by its number whatever part of the history is read, as a
+  /// click on a root card's mark of runs abandoned for the run guard asks; asked again each time `seq` changes.
+  round?: { run: number; round: number; seq: number };
   /// The unread message that the page asks the window to bring into view, as m and M walk: the first (`way` 1) or the last
   /// (`way` -1) of the item's unread messages where `begin`, else the next after, or before, the one brought last; asked
   /// again each time `seq` changes.
@@ -600,6 +606,7 @@ function ItemView({
   wait,
   stop,
   onStopChosen,
+  round: roundAsked,
   area,
   onArea,
 }: ItemPanelProps) {
@@ -818,6 +825,20 @@ function ItemView({
     if (chosenTab === undefined) setOwnTab(to);
     onTab?.(to);
   };
+  // The round asked for from outside (`round`), which Step shows until the page or the owner chooses another row: its
+  // run read by its number, the round open and lit, and its name above it, which the owner can copy.
+  const [runAsked, setRunAsked] = useState<NamedRound | null>(null);
+  useEffect(() => setRunAsked(null), [row]);
+  const setTabNow = useRef(setTab);
+  useEffect(() => {
+    setTabNow.current = setTab;
+  });
+  // Each ask is a new one, asked again as its `seq` changes.
+  useEffect(() => {
+    if (roundAsked === undefined) return;
+    setRunAsked({ run: roundAsked.run, round: roundAsked.round, scrolled: { current: false } });
+    setTabNow.current('step');
+  }, [roundAsked]);
   const [quote, setQuote] = useState<string | null>(null);
   const [offer, setOffer] = useState<{ x: number; y: number; text: string } | null>(null);
   // What the owner's last Confirm did, said under it.
@@ -1596,6 +1617,7 @@ function ItemView({
   // A run opened from the rounds is shown on the Step tab, as its row of the work's history.
   const openRun = (done: RunDone) => {
     if (done.row === undefined) return;
+    setRunAsked(null);
     setRunOpened(done.row.key);
     setTab('step');
   };
@@ -1718,7 +1740,16 @@ function ItemView({
             read === null ? (
               <WorkNotRead page={page} />
             ) : (
-              <StepTab page={read} row={stepRow} reader={reader} shown={open} />
+              <ChosenRound.Provider value={runAsked}>
+                {runAsked !== null && (
+                  <p className="small">
+                    <a href={hashOf({ view: 'work', work: work.number, run: runAsked.run, round: runAsked.round })}>
+                      {roundName(work.number, runAsked.run, runAsked.round)}
+                    </a>
+                  </p>
+                )}
+                <StepTab page={read} row={stepRow} run={runAsked?.run} reader={reader} shown={open} />
+              </ChosenRound.Provider>
             )
           ) : tab === 'usage' ? (
             read === null ? <WorkNotRead page={page} /> : <UsageTab page={read} />

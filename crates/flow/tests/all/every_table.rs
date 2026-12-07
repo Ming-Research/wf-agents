@@ -539,6 +539,7 @@ const EXPECTED_BESIDE: &[&str] = &[
     "agents/tools/version.toml: request.properties.version (0 lines name it)",
     "agents/tools/version.toml: texts (0 lines name it)",
     "agents/waits.toml:  (0 lines name it)",
+    "agents/waits.toml: abandoned (0 lines name it)",
     "agents/waits.toml: observed (0 lines name it)",
     "agents/waits.toml: owner (0 lines name it)",
     "agents/waits.toml: paused (0 lines name it)",

@@ -88,6 +88,7 @@ export type ConsoleMark =
   | 'lines'
   | 'age'
   | 'spentLately'
+  | 'guardAbandoned'
   | 'ended'
   | 'funnel'
   | 'folded'
@@ -331,6 +332,17 @@ export const MARKS: Record<MarkKey, Entry> = {
     draw: () => (
       <span className="mono" aria-hidden="true">
         <span style={{ color: 'var(--muted)' }}>$1.20</span> <span style={{ color: 'var(--orange-text)' }}>$9.40</span>
+      </span>
+    ),
+  },
+  guardAbandoned: {
+    name: "a project's root: its architect's runs abandoned for the run guard over the last 24 hours, and how many; a click opens the latest one's round",
+    draw: () => (
+      <span className="mono" style={{ color: 'var(--orange-text)' }} aria-hidden="true">
+        <svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true">
+          <path d="M0 9L5 1L10 9Z" fill="currentColor" />
+        </svg>
+        2
       </span>
     ),
   },

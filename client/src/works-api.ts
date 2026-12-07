@@ -452,6 +452,25 @@ export interface Lately {
   /// How many of its own past days it was judged from, and how many a line needs; none where no policy judges it.
   days: number;
   least: number | null;
+  /// Its runs abandoned because the run guard stopped their round twice over the last 24 hours, which the root card's
+  /// mark says. Absent where there were none.
+  guarded?: GuardedLately | null;
+}
+
+/// A work's runs abandoned for the run guard over the last 24 hours: how many, the engine's words of why such a run is
+/// abandoned, and the latest few, the latest first.
+export interface GuardedLately {
+  count: number;
+  why: string;
+  runs: GuardedRun[];
+}
+
+/// A run abandoned for the run guard: when, its number, its last round (the second the guard stopped), and its cell.
+export interface GuardedRun {
+  time: number;
+  run: number;
+  round: number;
+  cell: string;
 }
 
 /// What held a cell below the level its line asks it to run at: how many levels above its item's the line asks, and the
@@ -985,7 +1004,9 @@ export interface TryOf {
 export type RunEnd =
   /// It finished and wrote these blocks: each is the version of its block written at `at`.
   | { kind: 'finished'; at: number; time: number; writes: Handed[] }
-  | { kind: 'abandoned'; at: number; time: number };
+  /// It was abandoned and wrote nothing; with why, where the engine says why it abandoned it, as of a run whose round the
+  /// run guard stopped twice. Absent where it says nothing.
+  | { kind: 'abandoned'; at: number; time: number; why?: string | null };
 
 /// One run of a cell.
 export interface Run {

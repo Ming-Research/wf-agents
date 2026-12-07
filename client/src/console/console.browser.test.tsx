@@ -755,9 +755,9 @@ describe('the tree', () => {
     scene.show([root(1, 1_500_000, false, true), root(2, 9_000_000, true, true), root(3, 9_000_000, false, false), other(4)]);
     settle(scene);
     expect([1, 2, 3, 4].map((id) => scene.drawnLately(id))).toEqual([
-      { text: '$1.50', past: false },
-      { text: '$9.00', past: true },
-      { text: '$9.00', past: false },
+      { text: '$1.50', past: false, guarded: null },
+      { text: '$9.00', past: true, guarded: null },
+      { text: '$9.00', past: false, guarded: null },
       null,
     ]);
     expect([1, 2, 3, 4].map((id) => scene.drawnAge(id))).toEqual([null, null, null, { text: '1m', muted: false }]);
@@ -765,9 +765,68 @@ describe('the tree', () => {
     scene.show([root(1, 2_750_000, false, true), root(2, 9_000_000, true, true, true), root(3, 9_000_000, false, false), other(4)]);
     settle(scene);
     expect([1, 2].map((id) => scene.drawnLately(id))).toEqual([
-      { text: '$2.75', past: false },
-      { text: '$9.00 and more', past: true },
+      { text: '$2.75', past: false, guarded: null },
+      { text: '$9.00 and more', past: true, guarded: null },
     ]);
+  });
+
+  it("marks on a project's root card its architect's runs abandoned for the run guard, says them on pointing with what a click does, and opens the latest one's round on a click", () => {
+    const why = 'The run guard stopped the round twice.';
+    const guarded = {
+      count: 4,
+      why,
+      runs: [
+        { time: Date.now() - 60_000, run: 340, round: 2, cell: 'write' },
+        { time: Date.now() - 600_000, run: 338, round: 2, cell: 'write' },
+        { time: Date.now() - 900_000, run: 331, round: 3, cell: 'write' },
+      ],
+    };
+    const root = (id: number, marked: boolean): Shown => ({
+      ...worked(id, {
+        ...running(id),
+        lately: {
+          usdMicros: 1_500_000,
+          unpriced: false,
+          line: null,
+          past: false,
+          days: 28,
+          least: 19,
+          guarded: marked ? guarded : null,
+        },
+      }),
+      went: null,
+    });
+    const opened = vi.fn();
+    scene.onOpenRound = opened;
+    scene.show([root(1, true)]);
+    settle(scene);
+    const drawn = scene.drawnLately(1)?.guarded;
+    expect(drawn?.count).toBe('4');
+    expect(drawn?.said).toContain('4 runs abandoned for the run guard over the last 24 hours.');
+    expect(drawn?.said.split(why)).toHaveLength(2);
+    expect(drawn?.said).toContain('and 1 more. A click opens W1 run 340 round 2.');
+    // Found by pointing along the card's right end, where the spend and the mark stand: the mark says what a click
+    // opens, with the hand.
+    const card = where(scene, 1);
+    const right = card.x + NODE_W * card.size;
+    let found: { x: number; y: number } | null = null;
+    for (let y = card.y - ROW / 2; y <= card.y + ROW && found === null; y += 3) {
+      for (let x = right - 150 * card.size; x < right && found === null; x += 4) {
+        move(x, y);
+        scene.step();
+        if (canvas().title.startsWith('4 runs abandoned')) found = { x, y };
+      }
+    }
+    expect(found, 'the mark is found by pointing').not.toBeNull();
+    expect(canvas().title).toContain('A click opens W1 run 340 round 2.');
+    expect(canvas().style.cursor).toBe('pointer');
+    if (found !== null) click(found.x, found.y);
+    expect(opened).toHaveBeenCalledWith(1, 340, 2);
+    expect(scene.selectedId()).toBe(1);
+    // With no run abandoned for the guard, no mark.
+    scene.show([root(1, false)]);
+    settle(scene);
+    expect(scene.drawnLately(1)?.guarded).toBeNull();
   });
 
   it('writes on a card how long its work has gone on, counting on only while a round is under way, muted once it ended', () => {
