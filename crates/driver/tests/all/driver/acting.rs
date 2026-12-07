@@ -276,6 +276,38 @@ fn a_batch_adds_items_named_by_their_place_and_says_the_number_each_got() {
     );
 }
 
+// A batch made keeps, under the call that asked for it, the number each of its adds gave its item, in the order of the
+// adds, so that an add is named by its item later, one given no `as` among them; after a stop they read the same. A
+// batch refused keeps none. Fails where an add's number is lost, kept out of order, lost at a stop, or kept for a batch
+// that made nothing.
+#[test]
+fn a_batch_made_keeps_the_number_each_add_gave_its_item_under_its_call() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let calls = asks_many(&mut h, keeper, 2);
+    let refused = h.act_batch(
+        keeper,
+        calls[0],
+        "Nothing.",
+        vec![adding(" ", "plain", vec![Named::Item(root)])],
+    );
+    assert!(!refused.made(), "{refused:?}");
+    let first = next_item(&h);
+    let acts = vec![
+        adding("Deliver the greeting", "deliver", vec![Named::Item(root)]),
+        adding("Greet the user", "plain", vec![Named::Added(0)]),
+    ];
+    let batched = h.act_batch(keeper, calls[1], "The greeting comes next.", acts);
+    assert!(batched.made(), "{batched:?}");
+    let added = vec![first, ItemNumber(first.0 + 1)];
+    assert_eq!(batched.added, added);
+    let adds = |h: &H, call: HaltId| h.d().adds_of(keeper, call).expect("the store reads");
+    assert_eq!(adds(&h, calls[1]), added);
+    assert!(adds(&h, calls[0]).is_empty(), "a refused batch kept its adds");
+    h.restart();
+    assert_eq!(adds(&h, calls[1]), added);
+}
+
 // A batch with an act that is refused makes nothing: not even the acts before it. Every act refused is said at once,
 // each by its place, the acts after a refused one being judged as well; the only thing kept is the call's result.
 #[test]

@@ -254,6 +254,14 @@ impl Storage for Unreadable {
     fn pull_closings(&self) -> Result<Vec<store::PullClosing>, Fault> {
         self.store.pull_closings()
     }
+
+    fn keep_adds(&mut self, work: WorkNumber, call: decide::HaltId, items: &[ItemNumber]) -> Result<(), Fault> {
+        self.store.keep_adds(work, call, items)
+    }
+
+    fn adds_of(&self, work: WorkNumber, call: decide::HaltId) -> Result<Vec<ItemNumber>, Fault> {
+        self.store.adds_of(work, call)
+    }
 }
 
 /// Keeps in the store at this path two works on the trial flow before the loop's clock starts, each under a home of its

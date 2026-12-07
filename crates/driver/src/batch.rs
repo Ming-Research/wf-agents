@@ -582,7 +582,7 @@ impl Driver {
         let todos: Vec<Todo> = effects.into_iter().map(|effect| held.todo(effect)).collect();
         copies.effects.extend(todos);
         let observation_acts = copies.observation_acts.clone();
-        match self.keep_batch(now, (why, &by), copies)? {
+        match self.keep_batch(now, (asking, call), (why, &by), copies)? {
             Keeping::Kept(todos) => Ok((batched, todos)),
             // The store refused a change the batch judged it would take: nothing of the batch was kept, and the call is
             // answered with the store's refusals, each at its act, as any refusal of the batch is.
@@ -603,6 +603,13 @@ impl Driver {
     /// each close, as the store keeps them, the earliest first.
     pub fn pull_closings(&self) -> Result<Vec<PullClosing>, store::Fault> {
         self.store.pull_closings()
+    }
+
+    /// The number each add of the batch the work's call `call` of the tool [`ACT`] asked for gave its item, in the
+    /// order of the adds, as the store keeps them with the batch: what names an add made with no `as` by its item.
+    /// None of a batch that added nothing or was refused, or that was kept before the store kept these.
+    pub fn adds_of(&self, work: WorkNumber, call: HaltId) -> Result<Vec<ItemNumber>, store::Fault> {
+        self.store.adds_of(work, call)
     }
 
     /// Each observation of the project that an act of the batch takes in or deletes, which the store holds and has not
@@ -677,7 +684,13 @@ impl Driver {
     /// of what the works wait for are written where they say otherwise, and the free slots are given away. Where the
     /// store refuses a change of an observation, nothing of the batch is kept, and the refusals are given; where the
     /// store fails, the driver stops, nothing of the batch being kept.
-    fn keep_batch(&mut self, now: Time, (why, by): (&str, &Actor), copies: Copies) -> Result<Keeping, Failed> {
+    fn keep_batch(
+        &mut self,
+        now: Time,
+        call: (WorkNumber, HaltId),
+        (why, by): (&str, &Actor),
+        copies: Copies,
+    ) -> Result<Keeping, Failed> {
         let Copies {
             works,
             added,
@@ -694,6 +707,7 @@ impl Driver {
         // A work let on while every work was paused may be the first to need the account a check found well.
         let first_to_go_on = !resumed.is_empty() && self.no_work_goes_on();
         let made = Made {
+            call,
             added: &added,
             changes: &changes,
             works: &works,
@@ -790,11 +804,13 @@ fn of_the_store(observation: u64, why: store::Refusal) -> BatchRefused {
     }
 }
 
-/// What a batch made that the store keeps: the items its adds make, in the order of the adds; the changes of items, in
-/// the order made; the works its acts reached, the work that asked among them, with the entries it tells other
-/// projects' architects; the observations it adds and the changes of observations it makes, each in the order of the
-/// acts; and, where it closes pull requests, the batch as it is kept to wait for the host.
+/// What a batch made that the store keeps: the call that asked for it, of the work that asked; the items its adds make,
+/// in the order of the adds; the changes of items, in the order made; the works its acts reached, the work that asked
+/// among them, with the entries it tells other projects' architects; the observations it adds and the changes of
+/// observations it makes, each in the order of the acts; and, where it closes pull requests, the batch as it is kept to
+/// wait for the host.
 struct Made<'a> {
+    call: (WorkNumber, HaltId),
     added: &'a [New],
     changes: &'a [(ItemNumber, ItemChange)],
     works: &'a BTreeMap<WorkNumber, Held>,
@@ -804,7 +820,7 @@ struct Made<'a> {
 }
 
 /// Keeps what a batch made in one scope of the store: each item added, with its work and the items it stands under, in
-/// the order of the adds; then the changes of items, in the order made, with the works the acts reached and the work
+/// the order of the adds, and the number each got under the call that asked for the batch; then the changes of items, in the order made, with the works the acts reached and the work
 /// that asked; then the observations added and changed, the changes for the batch's reason; and last the batch as it
 /// waits for the host to close pull requests. All of it is kept; or none of it, where the store refuses a change of an
 /// observation, which is given with why, or where a write fails or the store numbers an item otherwise than the driver
@@ -832,6 +848,11 @@ fn write_batch(
             if kept != asked {
                 return Err(Fault::Numbered { asked, kept });
             }
+        }
+        if !made.added.is_empty() {
+            let items: Vec<ItemNumber> = made.added.iter().map(|new| new.held.head.item).collect();
+            let (work, call) = made.call;
+            store.keep_adds(work, call, &items).map_err(Fault::Store)?;
         }
         let saved: Vec<(WorkNumber, &Work)> = (made.works.iter())
             .map(|(number, held)| (*number, &held.work))

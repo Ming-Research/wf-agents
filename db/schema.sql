@@ -733,6 +733,19 @@ CREATE TABLE pull_closes (
     FOREIGN KEY (work, call) REFERENCES pull_closings (work, call)
 );
 
+-- An item a batch of the tool `act` added, its nth add counting from one: the work whose call (`call`, a halt of the
+-- work) asked for the batch, which is the project's architect, and the number the add gave its item. Kept with the
+-- batch, so that what the batch added is named by its number, an add with no `as` among them; a batch kept before the
+-- store kept these has none.
+CREATE TABLE act_adds (
+    work INTEGER NOT NULL,
+    call INTEGER NOT NULL,
+    n INTEGER NOT NULL,
+    item INTEGER NOT NULL REFERENCES items (number),
+    PRIMARY KEY (work, call, n),
+    FOREIGN KEY (work, call) REFERENCES halted (work, halt)
+);
+
 -- What a round of a run that ended took, the first round being one: its cost in millionths of a dollar, whether some of
 -- its cost is not known (1 where calls of it that the agents' program reported no cost of could not be priced by any
 -- earlier report of their model, `usd_micros` holding nothing of them), its tokens (the tokens sent and not read from
