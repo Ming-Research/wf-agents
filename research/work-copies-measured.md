@@ -158,9 +158,10 @@ one of `look`.
 
 ## After the texts were shared: the same measurement again
 
-W2-7b made the work hold each text of its versions, returns and call results behind an `Arc`, shared by its copies
-(decision a-works-texts-are-held-once-and-shared-by-its-copies). The plan expected about 35 MiB and 25 to 27 ms for
-one copy at 100,000 entries.
+W2-7b made the work hold each text of its versions, returns and call results behind an `Arc`, shared by its copies:
+way (c), taken over (a) and (b) for the reasons under "What follows" above. The choice was an engineering one, made
+from these numbers; the owner made none. The plan expected about 35 MiB and 25 to 27 ms for one copy at 100,000
+entries.
 
 **How it was read.** The same test, on the same runner, at the same sizes, the same day, in four runs of the fast CI
 taken one after another:

@@ -6,11 +6,6 @@ How the engine runs on a machine: its own process, where it keeps the works' wor
 The engine, its interface and the owner's page are served by one process.
 - rejected: an agent proposed a separate process that serves the page and meets the engine only through the store; the owner rejected it, because the reasons for splitting them did not hold, and one process answers the owner at once and tells the page directly what happens.
 
-### decision a-works-texts-are-held-once-and-shared-by-its-copies
-A work holds each text of its versions, returns and call results once, and each copy of the work given to a round, call, ping, release or fork shares it.
-- rejected: an agent proposed holding the whole work behind one pointer shared with what is handed out; the owner rejected it, because the next change of the work copies it whole while a round still holds it, which saves nothing (data: `research/work-copies-measured.md`).
-- rejected: an agent proposed giving a round only what it reads of the work; the owner rejected it, because a copy without the texts costs about as much as a copy with them shared, and every reader of a round's work would change (data: `research/work-copies-measured.md`).
-
 ### decision a-new-build-is-installed-by-one-command
 The owner installs the artifact CI builds for macOS arm64 by one command, which checks it, waits for the engine to end, swaps the program and waits for the engine on it; the engine installs nothing.
 - replaced: Installing by the steps of the data directory's README by hand was on main; the owner changed it, because each install needed someone watching it, and a step gone wrong stopped every work: a stop cut off a round, an old setting kept the new engine from starting.

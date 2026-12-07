@@ -45,6 +45,13 @@ pub use time::{KeptTime, Stand, Stretch, TurnSpan, Went};
 pub use timed::{Reading, Short, ShortHow, ShortOfTime, Source, Timed};
 
 /// Everything kept of one work.
+///
+/// Each round, call, ping, release and fork the engine hands out is given a copy of the work, which it reads for as
+/// long as it runs. The texts of the versions, the returns and the call results, most of a work's bytes, are held once
+/// behind an `Arc` and shared by the copies, so that a copy asks for about a fifth of the bytes it did. The whole work
+/// behind one `Arc` would save nothing: the driver changes the work while a round holds its copy, and the next change
+/// would copy it whole. A round given only what it reads would cost about as much and change every reader of a round's
+/// work (research/work-copies-measured.md).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Work {
     /// What the deciding code reads.

@@ -414,9 +414,9 @@ is given are in the data's table above; the page's are in part 2.
   batch was made, which no later reading of the records gives, and a call whose result was not kept would be made again.
 - A copy of the work: each round, call, ping, release and fork the engine hands out is given a copy of the work, which
   it holds while it runs. Each text of the work (the content of a version, what a round handed back, the result of a
-  call) is held once and shared by the copies (decision a-works-texts-are-held-once-and-shared-by-its-copies), so a
-  copy copies no text. The records and the rest of the work are still copied, in proportion to the work's entries
-  (`research/work-copies-measured.md`).
+  call) is held once and shared by the copies, so a copy copies no text. The records and the rest of the work are
+  still copied, in proportion to the work's entries. `research/work-copies-measured.md` gives the numbers before and
+  after, and why this way was taken.
 - How fast the store grows for an architect is measured on the test installation before the real one.
 - The flow's limits count within one run or one row of runs, never over the work's life: a return sent back three times
   in a run, a cell's runs in a row that only ask for calls, and three of K1's runs in a row that each ask P1 for a
