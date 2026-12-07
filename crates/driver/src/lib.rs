@@ -3029,7 +3029,9 @@ impl Driver {
     }
 
     /// The machine the work's latest run of the fast or the full workflows was placed on, where the work's checkout and
-    /// build are kept; none where the work has had no such run placed.
+    /// build are kept if the machine is the owner's; none where the work has had no such run placed. GitHub's own
+    /// machines keep no build between runs, so the host that places the work's next run by this takes a work last run
+    /// there for one with no build machine.
     pub fn built_on(&self, work: WorkNumber) -> Option<String> {
         let held = self.works.get(&work)?;
         (held.work.timed.iter().rev())

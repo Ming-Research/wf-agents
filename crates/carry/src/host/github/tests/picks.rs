@@ -1,8 +1,8 @@
 //! The machine the engine places a request's run on among those its workflow may run on, as a call of `run_tests` shows
-//! it: the work's build where it has an idle runner, else the first declared that has one, else where the build is; the
-//! machine is given to the workflow as an input and kept with the run's reading, with why; and a run asked for before
-//! the engine started again stays on the machine its title names. The rules themselves, one by one, are the unit tests
-//! of [`super::super::machines`].
+//! it: the work's build where it has an idle runner, else the first declared that has one, else where the build is,
+//! GitHub's own machines never being where the build is; the machine is given to the workflow as an input and kept with
+//! the run's reading, with why; and a run asked for before the engine started again stays on the machine its title
+//! names. The rules themselves, one by one, are the unit tests of [`super::super::machines`].
 
 use super::super::fake::CLOCK_START;
 use super::super::machines::HoldOf;
@@ -101,6 +101,34 @@ async fn a_request_goes_to_the_first_declared_machine_with_an_idle_runner_where_
         1,
         "the runners of both machines are listed once, not once for each machine"
     );
+}
+
+/// The tests' project with its fast workflow allowed on the machine `14900k`, then on GitHub's own machines.
+fn on_14900k_then_github(config: &mut Config) {
+    on_two_machines(config);
+    config.ci.as_mut().expect("a declaration").fast.runners = ["14900k", "github"].map(str::to_string).to_vec();
+}
+
+// A work whose latest run was on GitHub's own machines has no build there, since they keep none between runs: its next
+// request goes to the first declared machine where that has an idle runner, and to GitHub's own only where it has none,
+// as the first that has one. Fails where the run on GitHub's own machines is taken for the work's build, which keeps
+// every later request of the work there though the first declared machine is idle.
+#[tokio::test]
+async fn a_request_of_a_work_last_run_on_githubs_own_machines_goes_to_the_first_declared_with_an_idle_runner() {
+    for (busy_14900k, placed) in [(false, "14900k"), (true, "github")] {
+        let hub = Hub::new().with(on_14900k_then_github);
+        let head = hub.committed().await;
+        hub.github()
+            .fast(&head, vec![passed("test")], Some(("test-results", junit_green())));
+        lists_runners(&hub, busy_14900k, false);
+        let readings = asks_as_the_work_of(&hub, Some("github")).await;
+        assert_eq!(dispatched_to(&hub), placed, "the 14900k busy: {busy_14900k}");
+        assert_eq!(
+            placed_by(&readings),
+            (placed.to_string(), "first".to_string()),
+            "the 14900k busy: {busy_14900k}"
+        );
+    }
 }
 
 // A request given again after the engine started again, whose run is on GitHub already, stays on the machine the run's

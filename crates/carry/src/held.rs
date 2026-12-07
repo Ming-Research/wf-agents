@@ -78,8 +78,8 @@ pub(crate) struct Stop {
     /// When what is carried out began, as the work's records say it, so that a host that looks for what it began for it
     /// before finds it however long ago, and the engine started again since; none where nothing says.
     began: Option<work::Time>,
-    /// The machine the work's latest run of the project's CI ran on, where the work's build is kept; none where the work
-    /// has had no run, or where none was given.
+    /// The machine the work's latest run of the project's CI ran on, where the work's build is kept unless it is
+    /// GitHub's own, which keep none; none where the work has had no run, or where none was given.
     built_on: Option<String>,
 }
 
@@ -185,13 +185,15 @@ impl Stop {
         self.began
     }
 
-    /// The stop, which gives the host the machine where the work's build is kept.
+    /// The stop, which gives the host the machine of the work's latest run of the project's CI, which the host places
+    /// the next run by.
     pub(crate) fn built_on_machine(mut self, built_on: Option<String>) -> Stop {
         self.built_on = built_on;
         self
     }
 
-    /// The machine where the work's build is kept, as the work's latest run of the project's CI says it.
+    /// The machine of the work's latest run of the project's CI, where the work's build is kept unless it is GitHub's
+    /// own.
     pub(crate) fn built_on(&self) -> Option<&str> {
         self.built_on.as_deref()
     }
