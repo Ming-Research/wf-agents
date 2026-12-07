@@ -309,6 +309,8 @@ export function fixtureItems(start = Date.now()): Items {
       cells,
       waits: o.waits ?? [],
       spent: spentOf(o.dollars ?? 1.2, Math.min(hours, 1.5), o.rounds ?? 9),
+      // None of its rounds was sent back, as the engine would count them.
+      sentBack: 0,
       last: start - (o.quiet ?? 3) * MINUTE,
       // Its first round a little after it was added, and where its time went since, made up; none before it began.
       ...(begun(now, cells)
@@ -880,6 +882,8 @@ export function stateItems(start = Date.now()): {
       cells: state.cells,
       waits: state.waits ?? [],
       spent: spentOf(1.5, 1, 12),
+      // None of its rounds was sent back, as the engine would count them.
+      sentBack: 0,
       last: start - 4 * MINUTE,
       ...(begun ? { from: start - 4 * HOUR, bar: BARS[n % BARS.length] } : { from: null, bar: '' }),
     };

@@ -33,6 +33,7 @@ use crate::plan::{Candidates, Graph, HITS, Hits, PlanChanges, PlanMark, Tags, Wa
 use crate::pulls::Pulls;
 use crate::record::RecordPart;
 use crate::talks::Talks;
+use crate::usage::UsagePage;
 use crate::works::{
     Act, Added, Broken, Changed, ChangesPage, DiffPage, DoingPage, Done, Engine, EngineAct, ForkAsked, ForkPage,
     HaltPage, ItemChanges, ItemsChanged, NewItem, ProjectsPage, Refusal, RoundPage, Said, StepsPart, SystemPage,
@@ -121,6 +122,7 @@ pub fn router_over(
         .route("/api/v1/works/{work}/changes", get(changes_of))
         .route("/api/v1/works/{work}/changes/diff", get(diff))
         .route("/api/v1/works/{work}/record", get(record))
+        .route("/api/v1/works/{work}/usage", get(usage))
         .route(
             "/api/v1/works/{work}/lines/{line}/sessions/{session}/system",
             get(system),
@@ -847,6 +849,52 @@ async fn record(
         driver
             .work(number)
             .map(|_| RecordPart::of(driver, number, before, count))
+    });
+    found(page.await, number, missing)
+}
+
+/// Which page of a work's sessions its usage is asked with: the latest `count` of those before the place `before`, which
+/// a page gives as the number of sessions before it, or of all where none is given; as many as a page holds where no
+/// count is given.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UsageAsked {
+    before: Option<usize>,
+    count: Option<usize>,
+}
+
+/// What a work used ([`UsagePage`]), worked out by the engine from its records as of now, with a page of its sessions,
+/// the latest first; a page of none, or of more than a page may hold, is refused.
+async fn usage(
+    State(handle): State<Handle>,
+    path: Result<Path<u64>, PathRejection>,
+    asked: Result<Query<UsageAsked>, QueryRejection>,
+) -> Response {
+    let number = match path {
+        Ok(Path(number)) => WorkNumber(number),
+        Err(rejection) => return unreadable(&rejection),
+    };
+    let asked = match asked {
+        Ok(Query(asked)) => asked,
+        Err(rejection) => return unreadable_query(&rejection),
+    };
+    // default: a page with no count asked for holds as many sessions as a page holds.
+    let count = asked.count.unwrap_or(crate::usage::SESSIONS);
+    if !(1..=crate::usage::MOST).contains(&count) {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "A page of a work's sessions holds from 1 to {} sessions, and {count} were asked for.",
+                crate::usage::MOST
+            ),
+        );
+    }
+    let before = asked.before;
+    let missing = format!("There is no work {number}.");
+    let page = handle.read_at(move |driver, now| {
+        driver
+            .work(number)
+            .map(|_| UsagePage::of(driver, number, now, before, count))
     });
     found(page.await, number, missing)
 }

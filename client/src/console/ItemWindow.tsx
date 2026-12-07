@@ -1724,7 +1724,7 @@ function ItemView({
           ) : tab === 'usage' ? (
             read === null ? <WorkNotRead page={page} /> : <UsageTab page={read} />
           ) : tab === 'work' ? (
-            <WorkFacts w={work} page={read} verdicts={mock.verdicts} reader={reader} />
+            <WorkFacts w={work} verdicts={mock.verdicts} reader={reader} />
           ) : (
             <>
               {parted ? (
@@ -2952,17 +2952,6 @@ function TalkBox({ item, after, say, sent }: {
   );
 }
 
-/// How many of a work's rounds were given back what the round before handed in, from its page where the summary does
-/// not say.
-function sentBackOf(w: Summary, page: WorkPage | null): number {
-  if (w.sentBack !== undefined) return w.sentBack;
-  // default: no read has no steps.
-  return (page?.steps ?? []).reduce(
-    (n, s) => n + (s.kind === 'run' ? s.rounds.filter((r) => r.given.kind === 'sentBack').length : 0),
-    0,
-  );
-}
-
 /// What the work changed, file by file, as git in its project's repository says: each file's path, and its lines added
 /// and removed or that it is binary; a press on a file's path opens its diff, drawn as a diff in a passage is. Read
 /// while the tab shows it, and again each time the work's count of what it changed changes, what was read standing
@@ -3048,9 +3037,8 @@ function FileDiff({ page }: { page: DiffPage }) {
 }
 
 /// What of the work the lines do not say, and what the work changed.
-function WorkFacts({ w, page, verdicts, reader }: {
+function WorkFacts({ w, verdicts, reader }: {
   w: Summary;
-  page: WorkPage | null;
   verdicts: [string, string][];
   reader: Reader;
 }) {
@@ -3062,7 +3050,8 @@ function WorkFacts({ w, page, verdicts, reader }: {
     // default: a work with no first run began when it was added.
     ['Started', unreadable ? UNREADABLE_FIGURE.shown : w.from === null ? 'Not yet' : `${ago(w.from ?? w.added)} ago`],
     ...(tier === null ? [] : [['Tier', tier] as [string, ReactNode]]),
-    ['Sent back', unreadable ? UNREADABLE_FIGURE.shown : String(sentBackOf(w, page))],
+    // default: made-up data that gives no count of the rounds sent back says none is known; the engine always gives one.
+    ['Sent back', unreadable || w.sentBack === undefined ? UNREADABLE_FIGURE.shown : String(w.sentBack)],
     ['Flow', w.flow],
     ...verdicts,
   ];

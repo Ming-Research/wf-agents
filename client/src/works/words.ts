@@ -750,6 +750,18 @@ export const TALK_WORDS = {
   waiting: 'The architect has not answered it yet',
 } as const;
 
+/// What the Usage tab says of its reads, and of the span it draws the time and the context of a work that never ends over.
+export const USAGE_WORDS = {
+  reading: 'Reading what the work used',
+  unreadable: (why: string): string => `The page could not read what the work used: ${why}`,
+  unsourced: 'this source gives no usage',
+  span: (days: number, since: string, until: string): string =>
+    `The latest ${days} days, from ${since} to ${until}: a work that never ends shows no more here, ` +
+    'and its totals above cover its whole life',
+  context: 'Context after each round',
+  contextOf: (days: number): string => `Context after each round of the latest ${days} days`,
+} as const;
+
 /// What the item's window says of its record of changes while a page of it is read, and where one could not be.
 export const RECORD_WORDS = {
   reading: 'Reading the record',

@@ -1723,7 +1723,7 @@ pub enum SessionWhy {
 }
 
 impl SessionWhy {
-    fn of(why: &Why) -> SessionWhy {
+    pub(crate) fn of(why: &Why) -> SessionWhy {
         match why {
             Why::Limit { context, limit } => SessionWhy::Limit {
                 context: *context,
@@ -3426,6 +3426,18 @@ struct Bar {
     span: Option<BarSpan>,
 }
 
+/// The recent span of a work's time that ran from `from` to `ran_until`, as of `now`: the whole of it, or, of a work whose
+/// flow never ends, its latest [`RECENT_MS`] to now, beginning there where the work began earlier. Gives where the span
+/// begins where that is not `from`, and where it ends: what the bar and the usage both draw a work's time over.
+pub(crate) fn recent_span(kept: Kept<'_>, from: u64, ran_until: u64, now: u64) -> (Option<u64>, u64) {
+    let never = kept.flow.flow.never_ends();
+    let until = if never { ran_until.max(now) } else { ran_until };
+    let since = (never)
+        .then(|| until.saturating_sub(RECENT_MS))
+        .filter(|since| *since > from);
+    (since, until)
+}
+
 /// The work's time bar ([`Summary::bar`]): its span from the owner's first letting it on, or its first round's begin
 /// where that was first, to the end of its last round or tool's call, cut into [`BAR_CELLS`] equal cells, each the
 /// character of what ran most of it: a model, or the tools. Of a work whose flow never ends, the span ends now and
@@ -3443,12 +3455,7 @@ fn bar(kept: Kept<'_>, all: &HeldAll, now: Time) -> Bar {
     let (Some(from), Some(ran_until)) = (went.from(), ran_until) else {
         return none;
     };
-    // A work whose flow never ends shows its latest days to now, its span beginning there where it began earlier.
-    let never = kept.flow.flow.never_ends();
-    let until = if never { ran_until.max(now.0) } else { ran_until };
-    let since = (never)
-        .then(|| until.saturating_sub(RECENT_MS))
-        .filter(|since| *since > from);
+    let (since, until) = recent_span(kept, from, ran_until, now.0);
     // default: a work that ends, or one whose time is shorter than the recent days, shows its whole time.
     let from = since.unwrap_or(from);
     let stretches: Vec<(u64, u64, bool)> = (went.ran().into_iter())
@@ -6897,7 +6904,7 @@ pub(crate) mod tests {
     }
 
     /// A flow none of whose cells ends a work, as none of a project's architect's does: a writer alone.
-    fn endless() -> flow::Compiled {
+    pub(crate) fn endless() -> flow::Compiled {
         let text = r#"
             name = "endless"
             order = ["write"]

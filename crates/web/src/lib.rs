@@ -59,6 +59,7 @@ pub mod settings;
 pub mod system;
 pub mod talks;
 pub mod tree;
+pub mod usage;
 pub mod view;
 pub mod works;
 

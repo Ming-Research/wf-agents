@@ -429,6 +429,8 @@ export function architectPage(start: number, asking = false): { item: Item; page
     cells,
     waits,
     spent: NOTHING,
+    // None of its rounds was sent back, as the engine would count them.
+    sentBack: 0,
     last: t(2),
   };
   const item: Item = {

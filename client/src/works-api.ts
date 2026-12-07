@@ -41,6 +41,8 @@
 // - `GET  /api/v1/works/{work}/record[?before=…][&count=…]`: a page of the record of the work's item, the latest entries
 //   made before the time `before`, ten or `count`, and every other made at the time of the oldest of them
 //   (`RecordPart`).
+// - `GET  /api/v1/works/{work}/usage[?before=…][&count=…]`: what the work used, worked out by the engine from its
+//   records, with a page of its sessions, the latest ten or `count` of those before the place `before` (`UsagePage`).
 // - `GET  /api/v1/works/{work}/lines/{line}/sessions/{session}/system`: the system prompt the line's session of this
 //   number, the line's first being none, began with (`SystemPage`).
 // - `GET  /api/v1/works/{work}/halts/{halt}`: a halt with its result (`HaltPage`).
@@ -376,8 +378,8 @@ export interface Summary {
   /// Where the bar begins and ends, where it lays out only the latest days of a work whose flow never ends, to the time
   /// the engine worked it out; absent where it lays out the work's whole time.
   barSpan?: { since: number; until: number };
-  /// How many of its rounds were given back what the round before handed in; absent from an engine that does not give
-  /// it yet.
+  /// How many of its rounds were given back what the round before handed in, over its whole life; the engine always
+  /// gives it, and made-up data may leave it out.
   sentBack?: number;
   /// Everything it waits on the owner for now, in the order it waits for them, as the engine defines it once: what the
   /// count, each item's mark, the cards and the notifications read, and nothing else. Absent from an engine that does
@@ -593,6 +595,97 @@ export const RECORD_PAGE = 10;
 
 /// The most entries of an item's record one page holds, as the engine gives it.
 export const RECORD_MOST = 100;
+
+/// What a work used, as the engine works it out from its records (`crates/web/src/usage.rs`): over its whole life, what
+/// it spent, its keep-warm pings and its forks apart, which count in what it spent as its rounds do; its rounds, those
+/// of agents' cells, those sent back and its compactions; its first round's begin and its last round's end, and how
+/// long its rounds and calls were under way; each model at the level and effort its rounds recorded, the costliest
+/// first, the cost by cell and each tool's time. Over the recent span, where its time went. And a page of its sessions,
+/// newest first, with how many it has and how many come before the page, below which the page before is asked.
+export interface UsagePage {
+  spent: Spent;
+  pinged: Spent;
+  forked: Spent;
+  rounds: number;
+  agentRounds: number;
+  sentBack: number;
+  compactions: number;
+  start: number;
+  end: number;
+  underWay: number;
+  models: { ran: RanOn | null; spent: Spent }[];
+  cells: { cell: string; rounds: number; usdMicros: number }[];
+  tools: { name: string; calls: number; ms: number }[];
+  recent: UsedRecent;
+  sessions: UsedSession[];
+  sessionCount: number;
+  earlier: number;
+}
+
+/// Where a work's time went over the recent span: from `start` to `end`, `since` where that is not the work's whole
+/// time, as of a work whose flow never ends, its latest days to now; how long models, the tools and the engine's acts
+/// ran in it, and how long nothing did; its stretches in order; and the context each round in it ended with, by
+/// session, each round by its place among the span's `rounds`.
+export interface UsedRecent {
+  start: number;
+  end: number;
+  since: number | null;
+  time: { model: number; tool: number; engine: number; notRunning: number };
+  stretches: UsedStretch[];
+  rounds: number;
+  context: { line: string; number: number; points: UsedPoint[] }[];
+}
+
+/// A stretch of a work's time: a model at work, the tools or the engine's acts, or nothing running; the round it is,
+/// for a model's or an engine act's, or the call, for a tool's.
+export interface UsedStretch {
+  kind: 'model' | 'tool' | 'gap';
+  start: number;
+  end: number;
+  round: UsedRound | null;
+  call: { halt: number; tool: string } | null;
+}
+
+/// A round, as the line of time and the chart say it: its cell, what it cost where it ended, and how many times its
+/// session was compacted in it.
+export interface UsedRound {
+  cell: string;
+  usdMicros: number | null;
+  compactions: number;
+}
+
+/// The context a round ended with, by its place among the span's rounds, and whether its session was compacted in it.
+export interface UsedPoint {
+  at: number;
+  context: number;
+  compacted: boolean;
+  round: UsedRound;
+}
+
+/// A session of a line: why it began (none for the line's first), what its rounds took together, the context its last
+/// round that knew it ended with, and its compactions.
+export interface UsedSession {
+  line: string;
+  number: number;
+  why: SessionWhy | null;
+  spent: Spent;
+  context: number | null;
+  compactions: number;
+}
+
+/// The page of a work's sessions its usage is asked with: the latest `count` of those before the place `before`, the
+/// number of sessions before a page as it gives it, or of all where none is given; `USAGE_SESSIONS` where no count is
+/// given.
+export interface UsageAsked {
+  before?: number;
+  count?: number;
+}
+
+/// How many sessions a page of a work's usage holds where none is asked for, as the engine gives it.
+export const USAGE_SESSIONS = 10;
+
+/// The most sessions a page of a work's usage holds, as the engine gives it.
+export const USAGE_MOST = 100;
 
 /// A change made to an item, at this time, and why, as whoever made it said; none for a change kept before changes
 /// said why.
@@ -1533,6 +1626,13 @@ export const loadRecord = (work: number, asked: RecordAsked = {}) => {
     ...(asked.count === undefined ? [] : [`count=${asked.count}`]),
   ].join('&');
   return read<RecordPart>(`/api/v1/works/${work}/record${query === '' ? '' : `?${query}`}`);
+};
+export const loadUsage = (work: number, asked: UsageAsked = {}) => {
+  const query = [
+    ...(asked.before === undefined ? [] : [`before=${asked.before}`]),
+    ...(asked.count === undefined ? [] : [`count=${asked.count}`]),
+  ].join('&');
+  return read<UsagePage>(`/api/v1/works/${work}/usage${query === '' ? '' : `?${query}`}`);
 };
 export const loadDiff = (work: number, path: string) =>
   read<DiffPage>(`/api/v1/works/${work}/changes/diff?path=${encodeURIComponent(path)}`);

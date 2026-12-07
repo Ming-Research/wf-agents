@@ -42,6 +42,7 @@ mod system;
 mod talk_edges;
 mod talks;
 mod told;
+mod usage;
 mod versions;
 mod works;
 

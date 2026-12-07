@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { cell, flowOf, outlineOf } from '../testing';
 import type { HaltRow, Round, Spent, Step, WorkPage } from '../works-api';
-import { usageOf } from './used';
+import { usagePageOf } from './used';
 
 const MINUTE = 60_000;
 
@@ -83,43 +83,27 @@ function work(): WorkPage {
     ),
     run(3, 'check', [round(1, 50, 52, 0, { session: null, tries: [], context: null })]),
   ];
-  return { steps, flow: FLOW, outline: outlineOf(FLOW) } as WorkPage;
+  return { summary: {}, steps, flow: FLOW, outline: outlineOf(FLOW) } as WorkPage;
 }
 
-describe('what a work used', () => {
-  it('sums what its rounds took, and how long it ran from its first round to its last', () => {
-    const u = usageOf(work(), 0);
-    expect(u.rounds.map((r) => `${r.run}/${r.number}`)).toEqual(['1/1', '1/2', '2/1', '3/1']);
-    expect(u.agentRounds).toBe(3);
-    expect(u.sentBack).toBe(1);
-    expect(u.spent.usdMicros).toBe(5_000_000);
-    expect(u.spent.cachedTokens).toBe(1200);
-    expect(u.compactions).toBe(1);
-    expect([u.start, u.end]).toEqual([0, 52 * MINUTE]);
-  });
-
-  it('counts its keep-warm pings in what it spent, and not among its rounds', () => {
-    const page = work();
-    page.summary = { pinged: { ...spent(0.5, 0), rounds: 2 } } as WorkPage['summary'];
-    const u = usageOf(page, 0);
-    expect([u.spent.usdMicros, u.spent.cachedTokens, u.spent.rounds]).toEqual([5_500_000, 1500, 4]);
-    expect(u.spent.workingMs).toBe(usageOf(work(), 0).spent.workingMs);
-  });
-
-  it('counts its forks in what it spent, as its keep-warm pings, and not among its rounds', () => {
-    const page = work();
-    page.summary = { forked: { ...spent(0.3, 0), rounds: 3 } } as WorkPage['summary'];
-    const u = usageOf(page, 0);
-    expect([u.spent.usdMicros, u.spent.cachedTokens, u.spent.rounds]).toEqual([5_300_000, 1500, 4]);
-    expect(u.spent.workingMs).toBe(usageOf(work(), 0).spent.workingMs);
-    page.summary = { pinged: { ...spent(0.5, 0), rounds: 2 }, forked: { ...spent(0.3, 0), rounds: 3 } } as WorkPage['summary'];
-    expect(usageOf(page, 0).spent.usdMicros).toBe(5_800_000);
-  });
-
-  it('cuts its time into the models, the tools, the engine and the stretches nothing ran in', () => {
-    const u = usageOf(work(), 0);
-    expect(u.time).toEqual({ model: 25 * MINUTE, tool: 5 * MINUTE, engine: 2 * MINUTE, notRunning: 20 * MINUTE });
-    expect(u.spans.map((s) => `${s.kind} ${s.start / MINUTE}-${s.end / MINUTE}`)).toEqual([
+// The made-up source gives the Usage tab what the engine would: on the cases of the engine's own tests
+// (`crates/web/src/usage/tests.rs`), the same totals, time, rows and sessions, the latest first a page at a time. Fails
+// where the made-up page of usage draws a work otherwise than the engine would give it.
+describe('what a made-up work used', () => {
+  it("is worked out by the engine's rules", () => {
+    const u = usagePageOf(work(), 0);
+    expect([u.rounds, u.agentRounds, u.sentBack, u.compactions, u.start, u.end, u.underWay]).toEqual([
+      4,
+      3,
+      1,
+      1,
+      0,
+      52 * MINUTE,
+      32 * MINUTE,
+    ]);
+    expect([u.spent.usdMicros, u.spent.cachedTokens]).toEqual([5_000_000, 1200]);
+    expect(u.recent.time).toEqual({ model: 25 * MINUTE, tool: 5 * MINUTE, engine: 2 * MINUTE, notRunning: 20 * MINUTE });
+    expect(u.recent.stretches.map((s) => `${s.kind} ${s.start / MINUTE}-${s.end / MINUTE}`)).toEqual([
       'model 0-10',
       'gap 10-20',
       'model 20-25',
@@ -129,45 +113,24 @@ describe('what a work used', () => {
       'gap 45-50',
       'tool 50-52',
     ]);
-  });
-
-  it('counts a round under way to now', () => {
-    const page = work();
-    const last = page.steps[3];
-    if (last.kind !== 'run') throw new Error('no run');
-    last.rounds[0] = { ...last.rounds[0], ended: null, spent: null };
-    const u = usageOf(page, 60 * MINUTE);
-    expect(u.end).toBe(60 * MINUTE);
-    expect(u.time.engine).toBe(10 * MINUTE);
-    expect(u.rounds[3].underWay).toBe(true);
-  });
-
-  it('groups the rounds by the model, level and effort they recorded, and the cost by cell, the dearest first', () => {
-    const u = usageOf(work(), 0);
-    expect(u.models.map((m) => [m.ran?.model, m.ran?.level, m.ran?.effort, m.spent.rounds, m.spent.usdMicros])).toEqual([
-      ['claude-opus-5-5', '3', null, 1, 3_000_000],
-      ['claude-sonnet-5-5', '2', 'high', 2, 2_000_000],
+    expect(u.models.map((m) => [m.ran?.model, m.spent.rounds, m.spent.usdMicros])).toEqual([
+      ['claude-opus-5-5', 1, 3_000_000],
+      ['claude-sonnet-5-5', 2, 2_000_000],
     ]);
     expect(u.cells.map((c) => [c.cell, c.rounds, c.usdMicros])).toEqual([
       ['plan', 3, 5_000_000],
       ['check', 1, 0],
     ]);
-  });
-
-  it('gives each session of a line, as the records count them, why it began and its context after each round', () => {
-    const u = usageOf(work(), 0);
-    expect(u.sessions.map((s) => [s.line, s.number, s.why, s.spent.rounds, s.context, s.compactions])).toEqual([
-      ['engineer', 0, null, 2, 800, 1],
-      ['engineer', 1, { kind: 'limit', context: 900, limit: 500 }, 1, 400, 0],
+    expect(u.sessions.map((s) => [s.number, s.why, s.spent.rounds, s.context, s.compactions])).toEqual([
+      [1, { kind: 'limit', context: 900, limit: 500 }, 1, 400, 0],
+      [0, null, 2, 800, 1],
     ]);
-    expect(u.sessions.map((s) => s.spent.usdMicros)).toEqual([2_000_000, 3_000_000]);
-    expect(u.sessions[0].points.map((p) => [p.at, p.context, p.compacted])).toEqual([
+    expect(u.recent.context[0].points.map((p) => [p.at, p.context, p.compacted])).toEqual([
       [0, 400, false],
       [1, 800, true],
     ]);
-  });
-
-  it('says how long each tool ran and how often it was called', () => {
-    expect(usageOf(work(), 0).tools).toEqual([{ name: 'shell', calls: 1, ms: 5 * MINUTE }]);
+    expect(u.tools).toEqual([{ name: 'shell', calls: 1, ms: 5 * MINUTE }]);
+    const before = usagePageOf(work(), 0, { before: 1, count: 1 });
+    expect([before.sessions.map((s) => s.number), before.sessionCount, before.earlier]).toEqual([[0], 2, 0]);
   });
 });
