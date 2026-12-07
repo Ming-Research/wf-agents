@@ -684,6 +684,7 @@ impl<'a> Waits<'a> {
             .and_then(|pause| work.time_of(pause.at));
         // The work's first round, which the rounds list first, with what of it the records time.
         let first = (work.records.rounds.iter()).find_map(|round| work.time_of(round.at));
+        // default: with no let-go pause the span begins at the first round, as documented.
         let from = first.map(|first| let_on.map_or(first, |let_on| let_on.min(first)));
         // default: where nothing ran from `since` on, what ran last ended before it.
         let until = ran.iter().map(|s| s.until).max().or(from.map(|_| since));

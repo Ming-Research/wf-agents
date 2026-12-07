@@ -651,12 +651,14 @@ impl Tally {
     /// The number of the round of the run that is at this position of the list of rounds.
     pub(crate) fn number_of(&self, run: RunId, position: usize) -> Option<usize> {
         let began = self.began.get(&run)?;
+        // default: a position the run's rounds were not read at gives no number, which its reader leaves out.
         began.binary_search_by_key(&position, |(i, _)| *i).ok().map(|i| i + 1)
     }
 
     /// The number of the round of the run that came back at this place.
     pub(crate) fn number_returned_at(&self, run: RunId, at: decide::Seq) -> Option<usize> {
         let returns = self.returns.get(&run)?;
+        // default: a place no return of the run was read at gives no number, which its reader leaves out.
         returns.binary_search(&at).ok().map(|i| i + 1)
     }
 
