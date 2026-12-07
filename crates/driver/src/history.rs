@@ -16,7 +16,7 @@
 //! for as long as the driver holds it ([`Tally`]): a step of a work reads the entries it added, not the work's whole
 //! history.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use decide::run::Failure;
 use decide::{CellId, RunId};
@@ -423,6 +423,104 @@ pub struct Tally {
     /// its cost is not known, in the order of those times: what it spent in a stretch of time is read from here
     /// ([`Tally::lately`]).
     spends: Vec<Spend>,
+    /// What its rounds that came back took in all, its keep-warm pings and its forks apart: what the work's summary
+    /// gives of what it spent, read here rather than from every round.
+    took: InAll,
+    /// The first record of what a call took that breaks the rule tokens are split by ([`TookInAll::of`]), or of a
+    /// round that came back and took nothing: what the work's summary is refused with.
+    fault: Option<String>,
+    /// How many of its rounds that began were given what the round before handed in, sent back.
+    sent_back: usize,
+    /// Each cell's runs that finished: how many, and the latest of them, by the cell as each run started.
+    finished: BTreeMap<CellId, Finished>,
+    /// The runs whose finish was read, each counted once.
+    finished_runs: BTreeSet<RunId>,
+}
+
+/// What a work's rounds that came back, its keep-warm pings and its forks took in all, each apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InAll {
+    pub rounds: TookInAll,
+    pub pinged: TookInAll,
+    pub forked: TookInAll,
+}
+
+/// A cell's runs that finished: how many, and the latest of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Finished {
+    pub count: usize,
+    pub latest: RunId,
+}
+
+/// What calls took in all, in the terms the pages give it: the cost, how many of the calls had a cost not all known,
+/// the tokens sent fresh, written to the cache, sent and not told apart, read from the cache, and that came back, and how
+/// many calls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TookInAll {
+    pub usd_micros: u64,
+    pub unpriced: usize,
+    pub fresh_tokens: u64,
+    pub cache_written_tokens: u64,
+    pub unsplit_tokens: u64,
+    pub cached_tokens: u64,
+    pub output_tokens: u64,
+    pub calls: usize,
+}
+
+impl TookInAll {
+    /// What one call took as its record says it. The tokens sent and not read from the cache are split into those sent
+    /// fresh and those written to it, where the record tells them apart, else counted as not told apart; a record that
+    /// says it wrote more tokens to the cache than it sent and did not read from it is broken, and says why.
+    pub fn of(took: &work::Took) -> Result<TookInAll, String> {
+        let (fresh_tokens, cache_written_tokens, unsplit_tokens) = match took.cache_written_tokens {
+            Some(written) => match took.uncached_tokens.checked_sub(written) {
+                Some(fresh) => (fresh, written, 0),
+                None => {
+                    return Err(format!(
+                        "a record says {written} tokens were written to the cache of the {} sent and not read from it",
+                        took.uncached_tokens
+                    ));
+                }
+            },
+            None => (0, 0, took.uncached_tokens),
+        };
+        Ok(TookInAll {
+            usd_micros: took.usd_micros,
+            unpriced: usize::from(took.unpriced),
+            fresh_tokens,
+            cache_written_tokens,
+            unsplit_tokens,
+            cached_tokens: took.cached_tokens,
+            output_tokens: took.output_tokens,
+            calls: 1,
+        })
+    }
+
+    /// These and those together.
+    pub fn with(self, other: TookInAll) -> TookInAll {
+        TookInAll {
+            usd_micros: self.usd_micros + other.usd_micros,
+            unpriced: self.unpriced + other.unpriced,
+            fresh_tokens: self.fresh_tokens + other.fresh_tokens,
+            cache_written_tokens: self.cache_written_tokens + other.cache_written_tokens,
+            unsplit_tokens: self.unsplit_tokens + other.unsplit_tokens,
+            cached_tokens: self.cached_tokens + other.cached_tokens,
+            output_tokens: self.output_tokens + other.output_tokens,
+            calls: self.calls + other.calls,
+        }
+    }
+
+    /// These and what one more call took, as its record says it; the record's fault, where it breaks the rule, is kept
+    /// in `fault` where none is kept yet, and the call is left out.
+    fn and(self, took: &work::Took, fault: &mut Option<String>) -> TookInAll {
+        match TookInAll::of(took) {
+            Ok(one) => self.with(one),
+            Err(why) => {
+                fault.get_or_insert(why);
+                self
+            }
+        }
+    }
 }
 
 impl Tally {
@@ -480,6 +578,26 @@ impl Tally {
     /// [`Tally::totals`] gives of it is then no more than what is known of it.
     pub fn unpriced(&self) -> bool {
         self.unpriced
+    }
+
+    /// What the work's rounds that came back, its keep-warm pings and its forks took in all, with how long its rounds
+    /// took in all, in milliseconds; or the first record that cannot be counted, and why.
+    pub fn took(&self) -> Result<(InAll, u64), &str> {
+        match &self.fault {
+            Some(fault) => Err(fault),
+            None => Ok((self.took, self.ms)),
+        }
+    }
+
+    /// How many of the work's rounds that began were given what the round before handed in, sent back.
+    pub fn sent_back(&self) -> usize {
+        self.sent_back
+    }
+
+    /// The runs of this cell, by the cell as each run started, that finished: how many, and the latest; none where none
+    /// did.
+    pub fn finished(&self, cell: &CellId) -> Option<Finished> {
+        self.finished.get(cell).copied()
     }
 
     /// What the work spent over the 24 hours to `now`, and the line of what it spent over each of its own past 24
@@ -595,6 +713,10 @@ impl Tally {
             let began = self.began.entry(round.run).or_default();
             began.push((first + i, round.at));
             let number = began.len();
+            // What a round is given is recorded in the step that begins it.
+            if matches!(work.given.get(&(round.run, number)), Some(work::Given::SentBack(_))) {
+                self.sent_back += 1;
+            }
             if self.returns.get(&round.run).is_some_and(|ends| ends.len() >= number) {
                 complete.push((first + i, round.run, number));
             }
@@ -608,6 +730,10 @@ impl Tally {
                 self.spent += spent.took.usd_micros;
                 self.unpriced |= spent.took.unpriced;
                 keep_spend(&mut self.spends, work.time_of(ended.at), &spent.took);
+                self.took.rounds = self.took.rounds.and(&spent.took, &mut self.fault);
+            } else {
+                (self.fault)
+                    .get_or_insert_with(|| format!("round {number} of run {} ended and took nothing", ended.run.0));
             }
             if let Some(&(i, _)) = self.began.get(&ended.run).and_then(|began| began.get(number - 1)) {
                 complete.push((i, ended.run, number));
@@ -621,6 +747,20 @@ impl Tally {
         }
         for s in started {
             self.cells.entry(s.run).or_insert_with(|| s.cell.clone());
+        }
+        // Each run's first finish, by the cell it started as.
+        for f in finished {
+            if !self.finished_runs.insert(f.run) {
+                continue;
+            }
+            if let Some(cell) = self.cells.get(&f.run) {
+                let kept = (self.finished).entry(cell.clone()).or_insert(Finished {
+                    count: 0,
+                    latest: f.run,
+                });
+                kept.count += 1;
+                kept.latest = kept.latest.max(f.run);
+            }
         }
         let first = m.ran.len;
         for (j, t) in ran.iter().enumerate() {
@@ -637,6 +777,7 @@ impl Tally {
         for ping in pinged {
             self.spent += ping.spent.took.usd_micros;
             self.unpriced |= ping.spent.took.unpriced;
+            self.took.pinged = self.took.pinged.and(&ping.spent.took, &mut self.fault);
             keep_spend(&mut self.spends, work.time_of(ping.at), &ping.spent.took);
             if let Some(context) = ping.spent.context_tokens {
                 let pings = &mut self
@@ -653,6 +794,7 @@ impl Tally {
         for fork in forked {
             self.spent += fork.took.usd_micros;
             self.unpriced |= fork.took.unpriced;
+            self.took.forked = self.took.forked.and(&fork.took, &mut self.fault);
             keep_spend(&mut self.spends, work.time_of(fork.at), &fork.took);
         }
         for (i, run, number) in complete {
@@ -1029,6 +1171,71 @@ impl Lines {
 pub(crate) fn has_unpriced(work: &Work) -> bool {
     work.spent.values().any(|s| s.took.unpriced)
         || (work.spent_beside_rounds().iter()).any(|call| call.spent.took.unpriced)
+}
+
+/// What the work's rounds that came back, its keep-warm pings and its forks took in all, and how long its rounds took,
+/// as [`Tally::took`] gives them, read from the whole of the records: what the tests hold the tally to.
+#[cfg(test)]
+pub(crate) fn took_read(work: &Work) -> Result<(InAll, u64), String> {
+    let mut fault = None;
+    let mut took = InAll::default();
+    let mut counted: BTreeMap<RunId, usize> = BTreeMap::new();
+    for ended in &work.records.returned {
+        let number = counted.entry(ended.run).or_default();
+        *number += 1;
+        match work.spent.get(&(ended.run, *number)) {
+            Some(spent) => took.rounds = took.rounds.and(&spent.took, &mut fault),
+            None => {
+                fault.get_or_insert_with(|| format!("round {number} of run {} ended and took nothing", ended.run.0));
+            }
+        }
+    }
+    for ping in &work.pinged {
+        took.pinged = took.pinged.and(&ping.spent.took, &mut fault);
+    }
+    for fork in &work.forked {
+        took.forked = took.forked.and(&fork.took, &mut fault);
+    }
+    match fault {
+        Some(fault) => Err(fault),
+        None => Ok((took, totals(work).1 as u64)),
+    }
+}
+
+/// How many of the work's rounds that began were given what the round before handed in, sent back, as
+/// [`Tally::sent_back`] gives it, read from the whole of the records.
+#[cfg(test)]
+pub(crate) fn sent_back_read(work: &Work) -> usize {
+    let mut counted: BTreeMap<RunId, usize> = BTreeMap::new();
+    (work.records.rounds.iter())
+        .filter(|round| {
+            let number = counted.entry(round.run).or_default();
+            *number += 1;
+            matches!(work.given.get(&(round.run, *number)), Some(work::Given::SentBack(_)))
+        })
+        .count()
+}
+
+/// Each cell's runs that finished, as [`Tally::finished`] gives them, read from the whole of the records.
+#[cfg(test)]
+pub(crate) fn finished_read(work: &Work) -> BTreeMap<CellId, Finished> {
+    let mut cells: BTreeMap<RunId, &CellId> = BTreeMap::new();
+    for started in &work.records.started {
+        cells.entry(started.run).or_insert(&started.cell);
+    }
+    let mut runs: BTreeSet<RunId> = BTreeSet::new();
+    let mut finished: BTreeMap<CellId, Finished> = BTreeMap::new();
+    for f in &work.records.finished {
+        if let (true, Some(cell)) = (runs.insert(f.run), cells.get(&f.run)) {
+            let kept = (finished.entry((*cell).clone())).or_insert(Finished {
+                count: 0,
+                latest: f.run,
+            });
+            kept.count += 1;
+            kept.latest = kept.latest.max(f.run);
+        }
+    }
+    finished
 }
 
 /// What a work has spent in all, in millionths of a dollar, its keep-warm pings and its forks with its rounds, and how
@@ -1780,6 +1987,12 @@ mod tests {
             let run = RunId(run);
             self.work.records.rounds.push(decide::Round { run, at });
             let number = self.work.records.rounds.iter().filter(|r| r.run == run).count();
+            // A run's first round is given its task, and each after it what the round before handed in, sent back.
+            let given = match number {
+                1 => work::Given::Task,
+                _ => work::Given::SentBack(Vec::new()),
+            };
+            self.work.given.insert((run, number), given);
             let at = self.next();
             self.work.ran.push(work::Ran {
                 at,
@@ -1948,6 +2161,14 @@ mod tests {
         let mut spends = tally.spends.clone();
         spends.sort_by_key(|spend| (spend.ended, spend.usd_micros, spend.unpriced));
         assert_eq!(spends, spends_read(work), "the spends with their times, {what}");
+        let took = tally.took().map_err(str::to_string);
+        assert_eq!(took, took_read(work), "what the calls took in all, {what}");
+        assert_eq!(tally.sent_back(), sent_back_read(work), "the rounds sent back, {what}");
+        assert_eq!(
+            tally.finished,
+            finished_read(work),
+            "each cell's runs that finished, {what}"
+        );
     }
 
     /// One step of a work the tests build: what it adds to the work.

@@ -3098,6 +3098,12 @@ impl Driver {
         outage::limits(self.rounds(), &self.answered)
     }
 
+    /// What the driver has worked out of the work's rounds as its records grew ([`history::Tally`]): what a reader gives
+    /// of the work's whole life without reading every round. None for a work the driver does not hold.
+    pub fn tally(&self, work: WorkNumber) -> Option<&history::Tally> {
+        self.works.get(&work).map(|held| &held.tally)
+    }
+
     /// What a work whose flow never ends spent over the 24 hours to `now`, against what it usually spends in 24 hours
     /// ([`history::Tally::lately`]): none for a work whose flow has a cell that ends it, which its budget holds instead
     /// (decision a-work-that-never-ends-is-held-to-no-budget), and for a work the driver does not hold. What it usually

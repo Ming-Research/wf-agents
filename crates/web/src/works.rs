@@ -3019,7 +3019,11 @@ impl Summary {
         let work = kept.work;
         let number = kept.head.number;
         let held = driver.held_at(number, &every.at_once);
-        let runs = runs(kept)?;
+        // What covers the work's whole life is read from what the driver worked out as its records grew, not from
+        // every run.
+        let tally = (driver.tally(number))
+            .ok_or_else(|| Broken(format!("the driver shows {number} and has no tally of it")))?;
+        let (took, working_ms) = tally.took().map_err(|fault| Broken(fault.to_string()))?;
         let engine = |cell: &CellId| kept.cell(cell).is_some_and(|cell| !cell.agent);
         // A state that cannot be worked out is said as such, and the rest of the summary is worked out as it is.
         let now = Now::of_work(kept, view, held, driver, &every.outages);
@@ -3042,18 +3046,16 @@ impl Summary {
         // A work that ended stands as its outline has its cells, as its page draws them: why a cell did not run is the
         // walk's reading on a whole flow, which a work on a version no longer installed is not read by.
         let ended = |id: &str| {
-            let mut finished = (runs.iter())
-                .filter(|run| run.cell == id && matches!(run.end, Some(RunEnd::Finished { .. })))
-                .map(|run| run.run);
+            let finished = tally.finished(&CellId::from(id));
             CellNow {
                 cell: id.to_string(),
-                state: if finished.clone().next().is_some() {
-                    CellState::Done
-                } else {
-                    CellState::NotRun
+                state: match finished {
+                    Some(_) => CellState::Done,
+                    None => CellState::NotRun,
                 },
-                finished: finished.clone().count(),
-                record: finished.next_back(),
+                // default: a cell none of whose runs finished has finished none.
+                finished: finished.map_or(0, |finished| finished.count),
+                record: finished.map(|finished| finished.latest.0),
                 open: None,
             }
         };
@@ -3076,11 +3078,8 @@ impl Summary {
                         (Some(_), ..) => CellState::Resting,
                         (None, applies, record) => settled(applies, record.is_some(), !cell.needs.is_empty()),
                     },
-                    finished: (runs.iter())
-                        .filter(|run| {
-                            run.cell == cell.cell.as_str() && matches!(run.end, Some(RunEnd::Finished { .. }))
-                        })
-                        .count(),
+                    // default: a cell none of whose runs finished has finished none.
+                    finished: tally.finished(&cell.cell).map_or(0, |finished| finished.count),
                     record: cell.record.map(|run| run.0),
                     open: cell.open.as_ref().map(|open| open.run.0),
                 })
@@ -3092,7 +3091,6 @@ impl Summary {
             .map(Wait::of)
             .collect();
         let ahead = QuestionPage::ahead(&QuestionPage::all(&kept)?, &waits);
-        let beside = spent_beside_rounds(work, &|_| true)?;
         let news = driver::news::of_work(&kept);
         let state = State::of(&now, &waits, &cells);
         let drawn = bar(kept, &every.held, when);
@@ -3120,17 +3118,18 @@ impl Summary {
             now,
             state,
             cells,
-            spent: (runs.iter().fold(Spent::default(), |sum, run| sum.with(run.spent)))
-                .with(beside.all().as_no_round()),
-            pinged: beside.pinged,
-            forked: beside.forked,
+            spent: Spent::in_all(&took.rounds, working_ms)
+                .with(Spent::in_all(&took.pinged.with(took.forked), 0).as_no_round()),
+            pinged: Spent::in_all(&took.pinged, 0),
+            forked: Spent::in_all(&took.forked, 0),
             last: work.moments.last().map(|moment| moment.at.0),
-            from: (runs.iter().flat_map(|run| &run.rounds)).map(|round| round.began).min(),
+            // The first entry of the rounds is where the first round began.
+            from: (work.records.rounds.first())
+                .map(|round| time(work, round.at))
+                .transpose()?,
             bar: drawn.cells,
             bar_span: drawn.span,
-            sent_back: (runs.iter().flat_map(|run| &run.rounds))
-                .filter(|round| matches!(round.given, Given::SentBack { .. }))
-                .count(),
+            sent_back: tally.sent_back(),
             level,
             cell_level,
             raise,
@@ -3901,30 +3900,24 @@ impl Spent {
     /// this long. A record that says it wrote more tokens to the cache than it sent and did not read from it is
     /// broken.
     pub(crate) fn of(spent: &work::Spent, working_ms: u64) -> Result<Spent, Broken> {
-        let took = &spent.took;
-        let (input_tokens, cache_written_tokens, unsplit_tokens) = match took.cache_written_tokens {
-            Some(written) => match took.uncached_tokens.checked_sub(written) {
-                Some(fresh) => (fresh, written, 0),
-                None => {
-                    return Err(Broken(format!(
-                        "a record says {written} tokens were written to the cache of the {} sent and not read from it",
-                        took.uncached_tokens
-                    )));
-                }
-            },
-            None => (0, 0, took.uncached_tokens),
-        };
-        Ok(Spent {
+        let took = driver::history::TookInAll::of(&spent.took).map_err(Broken)?;
+        Ok(Spent::in_all(&took, working_ms))
+    }
+
+    /// What calls took in all, as the driver counts them ([`driver::history::TookInAll`]), each counted as a round, the
+    /// rounds under way this long in all.
+    pub(crate) fn in_all(took: &driver::history::TookInAll, working_ms: u64) -> Spent {
+        Spent {
             usd_micros: took.usd_micros,
-            unpriced: usize::from(took.unpriced),
-            input_tokens,
-            cache_written_tokens,
-            unsplit_tokens,
+            unpriced: took.unpriced,
+            input_tokens: took.fresh_tokens,
+            cache_written_tokens: took.cache_written_tokens,
+            unsplit_tokens: took.unsplit_tokens,
             cached_tokens: took.cached_tokens,
             output_tokens: took.output_tokens,
             working_ms,
-            rounds: 1,
-        })
+            rounds: took.calls,
+        }
     }
 
     pub(crate) fn with(self, other: Spent) -> Spent {
@@ -3990,6 +3983,7 @@ pub(crate) fn beside_rounds(
     work: &work::Work,
     within: &dyn Fn(u64) -> bool,
 ) -> Result<Vec<(u64, work::BesideKind, Spent)>, Broken> {
+    count_whole_read();
     (work.spent_beside_rounds().into_iter())
         .filter_map(|call| {
             let at = work.time_of(call.at).map(|at| at.0).filter(|at| within(*at))?;
@@ -4288,6 +4282,23 @@ fn version_at(blocks: &Versions, block: &BlockId, at: Seq) -> Result<usize, Brok
         .binary_search_by_key(&at, |version| version.at)
         .map_err(|_| missing())
 }
+
+#[cfg(test)]
+thread_local! {
+    /// How many times a read passed over the records of every run of a work ([`of_runs`]) or every call beside its
+    /// rounds ([`beside_rounds`]) on this thread: what a test of a read that must not pass over the whole work counts.
+    static WHOLE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts a pass over the records of every run of a work, or every call beside its rounds ([`WHOLE_READS`]).
+#[cfg(test)]
+fn count_whole_read() {
+    WHOLE_READS.with(|reads| reads.set(reads.get() + 1));
+}
+
+/// Counts nothing outside the tests.
+#[cfg(not(test))]
+fn count_whole_read() {}
 
 /// The rounds that missed their session's prompt cache of these runs of a work, each given with how many rounds it has.
 type MissesOf<'d> = dyn Fn(&[(RunId, usize)]) -> Vec<driver::cache::Miss> + 'd;
@@ -5220,6 +5231,7 @@ struct OfRun<'w> {
 
 /// What the records hold of each of these runs, read in one pass over each list of the records.
 fn of_runs<'w>(work: &'w Work, runs: &BTreeSet<RunId>) -> BTreeMap<RunId, OfRun<'w>> {
+    count_whole_read();
     let records = &work.records;
     let mut of: BTreeMap<RunId, OfRun<'w>> = runs.iter().map(|run| (*run, OfRun::default())).collect();
     for round in &records.rounds {
@@ -7946,13 +7958,9 @@ pub(crate) mod tests {
         assert_eq!(json["now"]["kind"], serde_json::json!("broken"));
     }
 
-    // Where the deciding code says a run is busy and its records have no round of it, the summary is still given: its
-    // state is broken, with the words of what could not be worked out, and every other part of it is worked
-    // out as it is for a work that can be, by `Now::of_work`, the one reading of it, which a line of what waits takes
-    // from the summary. Fails where the error of the state is given as the error of the summary, or the rest is left
-    // out.
-    #[test]
-    fn a_summary_whose_state_cannot_be_worked_out_is_given_with_every_other_part_as_worked_out() {
+    /// A driver over a store in memory holding a home and, under it, a work of the plain writer that turns its project
+    /// ([`flow_with`]), added and not let on; with the work's number and the levels its rounds run at.
+    fn held_work() -> (Driver, WorkNumber, Levels) {
         let flow = flow_with("takes_turn = true\n");
         let store = store::Store::in_memory().expect("the store is made");
         let (mut driver, _) = Driver::open(
@@ -8009,6 +8017,36 @@ pub(crate) mod tests {
             None,
         )
         .expect("the levels are made");
+        (driver, number, levels)
+    }
+
+    // A work's summary, read at each change of it, passes over neither the records of every run nor every call beside
+    // its rounds: what covers its whole life is what the driver worked out as its records grew. Fails where the summary
+    // reads the work whole again, which grows with the life of a work that never ends.
+    #[test]
+    fn a_summary_reads_no_run_and_no_call_beside_the_rounds_whole() {
+        let (driver, number, levels) = held_work();
+        let at_once = driver.at_once();
+        let kept = driver.work(number).expect("the work is held");
+        let view = driver.view_at(number, &at_once).expect("the work has a view");
+        let every = EveryWork::with(&driver, at_once);
+        let before = WHOLE_READS.with(std::cell::Cell::get);
+        let read = Summary::of(kept, &view, &driver, &every, &levels, Time(2000)).expect("the summary is read");
+        assert_eq!(WHOLE_READS.with(std::cell::Cell::get), before);
+        assert_eq!((read.spent, read.sent_back, read.from), (Spent::default(), 0, None));
+        // The page's whole reading still passes over them, which the test sees.
+        runs(kept).expect("the runs are read");
+        assert_eq!(WHOLE_READS.with(std::cell::Cell::get), before + 1);
+    }
+
+    // Where the deciding code says a run is busy and its records have no round of it, the summary is still given: its
+    // state is broken, with the words of what could not be worked out, and every other part of it is worked
+    // out as it is for a work that can be, by `Now::of_work`, the one reading of it, which a line of what waits takes
+    // from the summary. Fails where the error of the state is given as the error of the summary, or the rest is left
+    // out.
+    #[test]
+    fn a_summary_whose_state_cannot_be_worked_out_is_given_with_every_other_part_as_worked_out() {
+        let (driver, number, levels) = held_work();
         let at_once = driver.at_once();
         let kept = driver.work(number).expect("the work is held");
         let view = driver.view_at(number, &at_once).expect("the work has a view");
