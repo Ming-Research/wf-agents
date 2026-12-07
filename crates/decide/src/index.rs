@@ -416,7 +416,7 @@ impl Runs {
             })
             .collect();
         Runs {
-            runs: runs.into_iter().collect(),
+            runs: runs.into(),
             open,
             unended,
             cells,
@@ -451,8 +451,8 @@ impl Index {
         for (i, h) in records.hurried.iter().enumerate() {
             did.entry(h.run).or_default().hurried.push(i);
         }
-        index.did = did.into_iter().collect();
-        index.halts = halts.into_iter().collect();
+        index.did = did.into();
+        index.halts = halts.into();
         // A person's and the outside's writes go in first, then the runs', so that the sort keeps them first at one
         // place, as the walk has always read them.
         let mut blocks: BTreeMap<BlockId, (Vec<VersionAt>, Vec<Seq>)> = BTreeMap::new();
@@ -514,6 +514,7 @@ impl Index {
             places.sort();
             named(&mut index.cells, &id).let_go = places.into();
         }
+        let mut asked: BTreeMap<String, questions::Entries> = BTreeMap::new();
         for (name, question) in questions::entries(records) {
             let standing = question.standing(records);
             if standing.holds() {
@@ -521,8 +522,9 @@ impl Index {
                     .held
                     .push(question.latest);
             }
-            index.questions.insert(name.to_owned(), question);
+            asked.insert(name.to_owned(), question);
         }
+        index.questions = asked.into();
         let mut pauses: Vec<usize> = (0..records.pauses.len()).collect();
         pauses.sort_by_key(|&i| records.pauses[i].at);
         index.pauses = pauses.into();

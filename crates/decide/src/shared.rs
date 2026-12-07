@@ -11,6 +11,7 @@
 
 use std::borrow::Borrow;
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Index;
 use std::sync::Arc;
@@ -53,8 +54,8 @@ pub struct SharedVec<T> {
     shift: u32,
     /// The full chunks before the last, where there are any.
     root: Option<Arc<Node<T>>>,
-    /// The last chunk, of at most [`WIDTH`] entries.
-    tail: Arc<Vec<T>>,
+    /// The last chunk, of one to [`WIDTH`] entries; none in a list with no entry, which so takes no room.
+    tail: Option<Arc<Vec<T>>>,
 }
 
 /// A node of a [`SharedVec`]'s tree: of full chunks, at the lowest level, or of nodes of the level below.
@@ -100,7 +101,7 @@ impl<T: Clone> SharedVec<T> {
             len: 0,
             shift: BITS,
             root: None,
-            tail: Arc::new(Vec::new()),
+            tail: None,
         }
     }
 
@@ -112,15 +113,21 @@ impl<T: Clone> SharedVec<T> {
         self.len == 0
     }
 
+    /// The last chunk.
+    fn last_chunk(&self) -> &[T] {
+        // default: a list with no entry has an empty last chunk.
+        self.tail.as_deref().map_or(&[][..], Vec::as_slice)
+    }
+
     /// How many entries the full chunks hold, before the last chunk.
     fn tree_len(&self) -> usize {
-        self.len - self.tail.len()
+        self.len - self.last_chunk().len()
     }
 
     /// The chunk that holds the entry at this position, which is under the length.
     fn chunk(&self, i: usize) -> &[T] {
         if i >= self.tree_len() {
-            return &self.tail;
+            return self.last_chunk();
         }
         // default: a list with no full chunk holds every entry in its last chunk, read above.
         let Some(mut node) = self.root.as_deref() else {
@@ -154,14 +161,15 @@ impl<T: Clone> SharedVec<T> {
     }
 
     pub fn last(&self) -> Option<&T> {
-        self.tail.last()
+        self.last_chunk().last()
     }
 
     /// Puts the entry after every other.
     pub fn push(&mut self, entry: T) {
-        if self.tail.len() == WIDTH {
-            let at = self.tree_len();
-            let full = std::mem::replace(&mut self.tail, Arc::new(Vec::with_capacity(WIDTH)));
+        let at = self.tree_len();
+        if self.last_chunk().len() == WIDTH
+            && let Some(full) = self.tail.take()
+        {
             match &mut self.root {
                 None => self.root = Some(path(BITS, full)),
                 // The tree at its level is full: it grows a level.
@@ -173,7 +181,8 @@ impl<T: Clone> SharedVec<T> {
                 Some(root) => push_into(root, self.shift, at, full),
             }
         }
-        unshared(&mut self.tail, Vec::len).push(entry);
+        let tail = self.tail.get_or_insert_with(|| Arc::new(Vec::new()));
+        unshared(tail, Vec::len).push(entry);
         self.len += 1;
     }
 
@@ -255,9 +264,32 @@ impl<T: Clone> FromIterator<T> for SharedVec<T> {
     }
 }
 
+/// The list of these entries in their order, built whole: its full chunks, the last apart, and the nodes over them
+/// level by level, each but the last of a level full, as pushing them one by one would build it.
 impl<T: Clone> From<Vec<T>> for SharedVec<T> {
-    fn from(entries: Vec<T>) -> Self {
-        entries.into_iter().collect()
+    fn from(mut entries: Vec<T>) -> Self {
+        let len = entries.len();
+        if len == 0 {
+            return SharedVec::new();
+        }
+        let tail = entries.split_off((len - 1) / WIDTH * WIDTH);
+        let chunks: Vec<Arc<Vec<T>>> = (entries.chunks(WIDTH)).map(|chunk| Arc::new(chunk.to_vec())).collect();
+        let mut shift = BITS;
+        let mut level: Vec<Arc<Node<T>>> = (chunks.chunks(WIDTH))
+            .map(|chunks| Arc::new(Node::Chunks(chunks.to_vec())))
+            .collect();
+        while level.len() > 1 {
+            level = (level.chunks(WIDTH))
+                .map(|nodes| Arc::new(Node::Nodes(nodes.to_vec())))
+                .collect();
+            shift += BITS;
+        }
+        SharedVec {
+            len,
+            shift,
+            root: level.pop(),
+            tail: Some(Arc::new(tail)),
+        }
     }
 }
 
@@ -748,12 +780,49 @@ impl<K: Ord + Clone + Borrow<Q>, Q: Ord + ?Sized, V: Clone> Index<&Q> for Shared
     }
 }
 
+/// The map of these keys and values, the last of a key given standing.
 impl<K: Ord + Clone, V: Clone> FromIterator<(K, V)> for SharedMap<K, V> {
     fn from_iter<I: IntoIterator<Item = (K, V)>>(entries: I) -> Self {
-        let mut map = SharedMap::new();
-        for (key, value) in entries {
-            map.insert(key, value);
+        entries.into_iter().collect::<BTreeMap<K, V>>().into()
+    }
+}
+
+/// Of these, in their order, groups of at most [`WIDTH`], as even as they can be: each holds at least [`LEAST`] where
+/// there are two or more.
+fn grouped<X>(items: Vec<X>) -> Vec<Vec<X>> {
+    let groups = items.len().div_ceil(WIDTH);
+    let mut items = items.into_iter();
+    (0..groups)
+        .map(|k| {
+            let size = items.len() / (groups - k);
+            items.by_ref().take(size).collect()
+        })
+        .collect()
+}
+
+/// The map of the keys and values of this one, built whole: its lowest nodes from the entries in the order of the keys,
+/// and the nodes over them level by level, each of as many as the others of its level, to one or two.
+impl<K: Ord + Clone, V: Clone> From<BTreeMap<K, V>> for SharedMap<K, V> {
+    fn from(map: BTreeMap<K, V>) -> Self {
+        let len = map.len();
+        let entries: Vec<(K, Arc<V>)> = map.into_iter().map(|(key, value)| (key, Arc::new(value))).collect();
+        let mut level: Vec<Child<K, V>> = (grouped(entries).into_iter())
+            .filter_map(|entries| {
+                let least = entries.first()?.0.clone();
+                Some((least, Arc::new(MapNode::Entries(entries))))
+            })
+            .collect();
+        while level.len() > 1 {
+            level = (grouped(level).into_iter())
+                .filter_map(|nodes| {
+                    let least = nodes.first()?.0.clone();
+                    Some((least, Arc::new(MapNode::Nodes(nodes))))
+                })
+                .collect();
         }
-        map
+        SharedMap {
+            root: level.pop().map(|(_, root)| root),
+            len,
+        }
     }
 }
