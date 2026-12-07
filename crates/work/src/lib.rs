@@ -1244,4 +1244,19 @@ mod tests {
         });
         assert_eq!(work.run_under_way(&cell("merge")), None, "its run was abandoned");
     }
+
+    // A copy of a work holds each text of its versions, returns and call results where the work holds it: the copy
+    // shares the texts and copies none (research/work-copies-measured.md). Fails where a copy copies a text.
+    #[test]
+    fn a_copy_of_a_work_shares_each_of_its_texts() {
+        let (version, round, call) = ((BlockId::from("plan"), Seq(1)), (RunId(1), 1), HaltId(1));
+        let mut work = Work::default();
+        work.contents.insert(version.clone(), "The plan.".into());
+        work.back.insert(round, Back::HandedIn(Vec::new()).into());
+        work.results.insert(call, "rows".into());
+        let copy = work.clone();
+        assert!(Arc::ptr_eq(&work.contents[&version], &copy.contents[&version]));
+        assert!(Arc::ptr_eq(&work.back[&round], &copy.back[&round]));
+        assert!(Arc::ptr_eq(&work.results[&call], &copy.results[&call]));
+    }
 }

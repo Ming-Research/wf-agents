@@ -3251,7 +3251,10 @@ fn merge_wrote(kept: &Kept<'_>) -> Option<String> {
     let records = &kept.work.records;
     let merged = records.finished.iter().max_by_key(|f| f.at)?;
     let write = merged.writes.first()?;
-    kept.work.contents.get(&(write.block.clone(), merged.at)).map(|c| c.to_string())
+    kept.work
+        .contents
+        .get(&(write.block.clone(), merged.at))
+        .map(|c| c.to_string())
 }
 
 /// The level a work's rounds run at, the level of the cell it stands at, how far that cell really runs above its level
@@ -4965,7 +4968,10 @@ fn ran_a_round(work: &Work) -> bool {
 /// Whether the run's last round that ended failed.
 fn failed(work: &Work, run: RunId) -> bool {
     let ended = work.records.returned.iter().filter(|r| r.run == run).count();
-    matches!(work.back.get(&(run, ended)).map(|back| &**back), Some(BackOf::Failed { .. }))
+    matches!(
+        work.back.get(&(run, ended)).map(|back| &**back),
+        Some(BackOf::Failed { .. })
+    )
 }
 
 /// The cell the run is of.
@@ -6577,8 +6583,7 @@ pub(crate) mod tests {
             }
         }
         for write in &written {
-            work.contents
-                .insert((write.block.clone(), write.at), "Words.".into());
+            work.contents.insert((write.block.clone(), write.at), "Words.".into());
         }
         work.records.written = written;
         work
@@ -6725,8 +6730,7 @@ pub(crate) mod tests {
             }
         }
         for write in &written {
-            work.contents
-                .insert((write.block.clone(), write.at), "Words.".into());
+            work.contents.insert((write.block.clone(), write.at), "Words.".into());
         }
         work.records.written = written;
         work
@@ -8480,7 +8484,8 @@ pub(crate) mod tests {
                 waits_for: None,
             });
             let answer = if empty { String::new() } else { format!("Answer {n}.") };
-            work.contents.insert(("write_words".into(), Seq(place + 2)), answer.into());
+            work.contents
+                .insert(("write_words".into(), Seq(place + 2)), answer.into());
         }
         work.records.written = written;
         work
