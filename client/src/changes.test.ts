@@ -139,9 +139,10 @@ describe('the stream of changes', () => {
   });
 
   // An install starts the engine again, which cuts the stream: each time the page's one stream opens, the first time
-  // too, the page checks that the engine serves the page it runs. Fails where an opening is not checked, and so a page
-  // left open across an install reads answers its code does not know.
-  it('checks the page the engine serves each time the shared stream opens, the first time too', () => {
+  // too, the page checks that the engine serves the page it runs, each check its listeners name once, however many
+  // name it. Fails where an opening is not checked, and so a page left open across an install reads answers its code
+  // does not know, or where a listener's check is dropped or run twice.
+  it('checks the page the engine serves each time the shared stream opens, the first time too, each check once', () => {
     const streams: Fake[] = [];
     vi.stubGlobal(
       'EventSource',
@@ -153,16 +154,22 @@ describe('the stream of changes', () => {
       },
     );
     const check = vi.fn(() => Promise.resolve(false));
-    const stop = listenShared(() => undefined, check);
+    const other = vi.fn(() => Promise.resolve(false));
+    const stops = [
+      listenShared(() => undefined, check),
+      listenShared(() => undefined, check),
+      listenShared(() => undefined, other),
+    ];
     try {
+      expect(streams).toHaveLength(1);
       streams[0].open();
-      expect(check).toHaveBeenCalledTimes(1);
+      expect([check.mock.calls.length, other.mock.calls.length]).toEqual([1, 1]);
       streams[0].cut(false);
-      expect(check).toHaveBeenCalledTimes(1);
+      expect([check.mock.calls.length, other.mock.calls.length]).toEqual([1, 1]);
       streams[0].open();
-      expect(check).toHaveBeenCalledTimes(2);
+      expect([check.mock.calls.length, other.mock.calls.length]).toEqual([2, 2]);
     } finally {
-      stop();
+      stops.forEach((stop) => stop());
       vi.unstubAllGlobals();
     }
   });

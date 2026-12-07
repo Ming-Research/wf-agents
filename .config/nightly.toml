@@ -28,7 +28,6 @@ page = [
   "src/console/named.browser.test.tsx",
   "src/console/place-in-console.browser.test.tsx",
   "src/console/replies.browser.test.tsx",
-  "src/console/served.browser.test.tsx",
 ]
 
 [group.build-scripts]

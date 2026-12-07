@@ -94,8 +94,9 @@ export function listen(
   };
 }
 
-/// Everything that listens to the page's one stream, whether the stream is open, and what stops it.
-const listening = new Set<(heard: Heard) => void>();
+/// Everything that listens to the page's one stream, each with its check of the page served, whether the stream is
+/// open, and what stops it.
+const listening = new Map<(heard: Heard) => void, () => Promise<unknown>>();
 const watching = new Set<() => void>();
 let lost = false;
 let stop: (() => void) | null = null;
@@ -106,24 +107,25 @@ function setLost(now: boolean) {
   [...watching].forEach((tell) => tell());
 }
 
+/// The check of the page served that a listener runs where it names none: one for all of them.
+const CHECK = () => reloadIfServedAnew();
+
 /// Listens to the page's one stream of changes, opening it for the first that listens and closing it after the last;
 /// gives what stops it. Each time the stream opens, the first time too, the page checks that the engine serves the page
-/// it runs (`check`): an install starts the engine again, which cuts the stream. Where there are no server-sent events,
-/// as in a test drawn without a browser, nothing is heard.
-export function listenShared(
-  on: (heard: Heard) => void,
-  check: () => Promise<unknown> = () => reloadIfServedAnew(),
-): () => void {
+/// it runs: an install starts the engine again, which cuts the stream. Each check the listeners name (`check`) runs
+/// once at each opening, however many name it. Where there are no server-sent events, as in a test drawn without a
+/// browser, nothing is heard.
+export function listenShared(on: (heard: Heard) => void, check: () => Promise<unknown> = CHECK): () => void {
   if (typeof EventSource === 'undefined') return () => undefined;
-  listening.add(on);
+  listening.set(on, check);
   if (stop === null) {
     stop = listen(
-      (heard) => [...listening].forEach((l) => l(heard)),
+      (heard) => [...listening.keys()].forEach((l) => l(heard)),
       '/api/v1/changes',
       undefined,
       (open) => {
         setLost(!open);
-        if (open) void check();
+        if (open) new Set(listening.values()).forEach((c) => void c());
       },
     );
   }

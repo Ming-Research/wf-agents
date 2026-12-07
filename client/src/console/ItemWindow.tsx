@@ -1703,7 +1703,9 @@ function ItemView({
         </ItemLine>
         <WorkLine w={work} page={read} />
         {/* default: a work with no batch is in none. */}
-        {!ended(work) && <Acts paused={work.paused === 'owner' || (work.batch ?? null) !== null} act={send} />}
+        {!ended(work) && (
+          <Acts work={work.number} paused={work.paused === 'owner' || (work.batch ?? null) !== null} act={send} />
+        )}
         <StopCards work={work} act={send} />
         <div className="drawer-body">
           <div className="cw-tabs">
@@ -1959,11 +1961,17 @@ function WorkLine({ w, page }: { w: Summary; page: WorkPage | null }) {
 
 /// What the owner does to a work that goes on: start it or pause it, with one switch, named the owner's own pause, whose
 /// pressed choice says whether that pause holds it, the engine's being let on from its card alone; cancel it, once they
-/// confirm and say why. While one is under way, none takes effect.
-function Acts({ paused, act }: { paused: boolean; act: (what: Act) => Promise<unknown> }) {
+/// confirm and say why. While one is under way, none takes effect. Why it is cancelled is kept as it is typed, by the
+/// work, until the cancel is sent (principle typed-words-are-kept).
+function Acts({ work, paused, act }: { work: number; paused: boolean; act: (what: Act) => Promise<unknown> }) {
   const { waiting, refused, send } = useSending(act);
   const [asking, setAsking] = useState(false);
-  const [why, setWhy] = useState('');
+  const key = cancelKey(work);
+  const [why, setWhy] = useState(() => readDraft(key));
+  const say = (text: string) => {
+    setWhy(text);
+    writeDraft(key, text);
+  };
   return (
     <div className="acts cw-acts">
       {/* Going on and paused exclude each other, so they are one switch that shows which the work is in: pressing the
@@ -1994,7 +2002,10 @@ function Acts({ paused, act }: { paused: boolean; act: (what: Act) => Promise<un
           ready={why.trim() !== ''}
           onAnswer={(yes) => {
             setAsking(false);
-            if (yes) void send({ kind: 'cancel', why: why.trim() });
+            if (!yes) return;
+            void send({ kind: 'cancel', why: why.trim() }).then((done) => {
+              if (done !== null) say('');
+            });
           }}
         >
           <p>{CANCEL_DOES}.</p>
@@ -2003,7 +2014,7 @@ function Acts({ paused, act }: { paused: boolean; act: (what: Act) => Promise<un
             aria-label="Why it is cancelled"
             placeholder={CANCEL_WHY}
             value={why}
-            onChange={(e) => setWhy(e.target.value)}
+            onChange={(e) => say(e.target.value)}
           />
         </Confirm>
       )}
@@ -2091,6 +2102,9 @@ function WaitButton({ wait, waiting, send }: { wait: Wait; waiting: boolean; sen
 
 /// Where a draft of a message is kept, so that it is not lost when the panel shows another item.
 const draftKey = (work: number, block: string) => `wf-agents.console-message.${work}.${block}`;
+
+/// Where why a work is to be cancelled is kept while it is typed.
+const cancelKey = (work: number) => `wf-agents.console-cancel.${work}`;
 
 function readDraft(key: string): string {
   try {
