@@ -406,9 +406,9 @@ fn a_scope_whose_transaction_the_database_ended_writes_nothing_more_and_does_not
 // The number each add of a batch of the tool `act` gave its item reads back by the call that asked for the batch, in the
 // order of the adds, and only that call's: another call of the same work, and a call whose batch added nothing, read
 // none. The read searches the table's primary key, which orders the adds, and sorts nothing (no step of its plan but
-// the search). A call kept already is
-// refused, as its adds were kept with its batch. Fails where the adds come back out of order or mixed with another
-// call's, where the read scans or sorts, or where a call's adds are kept twice. Milliseconds, in memory.
+// the search). A call kept already is refused, as its adds were kept with its batch. Fails where the adds come back out
+// of order or mixed with another call's, where the read scans or sorts, or where a call's adds are kept twice.
+// Milliseconds, in memory.
 #[test]
 fn the_items_a_batchs_adds_gave_read_back_by_its_call_in_order_through_the_primary_key() {
     let mut store = Store::in_memory().expect("the store opens");

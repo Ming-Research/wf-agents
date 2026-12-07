@@ -736,7 +736,8 @@ CREATE TABLE pull_closes (
 -- An item a batch of the tool `act` added, its nth add counting from one: the work whose call (`call`, a halt of the
 -- work) asked for the batch, which is the project's architect, and the number the add gave its item. Kept with the
 -- batch, so that what the batch added is named by its number, an add with no `as` among them; a batch kept before the
--- store kept these has none.
+-- store kept these has none. It is kept though the added items' `acted` rows name the call too, since reading them by
+-- the call would scan a column of JSON no index holds, and could not tell an add from another act of the call.
 CREATE TABLE act_adds (
     work INTEGER NOT NULL,
     call INTEGER NOT NULL,

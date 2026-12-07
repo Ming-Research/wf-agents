@@ -13,8 +13,9 @@
 //! store still refuses as the batch is kept is such a refusal too: nothing of the batch is kept, and the call is
 //! answered with it, so that a call given again after a stop meets the same refusal and stops nothing.
 //!
-//! A batch that is made is kept in one scope of the store with the call's result: the items its adds make, the changes
-//! of items, the works its acts reached and the work that asked, which holds the call and its result. So a call is
+//! A batch that is made is kept in one scope of the store with the call's result: the items its adds make, with the
+//! number each got under the call, the changes of items, the works its acts reached and the work that asked, which
+//! holds the call and its result. So a call is
 //! answered exactly when what it made is kept, and a call that was not answered as the engine stopped made nothing; the
 //! batch is carried out again once the call is given again, and nothing is done twice (principle
 //! `effects-known-as-done`). Only once it is kept are the copies made what the driver holds; then what follows from
@@ -687,7 +688,7 @@ impl Driver {
     fn keep_batch(
         &mut self,
         now: Time,
-        call: (WorkNumber, HaltId),
+        asking: (WorkNumber, HaltId),
         (why, by): (&str, &Actor),
         copies: Copies,
     ) -> Result<Keeping, Failed> {
@@ -707,7 +708,7 @@ impl Driver {
         // A work let on while every work was paused may be the first to need the account a check found well.
         let first_to_go_on = !resumed.is_empty() && self.no_work_goes_on();
         let made = Made {
-            call,
+            asking,
             added: &added,
             changes: &changes,
             works: &works,
@@ -804,13 +805,13 @@ fn of_the_store(observation: u64, why: store::Refusal) -> BatchRefused {
     }
 }
 
-/// What a batch made that the store keeps: the call that asked for it, of the work that asked; the items its adds make,
+/// What a batch made that the store keeps: the work that asked for it and its call (`asking`); the items its adds make,
 /// in the order of the adds; the changes of items, in the order made; the works its acts reached, the work that asked
 /// among them, with the entries it tells other projects' architects; the observations it adds and the changes of
 /// observations it makes, each in the order of the acts; and, where it closes pull requests, the batch as it is kept to
 /// wait for the host.
 struct Made<'a> {
-    call: (WorkNumber, HaltId),
+    asking: (WorkNumber, HaltId),
     added: &'a [New],
     changes: &'a [(ItemNumber, ItemChange)],
     works: &'a BTreeMap<WorkNumber, Held>,
@@ -820,8 +821,8 @@ struct Made<'a> {
 }
 
 /// Keeps what a batch made in one scope of the store: each item added, with its work and the items it stands under, in
-/// the order of the adds, and the number each got under the call that asked for the batch; then the changes of items, in the order made, with the works the acts reached and the work
-/// that asked; then the observations added and changed, the changes for the batch's reason; and last the batch as it
+/// the order of the adds, and the number each got under the call that asked for the batch; then the changes of items,
+/// in the order made, with the works the acts reached and the work that asked; then the observations added and changed, the changes for the batch's reason; and last the batch as it
 /// waits for the host to close pull requests. All of it is kept; or none of it, where the store refuses a change of an
 /// observation, which is given with why, or where a write fails or the store numbers an item otherwise than the driver
 /// did, which is the fault given.
@@ -851,7 +852,7 @@ fn write_batch(
         }
         if !made.added.is_empty() {
             let items: Vec<ItemNumber> = made.added.iter().map(|new| new.held.head.item).collect();
-            let (work, call) = made.call;
+            let (work, call) = made.asking;
             store.keep_adds(work, call, &items).map_err(Fault::Store)?;
         }
         let saved: Vec<(WorkNumber, &Work)> = (made.works.iter())
