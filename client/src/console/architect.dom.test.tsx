@@ -23,6 +23,8 @@ import {
 } from './architect.fixtures';
 import { ItemPanel } from './ItemWindow';
 import { talkOf } from './talk';
+import type { Step } from '../works-api';
+import { recordPartOf } from '../works/record';
 
 let root: Root | undefined;
 let container: HTMLElement;
@@ -52,7 +54,20 @@ const SOURCE: Source = {
   loadSystem: () => never(),
   loadChanges: () => never(),
   loadDiff: () => never(),
+  // The record of the item a test drew, read a page at a time as the engine gives it, each read counted.
+  loadRecord: (work, asked) => {
+    recordsRead.push(work);
+    const record = RECORDS.get(work);
+    return record === undefined
+      ? Promise.reject(new Error(`no record of ${work}`))
+      : Promise.resolve(recordPartOf(record.item, record.steps, asked));
+  },
 };
+
+/// The item each work's record is of and its work's steps, by the work's number, as a test sets them; and the works
+/// whose record was read, a read at a time.
+const RECORDS = new Map<number, { item: Item; steps: Step[] }>();
+const recordsRead: number[] = [];
 
 /// The root's talk: the owner asked, and the architect answered.
 const TALK = (item: number): Promise<TalkPage> =>
@@ -303,10 +318,12 @@ describe("the window of another item, whose record of changes the engine keeps",
     const page: WorkPage = {
       ...rootPage,
       outline: { ...rootPage.outline, card: ['notes'] },
-      history: item.history,
+      record: recordPartOf(item, steps).entries,
       steps,
       questions: [],
     };
+    RECORDS.set(item.work.number, { item, steps });
+    recordsRead.length = 0;
     const el = await draw(item, page);
     // A card of data alone draws its sections, then the talk, then Agents, as it always did; the record comes last.
     expect(heads(el)).toEqual(['notes', WINDOW_SECTIONS.talk, WINDOW_SECTIONS.agents, WINDOW_SECTIONS.changes]);
@@ -315,7 +332,12 @@ describe("the window of another item, whose record of changes the engine keeps",
     const changes = section(el, WINDOW_SECTIONS.changes);
     const head = changes.querySelector('.cw-fold-head') as HTMLButtonElement;
     expect(head.getAttribute('aria-expanded')).toBe('false');
+    // Folded, it says how many entries the record holds, and reads none of them.
+    expect(words(changes.querySelector('.cw-fold-count'))).toBe('4');
+    expect(recordsRead).toEqual([]);
     await act(async () => head.click());
+    for (let i = 0; i < 3; i += 1) await act(async () => undefined);
+    expect(recordsRead).toEqual([item.work.number]);
     const rows = [...changes.querySelectorAll<HTMLElement>('.cw-change')];
     expect(rows.map((r) => words(r.querySelector('.status-line > :first-child')))).toEqual([
       ACTOR_WORDS.projectArchitect,

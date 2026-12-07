@@ -109,11 +109,17 @@ fn an_item_not_begun_is_retitled_made_to_wait_cancelled_and_reopened_saying_why_
         shown.ends_with(": reopened, by the session architect, because \"Not joined after all.\""),
         "{shown}"
     );
-    // The item's history given alone, as `show` names it, holds everything that happened to it, in order.
-    let history = engine.says(&["show", "4", "history", "--from", "1"]);
+    // The item's history given alone, as `show` names it, holds everything that happened to it, in order, the latest
+    // first read; and refuses to be given from a place counted from the first.
+    let history = engine.says(&["show", "4", "history"]);
     assert!(
-        history.starts_with("Work W4, what happened to its item, 1 to "),
+        history.starts_with("Work W4, what happened to its item, the latest "),
         "{history}"
+    );
+    assert!(
+        engine
+            .refuses(&["show", "4", "history", "--from", "1"])
+            .contains("use `--before TIME`")
     );
     assert!(
         history.contains(": cancelled, by the session architect, because \"Joined into item 1.\"\n"),

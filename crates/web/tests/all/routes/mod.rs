@@ -33,6 +33,7 @@ mod page;
 mod pausing;
 mod planning;
 mod pulls;
+mod record;
 mod remarks;
 mod slots;
 mod stopped;

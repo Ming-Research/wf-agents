@@ -239,7 +239,7 @@ function draw(
     title: item.title,
     level: item.level,
     project: item.project,
-    history: item.history,
+    record: 1,
     dependencies: { on: [], by: [] },
     outline: outlineOf(read.flow),
     flow: read.flow,

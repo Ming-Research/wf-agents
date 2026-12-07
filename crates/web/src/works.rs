@@ -1100,8 +1100,9 @@ pub struct WorkPage {
     /// The tags of its item, as [`Item`] has them.
     #[serde(default)]
     pub tags: Vec<String>,
-    /// What its item was as it was added, and each change made to it since, as [`Item`] has them.
-    pub history: ItemHistory,
+    /// How many entries its item's record holds: its adding, each change made to it and each thing a person did to the
+    /// work ([`crate::record`]), which is read a page at a time by its own route.
+    pub record: u64,
     /// What its item depends on and what depends on it, each with whether it is the main dependency of the item
     /// depended on.
     pub dependencies: Dependencies,
@@ -3965,7 +3966,7 @@ impl WorkPage {
             level: kept.item.level.clone(),
             project: kept.item.project.clone(),
             tags: kept.item.tags.clone(),
-            history: ItemHistory::of(kept.item, added_by(kept.work)),
+            record: crate::record::Record::of(kept, &view.blocks)?.count() as u64,
             dependencies: Dependencies::of(kept.item, driver),
             outline: OutlineView::of(kept.on.outline(), &kept.flow.card, records, &|id| {
                 kept.came_from(id).cloned()
@@ -4020,7 +4021,7 @@ enum Entry {
 }
 
 /// The versions of each block of a work, in the order they were written, as the deciding code's view gives them.
-type Versions = BTreeMap<BlockId, Vec<VersionView>>;
+pub(crate) type Versions = BTreeMap<BlockId, Vec<VersionView>>;
 
 /// The place, among the deciding code's versions of its block in the order they were written, of the version written at
 /// this place.
@@ -4259,6 +4260,75 @@ impl Step {
             | Step::Session { at, .. } => *at,
         }
     }
+
+    /// When the step was made: of a run, when it began.
+    pub fn time(&self) -> u64 {
+        match self {
+            Step::Run(run) => run.time,
+            Step::Wrote { time, .. }
+            | Step::LetGo { time, .. }
+            | Step::Paused { time, .. }
+            | Step::Resumed { time, .. }
+            | Step::Cancelled { time, .. }
+            | Step::MergedOutside { time, .. }
+            | Step::Reopened { time, .. }
+            | Step::Session { time, .. } => *time,
+        }
+    }
+}
+
+/// A step a person did to a work, before it is worked out: what its item's record holds of the work.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ByAPerson {
+    /// The place of the entry it is made of.
+    pub(crate) at: Seq,
+    entry: Entry,
+}
+
+impl ByAPerson {
+    /// When it was made.
+    pub(crate) fn time(self, work: &Work) -> Result<u64, Broken> {
+        time(work, self.at)
+    }
+
+    /// The step it is, worked out.
+    pub(crate) fn step(self, kept: Kept<'_>, blocks: &Versions) -> Result<Step, Broken> {
+        step_of(kept, blocks, self.entry, &mut BTreeMap::new())
+    }
+}
+
+/// The steps a person did to the work, in the order of their places, before they are worked out: each pause a person
+/// made, but the one a reopen makes in the moment of it, which is the reopen's; each letting on, which only a person
+/// makes; each text the owner wrote; each cell let go on past its limit; and each cancel, end outside the engine and
+/// reopen. What the engine or the outside did to the work is the work's history's, and no step of its item's record.
+pub(crate) fn by_a_person(kept: Kept<'_>, blocks: &Versions) -> Result<Vec<ByAPerson>, Broken> {
+    let records = &kept.work.records;
+    let mut found = Vec::new();
+    for (i, written) in records.written.iter().enumerate() {
+        let version = version_at(blocks, &written.block, written.at)?;
+        if writer_of(kept, &written.block, &blocks[&written.block][version])? == Writer::Owner {
+            found.push(ByAPerson {
+                at: written.at,
+                entry: Entry::Wrote(i, version),
+            });
+        }
+    }
+    for (i, pause) in records.pauses.iter().enumerate() {
+        let reopening = records.reopens.iter().any(|at| at.0 + 1 == pause.at.0);
+        if !pause.paused || (pause.by == decide::Pauser::Person && !reopening) {
+            found.push(ByAPerson {
+                at: pause.at,
+                entry: Entry::Pause(i),
+            });
+        }
+    }
+    let at = |at: Seq, entry: Entry| ByAPerson { at, entry };
+    found.extend((records.let_go.iter().enumerate()).map(|(i, let_go)| at(let_go.at, Entry::LetGo(i))));
+    found.extend((records.cancels.iter().enumerate()).map(|(i, cancel)| at(*cancel, Entry::Cancel(i))));
+    found.extend((records.outside_merges.iter().enumerate()).map(|(i, merge)| at(merge.at, Entry::MergedOutside(i))));
+    found.extend((records.reopens.iter().enumerate()).map(|(i, reopen)| at(*reopen, Entry::Reopen(i))));
+    found.sort_by_key(|step| step.at);
+    Ok(found)
 }
 
 impl Cause {

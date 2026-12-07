@@ -21,6 +21,7 @@ import type {
   Region,
   Remark,
   Spent,
+  Step,
   Summary,
   TalkMessage,
   TalkAsked,
@@ -30,6 +31,7 @@ import type {
   WorkPage,
 } from '../works-api';
 import { outlineOf, stateKeyOf } from '../testing';
+import { recordPartOf } from '../works/record';
 import { itemName, workName } from '../works/words';
 import { MOCK_REPLY, MOCK_SECTIONS } from './mock';
 import type { Source } from './source';
@@ -1122,21 +1124,20 @@ function pageOf(
     needs: [],
     inputs: c.watches.flatMap((w) => w.blocks).map((block) => ({ block, current: null, changed: false })),
   }));
+  const steps: Step[] =
+    summary.now.kind === 'cancelled' ? [{ kind: 'cancelled', at: 1, time: summary.now.time ?? item.added, why }] : [];
   return {
     summary,
     title: item.title,
     level: item.level,
     project: item.project,
-    history: item.history,
+    record: recordPartOf(item, steps).entries,
     dependencies: { on: [], by: [] },
     outline: outlineOf(FLOW),
     flow: FLOW,
     cells,
     blocks: [],
-    steps:
-      summary.now.kind === 'cancelled'
-        ? [{ kind: 'cancelled', at: 1, time: summary.now.time ?? item.added, why }]
-        : [],
+    steps,
     questions: questions[item.number] ?? [],
   };
 }

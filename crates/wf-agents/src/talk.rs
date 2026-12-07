@@ -424,7 +424,7 @@ mod tests {
     use web::works::{ItemChanged, Now, Pauser};
 
     use super::attention::heed;
-    use super::fixtures::{item, items, listed_doing, paused_for, work};
+    use super::fixtures::{item, items, listed_doing, paused_for, record, work};
     use super::items::list;
     use super::plan::{candidates_said, graph_said, hits_said, plan_changes};
     use super::said::item_ref;
@@ -643,7 +643,7 @@ mod tests {
             number: 7,
             url: "https://example.test/pull/7".to_string(),
         });
-        let shown = show(&page, 3 * hour);
+        let shown = show(&page, &record(0, &[], 10), 3 * hour);
         let lines: Vec<&str> = shown.lines().collect();
         assert!(
             lines.contains(&"Last happened: 1970-01-01 01:00 UTC, 2h 00m ago."),
@@ -653,7 +653,7 @@ mod tests {
             lines.contains(&"Pull request: 7, https://example.test/pull/7."),
             "{shown}"
         );
-        let bare = show(&work(0, 0, 0, 0, 0), 3 * hour);
+        let bare = show(&work(0, 0, 0, 0, 0), &record(0, &[], 10), 3 * hour);
         assert!(bare.lines().any(|l| l == "Last happened: nothing yet."), "{bare}");
         assert!(bare.lines().any(|l| l == "Pull request: none."), "{bare}");
     }
@@ -709,9 +709,9 @@ mod tests {
             assert!(!listed_doing(after.clone()).contains("not started"));
             let mut page = work(0, 0, 0, 0, 0);
             page.summary.now = before.clone();
-            assert!(show(&page, 0).contains("\nNow: not started, "));
+            assert!(show(&page, &record(0, &[], 10), 0).contains("\nNow: not started, "));
             page.summary.now = after.clone();
-            assert!(!show(&page, 0).contains("not started"));
+            assert!(!show(&page, &record(0, &[], 10), 0).contains("not started"));
             let line = |now: Now| Line::Unexplained {
                 of: web::attention::Of {
                     work: 5,

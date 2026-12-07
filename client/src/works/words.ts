@@ -741,6 +741,13 @@ export const TALK_WORDS = {
   waiting: 'The architect has not answered it yet',
 } as const;
 
+/// What the item's window says of its record of changes while a page of it is read, and where one could not be.
+export const RECORD_WORDS = {
+  reading: 'Reading the record',
+  unreadable: (why: string): string => `The page could not read the record: ${why}`,
+  unsourced: 'this source gives no record',
+} as const;
+
 /// What the architect's remark on a question says, where the question was asked anew since it was written.
 export const REMARK_WORDS = { before: 'on what was asked before' } as const;
 

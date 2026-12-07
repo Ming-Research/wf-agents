@@ -36,7 +36,7 @@ function draw(lookFailed: string | null): HTMLElement {
     title: item.title,
     level: item.level,
     project: item.project,
-    history: item.history,
+    record: 1,
     dependencies: { on: [], by: [] },
     outline: outlineOf(FLOW),
     flow: FLOW,

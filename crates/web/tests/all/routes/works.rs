@@ -141,10 +141,8 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
             "title": "Greet the user",
             "level": "2",
             "tags": [],
-            "history": {
-                "first": { "title": "Greet the user", "level": "2", "dependsOn": [], "tags": [], "by": "Owner" },
-                "changes": [],
-            },
+            // Its item's record: its adding, and the add's pause and request, then its letting on.
+            "record": 4,
             // It depends on no item, and its home, #1, which is the only item that depends on it, has it for its main one.
             "dependencies": { "on": [], "by": [{ "item": 1, "main": true }] },
             "project": "trial",

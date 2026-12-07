@@ -25,6 +25,7 @@ import type {
   WorkPage,
   Writer,
 } from '../works-api';
+import { recordPartOf } from '../works/record';
 import type { Watch } from '../api';
 import { stateKeyOf } from '../testing';
 
@@ -406,7 +407,7 @@ export function architectPage(start: number, asking = false): { item: Item; page
     title: item.title,
     level: item.level,
     project: item.project,
-    history: item.history,
+    record: recordPartOf(item, steps).entries,
     dependencies: { on: [{ item: UNDER, main: true }], by: [] },
     outline: ARCHITECT_OUTLINE,
     flow: null,

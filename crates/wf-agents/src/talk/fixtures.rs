@@ -1,9 +1,10 @@
 //! What the tests of several commands build alike: items, works and the texts a line holds.
 
+use web::record::{RecordChange, RecordEarlier, RecordPart};
 use web::talks::Side;
 use web::works::{
-    FirstItem, Halt, Item, ItemChanged, ItemHistory, Items, Maker, Now, Pauser, Person, QuestionPage, Run, SessionWhy,
-    Spent, State, Step, Summary, Waited, WorkPage,
+    FirstItem, Halt, Item, ItemChange, ItemChanged, ItemHistory, Items, Maker, Now, Pauser, Person, QuestionPage, Run,
+    SessionWhy, Spent, State, Step, Summary, Waited, WorkPage,
 };
 
 use super::items::{Listing, list};
@@ -104,15 +105,6 @@ pub(super) fn paused_for(why: Option<&str>) -> Now {
 /// first `open` of them not answered.
 pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open: u64) -> WorkPage {
     let item = item(1, false, &[], &[]);
-    let mut history = item.history;
-    history.changes = (1..=changes)
-        .map(|n| web::works::ItemChange {
-            time: n * 10,
-            why: None,
-            by: (n % 2 == 0).then(|| service::Actor::Session("architect".to_string())),
-            what: ItemChanged::Tagged { tag: format!("t{n}") },
-        })
-        .collect();
     let mut steps: Vec<Step> = (1..=runs)
         .map(|n| {
             Step::Run(Run {
@@ -162,7 +154,7 @@ pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open:
         level: item.level,
         project: item.project,
         tags: Vec::new(),
-        history,
+        record: 1 + changes,
         dependencies: web::works::Dependencies {
             on: Vec::new(),
             by: Vec::new(),
@@ -305,4 +297,52 @@ pub(super) fn listed_doing(now: Now) -> String {
     let mut one = item(1, false, &[], &[]);
     one.work.now = now;
     list(&items(vec![one]), &Listing::default(), 0)
+}
+
+/// The changes made to the item of a work [`work`] makes: `changes` of them, the n-th tagging it `tn` at the time
+/// n * 10, every second by the session architect, the others by someone not kept.
+fn changes_made(changes: u64) -> Vec<ItemChange> {
+    (1..=changes)
+        .map(|n| ItemChange {
+            time: n * 10,
+            why: None,
+            by: (n % 2 == 0).then(|| service::Actor::Session("architect".to_string())),
+            what: ItemChanged::Tagged { tag: format!("t{n}") },
+        })
+        .collect()
+}
+
+/// A page of the record of the item of a work [`work`] makes with `changes` changes, with these steps a person did to
+/// the work, as the engine gives it: its latest `most` entries, its adding at the time 0 among them, and how many come
+/// before them.
+pub(super) fn record(changes: u64, steps: &[Step], most: usize) -> RecordPart {
+    let changes = changes_made(changes);
+    // Each entry by its time, then by what it is: the adding, a change or a step, by its place among those.
+    let mut entries: Vec<(u64, u8, usize)> = vec![(0, 0, 0)];
+    entries.extend((changes.iter().enumerate()).map(|(i, change)| (change.time, 1, i)));
+    entries.extend((steps.iter().enumerate()).map(|(i, step)| (step.time(), 2, i)));
+    entries.sort_unstable();
+    let from = entries.len().saturating_sub(most);
+    let mut part = RecordPart {
+        first: item(1, false, &[], &[]).history.first,
+        added: None,
+        changes: Vec::new(),
+        steps: Vec::new(),
+        entries: entries.len() as u64,
+        earlier: (from > 0).then(|| RecordEarlier {
+            before: entries[from].0,
+            entries: from as u64,
+        }),
+    };
+    for (time, kind, i) in &entries[from..] {
+        match kind {
+            0 => part.added = Some(*time),
+            1 => part.changes.push(RecordChange {
+                number: *i as u64 + 1,
+                change: changes[*i].clone(),
+            }),
+            _ => part.steps.push(steps[*i].clone()),
+        }
+    }
+    part
 }

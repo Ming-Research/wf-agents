@@ -370,8 +370,8 @@ async fn the_add_an_answer_and_a_remark_are_given_with_who_made_them() {
     let running = asking(vec![vec![asked("scope", true), asked("bench", false)]]).await;
     let router = &running.router;
     pass(1000).await;
-    let page = get_json(router, "/api/v1/works/2").await;
-    assert_eq!(page["history"]["first"]["by"], json!("Owner"), "{page}");
+    let record = get_json(router, "/api/v1/works/2/record").await;
+    assert_eq!(record["first"]["by"], json!("Owner"), "{record}");
     let taken = (StatusCode::NO_CONTENT, Value::Null);
     let answer = |question: &str, version: u64| json!({ "kind": "answer", "question": question, "version": version, "option": 1 });
     assert_eq!(

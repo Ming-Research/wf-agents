@@ -4,9 +4,10 @@ use std::net::SocketAddr;
 
 use flow::agents::sentence;
 use hyper::Method;
+use web::record::{Entry, RecordPart};
 use web::works::{
-    Act, Back, CellState, Dependency, Earlier, Halt, ItemHistory, Items, Message, Now, Pauser, QuestionPage, Region,
-    Run, Said, SessionWhy, SpokenTo, Step, StepsPart, VersionPage, Warned, WorkPage, Writer,
+    Act, Back, CellState, Dependency, Earlier, FirstItem, Halt, Items, Message, Now, Pauser, QuestionPage, Region, Run,
+    Said, SessionWhy, SpokenTo, Step, StepsPart, VersionPage, Warned, WorkPage, Writer,
 };
 
 use super::present;
@@ -39,7 +40,8 @@ pub(super) async fn ask_text(
 
 /// One work, or one part of it. The work's history is read from the engine a part at a time: as far back as the latest
 /// [`SHOWN`] runs, or, for its runs or its sessions alone, the [`LISTED`] before the place asked for or the latest, each
-/// read stopping after [`PARTS_READ`] parts.
+/// read stopping after [`PARTS_READ`] parts; and its item's record a page at a time: the latest [`SHOWN`] entries, or,
+/// for what happened to the item alone, the [`LISTED`] before the time asked for or the latest.
 pub(super) async fn ask_show(
     address: SocketAddr,
     work: u64,
@@ -56,10 +58,17 @@ pub(super) async fn ask_show(
                     .to_string(),
             );
         }
-        (Some(Part::History | Part::Questions), _, Some(_)) => {
+        (Some(Part::History), Some(_), _) => {
             return Err(
-                "The history and the questions of a work are given from a place counted from the first: use `--from \
-                 N`, not `--before`."
+                "What happened to a work's item is given back from a time, the latest first: use `--before TIME`, \
+                 not `--from`."
+                    .to_string(),
+            );
+        }
+        (Some(Part::Questions), _, Some(_)) => {
+            return Err(
+                "The questions of a work are given from a place counted from the first: use `--from N`, not \
+                 `--before`."
                     .to_string(),
             );
         }
@@ -76,13 +85,12 @@ pub(super) async fn ask_show(
         Some(Part::Runs) => back_from(address, work, Placed::Runs, before, fetch).await,
         Some(Part::Sessions) => back_from(address, work, Placed::Sessions, before, fetch).await,
         Some(Part::History) => {
-            let page: WorkPage = send(address, Method::GET, &path, None::<&()>).await?;
-            Ok(show_part(
-                work,
-                Part::History,
-                &history_entries(&page, Fit::Within(work)),
-                from,
-            ))
+            let path = match before {
+                Some(before) => format!("/api/v1/works/{work}/record?before={before}&count={LISTED}"),
+                None => format!("/api/v1/works/{work}/record?count={LISTED}"),
+            };
+            let record: RecordPart = send(address, Method::GET, &path, None::<&()>).await?;
+            Ok(show_record(work, &record, before))
         }
         Some(Part::Questions) => {
             let page: WorkPage = send(address, Method::GET, &path, None::<&()>).await?;
@@ -90,6 +98,8 @@ pub(super) async fn ask_show(
         }
         None => {
             let mut page: WorkPage = send(address, Method::GET, &path, None::<&()>).await?;
+            let latest = format!("/api/v1/works/{work}/record?count={SHOWN}");
+            let record: RecordPart = send(address, Method::GET, &latest, None::<&()>).await?;
             let first = StepsPart {
                 steps: std::mem::take(&mut page.steps),
                 earlier: page.earlier.take(),
@@ -97,8 +107,8 @@ pub(super) async fn ask_show(
             let read = read_back(first, |steps| placed_of(steps, Placed::Runs) >= SHOWN, fetch).await?;
             (page.steps, page.earlier) = (read.steps, read.earlier);
             Ok(match whole {
-                true => show_as(&page, clock(), Fit::Whole),
-                false => show(&page, clock()),
+                true => show_as(&page, &record, clock(), Fit::Whole),
+                false => show(&page, &record, clock()),
             })
         }
     }
@@ -383,7 +393,8 @@ const SHOWN: usize = 10;
 /// A part of a work that grows with it, which `show` gives alone, a page at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Part {
-    /// What happened to the work's item since it was added: each change made to it, each cancel and each reopen.
+    /// What happened to the work's item since it was added, as its record holds it: each change made to it, and each
+    /// thing a person did to its work, such as a pause, a letting on, a text written, a cancel and a reopen.
     History,
     /// Each question put to the owner, as it stands, in the order of their names.
     Questions,
@@ -415,16 +426,16 @@ impl Part {
 /// depends on it, its cells and blocks and what it took; and of each part that grows with it, at most [`SHOWN`] entries, the latest, or of the questions those not
 /// answered first, with how many more there are and the command that gives them. Each free text of it, a reason or a
 /// fault or the words of a wait, is given up to [`super::said::SHOWN_TEXT`] characters, with how many were left out and the command
-/// that gives the whole. `now` is the time it is shown, to say how long ago that was.
-pub(super) fn show(page: &WorkPage, now: u64) -> String {
-    show_as(page, now, Fit::Within(page.summary.number))
+/// that gives the whole. What happened to its item is the latest page of the item's record, `record`. `now` is the time
+/// it is shown, to say how long ago that was.
+pub(super) fn show(page: &WorkPage, record: &RecordPart, now: u64) -> String {
+    show_as(page, record, now, Fit::Within(page.summary.number))
 }
 
 /// [`show`], each free text as `fit` gives it.
-fn show_as(page: &WorkPage, now: u64, fit: Fit) -> String {
+fn show_as(page: &WorkPage, record: &RecordPart, now: u64, fit: Fit) -> String {
     let summary = &page.summary;
     let work = summary.number;
-    let happened = history_entries(page, fit);
     let (named_work, named_item) = (work_number(work), item_number(summary.item));
     let mut lines = vec![
         format!(
@@ -474,9 +485,18 @@ fn show_as(page: &WorkPage, now: u64, fit: Fit) -> String {
     lines.extend(news_said(summary));
     lines.push(format!(
         "Item {named_item} {}",
-        added(&page.history, happened.is_empty())
+        added(&record.first, record.entries == 1)
     ));
-    latest(&mut lines, &happened, work, Part::History);
+    // The latest of what happened to the item since, with how many came before them, its adding said above.
+    if let Some(earlier) = record.earlier
+        && earlier.entries > 1
+    {
+        lines.push(format!(
+            "  And {} earlier: wf-agents show {work} history",
+            earlier.entries - 1
+        ));
+    }
+    lines.extend(history_entries(record, fit).into_iter().flatten());
     lines.push("Cells:".to_string());
     for cell in &summary.cells {
         // default: a cell with no open run leaves out `in run N`.
@@ -724,16 +744,6 @@ fn show_part(number: u64, part: Part, all: &[Vec<String>], from: usize) -> Strin
     lines.join("\n")
 }
 
-/// The last [`SHOWN`] entries of a part, each its lines, after how many came before them, where any did, with the
-/// command that gives them.
-pub(super) fn latest(lines: &mut Vec<String>, entries: &[Vec<String>], work: u64, part: Part) {
-    let before = entries.len().saturating_sub(SHOWN);
-    if before > 0 {
-        lines.push(format!("  And {before} earlier: wf-agents show {work} {}", part.name()));
-    }
-    lines.extend(entries[before..].iter().flatten().cloned());
-}
-
 /// Whether a question is neither answered nor withdrawn.
 fn open(q: &QuestionPage) -> bool {
     q.answer.is_none() && q.withdrawn.is_none()
@@ -753,114 +763,105 @@ fn because(why: Option<&str>, fit: Fit) -> String {
     why.map_or_else(String::new, |why| format!(", because {}", fit.quoted(why)))
 }
 
-/// The entries of a work's history, in their order, each its lines, each free text as `fit` gives it.
-fn history_entries(page: &WorkPage, fit: Fit) -> Vec<Vec<String>> {
-    // What was changed of the item, each cancel and reopen of it, and each thing a person did to its work, each at
-    // its time and by whom.
-    let mut happened: Vec<(u64, String)> = (page.history.changes.iter())
-        .map(|change| {
-            let why = because(change.why.as_deref(), fit);
-            let line = format!(
-                "  {}: {}, by {}{why}",
-                utc(change.time),
-                item_changed(&change.what),
-                who(change.by.as_ref())
-            );
-            (change.time, line)
-        })
-        .collect();
-    let reopened: Vec<u64> = (page.steps.iter())
-        .filter_map(|step| match step {
-            Step::Reopened { time, .. } => Some(*time),
-            _ => None,
-        })
-        .collect();
-    for step in &page.steps {
-        match step {
-            Step::Cancelled { time, why, actor, .. } => {
-                // default: a cancel with no reason is said as `no reason being given`.
-                let why = (why.as_deref()).map_or_else(
-                    || ", no reason being given".to_string(),
-                    |why| format!(", because {}", fit.quoted(why)),
-                );
-                happened.push((
-                    *time,
-                    format!("  {}: cancelled, by {}{why}", utc(*time), who(actor.as_ref())),
-                ));
+/// What happened to a work's item since it was added, as a page of its record holds it ([`RecordPart`]): the changes
+/// made to it, and what a person did to its work, each at its time and by whom, in the order they happened, each its
+/// lines, each free text as `fit` gives it. The adding is said by the item's own line ([`added`]).
+fn history_entries(record: &RecordPart, fit: Fit) -> Vec<Vec<String>> {
+    let mut happened = Vec::new();
+    for entry in record.in_order() {
+        let line = match entry {
+            Entry::Added(_) => continue,
+            Entry::Change(numbered) => {
+                let change = &numbered.change;
+                let why = because(change.why.as_deref(), fit);
+                format!(
+                    "  {}: {}, by {}{why}",
+                    utc(change.time),
+                    item_changed(&change.what),
+                    who(change.by.as_ref())
+                )
             }
-            Step::MergedOutside { time, why, actor, .. } => {
-                // default: a merge outside with no reason is said as `no reason being given`.
-                let why = (why.as_deref()).map_or_else(
-                    || ", no reason being given".to_string(),
-                    |why| format!(", because {}", fit.quoted(why)),
-                );
-                happened.push((
-                    *time,
+            Entry::Step(step) => match step {
+                Step::Cancelled { time, why, actor, .. } => {
+                    // default: a cancel with no reason is said as `no reason being given`.
+                    let why = (why.as_deref()).map_or_else(
+                        || ", no reason being given".to_string(),
+                        |why| format!(", because {}", fit.quoted(why)),
+                    );
+                    format!("  {}: cancelled, by {}{why}", utc(*time), who(actor.as_ref()))
+                }
+                Step::MergedOutside { time, why, actor, .. } => {
+                    // default: a merge outside with no reason is said as `no reason being given`.
+                    let why = (why.as_deref()).map_or_else(
+                        || ", no reason being given".to_string(),
+                        |why| format!(", because {}", fit.quoted(why)),
+                    );
                     format!(
                         "  {}: merged outside the engine, by {}{why}",
                         utc(*time),
                         who(actor.as_ref())
-                    ),
-                ));
-            }
-            Step::Reopened { time, why, actor, .. } => {
-                happened.push((
-                    *time,
-                    format!(
-                        "  {}: reopened, by {}, because {}",
-                        utc(*time),
-                        who(actor.as_ref()),
-                        fit.quoted(why)
-                    ),
-                ));
-            }
-            // A pause of the engine's own is the engine's, and says no person; and the pause that comes with a
-            // reopen, in the moment of it, is the reopen's and is said with it.
-            Step::Paused {
-                time,
-                by: Pauser::Owner,
-                why,
-                actor,
-                ..
-            } if !reopened.contains(time) => {
-                let why = because(why.as_deref(), fit);
-                happened.push((
-                    *time,
-                    format!("  {}: paused, by {}{why}", utc(*time), who(actor.as_ref())),
-                ));
-            }
-            Step::Resumed { time, actor, why, .. } => {
-                let why = because(why.as_deref(), fit);
-                happened.push((
-                    *time,
-                    format!("  {}: let on, by {}{why}", utc(*time), who(actor.as_ref())),
-                ));
-            }
-            Step::LetGo { time, cell, actor, .. } => {
-                happened.push((
-                    *time,
-                    format!("  {}: let {cell} go on, by {}", utc(*time), who(actor.as_ref())),
-                ));
-            }
-            Step::Wrote {
-                time,
-                block,
-                by: Writer::Owner,
-                actor,
-                why,
-                ..
-            } => {
-                let why = because(why.as_deref(), fit);
-                happened.push((
-                    *time,
-                    format!("  {}: wrote {block}, by {}{why}", utc(*time), who(actor.as_ref())),
-                ));
-            }
-            _ => {}
-        }
+                    )
+                }
+                Step::Reopened { time, why, actor, .. } => format!(
+                    "  {}: reopened, by {}, because {}",
+                    utc(*time),
+                    who(actor.as_ref()),
+                    fit.quoted(why)
+                ),
+                Step::Paused { time, why, actor, .. } => {
+                    let why = because(why.as_deref(), fit);
+                    format!("  {}: paused, by {}{why}", utc(*time), who(actor.as_ref()))
+                }
+                Step::Resumed { time, actor, why, .. } => {
+                    let why = because(why.as_deref(), fit);
+                    format!("  {}: let on, by {}{why}", utc(*time), who(actor.as_ref()))
+                }
+                Step::LetGo { time, cell, actor, .. } => {
+                    format!("  {}: let {cell} go on, by {}", utc(*time), who(actor.as_ref()))
+                }
+                Step::Wrote {
+                    time,
+                    block,
+                    actor,
+                    why,
+                    ..
+                } => {
+                    let why = because(why.as_deref(), fit);
+                    format!("  {}: wrote {block}, by {}{why}", utc(*time), who(actor.as_ref()))
+                }
+                // The record holds what a person did, never a run or a session.
+                Step::Run(_) | Step::Session { .. } => continue,
+            },
+        };
+        happened.push(vec![line]);
     }
-    happened.sort_by_key(|(time, _)| *time);
-    happened.into_iter().map(|(_, line)| vec![line]).collect()
+    happened
+}
+
+/// What happened to a work's item given back from a time: the entries of a page of its record, at most [`LISTED`] and
+/// those made at the time of the oldest of them, in their order, with how many come before them, its adding not among
+/// them, and the command that gives those; `before` the time it was given back from, where one was.
+fn show_record(number: u64, record: &RecordPart, before: Option<u64>) -> String {
+    let (work, said) = (work_number(number), Part::History.said());
+    let time = match before {
+        Some(before) => format!(" before {}", utc(before)),
+        None => String::new(),
+    };
+    let entries = history_entries(record, Fit::Within(number));
+    // default: a page that reaches the adding has none before it.
+    let earlier = record.earlier.map_or(0, |earlier| earlier.entries.saturating_sub(1));
+    if entries.is_empty() && earlier == 0 {
+        return format!("Work {work}, {said}{time}: none.");
+    }
+    let mut lines = vec![format!("Work {work}, {said}{time}, the latest {}:", entries.len())];
+    if let Some(from) = record.earlier.filter(|_| earlier > 0) {
+        lines.push(format!(
+            "  And {earlier} earlier: wf-agents show {number} history --before {}",
+            from.before
+        ));
+    }
+    lines.extend(entries.into_iter().flatten());
+    lines.join("\n")
 }
 
 /// The entries of a work's questions, in the order of their names, each its lines.
@@ -934,8 +935,7 @@ fn run_said(run: &Run) -> Vec<String> {
 }
 
 /// What an item was as it was added, as the end of a sentence about it, and whether anything happened to it since.
-fn added(history: &ItemHistory, unchanged: bool) -> String {
-    let first = &history.first;
+fn added(first: &FirstItem, unchanged: bool) -> String {
     let after = if first.depends_on.is_empty() {
         String::new()
     } else {
@@ -1175,10 +1175,9 @@ mod tests {
     use super::*;
     use web::works::{Continues, ItemChanged, Waited};
 
-    /// A work's history given alone, from its first entry.
-    fn history_said(page: &WorkPage) -> String {
-        let number = page.summary.number;
-        show_part(number, Part::History, &history_entries(page, Fit::Within(number)), 1)
+    /// What happened to the item of work 1 given alone, the latest first, as a page of its record holds it.
+    fn history_said(record: &RecordPart) -> String {
+        show_record(1, record, None)
     }
 
     /// A work's questions given alone, from the entry at this place.
@@ -1186,7 +1185,7 @@ mod tests {
         show_part(page.summary.number, Part::Questions, &question_entries(page), from)
     }
 
-    use crate::talk::fixtures::{item, long_text, paused_for, texted, work};
+    use crate::talk::fixtures::{item, long_text, paused_for, record, texted, work};
     use crate::talk::said::SHOWN_TEXT;
 
     // `show` says the pause in its `Now` line with the reason as the owner gave it where it is within the bound, which the
@@ -1196,7 +1195,7 @@ mod tests {
         let said = |why: Option<&str>| {
             let mut page = work(0, 0, 0, 0, 0);
             page.summary.now = paused_for(why);
-            show(&page, 0)
+            show(&page, &record(0, &[], SHOWN), 0)
         };
         let whole = said(Some("Built in the session.\nThen the page is tuned."));
         assert!(
@@ -1212,16 +1211,16 @@ mod tests {
     #[test]
     fn show_says_whether_the_item_is_followed_and_names_the_areas_that_are_new_up_to_a_bound() {
         let mut page = work(0, 0, 0, 0, 0);
-        assert!(show(&page, 0).contains("\nFollowed: no.\n"));
+        assert!(show(&page, &record(0, &[], SHOWN), 0).contains("\nFollowed: no.\n"));
         page.summary.followed = true;
-        assert!(show(&page, 0).contains("\nFollowed: yes, and nothing is new.\n"));
+        assert!(show(&page, &record(0, &[], SHOWN), 0).contains("\nFollowed: yes, and nothing is new.\n"));
         // A reply is named by its version's number among its block's versions, not by the place of the entry that wrote it.
         page.summary.unread_messages = vec![Region::Reply {
             block: "plan_words".to_string(),
             at: 14,
             version: 3,
         }];
-        let shown = show(&page, 0);
+        let shown = show(&page, &record(0, &[], SHOWN), 0);
         assert!(
             shown.contains("\nFollowed: yes, with 1 unread message and 0 new sections of the card (clear the sections with `wf-agents clear 1`):\n  reply in plan_words, version 3\n"),
             "{shown}"
@@ -1229,7 +1228,7 @@ mod tests {
         assert!(!shown.contains("place 14"), "{shown}");
         // A message of the architect in the item's talk is named by its number there.
         page.summary.unread_messages.push(Region::Talk { n: 3 });
-        let shown = show(&page, 0);
+        let shown = show(&page, &record(0, &[], SHOWN), 0);
         assert!(
             shown.contains("\n  reply in plan_words, version 3\n  message 3 of the architect in the item's talk\n"),
             "{shown}"
@@ -1241,7 +1240,7 @@ mod tests {
                 read: None,
             })
             .collect();
-        let long = show(&page, 0);
+        let long = show(&page, &record(0, &[], SHOWN), 0);
         let named = long.lines().filter(|l| l.starts_with("  section block")).count();
         assert_eq!(named, NEWS_SHOWN, "{long}");
         assert!(long.contains("\n  and 7 more\n"), "{long}");
@@ -1252,7 +1251,10 @@ mod tests {
                 read: None,
             })
             .collect();
-        assert_eq!(show(&page, 0).lines().count(), long.lines().count());
+        assert_eq!(
+            show(&page, &record(0, &[], SHOWN), 0).lines().count(),
+            long.lines().count()
+        );
     }
 
     // What a work grows by, its item's history, its questions, its runs and its sessions, is shown at most ten of each,
@@ -1272,7 +1274,7 @@ mod tests {
 
     #[test]
     fn a_work_is_shown_in_as_many_lines_however_long_it_grows_and_says_what_it_left_out_and_how_to_see_it() {
-        let shown = show(&work(25, 13, 12, 14, 12), 0);
+        let shown = show(&work(25, 13, 12, 14, 12), &record(12, &[], SHOWN), 0);
         let lines: Vec<&str> = shown.lines().collect();
         let runs: Vec<&str> = lines.iter().copied().filter(|l| l.starts_with("  run ")).collect();
         assert_eq!(runs.len(), SHOWN, "{shown}");
@@ -1310,7 +1312,7 @@ mod tests {
             lines.contains(&"  And 4 more, 2 of them not answered: wf-agents show 1 questions"),
             "{shown}"
         );
-        let long = show(&work(1000, 400, 300, 200, 150), 0);
+        let long = show(&work(1000, 400, 300, 200, 150), &record(300, &[], SHOWN), 0);
         assert_eq!(long.lines().count(), lines.len(), "{long}");
         assert!(
             long.contains("  And 990 earlier: wf-agents show 1 runs --before 991\n"),
@@ -1322,7 +1324,7 @@ mod tests {
         );
         assert!(long.contains("  And 190 more, 140 of them not answered: wf-agents show 1 questions"));
         // Fewer than the bound are each shown, and nothing is said of more.
-        let few = show(&work(3, 3, 0, 1, 1), 0);
+        let few = show(&work(3, 3, 0, 1, 1), &record(0, &[], SHOWN), 0);
         assert_eq!(
             few.lines().filter(|l| l.starts_with("  engineer at ")).count(),
             3,
@@ -1405,9 +1407,9 @@ mod tests {
             "{lines:?}"
         );
         let mut history = item(1, false, &[], &[]).history;
-        assert!(added(&history, true).contains("at level 1, by someone who was not kept, and has not changed."));
+        assert!(added(&history.first, true).contains("at level 1, by someone who was not kept, and has not changed."));
         history.first.by = Some(service::Actor::Session("architect".to_string()));
-        assert!(added(&history, false).ends_with("at level 1, by the session architect; changed since:"));
+        assert!(added(&history.first, false).ends_with("at level 1, by the session architect; changed since:"));
     }
 
     // Reference: `wf-agents help show` and `help remark`: under each question its remark, when it was written and that
@@ -1492,7 +1494,7 @@ mod tests {
             "{}",
             questions_said(&page, 1)
         );
-        assert!(show(&page, 0).contains(": Take 1. (cut: wf-agents show <work> questions)\n"));
+        assert!(show(&page, &record(0, &[], SHOWN), 0).contains(": Take 1. (cut: wf-agents show <work> questions)\n"));
     }
 
     // A remark that is kept is said with what it is on.
@@ -1722,8 +1724,8 @@ mod tests {
     }
 
     // The runs and the sessions are given back from a place with `--before`, and the history and the questions from a
-    // place counted from the first with `--from`: the other flag is refused before anything is read. Fails where a flag
-    // of the other kind is taken.
+    // time and from a place counted from the first, with `--before` and `--from` in turn: the other flag is refused
+    // before anything is read. Fails where a flag of the other kind is taken.
     #[tokio::test]
     async fn the_flag_of_the_other_kind_of_part_is_refused_before_anything_is_read() {
         // Nothing listens at this address: a command that reads anything fails to reach the engine instead.
@@ -1735,50 +1737,52 @@ mod tests {
                  not `--from`."
                 .to_string())
         );
-        let history = ask_show(nowhere, 1, Some(Part::History), None, Some(5), false).await;
+        let history = ask_show(nowhere, 1, Some(Part::History), Some(1), None, false).await;
         assert_eq!(
             history,
-            Err("The history and the questions of a work are given from a place counted from the first: use `--from N`, \
-                 not `--before`."
+            Err(
+                "What happened to a work's item is given back from a time, the latest first: use `--before TIME`, not \
+                 `--from`."
+                    .to_string()
+            )
+        );
+        let questions = ask_show(nowhere, 1, Some(Part::Questions), None, Some(5), false).await;
+        assert_eq!(
+            questions,
+            Err("The questions of a work are given from a place counted from the first: use `--from N`, not `--before`."
                 .to_string())
         );
     }
 
-    // What happened to an item is one history in the order it happened: the changes made to it, the cancels and reopens
-    // of its work, and what a person did to the work, each by whom.
+    // What happened to an item is one history in the order it happened, as the latest page of its record holds it: the
+    // changes made to it, the cancels and reopens of its work, and what a person did to the work, each by whom; with how
+    // many came before the page and the command that gives them, the adding not counted. The pause a reopen makes is the
+    // engine's record's to leave out (`web::record`).
     #[test]
     fn an_items_history_holds_its_changes_cancels_and_reopens_in_the_order_they_happened() {
-        let mut page = work(0, 0, 2, 0, 0);
-        page.steps.push(Step::Cancelled {
-            at: 1,
-            time: 15,
-            why: None,
-            actor: Some(service::Actor::Session("assistant".to_string())),
-        });
-        page.steps.push(Step::Reopened {
-            at: 2,
-            time: 25,
-            why: "Wanted after all.".to_string(),
-            actor: Some(service::Actor::Owner),
-        });
-        page.steps.push(Step::Paused {
-            at: 3,
-            time: 17,
-            by: Pauser::Owner,
-            why: Some("Wait for the review.".to_string()),
-            actor: None,
-        });
-        // The pause that comes with a reopen, in the moment of it, is said with the reopen and not by itself.
-        page.steps.push(Step::Paused {
-            at: 4,
-            time: 25,
-            by: Pauser::Owner,
-            why: None,
-            actor: Some(service::Actor::Owner),
-        });
-        let said = history_said(&page);
+        let steps = [
+            Step::Cancelled {
+                at: 1,
+                time: 15,
+                why: None,
+                actor: Some(service::Actor::Session("assistant".to_string())),
+            },
+            Step::Reopened {
+                at: 2,
+                time: 25,
+                why: "Wanted after all.".to_string(),
+                actor: Some(service::Actor::Owner),
+            },
+            Step::Paused {
+                at: 3,
+                time: 17,
+                by: Pauser::Owner,
+                why: Some("Wait for the review.".to_string()),
+                actor: None,
+            },
+        ];
         let lines = [
-            "Work W1, what happened to its item, 1 to 5 of 5:".to_string(),
+            "Work W1, what happened to its item, the latest 5:".to_string(),
             format!("  {}: tagged t1, by someone who was not kept", utc(10)),
             format!(
                 "  {}: cancelled, by the session assistant, no reason being given",
@@ -1791,9 +1795,19 @@ mod tests {
             format!("  {}: tagged t2, by the session architect", utc(20)),
             format!("  {}: reopened, by the owner, because \"Wanted after all.\"", utc(25)),
         ];
-        assert_eq!(said, lines.join("\n"));
-        assert!(show(&page, 0).contains("; changed since:\n"));
-        assert!(show(&work(0, 0, 0, 0, 0), 0).contains(", and has not changed.\nCells:\n"));
+        assert_eq!(history_said(&record(2, &steps, LISTED)), lines.join("\n"));
+        // A page that does not reach the adding says how many came before it, the adding not among them.
+        let latest = [
+            "Work W1, what happened to its item, the latest 2:".to_string(),
+            "  And 3 earlier: wf-agents show 1 history --before 20".to_string(),
+            lines[4].clone(),
+            lines[5].clone(),
+        ];
+        assert_eq!(history_said(&record(2, &steps, 2)), latest.join("\n"));
+        let page = work(0, 0, 2, 0, 0);
+        assert!(show(&page, &record(2, &steps, SHOWN), 0).contains("; changed since:\n"));
+        let unchanged = record(0, &[], SHOWN);
+        assert!(show(&work(0, 0, 0, 0, 0), &unchanged, 0).contains(", and has not changed.\nCells:\n"));
     }
 
     // A text a person wrote, a letting on, a letting go and an end as merged outside the engine are each said in the
@@ -1803,41 +1817,42 @@ mod tests {
     #[test]
     fn a_text_written_a_letting_on_a_letting_go_and_a_merge_outside_say_who_did_them() {
         let page = |actor: Option<service::Actor>| {
-            let mut page = work(0, 0, 0, 0, 0);
-            page.steps.push(Step::Wrote {
-                at: 1,
-                time: 10,
-                block: "request".to_string(),
-                by: web::works::Writer::Owner,
-                changed: true,
-                value: None,
-                chars: 9,
-                actor: actor.clone(),
-                why: Some("It was too vague.".to_string()),
-            });
-            page.steps.push(Step::Resumed {
-                at: 2,
-                time: 20,
-                actor: actor.clone(),
-                why: Some("The review it waited for is done.".to_string()),
-            });
-            page.steps.push(Step::LetGo {
-                at: 3,
-                time: 30,
-                cell: "plan".to_string(),
-                actor: actor.clone(),
-            });
-            page.steps.push(Step::MergedOutside {
-                at: 4,
-                time: 40,
-                why: Some("It went in by hand.".to_string()),
-                actor,
-            });
-            page
+            let steps = [
+                Step::Wrote {
+                    at: 1,
+                    time: 10,
+                    block: "request".to_string(),
+                    by: web::works::Writer::Owner,
+                    changed: true,
+                    value: None,
+                    chars: 9,
+                    actor: actor.clone(),
+                    why: Some("It was too vague.".to_string()),
+                },
+                Step::Resumed {
+                    at: 2,
+                    time: 20,
+                    actor: actor.clone(),
+                    why: Some("The review it waited for is done.".to_string()),
+                },
+                Step::LetGo {
+                    at: 3,
+                    time: 30,
+                    cell: "plan".to_string(),
+                    actor: actor.clone(),
+                },
+                Step::MergedOutside {
+                    at: 4,
+                    time: 40,
+                    why: Some("It went in by hand.".to_string()),
+                    actor,
+                },
+            ];
+            record(0, &steps, LISTED)
         };
         let lines = |who: &str| {
             [
-                "Work W1, what happened to its item, 1 to 4 of 4:".to_string(),
+                "Work W1, what happened to its item, the latest 4:".to_string(),
                 format!("  {}: wrote request, by {who}, because \"It was too vague.\"", utc(10)),
                 format!(
                     "  {}: let on, by {who}, because \"The review it waited for is done.\"",
@@ -1950,12 +1965,12 @@ mod tests {
     fn an_item_that_continues_something_says_so_where_it_is_listed_and_where_its_history_is_told() {
         let continuing = Some(Continues::Pull { number: 226 });
         let mut history = item(1, false, &[], &[]).history;
-        assert!(!added(&history, true).contains("continuing"));
+        assert!(!added(&history.first, true).contains("continuing"));
         history.first.continues = continuing.clone();
         assert!(
-            added(&history, true).contains(", continuing pull request 226"),
+            added(&history.first, true).contains(", continuing pull request 226"),
             "{}",
-            added(&history, true)
+            added(&history.first, true)
         );
         assert_eq!(
             item_changed(&ItemChanged::Continues {
@@ -1988,10 +2003,10 @@ mod tests {
             let mut page = work(0, 0, 0, 0, 0);
             let base = {
                 page.summary.now = now_of("Short.");
-                show(&page, 0).chars().count()
+                show(&page, &record(0, &[], SHOWN), 0).chars().count()
             };
             page.summary.now = now_of(&text);
-            let shown = show(&page, 0);
+            let shown = show(&page, &record(0, &[], SHOWN), 0);
             // A question for a person is said in quotes, its newline written as the two characters of it.
             let (said_head, said_whole) = if source == "a question for a person" {
                 (format!("{head:?}"), format!("{text:?}"))
@@ -2008,7 +2023,7 @@ mod tests {
                 "{source}: `show` of {} characters, where its skeleton takes {base}",
                 shown.chars().count()
             );
-            let whole = show_as(&page, 0, Fit::Whole);
+            let whole = show_as(&page, &record(0, &[], SHOWN), 0, Fit::Whole);
             assert!(
                 whole.contains(&said_whole),
                 "{source}: the whole text is not in `show --whole`"
@@ -2024,14 +2039,14 @@ mod tests {
                 version: Some(1),
             },
         }];
-        let shown = show(&page, 0);
+        let shown = show(&page, &record(0, &[], SHOWN), 0);
         assert!(shown.contains("\nWaits for the owner:\n  answer-way: "), "{shown}");
         for line in head.lines() {
             assert!(shown.contains(line), "a line of the reason's beginning is left out");
         }
         assert!(shown.contains(&left), "{shown}");
         assert!(!shown.contains(&past), "{shown}");
-        let whole = show_as(&page, 0, Fit::Whole);
+        let whole = show_as(&page, &record(0, &[], SHOWN), 0, Fit::Whole);
         for line in text.lines() {
             assert!(
                 whole.contains(line),
@@ -2048,12 +2063,12 @@ mod tests {
         let mut page = work(0, 0, 0, 0, 0);
         let short = "c".repeat(SHOWN_TEXT);
         page.summary.now = Now::Fault { words: short.clone() };
-        let shown = show(&page, 0);
+        let shown = show(&page, &record(0, &[], SHOWN), 0);
         assert!(shown.contains(&short) && !shown.contains("(cut"), "{shown}");
         page.summary.now = Now::Fault {
             words: format!("{short}c"),
         };
-        assert!(show(&page, 0).contains("(cut: 2000 of 2001 characters;"));
+        assert!(show(&page, &record(0, &[], SHOWN), 0).contains("(cut: 2000 of 2001 characters;"));
         let input = format!("{{\"checks\":[\"{}\"]}}", "lint".repeat(1_000));
         page.summary.now = Now::Waits {
             at: "plan".to_string(),
@@ -2071,14 +2086,14 @@ mod tests {
                 held: None,
             }],
         };
-        let shown = show(&page, 0);
+        let shown = show(&page, &record(0, &[], SHOWN), 0);
         assert!(
             shown.contains("the tool run_tests on \"{\\\"checks\\\":[\\\"lintlint"),
             "{shown}"
         );
         assert!(shown.contains("wf-agents show 1 --whole"), "{shown}");
         assert!(!shown.contains(&"lint".repeat(1_000)), "{shown}");
-        assert!(show_as(&page, 0, Fit::Whole).contains(&"lint".repeat(1_000)));
+        assert!(show_as(&page, &record(0, &[], SHOWN), 0, Fit::Whole).contains(&"lint".repeat(1_000)));
     }
 
     // A cancel that left the work as it was says what it does, as a line of a list does: a long text of it is cut to its

@@ -1,13 +1,12 @@
-// The parts the item's window draws of every work where its card names them, and the item's record of changes, each
-// as a section of the Item tab, in the look of the window's other sections:
+// The parts the item's window draws of every work where its card names them, each as a section of the Item tab, in the
+// look of the window's other sections, and who did a thing to the item, as the item's record of changes says it
+// (`Changes.tsx`):
 // - Now (`@now`): the round under way, its cell, how long it has run and what woke its run; or, between rounds, when
 //   the last ended; and how many things wait on the owner, which the work's stops say one by one.
 // - Rounds (`@rounds`): the work's runs, newest first, one row each: when it began, its cell, which opens the run on
 //   the Step tab, what woke it, each batch of acts it asked for, each act with the item it reaches as a link, the
 //   batch's reason and the engine's answer, then the blocks it wrote and the other tools it asked for; the latest ten
 //   first, the earlier a press away.
-// - Changes: the item's record of changes, newest first, each with who made it, what it did and why; the latest ten
-//   first, the earlier a press away. A change the architect made names the architect's run, which opens it.
 // - Under a section of a datum, who wrote the version shown and when, and its earlier versions a press away, each with
 //   what changed from the one before it lit.
 
@@ -21,7 +20,6 @@ import type { HistoryRow } from '../works/placing';
 import type { Reader } from '../works/source';
 import {
   ACTOR_WORDS,
-  type ChangePiece,
   PART_WORDS,
   VERSION_WORDS,
   WINDOW_SECTIONS,
@@ -274,48 +272,6 @@ export function Who({ by }: { by: ChangeDone['by'] }) {
     >
       {ACTOR_WORDS.projectArchitect}
     </a>
-  );
-}
-
-/// A piece of a change's words: words, a name or a value in the monospace, or an item as a link to it.
-function Piece({ piece }: { piece: ChangePiece }) {
-  const titles = useItemTitles();
-  if (typeof piece === 'string') return <>{piece}</>;
-  if ('item' in piece) return <ItemLink item={piece.item} title={titles.get(piece.item)} />;
-  return <span className="mono">{piece.name}</span>;
-}
-
-/// The item's record of changes, newest first, each with when, who made it, what it did and why.
-export function ChangesPart({ changes, shut, onTurn }: {
-  changes: ChangeDone[];
-  shut: boolean;
-  onTurn: (open: boolean) => void;
-}) {
-  const titles = useItemTitles();
-  return (
-    <Fold title={WINDOW_SECTIONS.changes} count={changes.length} shut={shut} onTurn={onTurn}>
-      <Grows
-        rows={changes}
-        row={(c) => (
-          <div key={c.key} className="cw-message cw-change">
-            <div className="status-line">
-              <Who by={c.by} />
-              <span className="mono muted">{ago(c.time)}</span>
-            </div>
-            <p className="cw-round-line">
-              {c.what.map((p, i) => (
-                <Piece key={i} piece={p} />
-              ))}
-            </p>
-            {c.why !== null && (
-              <p className="small cw-round-line">
-                <span className="muted">{PART_WORDS.why}</span> {linkItemNumbers(c.why, titles)}
-              </p>
-            )}
-          </div>
-        )}
-      />
-    </Fold>
   );
 }
 

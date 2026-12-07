@@ -54,6 +54,7 @@ pub mod outside;
 pub mod page;
 pub mod plan;
 pub mod pulls;
+pub mod record;
 pub mod settings;
 pub mod system;
 pub mod talks;

@@ -29,6 +29,22 @@ fn refused(words: &str) -> (StatusCode, Value) {
     (StatusCode::UNPROCESSABLE_ENTITY, json!({ "error": words }))
 }
 
+/// The item of the work of this number as its record says it was added, and the changes made to it, in their order,
+/// each numbered from one.
+async fn recorded(router: &axum::Router, work: u64) -> (Value, Vec<Value>) {
+    let record = get_json(router, &format!("/api/v1/works/{work}/record?count=100")).await;
+    let changes = record["changes"].as_array().unwrap();
+    let numbers: Vec<u64> = changes
+        .iter()
+        .map(|change| change["number"].as_u64().unwrap())
+        .collect();
+    assert_eq!(numbers, (1..=changes.len() as u64).collect::<Vec<_>>(), "{record}");
+    (
+        record["first"].clone(),
+        changes.iter().map(|change| change["change"].clone()).collect(),
+    )
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_item_not_begun_is_retitled_tagged_and_comes_to_depend_on_another_and_its_history_says_why() {
     let running = running();
@@ -75,8 +91,11 @@ async fn an_item_not_begun_is_retitled_tagged_and_comes_to_depend_on_another_and
             "changes made together have one time"
         );
     }
-    // The work's page gives the same history.
-    assert_eq!(get_json(router, "/api/v1/works/4").await["history"], *history);
+    // The record of the work's item gives the same, each change with its number.
+    assert_eq!(
+        recorded(router, 4).await,
+        (history["first"].clone(), changes_made.clone())
+    );
     let undo = changes(
         "Not after all",
         json!([{ "kind": "noLongerDependsOn", "item": 4, "on": 2 }, { "kind": "untag", "item": 4, "tag": "parser" }]),
@@ -132,8 +151,8 @@ async fn an_item_comes_to_continue_a_branch_or_a_pull_request_and_to_continue_no
         assert_eq!(change["what"], json!({ "kind": "continues", "continues": continues }));
         assert_eq!(change["why"], "Continue the old work");
     }
-    // The work's page gives the same history.
-    assert_eq!(get_json(router, "/api/v1/works/2").await["history"], *history);
+    // The record of the work's item gives the same, each change with its number.
+    assert_eq!(recorded(router, 2).await, (history["first"].clone(), made.clone()));
 }
 
 #[tokio::test(start_paused = true)]
@@ -442,6 +461,22 @@ async fn a_cancel_says_why_and_keeps_what_depends_on_its_item_and_a_cancelled_it
     assert_eq!(
         post(router, CHANGES, &reopen).await,
         refused("#4 is not cancelled: only a cancelled item is reopened.")
+    );
+    // Its item's record says the add's pause and request, the cancel and the reopen, and not the pause the reopen made,
+    // which is the reopen's.
+    let record = get_json(router, "/api/v1/works/4/record").await;
+    let kinds: Vec<&Value> = (record["steps"].as_array().unwrap().iter())
+        .map(|step| &step["kind"])
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            &json!("paused"),
+            &json!("wrote"),
+            &json!("cancelled"),
+            &json!("reopened")
+        ],
+        "{record}"
     );
 }
 
