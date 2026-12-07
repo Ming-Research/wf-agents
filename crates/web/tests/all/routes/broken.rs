@@ -195,6 +195,17 @@ impl Storage for Unreadable {
         self.store.add_slow_step_observation(new, at, said)
     }
 
+    fn add_loop_observation(
+        &mut self,
+        new: &store::NewObservation,
+        at: work::Time,
+        work: store::WorkNumber,
+        line: &str,
+        session: u32,
+    ) -> Result<Option<u64>, store::Fault> {
+        self.store.add_loop_observation(new, at, work, line, session)
+    }
+
     fn add_load_observation(
         &mut self,
         new: &store::NewObservation,

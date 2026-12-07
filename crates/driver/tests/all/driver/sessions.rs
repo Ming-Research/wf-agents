@@ -756,6 +756,183 @@ fn a_line_that_is_not_compacted_begins_a_new_session_at_the_installations_number
     assert_eq!(s.engineer(load, 1), (1, true), "the load begins the new session");
 }
 
+// A line whose file says `anew_at_limit` goes round where a session begun anew at the limit reaches the limit too after
+// at most one turn of work after its load: that session is said in an observation of the engine's own project, with
+// what it held once its load ended, the limit and the system prompt's size, once; the next looped session is not said
+// while that one is not handled, and is said once it is. The line's first session, begun for no limit, is no loop.
+// Fails where a line that goes round passes unseen, is said again and again, or is said while the last stands.
+#[test]
+fn a_line_whose_new_sessions_reach_its_limit_at_once_is_said_once_while_not_handled_and_again_once_handled() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    // One session: the load, whose first try's last call held 100 tokens, and the build at the limit.
+    let session = |s: &mut S| {
+        let (load, cell) = s.round();
+        assert_eq!(cell, "load");
+        let measures = Measures {
+            model_calls: 2,
+            first_context: Some(40),
+            added: 60,
+            ..Measures::default()
+        };
+        s.on(Event::Measured {
+            run: load,
+            attempt: 1,
+            measures,
+        });
+        s.hands_in(100, true);
+        s.hands_in(COMPACT_AT, true);
+    };
+    let note = |s: &mut S| -> usize {
+        let looped = s.driver.looped(s.work);
+        let mut said = 0;
+        for looped in &looped {
+            said += (s.driver)
+                .note_looped(Time(s.clock), "wf-agents", s.work, looped, Some(12_345))
+                .expect("the driver says it");
+        }
+        said
+    };
+    // The first session was begun for no limit: its end at the limit is no loop.
+    session(&mut s);
+    assert!(s.driver.looped(s.work).is_empty());
+    // The second, begun at the limit, reaches it after the build alone: it is said, once.
+    session(&mut s);
+    let looped = s.driver.looped(s.work);
+    assert_eq!(
+        looped,
+        [driver::sessions::Looped {
+            line: "engineer".to_string(),
+            session: 1,
+            turns: 1,
+            loaded: Some(100),
+            limit: COMPACT_AT,
+        }]
+    );
+    assert_eq!(note(&mut s), 1);
+    assert_eq!(note(&mut s), 0, "said once");
+    // The third goes round too, while the first said is not handled: nothing more is said.
+    session(&mut s);
+    assert_eq!(note(&mut s), 0);
+    let db = rusqlite::Connection::open(&s.db.path).unwrap();
+    let said = |db: &rusqlite::Connection| -> Vec<(u64, String)> {
+        db.prepare("SELECT o.number, o.text FROM observations o JOIN reported_loops r ON r.observation = o.number")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let first = said(&db);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert!(
+        first[0].1.contains("The session 1 of the line engineer")
+            && first[0].1.contains("held 100 tokens once its load ended")
+            && first[0].1.contains("here 12345 bytes"),
+        "{}",
+        first[0].1
+    );
+    // Handled, the next looped session is said.
+    let observations = store::Observations::open(&s.db.path).expect("the observations open");
+    let handled = [(first[0].0, store::ObservationChange::Deleted)];
+    assert_eq!(
+        observations.change("Handled.", &handled, Time(s.clock)),
+        Ok(Ok(vec![true]))
+    );
+    session(&mut s);
+    assert_eq!(note(&mut s), 1);
+    assert_eq!(said(&db).len(), 2);
+}
+
+/// The line's first session, begun for no limit, ends at the limit after the load and the build: the session that
+/// follows is begun at the limit, and its load is under way.
+fn to_a_session_begun_at_the_limit(s: &mut S) {
+    s.hands_in(100, true);
+    s.hands_in(COMPACT_AT, true);
+    assert_eq!(s.round().1, "load");
+}
+
+// A build that asks a call and is given its result does one turn of work, though its result runs it again: a session
+// begun anew at the limit whose build does so and then reaches the limit is a loop. Fails where the run started for
+// the call's result counts as a second turn, so that the usual loop of a line whose cell asks calls passes unseen.
+#[test]
+fn a_session_begun_at_the_limit_whose_build_asks_a_call_and_reaches_the_limit_is_a_loop() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    to_a_session_begun_at_the_limit(&mut s);
+    s.hands_in(100, true);
+    assert_eq!(s.round().1, "build");
+    s.asks(200);
+    let call = s.kept().records.halted.last().expect("the build's call").halt;
+    s.on(Event::Done {
+        halt: call,
+        result: "the request".to_string(),
+    });
+    let (again, cell) = s.round();
+    assert_eq!(cell, "build");
+    assert_eq!(
+        s.engineer(again, 1),
+        (1, false),
+        "the build goes on in the session that asked"
+    );
+    s.hands_in(COMPACT_AT, true);
+    let looped = s.driver.looped(s.work);
+    let found: Vec<(u32, usize)> = looped.iter().map(|l| (l.session, l.turns)).collect();
+    assert_eq!(found, [(1, 1)]);
+}
+
+// A session begun anew at the limit that does two turns of work after its load before it reaches the limit is no loop:
+// the owner's new request runs the load and the build again in it. Fails where a session with room for more than one
+// turn is said.
+#[test]
+fn a_session_begun_at_the_limit_with_two_turns_of_work_after_its_load_is_no_loop() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    to_a_session_begun_at_the_limit(&mut s);
+    s.hands_in(100, true);
+    assert_eq!(s.round().1, "build");
+    s.on(Event::Wrote {
+        block: "request".into(),
+        by: Outsider::Person,
+        content: "Greet the owner.".to_string(),
+        matters: true,
+        value: None,
+    });
+    s.hands_in(200, true);
+    assert_eq!(s.round().1, "load", "the new request runs the load again");
+    s.hands_in(100, true);
+    assert_eq!(s.round().1, "build", "and the build");
+    s.hands_in(COMPACT_AT, true);
+    assert_eq!(
+        s.sessions().len(),
+        2,
+        "the session reached the limit: {:?}",
+        s.sessions()
+    );
+    let looped = s.driver.looped(s.work);
+    assert!(looped.is_empty(), "{looped:?}");
+}
+
+// A session begun anew for another reason than the limit, here a round the safety check flagged, is no loop when it
+// reaches the limit after one turn of work: only a line whose sessions begun at the limit reach it again goes round.
+// Fails where a session begun for a flagged round is said.
+#[test]
+fn a_session_begun_for_a_flagged_round_that_reaches_the_limit_is_no_loop() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    to_a_session_begun_at_the_limit(&mut s);
+    s.hands_in(100, true);
+    assert_eq!(s.round().1, "build");
+    s.fails(decide::run::Failure::Flagged, 200);
+    assert_eq!(s.round().1, "load");
+    s.hands_in(100, true);
+    assert_eq!(s.round().1, "build", "the build's round is given again");
+    s.hands_in(COMPACT_AT, true);
+    let whys: Vec<Why> = s.sessions().into_iter().map(|(_, why)| why).collect();
+    assert!(
+        matches!(whys.as_slice(), [Why::Limit { .. }, Why::Flagged, Why::Limit { .. }]),
+        "{whys:?}"
+    );
+    let looped = s.driver.looped(s.work);
+    assert!(looped.is_empty(), "{looped:?}");
+}
+
 // The limit waits while a cell of the line is owed the results of the calls its run asked for: the cell, entered
 // again for them, goes on in the session that holds what it asked, and the line begins a new session once that run has
 // ended. Fails where the limit ends the session of a cell that waits on its calls.

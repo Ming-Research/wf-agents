@@ -1372,7 +1372,32 @@ impl Service {
             }
         }
         self.set_wake();
+        self.note_looped(&before)?;
         self.tell(&before, items, accounts, answered, engine);
+        Ok(())
+    }
+
+    /// Says each looped session of a work that grew in this step ([`driver::sessions::Looped`]), with the system prompt
+    /// the looped session began with, as the agents' carrier kept it, read only then. A stop between the step that began
+    /// the next session and this loses nothing: the session's line goes on looping, and its next new session is found
+    /// again.
+    fn note_looped(&mut self, before: &BTreeMap<WorkNumber, usize>) -> Result<(), Fault> {
+        let grew: Vec<WorkNumber> = (self.sizes().into_iter())
+            .filter(|(work, size)| before.get(work) != Some(size))
+            .map(|(work, _)| work)
+            .collect();
+        for work in grew {
+            for looped in self.driver.looped(work) {
+                let now = self.now()?;
+                // default: a system prompt the carrier kept none of, or could not read, is said not to be known.
+                let system = (self.carriers.system(work, &looped.line, looped.session).ok().flatten()).map(|s| s.len());
+                let said = (self.driver)
+                    .note_looped(now, &self.carriers.engine_project, work, &looped, system)
+                    .map_err(Fault::Driver)?;
+                // The observations changed, which whoever listens is told as with any the engine adds.
+                self.observed |= said > 0;
+            }
+        }
         Ok(())
     }
 

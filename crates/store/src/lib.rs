@@ -654,6 +654,18 @@ pub trait Storage {
     /// Every step the engine said became slower.
     fn slow_steps_said(&self) -> Result<std::collections::BTreeSet<SlowStep>, Fault>;
 
+    /// Adds an observation that says the work's line looped in its session of this number, and keeps that it was said,
+    /// in one transaction, and gives its number; none, and nothing added, where that session was said already or the
+    /// latest observation kept for this work and line is not handled yet.
+    fn add_loop_observation(
+        &mut self,
+        new: &NewObservation,
+        at: Time,
+        work: WorkNumber,
+        line: &str,
+        session: u32,
+    ) -> Result<Option<u64>, Fault>;
+
     /// Adds an observation that says the load of a machine went past the line of its own history, of this kind (`queue`
     /// or `hold`), and keeps that it was said, in one transaction, and gives its number; none, and nothing added, where
     /// the latest observation kept for this machine and kind is not handled yet.
@@ -1276,6 +1288,17 @@ impl Storage for Store {
 
     fn slow_steps_said(&self) -> Result<std::collections::BTreeSet<SlowStep>, Fault> {
         Observations::said_slow(&self.db)
+    }
+
+    fn add_loop_observation(
+        &mut self,
+        new: &NewObservation,
+        at: Time,
+        work: WorkNumber,
+        line: &str,
+        session: u32,
+    ) -> Result<Option<u64>, Fault> {
+        self.write(|db| Observations::insert_looping(db, new, at, work, (line, session)))
     }
 
     fn add_load_observation(

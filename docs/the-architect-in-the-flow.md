@@ -250,6 +250,17 @@ then goes on with what is waiting. The line's file says so (`anew_at_limit`), an
 that line at the limit instead of having the program compact it (decision
 a-session-is-compacted-at-the-installations-number).
 
+What a new session begins with grows with the project: the system prompt holds its rules, constitution and principles,
+and L1 reads the project again. Where a session begun anew at the limit reaches the limit too after at most one turn of
+work after L1, the line goes round, beginning session after session with room for one turn of K1 at most. A turn of work
+is a run of a cell of the line other than L1, with each of its rounds tried again or sent back; a run of K1 started for
+the results of the calls an earlier run asked for goes on with that run's turn. The engine says so in an observation of
+its own project, reported by the item's project, with what the session held once L1 ended, the limit and the size of the
+system prompt it began with: once for each such session, and none while the last it said of the work and line is not
+handled. The engine looks for it as it takes each event, after the event's step. Where the engine stops between the step
+that began the next session and writing the observation, nothing is lost: the line goes on round, and the next session
+it begins anew is found again.
+
 ### What the architect is given
 
 The system prompt of the architect's line is made as every line's is (`flow/agents/session.toml`): the project's guide,

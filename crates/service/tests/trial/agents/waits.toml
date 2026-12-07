@@ -150,6 +150,9 @@ beside_title = "A job began beside a measurement on the machine {machine}"
 beside_text = "While {holding} held the machine {machine}, the runners {busy} were busy with a job that is none of the measurement's run, though the engine dispatches every job there and holds the machine for the measurement alone, so that the measurement's readings may be disturbed. {runners} Look for what started it: a workflow with the label of the machine that the engine did not dispatch, or a runner given the label of a machine the installation names engine-only."
 load_runners = "Its runners, as the engine listed them {ago} ago: {busy} of the {online} online ones were busy."
 load_runners_unlisted = "The engine has not listed its runners yet, so it cannot say how many are busy."
+looped_title = "The line {line} goes round: each new session reaches its limit at once"
+looped_text = "The session {session} of the line {line} of the work {work} began anew because the session before it reached the line's limit of {limit} tokens, and reached that limit too with {turns} turn(s) of work done after its load, so that the line begins session after session and does at most one turn of work in each. The session held {loaded} tokens once its load ended. A session's first call holds the system prompt (here {system} bytes: the project's guide and constitution, the rules the line is given and, for a line that takes them, entries of the design tree), the definitions of the tools and of the form of return, and the first message; the load's reading comes on top of it."
+looped_unknown = "a number not known"
 
 # Why a work waits on the owner, by what it waits for, each said beside the cell the work waits at, which none names;
 # a question put to the owner is said by what it asks. Filled in a run: `{cell}` the cell by its id, given to each;

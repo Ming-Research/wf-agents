@@ -1108,6 +1108,20 @@ CREATE TABLE reported_loads (
     PRIMARY KEY (observation)
 );
 
+-- What the engine said in an observation of a looped session: a session of a line whose file says `anew_at_limit`,
+-- begun anew because the session before it reached the line's limit, that reached the limit too after at most one
+-- round after its load. By the work, the line and the looped session's number, and the observation that said it. The
+-- engine says a looped session once, and adds no observation of a work and line while the latest of them is not
+-- handled.
+CREATE TABLE reported_loops (
+    work INTEGER NOT NULL REFERENCES works (number),
+    line TEXT NOT NULL,
+    session INTEGER NOT NULL,
+    observation INTEGER NOT NULL REFERENCES observations (number),
+    PRIMARY KEY (observation),
+    UNIQUE (work, line, session)
+);
+
 -- A merge the engine made of the work's branch: the commit the check before the merge judged (`checked`) and the commit
 -- the merge landed on main (`commit_id`), both whole. Kept only where the two have the same tree, so that what the check
 -- found of the first holds of the second; a merge whose trees differ, or cannot be read, has no row.

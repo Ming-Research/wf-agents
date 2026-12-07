@@ -609,6 +609,16 @@ pub struct ObservedWords {
     pub load_runners: String,
     /// What it says where it has listed none, which is not that none is busy.
     pub load_runners_unlisted: String,
+    /// The title of the one the engine adds where a line goes round: a session of a line whose file says
+    /// `anew_at_limit`, begun anew because the session before it reached the line's limit, reached the limit too after
+    /// at most one turn of work after its load; with `{line}`.
+    pub looped_title: String,
+    /// Its text, with `{work}`, `{line}`, `{session}` the looped session's number, `{turns}` its turns of work after its
+    /// load, `{loaded}` the tokens it held once its load ended, `{limit}` the line's limit in tokens and `{system}` the
+    /// bytes of the system prompt it began with.
+    pub looped_text: String,
+    /// What `{loaded}` or `{system}` says where it is not known.
+    pub looped_unknown: String,
 }
 
 /// Why a stalled work rests, made of these in one sentence: what it waits for and which cells could make it hold, then

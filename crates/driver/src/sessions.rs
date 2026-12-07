@@ -41,10 +41,8 @@
 //! document `data-and-context`, 15, 25).
 
 #[cfg(test)]
-use decide::CellId;
-#[cfg(test)]
 use decide::run::Failure;
-use decide::{Decision, Outsider, RunId, decide};
+use decide::{Cause, CellId, Decision, Outsider, RunId, decide};
 use engine::Event;
 use flow::agents::fill;
 use flow::{CellSpec, Compiled, Texts};
@@ -315,10 +313,94 @@ fn at_limit(
     }
     let (last, _) = tally.last_return(line)?;
     let last = tally.cell_of(last)?;
-    let loads = (flow.blocks.values())
+    (!loads(flow, last)).then_some(Why::Limit { context, limit })
+}
+
+/// A session of a line whose file says `anew_at_limit` that was begun anew because the session before it reached the
+/// line's limit, and that reached the limit too after at most one turn of work after its load: what the line begins
+/// each session with leaves no room for its work, and the line goes round, beginning session after session. A turn of
+/// work is a run of a cell of the line that is not its load (a cell given a block of [`SESSION`], as [`at_limit`] finds
+/// it), with all its rounds, those tried again or sent back among them; a run started for the results of the calls an
+/// earlier run asked for goes on with that run's turn, whatever else is new to it. A fault of the line, which needs no
+/// threshold. `session` is the looped session's number, `turns` its turns of work after its load, `loaded` the context
+/// it held once its load ended, as the latest try of the load's latest round told it (the first call of a later try
+/// already holds the earlier tries' turns), none where it did not tell one, and `limit` the line's limit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Looped {
+    pub line: String,
+    pub session: u32,
+    pub turns: usize,
+    pub loaded: Option<u64>,
+    pub limit: u64,
+}
+
+/// Whether the cell is given a block of [`SESSION`]: it loads what a new session begins with.
+fn loads(flow: &Compiled, cell: &CellId) -> bool {
+    (flow.blocks.values())
         .filter(|b| b.writers.outside.as_deref() == Some(SESSION))
-        .any(|b| b.readers.cells.contains(last));
-    (!loads).then_some(Why::Limit { context, limit })
+        .any(|b| b.readers.cells.contains(cell))
+}
+
+/// Whether the run was started for the results of the calls its cell's earlier runs asked for: it goes on with the
+/// turn they began. What started the run that asked is new to the cell until a run of it finishes dealing with it, so
+/// the run given the results is started for that too, beside the results.
+fn for_results(work: &Work, run: RunId) -> bool {
+    (work.records.started_of(run))
+        .is_some_and(|started| (started.because.iter()).any(|cause| matches!(cause, Cause::Results { .. })))
+}
+
+/// The looped session ([`Looped`]) that each line's latest session with an id of its own ended, where it ended one:
+/// the latest session was begun anew at the limit, and so was the session before it, which held at most one turn of
+/// work after its load. Finds the rounds of the looped session by their places, and reads them from the end only until
+/// a second turn of work.
+pub fn looped(flow: &Compiled, work: &Work, tally: &Tally) -> Vec<Looped> {
+    let mut found = Vec::new();
+    for line in lines(flow).filter(|line| flow.lines.get(*line).is_some_and(|l| l.anew_at_limit)) {
+        let mut own = (work.sessions.iter().rev()).filter(|s| s.line == line && s.why.own_id());
+        let (Some(latest), Some(ended)) = (own.next(), own.next()) else {
+            continue;
+        };
+        let (Why::Limit { limit, .. }, Why::Limit { .. }) = (&latest.why, &ended.why) else {
+            continue;
+        };
+        // The rounds that began in the looped session, all rounds being in the order of their places.
+        let rounds = &work.records.rounds;
+        let from = rounds.partition_point(|round| round.at <= ended.at);
+        let to = from + rounds[from..].partition_point(|round| round.at < latest.at);
+        let (mut turns, mut load) = (Vec::new(), None);
+        for round in rounds[from..to].iter().rev() {
+            let Some(cell) = tally.cell_of(round.run) else {
+                continue;
+            };
+            if line_of_cell(flow, cell.as_str()) != Some(line) {
+                continue;
+            }
+            if loads(flow, cell) {
+                load.get_or_insert((round.run, round.at));
+            } else if !turns.contains(&round.run) && !for_results(work, round.run) {
+                turns.push(round.run);
+                if turns.len() > 1 {
+                    break;
+                }
+            }
+        }
+        if turns.len() > 1 {
+            continue;
+        }
+        // What the session held once its load ended: the last call's prompt of the latest try of the load's round.
+        let loaded = load.and_then(|(run, at)| {
+            let measures = tally.measures(work, run, tally.number_began_at(run, at)?)?;
+            Some(measures.first_context? + measures.added)
+        });
+        found.push(Looped {
+            line: line.to_string(),
+            session: tally.number_at(line, latest.at),
+            turns: turns.len(),
+            loaded,
+            limit: *limit,
+        });
+    }
+    found
 }
 
 /// Whether a session of the line with an id of its own was recorded after the round of this number of the run took its
