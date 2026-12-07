@@ -730,6 +730,130 @@ fn a_run_entered_for_the_results_of_its_calls_is_sent_them_once() {
     assert_eq!(entered.situation.data["code"], Stands::HoldsLatest);
 }
 
+/// A request of a tool, numbered.
+fn asked(name: &str, n: usize) -> Ask {
+    Ask::Tool {
+        name: name.to_string(),
+        input: format!("{{\"n\": {n}}}"),
+    }
+}
+
+/// The review asks three queries and a run of the tests, each query's result half of what a message gives of results
+/// and the tests' a quarter, together past it by a query's: gives the work, the round entered for the results, and the
+/// four results in the order they were asked.
+fn past_the_results_bound() -> (Sim, support::Given, [String; 4]) {
+    let mut sim = reviewed();
+    carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
+    carry(&mut sim, &[("code", CODE, None)]);
+    let round = sim.round().expect("the review is entered again");
+    let entered = sim.enter(&round, false);
+    sim.tries(&round, 1, entered.fills);
+    let asks = vec![
+        asked("query", 1),
+        asked("query", 2),
+        asked("query", 3),
+        asked("run_tests", 4),
+    ];
+    sim.returns(&round, Came::asks(asks), 0);
+    let words = &told().results;
+    let (half, quarter) = (words.bytes / 2, words.bytes / 4);
+    let results = [
+        "a".repeat(half),
+        "b".repeat(half),
+        "c".repeat(half),
+        "d".repeat(quarter),
+    ];
+    for (call, result) in sim.calls().into_iter().zip(&results) {
+        sim.done(call, result);
+    }
+    let round = sim.round().expect("the review is entered for the results");
+    (sim, round, results)
+}
+
+/// What stands in place of a result the bound of a message's results leaves out.
+fn not_given() -> String {
+    let words = &told().results;
+    fill(&words.not_given, &[("most", &words.bytes.to_string())])
+}
+
+/// That the message gives the last query's result and the tests', and leaves out the first two queries', each said.
+fn leaves_out_the_first_two(text: &str, results: &[String; 4]) {
+    assert_eq!(
+        text.matches(&not_given()).count(),
+        2,
+        "{}",
+        test_support::cut(text, 2_000)
+    );
+    assert!(
+        !text.contains(&results[0]) && !text.contains(&results[1]),
+        "the earliest two are left out"
+    );
+    assert!(
+        text.contains(&results[2]) && text.contains(&results[3]),
+        "the latest query and the tests are given"
+    );
+}
+
+// The results a round is given come to at most what a message gives of them (`results.toml`): past it, the results the
+// store keeps no text of are left out, the earliest first, until the rest fit, each told in its place that it is not
+// given; a kept tool's result, as of a run of the tests, is never left out. Fails where the bound is passed while a
+// result the store does not keep could be left out, where a kept result is left out, or where a later result is left
+// out before an earlier one.
+#[test]
+fn the_results_past_what_a_message_gives_leave_out_the_earliest_of_tools_that_keep_none_and_never_a_kept_one() {
+    let (sim, round, results) = past_the_results_bound();
+    let entered = sim.enter(&round, false);
+    leaves_out_the_first_two(&entered.text, &results);
+}
+
+// The round after one whose return was sent back, in a session that holds nothing, as one begun again under it, is
+// given every result of its run again, which the bound holds as it held the first: the earliest left out, each said.
+// Fails where results given again pass the bound, or where a session that holds nothing is given none.
+#[test]
+fn results_given_again_in_a_session_begun_anew_are_held_to_the_bound_as_the_first_time() {
+    let (mut sim, round, results) = past_the_results_bound();
+    let entered = sim.enter(&round, false);
+    sim.tries(&round, 1, entered.fills);
+    let mut came = Came::hands_in(Vec::new());
+    came.found = vec![Unmet::NotATool {
+        name: "browse".to_string(),
+    }];
+    sim.returns(&round, came, 0);
+    let again = sim.round().expect("the review is entered again after it was sent back");
+    let entered = sim.enter(&again, true);
+    assert!(
+        entered.situation.sent_back,
+        "{}",
+        test_support::short(&entered.situation)
+    );
+    leaves_out_the_first_two(&entered.text, &results);
+}
+
+// A result left out is asked for again as any call is, and the round entered for it is given it, as it fits now.
+// Fails where a call asked again is answered as left out, or where its result is not given.
+#[test]
+fn a_result_left_out_and_asked_for_again_is_given_in_the_next_round() {
+    let (mut sim, round, results) = past_the_results_bound();
+    let entered = sim.enter(&round, false);
+    leaves_out_the_first_two(&entered.text, &results);
+    sim.tries(&round, 1, entered.fills);
+    sim.returns(&round, Came::asks(vec![asked("query", 1)]), 0);
+    let call = *sim.calls().last().expect("the query is asked again");
+    sim.done(call, &results[0]);
+    let round = sim.round().expect("the review is entered for the result asked again");
+    let entered = sim.enter(&round, false);
+    assert!(
+        entered.text.contains(&results[0]),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+    assert!(
+        !entered.text.contains(&not_given()),
+        "{}",
+        test_support::cut(&entered.text, 2_000)
+    );
+}
+
 // A result the work holds no halt for is headed by its number, as the words of `results.toml` say, filled in the place
 // the words name.
 #[test]
@@ -907,6 +1031,8 @@ reasons! {
     AsksAndWorks => "asks_and_works",
     NotWatched { name: "x".into() } => "not_watched",
     NotATool { name: "x".into() } => "not_a_tool",
+    TooManyRequests { name: "x".into(), count: 2, most: 1 } => "too_many_requests",
+    TooManyLines { block: BlockId::from("b"), lines: 21, most: 20 } => "too_many_lines",
     UnchangedNotWritten { block: BlockId::from("b") } => "unchanged_not_written",
     QuestionTaken { name: "x".into() } => "question_taken",
     NoSuchQuestion { name: "x".into() } => "no_such_question",

@@ -108,6 +108,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "take_or_delete",
             "own_project",
             "no_architect",
+            "long_tell",
             "pull_of_work",
             "other_observation",
             "taken_in",
@@ -2315,6 +2316,10 @@ pub struct SentBackFaults {
     pub asks_and_works: String,
     pub not_watched: String,
     pub not_a_tool: String,
+    /// `{name}` a tool the return asks `{count}` times, more than the `{most}` its file lets one return ask it.
+    pub too_many_requests: String,
+    /// `{block}` a text written in `{lines}` lines, `{over}` more than the `{most}` its file lets a version hold.
+    pub too_many_lines: String,
     pub unchanged_not_written: String,
     pub question_taken: String,
     pub no_such_question: String,
@@ -2412,6 +2417,15 @@ pub struct Tool {
     pub kept: bool,
     /// The shape of a request of it.
     pub request: toml::Value,
+    /// The most requests of it one return holds (at least one): the form of a return holds the tool's list to as many,
+    /// and the engine sends back a return that asks it more often, so that what a round is given of the results of
+    /// one return stays bounded (principle what-grows-is-read-in-bounded-parts). One of `act` and of `look` by design;
+    /// each other tool's set above the most any return asked of it (data: `research/requests-per-return-measured.md`).
+    pub requests: usize,
+    /// Of the tool `act`, the most bytes of the words of one `tell`: a batch with a longer one is refused, since what
+    /// one architect says to another is given to the other's rounds, as many entries at once as its bound lets. Every
+    /// other tool says none.
+    pub tell_bytes: Option<usize>,
     /// What fills each place of its words that the engine fills by how the installation runs the tool, by the place's
     /// name: the words for each way, by the way's name, which the engine chooses.
     #[serde(default)]
@@ -3168,6 +3182,11 @@ pub struct Results {
     pub none: String,
     /// What follows the results.
     pub after: String,
+    /// The most bytes of results one message gives, so that a round, which after a new session is given every result
+    /// of its run again, is given a bounded share (principle what-grows-is-read-in-bounded-parts).
+    pub bytes: usize,
+    /// What stands in place of a result the bound leaves out: `{most}` the bound.
+    pub not_given: String,
 }
 
 /// What the engine writes as it works: into the blocks its acts write, and in the commits it makes.
@@ -3726,6 +3745,19 @@ fn agents_of(from: &Reading, unknown: &mut Vec<String>) -> Result<Agents, String
     }
     for (name, tool) in &tools {
         let file = at.join("tools").join(format!("{name}.toml"));
+        if tool.requests == 0 {
+            return Err(format!("{}: requests is 0: a return could ask none", file.display()));
+        }
+        // The words of one `tell` are bounded where the tool takes them, the tool `act` as `TOOL_TEXTS` names it, and
+        // only there.
+        let acts = name == "act";
+        if acts != tool.tell_bytes.is_some() {
+            let what = match acts {
+                true => "gives no tell_bytes, the most bytes of the words of one `tell`",
+                false => "gives tell_bytes, which only the tool `act` takes",
+            };
+            return Err(format!("{}: {what}", file.display()));
+        }
         if let Some(fast) = &tool.fast
             && let Err(why) = budget_of(&fast.budget)
         {

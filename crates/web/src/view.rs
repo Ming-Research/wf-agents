@@ -773,6 +773,11 @@ pub enum What {
     CannotQueue {
         block: String,
     },
+    /// A block's file says the most lines a version holds, and no return is held to it: the block is a choice, has a
+    /// shape of its own, or no agent's cell writes it.
+    LinesNotChecked {
+        block: String,
+    },
     /// A cell is given a block as its open and newly answered questions, and the block is no cell's questions.
     NotQuestions {
         block: String,
@@ -1276,6 +1281,7 @@ impl What {
             F::EntriesNotLatest { block } => What::EntriesNotLatest { block },
             F::NotARecord { block } => What::NotARecord { block },
             F::CannotQueue { block } => What::CannotQueue { block },
+            F::LinesNotChecked { block } => What::LinesNotChecked { block },
             F::NotQuestions { block } => What::NotQuestions { block },
             F::CannotBeAskedIn { cell } => What::CannotBeAskedIn { cell },
             F::CannotAskHowToSplit { question } => What::CannotAskHowToSplit { question },

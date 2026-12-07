@@ -422,6 +422,16 @@ impl Reader<'_> {
             "tell" => {
                 let project = self.required_words(name, name, faults);
                 let words = self.required_words(name, "text", faults);
+                // What one architect says to another is given to the other's rounds, as many entries at once as its
+                // bound lets: words past the tool's bound are refused. The files beside the flows are refused where the
+                // file of `act` gives none (`flow::agents::read`).
+                let most = self.acting.tool.tell_bytes;
+                if let (Some(words), Some(most)) = (&words, most)
+                    && words.len() > most
+                {
+                    let (bytes, most) = (words.len().to_string(), most.to_string());
+                    faults.push(self.said("long_tell", &[("bytes", &bytes), ("most", &most)]));
+                }
                 if let (Some(project), Some(words)) = (project, words) {
                     acts.push(BatchAct::Tell { project, words });
                 }

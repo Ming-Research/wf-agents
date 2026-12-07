@@ -506,6 +506,12 @@ pub enum Unmet {
     NotWatched { name: String },
     /// The return asks for a tool its cell may not ask for, as it wrote it.
     NotATool { name: String },
+    /// The return asks the tool of this name `count` times, more than the `most` its file lets one return ask it
+    /// (`requests`), so that what a round is given of the results of one return stays bounded.
+    TooManyRequests { name: String, count: usize, most: usize },
+    /// The return writes the block in `lines` lines, more than the `most` its file lets a version hold (`most_lines`):
+    /// what is read again and again does not grow with the work.
+    TooManyLines { block: BlockId, lines: usize, most: usize },
     /// The return names a block as written with its meaning unchanged, and that is none of the blocks its cell writes.
     /// (Named, and a block of the cell's, it changes nothing when it is not written: no return is sent back for it.)
     UnchangedNotWritten { block: BlockId },
@@ -637,6 +643,8 @@ impl Unmet {
             Unmet::NoPoint { .. } => "no_point",
             Unmet::NotWatched { .. } => "not_watched",
             Unmet::NotATool { .. } => "not_a_tool",
+            Unmet::TooManyRequests { .. } => "too_many_requests",
+            Unmet::TooManyLines { .. } => "too_many_lines",
             Unmet::UnchangedNotWritten { .. } => "unchanged_not_written",
             Unmet::QuestionTaken { .. } => "question_taken",
             Unmet::NoSuchQuestion { .. } => "no_such_question",
@@ -744,6 +752,16 @@ impl Unmet {
             Unmet::NotAnEntry { line, .. } => vec![text("line", line)],
             Unmet::TreeForm { lines } => lines.iter().map(|line| text("faults", line)).collect(),
             Unmet::WouldStall { blocks } => blocks.iter().map(|b| text("blocks", b.as_str())).collect(),
+            Unmet::TooManyRequests { name, count, most } => vec![
+                text("name", name),
+                text("count", &count.to_string()),
+                text("most", &most.to_string()),
+            ],
+            Unmet::TooManyLines { block: b, lines, most } => vec![
+                block(b),
+                text("lines", &lines.to_string()),
+                text("most", &most.to_string()),
+            ],
         }
     }
 }
@@ -821,7 +839,8 @@ impl Unmet {
             | Unmet::ChoiceChanged { block }
             | Unmet::UnchangedDialogue { block }
             | Unmet::UnchangedFirst { block }
-            | Unmet::NotAnEntry { block: Some(block), .. } => (vec![block], Vec::new()),
+            | Unmet::NotAnEntry { block: Some(block), .. }
+            | Unmet::TooManyLines { block, .. } => (vec![block], Vec::new()),
             Unmet::NothingBut { block, besides, .. } => (std::iter::once(block).chain(besides).collect(), Vec::new()),
             Unmet::NoPoint { block, .. } => (Vec::new(), vec![block]),
             Unmet::TreeUnchanged { blocks, .. } => (Vec::new(), blocks.iter().collect()),
@@ -835,6 +854,7 @@ impl Unmet {
             | Unmet::WordOwed { .. }
             | Unmet::NotWatched { .. }
             | Unmet::NotATool { .. }
+            | Unmet::TooManyRequests { .. }
             | Unmet::UnchangedNotWritten { .. }
             | Unmet::QuestionTaken { .. }
             | Unmet::NoSuchQuestion { .. }

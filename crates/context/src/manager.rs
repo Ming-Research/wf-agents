@@ -473,6 +473,7 @@ fn entered(
         }
     }
     values.results = results.iter().map(|c| result(work, *c, carried.results)).collect();
+    leave_out(words, work, &results, &mut values.results);
     situation.results = values.results.iter().map(|r| r.halt.key().to_string()).collect();
     situation.sent_back = !sent_back.is_empty();
     // The parts the session keeps that it holds, by their text as the round fills them.
@@ -871,6 +872,35 @@ fn result(work: &Work, halt: HaltId, given: &BTreeMap<HaltId, String>) -> messag
     message::Result {
         halt: head,
         result: (given.get(&halt).cloned()).or_else(|| work.result_text(halt).map(|r| r.into_owned())),
+        left_out: false,
+    }
+}
+
+/// Marks as left out, where the results a round is given come to more than a message gives of them
+/// (`agents/message/results.toml`), the results the store keeps no text of, the earliest calls' first, until the rest
+/// fit or only kept results are left: asked again, such a result is worked out again from the engine's records. A
+/// result the store keeps is never left out, though the rest are then past the bound: one of a tool whose file keeps
+/// its results, as a run of the tests or a fork, which asking again would run again, and one of a call that brought in
+/// what the records hold nowhere else, as a view that read the project's host, which asking again would read again
+/// (principle what-grows-is-read-in-bounded-parts). `calls` are the calls of `results`, in the same order.
+fn leave_out(words: &Agents, work: &Work, calls: &[HaltId], results: &mut [message::Result]) {
+    // default: a call with no result is given the words that say so, which are short.
+    let size = |r: &message::Result| r.result.as_ref().map_or(0, String::len);
+    let mut total: usize = results.iter().map(size).sum();
+    let not_kept = |call: &HaltId, r: &message::Result| match &r.halt {
+        HaltHead::Tool { name, .. } => {
+            !work.brought.contains(call) && words.tools.get(name).is_some_and(|tool| !tool.kept)
+        }
+        HaltHead::AtLimit | HaltHead::Unknown(_) => false,
+    };
+    for (call, r) in calls.iter().zip(results.iter_mut()) {
+        if total <= words.results.bytes {
+            break;
+        }
+        if not_kept(call, r) {
+            total -= size(r);
+            r.left_out = true;
+        }
     }
 }
 

@@ -10,6 +10,10 @@ words = '''
 # keep that the call was answered and when, and the round given the result holds it in its message; a call whose result
 # a stop of the engine lost is made again before a round is given it.
 kept = false
+# The most requests of it one return holds: the form of a return holds its list to as many, and the engine sends back a
+# return that asks it more often. Above the 3 the most of any return asked
+# (`research/requests-per-return-measured.md`).
+requests = 8
 
 # What the tool says in place of a version. `unreadable`, where the request is not of that shape: `{error}` what the
 # reading said. `not_given`, where the cell is not given the datum: `{block}` the name asked for, `{given}` the data the

@@ -97,14 +97,15 @@ you changed it.
 
 Its `[do]` for `session`: "Do the whole task: this session holds nothing of the project yet."
 
-**P1 Draft the policy** (agent). Run by `policy_change`, by the owner's answer "Do not follow" to the question about
-its draft, and by `p1_words`, the owner's words to it. An answer runs the cell it is asked in only where it changes the
+**P1 Draft the policy** (agent). Run by `policy_change`, by the owner's answer "Do not follow" to the question about its
+draft, and by `p1_words`, the owner's words to it. An answer runs the cell it is asked in only where it changes the
 option the work goes by (decision an-answer-that-changes-nothing-runs-no-cell), and the question recommends "Follow":
 "Do not follow" runs P1, and so does "Follow" given after it to the same draft. It is given the policy, the notes,
 `policy_change` and its last `policy_draft`, and its task asks it to use `look`. It writes `policy_draft`, the whole new
-policy in at most fifty lines, and its answers in `p1_words`. It does not ask whether the work is to follow the draft:
-as each of its runs that wrote a draft finishes, the engine asks that in P1's questions, named `follow`, in the words
-of P2's test (below), so that no slip of an agent's in the question's name, the order of its options, what it
+policy in at most fifty lines, which the engine holds it to (`most_lines` of the block's file, a return over it sent
+back saying how many lines over), and its answers in `p1_words`. It does not ask whether the work is to follow the
+draft: as each of its runs that wrote a draft finishes, the engine asks that in P1's questions, named `follow`, in the
+words of P2's test (below), so that no slip of an agent's in the question's name, the order of its options, what it
 recommends or whether it waits leaves the policy unchanged without anyone seeing why (decision
 the-engine-asks-the-question-a-test-of-an-answer-names). The question is asked in P1's questions, so that the answer not
 to follow runs the cell that can change the draft; a return of P1 that asks or withdraws `follow` itself is sent back.
@@ -232,13 +233,14 @@ paused for a look it refused, or how a work stands as a newly installed flow rea
 ### The notes
 
 The notes hold only what the architect must remember from one session to the next and that no item, item talk or the
-policy can hold: a promise it made to the owner or another architect that no item tracks, and something to look at
-again at a later moment that no pause or dependency of an item can say. They hold nothing about one item (that goes in
-the item's background, talk or pause), nothing of what goes first or waits (that is the policy, changed through P1), no
+policy can hold: a promise it made to the owner or another architect that no item tracks, and something to look at again
+at a later moment that no pause or dependency of an item can say. They hold nothing about one item (that goes in the
+item's background, talk or pause), nothing of what goes first or waits (that is the policy, changed through P1), no
 rule, no state of items or works, and none of the owner's words or answers (those go where they belong). Each line says
-what it is, why it is kept and when it may be deleted. The notes hold at most twenty lines and are handed in whole. A
-line is deleted when its condition has passed or an item has taken it over; each rewrite checks every line; L1 checks
-every line against the items at the start of every session. The architect's rules say so, in their section 10.
+what it is, why it is kept and when it may be deleted. The notes hold at most twenty lines, which the engine holds them
+to as it holds the draft to fifty, and are handed in whole. A line is deleted when its condition has passed or an item
+has taken it over; each rewrite checks every line; L1 checks every line against the items at the start of every session.
+The architect's rules say so, in their section 10.
 
 ### The session
 
@@ -287,12 +289,20 @@ return like every tool (decision tools-are-asked-for-in-the-return), and `query`
 view is made only for what the engine works out or what `query` cannot read, never for a plain read of the records.
 
 - `look` only reads; `act` changes items, and each act is kept with the architect of the project, the round, and why.
-- A return holds at most one `act` batch; a second is refused. The `look`, `query` and `version` requests of the same
-  return run after the batch, and see what it made. A `look` request holds at most ten views.
+- Each tool's file says how many requests of it one return holds (`requests`): one of `act` and one of `look` by
+  design, as one batch makes every act and one request of `look` holds ten views; 32 of `query` and 8 of `version`,
+  above the most any return asked (`research/requests-per-return-measured.md`). The form of a return holds each tool's
+  list to it, and the engine sends back a return that asks more, saying how many.
+  The `look`, `query` and `version` requests of a return run after its batch of `act`, and see what it made. A `look`
+  request holds at most ten views.
 - What `look` gives is worked out by the engine at that moment, by the same code as the page. What the engine does not
   know is said as not known, never as none or as normal.
 - Bounds are in bytes, as every tool's are; one return's views come to at most 96 KB, and a view past the total is not
-  run and is named. A cut says how much is left and how to ask for it.
+  run and is named. A cut says how much is left and how to ask for it. Where a round's results come to more than 192
+  KB, those the store keeps no text of, of `look`, `query` and `version`, which are worked out again when asked again,
+  are left out, the earliest first, each said in its place, until the rest fit or only kept results are left: the
+  result of `act` and of a `look` that read the project's host are kept, and never left out, so such a round may pass
+  the bound (principle what-grows-is-read-in-bounded-parts).
 - Each result begins with the moment it was worked out, and a time is written as a moment with how long ago it was.
 - Talks and remarks are given of the project's own items only; a search of another project reads titles and
   backgrounds.
@@ -321,7 +331,8 @@ The acts, each by name: `add`, `change`, `pause`, `resume`, `cancel`, `reopen`, 
   `resume` in the same batch. `change` changes the title, background, level, tags, dependencies, the main dependency,
   what it continues, or ends it as merged outside the engine by a pull request the engine has seen merged into main, as
   the watch of main's commits last read it, so that no program starts for the check. `resume` keeps a reason. `remark`
-  names the question and its version; `talk` names the item and the latest message read; `answer_split` answers only
+  names the question and its version; `talk` names the item and the latest message read; `tell` takes at most 4 KB
+  of words, since another project's architect is given twenty such entries in a round; `answer_split` answers only
   the engineer's question named `split`; `close_pull` closes a pull request with a comment, which GitHub can undo.
 - An `add` may carry a label (`"as": "a"`); later acts of the batch name the new item by it, and the result says which
   number each label got.

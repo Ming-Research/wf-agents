@@ -17,6 +17,45 @@ fn a_block_that_holds_test_results_is_compiled_so() {
     assert!(!compiled.blocks[&"plan".into()].holds_test_results);
 }
 
+// A text whose file says the most lines a version of it holds (`most_lines`) is compiled with it, and one that says
+// nothing holds any number; a choice is refused it, since only a text is counted in lines, and so is a block no agent's
+// cell writes, the owner's comments here, since only an agent's return is held to it; a bound of none cannot be read.
+// Fails where the bound is lost on the way to the engine, or a bound no return is held to compiles.
+#[test]
+fn a_text_says_the_most_lines_a_version_holds_and_a_choice_is_refused_it() {
+    let source = set(valid(), "blocks/design.toml", "most_lines = 20\n");
+    let compiled = compiled(&source);
+    let most = |block: &str| compiled.blocks[&block.into()].most_lines.map(|most| most.get());
+    assert_eq!(most("design"), Some(20));
+    assert_eq!(most("plan"), None);
+    let choice = edit(
+        valid(),
+        "blocks/judging/needs_design.toml",
+        "values = [\"yes\", \"no\"]",
+        "values = [\"yes\", \"no\"]\nmost_lines = 20",
+    );
+    let what = LinesNotChecked {
+        block: "needs_design".to_string(),
+    };
+    assert_eq!(
+        faults(&choice),
+        [at("blocks/judging/needs_design.toml", "most_lines", what)]
+    );
+    let owners = edit(
+        valid(),
+        "blocks/comments.toml",
+        "from = \"owner\"",
+        "from = \"owner\"\nmost_lines = 20",
+    );
+    let what = LinesNotChecked {
+        block: "comments".to_string(),
+    };
+    assert_eq!(faults(&owners), [at("blocks/comments.toml", "most_lines", what)]);
+    let none = set(valid(), "blocks/design.toml", "most_lines = 0\n");
+    let message = unreadable(&none, "blocks/design.toml");
+    assert!(message.contains("nonzero"), "{message}");
+}
+
 // A block whose lines name entries of the design tree says so in its file (`names_tree_entries`), and is compiled so.
 // The engine gives it as the tree has the entries it names: a flow with no datum of the tree is refused it, and a cell
 // is given it only as its latest version, since what changed in the names is not what changed in the entries' text.
@@ -526,4 +565,61 @@ fn the_engineers_flow_is_refused_where_a_cell_that_asks_cannot_be_spoken_to() {
         "{refused:?}"
     );
     assert_eq!(refused.len(), 1, "{refused:?}");
+}
+
+/// Every block file of the repository's flows and of the data beside them, by its path, as the TOML reader alone reads
+/// it.
+fn repository_blocks() -> Vec<(std::path::PathBuf, toml::Table)> {
+    fn walk(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, found);
+            } else if path.extension().is_some_and(|e| e == "toml") {
+                found.push(path);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(&root).unwrap() {
+        let dir = entry.unwrap().path();
+        // The data beside the flows are blocks each, and a flow's own blocks are in its `blocks/`.
+        let blocks = match dir.ends_with("data") {
+            true => dir,
+            false => dir.join("blocks"),
+        };
+        if blocks.is_dir() {
+            walk(&blocks, &mut files);
+        }
+    }
+    files.sort();
+    (files.into_iter())
+        .map(|path| {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let table: toml::Table = text.parse().unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            (path, table)
+        })
+        .collect()
+}
+
+// What a block of the repository says it is, `what`, names the most lines its file lets a version hold, where it says
+// one (`most_lines`), in the same number, so that the words an agent reads and the bound the engine holds it to cannot
+// drift apart. Fails where a block's `what` names no bound or another, or where no block of the repository has one.
+#[test]
+fn a_block_that_bounds_its_lines_names_the_same_bound_in_what_it_is() {
+    let mut bounded = 0;
+    for (path, block) in repository_blocks() {
+        let Some(most) = block.get("most_lines").and_then(toml::Value::as_integer) else {
+            continue;
+        };
+        bounded += 1;
+        let what = block.get("what").and_then(toml::Value::as_str).unwrap_or_default();
+        assert!(
+            what.contains(&format!("at most {most} lines")),
+            "{}: {what}",
+            path.display()
+        );
+    }
+    assert!(bounded > 0, "no block of the repository bounds its lines");
 }

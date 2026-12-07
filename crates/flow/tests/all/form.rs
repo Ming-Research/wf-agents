@@ -233,6 +233,7 @@ fn the_tools_a_flow_names_are_each_a_list_of_requests_in_the_kind_that_asks_for_
     let form = form::form(&small_with_tools("[\"query\"]"), &beside(), "engineer").expect("the form is made");
     let form_value = parsed(&form);
     let tools = &form_value["properties"]["tools"];
+    let most = beside().tools["query"].requests;
     assert_eq!(
         tools,
         &json!({
@@ -246,6 +247,7 @@ fn the_tools_a_flow_names_are_each_a_list_of_requests_in_the_kind_that_asks_for_
                         "required": ["sql"],
                         "additionalProperties": false,
                     },
+                    "maxItems": most,
                 },
             },
             "additionalProperties": false,

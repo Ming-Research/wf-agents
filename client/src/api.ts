@@ -293,6 +293,9 @@ export type What =
   /// A cell is given a block as the entries new to it, and does not watch it, writes it, or the block reaches a round
   /// under way.
   | { kind: 'cannotQueue'; block: string }
+  /// A block's file says the most lines a version holds, and no return is held to it: the block is a choice, has a
+  /// shape of its own, or no agent's cell writes it.
+  | { kind: 'linesNotChecked'; block: string }
   /// A cell is given a block as its open and newly answered questions, and the block is no cell's questions.
   | { kind: 'notQuestions'; block: string }
   /// The flow names a cell for the engine to ask in that cannot change the work or cannot be spoken to.

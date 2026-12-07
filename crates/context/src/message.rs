@@ -280,6 +280,9 @@ impl Main {
 pub struct Result {
     pub halt: HaltHead,
     pub result: Option<String>,
+    /// The result is left out of the message, the results it is given having come to more than a message gives of
+    /// them: the words of `results.toml` say so in its place.
+    pub left_out: bool,
 }
 
 /// What a halt was, by which its result is headed.
@@ -945,14 +948,17 @@ impl Build<'_> {
                         HaltHead::AtLimit => Vec::new(),
                         HaltHead::Unknown(halt) => vec![("halt", halt.0.to_string())],
                     };
-                    let result = r
-                        .result
-                        .as_deref()
-                        .map(str::trim_end)
-                        // default: a call with no result is told with the `none` words of `results.toml` ("It has no
-                        // result."), so it is said.
-                        .unwrap_or(&words.none)
-                        .to_string();
+                    let result = match r.left_out {
+                        true => flow::agents::fill(&words.not_given, &[("most", &words.bytes.to_string())]),
+                        false => r
+                            .result
+                            .as_deref()
+                            .map(str::trim_end)
+                            // default: a call with no result is told with the `none` words of `results.toml` ("It has
+                            // no result."), so it is said.
+                            .unwrap_or(&words.none)
+                            .to_string(),
+                    };
                     let places: Vec<(&str, &str)> = (places.iter().map(|(n, v)| (*n, v.as_str())))
                         .chain([("result", result.as_str())])
                         .collect();
@@ -1113,6 +1119,20 @@ impl Build<'_> {
                 let ticked: Vec<String> = blocks.iter().map(|b| format!("`{b}`")).collect();
                 vec![("blocks", ticked.join(&words.between))]
             }
+            Unmet::TooManyRequests { name, count, most } => {
+                vec![
+                    ("name", name.clone()),
+                    ("count", count.to_string()),
+                    ("most", most.to_string()),
+                ]
+            }
+            // How many lines past the bound is said beside the two, so that the agent sees how much to cut.
+            Unmet::TooManyLines { block: b, lines, most } => vec![
+                block(b),
+                ("lines", lines.to_string()),
+                ("most", most.to_string()),
+                ("over", lines.saturating_sub(*most).to_string()),
+            ],
         };
         // The sentence is the file's for the key the page shows (`Unmet::key`); every key has one (a test holds it).
         let text = f

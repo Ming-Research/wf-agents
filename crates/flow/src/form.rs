@@ -144,7 +144,14 @@ fn made(flow: &Compiled, agents: &Agents, line: &str) -> Result<Made, String> {
                 flow.name
             ));
         };
-        let list = table([("type", "array".into()), ("items", defined.request.clone())]);
+        // The list holds at most as many requests as the tool's file lets one return ask, which the engine also checks
+        // as it reads the return: the form tells the agent, and the reading holds to it whatever the program does.
+        let most = i64::try_from(defined.requests).map_err(|_| format!("the tool {tool} asks too many requests"))?;
+        let list = table([
+            ("type", "array".into()),
+            ("items", defined.request.clone()),
+            ("maxItems", most.into()),
+        ]);
         tools.insert(tool.to_string(), list);
     }
     let mut fields = Vec::new();
