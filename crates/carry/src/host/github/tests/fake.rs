@@ -1166,6 +1166,7 @@ impl Api for Fake {
                     labels: Vec::new(),
                     runner: None,
                     created: None,
+                    failed_step: None,
                     unsettled: None,
                 }]
             }

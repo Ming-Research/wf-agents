@@ -880,8 +880,9 @@ CREATE TABLE machines (
 -- or the full workflows or of a measurement says the machine the engine placed it on among those its workflow may run on
 -- (`picked_machine`, as the project's declaration names it) and why (`picked_why`: `build_here`, the work's build is on it
 -- and it had an idle runner; `first`, the first machine declared that was open and had an idle runner; `queued`, none had
--- an idle runner, so the run queued on the machine of the work's build or the first open; `only`, the one machine
--- declared; `from_title`, a run asked for before the engine started again was on it already, which its title says); both are null for a host's
+-- an idle runner, so the run queued on the machine of the work's build or the first open; `only`, the one machine the run
+-- may be placed on (the one declared, or the one left where a fault of a step keeps the measurement from the others);
+-- `from_title`, a run asked for before the engine started again was on it already, which its title says); both are null for a host's
 -- command, for a reading of main, and for a run kept before they were. `run_id` is the number GitHub gives the run, which
 -- tells a run from every other: a round of the check tried again reads the runs of the round before it, each under an
 -- asking of its own, and every reading of one run has its number; it is null for a host's command, for a reading of main
@@ -925,7 +926,9 @@ CREATE TABLE timed (
 -- machine of GitHub's own, where the job's labels or its workflow's declared runner say so; `runner` is the name GitHub
 -- gives the one runner of that machine that took the job (a machine has many runners); `created_at` is when the host
 -- created the job, in milliseconds since 1970, so that the job held its runner from `created_at + queued_millis` for
--- `millis`. `machine` is no row of `machines`, which names the machine a test's results say it ran on.
+-- `millis`. `machine` is no row of `machines`, which names the machine a test's results say it ran on. `failed_step` is
+-- the name of the first step of the job that failed it, as the host gives the steps, NULL for a job that did not fail,
+-- one the host named no failed step of, and a job kept before it was kept.
 CREATE TABLE timed_jobs (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -937,6 +940,7 @@ CREATE TABLE timed_jobs (
     machine TEXT,
     runner TEXT,
     created_at INTEGER,
+    failed_step TEXT,
     PRIMARY KEY (work, at, name),
     FOREIGN KEY (work, at) REFERENCES timed (work, at)
 );
@@ -1031,6 +1035,20 @@ CREATE TABLE machine_holds (
 CREATE TABLE reported_loads (
     machine TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('queue', 'hold', 'beside')),
+    observation INTEGER NOT NULL REFERENCES observations (number),
+    PRIMARY KEY (observation)
+);
+
+-- What the engine said in an observation of a machine's fault: the machine, the workflow, the job and the step of the job
+-- that failed on that machine for at least two works, with no run of the same measurement passing there between a failure
+-- and the newest of them, and the observation that said it. The engine adds no second observation of the same four while
+-- the latest of them is not handled, and, while it is not handled, runs no measurement that failed at that step on that
+-- machine again.
+CREATE TABLE reported_machine_faults (
+    machine TEXT NOT NULL,
+    workflow TEXT NOT NULL,
+    job TEXT NOT NULL,
+    step TEXT NOT NULL,
     observation INTEGER NOT NULL REFERENCES observations (number),
     PRIMARY KEY (observation)
 );

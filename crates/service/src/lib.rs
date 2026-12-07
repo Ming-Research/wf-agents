@@ -777,7 +777,15 @@ impl Service {
                 // A run of the fast workflow that said the seconds of its steps may show a step became slower.
                 let steps = matches!(&event, Event::Timed { reading }
                     if reading.source == work::Source::Fast && !reading.steps.is_empty());
+                // A slice of a measurement that failed may make a step fail for a second work.
+                let measured = matches!(&event, Event::Timed { reading } if reading.source == work::Source::Measure);
                 let mut todos = self.give_event(now, work, event)?;
+                if measured {
+                    let said = (self.driver)
+                        .note_machine_faults(now, &self.carriers.engine_project, work)
+                        .map_err(Fault::Driver)?;
+                    self.observed |= said > 0;
+                }
                 if steps {
                     let said = (self.driver)
                         .note_slow_steps(now, &self.carriers.engine_project, work)
@@ -1554,7 +1562,12 @@ impl Service {
                 }
                 _ => {}
             }
-            let given = match self.give(&todo) {
+            // What a request of `run_tests` is refused to place measurements on, which the store's observations say.
+            let machine_faults = match asks_for_tests(&todo.effect) {
+                true => self.driver.machine_faults(todo.work).map_err(Fault::Driver)?,
+                false => Vec::new(),
+            };
+            let given = match self.give(&todo, machine_faults) {
                 Ok(given) => given,
                 // The driver gave something for a work it does not hold: it is at fault, and the loop stops.
                 Err(Missing::Work) => {
@@ -1711,7 +1724,11 @@ impl Service {
 
     /// Gives one todo to what carries it out, with what it needs read from the driver now; or gives what the loop
     /// answers to it itself.
-    fn give(&self, todo: &Todo) -> Result<Option<Event>, Missing> {
+    fn give(
+        &self,
+        todo: &Todo,
+        machine_faults: Vec<driver::machine_fault::NotPlaced>,
+    ) -> Result<Option<Event>, Missing> {
         let work = todo.work;
         let kept = self.driver.work(work).ok_or(Missing::Work)?;
         let flow = (self.flows.get(&kept.head.flow).cloned()).ok_or_else(|| Missing::Flow(kept.head.flow.clone()))?;
@@ -1814,6 +1831,7 @@ impl Service {
                         Vec::new()
                     },
                     built_on: self.driver.built_on_for_call(work, name),
+                    machine_faults,
                 };
                 self.carriers
                     .tools
@@ -1871,6 +1889,7 @@ impl Service {
                         red_on_main: Vec::new(),
                         red_checks_on_main: Vec::new(),
                         built_on: None,
+                        machine_faults: Vec::new(),
                     };
                     self.carriers
                         .tools
@@ -2679,6 +2698,11 @@ fn let_go_of(tokens: &dyn Tokens, accounts: &[(String, AccountKind)]) -> Option<
         .filter_map(|(name, kind)| tokens.let_go(name, *kind).err().map(|why| format!("{name}: {why}")))
         .collect();
     (!failed.is_empty()).then(|| failed.join("; "))
+}
+
+/// Whether a todo is a call of the tool that runs the project's tests.
+fn asks_for_tests(effect: &Effect) -> bool {
+    matches!(effect, Effect::Halt { what: Halt::Asked(Ask::Tool { name, .. }), .. } if name == driver::timed::RUN_TESTS)
 }
 
 /// The specification of the cell in the flow.

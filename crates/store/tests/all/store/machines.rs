@@ -1,7 +1,7 @@
 //! The machine each test of a run is kept with: read back as written, named once however many tests ran on it, and none
 //! for a test a file of the version before kept.
 
-use work::timed::{Reading, Source, Test};
+use work::timed::{Job, Reading, Source, Test};
 
 use super::opening::{all_migrations, done, done_before, kept_in, shape};
 use super::*;
@@ -340,4 +340,87 @@ fn a_file_before_the_numbers_of_runs_were_kept_is_migrated_and_then_keeps_the_nu
     assert_eq!(kept, d.work);
     let numbers: Vec<Option<u64>> = kept.timed.iter().map(|t| t.reading.run).collect();
     assert_eq!(numbers, [None, Some(47_698_709_896)]);
+}
+
+// Reference: the migration's own words (db/migrations/202612070900-keep-the-step-a-job-failed-at-and-the-machine-faults-said.sql):
+// a file made before it holds jobs that name no failed step; opened, each job reads as it was with no failed step, and
+// the file has the column and the table a new file has, so that a job's failed step is kept and read back, and an
+// observation of a machine's fault is kept with its machine, workflow, job and step. Fails where the migration loses a
+// job, gives an old job a step, or leaves the file otherwise than a new one.
+#[test]
+fn a_file_before_the_failed_step_of_a_job_was_kept_is_migrated_and_then_keeps_a_failed_step_and_a_machine_fault() {
+    let job = |name: &str, failed_step: Option<&str>| Job {
+        name: name.to_string(),
+        millis: Some(12_000),
+        queued_millis: None,
+        passed: Some(failed_step.is_none()),
+        named_check: false,
+        machine: Some("nuc".to_string()),
+        runner: Some("nuc-2".to_string()),
+        created_at: Some(1_700_000_000_000),
+        failed_step: failed_step.map(str::to_string),
+    };
+    let measured = |asking: &str, jobs: Vec<Job>| Reading {
+        asking: asking.to_string(),
+        source: Source::Measure,
+        workflow: "measure.yml".to_string(),
+        measure: "rust-build".to_string(),
+        tests: Vec::new(),
+        jobs,
+        ..run()
+    };
+    let mut d = Driver::new();
+    d.on(Event::Timed {
+        reading: measured("call/1", vec![job("measure", None)]),
+    });
+    let (old, new) = kept_in("202612070900", &d.work);
+    assert_eq!(done(&old.path), done_before("202612070900"));
+    let mut store = old.open();
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(shape(&old.path), shape(&new.path));
+    assert_eq!(
+        store.load(WorkNumber(1)),
+        Ok(d.work.clone()),
+        "an old job names no failed step"
+    );
+    // A job that failed at a step is kept and read back as it was.
+    d.on(Event::Timed {
+        reading: measured("call/2", vec![job("measure", Some("Prepare the compiler"))]),
+    });
+    store.save(WorkNumber(1), &d.work).expect("the work is saved");
+    let kept = old.open().load(WorkNumber(1)).expect("the work loads");
+    assert_eq!(kept, d.work);
+    assert_eq!(
+        kept.timed[1].reading.jobs[0].failed_step.as_deref(),
+        Some("Prepare the compiler")
+    );
+    // A fault said is kept by its machine, workflow, job and step.
+    let said = store::NewObservation {
+        text: "A step failed.".to_string(),
+        title: None,
+        tags: Vec::new(),
+        project: "one".to_string(),
+        reported_by: "one".to_string(),
+        engine_work: None,
+    };
+    let key = store::MachineFaultKey {
+        machine: "nuc".to_string(),
+        workflow: "measure.yml".to_string(),
+        job: "measure".to_string(),
+        step: "Prepare the compiler".to_string(),
+    };
+    let number = store
+        .add_machine_fault_observation(&said, Time(2_000_000_000_000), &key, 1_700_000_000_000)
+        .expect("the store answers")
+        .expect("said");
+    assert_eq!(
+        count(
+            &old.path,
+            &format!(
+                "SELECT count(*) FROM reported_machine_faults WHERE observation = {number} AND machine = 'nuc' \
+                 AND workflow = 'measure.yml' AND job = 'measure' AND step = 'Prepare the compiler'"
+            )
+        ),
+        1
+    );
 }

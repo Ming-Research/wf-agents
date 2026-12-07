@@ -285,6 +285,14 @@ pub struct ObservedWords {
     /// the runners that were busy with a job that is none of the measurement's run, and `{runners}` as `queue_text`
     /// says it.
     pub beside_text: String,
+    /// The title of the one the engine adds where a step of a job of a measurement's workflow failed on a machine for
+    /// several works, with `{machine}`, `{workflow}`, `{job}`, `{step}` and `{works}` how many works.
+    pub fault_title: String,
+    /// Its text, with the same, `{measures}` the measurements that are not run on the machine until it is taken in, and
+    /// `{failed}` each failed job as `fault_failure` says it, joined by `; `.
+    pub fault_text: String,
+    /// One failed job: `{work}` the work as `W<n>`, `{measure}`, `{commit}` the commit measured, and `{run}` GitHub's run.
+    pub fault_failure: String,
     /// What the engine last heard of the machine's runners, where it listed them: `{busy}` of the `{online}` online ones
     /// were busy, `{ago}` before.
     pub load_runners: String,
@@ -2431,6 +2439,10 @@ pub struct GithubWords {
     pub unknown_checks: String,
     /// The workflow's runner is not one this installation has: `{runner}`, `{have}`.
     pub runner_missing: String,
+    /// A measurement is named that failed at a step on every machine it may run on, for several works, which an
+    /// observation of the engine says and nobody has taken in: `{name}`, `{machine}`, `{job}` and `{step}` where it failed,
+    /// `{observation}` as `O<n>`.
+    pub machine_fault: String,
     /// Measurements are named and the project declares none.
     pub no_measure: String,
     /// A measurement is named that the project does not declare: `{name}`, `{declared}` those it declares.

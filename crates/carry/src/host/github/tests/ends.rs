@@ -147,6 +147,7 @@ async fn the_check_says_how_long_the_jobs_and_tests_of_its_run_took_as_the_full_
         machine: Some("github".to_string()),
         runner: None,
         created_at: None,
+        failed_step: None,
     };
     assert_eq!(
         timed(&mut said),

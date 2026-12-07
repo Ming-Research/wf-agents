@@ -169,6 +169,7 @@ async fn the_newest_run_of_a_workflow_is_read_for_its_jobs() {
         labels: Vec::new(),
         runner: None,
         created: None,
+        failed_step: None,
         unsettled: None,
     };
     github.ran("fast.yml", "main", vec![job(1), job(2)]);

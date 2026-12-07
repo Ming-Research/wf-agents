@@ -84,6 +84,10 @@ pub struct Job {
     /// the host gave no usable time, and for a job read before this was kept.
     #[serde(default)]
     pub created_at: Option<u64>,
+    /// The name of the first step of the job that failed it, as the host gives the steps; none for a job that did not
+    /// fail, where the host named no step that failed, and for a job read before this was kept.
+    #[serde(default)]
+    pub failed_step: Option<String>,
 }
 
 /// What a test came to in a run, in the run's own results: the unit it is in (a test binary, a test file), its name,
@@ -249,8 +253,9 @@ pub struct Picked {
     /// The machine, as the declaration names it.
     pub machine: String,
     /// Why: `build_here` (the work's build is there and it has an idle runner), `first` (the first declared that is open
-    /// and has an idle runner), `queued` (none had an idle runner, so the run queues), `only` (it is the one machine
-    /// declared) or `from_title` (a run asked for before the engine started again was there already, which its title says).
+    /// and has an idle runner), `queued` (none had an idle runner, so the run queues), `only` (it is the one machine the
+    /// run may be placed on: the one declared, or the one left where a fault of a step keeps a measurement from the
+    /// others) or `from_title` (a run asked for before the engine started again was there already, which its title says).
     pub why: String,
 }
 
@@ -372,6 +377,7 @@ mod tests {
                     machine: None,
                     runner: None,
                     created_at: None,
+                    failed_step: None,
                 },
                 Job {
                     name: "a".to_string(),
@@ -382,6 +388,7 @@ mod tests {
                     machine: None,
                     runner: None,
                     created_at: None,
+                    failed_step: None,
                 },
             ],
             tests: vec![

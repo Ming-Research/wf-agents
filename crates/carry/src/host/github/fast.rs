@@ -47,6 +47,7 @@ use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use driver::load::{RunnersSeen, Seen as OfMachine};
+use driver::machine_fault::NotPlaced;
 use driver::red_main::{Known, RedCheck, RedTest};
 use driver::timed::{Judged, Merge, slower};
 use flow::agents::{
@@ -749,6 +750,7 @@ fn jobs_read(jobs: &[Check], declared: &str, named: &[String]) -> Vec<Job> {
                 machine: job_machine(job, declared),
                 runner: job.runner.clone(),
                 created_at: job.created,
+                failed_step: job.failed_step.clone(),
             })
         })
         .collect()
@@ -989,6 +991,9 @@ pub(super) enum Role<'a> {
 pub(super) struct Measuring<'a> {
     pub(super) name: &'a str,
     pub(super) declared: &'a Measurement,
+    /// The machines of the declaration it is placed on: those it is not refused for a step that failed there for several
+    /// works.
+    pub(super) runners: Vec<String>,
     pub(super) set: &'a BTreeMap<String, String>,
     /// The resolution of each metric the request sets in place of the declaration's.
     pub(super) resolution: &'a BTreeMap<String, Resolution>,
@@ -1199,11 +1204,13 @@ impl<A: Api> GitHub<A> {
     /// the tool's file, every reason at once, each once: the project declares no measurement; it declares none of a
     /// name named; a measurement named is set an input it does not let an agent set, or a resolution of a metric it does
     /// not have or that is no part above 0 and under 1; or it runs on a machine the installation lacks. A request that
-    /// names none does not ask this.
+    /// names none does not ask this. A measurement is placed on those of its machines that are not refused it, where a
+    /// step failed for several works that `refused` names, and is refused where every machine of it is.
     pub(super) fn measurements<'a>(
         &'a self,
         ci: Option<&'a Ci>,
         named: &'a [Measure],
+        refused_on: &[NotPlaced],
     ) -> Result<Result<Vec<Measuring<'a>>, String>, String> {
         let words = self
             .tool()?
@@ -1273,9 +1280,34 @@ impl<A: Api> GitHub<A> {
                 refuse(missing);
                 continue;
             }
+            let refusing = |runner: &String| {
+                refused_on
+                    .iter()
+                    .find(|r| r.workflow == measurement.workflow && r.measure == *name && r.machine == *runner)
+            };
+            let runners: Vec<String> = (measurement.runners.iter())
+                .filter(|runner| refusing(runner).is_none())
+                .cloned()
+                .collect();
+            if runners.is_empty() {
+                for fault in measurement.runners.iter().filter_map(refusing) {
+                    refuse(fill(
+                        &words.machine_fault,
+                        &[
+                            ("name", name),
+                            ("machine", &fault.machine),
+                            ("job", &fault.job),
+                            ("step", &fault.step),
+                            ("observation", &format!("O{}", fault.observation)),
+                        ],
+                    ));
+                }
+                continue;
+            }
             measuring.push(Measuring {
                 name,
                 declared: measurement,
+                runners,
                 set: &asked.inputs,
                 resolution: &asked.resolution,
                 place,
@@ -1614,8 +1646,8 @@ impl<A: Api> GitHub<A> {
             asking.push_str(&format!("/slice/{number}"));
         }
         let call = self.call(request, &asking);
-        // The machine: where a run of the request is on one already, that one; otherwise the first of those declared that no
-        // other measurement holds.
+        // The machine: where a run of the request is on one already, that one; otherwise the first of those it may be placed
+        // on (declared, and not kept from by a fault) that no other measurement holds.
         let Some((found, asked)) = self
             .found_on(&declared.workflow, &call, &declared.runners, stop)
             .await?
@@ -1625,8 +1657,11 @@ impl<A: Api> GitHub<A> {
         let (machine, measurement_why) = match found {
             Some(machine) => (machine, Why::Found),
             None => (
-                self.config.machines.measurement_machine(&declared.runners).to_string(),
-                match declared.runners.len() {
+                self.config
+                    .machines
+                    .measurement_machine(&of.measuring.runners)
+                    .to_string(),
+                match of.measuring.runners.len() {
                     1 => Why::Only,
                     _ => Why::First,
                 },
@@ -3820,6 +3855,7 @@ mod machines {
             labels: labels.iter().map(|label| label.to_string()).collect(),
             runner: None,
             created: None,
+            failed_step: None,
             unsettled: None,
         }
     }

@@ -119,6 +119,8 @@ pub mod judged;
 
 pub mod load;
 
+pub mod machine_fault;
+
 pub mod main_line;
 
 pub mod news;
@@ -399,6 +401,9 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("observed.hold_text", &waits.observed.hold_text),
         ("observed.beside_title", &waits.observed.beside_title),
         ("observed.beside_text", &waits.observed.beside_text),
+        ("observed.fault_title", &waits.observed.fault_title),
+        ("observed.fault_text", &waits.observed.fault_text),
+        ("observed.fault_failure", &waits.observed.fault_failure),
         ("observed.load_runners", &waits.observed.load_runners),
         ("observed.load_runners_unlisted", &waits.observed.load_runners_unlisted),
         ("paused.cache_miss_fault", &waits.paused.cache_miss_fault),
@@ -4076,6 +4081,81 @@ impl Driver {
         let only = (held.item.project.as_deref(), &last.reading);
         let slower = timed::steps_slower(self.step_readings(), Some(only));
         self.say_slower(now, engine_project, slower)
+    }
+
+    /// Says each machine fault that stands in the work's project's readings of measurements and was not said, in one
+    /// observation of the engine's own project for each ([`machine_fault::judge`]), and gives how many it said: what a
+    /// slice of a measurement adds to the readings can make a step fail for a second work. A fault is said once while its
+    /// observation is not handled, and again only for a failure after it was (the store keeps that, in one transaction
+    /// with the observation). Where the store fails, the driver stops.
+    pub fn note_machine_faults(&mut self, now: Time, engine_project: &str, work: WorkNumber) -> Result<usize, Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        let Some(held) = self.works.get(&work) else {
+            return Ok(0);
+        };
+        let project = held.item.project.clone();
+        let words = held.flow.waits.observed.clone();
+        let faults = machine_fault::judge(self.works_of(project.as_deref()));
+        let mut added = 0;
+        for fault in faults {
+            let (title, text) = machine_fault::say(&words, &fault);
+            let new = NewObservation {
+                text,
+                title: Some(title),
+                tags: Vec::new(),
+                project: engine_project.to_string(),
+                // default: works of no project have no project to say it by, so the engine's project, the one the
+                // observation is added to, reports it.
+                reported_by: project.clone().unwrap_or_else(|| engine_project.to_string()),
+                engine_work: None,
+            };
+            match self
+                .store
+                .add_machine_fault_observation(&new, now, &fault.key, fault.newest())
+            {
+                Ok(said) => added += usize::from(said.is_some()),
+                Err(fault) => {
+                    let fault = Fault::Store(fault);
+                    self.stop(fault.clone(), true);
+                    return Err(fault);
+                }
+            }
+        }
+        Ok(added)
+    }
+
+    /// What a request of `run_tests` of the work is refused to place on a machine for: each measurement under a machine
+    /// fault of the work's project whose observation is not handled, as the readings and the store say it now. Where
+    /// the store fails, the driver stops.
+    pub fn machine_faults(&mut self, work: WorkNumber) -> Result<Vec<machine_fault::NotPlaced>, Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        let Some(held) = self.works.get(&work) else {
+            return Ok(Vec::new());
+        };
+        let faults = machine_fault::judge(self.works_of(held.item.project.as_deref()));
+        if faults.is_empty() {
+            return Ok(Vec::new());
+        }
+        let unhandled = match self.store.unhandled_machine_faults() {
+            Ok(unhandled) => unhandled,
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                return Err(fault);
+            }
+        };
+        Ok(machine_fault::not_placed(&faults, &unhandled))
+    }
+
+    /// The works of a project, each with its number: those whose item belongs to it, or to none where none is given.
+    fn works_of<'a>(&'a self, project: Option<&'a str>) -> impl Iterator<Item = (WorkNumber, &'a Work)> {
+        (self.works.iter())
+            .filter(move |(_, held)| held.item.project.as_deref() == project)
+            .map(|(number, held)| (*number, &held.work))
     }
 
     /// Takes the readings of main a run of a nightly workflow made: kept in the store where it does not hold them

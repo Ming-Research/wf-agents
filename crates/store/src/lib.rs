@@ -91,8 +91,8 @@ pub use nightly::{
     NightlyFound, NightlyJob, NightlyRead, NightlyRun, NightlyState, NightlyTest, NightlyTests, NightlyUnbuilt,
 };
 pub use observations::{
-    FromRound, Listing, NewObservation, NotMade, Observation, ObservationChange, Observations, Refusal, Selection,
-    SlowStep, TagCount,
+    FromRound, Listing, MachineFaultKey, NewObservation, NotMade, Observation, ObservationChange, Observations,
+    Refusal, Selection, SlowStep, TagCount,
 };
 pub use samples::{RouteSample, Sample, Sampled, SampledDay, SampledRoute, Samples};
 pub use talks::{Message, Talk, TalkListed, TalkStanding, Talks, Unanswered, Who};
@@ -571,6 +571,22 @@ pub trait Storage {
         kind: &str,
     ) -> Result<Option<u64>, Fault>;
 
+    /// Adds an observation that says a step of a job failed on a machine for several works, and keeps that it was said, in
+    /// one transaction, and gives its number; none, and nothing added, where the latest observation kept for the key is
+    /// not handled yet, or is handled and no failure of the step newer than it is known: `failed_at` is when the newest
+    /// failed job was created, in milliseconds since 1970.
+    fn add_machine_fault_observation(
+        &mut self,
+        new: &NewObservation,
+        at: Time,
+        key: &MachineFaultKey,
+        failed_at: u64,
+    ) -> Result<Option<u64>, Fault>;
+
+    /// Each machine, workflow, job and step the engine said a fault of whose latest observation is not handled, with
+    /// that observation's number.
+    fn unhandled_machine_faults(&self) -> Result<Vec<(MachineFaultKey, u64)>, Fault>;
+
     /// Every turn on a machine that a measurement asked for and the engine saw end, the earliest asked first.
     fn machine_holds(&self) -> Result<Vec<MachineHold>, Fault>;
 
@@ -1021,6 +1037,20 @@ impl Storage for Store {
         kind: &str,
     ) -> Result<Option<u64>, Fault> {
         Observations::insert_loading(&mut self.db, new, at, machine, kind)
+    }
+
+    fn add_machine_fault_observation(
+        &mut self,
+        new: &NewObservation,
+        at: Time,
+        key: &MachineFaultKey,
+        failed_at: u64,
+    ) -> Result<Option<u64>, Fault> {
+        Observations::insert_machine_fault(&mut self.db, new, at, key, failed_at)
+    }
+
+    fn unhandled_machine_faults(&self) -> Result<Vec<(MachineFaultKey, u64)>, Fault> {
+        Observations::unhandled_machine_faults(&self.db)
     }
 
     fn machine_holds(&self) -> Result<Vec<MachineHold>, Fault> {

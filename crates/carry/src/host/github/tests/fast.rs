@@ -2,6 +2,7 @@
 //! and with none named, run by nothing: a workflow run by hand on main's file with the commit given, whose JUnit
 //! results say each test's own result and time, and whose jobs' logs say why a job failed that no test of its own says.
 
+use driver::machine_fault::NotPlaced;
 use driver::red_main::{RedCheck, RedTest};
 
 use std::collections::BTreeMap;
@@ -128,6 +129,26 @@ impl Hub {
                 &mut Stop::never(),
             )
             .await
+    }
+
+    /// As [`Hub::named_check`], with these measurements not placed on the machines named, as a step that failed there
+    /// for several works keeps them.
+    pub(super) async fn named_check_not_placed(
+        &self,
+        named: &Named,
+        not_placed: Vec<NotPlaced>,
+    ) -> Result<Option<String>, String> {
+        let place = self.place();
+        self.host
+            .run_tests(
+                &branch(&place),
+                named,
+                self.call(),
+                &tokio::sync::Mutex::new(()),
+                &mut Stop::never().machine_faults(not_placed),
+            )
+            .await
+            .map_err(|failed| failed.why)
     }
 
     /// The runs by hand GitHub was asked for.
@@ -1669,6 +1690,135 @@ async fn a_measurement_the_project_cannot_run_is_refused_before_anything_is_push
     );
     assert!(hub.github().asked().is_empty(), "nothing was pushed or asked");
     assert!(hub.trials().is_empty());
+}
+
+// A measurement that failed at a step of a job on a machine for several works, which an observation says that nobody has
+// taken in, is not placed on that machine: a request naming it is refused before anything is pushed or asked for, in
+// words that name the machine, the job, the step and the observation as O<n>, where that is every machine it may run
+// on; where it may run on another, it is placed there; and a measurement of another name is placed as it was. Fails
+// where the request is run on the machine, where the refusal names no observation or a bare number, where the other
+// machine is not used, or where another measurement is refused. Milliseconds alone; the one test of what keeps a
+// measurement from a machine.
+#[tokio::test]
+async fn a_measurement_kept_from_its_only_machine_is_refused_and_from_one_of_two_is_placed_on_the_other() {
+    let step = |measure: &str, machine: &str| NotPlaced {
+        workflow: "measure.yml".to_string(),
+        measure: measure.to_string(),
+        machine: machine.to_string(),
+        job: "measure".to_string(),
+        step: "Prepare the compiler".to_string(),
+        observation: 2499,
+    };
+    let hub = Hub::new().with(measuring);
+    hub.committed().await;
+    let said = hub
+        .named_check_not_placed(&measured(&["compare"]), vec![step("compare", "14900k")])
+        .await
+        .unwrap()
+        .expect("said");
+    assert_eq!(
+        said,
+        "Nothing was run: the measurement compare failed at the step Prepare the compiler of the job measure on the \
+         machine 14900k for several works, which O2499 says and nobody has taken in; it is not run there until it is \
+         taken in. Nothing was pushed."
+    );
+    assert!(hub.github().asked().is_empty(), "nothing was pushed or asked");
+    assert!(hub.trials().is_empty());
+
+    // Kept from a name this request does not name, or from another machine, it is no refusal.
+    let hub = Hub::new().with(measuring).with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        let compare = ci.measure.get_mut("compare").expect("compare");
+        compare.runners = vec!["14900k".to_string(), "nuc".to_string()];
+        config.runners.push("nuc".to_string());
+    });
+    let head = hub.committed().await;
+    hub.github().of_workflow(
+        "measure.yml",
+        &head,
+        vec![passed("bench")],
+        Some(("measurement", timings())),
+    );
+    let place = hub.place();
+    let call = hub.call();
+    let (stop, mut heard) = hosted(call, &[]);
+    let mut stop = stop.machine_faults(vec![step("compare", "14900k"), step("startup", "nuc")]);
+    let said = (hub
+        .host
+        .run_tests(
+            &branch(&place),
+            &measured(&["compare"]),
+            call,
+            &tokio::sync::Mutex::new(()),
+            &mut stop,
+        )
+        .await)
+        .expect("answered")
+        .expect("nothing stopped it");
+    assert!(said.contains("The measurement compare ran measure.yml"), "{said}");
+    // Two machines were declared and one is left: the record says it is the only one the run could be placed on, not the
+    // first of several.
+    let events = super::ends::heard(&mut heard);
+    let picked: Vec<(&str, &str)> = (timed_of(&events).into_iter())
+        .filter(|reading| reading.source == work::Source::Measure)
+        .filter_map(|reading| reading.picked.as_ref())
+        .map(|picked| (picked.machine.as_str(), picked.why.as_str()))
+        .collect();
+    assert_eq!(picked, [("nuc", "only")]);
+    let runners: Vec<String> = (hub.dispatched().into_iter())
+        .filter_map(|asked| match asked {
+            Asked::Dispatch { inputs, .. } => inputs.into_iter().find(|(name, _)| name == "runner"),
+            _ => None,
+        })
+        .map(|(_, value)| value)
+        .collect();
+    assert_eq!(runners, ["nuc"], "placed on the machine it is not kept from");
+}
+
+// A request that names a measurement kept from its only machine and another that is not kept is refused as a whole, with
+// the words of the kept one alone and nothing pushed, and a reason of another kind in the same request is said with it at
+// once. Reference: the doc of `GitHub::measurements` ("every reason at once, each once", "refused where every machine of it
+// is") and the words `Nothing was pushed`. Fails where the request that names both runs the one not kept, where the
+// words name the one not kept, or where the other reason is left out. Milliseconds alone.
+#[tokio::test]
+async fn a_request_naming_a_kept_measurement_and_another_is_refused_as_a_whole_with_every_reason() {
+    let hub = Hub::new().with(measuring).with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        let startup = ci.measure.get("compare").expect("compare").clone();
+        ci.measure.insert("startup".to_string(), startup);
+    });
+    hub.committed().await;
+    let kept = NotPlaced {
+        workflow: "measure.yml".to_string(),
+        measure: "compare".to_string(),
+        machine: "14900k".to_string(),
+        job: "measure".to_string(),
+        step: "Prepare the compiler".to_string(),
+        observation: 2499,
+    };
+    let said = hub
+        .named_check_not_placed(&measured(&["compare", "startup"]), vec![kept.clone()])
+        .await
+        .unwrap()
+        .expect("said");
+    assert!(
+        said.contains("the measurement compare failed at the step Prepare the compiler"),
+        "{said}"
+    );
+    assert!(said.contains("O2499"), "{said}");
+    assert!(!said.contains("startup"), "the one not kept is no reason: {said}");
+    assert!(hub.github().asked().is_empty(), "nothing was pushed or asked");
+
+    let said = hub
+        .named_check_not_placed(&measured(&["compare", "nonsense"]), vec![kept])
+        .await
+        .unwrap()
+        .expect("said");
+    assert!(
+        said.contains("O2499") && said.contains("nonsense"),
+        "every reason at once: {said}"
+    );
+    assert!(hub.github().asked().is_empty(), "nothing was pushed or asked");
 }
 
 // A refusal that comes of the project's declaration says which reading of the declaration the engine made it from: the

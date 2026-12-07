@@ -1151,6 +1151,7 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
         machine: None,
         runner: None,
         created_at: None,
+        failed_step: None,
     };
     let test = |name: &str, passed, millis| work::timed::Test {
         unit: "carry".to_string(),
@@ -1178,6 +1179,7 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
                 machine: Some("14900k".to_string()),
                 runner: Some("runner-3".to_string()),
                 created_at: Some(1_700_000_000_000),
+                failed_step: Some("Install the compiler".to_string()),
                 ..job("lint", None, Some(false), true)
             },
             work::timed::Job {

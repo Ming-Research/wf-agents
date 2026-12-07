@@ -410,6 +410,7 @@ fn check(name: &str, outcome: Outcome) -> Check {
         labels: Vec::new(),
         runner: None,
         created: None,
+        failed_step: None,
         unsettled: None,
     }
 }

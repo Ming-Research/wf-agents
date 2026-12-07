@@ -775,8 +775,8 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
     let mut jobs: BTreeMap<Seq, Vec<Job>> = BTreeMap::new();
     for (at, job) in rows(
         db,
-        "SELECT at, name, millis, queued_millis, passed, named_check, machine, runner, created_at FROM timed_jobs \
-         WHERE work = ?1 ORDER BY at, name",
+        "SELECT at, name, millis, queued_millis, passed, named_check, machine, runner, created_at, failed_step \
+         FROM timed_jobs WHERE work = ?1 ORDER BY at, name",
         w,
         |row| {
             Ok((
@@ -790,6 +790,7 @@ pub(crate) fn load(db: &Connection, work: WorkNumber) -> Result<Work, Fault> {
                     machine: row.get(6)?,
                     runner: row.get(7)?,
                     created_at: row.get(8)?,
+                    failed_step: row.get(9)?,
                 },
             ))
         },
@@ -1639,7 +1640,7 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
             execute(
                 db,
                 "INSERT INTO timed_jobs (work, at, name, millis, queued_millis, passed, named_check, machine, runner, \
-                 created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 created_at, failed_step) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     w,
                     t.at.0,
@@ -1650,7 +1651,8 @@ pub(crate) fn save(db: &Connection, work: WorkNumber, given: &Work) -> Result<()
                     job.named_check,
                     job.machine,
                     job.runner,
-                    job.created_at
+                    job.created_at,
+                    job.failed_step
                 ],
             )?;
         }

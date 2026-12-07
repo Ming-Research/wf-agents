@@ -493,6 +493,7 @@ mod tests {
             machine: machine.map(str::to_string),
             runner: None,
             created_at: created,
+            failed_step: None,
         }
     }
 

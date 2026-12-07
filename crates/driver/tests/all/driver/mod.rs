@@ -26,6 +26,7 @@ mod kept;
 mod launches;
 mod lines;
 mod loads;
+mod machine_faults;
 mod moving_on;
 mod opening;
 mod outage;

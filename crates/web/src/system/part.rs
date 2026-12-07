@@ -717,6 +717,7 @@ mod tests {
                     machine: None,
                     runner: None,
                     created_at: Some(number),
+                    failed_step: None,
                 }],
                 tests: Vec::new(),
             },

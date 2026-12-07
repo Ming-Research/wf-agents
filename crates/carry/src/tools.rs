@@ -179,6 +179,7 @@ impl<H: Host> ToolsTrait for Tools<H> {
             .red_on_main(call.red_on_main.clone())
             .red_checks_on_main(call.red_checks_on_main.clone())
             .built_on_machine(call.built_on.clone())
+            .machine_faults(call.machine_faults.clone())
             .began(began(&call));
         let inner = self.inner.clone();
         tokio::spawn(async move {
@@ -1281,6 +1282,7 @@ pub(crate) mod tests {
             red_on_main: Vec::new(),
             red_checks_on_main: Vec::new(),
             built_on: None,
+            machine_faults: Vec::new(),
         }
     }
 

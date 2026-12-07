@@ -198,6 +198,9 @@ declaration_read = "The engine read the project's declaration at the commit {com
 declaration_behind = "Main holds a newer declaration, at the commit {commit}, which this engine cannot use: {why} Start the engine again, on a program that reads it, to use it."
 unknown_checks = "Nothing was run: the fast workflow runs only these checks by name: {runs}; not {unknown}."
 runner_missing = "Nothing was run: the workflow runs on {runner}, and this installation has only {have}."
+# Said where a measurement named failed at a step on every machine it may run on, for several works, and the observation
+# that says so is not taken in: `{name}`, `{machine}`, `{job}`, `{step}` and `{observation}` as `O<n>`.
+machine_fault = "Nothing was run: the measurement {name} failed at the step {step} of the job {job} on the machine {machine} for several works, which {observation} says and nobody has taken in; it is not run there until it is taken in. Nothing was pushed."
 no_measure = "Nothing was run: the project declares no measurement, so none can be named. Nothing was pushed."
 unknown_measure = "Nothing was run: the project declares no measurement {name}; it declares {declared}. Nothing was pushed."
 not_open = "Nothing was run: the measurement {name} does not let you set {inputs}; it lets you set {open}. Nothing was pushed."

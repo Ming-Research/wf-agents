@@ -1120,6 +1120,10 @@ pub struct ToolCall {
     /// For a call of the tool that runs the project's tests: the machine the work's latest run of the project's CI was
     /// placed on, where the work's build is kept; none where it has had none.
     pub built_on: Option<String>,
+    /// For a call of the tool that runs the project's tests: the measurements that are refused a machine, each by the
+    /// step that failed there for several works and the observation that said it (crate `driver`, module
+    /// `machine_fault`); empty for any other call.
+    pub machine_faults: Vec<driver::machine_fault::NotPlaced>,
 }
 
 /// The way to say once that a round ended, or that it failed.

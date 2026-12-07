@@ -1584,6 +1584,7 @@ mod tests {
                     machine: None,
                     runner: None,
                     created_at: None,
+                    failed_step: None,
                 }],
                 tests: (tests.iter())
                     .map(|(n, m)| Test {
@@ -1634,6 +1635,7 @@ mod tests {
                         machine: None,
                         runner: None,
                         created_at: None,
+                        failed_step: None,
                     })
                     .collect(),
                 tests: (tests.iter())

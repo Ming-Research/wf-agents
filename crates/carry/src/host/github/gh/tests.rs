@@ -2,6 +2,32 @@
 
 use super::*;
 
+// The step that failed a job is the first of its steps whose conclusion is a failure, by the name GitHub gives it; a job
+// that passed, and one whose steps list no failure, name none.
+#[test]
+fn a_job_names_the_first_step_that_failed_it() {
+    let steps = json!([
+        { "name": "Set up job", "conclusion": "success", "number": 1 },
+        { "name": "Prepare the compiler", "conclusion": "failure", "number": 2 },
+        { "name": "Time it", "conclusion": "skipped", "number": 3 },
+        { "name": "Upload", "conclusion": "failure", "number": 4 },
+    ]);
+    let read = |conclusion: &str, steps: Value| {
+        job(
+            &json!({ "id": 2, "name": "measure", "status": "completed", "conclusion": conclusion,
+            "completed_at": "2026-12-07T01:00:00Z", "steps": steps }),
+        )
+        .expect("a job")
+    };
+    assert_eq!(
+        read("failure", steps.clone()).failed_step.as_deref(),
+        Some("Prepare the compiler")
+    );
+    assert_eq!(read("failure", json!([])).failed_step, None);
+    let passed = json!([{ "name": "Set up job", "conclusion": "success", "number": 1 }]);
+    assert_eq!(read("success", passed).failed_step, None);
+}
+
 #[test]
 fn a_job_is_read_by_its_conclusion_and_one_that_did_not_run_is_skipped() {
     let job = |status: &str, conclusion: Option<&str>| {
@@ -1241,6 +1267,7 @@ async fn a_look_at_the_jobs_sends_the_tag_it_is_given_and_reads_githubs_304_as_u
         labels: labels.iter().map(|label| label.to_string()).collect(),
         runner: None,
         created: None,
+        failed_step: None,
         unsettled: None,
     };
     assert_eq!(

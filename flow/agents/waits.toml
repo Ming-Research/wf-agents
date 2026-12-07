@@ -159,7 +159,11 @@ no_halt = "the work has no halt {halt}"
 # that hold the turn, `{waiting}` the works whose measurements wait for it, `{behind}` the works whose runs wait in its gate
 # behind them, and `{runners}` as above; `beside_title` and `beside_text` where a job that is none of a measurement's
 # began on a machine only the engine dispatches to while the measurement held it, `{holding}` the measurements that hold
-# the turn, `{busy}` the runners busy with that job, and `{runners}` as above; `load_runners` where the engine listed
+# the turn, `{busy}` the runners busy with that job, and `{runners}` as above; `fault_title`, `fault_text` and
+# `fault_failure` where a step of a job of a measurement's workflow failed on a machine for several works, `{machine}`,
+# `{workflow}`, `{job}` and `{step}` where it failed, `{works}` how many works it failed for, `{measures}` the
+# measurements it is not run for on the machine, and `{failed}` each failed job said by `fault_failure`, joined by `; `,
+# which has `{work}`, `{measure}`, `{commit}` and `{run}`; `load_runners` where the engine listed
 # the machine's runners, `{busy}` of the `{online}` online ones busy, `{ago}` before, and `load_runners_unlisted` where
 # it has listed none.
 [observed]
@@ -184,6 +188,9 @@ hold_title = "Measurements hold the machine {machine}"
 hold_text = "Measurements have held the machine {machine}, or waited for the turn on it, without a break for {held}, past the line of {line} that the machine's earlier stretches draw. Holding it: {holding}. Waiting for the turn: {waiting}. Runs held back in its gate behind them: {behind}. {runners} The engine sees only the turns it gives measurements: a run on the machine that holds its gate with no turn of the engine's, as the nightly rebuild, shows nowhere here."
 beside_title = "A job began beside a measurement on the machine {machine}"
 beside_text = "While {holding} held the machine {machine}, the runners {busy} were busy with a job that is none of the measurement's run, though the engine dispatches every job there and holds the machine for the measurement alone, so that the measurement's readings may be disturbed. {runners} Look for what started it: a workflow with the label of the machine that the engine did not dispatch, or a runner given the label of a machine the installation names engine-only."
+fault_title = "A step failed on the machine {machine} for {works} works: {step}"
+fault_text = "On the machine {machine}, the job {job} of the workflow {workflow} failed at the step {step} for {works} different works, and no job of the workflow has passed there since for the measurements {measures}. The failed jobs: {failed}. The engine does not know why the step fails, and two commits that each fail to build there look the same as a fault of the machine, so read the commits. The measurements {measures} are not run on {machine} until this observation is taken in."
+fault_failure = "{work}'s {measure} at {commit}, run {run}"
 load_runners = "Its runners, as the engine listed them {ago} ago: {busy} of the {online} online ones were busy."
 load_runners_unlisted = "The engine has not listed its runners yet, so it cannot say how many are busy."
 

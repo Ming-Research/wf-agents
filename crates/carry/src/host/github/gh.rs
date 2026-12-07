@@ -1102,6 +1102,10 @@ fn job(job: &Value) -> Option<Check> {
             .filter(|name| !name.is_empty())
             .map(str::to_string),
         created: job["created_at"].as_str().and_then(millis),
+        failed_step: (job["steps"].as_array().into_iter().flatten())
+            .find(|step| step["conclusion"].as_str() == Some("failure"))
+            .and_then(|step| step["name"].as_str())
+            .map(str::to_string),
         unsettled: None,
     })
 }

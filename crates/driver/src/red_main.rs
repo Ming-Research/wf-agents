@@ -1069,6 +1069,7 @@ mod tests {
             machine: None,
             runner: None,
             created_at: None,
+            failed_step: None,
         }
     }
 

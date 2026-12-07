@@ -176,6 +176,20 @@ impl Storage for Unreadable {
         self.store.add_load_observation(new, at, machine, kind)
     }
 
+    fn add_machine_fault_observation(
+        &mut self,
+        new: &store::NewObservation,
+        at: work::Time,
+        key: &store::MachineFaultKey,
+        failed_at: u64,
+    ) -> Result<Option<u64>, store::Fault> {
+        self.store.add_machine_fault_observation(new, at, key, failed_at)
+    }
+
+    fn unhandled_machine_faults(&self) -> Result<Vec<(store::MachineFaultKey, u64)>, store::Fault> {
+        self.store.unhandled_machine_faults()
+    }
+
     fn machine_holds(&self) -> Result<Vec<store::MachineHold>, store::Fault> {
         self.store.machine_holds()
     }

@@ -14,6 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use driver::machine_fault::NotPlaced;
 use driver::red_main::{Known, RedCheck, RedTest};
 use driver::timed::Suites;
 use service::{Along, Hosting, Saying};
@@ -81,6 +82,9 @@ pub(crate) struct Stop {
     /// The machine the work's latest run of the project's CI ran on, where the work's build is kept unless it is
     /// GitHub's own, which keep none; none where the work has had no run, or where none was given.
     built_on: Option<String>,
+    /// The measurements that are refused a machine, by the step that failed there for several works: what a request
+    /// naming a measurement is placed by.
+    machine_faults: Vec<NotPlaced>,
 }
 
 /// Where what is carried out stands, as it says it, and what was said last of it.
@@ -118,6 +122,7 @@ impl Stop {
             known_on_main: Vec::new(),
             began: None,
             built_on: None,
+            machine_faults: Vec::new(),
         }
     }
 
@@ -196,6 +201,17 @@ impl Stop {
     /// own.
     pub(crate) fn built_on(&self) -> Option<&str> {
         self.built_on.as_deref()
+    }
+
+    /// The stop, which gives the host the measurements that are refused a machine.
+    pub(crate) fn machine_faults(mut self, machine_faults: Vec<NotPlaced>) -> Stop {
+        self.machine_faults = machine_faults;
+        self
+    }
+
+    /// The measurements that are refused a machine, by the step that failed there for several works.
+    pub(crate) fn refused_machines(&self) -> &[NotPlaced] {
+        &self.machine_faults
     }
 
     /// The stop, which gives the host the tests that are red on the main of the work's project.

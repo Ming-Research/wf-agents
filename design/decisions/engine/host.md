@@ -68,7 +68,7 @@ A measurement on a machine the installation names engine-only closes it and wait
 - rejected: an agent proposed closing and emptying every machine and watching for a job beside the measurement, with no setting; the owner rejected it, because on the 14900K, where other jobs run too, each measurement would hold back fast requests and report gated runners as jobs beside it.
 
 ### decision the-engine-places-each-run-on-a-machine-its-workflow-may-run-on
-The engine places each fast, full and measurement run on a declared machine: the work's build machine, never GitHub's own, if it has an idle runner, else the first declared with one, else the build's.
+The engine places a run on a declared machine: the work's build machine, never GitHub's own, if idle, else the first declared with an idle runner, else the build's; no measurement where a step fails.
 - rejected: an agent proposed one label that every machine's runners share, GitHub giving each job to any idle runner; the owner rejected it, because GitHub does not prefer the machine where the work's build is, and the engine could not know what runs on each machine.
 - rejected: an agent proposed the fast workflow on the 14900K, then the NUC where the 14900K has no idle runner; the owner rejected it, because a wait of 2 s at the median costs less than twice the run time and a first build from nothing (data: `research/nuc-fast-check-measured.md`).
 
@@ -99,6 +99,12 @@ The engine judges a CI machine's load from its own waits, jobs and turns, on no 
 - rejected: an agent proposed also listing every run of the repository and reading their jobs, to put other pull requests and workflows on runs and jobs; the owner rejected it, because it costs about 400 requests an hour at the busiest (over 8% of 5,000) and reads other projects' repositories.
 - replaced: A history of 19 values met over any span was on main; the owner changed it, because 220 waits from 38 readings fell within 4 separate hours, so the count said little of how many occasions drew the line (data: `research/ci-queue-wait-measured.md`).
 - replaced: The history of every job's wait on the machine was on main; the owner changed it, because 95.8% of 927 jobs waited 1 s to 2 s, so the line stood at 2 s and 11 runs in one day were said that were no fault (data: `research/queue-wait-per-hour-measured.md`).
+
+### decision a-step-failing-for-several-works-on-a-machine-is-said-once-and-refused
+The engine says once, in an observation, a step of a job that failed on a machine for two works, and keeps the measurements that failed there from that machine until the observation is handled.
+- rejected: an agent proposed saying it once and running the measurements as before, with a line in the failed result; the owner rejected it, because every request would still run in vain for seconds to minutes and each work would still ask the owner once.
+- rejected: an agent proposed checking, as the engine starts, the tools the project declares by a probe job on each measurement machine; the owner rejected it, because the list and the prepare step would be kept twice and drift, it finds only what the list holds, and each start sends one more job.
+- rejected: an agent proposed telling a fault by the measurement's name, the same measurement failing at the same step for two works; the owner rejected it, because one machine fault would be said once for each name and each would need two works to fail first, so the records may reach none.
 
 ### decision the-engine-makes-the-commit-that-lands-on-main
 On GitHub the engine makes the commit a merge lands, by the installation's identity with the tree the check judged, and pushes it to main, never forced; only main settles the merge request.

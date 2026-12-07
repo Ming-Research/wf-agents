@@ -3,8 +3,8 @@
 //! with a reason, taken in by an item or deleted.
 
 use store::{
-    FromRound, ItemNumber, NewObservation, NotMade, Observation, ObservationChange, Observations, Refusal, Selection,
-    TagCount,
+    FromRound, ItemNumber, MachineFaultKey, NewObservation, NotMade, Observation, ObservationChange, Observations,
+    Refusal, Selection, TagCount,
 };
 use work::Said;
 
@@ -1211,4 +1211,93 @@ fn a_list_gives_what_taking_the_observations_of_all_by_hand_gives_for_every_sele
         }
     }
     assert_eq!(tried, 2 * 3 * 3 * 2 * 3);
+}
+
+// Reference: the schema's own words (db/schema.sql, `reported_machine_faults`): the engine adds no second observation of
+// a machine, workflow, job and step while the latest of them is not handled; and the decision's: once it is handled,
+// another is added only for a failure after it was handled, a failure created while the first stood being one that the
+// handling answered. Handled is deleted, as the observations' own change says. A fault of another step is a key of its
+// own. Fails where it is said twice while unhandled, where a handled one is followed at once by another for a failure
+// that was created before the handling, where a newer failure after the handling is not said, or where the unhandled
+// faults list a handled one.
+#[test]
+fn a_machine_fault_is_said_once_while_it_stands_unhandled_and_again_only_for_a_failure_after_it_was_handled() {
+    let (db, mut store, _) = with_an_item();
+    let observations = Observations::open(&db.path).expect("the observations open");
+    let key = |step: &str| MachineFaultKey {
+        machine: "nuc".to_string(),
+        workflow: "measure.yml".to_string(),
+        job: "measure".to_string(),
+        step: step.to_string(),
+    };
+    let fault = adding("The step failed for two works.");
+    assert_eq!(store.unhandled_machine_faults(), Ok(Vec::new()));
+    // Said at time 10_000, for a failure created at 9_000.
+    assert_eq!(
+        store.add_machine_fault_observation(&fault, Time(10_000), &key("Prepare"), 9_000),
+        Ok(Some(1))
+    );
+    // The same step, unhandled, is not said again, a newer failure or not; another step is a key of its own.
+    assert_eq!(
+        store.add_machine_fault_observation(&fault, Time(11_000), &key("Prepare"), 10_500),
+        Ok(None)
+    );
+    assert_eq!(
+        store.add_machine_fault_observation(&fault, Time(11_000), &key("Link"), 10_500),
+        Ok(Some(2))
+    );
+    assert_eq!(
+        store.unhandled_machine_faults(),
+        Ok(vec![(key("Link"), 2), (key("Prepare"), 1)])
+    );
+    // Handled, the first lists no more; with no failure after it was handled, nothing is said again: not one created
+    // before it was said, nor one created while it stood (the job a measurement of another name ran meanwhile), nor one
+    // created at the very time it was handled; one created after it was handled is said, as a new observation.
+    assert_eq!(
+        observations.change("Handled.", &[(1, ObservationChange::Deleted)], Time(12_000)),
+        Ok(Ok(vec![true]))
+    );
+    assert_eq!(store.unhandled_machine_faults(), Ok(vec![(key("Link"), 2)]));
+    for failed_at in [9_500, 10_000, 11_500, 12_000] {
+        assert_eq!(
+            store.add_machine_fault_observation(&fault, Time(13_000), &key("Prepare"), failed_at),
+            Ok(None),
+            "a failure created at {failed_at}"
+        );
+    }
+    assert_eq!(
+        store.add_machine_fault_observation(&fault, Time(13_000), &key("Prepare"), 12_500),
+        Ok(Some(3))
+    );
+    assert_eq!(
+        store.unhandled_machine_faults(),
+        Ok(vec![(key("Link"), 2), (key("Prepare"), 3)])
+    );
+    // The engine's own observations list them, though they name no work.
+    let numbers: Vec<u64> = (store.engine_observations().expect("read").iter())
+        .map(|o| o.number)
+        .collect();
+    assert_eq!(numbers, [3, 2]);
+
+    // Taken in by an item is handled too, from the time of the taking in: a failure created before it is the same as one
+    // created while the observation stood, and one after it is said.
+    assert_eq!(
+        observations.change(
+            "Taken in.",
+            &[(2, ObservationChange::TakenIn(ItemNumber(1)))],
+            Time(14_000)
+        ),
+        Ok(Ok(vec![true]))
+    );
+    for failed_at in [10_500, 13_500, 14_000] {
+        assert_eq!(
+            store.add_machine_fault_observation(&fault, Time(15_000), &key("Link"), failed_at),
+            Ok(None),
+            "a failure created at {failed_at}"
+        );
+    }
+    assert_eq!(
+        store.add_machine_fault_observation(&fault, Time(15_000), &key("Link"), 14_500),
+        Ok(Some(4))
+    );
 }

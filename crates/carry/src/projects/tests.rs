@@ -155,6 +155,7 @@ fn call(item: Item) -> ToolCall {
         red_on_main: Vec::new(),
         red_checks_on_main: Vec::new(),
         built_on: None,
+        machine_faults: Vec::new(),
     }
 }
 

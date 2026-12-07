@@ -36,6 +36,7 @@ fn job(name: String, machine: Option<&str>, queued_millis: u64, created_at: u64)
         machine: machine.map(str::to_string),
         runner: None,
         created_at: Some(created_at),
+        failed_step: None,
     }
 }
 

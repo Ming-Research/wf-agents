@@ -979,7 +979,7 @@ impl<A: Api> GitHub<A> {
         };
         let measure = match named.measure.is_empty() {
             true => Vec::new(),
-            false => match self.measurements(ci, &named.measure)? {
+            false => match self.measurements(ci, &named.measure, stop.refused_machines())? {
                 Ok(measure) => measure,
                 Err(refused) => return Ok(Some(self.says_which_reading(refused, &given)?)),
             },

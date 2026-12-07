@@ -195,6 +195,7 @@ async fn the_agents_run_says_how_long_its_jobs_and_tests_took_as_the_fast_workfl
                 machine: Some("github".to_string()),
                 runner: None,
                 created_at: None,
+                failed_step: None,
             }],
             tests: vec![
                 test("tools::tests::a", true, Some(120)),

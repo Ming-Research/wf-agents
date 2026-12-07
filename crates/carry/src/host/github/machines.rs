@@ -112,7 +112,8 @@ pub(crate) enum Why {
     First,
     /// None had an idle runner: the run queues on the machine of the work's build, or the first open.
     Queued,
-    /// It is the only machine declared.
+    /// It is the only machine the run may be placed on: the only one declared, or the one left of those declared where a
+    /// fault of a step keeps the measurement from the others.
     Only,
     /// A run asked for before the engine started again was on it already, which its title says.
     Found,
