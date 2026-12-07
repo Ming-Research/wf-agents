@@ -1,3 +1,8 @@
 # Written only by P2, as the draft the owner said to follow, followed by the owner's answer that made it the policy.
 what = "The policy the items are kept by: what goes first and what can wait for now, each with its reason, in at most fifty lines."
 shown = true
+
+# What the owner's page says of P2's run that made the draft the owner followed the policy, among what the architect
+# did. It is drawn as no big thing: the big thing is the draft the owner followed, drawn so where it was proposed.
+[page.written]
+words = "Put the new policy in force"

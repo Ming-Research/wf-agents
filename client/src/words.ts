@@ -228,6 +228,10 @@ export function faultWords(fault: Fault): string {
       return `${w.block} is given as the entries new to the cell, of which a run is told of the earliest so many, so the cell must watch it, not write it, and no version of it may reach a round under way.`;
     case 'linesNotChecked':
       return `${w.block} says the most lines a version holds, but no return is held to it: it is a choice, has a shape of its own, or no agent's cell writes it.`;
+    case 'pageWordsEmpty':
+      return `${w.block} gives words the owner's page says of it, but they are empty.`;
+    case 'writtenByNoCell':
+      return `${w.block} gives the words the owner's page says a run's write of it in, but no cell writes it, so no run's write would show them.`;
     case 'notQuestions':
       return `${w.block} is given as its open and newly answered questions, but is no cell's questions.`;
     case 'cannotBeAskedIn':

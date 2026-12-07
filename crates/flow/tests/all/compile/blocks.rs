@@ -1,7 +1,7 @@
 //! The blocks: each is declared, each a cell reads has a writer, each a cell writes has a reader, and a choice has
 //! values.
 
-use flow::{FaultKind::*, Has};
+use flow::{BlockPage, FaultKind::*, Has, Outline, PageWritten};
 
 use crate::support::{at, compiled, edit, faults, faults_with, has, set, unreadable, valid};
 
@@ -54,6 +54,56 @@ fn a_text_says_the_most_lines_a_version_holds_and_a_choice_is_refused_it() {
     let none = set(valid(), "blocks/design.toml", "most_lines = 0\n");
     let message = unreadable(&none, "blocks/design.toml");
     assert!(message.contains("nonzero"), "{message}");
+}
+
+// A block's file may give the words the owner's page says a run's write of it in, and whether that write is big
+// (`[page.written]`), so that the page names no block: the block is compiled with them, and the outline of its version
+// keeps them, so that a work is drawn in the words of the version it is on. Empty words are refused, as the page would
+// say nothing; so are words of a block no cell writes, the owner's comments here, which no run's write would show; and
+// `big` with no words does not read. Fails where the words are lost on the way to the outline, or words the page cannot
+// show compile.
+#[test]
+fn a_block_gives_the_words_the_page_says_a_runs_write_of_it_in() {
+    let source = set(
+        valid(),
+        "blocks/design.toml",
+        "[page.written]\nwords = \"Designed it\"\nbig = true\n",
+    );
+    let compiled = compiled(&source);
+    let written = PageWritten {
+        words: "Designed it".to_string(),
+        big: true,
+    };
+    assert_eq!(compiled.blocks[&"design".into()].page.written, Some(written.clone()));
+    assert_eq!(compiled.blocks[&"plan".into()].page, BlockPage::default());
+    let outline = Outline::of(&compiled);
+    assert_eq!(outline.page[&"design".into()].written, Some(written));
+    assert!(
+        !outline.page.contains_key(&"plan".into()),
+        "a block that says nothing is kept"
+    );
+    assert_eq!(
+        Outline::from_json(&outline.to_json()).as_ref(),
+        Ok(&outline),
+        "the words are not kept as written"
+    );
+    let empty = set(valid(), "blocks/design.toml", "[page.written]\nwords = \" \"\n");
+    let what = PageWordsEmpty {
+        block: "design".to_string(),
+    };
+    assert_eq!(faults(&empty), [at("blocks/design.toml", "page.written.words", what)]);
+    let owners = set(
+        valid(),
+        "blocks/comments.toml",
+        "from = \"owner\"\n\n[page.written]\nwords = \"Commented\"\n",
+    );
+    let what = WrittenByNoCell {
+        block: "comments".to_string(),
+    };
+    assert_eq!(faults(&owners), [at("blocks/comments.toml", "page.written", what)]);
+    let bare = set(valid(), "blocks/design.toml", "[page.written]\nbig = true\n");
+    let message = unreadable(&bare, "blocks/design.toml");
+    assert!(message.contains("words"), "{message}");
 }
 
 // A block whose lines name entries of the design tree says so in its file (`names_tree_entries`), and is compiled so.

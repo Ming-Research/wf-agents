@@ -1,2 +1,7 @@
 # Written by L1 and K1, each time anew, and read by P1, which drafts from it: so neither writer is given it.
 what = "What of the policy should change, and why: where the policy does not say what goes first or what can wait, or the items go against it."
+
+# What the owner's page says of a run that asked for a change of the policy, among what the architect did. It is no big
+# thing by itself: the draft it leads to is.
+[page.written]
+words = "Asked for a change of the policy"

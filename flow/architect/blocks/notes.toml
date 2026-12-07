@@ -5,3 +5,7 @@ shown = true
 # Read at every round of the architect's line, for as long as the project runs, so they may not grow with it
 # (principle what-grows-is-read-in-bounded-parts): a return that writes more lines is sent back, saying how many over.
 most_lines = 20
+
+# What the owner's page says of a run that rewrote the notes, among what the architect did.
+[page.written]
+words = "Rewrote its notes"
