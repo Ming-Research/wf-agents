@@ -20,17 +20,19 @@
 //! whose latest version has no remark of the architect's. Neither is the owner's to end, and the page counts neither. Two things are said once, as they come, and never again: a work that ended, and a work
 //! that came to wait for items none of which is going on.
 //!
-//! Everything else stands until it is handled. Each thing is given at once where it came to stand since the read the
-//! mark was given at, and everything that stands is given whole, most pressing first, at the first request and again
-//! each time [`Times::again`] has passed since it was last given whole, until it is gone. Each line says since when it
-//! has stood: a thing that stands once some time has passed, as a turn held too long, came to stand when that time had
-//! passed, and says since when what it is about began.
+//! Everything else stands until it is handled. A thing is given when the mark does not hold its fingerprint: a hash of
+//! what the architect acts on in it ([`Line::fingerprint`]), so that a thing is given once as it comes, again where
+//! what it says changed, and again where it went away, an answer was made without it, and it came back; and never again
+//! for the passing of time or for the engine's own progress in it. The mark holds the fingerprint of each thing that
+//! stood at the read it was given at. With no mark, everything that stands is given, most pressing first. Each line
+//! says since when it has stood: a thing that stands once some time has passed, as a turn held too long, came to stand
+//! when that time had passed, and says since when what it is about began.
 //!
-//! `since` is the mark the last answer gave; with none, what stands is given whole, the works that ended being taken as
+//! `since` is the mark the last answer gave; with none, what stands is given, the works that ended being taken as
 //! read. `wait` is how many seconds at most the request is held open while there is nothing: it is answered as soon as
-//! there is something, which may be what stands coming due again, or with no line and the mark to give next time once
-//! that time has passed; with none, it is answered at once. While it is held, what the engine holds is read again each
-//! time something happens, and at each time something comes to stand by time alone.
+//! there is something, or, with no line and the mark to give next time, once that time has passed; with none, it is
+//! answered at once. While it is held, what the engine holds is read again each time something happens, and at each
+//! time something comes to stand by time alone.
 //!
 //! An answer holds at most [`LINES`] lines: where more are due, it says how many it left out, and the next answer, to
 //! its mark, gives them at once.
@@ -76,8 +78,6 @@ pub const ROOT_NUMBERS: usize = 100;
 /// The times `wait` goes by, in milliseconds, as the installation's settings give them (`wait` in `install.toml`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Times {
-    /// How long after what stands was last given whole it is given whole again.
-    pub again: u64,
     /// How long a work's round or call may be under way while the work holds its project's turn to check and merge and
     /// others wait for it, before that is something to handle.
     pub turn: u64,
@@ -87,12 +87,11 @@ pub struct Times {
     pub machine: u64,
 }
 
-/// What needs the planner: what came since the mark, or what stands, given whole.
+/// What needs the planner: what the mark has not seen, or, with no mark, what stands.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Attention {
-    /// Whether the answer gives what stands whole, as it does with no mark and each time [`Times::again`] has passed,
-    /// besides what came since the mark.
+    /// Whether the request had no mark, so that the answer gives everything that stands.
     pub whole: bool,
     /// At most [`LINES`] of them: what stands, most pressing first, then the works that ended and those that came to
     /// wait for items none of which is going on, oldest first.
@@ -101,8 +100,6 @@ pub struct Attention {
     pub left_out: usize,
     /// The mark to give next time.
     pub mark: String,
-    /// How long after it was given whole what stands is given whole again, in milliseconds.
-    pub again: u64,
 }
 
 /// Something for the planner, and since when it stands, in milliseconds since the start of 1970.
@@ -323,19 +320,18 @@ impl Stuck {
     }
 }
 
-/// A place in what was given: the time of the read an answer was made from, what came to stand after which is new to
-/// the next answer; when what stands is next given whole; where an answer giving what stands whole was cut, how many of
-/// it, from the most pressing, were given, so that the next gives the rest, else nought; where an answer was cut before
-/// a work that ended or came to be idle, that one, by when it did and its number, else none, the next giving those
-/// after the read; and the things given that came to stand in the very millisecond of the read, by their keys
-/// ([`Line::key`]), which are not new to the next answer though what comes in that millisecond after the read is.
-/// Written as those numbers joined by dots, the two of the work only where there is one, then each key as eight hex
-/// digits after a dash: `1800000000000.1800000300000.0`, `1800000000000.1800000000000.20.1799999000000.7-0f3a29c1`.
+/// A place in what was given: the time of the read an answer was made from, what came to be told once after which is
+/// new to the next answer; where an answer was cut before a work that ended or came to be idle, that one, by when it
+/// did and its number, else none, the next giving those after the read; and the fingerprints ([`Line::fingerprint`])
+/// of what stood at the read and was given then or before, which the next answer does not give again, and of the works
+/// that ended given in the very millisecond of the read, which are not new to the next answer though what comes in
+/// that millisecond after the read is.
+/// Written as the letter m and the time of the read, the two numbers of the work only where there is one, joined by
+/// dots, then each fingerprint as eight hex digits after a dash: `m1800000000000`,
+/// `m1800000000000.1799999000000.7-0f3a29c1-7c01b2e4`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mark {
     read: Time,
-    due: Time,
-    from: usize,
     told: Option<(Time, u64)>,
     seen: Vec<u32>,
 }
@@ -349,15 +345,16 @@ impl Mark {
     pub fn read(text: &str) -> Result<Mark, Unreadable> {
         let unreadable = || {
             Unreadable(format!(
-                "{text:?} is not a mark: a mark is three or five numbers joined by dots, then any keys of eight hex \
-                 digits each after a dash, such as 1800000000000.1800000300000.0"
+                "{text:?} is not a mark: a mark is the letter m, then one number or three numbers joined by dots, then \
+                 any keys of eight hex digits each after a dash, such as m1800000000000-0f3a29c1"
             ))
         };
         let mut pieces = text.trim().split('-');
         // default: `Mark::read` takes the first piece of a split, which always exists, and an empty or odd piece is
         // refused as `Unreadable` (the `_` arm refuses too).
         let numbers = pieces.next().unwrap_or_default();
-        let seen = pieces
+        let numbers = numbers.strip_prefix('m').ok_or_else(unreadable)?;
+        let mut seen = pieces
             .map(
                 |key| match key.len() == 8 && key.bytes().all(|b| b.is_ascii_hexdigit()) {
                     true => u32::from_str_radix(key, 16).map_err(|_| unreadable()),
@@ -365,6 +362,8 @@ impl Mark {
                 },
             )
             .collect::<Result<Vec<u32>, Unreadable>>()?;
+        seen.sort_unstable();
+        seen.dedup();
         let parts = (numbers.split('.'))
             .map(|part| {
                 if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
@@ -373,19 +372,14 @@ impl Mark {
                 part.parse::<u64>().map_err(|_| unreadable())
             })
             .collect::<Result<Vec<u64>, Unreadable>>()?;
-        let from = |n: u64| usize::try_from(n).map_err(|_| unreadable());
         match parts[..] {
-            [read, due, n] => Ok(Mark {
+            [read] => Ok(Mark {
                 read: Time(read),
-                due: Time(due),
-                from: from(n)?,
                 told: None,
                 seen,
             }),
-            [read, due, n, at, work] => Ok(Mark {
+            [read, at, work] => Ok(Mark {
                 read: Time(read),
-                due: Time(due),
-                from: from(n)?,
                 told: Some((Time(at), work)),
                 seen,
             }),
@@ -393,25 +387,27 @@ impl Mark {
         }
     }
 
-    /// Whether the thing is new to the answer to this mark: it came to stand after the read, or in its very millisecond
-    /// and was not given then.
-    fn gives_new(&self, thing: &Thing) -> bool {
-        thing.came > self.read || (thing.came == self.read && !self.seen.contains(&thing.line.key()))
+    /// Whether the mark holds the fingerprint of a thing that stands.
+    fn has(&self, print: u32) -> bool {
+        self.seen.binary_search(&print).is_ok()
     }
 
     /// Whether the work that ended or came to be idle is new to the answer to this mark: from where an answer was cut
-    /// before such works, where one was, else as any thing is.
-    fn gives_told(&self, thing: &Thing) -> bool {
+    /// before such works, where one was, else as it came to be told after the read; in the millisecond of the read, or
+    /// of the cut, only where the mark does not hold that it was given then.
+    fn gives_told(&self, thing: &Told) -> bool {
         match self.told {
-            Some(from) => (thing.came, thing.work) >= from,
-            None => self.gives_new(thing),
+            Some(from) => {
+                (thing.came, thing.work) >= from && !(thing.came == from.0 && self.has(thing.line.fingerprint()))
+            }
+            None => thing.came > self.read || (thing.came == self.read && !self.has(thing.line.fingerprint())),
         }
     }
 }
 
 impl std::fmt::Display for Mark {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}.{}.{}", self.read.0, self.due.0, self.from)?;
+        write!(f, "m{}", self.read.0)?;
         if let Some((at, work)) = self.told {
             write!(f, ".{}.{work}", at.0)?;
         }
@@ -422,21 +418,71 @@ impl std::fmt::Display for Mark {
     }
 }
 
-/// One thing for the planner, as an answer chooses among them: its line; how pressing it is, the least the most; when
-/// it came to stand, which says whether it is new to a mark; whether it is told once as it comes, and given whole with
-/// nothing else; and the work it is of, which orders things alike.
+/// One thing that stands for the planner, as an answer chooses among them: its line; how pressing it is, the least the
+/// most; and the work it is of, which orders things alike.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Thing {
     pub(crate) line: Line,
     pub(crate) rank: u8,
-    pub(crate) came: Time,
-    pub(crate) once: bool,
     pub(crate) work: u64,
+}
+
+/// One thing told once, as it comes: its line, when it came to be told, and the work it is of. It is given with
+/// nothing else of the same kind, and never again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Told {
+    pub(crate) line: Line,
+    pub(crate) came: Time,
+    pub(crate) work: u64,
+}
+
+/// The FNV-1a hash of what is written to it, as 32 bits: of a line's identity ([`Line::key`]) and of what the architect
+/// acts on in it ([`Line::fingerprint`]).
+struct Hash(u64);
+
+impl Hash {
+    fn new() -> Hash {
+        Hash(0xcbf2_9ce4_8422_2325)
+    }
+
+    fn bytes(&mut self, bytes: impl IntoIterator<Item = u8>) -> &mut Hash {
+        self.0 = bytes.into_iter().fold(self.0, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+        self
+    }
+
+    fn num(&mut self, number: u64) -> &mut Hash {
+        self.bytes(number.to_le_bytes())
+    }
+
+    /// A text, by its length and its bytes, so that two texts written one after the other are not one text.
+    fn text(&mut self, text: &str) -> &mut Hash {
+        self.num(text.len() as u64).bytes(text.bytes())
+    }
+
+    /// A text, or the lack of it.
+    fn option(&mut self, text: Option<&str>) -> &mut Hash {
+        match text {
+            Some(text) => self.num(1).text(text),
+            None => self.num(0),
+        }
+    }
+
+    /// A value of a type that says what it is in its `Debug` text: a few words that name a kind and what tells it from
+    /// the others of its kind, as the type's definition holds them.
+    fn kind(&mut self, value: &impl std::fmt::Debug) -> &mut Hash {
+        self.text(&format!("{value:?}"))
+    }
+
+    fn finish(&self) -> u32 {
+        (self.0 ^ (self.0 >> 32)) as u32
+    }
 }
 
 impl Line {
     /// What tells this thing from every other that stands at once: its kind, its work, and the project or runner where
-    /// it names one, as 32 bits of their FNV-1a hash. A mark names by it what it gave in the millisecond of its read.
+    /// it names one, as 32 bits of their FNV-1a hash.
     pub fn key(&self) -> u32 {
         let joined: String;
         let (kind, work, name): (u8, u64, &str) = match self {
@@ -467,11 +513,130 @@ impl Line {
             // An observation is told from the work's others by its number, which the hash takes as the work's.
             Line::Observed { observation, .. } => (19, *observation, ""),
         };
-        let bytes = std::iter::once(kind).chain(work.to_le_bytes()).chain(name.bytes());
-        let hash = bytes.fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-        });
-        (hash ^ (hash >> 32)) as u32
+        Hash::new().bytes([kind]).num(work).bytes(name.bytes()).finish()
+    }
+
+    /// What tells this thing as it stands now from what it was: its identity ([`Line::key`]), since when it stands, and
+    /// what the architect acts on in it. What the engine's own progress changes while the thing stays what it is is
+    /// left out: how many checks of an outage were taken, when the next one is due and why a round failed, a work's
+    /// state and its words, a title, an address, and the works that wait for a thing that stands, which come and go
+    /// while it stands as it was. A new kind of line must say here what it takes.
+    pub fn fingerprint(&self) -> u32 {
+        let mut hash = Hash::new();
+        let hash = hash.num(u64::from(self.key())).num(self.since());
+        match self {
+            Line::Together {
+                by_owner, by_engine, ..
+            } => {
+                hash.num(*by_owner).num(*by_engine);
+            }
+            Line::Agents { outage, .. } => {
+                hash.kind(&outage.service).kind(&outage.failure).num(outage.work);
+            }
+            Line::MainRed {
+                project,
+                tests,
+                checks,
+                nightly,
+                ..
+            } => {
+                hash.text(project).num(tests.len() as u64);
+                for test in tests {
+                    hash.text(&test.unit).text(&test.name);
+                }
+                hash.num(checks.len() as u64);
+                for check in checks {
+                    hash.text(&check.name);
+                }
+                hash.num(nightly.len() as u64);
+                for red in nightly {
+                    hash.text(&red.workflow).text(&red.commit);
+                }
+            }
+            Line::NightlyUnknown {
+                project,
+                workflow,
+                reason,
+                ..
+            } => {
+                hash.text(project).text(workflow);
+                match reason {
+                    NightlyReason::NotRun { .. } => hash.num(0),
+                    NightlyReason::CadenceUnknown => hash.num(1),
+                    NightlyReason::Unreadable { held, .. } => hash.num(2).num(u64::from(*held)),
+                };
+            }
+            Line::Observed { observation, .. } => {
+                hash.num(*observation);
+            }
+            Line::Fault { .. }
+            | Line::Broken { .. }
+            | Line::Stalled { .. }
+            | Line::Unexplained { .. }
+            | Line::Ended { .. } => {}
+            Line::ForAPerson { waits, .. } => {
+                hash.num(waits.len() as u64);
+                for wait in waits {
+                    hash.text(&wait.key).kind(&wait.ends);
+                }
+            }
+            Line::Turn { project, holder, .. } => {
+                hash.option(project.as_deref()).num(holder.work);
+            }
+            Line::Queued { runner, .. } => {
+                hash.text(runner);
+            }
+            Line::Machine { machine, behind, .. } => {
+                hash.text(machine);
+                match behind {
+                    Some(of) => hash.num(1).num(of.work),
+                    None => hash.num(0),
+                };
+            }
+            Line::Ahead { questions, .. } => {
+                hash.num(questions.len() as u64);
+                for asked in questions {
+                    hash.text(&asked.name).num(asked.since);
+                }
+            }
+            Line::PauseOver { items, .. } => {
+                hash.num(items.len() as u64);
+                for item in items {
+                    hash.num(*item);
+                }
+            }
+            Line::Slots { slots, free, items, .. } => {
+                hash.num(*slots).num(*free).num(*items as u64);
+            }
+            Line::Roots {
+                items, more, others, ..
+            } => {
+                hash.num(items.len() as u64);
+                for root in items {
+                    hash.num(root.of.item).num(u64::from(root.ended)).num(root.since);
+                }
+                hash.num(*more).num(others.len() as u64);
+                for item in others {
+                    hash.num(*item);
+                }
+            }
+            Line::Idle { items, .. } => {
+                hash.num(items.len() as u64);
+                for idle in items {
+                    hash.num(idle.item).kind(&idle.why);
+                }
+            }
+            Line::Talk { messages, .. } => {
+                hash.num(*messages);
+            }
+            Line::Unremarked { questions, .. } => {
+                hash.num(questions.len() as u64);
+                for asked in questions {
+                    hash.text(&asked.name).num(asked.version).num(asked.since);
+                }
+            }
+        }
+        hash.finish()
     }
 
     /// Since when it stands.
@@ -505,71 +670,66 @@ impl Line {
 /// What an answer gives, and the mark to give next.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Given {
-    pub(crate) whole: bool,
     pub(crate) lines: Vec<Line>,
     pub(crate) left_out: usize,
     pub(crate) mark: Mark,
 }
 
-/// What of these things the answer to the mark gives at this time, what stands being given whole again this long after
-/// it was last given whole. With no mark, what stands, whole, and nothing that is told once: the works that ended are
-/// taken as read. With one, what is new to it, and what stands, whole, where it is due or an answer before was cut while
-/// giving it.
-pub(crate) fn answer(things: Vec<Thing>, mark: Option<&Mark>, now: Time, again: u64) -> Given {
-    let (mut stands, mut once): (Vec<Thing>, Vec<Thing>) = things.into_iter().partition(|thing| !thing.once);
-    stands.sort_by_key(|thing| (thing.rank, thing.line.since(), thing.work));
-    once.sort_by_key(|thing| (thing.came, thing.work));
-    let whole = mark.is_none_or(|mark| mark.from > 0 || now >= mark.due);
-    // default: no mark means "from the start", and a mark with no `told` pair is the pre-`told` mark format, so the
-    // defaults are the mark's meaning.
-    let from = mark.map_or(0, |mark| mark.from);
-    let due: Vec<(usize, &Thing)> = (stands.iter().enumerate())
-        .filter(|(at, thing)| (whole && *at >= from) || mark.is_some_and(|mark| mark.gives_new(thing)))
-        .collect();
-    let told: Vec<&Thing> = match mark {
+/// What of these things the answer to the mark gives at this time. With no mark, what stands, whole, and nothing that
+/// is told once: the works that ended are taken as read. With one, what stands and the mark does not hold the
+/// fingerprint of, and what is told once and came after it. The mark of the answer holds the fingerprint of each thing
+/// that stands, but those left out of a cut answer, which the next answer gives, and of each work told once that was
+/// given in the millisecond it came, while the cursor of a cut stands at that millisecond.
+pub(crate) fn answer(mut things: Vec<Thing>, mut all_told: Vec<Told>, mark: Option<&Mark>, now: Time) -> Given {
+    things.sort_by_key(|thing| (thing.rank, thing.line.since(), thing.work));
+    all_told.sort_by_key(|thing| (thing.came, thing.work));
+    let prints: Vec<u32> = things.iter().map(|thing| thing.line.fingerprint()).collect();
+    let seen = |print: u32| mark.is_some_and(|mark| mark.has(print));
+    let due: Vec<usize> = (0..things.len()).filter(|at| !seen(prints[*at])).collect();
+    let told: Vec<&Told> = match mark {
         None => Vec::new(),
-        Some(mark) => once.iter().filter(|thing| mark.gives_told(thing)).collect(),
+        Some(mark) => all_told.iter().filter(|thing| mark.gives_told(thing)).collect(),
     };
     let given = due.len().min(LINES);
     let room = LINES - given;
     let told_given = told.len().min(room);
     let (left, told_left) = (due.len() - given, told.len() - told_given);
-    let (due_next, from_next) = match (whole, left > 0) {
-        // The rest of what stands comes at once, from after the last given.
-        (true, true) => (now, due[given - 1].0.max(from) + 1),
-        (true, false) => (Time(now.0.saturating_add(again)), 0),
-        // What came is more than an answer holds: what stands comes whole at once, which holds it.
-        (false, true) => (now, 0),
-        // default: no mark means "from the start", and a mark with no `told` pair is the pre-`told` mark format, so the
-        // defaults are the mark's meaning.
-        (false, false) => (mark.map_or(now, |mark| mark.due), 0),
-    };
     let told_next = (told_left > 0).then(|| match told_given {
         // default: no mark means "from the start", and a mark with no `told` pair is the pre-`told` mark format, so the
         // defaults are the mark's meaning.
         0 => mark.map_or((now, 0), |mark| mark.told.unwrap_or((mark.read, 0))),
         n => (told[n - 1].came, told[n - 1].work + 1),
     });
-    let given: Vec<&Thing> = (due.iter().take(given).map(|(_, thing)| *thing))
-        .chain(told.iter().take(told_given).copied())
+    let mut keep: Vec<u32> = (0..things.len())
+        .filter(|at| seen(prints[*at]) || due[..given].contains(at))
+        .map(|at| prints[at])
         .collect();
-    let mut seen: Vec<u32> = (given.iter())
-        .filter(|thing| thing.came == now)
-        .map(|thing| thing.line.key())
+    keep.extend(
+        (told.iter().take(told_given))
+            .filter(|thing| thing.came == now)
+            .map(|thing| thing.line.fingerprint()),
+    );
+    // The cursor of a cut stands where it was or after the works given; a work given in the millisecond of the cursor,
+    // which the cursor does not order before it, is held by the mark so that no later answer gives it again.
+    if let (Some((at, _)), Some(mark)) = (told_next, mark) {
+        keep.extend(
+            (all_told.iter())
+                .filter(|thing| thing.came == at && mark.has(thing.line.fingerprint()))
+                .map(|thing| thing.line.fingerprint()),
+        );
+    }
+    keep.sort_unstable();
+    keep.dedup();
+    let lines = (due.iter().take(given).map(|at| things[*at].line.clone()))
+        .chain(told.iter().take(told_given).map(|thing| thing.line.clone()))
         .collect();
-    seen.sort_unstable();
-    seen.dedup();
-    let lines = given.iter().map(|thing| thing.line.clone()).collect();
     Given {
-        whole,
         lines,
         left_out: left + told_left,
         mark: Mark {
             read: now,
-            due: due_next,
-            from: from_next,
             told: told_next,
-            seen,
+            seen: keep,
         },
     }
 }
@@ -578,6 +738,7 @@ pub(crate) fn answer(things: Vec<Thing>, mark: Option<&Mark>, now: Time, again: 
 /// the first time after it at which one comes to stand by time alone, where one will.
 pub(crate) struct Gathered {
     pub(crate) things: Vec<Thing>,
+    pub(crate) told: Vec<Told>,
     pub(crate) next: Option<Time>,
 }
 
@@ -608,16 +769,11 @@ pub(crate) fn gather(
     let at_once = driver.at_once();
     let outages = Outages::of(&at_once);
     let mut things = Vec::new();
+    let mut told = Vec::new();
     // Since when each work has waited on the owner, and when each work that ended did, as the records read them.
     let mut owner_since: BTreeMap<u64, Time> = BTreeMap::new();
     let mut ended: BTreeMap<u64, Time> = BTreeMap::new();
-    let thing = |line: Line, rank: u8, came: Time, work: u64| Thing {
-        line,
-        rank,
-        came,
-        once: false,
-        work,
-    };
+    let thing = |line: Line, rank: u8, work: u64| Thing { line, rank, work };
     for heeded in heeds {
         let since = heeded.since;
         match heeded.heed {
@@ -628,7 +784,6 @@ pub(crate) fn gather(
                     by_engine: by_engine as u64,
                 },
                 0,
-                since,
                 0,
             )),
             Heed::Agents { outage } => {
@@ -643,7 +798,6 @@ pub(crate) fn gather(
                         mend,
                     },
                     0,
-                    since,
                     outage.work.0,
                 ));
             }
@@ -653,7 +807,6 @@ pub(crate) fn gather(
                 checks,
                 works,
                 nightly,
-                came,
             } => {
                 let works = (works.iter())
                     .map(|work| item_of(&by_work, work.0).map(of_item))
@@ -670,9 +823,6 @@ pub(crate) fn gather(
                             .collect(),
                     },
                     0,
-                    // A nightly run ends before the engine reads it, and a nightly failure may join a red that stood:
-                    // what is new to a request held open is when the red last came to be news, not since when it is red.
-                    came,
                     0,
                 ));
             }
@@ -689,7 +839,6 @@ pub(crate) fn gather(
                         reason: NightlyReason::of(&reason),
                     },
                     0,
-                    since,
                     0,
                 ));
             }
@@ -710,7 +859,7 @@ pub(crate) fn gather(
                 };
                 // default: an observation of no work has no work number to order by, and comes before those of a work that
                 // came at the same time.
-                things.push(thing(line, 2, since, work.map_or(0, |work| work.0)));
+                things.push(thing(line, 2, work.map_or(0, |work| work.0)));
             }
             Heed::Fault { work } => {
                 let item = item_of(&by_work, work.0)?;
@@ -719,7 +868,7 @@ pub(crate) fn gather(
                     since: since.0,
                     now: item.work.now.clone(),
                 };
-                things.push(thing(line, 1, since, work.0));
+                things.push(thing(line, 1, work.0));
             }
             Heed::Stalled { work } => {
                 let item = item_of(&by_work, work.0)?;
@@ -728,7 +877,7 @@ pub(crate) fn gather(
                     since: since.0,
                     now: item.work.now.clone(),
                 };
-                things.push(thing(line, 1, since, work.0));
+                things.push(thing(line, 1, work.0));
             }
             Heed::ForAPerson { work } => {
                 owner_since.insert(work.0, since);
@@ -741,7 +890,7 @@ pub(crate) fn gather(
                     items: items.iter().map(|item| item.0).collect(),
                     now: item.work.now.clone(),
                 };
-                things.push(thing(line, 5, since, work.0));
+                things.push(thing(line, 5, work.0));
             }
             Heed::Idle { work, items } => {
                 let item = item_of(&by_work, work.0)?;
@@ -756,9 +905,10 @@ pub(crate) fn gather(
                         })
                         .collect(),
                 };
-                things.push(Thing {
-                    once: true,
-                    ..thing(line, 8, since, work.0)
+                told.push(Told {
+                    line,
+                    came: since,
+                    work: work.0,
                 });
             }
             Heed::Ended { work, .. } => {
@@ -769,9 +919,10 @@ pub(crate) fn gather(
                     since: since.0,
                     now: item.work.now.clone(),
                 };
-                things.push(Thing {
-                    once: true,
-                    ..thing(line, 8, since, work.0)
+                told.push(Told {
+                    line,
+                    came: since,
+                    work: work.0,
                 });
             }
         }
@@ -799,7 +950,7 @@ pub(crate) fn gather(
                 now: s.now.clone(),
                 waits: s.waits.clone(),
             };
-            things.push(thing(line, 2, since, work));
+            things.push(thing(line, 2, work));
         }
         if matches!(s.now, Now::Broken { .. }) {
             let line = Line::Broken {
@@ -807,39 +958,33 @@ pub(crate) fn gather(
                 since: last.0,
                 now: s.now.clone(),
             };
-            things.push(thing(line, 1, last, work));
+            things.push(thing(line, 1, work));
         }
         if !going {
             continue;
         }
         if s.ahead > 0 {
             let questions = ahead(driver, item)?;
-            if let (Some(oldest), Some(newest)) = (
-                questions.iter().map(|q| q.since).min(),
-                questions.iter().map(|q| q.since).max(),
-            ) {
+            if let Some(oldest) = questions.iter().map(|q| q.since).min() {
                 let line = Line::Ahead {
                     of: of_item(item),
                     since: oldest,
                     questions,
                 };
-                things.push(thing(line, 4, Time(newest), work));
+                things.push(thing(line, 4, work));
             }
         }
         // A work at fault takes no remark and no answer, and one whose state cannot be worked out has questions that
         // cannot be read: each has its own line.
         if !matches!(s.now, Now::Fault { .. } | Now::Broken { .. }) {
             let questions = unremarked(driver, item)?;
-            if let (Some(oldest), Some(newest)) = (
-                questions.iter().map(|q| q.since).min(),
-                questions.iter().map(|q| q.since).max(),
-            ) {
+            if let Some(oldest) = questions.iter().map(|q| q.since).min() {
                 let line = Line::Unremarked {
                     of: of_item(item),
                     since: oldest,
                     questions,
                 };
-                things.push(thing(line, 2, Time(newest), work));
+                things.push(thing(line, 2, work));
             }
         }
         if let Some(since) = unexplained(driver, work) {
@@ -848,7 +993,7 @@ pub(crate) fn gather(
                 since: since.0,
                 now: s.now.clone(),
             };
-            things.push(thing(line, 5, since, work));
+            things.push(thing(line, 5, work));
         }
         if let Now::Waits { on, .. } = &s.now {
             for waited in on {
@@ -869,7 +1014,7 @@ pub(crate) fn gather(
                 runner: runner.to_string(),
                 now: s.now.clone(),
             };
-            things.push(thing(line, 3, came, work));
+            things.push(thing(line, 3, work));
         }
         // A measurement's wait for its machine, as the page's own summary of the work has it.
         let calls = match &s.now {
@@ -899,7 +1044,7 @@ pub(crate) fn gather(
                 behind,
                 now: s.now.clone(),
             };
-            things.push(thing(line, 3, came, work));
+            things.push(thing(line, 3, work));
         }
     }
     // The items that stand at a root, in one line: no parent of their own project, and no deliverable, which stands at
@@ -919,11 +1064,11 @@ pub(crate) fn gather(
             since: root_since(item, &items, &ended).0,
         })
         .collect();
-    if let Some((since, line)) = roots_line(roots) {
-        things.push(thing(line, 7, since, 0));
+    if let Some(line) = roots_line(roots) {
+        things.push(thing(line, 7, 0));
     }
-    // What the owner said in an item's talk that the architect has not answered: it came when the newest of it was said,
-    // so that a message said while others stand unanswered is new to a mark that has seen them.
+    // What the owner said in an item's talk that the architect has not answered: a message said while others stand
+    // unanswered changes the count, so that the line is new to a mark that has seen them.
     for talk in talks {
         let Some(owner) = talk.owner else {
             continue;
@@ -939,7 +1084,7 @@ pub(crate) fn gather(
             since: owner.first.0,
             messages: owner.count,
         };
-        things.push(thing(line, 2, owner.last, item.work.number));
+        things.push(thing(line, 2, item.work.number));
     }
     for (holder, waiting) in turns {
         let held = item_of(&by_work, holder)?;
@@ -960,7 +1105,7 @@ pub(crate) fn gather(
             now: held.work.now.clone(),
             waiting: waiting.into_iter().map(|(of, _)| of).collect(),
         };
-        things.push(thing(line, 3, came, holder));
+        things.push(thing(line, 3, holder));
     }
     let slots = driver.slots();
     let free = slots.slots.saturating_sub(slots.taken);
@@ -969,17 +1114,17 @@ pub(crate) fn gather(
         let ready = (candidates.iter())
             .map(|item| ready_since(driver, *item, &by_item, &ended))
             .collect::<Result<Vec<Time>, Failed>>()?;
-        if let (Some(first), Some(last)) = (ready.iter().min(), ready.iter().max()) {
+        if let Some(first) = ready.iter().min() {
             let line = Line::Slots {
                 since: first.0,
                 slots: slots.slots as u64,
                 free: free as u64,
                 items: candidates.len(),
             };
-            things.push(thing(line, 6, *last, 0));
+            things.push(thing(line, 6, 0));
         }
     }
-    Ok(Gathered { things, next })
+    Ok(Gathered { things, told, next })
 }
 
 /// The item whose work is of this number.
@@ -1086,11 +1231,11 @@ fn under_way(now: &Now) -> Option<Time> {
     }
 }
 
-/// The line of the items that stand at a root, with the time it is as new as, or none where no item stands at one: the
+/// The line of the items that stand at a root, as new as the newest of them, or none where no item stands at one: the
 /// first [`ROOTS`] of them whole, those that have not ended first and then the newest to stand there (the lowest number
 /// first among those that came together), how many more there are, and the numbers of the first [`ROOT_NUMBERS`] of
 /// these, in that order.
-fn roots_line(mut roots: Vec<Rooted>) -> Option<(Time, Line)> {
+fn roots_line(mut roots: Vec<Rooted>) -> Option<Line> {
     if roots.is_empty() {
         return None;
     }
@@ -1101,13 +1246,12 @@ fn roots_line(mut roots: Vec<Rooted>) -> Option<(Time, Line)> {
         .map(|root| root.of.item)
         .collect();
     roots.truncate(ROOTS);
-    let line = Line::Roots {
+    Some(Line::Roots {
         since,
         items: roots,
         more,
         others,
-    };
-    Some((Time(since), line))
+    })
 }
 
 /// Since when the item has stood at a root: since it was added, or since the last item of its own project that depended
@@ -1209,6 +1353,8 @@ pub(crate) async fn attention(
     // Listened to before the works and the talks are read, so that nothing that happens between is missed: a message said
     // in a talk is an entry of its item's work, so its notice is the work's.
     let mut changes = handle.changes();
+    // Whether it asks with no mark, so that what it is answered with, however long it is held, is all that stands.
+    let whole = mark.is_none();
     loop {
         let standing = match talks.standing().await {
             Ok(standing) => standing,
@@ -1228,7 +1374,7 @@ pub(crate) async fn attention(
             }
             let gathered = gather(&cache, driver, now, &times, &standing)?;
             Ok((
-                answer(gathered.things, since.as_ref(), now, times.again),
+                answer(gathered.things, gathered.told, since.as_ref(), now),
                 gathered.next,
                 now,
             ))
@@ -1256,23 +1402,18 @@ pub(crate) async fn attention(
             Err(refusal) => return refused(&refusal),
         };
         let attention = Attention {
-            whole: given.whole,
+            whole,
             lines: given.lines,
             left_out: given.left_out,
             mark: given.mark.to_string(),
-            again: times.again,
         };
         let Some(until) = until.filter(|_| attention.lines.is_empty()) else {
             return Json(attention).into_response();
         };
-        // Nothing yet: read again from this answer's mark as something happens, as what stands comes due again, or as
-        // something comes to stand by time alone, until the time asked for.
+        // Nothing yet: read again from this answer's mark as something happens, or as something comes to stand by time
+        // alone, until the time asked for.
         let after = |at: Time| Instant::now() + Duration::from_millis(at.0.saturating_sub(now.0));
-        let wake = [Some(given.mark.due), next]
-            .into_iter()
-            .flatten()
-            .map(after)
-            .fold(until, Instant::min);
+        let wake = next.into_iter().map(after).fold(until, Instant::min);
         mark = Some(given.mark);
         match woken(&mut changes, wake).await {
             Woken::TimedOut if wake >= until => return Json(attention).into_response(),
@@ -1312,6 +1453,7 @@ async fn woken(changes: &mut broadcast::Receiver<Changed>, until: Instant) -> Wo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::works::{Checked, Ends, Failure, Found, Service, Until};
 
     fn said(going: bool, works: Vec<WorkNumber>, items: bool) -> Changed {
         Changed {
@@ -1325,29 +1467,37 @@ mod tests {
         }
     }
 
-    /// A thing that stands, of this rank, of this work, since and come at this time: a line of its work's own, one the
-    /// owner may answer questions of ahead, so that each work's line has a key of its own.
+    /// A thing that stands, of this rank, of this work and since this time: a line of its work's own, one the owner may
+    /// answer questions of ahead, so that each work's line has a key of its own.
     fn stands(rank: u8, work: u64, since: u64) -> Thing {
         Thing {
-            line: Line::Ahead {
-                of: Of {
-                    work,
-                    item: work,
-                    title: format!("item {work}"),
-                },
-                since,
-                questions: Vec::new(),
-            },
+            line: ahead(work, since, &[]),
             rank,
-            came: Time(since),
-            once: false,
             work,
         }
     }
 
+    /// The line of the questions of this work the owner may answer ahead, by name, each asked at this time.
+    fn ahead(work: u64, since: u64, names: &[&str]) -> Line {
+        Line::Ahead {
+            of: Of {
+                work,
+                item: work,
+                title: format!("item {work}"),
+            },
+            since,
+            questions: (names.iter())
+                .map(|name| Asked {
+                    name: name.to_string(),
+                    since,
+                })
+                .collect(),
+        }
+    }
+
     /// A work that ended at this time.
-    fn ended(work: u64, since: u64) -> Thing {
-        Thing {
+    fn ended(work: u64, since: u64) -> Told {
+        Told {
             line: Line::Ended {
                 of: Of {
                     work,
@@ -1357,9 +1507,7 @@ mod tests {
                 since,
                 now: Now::Merged { time: Some(9) },
             },
-            rank: 8,
             came: Time(since),
-            once: true,
             work,
         }
     }
@@ -1374,120 +1522,238 @@ mod tests {
             .collect()
     }
 
-    const AGAIN: u64 = 300_000;
-
-    // What stands is given whole with no mark, the works that ended being taken as read; from that answer's mark, it is
-    // given again only once the time set for it has passed, and not a millisecond before; what came to stand since the
-    // mark is given at once, and what ended is given once. Fails where what stands is given again before its time, not
-    // at it, or with what came; or where a work that ended is given twice. Milliseconds.
+    // What stands is given with no mark, the works that ended being taken as read; from that answer's mark, nothing that
+    // stood is given again, however long after, and what came to stand since the mark is given at once, and what ended
+    // once. Fails where what stood is given again for the time that has passed, or where a work that ended is given
+    // twice. Milliseconds.
     #[test]
-    fn what_stands_is_given_again_once_the_time_set_for_it_has_passed_and_not_before() {
+    fn what_stands_is_given_once_and_not_again_for_the_passing_of_time() {
         const FIRST: u64 = 1_000;
-        let standing = vec![stands(2, 5, 100), stands(7, 3, 50), ended(9, 90)];
-        let first = answer(standing.clone(), None, Time(FIRST), AGAIN);
-        assert!(first.whole);
+        let standing = vec![stands(2, 5, 100), stands(7, 3, 50)];
+        let first = answer(standing.clone(), vec![ended(9, 90)], None, Time(FIRST));
         assert_eq!(works(&first), [5, 3], "the more pressing first, and no work that ended");
-        assert_eq!(first.mark.due, Time(FIRST + AGAIN));
-        let early = answer(standing.clone(), Some(&first.mark), Time(FIRST + AGAIN - 3), AGAIN);
-        assert!(!early.whole);
-        assert_eq!(works(&early), Vec::<u64>::new(), "given again before its time");
-        let mut came = standing.clone();
-        came.push(stands(4, 6, FIRST + AGAIN - 2));
-        came.push(ended(7, FIRST + AGAIN - 2));
-        let new = answer(came.clone(), Some(&early.mark), Time(FIRST + AGAIN - 1), AGAIN);
-        assert!(!new.whole);
-        assert_eq!(works(&new), [6, 7], "what came, at once, and nothing that stood");
-        let due = answer(came.clone(), Some(&new.mark), Time(FIRST + AGAIN), AGAIN);
-        assert!(due.whole);
+        let later = Time(FIRST + 7 * 24 * 3_600_000);
+        let none = answer(standing.clone(), vec![ended(9, 90)], Some(&first.mark), later);
         assert_eq!(
-            works(&due),
-            [5, 6, 3],
-            "what stands, whole, at its time; what ended, not again"
+            works(&none),
+            Vec::<u64>::new(),
+            "what stood is given again, or a work that ended"
         );
-        assert_eq!(due.mark.due, Time(FIRST + 2 * AGAIN));
-        let after = answer(came, Some(&due.mark), Time(FIRST + AGAIN + 1), AGAIN);
+        let mut came = standing.clone();
+        came.push(stands(4, 6, later.0 + 2));
+        let told = vec![ended(9, 90), ended(7, later.0 + 2)];
+        let new = answer(came.clone(), told.clone(), Some(&none.mark), Time(later.0 + 3));
+        assert_eq!(works(&new), [6, 7], "what came, at once, and nothing that stood");
+        let after = answer(came, told, Some(&new.mark), Time(later.0 + 4));
         assert_eq!(works(&after), Vec::<u64>::new());
     }
 
-    // An answer holds at most `LINES` lines: where what stands is more, the next answer, at once, gives the rest, and
-    // then what stands comes due again only after the time set; where works that ended are more than the room left, the
-    // next answer gives those left out, each once, though they ended at the same time. Fails where a line is given
-    // twice or not at all across the answers. Milliseconds; `LINES` + 5 things are the least that cut both kinds.
+    // A thing that changed in what the architect acts on is given again, though it has stood since the same time, and
+    // one that went away, with an answer made while it was gone, and came back is given again; one that went away and
+    // came back with no answer between is not, since the mark never saw it gone. The line of the slots free is such a
+    // thing: it comes back with the time its candidates were ready, which is older than the mark, when a slot frees.
+    // Fails where only the time a thing came to stand makes it new. Milliseconds.
+    #[test]
+    fn a_thing_that_changed_or_went_away_and_came_back_is_given_again() {
+        let line = |things: Vec<Thing>, mark: Option<&Mark>, at: u64| answer(things, Vec::new(), mark, Time(at));
+        let one = |names: &[&str]| Thing {
+            line: ahead(5, 100, names),
+            rank: 4,
+            work: 5,
+        };
+        let first = line(vec![one(&["a"])], None, 1_000);
+        assert_eq!(first.lines.len(), 1);
+        let same = line(vec![one(&["a"])], Some(&first.mark), 2_000);
+        assert!(same.lines.is_empty());
+        let changed = line(vec![one(&["a", "b"])], Some(&same.mark), 3_000);
+        assert_eq!(works(&changed), [5], "a question came to stand beside the one given");
+        let gone = line(Vec::new(), Some(&changed.mark), 4_000);
+        assert!(gone.lines.is_empty());
+        let back = line(vec![one(&["a", "b"])], Some(&gone.mark), 5_000);
+        assert_eq!(
+            works(&back),
+            [5],
+            "it went away, an answer was made without it, and it came back"
+        );
+        let unseen = line(vec![one(&["a", "b"])], Some(&changed.mark), 6_000);
+        assert!(unseen.lines.is_empty(), "no answer was made without it");
+        // The free slots: the line stands from the time its candidates were ready, and has none while no slot is free.
+        let slots = |free: u64| Thing {
+            line: Line::Slots {
+                since: 100,
+                slots: 3,
+                free,
+                items: 2,
+            },
+            rank: 6,
+            work: 0,
+        };
+        let none = line(Vec::new(), None, 10_000);
+        let freed = line(vec![slots(1)], Some(&none.mark), 20_000);
+        assert_eq!(
+            freed.lines.len(),
+            1,
+            "a slot freed, though its candidates were ready long before"
+        );
+        let more = line(vec![slots(2)], Some(&freed.mark), 30_000);
+        assert_eq!(more.lines.len(), 1, "a second slot freed");
+        // Works paused together: a later batch changes the count and not the time of the earliest.
+        let together = |by_owner: u64| Thing {
+            line: Line::Together {
+                since: 100,
+                by_owner,
+                by_engine: 0,
+            },
+            rank: 0,
+            work: 0,
+        };
+        let batch = line(vec![together(2)], None, 40_000);
+        assert_eq!(batch.lines.len(), 1);
+        let later_batch = line(vec![together(5)], Some(&batch.mark), 50_000);
+        assert_eq!(later_batch.lines.len(), 1, "a second batch of works paused together");
+    }
+
+    // An answer holds at most `LINES` lines: where what stands is more, the next answer, at once, gives the rest and no
+    // more; where works that ended are more than the room left, the next answer gives those left out, each once, though
+    // they ended at the same time. Fails where a line is given twice or not at all across the answers. Milliseconds;
+    // `LINES` + 5 things are the least that cut both kinds.
     #[test]
     fn what_an_answer_cannot_hold_comes_in_the_next_each_once() {
         let mut things: Vec<Thing> = (1..=(LINES as u64 + 5)).map(|work| stands(5, work, 10)).collect();
-        let first = answer(things.clone(), None, Time(1_000), AGAIN);
+        let first = answer(things.clone(), Vec::new(), None, Time(1_000));
         assert_eq!(first.lines.len(), LINES);
         assert_eq!(first.left_out, 5);
-        let rest = answer(things.clone(), Some(&first.mark), Time(1_001), AGAIN);
-        assert!(rest.whole);
+        let rest = answer(things.clone(), Vec::new(), Some(&first.mark), Time(1_001));
         assert_eq!(works(&rest), (LINES as u64 + 1..=LINES as u64 + 5).collect::<Vec<_>>());
-        assert_eq!(rest.mark.due, Time(1_001 + AGAIN));
+        assert_eq!(rest.left_out, 0);
         assert_eq!(
-            works(&answer(things.clone(), Some(&rest.mark), Time(1_002), AGAIN)),
+            works(&answer(things.clone(), Vec::new(), Some(&rest.mark), Time(1_002))),
             Vec::<u64>::new()
         );
-        // Works that ended at one time, more than the room what stands leaves as it is given whole again.
+        // Works that ended at one time, more than the room what stands leaves.
         things.truncate(LINES - 2);
-        let marked = answer(things.clone(), None, Time(2_000), AGAIN).mark;
-        things.extend((100..105).map(|work| ended(work, 2_500)));
-        let at = 2_000 + AGAIN;
-        let cut = answer(things.clone(), Some(&marked), Time(at), AGAIN);
-        assert!(cut.whole);
+        let marked = answer(Vec::new(), Vec::new(), None, Time(2_000)).mark;
+        let told: Vec<Told> = (100..105).map(|work| ended(work, 2_500)).collect();
+        let cut = answer(things.clone(), told.clone(), Some(&marked), Time(3_000));
         assert_eq!(works(&cut)[LINES - 2..], [100, 101]);
         assert_eq!(cut.left_out, 3);
         let read = Mark::read(&cut.mark.to_string()).expect("the mark reads back");
         assert_eq!(read, cut.mark);
-        let next = answer(things.clone(), Some(&read), Time(at + 1), AGAIN);
+        let next = answer(things.clone(), told.clone(), Some(&read), Time(3_001));
         assert_eq!(works(&next), [102, 103, 104]);
         assert_eq!(
-            works(&answer(things, Some(&next.mark), Time(at + 2), AGAIN)),
+            works(&answer(things, told, Some(&next.mark), Time(3_002))),
             Vec::<u64>::new()
         );
     }
 
-    // A mark is written as three or five numbers joined by dots, then keys after dashes, and read back as it was
-    // written; any other text is no mark.
+    // A mark is written as the letter m and the time of the read, or that and the two numbers of a cut, then keys after
+    // dashes, and read back as it was written; a mark of the form before the letter, and any other text, is no mark.
     #[test]
     fn a_mark_is_written_and_read_back_and_other_text_is_refused() {
         for text in [
-            "1.2.0",
-            "1800000000000.1800000300000.20.1799999000000.7",
-            "1.2.0-0000002a-ffffffff",
+            "m1",
+            "m1800000000000",
+            "m1800000000000.1799999000000.7",
+            "m1-0000002a-ffffffff",
+            "m1.2.3-0000002a",
         ] {
             assert_eq!(Mark::read(text).expect("it reads").to_string(), text);
         }
         for text in [
             "",
+            "m",
             "7",
-            "1.2",
-            "1.2.3.4",
-            "1.2.x",
-            "1..2",
-            "-1.2.0",
-            "1.2.0.4.5.6",
-            "1,2,0",
-            "1.2.0-2a",
-            "1.2.0-0000002g",
-            "1.2.0-",
+            "1.2.0",
+            "1800000000000.1800000300000.20.1799999000000.7",
+            "1.2.0-0000002a-ffffffff",
+            "m1.2",
+            "m1.2.3.4",
+            "m1.2.x",
+            "m1..2",
+            "m-0000002a",
+            "m1.2.3.4.5",
+            "m1,2,3",
+            "m1-2a",
+            "m1-0000002g",
+            "m1-",
         ] {
             assert!(Mark::read(text).is_err(), "{text:?} was read as a mark");
         }
+        assert_eq!(
+            Mark::read("m1-ffffffff-0000002a-0000002a")
+                .expect("it reads")
+                .to_string(),
+            "m1-0000002a-ffffffff",
+            "the keys are a set, in order"
+        );
     }
 
-    // What came to stand in the very millisecond of a read and was given then is not new to the next answer, and what
+    // What came to be told in the very millisecond of a read and was given then is not new to the next answer, and what
     // came in that millisecond after the read is: neither is given twice, and nothing is lost. Fails where a thing is
     // given again for having come at the time of the read, or one that came after it in the same millisecond is not.
     #[test]
     fn what_came_in_the_millisecond_of_a_read_is_given_once_and_nothing_after_it_is_lost() {
-        let first = answer(vec![stands(5, 1, 1_000)], None, Time(1_000), AGAIN);
+        let first = answer(vec![stands(5, 1, 1_000)], vec![ended(3, 1_000)], None, Time(1_000));
         assert_eq!(works(&first), [1]);
-        assert_eq!(first.mark.seen, [first.lines[0].key()]);
-        let later = vec![stands(5, 1, 1_000), stands(5, 2, 1_000), ended(3, 1_000)];
-        let next = answer(later.clone(), Some(&first.mark), Time(1_001), AGAIN);
-        assert_eq!(works(&next), [2, 3], "what came after the read in its millisecond");
+        let first = answer(
+            vec![stands(5, 1, 1_000)],
+            vec![ended(3, 1_000)],
+            Some(&first.mark),
+            Time(1_000),
+        );
         assert_eq!(
-            works(&answer(later, Some(&next.mark), Time(1_002), AGAIN)),
+            works(&first),
+            [3],
+            "a work that ended in the millisecond of a read that gave what stands"
+        );
+        let later = vec![ended(3, 1_000), ended(4, 1_000)];
+        let next = answer(vec![stands(5, 1, 1_000)], later.clone(), Some(&first.mark), Time(1_001));
+        assert_eq!(works(&next), [4], "what came after the read in its millisecond");
+        assert_eq!(
+            works(&answer(vec![stands(5, 1, 1_000)], later, Some(&next.mark), Time(1_002))),
+            Vec::<u64>::new()
+        );
+    }
+
+    // A work that ended in the millisecond of a read and was given then stays given through the answers that cut before
+    // the works that ended, though the cursor of such a cut stands at that millisecond: where the cut gives none of the
+    // works that ended after the read, and where it gives some of them. Fails where that work is given a second time.
+    // Milliseconds; `LINES` + 5 things and two works that ended are the least that cut with none given, and `LINES` - 1
+    // things and three the least that cut with one.
+    #[test]
+    fn a_work_given_in_the_millisecond_of_a_read_is_not_given_again_through_a_cut_at_that_millisecond() {
+        let stand = |count: u64| -> Vec<Thing> { (1..=count).map(|work| stands(5, work, 10)).collect() };
+        let empty = answer(Vec::new(), Vec::new(), None, Time(500)).mark;
+        let read = answer(Vec::new(), vec![ended(100, 1_000)], Some(&empty), Time(1_000));
+        assert_eq!(works(&read), [100], "it ended after the read before, and is given");
+
+        // What stands fills the answer, so that the cut gives none of the works that ended after the read.
+        let many = stand(LINES as u64 + 5);
+        let told = vec![ended(100, 1_000), ended(101, 1_001)];
+        let full = answer(many.clone(), told.clone(), Some(&read.mark), Time(1_002));
+        assert_eq!((full.lines.len(), full.left_out), (LINES, 6));
+        let next = answer(many.clone(), told.clone(), Some(&full.mark), Time(1_003));
+        assert_eq!(
+            works(&next),
+            [21, 22, 23, 24, 25, 101],
+            "the work given at the read is not given again"
+        );
+        assert_eq!(
+            works(&answer(many, told.clone(), Some(&next.mark), Time(1_004))),
+            Vec::<u64>::new()
+        );
+
+        // The cut gives one of two works that ended in that millisecond after the read, and leaves the other.
+        let few = stand(LINES as u64 - 1);
+        let told = vec![ended(99, 1_000), ended(100, 1_000), ended(101, 1_000)];
+        let first = answer(few.clone(), told.clone(), Some(&read.mark), Time(1_002));
+        assert_eq!(works(&first)[LINES - 1..], [99]);
+        assert_eq!(first.left_out, 1);
+        let next = answer(few.clone(), told.clone(), Some(&first.mark), Time(1_003));
+        assert_eq!(works(&next), [101], "the work given at the read is not given again");
+        assert_eq!(
+            works(&answer(few, told, Some(&next.mark), Time(1_004))),
             Vec::<u64>::new()
         );
     }
@@ -1628,8 +1894,6 @@ mod tests {
                 title: None,
             },
             rank: 2,
-            came: Time(since),
-            once: false,
             work,
         }
     }
@@ -1644,34 +1908,29 @@ mod tests {
             .collect()
     }
 
-    // The observations the engine added stand as any thing does, until one handles them, and a mark gives what is new to
-    // it: with none, all of them; with one read before they were kept, all; with one read after, none, until it is due;
-    // and two kept for one work in the very millisecond of a read, one of which that answer gave, are told apart by
-    // their numbers, so that the next answer gives the other. Fails where the key of the line names the work and not the
-    // observation, so that one given hides the other. Milliseconds.
+    // The observations the engine added stand as any thing does, until one handles them, and a mark gives what it has
+    // not seen: with none, all of them; with one that holds neither, all, whatever time it was read at; with one that
+    // holds the first, the second alone, though both were kept in one millisecond; and none twice. Fails where the line
+    // of one observation is taken for the other's, so that one given hides the other. Milliseconds.
     #[test]
     fn observations_the_engine_added_are_given_by_a_mark_each_by_its_own_number() {
         const AT: u64 = 1_000;
         let both = || vec![observed(7, 3, AT), observed(8, 3, AT)];
-        assert_eq!(observations(&answer(both(), None, Time(AT + 10), AGAIN)), [7, 8]);
-        let early = answer(Vec::new(), None, Time(500), AGAIN).mark;
-        assert_eq!(
-            observations(&answer(both(), Some(&early), Time(AT + 10), AGAIN)),
-            [7, 8]
-        );
-        let late = answer(Vec::new(), None, Time(2_000), AGAIN).mark;
-        assert_eq!(
-            observations(&answer(both(), Some(&late), Time(2_010), AGAIN)),
-            Vec::<u64>::new()
-        );
-        // A read in the millisecond they were kept in, that gave the first of them alone, is followed by the second.
-        let first = answer(vec![observed(7, 3, AT)], None, Time(AT), AGAIN);
+        assert_eq!(observations(&answer(both(), Vec::new(), None, Time(AT + 10))), [7, 8]);
+        for read in [500, 2_000] {
+            let held = answer(Vec::new(), Vec::new(), None, Time(read)).mark;
+            assert_eq!(
+                observations(&answer(both(), Vec::new(), Some(&held), Time(AT + 10))),
+                [7, 8],
+                "a mark read at {read} holds neither"
+            );
+        }
+        let first = answer(vec![observed(7, 3, AT)], Vec::new(), None, Time(AT));
         assert_eq!(observations(&first), [7]);
-        let next = answer(both(), Some(&first.mark), Time(AT + 1), AGAIN);
+        let next = answer(both(), Vec::new(), Some(&first.mark), Time(AT + 1));
         assert_eq!(observations(&next), [8]);
-        // And none is given twice after it.
         assert_eq!(
-            observations(&answer(both(), Some(&next.mark), Time(AT + 2), AGAIN)),
+            observations(&answer(both(), Vec::new(), Some(&next.mark), Time(AT + 2))),
             Vec::<u64>::new()
         );
     }
@@ -1681,16 +1940,16 @@ mod tests {
     #[test]
     fn observations_the_engine_added_that_an_answer_cannot_hold_come_in_the_next_each_once() {
         let things: Vec<Thing> = (1..=(LINES as u64 + 3)).map(|n| observed(n, 3, 10)).collect();
-        let first = answer(things.clone(), None, Time(1_000), AGAIN);
+        let first = answer(things.clone(), Vec::new(), None, Time(1_000));
         assert_eq!(observations(&first), (1..=LINES as u64).collect::<Vec<_>>());
         assert_eq!(first.left_out, 3);
-        let rest = answer(things.clone(), Some(&first.mark), Time(1_001), AGAIN);
+        let rest = answer(things.clone(), Vec::new(), Some(&first.mark), Time(1_001));
         assert_eq!(
             observations(&rest),
             (LINES as u64 + 1..=LINES as u64 + 3).collect::<Vec<_>>()
         );
         assert_eq!(
-            observations(&answer(things, Some(&rest.mark), Time(1_002), AGAIN)),
+            observations(&answer(things, Vec::new(), Some(&rest.mark), Time(1_002))),
             Vec::<u64>::new()
         );
     }
@@ -1741,18 +2000,17 @@ mod tests {
     /// many more there are, and the numbers it names of those.
     fn roots_given(roots: Vec<Rooted>) -> (Time, Vec<u64>, u64, Vec<u64>) {
         match roots_line(roots) {
-            Some((
-                time,
-                Line::Roots {
-                    since,
-                    items,
-                    more,
-                    others,
-                },
-            )) => {
-                assert_eq!(time, Time(since), "the line is as new as it says");
-                (time, items.iter().map(|root| root.of.item).collect(), more, others)
-            }
+            Some(Line::Roots {
+                since,
+                items,
+                more,
+                others,
+            }) => (
+                Time(since),
+                items.iter().map(|root| root.of.item).collect(),
+                more,
+                others,
+            ),
             other => panic!("no line of the items at a root was made: {other:?}"),
         }
     }
@@ -1787,5 +2045,546 @@ mod tests {
         assert_eq!(since, Time(100), "as new as the newest, which the line leaves out");
         assert_eq!(whole, (4..=ROOTS as u64 + 3).rev().collect::<Vec<_>>());
         assert_eq!((more, others), (3, vec![1, 2, 3]));
+    }
+    fn of(work: u64, title: &str) -> Of {
+        Of {
+            work,
+            item: work,
+            title: title.to_string(),
+        }
+    }
+
+    fn merged(time: u64) -> Now {
+        Now::Merged { time: Some(time) }
+    }
+
+    fn outage(taken: u32, why: &str, until: Until, failure: Failure) -> Outage {
+        Outage {
+            service: Service::Agents,
+            failure,
+            why: why.to_string(),
+            work: 3,
+            run: 1,
+            round: 1,
+            since: 100,
+            checked: Some(Checked {
+                at: 200 + u64::from(taken),
+                taken,
+                found: Found::Well,
+            }),
+            until,
+            holds: true,
+            first: None,
+            may_move: false,
+            unchecked: false,
+        }
+    }
+
+    fn red(url: &str, ended: u64, commit: &str) -> NightlyRed {
+        NightlyRed {
+            workflow: "nightly.yml".to_string(),
+            url: url.to_string(),
+            commit: commit.to_string(),
+            ended,
+            jobs: Vec::new(),
+            jobs_unreadable: None,
+            failed: Vec::new(),
+            unbuilt: Vec::new(),
+            more: 0,
+            tests_unreadable: None,
+        }
+    }
+
+    fn red_main(head: &str, works: &[u64], tests: &[&str], nightly: Vec<NightlyRed>) -> Line {
+        Line::MainRed {
+            since: 100,
+            project: "p".to_string(),
+            tests: (tests.iter())
+                .map(|name| RedTest {
+                    unit: "u".to_string(),
+                    name: name.to_string(),
+                    head: head.to_string(),
+                })
+                .collect(),
+            checks: vec![RedCheck {
+                name: "lint".to_string(),
+                head: head.to_string(),
+            }],
+            works: works.iter().map(|work| of(*work, "Greet")).collect(),
+            nightly,
+        }
+    }
+
+    fn waiting(why: &str, ends: Ends, title: &str, now: Now) -> Line {
+        Line::ForAPerson {
+            of: of(3, title),
+            since: 100,
+            now,
+            waits: vec![Wait {
+                key: "question".to_string(),
+                why: why.to_string(),
+                ends,
+            }],
+        }
+    }
+
+    fn rooted_at(title: &str, ended: bool) -> Rooted {
+        Rooted {
+            of: of(4, title),
+            ended,
+            since: 100,
+        }
+    }
+
+    /// Each kind of line, as it stands, as it is where only what the architect does not act on differs (none where
+    /// every field of the kind is acted on), and as it is where what the architect acts on differs.
+    fn each_kind() -> Vec<(&'static str, Line, Option<Line>, Line)> {
+        let answer_to = |name: &str| Ends::Answer {
+            question: name.to_string(),
+            version: Some(1),
+        };
+        vec![
+            (
+                "together",
+                Line::Together {
+                    since: 100,
+                    by_owner: 1,
+                    by_engine: 0,
+                },
+                None,
+                Line::Together {
+                    since: 100,
+                    by_owner: 2,
+                    by_engine: 0,
+                },
+            ),
+            (
+                "agents",
+                Line::Agents {
+                    since: 100,
+                    outage: outage(1, "a", Until::Checked { at: 300 }, Failure::UsageLimit),
+                    mend: None,
+                },
+                Some(Line::Agents {
+                    since: 100,
+                    outage: outage(2, "b", Until::Well { at: 400 }, Failure::UsageLimit),
+                    mend: Some("mend it".to_string()),
+                }),
+                Line::Agents {
+                    since: 100,
+                    outage: outage(1, "a", Until::Checked { at: 300 }, Failure::Offline),
+                    mend: None,
+                },
+            ),
+            (
+                "main red",
+                red_main("h1", &[3], &["t1"], vec![red("u1", 5, "c1")]),
+                Some(red_main("h2", &[3, 4], &["t1"], vec![red("u2", 6, "c1")])),
+                red_main("h1", &[3], &["t1", "t2"], vec![red("u1", 5, "c1")]),
+            ),
+            (
+                "main red by a nightly run",
+                red_main("h1", &[3], &["t1"], vec![red("u1", 5, "c1")]),
+                None,
+                red_main("h1", &[3], &["t1"], vec![red("u1", 5, "c2")]),
+            ),
+            (
+                "nightly unknown",
+                Line::NightlyUnknown {
+                    since: 100,
+                    project: "p".to_string(),
+                    workflow: "nightly.yml".to_string(),
+                    reason: NightlyReason::NotRun {
+                        why: "a".to_string(),
+                        last: None,
+                    },
+                },
+                Some(Line::NightlyUnknown {
+                    since: 100,
+                    project: "p".to_string(),
+                    workflow: "nightly.yml".to_string(),
+                    reason: NightlyReason::NotRun {
+                        why: "b".to_string(),
+                        last: Some(5),
+                    },
+                }),
+                Line::NightlyUnknown {
+                    since: 100,
+                    project: "p".to_string(),
+                    workflow: "nightly.yml".to_string(),
+                    reason: NightlyReason::CadenceUnknown,
+                },
+            ),
+            (
+                "observed",
+                Line::Observed {
+                    of: Some(of(3, "Greet")),
+                    since: 100,
+                    observation: 7,
+                    title: Some("a".to_string()),
+                },
+                Some(Line::Observed {
+                    of: Some(of(3, "Greeted")),
+                    since: 100,
+                    observation: 7,
+                    title: Some("b".to_string()),
+                }),
+                Line::Observed {
+                    of: Some(of(3, "Greet")),
+                    since: 100,
+                    observation: 8,
+                    title: Some("a".to_string()),
+                },
+            ),
+            (
+                "fault",
+                Line::Fault {
+                    of: of(3, "Greet"),
+                    since: 100,
+                    now: Now::Fault { words: "a".to_string() },
+                },
+                Some(Line::Fault {
+                    of: of(3, "Greeted"),
+                    since: 100,
+                    now: Now::Fault { words: "b".to_string() },
+                }),
+                Line::Fault {
+                    of: of(3, "Greet"),
+                    since: 101,
+                    now: Now::Fault { words: "a".to_string() },
+                },
+            ),
+            (
+                "broken",
+                Line::Broken {
+                    of: of(3, "Greet"),
+                    since: 100,
+                    now: Now::Broken { words: "a".to_string() },
+                },
+                Some(Line::Broken {
+                    of: of(3, "Greeted"),
+                    since: 100,
+                    now: Now::Broken { words: "b".to_string() },
+                }),
+                Line::Broken {
+                    of: of(3, "Greet"),
+                    since: 101,
+                    now: Now::Broken { words: "a".to_string() },
+                },
+            ),
+            (
+                "stalled",
+                Line::Stalled {
+                    of: of(3, "Greet"),
+                    since: 100,
+                    now: merged(1),
+                },
+                Some(Line::Stalled {
+                    of: of(3, "Greeted"),
+                    since: 100,
+                    now: merged(2),
+                }),
+                Line::Stalled {
+                    of: of(3, "Greet"),
+                    since: 101,
+                    now: merged(1),
+                },
+            ),
+            (
+                "for a person",
+                waiting("a", answer_to("q"), "Greet", merged(1)),
+                Some(waiting("b", answer_to("q"), "Greeted", merged(2))),
+                waiting("a", answer_to("r"), "Greet", merged(1)),
+            ),
+            (
+                "turn",
+                Line::Turn {
+                    since: 100,
+                    project: Some("p".to_string()),
+                    holder: of(3, "Greet"),
+                    now: merged(1),
+                    waiting: vec![of(4, "Wait")],
+                },
+                Some(Line::Turn {
+                    since: 100,
+                    project: Some("p".to_string()),
+                    holder: of(3, "Greeted"),
+                    now: merged(2),
+                    waiting: vec![of(4, "Waited"), of(5, "Wait too")],
+                }),
+                Line::Turn {
+                    since: 100,
+                    project: Some("p".to_string()),
+                    holder: of(6, "Greet"),
+                    now: merged(1),
+                    waiting: vec![of(4, "Wait")],
+                },
+            ),
+            (
+                "queued",
+                Line::Queued {
+                    of: of(3, "Greet"),
+                    since: 100,
+                    runner: "r1".to_string(),
+                    now: merged(1),
+                },
+                Some(Line::Queued {
+                    of: of(3, "Greeted"),
+                    since: 100,
+                    runner: "r1".to_string(),
+                    now: merged(2),
+                }),
+                Line::Queued {
+                    of: of(3, "Greet"),
+                    since: 100,
+                    runner: "r2".to_string(),
+                    now: merged(1),
+                },
+            ),
+            (
+                "machine",
+                Line::Machine {
+                    of: of(3, "Greet"),
+                    since: 100,
+                    machine: "m".to_string(),
+                    behind: Some(of(4, "Ahead")),
+                    now: merged(1),
+                },
+                Some(Line::Machine {
+                    of: of(3, "Greeted"),
+                    since: 100,
+                    machine: "m".to_string(),
+                    behind: Some(of(4, "Ahead of it")),
+                    now: merged(2),
+                }),
+                Line::Machine {
+                    of: of(3, "Greet"),
+                    since: 100,
+                    machine: "m".to_string(),
+                    behind: Some(of(5, "Ahead")),
+                    now: merged(1),
+                },
+            ),
+            ("ahead", ahead(3, 100, &["a"]), None, ahead(3, 100, &["a", "b"])),
+            (
+                "pause over",
+                Line::PauseOver {
+                    of: of(3, "Greet"),
+                    since: 100,
+                    items: vec![4],
+                    now: merged(1),
+                },
+                Some(Line::PauseOver {
+                    of: of(3, "Greeted"),
+                    since: 100,
+                    items: vec![4],
+                    now: merged(2),
+                }),
+                Line::PauseOver {
+                    of: of(3, "Greet"),
+                    since: 100,
+                    items: vec![4, 5],
+                    now: merged(1),
+                },
+            ),
+            (
+                "unexplained",
+                Line::Unexplained {
+                    of: of(3, "Greet"),
+                    since: 100,
+                    now: merged(1),
+                },
+                Some(Line::Unexplained {
+                    of: of(3, "Greeted"),
+                    since: 100,
+                    now: merged(2),
+                }),
+                Line::Unexplained {
+                    of: of(3, "Greet"),
+                    since: 101,
+                    now: merged(1),
+                },
+            ),
+            (
+                "slots",
+                Line::Slots {
+                    since: 100,
+                    slots: 3,
+                    free: 1,
+                    items: 2,
+                },
+                None,
+                Line::Slots {
+                    since: 100,
+                    slots: 3,
+                    free: 2,
+                    items: 2,
+                },
+            ),
+            (
+                "roots",
+                Line::Roots {
+                    since: 100,
+                    items: vec![rooted_at("Root", false)],
+                    more: 0,
+                    others: Vec::new(),
+                },
+                Some(Line::Roots {
+                    since: 100,
+                    items: vec![rooted_at("Rooted", false)],
+                    more: 0,
+                    others: Vec::new(),
+                }),
+                Line::Roots {
+                    since: 100,
+                    items: vec![rooted_at("Root", true)],
+                    more: 0,
+                    others: Vec::new(),
+                },
+            ),
+            (
+                "idle",
+                Line::Idle {
+                    of: of(3, "Greet"),
+                    since: 100,
+                    now: merged(1),
+                    items: vec![Idle {
+                        item: 4,
+                        why: Stuck::Paused,
+                    }],
+                },
+                Some(Line::Idle {
+                    of: of(3, "Greeted"),
+                    since: 100,
+                    now: merged(2),
+                    items: vec![Idle {
+                        item: 4,
+                        why: Stuck::Paused,
+                    }],
+                }),
+                Line::Idle {
+                    of: of(3, "Greet"),
+                    since: 100,
+                    now: merged(1),
+                    items: vec![Idle {
+                        item: 4,
+                        why: Stuck::Fault,
+                    }],
+                },
+            ),
+            (
+                "talk",
+                Line::Talk {
+                    of: of(3, "Greet"),
+                    since: 100,
+                    messages: 1,
+                },
+                Some(Line::Talk {
+                    of: of(3, "Greeted"),
+                    since: 100,
+                    messages: 1,
+                }),
+                Line::Talk {
+                    of: of(3, "Greet"),
+                    since: 100,
+                    messages: 2,
+                },
+            ),
+            (
+                "unremarked",
+                Line::Unremarked {
+                    of: of(3, "Greet"),
+                    since: 100,
+                    questions: vec![Unremarked {
+                        name: "q".to_string(),
+                        version: 1,
+                        since: 100,
+                    }],
+                },
+                Some(Line::Unremarked {
+                    of: of(3, "Greeted"),
+                    since: 100,
+                    questions: vec![Unremarked {
+                        name: "q".to_string(),
+                        version: 1,
+                        since: 100,
+                    }],
+                }),
+                Line::Unremarked {
+                    of: of(3, "Greet"),
+                    since: 100,
+                    questions: vec![Unremarked {
+                        name: "q".to_string(),
+                        version: 2,
+                        since: 100,
+                    }],
+                },
+            ),
+            (
+                "ended",
+                Line::Ended {
+                    of: of(3, "Greet"),
+                    since: 100,
+                    now: merged(1),
+                },
+                Some(Line::Ended {
+                    of: of(3, "Greeted"),
+                    since: 100,
+                    now: merged(2),
+                }),
+                Line::Ended {
+                    of: of(3, "Greet"),
+                    since: 101,
+                    now: merged(1),
+                },
+            ),
+        ]
+    }
+
+    // The fingerprint of a line is what a mark holds of a thing that stands, so it must stay as the thing is while the
+    // engine goes on in it, and change when the architect has something else to do: of each kind of line, a change in
+    // what the architect does not act on (a title, the words of a reason, a work's state, an address, the engine's
+    // count of its own checks) leaves it as it was, and a change in what the architect acts on changes it. Fails where a
+    // line is hashed whole, which gives the architect a new thing at each check of an outage, and where a field the
+    // architect acts on is left out, which hides the change. The kinds are all of `Line`'s: a new one must be added.
+    #[test]
+    fn the_fingerprint_of_a_line_keeps_while_the_engine_goes_on_in_it_and_changes_where_the_architect_has_more_to_do() {
+        let kinds = each_kind();
+        assert_eq!(
+            kinds.len(),
+            22,
+            "a kind of line was added or taken away: say here what it takes"
+        );
+        for (name, line, ignored, acted) in kinds {
+            if let Some(ignored) = ignored {
+                assert_ne!(line, ignored, "{name}: the test changes nothing");
+                assert_eq!(
+                    line.fingerprint(),
+                    ignored.fingerprint(),
+                    "{name}: what is not acted on"
+                );
+            }
+            assert_ne!(line.fingerprint(), acted.fingerprint(), "{name}: what is acted on");
+        }
+    }
+
+    // An outage that stands while the engine takes one more check of the outside, which moves the time of the check,
+    // how many were taken and the time the rounds may begin again, is the same thing to the architect: a held request
+    // is not answered for it. Fails against a hash of the whole line.
+    #[test]
+    fn an_outage_with_one_more_check_taken_is_not_new_to_a_mark_that_saw_it() {
+        let line = |taken: u32, at: u64| Thing {
+            line: Line::Agents {
+                since: 100,
+                outage: outage(taken, "the usage limit", Until::Checked { at }, Failure::UsageLimit),
+                mend: None,
+            },
+            rank: 0,
+            work: 3,
+        };
+        let first = answer(vec![line(1, 300)], Vec::new(), None, Time(1_000));
+        assert_eq!(first.lines.len(), 1);
+        let again = answer(vec![line(2, 360)], Vec::new(), Some(&first.mark), Time(2_000));
+        assert!(again.lines.is_empty(), "{:?}", again.lines);
     }
 }

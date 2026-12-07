@@ -487,11 +487,10 @@ pub fn levels_with_rounds_highest(rounds_highest: &str) -> service::Levels {
         .with_title_max(20)
 }
 
-/// What `wf-agents wait` goes by: what stands given whole again 5 minutes after it was, a turn held 30 minutes, and a
-/// wait of 15 minutes for a runner.
+/// What `wf-agents wait` goes by: a turn held 30 minutes, a wait of 15 minutes for a runner, and a measurement's wait of
+/// an hour for its machine.
 pub fn times() -> web::attention::Times {
     web::attention::Times {
-        again: 300_000,
         turn: 1_800_000,
         queued: 900_000,
         machine: 3_600_000,

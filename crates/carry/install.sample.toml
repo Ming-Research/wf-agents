@@ -258,12 +258,9 @@ title_max = 20
 children_warn = 10
 children_max = 15
 
-# What `wf-agents wait` goes by, which tells whoever plans the work what needs someone: each thing as it comes, and
-# everything that stands, given whole again from time to time until each thing is gone.
+# What `wf-agents wait` goes by, which tells whoever plans the work what needs someone: each thing when the mark it is
+# asked with has not seen it, and everything that stands to a call with no mark.
 [wait]
-# How long after `wf-agents wait` gave everything that stands it gives it whole again, in minutes. At least 1. Left
-# out, it is 5.
-again_minutes = 5
 # How long a work may hold its project's turn to check and merge while its round or call is under way, waiting for a
 # runner or running, and other works wait for the turn, before `wf-agents wait` gives that as something to handle, in
 # minutes. Left out, it is 30.

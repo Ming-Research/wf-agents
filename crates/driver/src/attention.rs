@@ -22,8 +22,8 @@
 //! which are kept in no work's records. How a work stands is what the deciding code decides on its records; since when
 //! it stands so is the first of the moments after which it has stood so without a break, each moment's standing
 //! decided again on the records as they were before the next moment. What of the lines is given when, and what else
-//! needs the planner, is the interface's to say (crate `web`, module `attention`): it gives what came to stand since
-//! it last gave, by these times, and what stands again from time to time.
+//! needs the planner, is the interface's to say (crate `web`, module `attention`): it gives what a mark has not seen of
+//! what stands, by these times.
 //!
 //! A read works out of each work only what changed since the read before it ([`Stood`]). How a work stands is read from
 //! its records, its flow and the version it is on alone, so it is worked out again only where the driver holds the
@@ -72,9 +72,6 @@ pub enum Heed {
         works: Vec<WorkNumber>,
         /// The nightly workflows of the project that failed on main, which no work waits for.
         nightly: Vec<Failure>,
-        /// When the red last came to be news: later than `since` where a nightly run that ended before the engine read
-        /// it failed, and where one joins a red that stood. What is new to a request held open is judged by it.
-        came: Time,
     },
     /// A nightly workflow of the project is not known to be as it should be: it has not run on main as it usually does,
     /// or GitHub refused what the engine asked of it, which no wait mends ([`Unknown::is_for_the_planner`]). It is about no
@@ -198,7 +195,6 @@ impl Driver {
                         checks: red.checks,
                         works: red.waiting,
                         nightly: red.nightly,
-                        came: red.came,
                     },
                     since: red.since,
                 },

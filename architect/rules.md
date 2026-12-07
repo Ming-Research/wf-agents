@@ -60,7 +60,12 @@ protected file. The architect tells the owner of them and decides none of them.
 ## 2. When the items are kept
 
 At once, when something happens; never by tidying up from time to time. The architect waits for what the engine
-reports (`wf-agents wait`):
+reports (`wf-agents wait`). It gives each thing when the mark it is asked with has not seen it: once as it comes, again
+only where what is to be done about it changed, and never again for the time that passes. So the architect keeps
+`wf-agents wait --since <mark>`, the mark of the last answer, waiting in the background and is woken only by what is
+new. At the start of a session and after
+the session is compressed it asks once with no mark (`wf-agents wait --for 0`), which gives everything that stands now,
+most pressing first, at most twenty lines and the mark to ask the rest with:
 
 - **A work merged**: narrow the items it delivered part of, see what its parent still lacks and which items can start
   now, and let the next one start.
@@ -93,12 +98,13 @@ reports (`wf-agents wait`):
 - **A slot is free**: choose the next item by section 9 and let it start, saying why it was chosen among those that can
   start. A pull request half done is finished first; an old one is continued or closed (`wf-agents pulls` lists the
   open pull requests). Where nothing can start, tell the owner, and make no item only to fill a slot.
-- **main is red**: `wait` says it, once for each time it came about: the project, the tests that fail on its head,
-  and the works that wait for main to pass; or a nightly workflow that failed on main, with the commit it ran on, the
-  run's address and the jobs and tests that failed, which no work waits for. It is a serious incident, and comes before
-  everything else. Make an item for it at once, under what waits for it, let it start ahead of every other item, and
-  tell the owner. The works that cannot merge until main is green depend on it. A nightly red goes only when a later run
-  of the workflow passes, so the item that fixes it names the commit the run failed on.
+- **main is red**: `wait` says it as it comes about, and again where the tests or checks that fail, or the nightly runs
+  that failed, change, or where main moved on and the check found it red on the new head: the project, the tests that
+  fail on its head, and the works that wait for main to pass; or a nightly workflow that failed on main, with the commit
+  it ran on, the run's address and the jobs and tests that failed, which no work waits for. It is a serious incident,
+  and comes before everything else. Make an item for it at once, under what waits for it, let it start ahead of every
+  other item, and tell the owner. The works that cannot merge until main is green depend on it. A nightly red goes only
+  when a later run of the workflow passes, so the item that fixes it names the commit the run failed on.
 - **A nightly workflow has not run, or GitHub refused to give it**: `wait` says that a nightly workflow of a project has
   not run on main as it usually does, or that GitHub refused the engine's read of it. It is not green: nothing is known
   of what it checks. Find out why (a schedule turned off, a file renamed, the App without the permission) and have it

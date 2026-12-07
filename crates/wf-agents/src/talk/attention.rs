@@ -53,19 +53,14 @@ fn started_held(works: u64) -> String {
     )
 }
 
-/// What needs the planner, a line each, then how many more there are, and how to ask again from here. An answer that
-/// gives what stands whole says so first, and when it gives it again.
+/// What needs the planner, a line each, then how many more there are, and how to ask again from here. An answer to a
+/// call with no mark says that what it gives is everything that stands.
 fn attention(answer: &Attention, now: u64) -> String {
     let mut lines = Vec::new();
-    let again = duration(answer.again);
     match (answer.whole, answer.lines.is_empty()) {
-        (true, true) => lines.push(format!(
-            "Nothing stands to be handled; what comes is given as it comes, and what stands every {again}."
-        )),
+        (true, true) => lines.push("Nothing stands to be handled; what comes is given as it comes.".to_string()),
         (false, true) => lines.push("Nothing new since the mark.".to_string()),
-        (true, false) => lines.push(format!(
-            "Everything that stands to be handled, most pressing first, given again every {again} until it is gone:"
-        )),
+        (true, false) => lines.push("Everything that stands to be handled, most pressing first:".to_string()),
         (false, false) => {}
     }
     for line in &answer.lines {
@@ -926,8 +921,7 @@ mod tests {
     }
 
     // What holds work back with no one asked, what the owner may answer ahead, a pause with no reason and an item at a
-    // root are each said with how long they have stood; an answer that gives what stands whole says so first, with
-    // when it gives it again.
+    // root are each said with how long they have stood; an answer that gives what stands whole says so first.
     #[test]
     fn wait_says_each_thing_that_stands_with_how_long_it_has_stood() {
         let (minute, hour) = (60_000, 3_600_000);
@@ -1093,18 +1087,15 @@ mod tests {
             whole: true,
             lines: vec![root],
             left_out: 2,
-            mark: "1.2.1".to_string(),
-            again: 5 * minute,
+            mark: "m1.2.1".to_string(),
         };
         let said = attention(&answer, 26 * hour);
         assert_eq!(
             said.lines().next(),
-            Some(
-                "Everything that stands to be handled, most pressing first, given again every 5m 00s until it is gone:"
-            )
+            Some("Everything that stands to be handled, most pressing first:")
         );
         assert!(
-            said.ends_with("And 2 more, given at once from this mark.\nNext: wf-agents wait --since 1.2.1"),
+            said.ends_with("And 2 more, given at once from this mark.\nNext: wf-agents wait --since m1.2.1"),
             "{said}"
         );
     }

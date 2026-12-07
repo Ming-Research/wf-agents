@@ -68,8 +68,10 @@ wf-agents runs coding agents through a defined flow.
   `wf-agents pause --all` pauses each work that is going on, together as one batch, and `wf-agents resume --all` lets on the works that stand paused in a batch; `wf-agents pause <work>` and `add`
   take `--why <sentence>` and `--waits-for <item>`, which say why the work is paused and which items it waits for to
   merge or be cancelled, and `wf-agents wait` says when each has. Whoever plans the work waits
-  with `wf-agents wait` for what needs them, each answer ending with the mark to give the next: what came since the
-  mark at once, and everything that stands to be handled again every `wait.again_minutes` until it is gone; and read the
+  with `wf-agents wait` for what needs them, each answer ending with the mark to give the next: each thing the mark has
+  not seen at once, once as it comes and again only where what is to be done about it changed, and never again for the
+  time that passes; a call with no mark gives everything that stands (`wait --for 0` does not wait), and one with the
+  mark of the last call is held until something new comes, so that it can wait in the background; and read the
   observations with `wf-agents observations`, the newest first, which leaves out those an item took in unless given
   `--all` and takes `--tag` and `--project`; they add one with `add-observation`, naming the project it is of and the
   project that reported it, and give each a title and tags, delete it or have an item take it in with

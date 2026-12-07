@@ -720,12 +720,13 @@ enum Command {
     /// (`wf-agents pause --waits-for`) each of which has merged or been cancelled; and an item whose talk holds words of the owner's that
     /// the architect has not answered (`wf-agents talks`), and a work with questions the owner may answer whose latest
     /// version has no remark of the architect's (`wf-agents remark`). A work that ended, and one that came to wait for
-    /// items none of which is going on, are said once, as they come. It answers as soon as something came to stand
-    /// since the mark, and gives everything that stands, whole and most pressing first, at the first call and again
-    /// each time `wait.again_minutes` of the installation's settings has passed since it last did, until each thing is
-    /// gone; it says the mark to give next time, and nothing that happens between two calls is lost.
+    /// items none of which is going on, are said once, as they come. With no mark, it gives everything that stands, most
+    /// pressing first, at once where something stands. With the mark of the last call, it answers as soon as there is
+    /// something that mark has not seen, a thing that came to stand or that changed in what is to be done about it, and
+    /// never again for a thing that stands as it did; it says the mark to give next time, and nothing that happens
+    /// between two calls is lost. `--for 0` with no mark says everything that stands and does not wait.
     Wait {
-        /// The mark the last call gave.
+        /// The mark the last call gave, which starts with the letter m; with none, everything that stands is given.
         #[arg(long)]
         since: Option<String>,
         /// The longest time to wait, in seconds; it then says that nothing came. With none, it waits as long as it

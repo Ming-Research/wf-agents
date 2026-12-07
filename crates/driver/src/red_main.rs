@@ -88,10 +88,6 @@ pub struct Red {
     /// which a test failed, overlapping or touching, that the spans still open end, so that a test recovering while
     /// another goes on failing is no new red.
     pub since: Time,
-    /// When the red last came to be news to whoever plans the work: the time the tests came to fail, or the engine first
-    /// read that a nightly workflow failed, whichever is later. A nightly run ends before the engine reads it, so this
-    /// is no earlier than `since`, and later where a nightly failure joins a red that stood.
-    pub came: Time,
     /// The tests that are red now, in the order of their units and names.
     pub tests: Vec<RedTest>,
     /// The named checks that are red now, in the order of their names.
@@ -511,7 +507,6 @@ pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNu
     Some(Red {
         project: project.to_string(),
         since,
-        came: since,
         tests,
         checks,
         waiting,
@@ -650,13 +645,11 @@ impl Driver {
             match reds.iter_mut().find(|red| red.project == project) {
                 Some(red) => {
                     red.since = red.since.min(failure.since);
-                    red.came = red.came.max(failure.heard);
                     red.nightly.push(failure);
                 }
                 None => reds.push(Red {
                     project,
                     since: failure.since,
-                    came: failure.heard,
                     tests: Vec::new(),
                     checks: Vec::new(),
                     waiting: Vec::new(),

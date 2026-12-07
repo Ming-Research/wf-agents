@@ -1,6 +1,5 @@
-//! `GET /api/v1/attention`: what needs whoever plans the work, what came since a mark at once and what stands whole
-//! again once the time set for it has passed, answered at once or held open until there is something or the time asked
-//! for has passed; and what it counts, as the page counts it.
+//! `GET /api/v1/attention`: what needs whoever plans the work, what a mark has not seen, answered at once or held open
+//! until there is something or the time asked for has passed; and what it counts, as the page counts it.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -89,39 +88,42 @@ async fn what_stands_is_given_whole_with_no_mark_and_nothing_again_from_the_mark
     let answer = get_json(router, "/api/v1/attention").await;
     assert_eq!(standing(&answer), [asked()]);
     assert_eq!((&answer["whole"], &answer["leftOut"]), (&json!(true), &json!(0)));
-    assert_eq!(answer["again"], json!(times().again));
+    assert!(answer.get("again").is_none(), "{answer}");
     let again = get_json(router, &format!("/api/v1/attention?since={}", mark(&answer))).await;
     assert_eq!(again["lines"], json!([]), "{again}");
     assert_eq!(again["whole"], json!(false));
 }
 
-// What stands and is not handled is given whole again once the time set for it has passed since it was last given
-// whole, and not before; a request held open with the mark is answered as it comes due. Fails where what stands is
-// given once and forgotten, or given again before its time. Paused time; the set time is 5 minutes.
+// What stands and is given stays as it was given: it is not given again for the time that passes, however long, and a
+// request held open with the mark is not answered for it, but at the time it asked for, with no line. Fails where what
+// stands is given again at a time set for it, or where a held request is answered before the time asked for. Paused
+// time; a week, and an hour.
 #[tokio::test(start_paused = true)]
-async fn what_stands_is_given_again_once_the_time_set_for_it_has_passed_and_not_before() {
+async fn what_stands_is_not_given_again_for_the_passing_of_time() {
     let running = running();
     let router = running.router.clone();
     greeted(&router).await;
     let first = get_json(&router, "/api/v1/attention").await;
     assert_eq!(standing(&first), [asked()]);
-    pass(times().again - 1000).await;
-    let early = get_json(&router, &format!("/api/v1/attention?since={}", mark(&first))).await;
-    assert_eq!(early["lines"], json!([]), "given again before its time: {early}");
-    pass(1000).await;
-    let due = get_json(&router, &format!("/api/v1/attention?since={}", mark(&early))).await;
-    assert_eq!(due["whole"], json!(true), "{due}");
-    assert_eq!(standing(&due), [asked()]);
-    // Held open, the request is answered as what stands comes due again, though nothing happens.
-    let since = mark(&due);
+    pass(7 * 24 * 3_600_000).await;
+    let later = get_json(&router, &format!("/api/v1/attention?since={}", mark(&first))).await;
+    assert_eq!(
+        later["lines"],
+        json!([]),
+        "given again for the time that passed: {later}"
+    );
+    let since = mark(&later);
     let held =
         tokio::spawn(async move { get_json(&router, &format!("/api/v1/attention?since={since}&wait=3600")).await });
-    pass(times().again - 1000).await;
-    assert!(!held.is_finished(), "answered before what stands came due");
+    pass(3_600_000 - 1000).await;
+    assert!(
+        !held.is_finished(),
+        "answered before the time asked for, for a thing that stands"
+    );
     pass(2000).await;
-    let again = held.await.unwrap();
-    assert_eq!(again["whole"], json!(true), "{again}");
-    assert_eq!(standing(&again), [asked()]);
+    let answer = held.await.unwrap();
+    assert_eq!(answer["lines"], json!([]), "{answer}");
+    assert_eq!(answer["whole"], json!(false), "{answer}");
 }
 
 // What `wait` says waits on the owner is what the page counts in red, thing by thing and work by work, and the
@@ -581,7 +583,7 @@ async fn a_request_held_open_with_no_mark_gives_what_came_while_it_was_held() {
     pass(1000).await;
     assert!(held.is_finished(), "what came was not given");
     let answer = held.await.unwrap();
-    assert_eq!(answer["whole"], json!(false), "{answer}");
+    assert_eq!(answer["whole"], json!(true), "it was asked with no mark: {answer}");
     assert_eq!(kinds(&answer), ["slots"], "{answer}");
     assert_eq!(answer["lines"][0]["items"], json!(1), "{answer}");
     // The item added under it, and held with no reason, comes as it did before the homes: a pause with no reason stands.
@@ -653,9 +655,13 @@ async fn a_mark_that_cannot_be_read_or_is_later_than_the_engines_clock_is_refuse
     let (status, words) = refused(router, "/api/v1/attention?since=7").await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{words}");
     let later = START + 86_400_000;
-    let (status, words) = refused(router, &format!("/api/v1/attention?since={later}.{later}.0")).await;
+    let (status, words) = refused(router, &format!("/api/v1/attention?since=m{later}")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{words}");
     assert!(words.contains("later than the engine's clock"), "{words}");
+    // A mark of the form before the letter m is no mark.
+    let (status, words) = refused(router, "/api/v1/attention?since=1800000000000.1800000300000.0").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{words}");
+    assert!(words.contains("is not a mark"), "{words}");
     let (status, words) = refused(router, &format!("/api/v1/attention?wait={}", u64::MAX)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{words}");
     let (status, words) = refused(router, "/api/v1/attention?after=1").await;
@@ -679,9 +685,9 @@ fn talk_lines(answer: &Value) -> Vec<Value> {
 }
 
 // What the owner said in an item's talk is given, with how many messages stand and since when the oldest, for as long as
-// the architect has not answered it as having read it, and is gone once it has: given whole again each time the time set
-// for it has passed, and not before. The item's work has not begun. Fails where what the owner said is not given, is
-// given once and forgotten, is given again before its time, or is given after it was answered.
+// the architect has not answered it as having read it, and is gone once it has: given once, and not again for the time
+// that passes. The item's work has not begun. Fails where what the owner said is not given, is given again for the time
+// that passed, or is given after it was answered.
 #[tokio::test(start_paused = true)]
 async fn what_the_owner_said_in_a_talk_is_given_until_the_architect_has_read_and_answered_it() {
     let running = running();
@@ -706,13 +712,12 @@ async fn what_the_owner_said_in_a_talk_is_given_until_the_architect_has_read_and
     );
     let early = get_json(router, &format!("/api/v1/attention?since={}", mark(&answer))).await;
     assert_eq!(talk_lines(&early), Vec::<Value>::new(), "given again at once: {early}");
-    pass(times().again).await;
-    let due = get_json(router, &format!("/api/v1/attention?since={}", mark(&early))).await;
-    assert_eq!(due["whole"], json!(true), "{due}");
+    pass(7 * 24 * 3_600_000).await;
+    let later = get_json(router, &format!("/api/v1/attention?since={}", mark(&early))).await;
     assert_eq!(
-        talk_lines(&due),
-        talk_lines(&answer),
-        "not given again when its time came: {due}"
+        talk_lines(&later),
+        Vec::<Value>::new(),
+        "given again for the time that passed: {later}"
     );
     assert_eq!(
         says(router, 2, "architect", 1, "It waits for you.").await.0,
@@ -725,7 +730,7 @@ async fn what_the_owner_said_in_a_talk_is_given_until_the_architect_has_read_and
 // A request held open is answered as the owner says something in a talk, not when its time has passed, and again as the
 // owner says another while the first stands unanswered: the second is new, though the first has stood, and the line
 // says both, since the first. Fails where a message wakes no held request, or where a second message said while the
-// first stands is given only when what stands is given again.
+// first stands is not given.
 #[tokio::test(start_paused = true)]
 async fn a_request_held_open_is_answered_as_the_owner_says_something_in_a_talk_and_again_as_they_say_more() {
     let running = running();
@@ -1031,4 +1036,129 @@ async fn the_line_of_the_items_at_a_root_holds_the_most_and_says_how_many_more_t
         [first_left_out, first_left_out + 1, first_left_out + 2],
         "{answer}"
     );
+}
+
+// What stands past the most a call gives (the README says twenty lines) comes in the calls after it, each line once,
+// then nothing: the mark of the cut answer must not hold what it left out, and the next must not give again what was
+// given. Twenty-five items, each paused with no reason, stand besides the lines of the homes and the free slots. Passes
+// before the change and after it.
+#[tokio::test(start_paused = true)]
+async fn what_stands_past_the_most_a_call_gives_comes_in_the_calls_after_it_each_line_once() {
+    let running = running();
+    let router = &running.router;
+    for number in 0..25 {
+        let added = add_item(router, &item(&format!("Item {number}"), json!([]))).await;
+        assert_eq!(added.0, StatusCode::OK, "{}", added.1);
+    }
+    pass(1000).await;
+    let first = get_json(router, "/api/v1/attention").await;
+    let given = first["lines"].as_array().unwrap().clone();
+    assert_eq!(given.len(), 20, "{first}");
+    let left = first["leftOut"].as_u64().unwrap();
+    assert!(left >= 5, "twenty-five items stand and twenty lines are given: {first}");
+    let second = get_json(router, &format!("/api/v1/attention?since={}", mark(&first))).await;
+    let rest = second["lines"].as_array().unwrap().clone();
+    assert_eq!(rest.len() as u64, left, "what was left out is given next: {second}");
+    assert_eq!(second["leftOut"], json!(0), "{second}");
+    let mut seen = std::collections::BTreeSet::new();
+    for line in given.iter().chain(&rest) {
+        assert!(seen.insert(line.to_string()), "a line given twice: {line}");
+    }
+    let unexplained = given.iter().chain(&rest).filter(|line| line["kind"] == "unexplained");
+    assert_eq!(unexplained.count(), 25, "each of the items is given once");
+    let third = get_json(router, &format!("/api/v1/attention?since={}", mark(&second))).await;
+    assert_eq!((&third["lines"], &third["leftOut"]), (&json!([]), &json!(0)), "{third}");
+}
+
+// A mark holds the keys of what stands: a key it has of nothing that stands is dropped from the mark of the answer, and a
+// mark with no key gives everything that stands, as a mark of the time alone (`m0`) does. Fails where an old or foreign
+// key is carried on in the marks for ever, or where a mark with no keys gives less than all that stands. Fails before the
+// change, which has no such form of mark.
+#[tokio::test(start_paused = true)]
+async fn a_key_in_a_mark_of_nothing_that_stands_is_dropped_and_a_mark_with_no_key_gives_all_that_stands() {
+    let running = running();
+    let router = &running.router;
+    greeted(router).await;
+    let first = get_json(router, "/api/v1/attention").await;
+    let keys = |mark: &str| mark.split('-').skip(1).map(str::to_string).collect::<Vec<_>>();
+    assert!(
+        !keys(&mark(&first)).is_empty(),
+        "what stands is held by the mark: {first}"
+    );
+    let padded = format!("{}-deadbeef", mark(&first));
+    let again = get_json(router, &format!("/api/v1/attention?since={padded}")).await;
+    assert_eq!(again["lines"], json!([]), "{again}");
+    assert_eq!(
+        keys(&mark(&again)),
+        keys(&mark(&first)),
+        "a key of nothing that stands is dropped: {again}"
+    );
+    let bare = get_json(router, "/api/v1/attention?since=m0").await;
+    assert_eq!(standing(&bare), [asked()], "{bare}");
+    assert_eq!(bare["whole"], json!(false), "it was asked with a mark: {bare}");
+}
+
+// A thing that comes to stand by the passing of time alone, a round that has waited the set time for its runner, wakes a
+// request held open with a mark that has not seen it, when it comes and not before, and then a request held open with
+// the mark of that answer is not answered for it again: it is answered at the time it asked for, with no line. Fails
+// where the held request does not wake at the time the thing comes to stand, or is woken again for the same thing, which
+// the repeat the work removed did every five minutes. Paused time; the set time is fifteen minutes and the work's merge
+// takes forty.
+#[tokio::test(start_paused = true)]
+async fn a_thing_that_comes_to_stand_by_time_alone_wakes_a_held_request_once() {
+    let text = std::fs::read_to_string(trial_dir().join("script.toml")).unwrap();
+    let long = text.replacen("took = { ms = 500 }", "took = { ms = 2400000 }", 1);
+    assert_ne!(long, text, "the script's merge takes half a second");
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let mut carriers = Scripted::new(service::Script::read(&long).unwrap()).carriers();
+    carriers.acts = Arc::new(Queueing {
+        acts: carriers.acts.clone(),
+        began: tokio::time::Instant::now(),
+    });
+    let running = running_flow(Box::new(store), dir, carriers, &trial_flow());
+    let router = running.router.clone();
+    assert_eq!(
+        add_item(&router, &item("Greet the user", json!([]))).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        post(&router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    pass(6000).await;
+    let go_on = json!({ "kind": "goOn", "halt": 2 });
+    assert_eq!(
+        post(&router, "/api/v1/works/2/acts", &go_on).await.0,
+        StatusCode::NO_CONTENT
+    );
+    // The merge is under way, and nothing waits for the runner yet: all that stands is in the mark.
+    pass(60_000).await;
+    let first = get_json(&router, "/api/v1/attention").await;
+    assert!(!kinds(&first).contains(&"queued".to_string()), "{first}");
+    let marked = mark(&first);
+    let asking = router.clone();
+    let held =
+        tokio::spawn(async move { get_json(&asking, &format!("/api/v1/attention?since={marked}&wait=7200")).await });
+    pass(13 * 60_000).await;
+    assert!(!held.is_finished(), "answered before the round had waited the set time");
+    pass(3 * 60_000).await;
+    assert!(held.is_finished(), "the round that waited the set time did not wake it");
+    let answer = held.await.unwrap();
+    assert_eq!(kinds(&answer), ["queued"], "{answer}");
+    let marked = mark(&answer);
+    let asking = router.clone();
+    let held =
+        tokio::spawn(async move { get_json(&asking, &format!("/api/v1/attention?since={marked}&wait=600")).await });
+    pass(599_000).await;
+    assert!(
+        !held.is_finished(),
+        "woken again for what it was given: {:?}",
+        held.is_finished()
+    );
+    pass(2000).await;
+    let answer = held.await.unwrap();
+    assert_eq!(kinds(&answer), Vec::<String>::new(), "{answer}");
 }

@@ -867,7 +867,6 @@ fn a_red_main_is_a_line_once_for_each_time_it_came_to_be_and_a_pass_on_main_ends
                 checks: Vec::new(),
                 works: vec![w],
                 nightly: Vec::new(),
-                came: read,
             },
             since: read,
         }]
@@ -910,7 +909,6 @@ fn a_red_main_is_a_line_once_for_each_time_it_came_to_be_and_a_pass_on_main_ends
                 checks: Vec::new(),
                 works: vec![w],
                 nightly: Vec::new(),
-                came: began,
             },
             since: began,
         }]
@@ -927,7 +925,7 @@ fn a_work_that_depends_on_one_waiting_for_main_is_not_idle() {
     let (_, wb) = h.add(new_item("b", &[a], "checked"));
     h.outside("main", "Main is at m1.");
     comes_to_its_check(&mut h, wa);
-    let read = finds_main_red(&mut h, wa, "run/1/round/1", "own1", "m1");
+    finds_main_red(&mut h, wa, "run/1/round/1", "own1", "m1");
     h.let_on(wb);
     assert!(
         matches!(h.decision(wb), Decision::Wait { .. }),
@@ -942,7 +940,6 @@ fn a_work_that_depends_on_one_waiting_for_main_is_not_idle() {
             checks: Vec::new(),
             works: vec![wa],
             nightly: Vec::new(),
-            came: read,
         }],
         "no line says the work {wb:?} is idle, and it does not wait for main"
     );
@@ -961,7 +958,7 @@ fn a_red_main_is_the_projects_own() {
     h.outside("main", "Main is at m1.");
     h.outside_of("two", "main", "Main of two is at n1.");
     comes_to_its_check(&mut h, w);
-    let read = finds_main_red(&mut h, w, "run/1/round/1", "own1", "m1");
+    finds_main_red(&mut h, w, "run/1/round/1", "own1", "m1");
     assert_eq!(
         heeds(&since(&h, None)),
         vec![Heed::MainRed {
@@ -970,12 +967,11 @@ fn a_red_main_is_the_projects_own() {
             checks: Vec::new(),
             works: vec![w],
             nightly: Vec::new(),
-            came: read,
         }],
         "the other project's work has read nothing"
     );
     comes_to_its_check(&mut h, other);
-    let read_other = finds_main_red(&mut h, other, "run/2/round/1", "own2", "n1");
+    finds_main_red(&mut h, other, "run/2/round/1", "own2", "n1");
     assert_eq!(
         heeds(&since(&h, None)),
         vec![
@@ -985,7 +981,6 @@ fn a_red_main_is_the_projects_own() {
                 checks: Vec::new(),
                 works: vec![w],
                 nightly: Vec::new(),
-                came: read,
             },
             Heed::MainRed {
                 project: "two".to_string(),
@@ -993,7 +988,6 @@ fn a_red_main_is_the_projects_own() {
                 checks: Vec::new(),
                 works: vec![other],
                 nightly: Vec::new(),
-                came: read_other,
             },
         ]
     );
@@ -1698,7 +1692,6 @@ fn a_failed_nightly_run_is_a_red_main_with_no_work_going_on_which_the_next_pass_
         tests,
         works,
         nightly,
-        came,
         ..
     } = &given.lines[0].heed
     else {
@@ -1711,12 +1704,6 @@ fn a_failed_nightly_run_is_a_red_main_with_no_work_going_on_which_the_next_pass_
     );
     assert_eq!(nightly.len(), 1);
     assert_eq!(nightly[0].run.id, 7);
-    assert_eq!(nightly[0].heard, Time(5_000));
-    assert_eq!(
-        *came,
-        Time(5_000),
-        "the red is news when the engine reads it, not when the run ended"
-    );
     // The same reading again, as the hourly read finds the same run, keeps nothing.
     let mut again = failed.clone();
     again.read_at = Time(9_000);
@@ -1811,50 +1798,12 @@ fn a_nightly_red_and_a_red_test_on_main_are_one_line_since_the_earlier_time() {
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert_eq!(lines[0].since, Time(ended));
     let Heed::MainRed {
-        tests,
-        works,
-        nightly,
-        came,
-        ..
+        tests, works, nightly, ..
     } = &lines[0].heed
     else {
         panic!("a red main: {lines:?}");
     };
     assert_eq!((tests, works, nightly.len()), (&red_tests("m1"), &vec![w], 1));
-    assert_eq!(
-        *came,
-        Time(found.0 + 50),
-        "the later of when the test came to fail and when the nightly red was read"
-    );
-}
-
-// A test the checks find failing on main joins a nightly red the planner has been given: the one line is news again, as
-// of the time the test came to fail, though it is red since the end of the nightly run. Reference: the testing of work
-// 577 (a request held open for `wait` is answered as a thing comes to need the planner); acceptance 14.
-#[test]
-fn a_test_red_that_joins_a_nightly_red_the_planner_has_is_news_when_the_test_came_to_fail() {
-    let mut h = H::with(vec![checked()]);
-    let (_, w) = h.add(new_item("a", &[], "checked"));
-    h.outside("main", "Main is at m1.");
-    nightly_declared(&mut h);
-    h.dm()
-        .keep_nightly(nightly_read(store::NightlyState::Failed, 1, Some((3, 0))))
-        .expect("it is kept");
-    let given = since(&h, None);
-    assert_eq!(given.lines.len(), 1, "{given:?}");
-    comes_to_its_check(&mut h, w);
-    let found = finds_main_red(&mut h, w, "run/1/round/1", "own1", "m1");
-    assert!(found.0 > 1, "the test came to fail after the nightly red was read");
-    let lines = since(&h, None).lines;
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert_eq!(lines[0].since, Time(0), "red since the nightly run ended");
-    let Heed::MainRed { came, .. } = &lines[0].heed else {
-        panic!("a red main: {lines:?}");
-    };
-    assert_eq!(
-        *came, found,
-        "news when the test came to fail, not when the nightly run ended"
-    );
 }
 
 // A work that had ended and could not take what happened to it cannot be paused to say so: the engine added an observation of
