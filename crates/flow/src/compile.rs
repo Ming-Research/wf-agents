@@ -17,9 +17,9 @@ use serde::{Deserialize, Serialize};
 use crate::agents::{AskOption, Asks, RuleSetFile, Tree, Waits};
 use crate::outline::Renumbering;
 use crate::source::{
-    BLOCKS_DIR, BlockDef, BlockFile, BlockPage, CELLS_DIR, CardPart, CellFile, ChangedBy, DATA_DIR, Effort,
-    EveryAgentFile, FLOW_FILE, FlowDef, FlowFile, InputKind, Keys, Kind, LINES_DIR, LineFile, Listed, OF_A_CELL,
-    QuestionFile, RenumberingFile, Source, TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, act_file, asks_file,
+    BLOCKS_DIR, BlockDef, BlockFile, BlockPage, CELLS_DIR, CardFileEntry, CardPart, CellFile, ChangedBy, DATA_DIR,
+    Effort, EveryAgentFile, FLOW_FILE, FlowDef, FlowFile, InputKind, Keys, Kind, LINES_DIR, LineFile, Listed,
+    OF_A_CELL, QuestionFile, RenumberingFile, Source, TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, act_file, asks_file,
     rules_file, tree_file, waits_file,
 };
 
@@ -123,15 +123,27 @@ impl Compiled {
     }
 }
 
-/// A name on the item's card, compiled: a datum of the flow, or a part the page shows of every work. It is kept, as an
-/// outline keeps the card, as the name the flow writes, so that an outline kept before a card could name a part reads
-/// each of its names as a datum.
+/// An entry of the item's card, compiled: a datum of the flow, a part the page shows of every work, or a section. A
+/// datum and a part are kept, as an outline keeps the card, as the name the flow writes, so that an outline kept before
+/// a card could name a part reads each of its names as a datum; a section is kept as its table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CardEntry {
     /// A datum of the flow.
     Datum(BlockId),
     /// A part the page shows of every work.
     Part(CardPart),
+    /// A section, which draws several data under one title.
+    Section(CardSection),
+}
+
+/// A section of the item's card: the title the page shows over it, as the flow writes it; the data drawn in it, in
+/// order, the first the one it shows and each later one drawn inside it; and whether it is drawn folded at first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardSection {
+    pub title: String,
+    pub data: Vec<BlockId>,
+    #[serde(default)]
+    pub folded: bool,
 }
 
 impl CardEntry {
@@ -144,28 +156,44 @@ impl CardEntry {
         }
     }
 
-    /// The name, as the flow writes it on the card.
-    pub fn name(&self) -> &str {
-        match self {
-            CardEntry::Datum(block) => block.as_str(),
-            CardEntry::Part(part) => part.name(),
-        }
+    /// The data it draws, in the order the card names them: a datum itself, each datum of a section, and of a part none.
+    pub fn data(&self) -> impl Iterator<Item = &BlockId> {
+        let (one, section) = match self {
+            CardEntry::Datum(block) => (Some(block), None),
+            CardEntry::Part(_) => (None, None),
+            CardEntry::Section(section) => (None, Some(section.data.iter())),
+        };
+        one.into_iter().chain(section.into_iter().flatten())
     }
+}
+
+/// An entry of the card as an outline keeps it: a name, or a section's table.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum KeptEntry {
+    Name(String),
+    Section(CardSection),
 }
 
 impl Serialize for CardEntry {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.name())
+        match self {
+            CardEntry::Datum(block) => serializer.serialize_str(block.as_str()),
+            CardEntry::Part(part) => serializer.serialize_str(part.name()),
+            CardEntry::Section(section) => section.serialize(serializer),
+        }
     }
 }
 
 impl<'de> Deserialize<'de> for CardEntry {
     /// A name marked as a part that is none of [`CardPart`] is refused, not read as a datum: it was kept as a part.
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let name = String::deserialize(deserializer)?;
-        CardEntry::named(&name).ok_or_else(|| {
-            serde::de::Error::custom(format!("`{name}` on the card is marked as a part, and names no part"))
-        })
+        match KeptEntry::deserialize(deserializer)? {
+            KeptEntry::Name(name) => CardEntry::named(&name).ok_or_else(|| {
+                serde::de::Error::custom(format!("`{name}` on the card is marked as a part, and names no part"))
+            }),
+            KeptEntry::Section(section) => Ok(CardEntry::Section(section)),
+        }
     }
 }
 
@@ -660,6 +688,9 @@ pub enum FaultKind {
     /// The block's file gives words for the owner's page to show of a run's write of it (`[page.written]`), but no cell
     /// writes it, so no run's write would ever show them.
     WrittenByNoCell { block: String },
+    /// The block's file gives words the owner's page says of it (`[page]`) that hold a place their key does not fill:
+    /// the page would show the place as written.
+    PageWordsPlace { block: String, place: String },
     /// A cell, or every agent cell, is given the block as its open questions and those answered since it last worked
     /// from them (`open_and_newly_answered`), and the block is no cell's questions (of the source [`ANSWER`]).
     NotQuestions { block: String },
@@ -672,6 +703,13 @@ pub enum FaultKind {
     CannotAskHowToSplit { question: String },
     /// The item's card names, by [`CardPart::MARK`] and a word, a part of every work that is none of [`CardPart`].
     NoSuchCardPart { name: String },
+    /// A section of the item's card has no title: the page would draw its data under nothing.
+    SectionUntitled,
+    /// A section of the item's card, of this title, names no datum: the page would draw nothing under its title.
+    EmptySection { title: String },
+    /// A section of the item's card names a part the page shows of every work: a section draws data, each inside the
+    /// first, and a part is no datum.
+    PartInSection { name: String },
     /// The cell watches a datum or a group, `watched`, each block of which, `block` the first, each of its writers,
     /// cells only (no person or outside writes it), writes only where a block has a value that the cell's own condition
     /// rules out, and that block no cell can change from the writer's value to the cell's: it could never be new to the
@@ -1060,7 +1098,7 @@ struct Parsed {
     /// stands for each cell.
     faults: Vec<Fault>,
     /// What the item's card shows, as `flow.toml` names it.
-    card: Vec<String>,
+    card: Vec<CardFileEntry>,
     /// The cell the engine asks in, as `flow.toml` names it.
     engine_asks_in: Option<String>,
     /// What every agent cell reads, as `flow.toml` names it.
@@ -1084,7 +1122,7 @@ struct Parsed {
 struct Whole {
     data: Vec<String>,
     tools: Vec<String>,
-    card: Vec<String>,
+    card: Vec<CardFileEntry>,
     engine_asks_in: Option<String>,
     every_agent: EveryAgentFile,
     earlier_ids: Vec<RenumberingFile>,
@@ -1686,7 +1724,7 @@ struct Definition<'a> {
     /// The data each cell has its own of that the flow's cells name.
     own: &'a Own,
     /// What the item's card shows, as `flow.toml` names it.
-    card: &'a [String],
+    card: &'a [CardFileEntry],
     /// The cell the engine asks in, as `flow.toml` names it.
     engine_asks_in: Option<&'a str>,
     /// The acts whose files say that a cell they carry out ends its work.
@@ -1932,16 +1970,25 @@ impl<'a> Definition<'a> {
             if block.most_lines.is_some() && (block.values.is_some() || block.shape.is_some() || !by_agent) {
                 faults.push(at("most_lines", FaultKind::LinesNotChecked { block: name.clone() }));
             }
-            if let Some(written) = &block.page.written {
-                if written.words.trim().is_empty() {
-                    faults.push(at(
-                        "page.written.words",
-                        FaultKind::PageWordsEmpty { block: name.clone() },
-                    ));
+            for (key, words, takes) in block.page.words() {
+                let field = format!("page.{key}");
+                if words.trim().is_empty() {
+                    faults.push(at(&field, FaultKind::PageWordsEmpty { block: name.clone() }));
                 }
-                if self.uses[name.as_str()].writers.is_empty() {
-                    faults.push(at("page.written", FaultKind::WrittenByNoCell { block: name.clone() }));
+                for piece in crate::agents::pieces(words) {
+                    if let crate::agents::Piece::Place(place) = piece
+                        && !takes.contains(&place)
+                    {
+                        let what = FaultKind::PageWordsPlace {
+                            block: name.clone(),
+                            place: place.to_string(),
+                        };
+                        faults.push(at(&field, what));
+                    }
                 }
+            }
+            if block.page.written.is_some() && self.uses[name.as_str()].writers.is_empty() {
+                faults.push(at("page.written", FaultKind::WrittenByNoCell { block: name.clone() }));
             }
             if block.names_tree_entries && !has_tree {
                 let what = FaultKind::EntriesWithoutTree { block: name.clone() };
@@ -3025,25 +3072,68 @@ impl<'a> Definition<'a> {
         }
     }
 
-    /// What the item's card shows, compiled, each name once in the order named, with the faults of what it names: a
-    /// name given twice; one marked as a part of every work that is none of [`CardPart`]; and any other that is no
-    /// datum of the flow.
+    /// What the item's card shows, compiled, in the order named, with the faults of what it names: a datum named twice
+    /// on the whole card, a section's included; a name marked as a part of every work that is none of [`CardPart`]; any
+    /// other name that is no datum of the flow; and a section with no title or no data, or that names a part.
     fn compiled_card(&self, faults: &mut Vec<Fault>) -> Vec<CardEntry> {
         let mut card = Vec::new();
-        for (field, what) in check_list(self.card, "card", |name| {
-            let what = match CardEntry::named(name) {
-                None => FaultKind::NoSuchCardPart { name: name.to_string() },
+        let mut named: Vec<&str> = Vec::new();
+        // What a name on the card stands for, or why it stands for nothing: named before, a part of none, or no datum.
+        let mut entry = |name: &'a str| -> Result<CardEntry, FaultKind> {
+            if named.contains(&name) {
+                return Err(FaultKind::Twice { name: name.to_string() });
+            }
+            named.push(name);
+            match CardEntry::named(name) {
+                None => Err(FaultKind::NoSuchCardPart { name: name.to_string() }),
                 Some(CardEntry::Datum(block)) if !self.flow.blocks.contains_key(block.as_str()) => {
-                    FaultKind::NoSuchBlock { block: block.0 }
+                    Err(FaultKind::NoSuchBlock { block: block.0 })
                 }
-                Some(entry) => {
-                    card.push(entry);
-                    return None;
+                Some(entry) => Ok(entry),
+            }
+        };
+        for (i, written) in self.card.iter().enumerate() {
+            let field = format!("card[{i}]");
+            match written {
+                CardFileEntry::Name(name) => match entry(name.as_str()) {
+                    Ok(compiled) => card.push(compiled),
+                    Err(what) => faults.push(fault(FLOW_FILE, field, what)),
+                },
+                CardFileEntry::Section(section) => {
+                    let mut data = Vec::new();
+                    let mut sound = true;
+                    if section.title.trim().is_empty() {
+                        sound = false;
+                        faults.push(fault(FLOW_FILE, format!("{field}.title"), FaultKind::SectionUntitled));
+                    }
+                    if section.data.is_empty() {
+                        sound = false;
+                        let what = FaultKind::EmptySection {
+                            title: section.title.clone(),
+                        };
+                        faults.push(fault(FLOW_FILE, format!("{field}.data"), what));
+                    }
+                    for (j, name) in section.data.iter().enumerate() {
+                        let what = match entry(name.as_str()) {
+                            Ok(CardEntry::Datum(block)) => {
+                                data.push(block);
+                                continue;
+                            }
+                            Ok(_) => FaultKind::PartInSection { name: name.clone() },
+                            Err(what) => what,
+                        };
+                        sound = false;
+                        faults.push(fault(FLOW_FILE, format!("{field}.data[{j}]"), what));
+                    }
+                    if sound {
+                        card.push(CardEntry::Section(CardSection {
+                            title: section.title.clone(),
+                            data,
+                            folded: section.folded,
+                        }));
+                    }
                 }
-            };
-            Some(what)
-        }) {
-            faults.push(fault(FLOW_FILE, field, what));
+            }
         }
         card
     }

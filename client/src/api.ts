@@ -185,6 +185,11 @@ export interface Block {
   };
 }
 
+/// An entry of the item's card: a name, of a datum or of a part the page shows of every work by its mark and word; or a
+/// section, with its title as the flow writes it, its data in order, the first the one it shows and each later one
+/// drawn inside it, and whether it is drawn folded at first.
+export type CardShown = string | { title: string; data: string[]; folded: boolean };
+
 export interface Flow {
   name: string;
   limits: Limits;
@@ -195,7 +200,7 @@ export interface Flow {
   /// The groups of the flow's blocks, by name, each with its blocks as `flow.toml` names them.
   groups: Group[];
   /// What the item's card shows the owner of the work, in the order `flow.toml` names them; none where it names none.
-  card: string[];
+  card: CardShown[];
   /// What every agent's cell reads beside what its own file names.
   everyAgent: EveryAgent;
   /// In the order of the walk.
@@ -301,6 +306,8 @@ export type What =
   | { kind: 'pageWordsEmpty'; block: string }
   /// A block's file gives words for the owner's page to show of a run's write of it, but no cell writes it.
   | { kind: 'writtenByNoCell'; block: string }
+  /// A block's file gives words the owner's page says of it that hold a place their key does not fill.
+  | { kind: 'pageWordsPlace'; block: string; place: string }
   /// A cell is given a block as its open and newly answered questions, and the block is no cell's questions.
   | { kind: 'notQuestions'; block: string }
   /// The flow names a cell for the engine to ask in that cannot change the work or cannot be spoken to.
@@ -310,6 +317,12 @@ export type What =
   | { kind: 'cannotAskHowToSplit'; question: string }
   /// The item's card names a part of every work that the page does not know.
   | { kind: 'noSuchCardPart'; name: string }
+  /// A section of the item's card has no title.
+  | { kind: 'sectionUntitled' }
+  /// A section of the item's card names no datum.
+  | { kind: 'emptySection'; title: string }
+  /// A section of the item's card names a part the page shows of every work.
+  | { kind: 'partInSection'; name: string }
   | { kind: 'engineIsGiven'; block: string }
   /// A `do` is said for the block, and the cell does not watch it.
   | { kind: 'notWatched'; block: string }

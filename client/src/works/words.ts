@@ -641,7 +641,20 @@ export const VERSION_WORDS = {
   hide: 'Hide the earlier versions',
   reading: 'Reading the earlier versions',
   unreadable: (why: string): string => `The page could not read the earlier versions: ${why}`,
+  /// What the head of a section folded at first says of its datum: how many lines its latest version holds, and when it
+  /// was written, or rewritten where it has earlier versions; `age` as `age` of the console gives it.
+  lines: (n: number): string => (n === 1 ? '1 line' : `${n} lines`),
+  written: (age: string): string => `written ${age} ago`,
+  rewritten: (age: string): string => `rewritten ${age} ago`,
 } as const;
+
+/// Fills the places of words a block's file gives the owner's page (`[page]`): `{age}` how long ago its version was
+/// written, `{n}` how many earlier versions it has. A place the words do not hold is not filled; the compiler refuses a
+/// place their key does not fill.
+export const pageWords = (words: string, places: { age?: string; n?: number }): string =>
+  words
+    .replaceAll('{age}', places.age ?? '{age}')
+    .replaceAll('{n}', places.n === undefined ? '{n}' : String(places.n));
 
 /// Who did a thing to an item, in the record of its changes: the owner, a session by the name it gave itself, or the
 /// architect, whose run that did it the name opens; and what is said where who did it was not kept.

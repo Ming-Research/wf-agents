@@ -454,14 +454,26 @@ when the engine does.
 The item window keeps its four tabs. The Work, Step and Usage tabs are the same for every flow. The Item tab shows what
 the item's flow names, in the order it names it: each flow says in its `card` which of its data stand there, and, beside
 the data, which of a few parts the page knows of every work: what the work does now, the rounds it ran with what each
-did, and the item's talk. So the page names no flow and no cell (principle engine-knows-no-cell), and a flow whose work
-is not one change gets an Item tab fit for it. The engineer's and the study's Item tab stay as they are.
+did, and the item's talk. The card may also name a section: a table of the title the page shows over it, as the flow
+writes it, the data drawn in it, and whether it starts folded. The first datum of a section is the one it shows; each
+later text stands inside it, in a frame of its own, lit against the first, while it was written after the first's
+latest version or a question of its cell waits, as a draft stands until the policy is written from it; the cell's
+questions stand with it, and the cell's words and box with it too, or, while a reply of the cell is unread, under the
+first. A cell's words the card names never stand in Agents, and where the card names the words of every cell that
+takes the owner's words, Agents is not drawn. So the page names no flow and no cell (principle engine-knows-no-cell),
+and a flow whose work is not one change gets an Item tab fit for it. The engineer's and the study's Item tab stay as
+they are.
 
 A block's file may say what the page says of the block in place of the words it says of every block (`[page]`), and
 the page shows it as the file writes it (principle definitions-shown-as-written). Of a run's write of the block, among
 what a work did, it gives the words and whether the write is one of the big things the work did (`[page.written]`): a
 run of P1 that wrote a draft is "Proposed a new policy", its words semibold, all of them, as a big thing the
-architect did, and a block whose file says nothing is "Wrote" and its name.
+architect did, and a block whose file says nothing is "Wrote" and its name. In a section of the card it gives the line
+of the version shown (`version`, `{age}` how long ago it was written), the button of the earlier versions (`earlier`,
+`{n}` how many) and the title of the box in which the owner writes to the block's cell (`box`); a block whose file
+gives none of them is said in the words of every block: who wrote the version and when, "Show N earlier versions", and
+the box named by its cell. A folded section says in its head how many lines its datum holds, as the engine counts them
+for `most_lines`, and when it was written.
 
 ### The architect's Item tab
 
@@ -472,16 +484,21 @@ The project's root item opens like any item, and its Item tab shows, in this ord
 2. **What it did**: its rounds, newest first, one line each: what it dealt with and what it did, each act with the item
    it changed as a link and the reason it gave. What it said to another project's architect, and what that architect
    said to it, stands in the round that dealt with it. A line opens to the round as the Step tab shows it.
-3. **Policy**: the policy as it stands, with who wrote it and when, the earlier versions folded, each with what changed;
-   while the question `follow` is not answered, the draft, the question and the owner's words to P1 (`p1_words`), with
-   a box that keeps what was typed (principle typed-words-are-kept). Answered questions are not shown.
-4. **Notes**: the architect's notes as they stand, with who wrote them and when, the earlier versions folded, each with
-   what changed, since the owner can read what an agent keeps for its own use (principle
-   what-an-agent-keeps-is-readable).
+3. **Policy**: the policy in force, "In force since 2d ago, when you followed it", and, inside it while the draft is
+   not adopted, the draft in a frame, "A new draft waits for you · 40m ago", its new lines lit against the policy, with
+   the question `follow`, "Follow this policy?", and the owner's words to P1 (`p1_words`) with the box "What to change
+   in the draft", which keeps what was typed (principle typed-words-are-kept); P1's words stand under the policy while
+   a reply of P1 is unread, and nowhere else. The earlier policies are a press away, "Earlier policies (2)". Answered
+   questions are not shown.
+4. **Notes**: folded at first, its head saying how many lines the notes hold and when they were written; opened, the
+   notes as they stand, the earlier versions a press away, each with what changed, since the owner can read what an
+   agent keeps for its own use (principle what-an-agent-keeps-is-readable).
 5. **Talk**: the root's talk, as every item's talk is drawn, with the box to write in.
 
-The flow's `card` names these in this order: `@now`, `@rounds`, `policy`, `policy_draft`, `p1_questions`, `p1_words`,
-`notes` and `@talk`.
+There is no Agents section: the only cell that takes the owner's words is P1, whose box stands by the draft. The flow's
+`card` names these in this order: `@now`, `@rounds`, the section `Policy` of `policy`, `policy_draft`, `p1_questions`
+and `p1_words`, the section `Notes` of `notes`, folded, and `@talk`; the words of the policy section are in the files
+of `policy` and `policy_draft`.
 
 What grows is shown by its live part first, with the earlier a press away. On the Console the root stands at the left
 of the project's tree, its card saying the architect's state in a few words and counting what it waits on the owner for,

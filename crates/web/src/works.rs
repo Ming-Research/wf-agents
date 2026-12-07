@@ -1481,6 +1481,12 @@ pub struct Block {
     /// owner or the outside wrote one of them, or two cells did, or none holds anything: what the window reads of whom a
     /// section of the card is.
     pub writer: Option<String>,
+    /// How many lines its latest version that holds something has, counted as its file's `most_lines` counts them
+    /// ([`flow::lines`]), of a block whose file says the most lines a version holds: what a folded section of the card
+    /// says of it, beside that bound. None of any other block, where no version holds anything, or of a block given
+    /// alone, as on a page of its versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<u64>,
     pub versions: Vec<Version>,
 }
 
@@ -1588,6 +1594,7 @@ impl Block {
             count: versions.len() as u64,
             held: holding.len() as u64,
             writer,
+            lines: None,
             versions,
         }
     }
@@ -4040,7 +4047,15 @@ impl WorkPage {
             let versions = (versions.iter())
                 .map(|version| version_of(kept, &told, block, version))
                 .collect::<Result<Vec<Version>, Broken>>()?;
-            blocks.push(Block::of(block, versions));
+            let bounded = (kept.flow.blocks.get(block)).is_some_and(|declared| declared.most_lines.is_some());
+            let latest = (versions.iter().rev()).find(|version| bounded && !version.empty);
+            let lines = latest
+                .and_then(|version| work.contents.get(&(block.clone(), Seq(version.at))))
+                .map(|content| flow::lines(content) as u64);
+            blocks.push(Block {
+                lines,
+                ..Block::of(block, versions)
+            });
         }
         let cells = (view.cells.iter())
             .map(|cell| {

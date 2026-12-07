@@ -8,14 +8,16 @@
 //   batch's reason and the engine's answer, then the blocks it wrote and the other tools it asked for; the latest ten
 //   first, the earlier a press away.
 // - Under a section of a datum, who wrote the version shown and when, and its earlier versions a press away, each with
-//   what changed from the one before it lit.
+//   what changed from the one before it lit; in a section of the card, the version's line over the text
+//   (`VersionLine`) and the earlier versions after it, each in the words the block's file gives the page where it
+//   gives them (`[page]`).
 
 import { type ReactNode, useEffect, useState } from 'react';
 
 import { ItemLink, linkItemNumbers, useItemTitles } from '../itemNumbers';
 import { Coded, Fold } from '../parts';
 import { hashOf } from '../route';
-import type { Version, VersionsPart } from '../works-api';
+import type { BlockPage, Version, VersionsPart } from '../works-api';
 import { VERSIONS } from '../works/pages';
 import type { HistoryRow } from '../works/placing';
 import type { Reader } from '../works/source';
@@ -24,6 +26,7 @@ import {
   PART_WORDS,
   VERSION_WORDS,
   WINDOW_SECTIONS,
+  pageWords,
   writerWords,
   workName,
 } from '../works/words';
@@ -276,10 +279,32 @@ export function Who({ by }: { by: ChangeDone['by'] }) {
   );
 }
 
+/// The line of the version of a datum a section of the card shows, over its text: who wrote it and when, or the words
+/// its block's file gives in their place (`[page] version`), `{age}` how long ago it was written.
+export function VersionLine({ version, words }: { version: Version; words: BlockPage }) {
+  return (
+    <div className="status-line cw-version-line">
+      {words.version !== undefined ? (
+        <span>{pageWords(words.version, { age: ago(version.time) })}</span>
+      ) : (
+        <>
+          <span className="mono muted">{VERSION_WORDS.version(version.number)}</span>
+          <span className="muted">
+            {VERSION_WORDS.by} {writerWords(version.by)}
+          </span>
+          <span className="mono muted">{ago(version.time)}</span>
+        </>
+      )}
+    </div>
+  );
+}
+
 /// Under a section of a datum: who wrote the version shown and when, and the button that shows its earlier versions,
 /// newest first, each with who wrote it and when, what changed from the one before it lit; read from the engine a page
-/// at a time, the first page as they are first shown, and each next under them at a press.
-export function EarlierVersions({ block, versions, held, reader }: {
+/// at a time, the first page as they are first shown, and each next under them at a press. In a section of the card,
+/// whose version line stands over the text (`VersionLine`), the button alone (`apart`), in the words the block's file
+/// gives where it gives them (`[page] earlier`, `{n}` how many).
+export function EarlierVersions({ block, versions, held, reader, words = {}, apart = false }: {
   block: string;
   /// The datum's versions that hold something that the page was given, in the order they were written; the last is the
   /// one the section shows.
@@ -288,22 +313,29 @@ export function EarlierVersions({ block, versions, held, reader }: {
   held: number;
   /// Reads a page of the versions, and the content of a version, the content of each once.
   reader: Reader;
+  words?: BlockPage;
+  apart?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const shown = versions.at(-1);
   if (shown === undefined) return null;
   const earlier = held - 1;
+  const button = (n: number) => (words.earlier === undefined ? VERSION_WORDS.earlier(n) : pageWords(words.earlier, { n }));
   return (
     <div className="cw-earlier">
       <div className="status-line">
-        <span className="mono muted">{VERSION_WORDS.version(shown.number)}</span>
-        <span className="muted">
-          {VERSION_WORDS.by} {writerWords(shown.by)}
-        </span>
-        <span className="mono muted">{ago(shown.time)}</span>
+        {!apart && (
+          <>
+            <span className="mono muted">{VERSION_WORDS.version(shown.number)}</span>
+            <span className="muted">
+              {VERSION_WORDS.by} {writerWords(shown.by)}
+            </span>
+            <span className="mono muted">{ago(shown.time)}</span>
+          </>
+        )}
         {earlier > 0 && (
           <button type="button" className="link small" aria-expanded={open} onClick={() => setOpen(!open)}>
-            {open ? VERSION_WORDS.hide : VERSION_WORDS.earlier(earlier)}
+            {open ? VERSION_WORDS.hide : button(earlier)}
           </button>
         )}
       </div>

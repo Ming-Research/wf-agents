@@ -106,6 +106,53 @@ fn a_block_gives_the_words_the_page_says_a_runs_write_of_it_in() {
     assert!(message.contains("words"), "{message}");
 }
 
+// A block's file may give the words the owner's page draws of it in a section of the card, in place of the words it
+// draws of every block: the line of its version, `{age}` how long ago it was written; the button of its earlier
+// versions, `{n}` how many; and the title of the box in which the owner writes to its cell. The block is compiled with
+// them and the outline keeps them. Empty words are refused, and so is a place the key does not fill, which the page
+// would show as written. Fails where the words are lost on the way to the outline, or words the page cannot fill
+// compile.
+#[test]
+fn a_block_gives_the_words_the_page_draws_of_it_in_a_section_of_the_card() {
+    let words =
+        "[page]\nversion = \"In force since {age}\"\nearlier = \"Earlier ones ({n})\"\nbox = \"What to change\"\n";
+    let compiled = compiled(&set(valid(), "blocks/design.toml", words));
+    let page = BlockPage {
+        version: Some("In force since {age}".to_string()),
+        earlier: Some("Earlier ones ({n})".to_string()),
+        r#box: Some("What to change".to_string()),
+        ..BlockPage::default()
+    };
+    assert_eq!(compiled.blocks[&"design".into()].page, page);
+    let outline = Outline::of(&compiled);
+    assert_eq!(outline.page[&"design".into()], page);
+    assert_eq!(
+        Outline::from_json(&outline.to_json()).as_ref(),
+        Ok(&outline),
+        "the words are not kept as written"
+    );
+    let wrong = set(
+        valid(),
+        "blocks/design.toml",
+        "[page]\nversion = \"{n} ago\"\nearlier = \"{age}\"\nbox = \" \"\n",
+    );
+    let place = |place: &str| PageWordsPlace {
+        block: "design".to_string(),
+        place: place.to_string(),
+    };
+    let empty = PageWordsEmpty {
+        block: "design".to_string(),
+    };
+    assert_eq!(
+        faults(&wrong),
+        [
+            at("blocks/design.toml", "page.version", place("n")),
+            at("blocks/design.toml", "page.earlier", place("age")),
+            at("blocks/design.toml", "page.box", empty),
+        ]
+    );
+}
+
 // A block whose lines name entries of the design tree says so in its file (`names_tree_entries`), and is compiled so.
 // The engine gives it as the tree has the entries it names: a flow with no datum of the tree is refused it, and a cell
 // is given it only as its latest version, since what changed in the names is not what changed in the entries' text.

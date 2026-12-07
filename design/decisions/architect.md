@@ -29,3 +29,7 @@ The architect changes items without the owner's approval and says why with every
 ### decision what-waits-for-a-person-is-the-owners
 What the engine holds for a person belongs to the owner: the architect tells him about it and decides none of it, except a cell's question of how its work is to be split.
 - rejected: an agent proposed letting the architect give, in the owner's place, what the engine holds for a person, such as the resume of every work after a restart; the owner rejected it, because those things are his, not the architect's.
+
+### decision the-architects-item-tab-draws-its-policy-and-notes-as-sections
+The architect's Item tab draws its policy, with a draft not yet adopted inside it, and its notes, folded, as sections of its card, and has no Agents section.
+- replaced: An Agents section was on main for the architect; the owner changed it, because the only cell that takes the owner's words is P1, whose box stands by the draft.

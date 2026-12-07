@@ -1084,3 +1084,22 @@
 .cw-earlier + .cw-part {
   margin-top: var(--space-8);
 }
+
+/* A later datum of a section of the card, as a draft beside the policy in force: framed in the orange of what the owner
+   is to decide, as a question that holds nothing is, on the window's own ground, so that the lines lit as changed from
+   the section's first datum stand out inside it on the ground of what is new. */
+.cw-section-frame {
+  margin: var(--space-8) 0;
+  padding: var(--space-12);
+  border: var(--hairline) solid var(--orange);
+}
+
+/* The line of the version a section of the card shows, over its text; in a frame, its head, semibold. */
+.cw-section-frame > .cw-version-line {
+  font-weight: var(--weight-strong);
+}
+
+/* The title a block's file gives the box in which the owner writes to the cell of a section's datum. */
+.cw-box-title {
+  margin: 0 0 var(--space-4);
+}

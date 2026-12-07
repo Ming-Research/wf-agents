@@ -8,7 +8,9 @@ use std::num::NonZeroU32;
 
 use decide::{BlockId, CellId};
 use flow::FaultKind::*;
-use flow::{CardEntry, CardPart, CellSpec, Compiled, FLOW_FILE, Has, InputKind, Listed, Source, Taken, Watched};
+use flow::{
+    CardEntry, CardPart, CardSection, CellSpec, Compiled, FLOW_FILE, Has, InputKind, Listed, Source, Taken, Watched,
+};
 
 use crate::support::{at, compiled, edit, faults, faults_with, has, set, unknown_key, unreadable, valid};
 
@@ -726,6 +728,70 @@ fn the_item_s_card_names_the_parts_the_page_shows_of_every_work_beside_data() {
         block: "talk".to_string(),
     };
     assert_eq!(faults(&card("\"talk\"")), [at(FLOW_FILE, "card[0]", what)]);
+}
+
+// The card may name a section: a table of a title, as the page shows it, the data drawn under it, the first the one it
+// shows and each later one inside it, and whether it starts folded. It compiles in its place among the names, its data
+// in order. A section with no title, or no data, is refused; so is a part in a section, which is no datum; a datum not
+// of the flow; and a datum the card names twice, in a section or beside it. Fails where a section loses its place,
+// title, data or fold, or one the page could not draw compiles.
+#[test]
+fn the_item_s_card_names_sections_each_a_title_and_the_data_drawn_under_it() {
+    let card = |entries: &str| {
+        let to = format!("data = [\"request\", \"main\"]\ncard = [{entries}]");
+        edit(valid(), FLOW_FILE, "data = [\"request\", \"main\"]", &to)
+    };
+    let section = |title: &str, data: &[&str], folded: bool| {
+        CardEntry::Section(CardSection {
+            title: title.to_string(),
+            data: data.iter().map(|d| BlockId::from(*d)).collect(),
+            folded,
+        })
+    };
+    assert_eq!(
+        compiled(&card(
+            "\"@talk\", { title = \"The plan\", data = [\"plan\", \"request\"] }, { title = \"Notes\", data = [\"design\"], folded = true }"
+        ))
+        .card,
+        [
+            CardEntry::Part(CardPart::Talk),
+            section("The plan", &["plan", "request"], false),
+            section("Notes", &["design"], true),
+        ]
+    );
+    let refused = |entries: &str| faults(&card(entries));
+    assert_eq!(
+        refused("{ title = \" \", data = [\"plan\"] }"),
+        [at(FLOW_FILE, "card[0].title", SectionUntitled)]
+    );
+    let what = EmptySection {
+        title: "The plan".to_string(),
+    };
+    assert_eq!(
+        refused("{ title = \"The plan\", data = [] }"),
+        [at(FLOW_FILE, "card[0].data", what)]
+    );
+    let what = PartInSection {
+        name: "@talk".to_string(),
+    };
+    assert_eq!(
+        refused("{ title = \"The plan\", data = [\"plan\", \"@talk\"] }"),
+        [at(FLOW_FILE, "card[0].data[1]", what)]
+    );
+    let what = NoSuchBlock {
+        block: "nowhere".to_string(),
+    };
+    assert_eq!(
+        refused("{ title = \"The plan\", data = [\"nowhere\"] }"),
+        [at(FLOW_FILE, "card[0].data[0]", what)]
+    );
+    let what = Twice {
+        name: "plan".to_string(),
+    };
+    assert_eq!(
+        refused("\"plan\", { title = \"The plan\", data = [\"request\", \"plan\"] }"),
+        [at(FLOW_FILE, "card[1].data[1]", what)]
+    );
 }
 
 // A datum each cell has its own of is named by what its file writes, which holds `{cell}`: a file that writes no name,

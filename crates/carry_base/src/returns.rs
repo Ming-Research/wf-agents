@@ -391,7 +391,7 @@ fn writes(outcome: &Outcome, flow: &Compiled, cell: &CellSpec, found: &mut Vec<U
         };
         // A text over the most lines its block's file lets a version hold is found, and not taken.
         if let Some(most) = declared.and_then(|d| d.most_lines).map(|most| most.get()) {
-            let lines = content.trim_end().lines().count();
+            let lines = flow::lines(&content);
             if lines > most {
                 found.push(Unmet::TooManyLines { block, lines, most });
                 continue;
