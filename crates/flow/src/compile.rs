@@ -6,6 +6,7 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroUsize;
 
 use decide::run::ReturnRules;
 use decide::{Answer, BlockId, Cell, CellId, Condition, Flow, FlowFault, Outsiders, Test, TestKind, TestName, Verdict};
@@ -449,6 +450,9 @@ pub struct Block {
     /// (`names_item`): a round given a version new to its cell is given after it the item whole, as the item stands
     /// when the round is handed out ([`Block::item_named`]).
     pub names_item: bool,
+    /// The most lines a version of it holds, as its file says (`most_lines`): a return that writes it in more is sent
+    /// back. None where its file says nothing; only a text has one.
+    pub most_lines: Option<NonZeroUsize>,
     /// Who writes it.
     pub writers: Writers,
     /// Who reads it.
@@ -644,6 +648,9 @@ pub enum FaultKind {
     /// last worked from past the one its run was told of, and a version put into a round under way is told past those
     /// given, each skipping entries never given. Every agent cell reads, and does not watch, what it is given alike.
     CannotQueue { block: String },
+    /// The block's file says the most lines a version of it holds (`most_lines`), and the block is a choice or has a
+    /// shape of its own: only a text is counted in lines.
+    LinesOfNoText { block: String },
     /// A cell, or every agent cell, is given the block as its open questions and those answered since it last worked
     /// from them (`open_and_newly_answered`), and the block is no cell's questions (of the source [`ANSWER`]).
     NotQuestions { block: String },
@@ -1910,6 +1917,9 @@ impl<'a> Definition<'a> {
                     placeholder: format!("{{{ITEM_PLACE}}}"),
                 };
                 faults.push(at("writes", what));
+            }
+            if block.most_lines.is_some() && (block.values.is_some() || block.shape.is_some()) {
+                faults.push(at("most_lines", FaultKind::LinesOfNoText { block: name.clone() }));
             }
             if block.names_tree_entries && !has_tree {
                 let what = FaultKind::EntriesWithoutTree { block: name.clone() };
@@ -3234,6 +3244,7 @@ impl<'a> Definition<'a> {
                     names_tree_entries: declared.names_tree_entries,
                     holds_test_results: declared.holds_test_results,
                     names_item: declared.names_item,
+                    most_lines: declared.most_lines,
                     writers: Writers {
                         cells: ids(&writers),
                         people: declared.people,

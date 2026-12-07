@@ -226,6 +226,8 @@ export function faultWords(fault: Fault): string {
       return `${w.block} is given as entries of a record, but is no record of entries, as a cell's words are.`;
     case 'cannotQueue':
       return `${w.block} is given as the entries new to the cell, of which a run is told of the earliest so many, so the cell must watch it, not write it, and no version of it may reach a round under way.`;
+    case 'linesOfNoText':
+      return `${w.block} says the most lines a version holds, but is a choice or has a shape of its own, not a text.`;
     case 'notQuestions':
       return `${w.block} is given as its open and newly answered questions, but is no cell's questions.`;
     case 'cannotBeAskedIn':

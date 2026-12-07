@@ -23,7 +23,7 @@ words = '''
   - `{"remark": "#n", "question": "...", "version": n, "text": "..."}`; `{"answer_split": "#n", "question": "...",
     "version": n, "option": n}` answers only the question in which a cell asks how its work is split.
   - `{"talk": "#n", "after": n, "text": "..."}`: your message in the item's talk, `after` the latest message you read.
-  - `{"tell": "project", "text": "..."}`: your words to another project's architect.
+  - `{"tell": "project", "text": "..."}`: your words to another project's architect, at most 4 KB.
   - `{"observe": "title", "text": "...", "tags": [...]}`: adds an observation of your project; `"engine": true` for a
     fault of the flow or the engine.
   - `{"observations": ["O12"], "take_into": "#n"}` or `{"observations": ["O12"], "delete": true}`: of observations no
@@ -44,14 +44,16 @@ words = '''
 # said on a pull request as it is closed, `{comment}` the act's `comment`, or else the batch's `why`.
 # Of a batch refused: `refused` first, then each refusal: `at` of an act, `{n}` the act counted from one, `{act}` its
 # name and `{why}` why; `whole` of what the whole batch leaves. `unreadable` where the request is no batch, `{error}`
-# what the reading said; `second` where the return asked for a batch before it.
+# what the reading said; `second` where the return asked for a batch before it, which only a call kept before a return
+# held at most one request of `act` can be.
 # Why an act is not read: `no_act`, `two_acts` (`{acts}` those it names), `not_taken` (`{keys}` the keys `{act}` does
 # not take), `missing` (`{key}` the key `{act}` needs), `not_a_value` (`{key}` holds `{value}`), `no_item` (`{name}`
 # names no item), `bad_label` and `label_twice` (`{label}` the `as`), `level` and `title` (`{why}` the installation's
 # levels say), `continues`, `no_observation` (`{name}` names no observation), `take_or_delete`.
 # Why an act is refused, of what it reaches: `not_a_root`, `other_project`, `on_root`, `root_flow` (`{flow}`),
 # `main_of_other`, `held_by_engine`, `not_merged` (`{pull}` the pull request), `not_split` (`{question}`),
-# `no_such_add` and `add_refused` (`{item}` the add's item), `own_project`, `no_architect` (`{project}`),
+# `no_such_add` and `add_refused` (`{item}` the add's item), `own_project`, `no_architect` (`{project}`), `long_tell`
+# (`{bytes}` the bytes of its words, `{most}` the most one takes),
 # `pull_of_work` (`{pull}` is the pull request of `{item}`), `other_observation` and `taken_in` (`{observation}` its
 # number, `{item}` the item that took it in), `cancelled`; of what an earlier act names: `pull_twice` (`{pull}`),
 # `observation_twice` (`{observation}`).
@@ -59,6 +61,13 @@ words = '''
 # under `{main}`, which reaches it through `{through}`), `not_main` (`{asked}`'s dependency on `{of}` would not be the
 # main one, `{instead}` as `main_instead` or `main_none` says), `drawn_under` (`{item}`, of another project, would stand
 # under `{under}`) and `orphaned`. Any other refusal is said as the engine says it everywhere.
+# The most requests of it one return holds: the form of a return holds its list to as many, and the engine sends back a
+# return that asks it more often. One batch makes every act of a return, so a return holds one.
+requests = 1
+# The most bytes of the words of one `tell`: another project's architect is given twenty such entries in a round at
+# most, so 80 KB, less than one request of `look` gives.
+tell_bytes = 4096
+
 [texts]
 unreadable = "Nothing was done: the request is not `{\"why\": \"...\", \"acts\": [...]}`: {error}."
 second = "Nothing was done: one return holds one batch of `act`, and this is a second. Put every act in one batch."
@@ -102,6 +111,7 @@ no_observation = "\"{name}\" names no observation: write one as \"O12\""
 take_or_delete = "`observations` takes either `take_into` or `\"delete\": true`"
 own_project = "you are this project's architect: `tell` is for another project's"
 no_architect = "the project {project} has no architect to tell: none of its works keeps what other architects say"
+long_tell = "its words are {bytes} bytes, more than the {most} one `tell` takes: say what you ask or answer, and name the items that say the rest"
 pull_of_work = "PR{pull} is the pull request of {item}, which has not ended: the engine closes it as the work ends"
 other_observation = "O{observation} is no observation of your project, or it is deleted"
 taken_in = "O{observation} is taken in by {item} already"

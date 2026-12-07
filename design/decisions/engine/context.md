@@ -43,3 +43,7 @@ Before its program starts, a try keeps what it runs on and what its message fill
 ### decision a-cell-is-given-what-it-wrote-only-where-it-reads-it
 A cell is given the latest of a block it writes only where its file reads or watches it, in the kind its file gives it; the engine adds none.
 - replaced: Giving a cell the latest of each block it writes that its file did not read or watch, where its session lacked it, was on main; the owner changed it, because the flow's files and the matrix did not show it, and a cell that needs no earlier version was given it too.
+
+### decision a-rounds-results-are-bounded
+A round is given at most 192 KB of results: past it, the results of tools that keep none are left out, the earliest first, and a kept tool's result never is.
+- rejected: an agent proposed leaving out any result past the bound, the latest calls' kept first; the owner rejected it, because asking again for a run of the tests or a fork runs it again, while a view or a query is worked out again at no cost (principle what-grows-is-read-in-bounded-parts).

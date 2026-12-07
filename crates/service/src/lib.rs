@@ -2084,7 +2084,9 @@ impl Service {
     /// items through the driver, which only the loop holds, and is kept with the call's result in one write, so it is
     /// made here, as the call is handed out ([`driver::Driver::act_batch`]). A call that has its result already made
     /// its batch, and nothing is made again; a call after another of the same return is answered as refused, as a
-    /// return holds one batch; and a request that cannot be read is answered with why, nothing being made.
+    /// return holds one batch, which only a call kept before a return was held to one request of `act` can be, a
+    /// return that asks two being sent back as it is read; and a request that cannot be read is answered with why,
+    /// nothing being made.
     ///
     /// A batch that closes pull requests is kept without the call's result, and the host is asked to close them off
     /// the loop ([`Service::close_pulls`]): the call is answered once the host has said what came of each

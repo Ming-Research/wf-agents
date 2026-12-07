@@ -389,6 +389,14 @@ fn writes(outcome: &Outcome, flow: &Compiled, cell: &CellSpec, found: &mut Vec<U
                 continue;
             }
         };
+        // A text over the most lines its block's file lets a version hold is found, and not taken.
+        if let Some(most) = declared.and_then(|d| d.most_lines).map(|most| most.get()) {
+            let lines = content.trim_end().lines().count();
+            if lines > most {
+                found.push(Unmet::TooManyLines { block, lines, most });
+                continue;
+            }
+        }
         handed.push(Handed {
             block,
             content,
@@ -410,8 +418,8 @@ fn misshapen(choice: bool, block: BlockId) -> Unmet {
 }
 
 /// The calls the return asks for, each request of a tool one call, in the order the cell names its tools, then any
-/// other in the order of its name; a tool the cell may not ask for is found. Or why they are not of the form: a tool's
-/// requests that are no list.
+/// other in the order of its name; a tool the cell may not ask for is found, and so is one asked more often than its
+/// file lets one return ask it (`requests`). Or why they are not of the form: a tool's requests that are no list.
 fn asks(
     tools: Map<String, Value>,
     cell: &CellSpec,
@@ -435,6 +443,15 @@ fn asks(
         };
         if !cell.tools.contains(&name) {
             found.push(Unmet::NotATool { name: name.clone() });
+        } else if let Some(most) = words.tools.get(&name).map(|tool| tool.requests)
+            && requests.len() > most
+        {
+            let count = requests.len();
+            found.push(Unmet::TooManyRequests {
+                name: name.clone(),
+                count,
+                most,
+            });
         }
         for request in requests {
             asks.push(Ask::Tool {

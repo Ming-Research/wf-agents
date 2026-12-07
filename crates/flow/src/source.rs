@@ -10,7 +10,7 @@
 //! file does not know is refused, so that every new kind of field is added on purpose.
 
 use std::collections::BTreeMap;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::Path;
 use std::{fs, io};
 
@@ -432,6 +432,9 @@ pub struct BlockDef {
     /// Of a block a source outside the work writes, each version of it names an item, in the place `{item}` of the text
     /// the source writes it in: a round given a version new to its cell is given the item whole after it.
     pub names_item: bool,
+    /// The most lines a version of the block holds, where its file says (`most_lines`): a return that writes it in
+    /// more is sent back. Only a text, no choice and no block of a shape of its own, takes one.
+    pub most_lines: Option<NonZeroUsize>,
     /// Of a choice, by a value of it, the other blocks a return that writes it with that value may hold, and no more
     /// of what its cell may write; none where it says none.
     pub with_nothing_but: BTreeMap<String, Vec<String>>,
@@ -507,6 +510,13 @@ pub struct BlockFile {
     /// as the round is handed out. A block that leaves it out is given as it is.
     #[serde(default)]
     pub names_item: bool,
+    /// The most lines a version of the block holds, counted after the whitespace at its end is cut, blank lines among
+    /// them: a return that writes it in more is sent back, saying how many lines over, so that a text read again and
+    /// again, as the architect's notes are at every round, does not grow with the work (principle
+    /// what-grows-is-read-in-bounded-parts). Only a text takes one: no choice, and no block of a shape of its own. A
+    /// block that leaves it out holds any number.
+    #[serde(default)]
+    pub most_lines: Option<NonZeroUsize>,
     /// Of a choice, by a value of it, the other blocks a return that writes it with that value may hold, and no more
     /// of what its cell may write, its questions and its words among them; none where it says none.
     #[serde(default)]
@@ -552,6 +562,7 @@ impl From<BlockFile> for BlockDef {
             records_entries: block.records_entries,
             interrupts: block.interrupts,
             names_item: block.names_item,
+            most_lines: block.most_lines,
             with_nothing_but: block.with_nothing_but,
             names_tree_entries: block.names_tree_entries,
             holds_test_results: block.holds_test_results,

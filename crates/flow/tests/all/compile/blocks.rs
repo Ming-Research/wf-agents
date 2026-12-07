@@ -17,6 +17,34 @@ fn a_block_that_holds_test_results_is_compiled_so() {
     assert!(!compiled.blocks[&"plan".into()].holds_test_results);
 }
 
+// A text whose file says the most lines a version of it holds (`most_lines`) is compiled with it, and one that says
+// nothing holds any number; a choice is refused it, since only a text is counted in lines, and a bound of none cannot
+// be read. Fails where the bound is lost on the way to the engine, or a choice takes one.
+#[test]
+fn a_text_says_the_most_lines_a_version_holds_and_a_choice_is_refused_it() {
+    let source = set(valid(), "blocks/design.toml", "most_lines = 20\n");
+    let compiled = compiled(&source);
+    let most = |block: &str| compiled.blocks[&block.into()].most_lines.map(|most| most.get());
+    assert_eq!(most("design"), Some(20));
+    assert_eq!(most("plan"), None);
+    let choice = edit(
+        valid(),
+        "blocks/judging/needs_design.toml",
+        "values = [\"yes\", \"no\"]",
+        "values = [\"yes\", \"no\"]\nmost_lines = 20",
+    );
+    let what = LinesOfNoText {
+        block: "needs_design".to_string(),
+    };
+    assert_eq!(
+        faults(&choice),
+        [at("blocks/judging/needs_design.toml", "most_lines", what)]
+    );
+    let none = set(valid(), "blocks/design.toml", "most_lines = 0\n");
+    let message = unreadable(&none, "blocks/design.toml");
+    assert!(message.contains("nonzero"), "{message}");
+}
+
 // A block whose lines name entries of the design tree says so in its file (`names_tree_entries`), and is compiled so.
 // The engine gives it as the tree has the entries it names: a flow with no datum of the tree is refused it, and a cell
 // is given it only as its latest version, since what changed in the names is not what changed in the entries' text.

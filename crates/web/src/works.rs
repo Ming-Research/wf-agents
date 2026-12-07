@@ -7016,6 +7016,24 @@ pub(crate) mod tests {
                 "would_stall",
                 vec![("blocks", "plan_owner"), ("blocks", "acceptance")],
             ),
+            (
+                UnmetOf::TooManyRequests {
+                    name: "look".to_string(),
+                    count: 2,
+                    most: 1,
+                },
+                "too_many_requests",
+                vec![("name", "look"), ("count", "2"), ("most", "1")],
+            ),
+            (
+                UnmetOf::TooManyLines {
+                    block: block("notes"),
+                    lines: 23,
+                    most: 20,
+                },
+                "too_many_lines",
+                vec![("block", "notes"), ("lines", "23"), ("most", "20")],
+            ),
         ];
         for (unmet, key, values) in cases {
             let Ok(page) = Unmet::of(&unmet, &Records::default()) else {

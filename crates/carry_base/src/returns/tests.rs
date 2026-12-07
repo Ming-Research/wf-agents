@@ -777,3 +777,54 @@ fn a_return_not_of_its_form_is_not_read() {
         assert!(read(&r).is_err(), "{r} is taken");
     }
 }
+
+// A return asks a tool at most as often as the tool's file lets one return ask it (`requests`): one more is found,
+// saying how often and the bound, and the reading still lists every call, for the run's check to send the return back.
+// Fails where the bound is not read from the tool's file, or where a return at the bound is found wrong.
+#[test]
+fn a_tool_asked_more_often_than_its_file_lets_one_return_ask_it_is_found() {
+    let most = beside().tools["query"].requests;
+    let asking = |count: usize| {
+        let requests: Vec<Value> = (0..count).map(|n| json!({"sql": format!("select {n}")})).collect();
+        read(&json!({"tools": {"query": requests}})).expect("it is read")
+    };
+    assert_eq!(asking(most).found, []);
+    let over = asking(most + 1);
+    assert_eq!(
+        over.found,
+        [Unmet::TooManyRequests {
+            name: "query".to_string(),
+            count: most + 1,
+            most,
+        }]
+    );
+    assert_eq!(over.asks.len(), most + 1);
+}
+
+// A text its block's file bounds in lines (`most_lines`) is taken within the bound, the whitespace at its end not
+// counted, and found and not taken past it, saying how many lines it holds and the bound. Fails where a line past the
+// bound is taken, or where the blank end of a text at the bound counts.
+#[test]
+fn a_text_past_the_most_lines_its_block_holds_is_found_and_not_taken() {
+    let flow = compiled(FLOW, WRITE, &[("blocks/plan.toml", "shown = true\nmost_lines = 3\n")]);
+    let writing = |plan: &str| {
+        let r = json!({"outcome": {
+            "dealt_with": ["request"],
+            "outputs": {"plan": plan, "ok": {"value": "yes", "why": "It says how."}},
+        }});
+        came(&r, &flow, cell(&flow), &beside()).expect("it is read").came
+    };
+    let within = writing("One.\n\nThree.\n\n");
+    assert_eq!(within.found, []);
+    assert!(within.writes.iter().any(|w| w.block.as_str() == "plan"));
+    let past = writing("One.\nTwo.\nThree.\nFour.");
+    assert_eq!(
+        past.found,
+        [Unmet::TooManyLines {
+            block: "plan".into(),
+            lines: 4,
+            most: 3,
+        }]
+    );
+    assert!(!past.writes.iter().any(|w| w.block.as_str() == "plan"));
+}

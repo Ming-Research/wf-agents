@@ -730,6 +730,62 @@ fn a_run_entered_for_the_results_of_its_calls_is_sent_them_once() {
     assert_eq!(entered.situation.data["code"], Stands::HoldsLatest);
 }
 
+// The results a round is given come to at most what a message gives of them (`results.toml`): past it, the results of
+// tools that keep none are left out, the earliest first, until the rest fit, each told in its place that it is not
+// given; a kept tool's result, as of a run of the tests, is never left out. Fails where the bound is passed while a
+// result that keeps nothing could be left out, where a kept result is left out, or where a later result is left out
+// before an earlier one.
+#[test]
+fn the_results_past_what_a_message_gives_leave_out_the_earliest_of_tools_that_keep_none_and_never_a_kept_one() {
+    let mut sim = reviewed();
+    carry(&mut sim, &[("plan", "Greet by name, and say why.", None)]);
+    carry(&mut sim, &[("code", CODE, None)]);
+    let round = sim.round().expect("the review is entered again");
+    let entered = sim.enter(&round, false);
+    sim.tries(&round, 1, entered.fills);
+    let words = &told().results;
+    let tool = |name: &str, n: usize| Ask::Tool {
+        name: name.to_string(),
+        input: format!("{{\"n\": {n}}}"),
+    };
+    let asks = vec![
+        tool("query", 1),
+        tool("query", 2),
+        tool("query", 3),
+        tool("run_tests", 4),
+    ];
+    sim.returns(&round, Came::asks(asks), 0);
+    // Each query's result is half the bound, and the run of the tests a quarter of it: together past it by a query's.
+    let (half, quarter) = (words.bytes / 2, words.bytes / 4);
+    let results = [
+        "a".repeat(half),
+        "b".repeat(half),
+        "c".repeat(half),
+        "d".repeat(quarter),
+    ];
+    for (call, result) in sim.calls().into_iter().zip(&results) {
+        sim.done(call, result);
+    }
+    let round = sim.round().expect("the review is entered for the results");
+    let entered = sim.enter(&round, false);
+    let text = &entered.text;
+    let not_given = fill(&words.not_given, &[("most", &words.bytes.to_string())]);
+    assert_eq!(
+        text.matches(&not_given).count(),
+        2,
+        "{}",
+        test_support::cut(text, 2_000)
+    );
+    assert!(
+        !text.contains(&results[0]) && !text.contains(&results[1]),
+        "the earliest two are left out"
+    );
+    assert!(
+        text.contains(&results[2]) && text.contains(&results[3]),
+        "the latest query and the tests are given"
+    );
+}
+
 // A result the work holds no halt for is headed by its number, as the words of `results.toml` say, filled in the place
 // the words name.
 #[test]
@@ -907,6 +963,8 @@ reasons! {
     AsksAndWorks => "asks_and_works",
     NotWatched { name: "x".into() } => "not_watched",
     NotATool { name: "x".into() } => "not_a_tool",
+    TooManyRequests { name: "x".into(), count: 2, most: 1 } => "too_many_requests",
+    TooManyLines { block: BlockId::from("b"), lines: 21, most: 20 } => "too_many_lines",
     UnchangedNotWritten { block: BlockId::from("b") } => "unchanged_not_written",
     QuestionTaken { name: "x".into() } => "question_taken",
     NoSuchQuestion { name: "x".into() } => "no_such_question",

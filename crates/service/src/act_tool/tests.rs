@@ -340,3 +340,27 @@ fn every_act_that_cannot_be_read_is_said_at_once_by_its_place_with_why() {
         .collect();
     assert_eq!(refused(&input), refusals(tool, &lines));
 }
+
+// The words of one `tell` are read up to the bound the tool's file gives, and a longer one refuses the batch, saying
+// how long it was and the bound, so that what one architect says to another stays within what the other's round is
+// given of it. Fails where words past the bound are read, or where words at it are refused.
+#[test]
+fn a_tell_past_the_bound_of_its_words_refuses_the_batch_and_one_at_it_is_read() {
+    let acting = acting();
+    let most = acting.tool.tell_bytes.expect("the file of act bounds a tell");
+    let tell = |bytes: usize| request(&format!(r##"{{"tell": "two", "text": "{}"}}"##, "a".repeat(bytes)));
+    assert_eq!(
+        acts(&tell(most)),
+        [BatchAct::Tell {
+            project: "two".to_string(),
+            words: "a".repeat(most),
+        }]
+    );
+    let long = said(
+        &acting.tool,
+        "long_tell",
+        &[("bytes", &(most + 1).to_string()), ("most", &most.to_string())],
+    );
+    let line = said(&acting.tool, "at", &[("n", "1"), ("act", "tell"), ("why", &long)]);
+    assert_eq!(refused(&tell(most + 1)), refusals(&acting.tool, &[line]));
+}

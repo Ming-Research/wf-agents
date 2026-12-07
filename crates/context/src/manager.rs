@@ -473,6 +473,7 @@ fn entered(
         }
     }
     values.results = results.iter().map(|c| result(work, *c, carried.results)).collect();
+    leave_out(words, &mut values.results);
     situation.results = values.results.iter().map(|r| r.halt.key().to_string()).collect();
     situation.sent_back = !sent_back.is_empty();
     // The parts the session keeps that it holds, by their text as the round fills them.
@@ -871,6 +872,31 @@ fn result(work: &Work, halt: HaltId, given: &BTreeMap<HaltId, String>) -> messag
     message::Result {
         halt: head,
         result: (given.get(&halt).cloned()).or_else(|| work.result_text(halt).map(|r| r.into_owned())),
+        left_out: false,
+    }
+}
+
+/// Marks as left out, where the results a round is given come to more than a message gives of them
+/// (`agents/message/results.toml`), the results of tools whose files keep none, the earliest calls' first, until the
+/// rest fit: asked again, such a result is worked out again. A kept tool's result, as of a run of the tests or a fork,
+/// is never left out, since asking for it again would cost the run again, though the rest are then past the bound
+/// (principle what-grows-is-read-in-bounded-parts).
+fn leave_out(words: &Agents, results: &mut [message::Result]) {
+    // default: a call with no result is given the words that say so, which are short.
+    let size = |r: &message::Result| r.result.as_ref().map_or(0, String::len);
+    let mut total: usize = results.iter().map(size).sum();
+    let not_kept = |r: &message::Result| match &r.halt {
+        HaltHead::Tool { name, .. } => words.tools.get(name).is_some_and(|tool| !tool.kept),
+        HaltHead::AtLimit | HaltHead::Unknown(_) => false,
+    };
+    for r in results.iter_mut() {
+        if total <= words.results.bytes {
+            break;
+        }
+        if not_kept(r) {
+            total -= size(r);
+            r.left_out = true;
+        }
     }
 }
 
