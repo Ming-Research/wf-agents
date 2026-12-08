@@ -553,7 +553,9 @@ fn made(items: &mut BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &A
     // one is known to be. A dependency on the item made, the main one taken away, and a cancel or a reopen of the item
     // or of an item that depends on it can move it: it is not known then, and what the store makes of it is judged by
     // what the whole act leaves ([`not_main`]).
-    let depends_on = (items.get(&number)).map_or_else(Vec::new, |planned| planned.item.depends_on.clone());
+    let Some(depends_on) = (items.get(&number)).map(|planned| planned.item.depends_on.clone()) else {
+        return Err(Refused::NoSuchItem(number));
+    };
     for other in items.values_mut() {
         let main = other.main_dependent == Some(number);
         let of = other.item.number;
