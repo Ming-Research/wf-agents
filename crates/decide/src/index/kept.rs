@@ -538,7 +538,9 @@ impl Records {
 /// nothing added is not: no code changes an entry of the records without emptying the index kept
 /// ([`Records::change_in_place`]), so it is the index of the records as they stand. One built anew in this reading is
 /// that index already, and is not built a second time to be held to itself. Building it anew is refused of records
-/// held from a place on ([`Records::hold_from`]), which no longer hold every entry.
+/// held from a place on ([`Records::hold_from`]), which no longer hold every entry. The debug check of what a run was
+/// told ([`crate::walk::told_and_count`]) reads the records as they stand through the index kept, and rests on this
+/// check.
 fn brought_up(taken: Option<Arc<Kept>>, records: &Records) -> (Arc<Kept>, u64) {
     // The index built anew, with how many entries it read and that it was not caught up: of every entry, so refused of
     // records that hold their lists from a place on.
