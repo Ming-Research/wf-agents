@@ -697,10 +697,11 @@ describe('the System view', () => {
 
       // Changes of works read the week at most once a minute, as they read the span of the other two.
       const quiet = { works: [], items: false, copies: false, accounts: false, observations: false };
-      for (let i = 0; i < 10; i += 1) {
+      for (let i = 0; i < 2; i += 1) {
         act(() => s.changed({ ...quiet, works: [41] }));
-        await pass(5_000);
+        await pass(25_000);
       }
+      expect(weeks(), 'two changes in under a minute read nothing yet').toHaveLength(1);
       await pass(SPAN_EVERY_MS - 50_000);
       expect(weeks()).toHaveLength(2);
       // A main that turned red is read at once, of the week, and the Now part says it.
