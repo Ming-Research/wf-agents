@@ -10766,9 +10766,9 @@ pub(crate) mod tests {
         let stored = Stored::new("asking");
         let on = driver::On::installed_flow(&flow);
         let kept = stored.kept(&flow, &on, &work);
-        let said = words_whole(kept);
+        let kept_words = words_whole(kept);
         let block = BlockId::from("write_words");
-        let latest = WordsPart::in_work(kept, &said, &block, None, 8).expect("the page is read");
+        let latest = WordsPart::in_work(kept, &kept_words, &block, None, 8).expect("the page is read");
         assert_eq!((latest.messages, latest.earlier), (180, 172));
         let said: Vec<&str> = latest.versions.iter().map(|words| words.content.as_str()).collect();
         assert_eq!(
@@ -10791,7 +10791,7 @@ pub(crate) mod tests {
         let mut read: Vec<u64> = Vec::new();
         let mut before = None;
         loop {
-            let part = WordsPart::in_work(kept, &said, &block, before, 8).expect("the page is read");
+            let part = WordsPart::in_work(kept, &kept_words, &block, before, 8).expect("the page is read");
             assert!(part.versions.len() <= 8);
             let numbers: Vec<u64> = part.versions.iter().map(|words| words.version.number).collect();
             read.splice(0..0, numbers.iter().copied());
@@ -10806,7 +10806,7 @@ pub(crate) mod tests {
             read.windows(2).all(|pair| pair[0] < pair[1]),
             "no message is read twice, and the pages join in order"
         );
-        let first = WordsPart::in_work(kept, &said, &block, Some(read[4]), 100).expect("the page is read");
+        let first = WordsPart::in_work(kept, &kept_words, &block, Some(read[4]), 100).expect("the page is read");
         assert_eq!((first.versions.len(), first.earlier), (4, 0));
     }
 
