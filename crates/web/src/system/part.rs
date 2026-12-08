@@ -1162,7 +1162,7 @@ mod tests {
 
         fn start(&mut self, run: u64, cell: &str) {
             let at = self.next();
-            self.work.records.started.push(decide::Started {
+            self.work.records.push_started(decide::Started {
                 run: RunId(run),
                 cell: cell.into(),
                 at,
@@ -1176,7 +1176,7 @@ mod tests {
         fn round(&mut self, run: u64, model: &str) {
             let run = RunId(run);
             let at = self.next();
-            self.work.records.rounds.push(decide::Round { run, at });
+            self.work.records.push_rounds(decide::Round { run, at });
             let number = self.work.records.rounds.iter().filter(|r| r.run == run).count();
             let given = match number {
                 1 => work::Given::Task,
@@ -1204,7 +1204,7 @@ mod tests {
         fn back(&mut self, run: u64, failed: bool) {
             let run = RunId(run);
             let at = self.next();
-            self.work.records.returned.push(decide::Returned {
+            self.work.records.push_returned(decide::Returned {
                 run,
                 at,
                 calls_line: None,
@@ -1230,7 +1230,7 @@ mod tests {
         /// The run calls a tool, `call` naming the call.
         fn call(&mut self, run: u64, call: u64) {
             let at = self.next();
-            self.work.records.halted.push(decide::Halted {
+            self.work.records.push_halted(decide::Halted {
                 halt: HaltId(call),
                 run: RunId(run),
                 on: None,
@@ -1248,12 +1248,12 @@ mod tests {
         /// The call has its result.
         fn done(&mut self, call: u64) {
             let at = self.next();
-            self.work.records.done.push(decide::Done { halt: HaltId(call), at });
+            self.work.records.push_done(decide::Done { halt: HaltId(call), at });
         }
 
         fn finish(&mut self, run: u64) {
             let at = self.next();
-            self.work.records.finished.push(decide::Finished {
+            self.work.records.push_finished(decide::Finished {
                 run: RunId(run),
                 at,
                 writes: Vec::new(),
@@ -1264,7 +1264,7 @@ mod tests {
 
         fn abandon(&mut self, run: u64) {
             let at = self.next();
-            self.work.records.abandoned.push(decide::Abandoned {
+            self.work.records.push_abandoned(decide::Abandoned {
                 run: RunId(run),
                 at,
                 guarded: false,
@@ -1398,11 +1398,11 @@ mod tests {
             Box::new(|b: &mut Built| b.abandon(4)),
             Box::new(|b: &mut Built| {
                 let at = b.next();
-                b.work.records.cancels.push(at);
+                b.work.records.push_cancels(at);
             }),
             Box::new(|b: &mut Built| {
                 let at = b.next();
-                b.work.records.reopens.push(at);
+                b.work.records.push_reopens(at);
             }),
             Box::new(|b: &mut Built| {
                 let at = b.next();
@@ -2156,7 +2156,7 @@ mod tests {
     fn paused_while_writes_come(days: u64) -> Built {
         let mut built = long_work(3);
         let at = built.next();
-        built.work.records.pauses.push(decide::Pause {
+        built.work.records.push_pauses(decide::Pause {
             paused: true,
             at,
             by: decide::Pauser::Person,
@@ -2180,7 +2180,7 @@ mod tests {
             at: Time(time),
             launch: None,
         });
-        built.work.records.written.push(decide::Written {
+        built.work.records.push_written(decide::Written {
             block: "request".into(),
             by: decide::Outsider::Person,
             matters: true,

@@ -6883,7 +6883,7 @@ mod tests {
         }
         held.work.brought.insert(HaltId(903), ());
         held.stored.insert(HaltId(904));
-        held.work.records.started.push(decide::Started {
+        held.work.records.push_started(decide::Started {
             run: decide::RunId(77),
             cell: "write".into(),
             at: Seq(9_000),
@@ -6897,7 +6897,7 @@ mod tests {
         held.drop_given(&not_kept);
         let results = |held: &Held| held.work.results.keys().copied().collect::<BTreeSet<_>>();
         assert_eq!(results(&held), all, "a result a run still open is given was dropped");
-        held.work.records.finished.push(decide::Finished {
+        held.work.records.push_finished(decide::Finished {
             run: decide::RunId(77),
             at: Seq(9_001),
             writes: Vec::new(),

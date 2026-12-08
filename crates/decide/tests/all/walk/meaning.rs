@@ -199,7 +199,7 @@ fn a_write_said_not_to_matter_by_a_run_told_of_what_it_wrote_over_after_its_roun
     let run = w.start("research");
     let rewritten = w.person_writes("plan");
     let at = w.tick();
-    w.records.put_in.push(PutIn {
+    w.records.push_put_in(PutIn {
         run,
         block: "plan".into(),
         version: rewritten,

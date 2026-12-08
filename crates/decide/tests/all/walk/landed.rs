@@ -34,7 +34,7 @@ impl World {
     fn run_unchecked(&mut self, cell: &str) {
         let run = RunId(self.id());
         let at = self.tick();
-        self.records.started.push(Started {
+        self.records.push_started(Started {
             run,
             cell: cell.into(),
             at,
@@ -42,7 +42,7 @@ impl World {
             basis: BTreeMap::new(),
         });
         let at = self.tick();
-        self.records.rounds.push(Round { run, at });
+        self.records.push_rounds(Round { run, at });
     }
 }
 

@@ -169,7 +169,7 @@ impl Placed {
 
     fn start(&mut self, run: u64, cell: &str) {
         let at = self.next();
-        self.records.started.push(decide::Started {
+        self.records.push_started(decide::Started {
             run: RunId(run),
             cell: cell.into(),
             at,
@@ -183,7 +183,7 @@ impl Placed {
     fn asks(&mut self, run: u64, name: &str, engine: bool) -> Seq {
         let at = self.next();
         let cell = (self.records.started.iter().find(|s| s.run == RunId(run))).map(|s| s.cell.clone());
-        self.records.questions.push(decide::Questioned {
+        self.records.push_questions(decide::Questioned {
             name: name.to_string(),
             cell: cell.expect("the run started"),
             run: RunId(run),
@@ -197,7 +197,7 @@ impl Placed {
 
     fn answers(&mut self, name: &str, version: Seq) {
         let at = self.next();
-        self.records.answers.push(decide::Answered {
+        self.records.push_answers(decide::Answered {
             question: name.to_string(),
             version,
             option: 1,
@@ -213,7 +213,7 @@ impl Placed {
     }
 
     fn written(&mut self, block: &str, by: decide::Outsider, at: Seq) {
-        self.records.written.push(decide::Written {
+        self.records.push_written(decide::Written {
             block: block.into(),
             by,
             matters: true,
@@ -260,7 +260,7 @@ fn a_runs_own_versions_are_those_the_rule_of_who_wrote_a_version_gives_it() {
     p.asks(2, "tone", false);
     let other = p.writes("asks", Outside);
     let finish = p.next();
-    p.records.finished.push(decide::Finished {
+    p.records.push_finished(decide::Finished {
         run: RunId(1),
         at: finish,
         writes: vec![decide::Write {

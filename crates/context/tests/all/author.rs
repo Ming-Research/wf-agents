@@ -10,7 +10,7 @@ use decide::{Answered, BlockId, Cause, Questioned, Records, RunId, Seq, Started,
 /// Run 1 of cell `a` asks question `q<n>` at its place.
 fn ask(records: &mut Records, n: u64) -> Seq {
     let at = Seq(2 * n + 1);
-    records.questions.push(Questioned {
+    records.push_questions(Questioned {
         name: format!("q{n}"),
         cell: "a".into(),
         run: RunId(1),
@@ -37,7 +37,7 @@ fn asked(questions: u64) -> Records {
     };
     for n in 0..questions {
         let at = ask(&mut records, n);
-        records.answers.push(Answered {
+        records.push_answers(Answered {
             question: format!("q{n}"),
             version: at,
             option: 1,

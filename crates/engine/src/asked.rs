@@ -133,7 +133,7 @@ fn version(flow: &Compiled, work: &mut Work, run: RunId, cell: &CellId, engine: 
         .find(|q| q.name == question.name())
         .and_then(|q| number_of(flow, &work.records, &q.cell, q.at));
     let at = work.tick();
-    work.records.questions.push(Questioned {
+    work.records.push_questions(Questioned {
         name: question.name().to_string(),
         cell: cell.clone(),
         run,
@@ -253,7 +253,7 @@ fn write(work: &mut Work, block: &BlockId, content: String, matters: bool) {
     let at = work.tick();
     let empty = decide::holds_nothing(None, &content);
     work.contents.insert((block.clone(), at), content.into());
-    work.records.written.push(Written {
+    work.records.push_written(Written {
         block: block.clone(),
         by: Outsider::Outside,
         matters,
@@ -320,7 +320,7 @@ pub(crate) fn answer(
     };
     let cell = asked.cell.clone();
     let at = work.tick();
-    work.records.answers.push(Answered {
+    work.records.push_answers(Answered {
         question: question.clone(),
         version: place,
         option,
@@ -401,7 +401,7 @@ pub(crate) fn tell(flow: &Compiled, work: &mut Work) {
     }
     let at = work.tick();
     work.contents.insert((block.clone(), at), content.into());
-    work.records.written.push(Written {
+    work.records.push_written(Written {
         block: block.clone(),
         by: Outsider::Outside,
         matters: true,

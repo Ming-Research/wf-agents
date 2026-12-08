@@ -89,7 +89,7 @@ fn only_a_round_given_the_telling_after_it_began_is_hurried() {
     // A later round of the same run was not given it.
     w.returns("implement");
     let at = w.tick();
-    w.records.rounds.push(Round { run, at });
+    w.records.push_rounds(Round { run, at });
     assert!(!decide::told(&w.flow, &w.records, run).expect("the run started").hurried);
 }
 
@@ -338,7 +338,7 @@ fn the_owners_words_told_to_a_run_that_was_abandoned_enter_the_waiting_cell_agai
     let answering = w.start("research");
     // The run entered for the words is abandoned with its round under way, and nothing it returned is taken.
     let at = w.tick();
-    w.records.abandoned.push(decide::Abandoned {
+    w.records.push_abandoned(decide::Abandoned {
         run: answering,
         at,
         guarded: false,
