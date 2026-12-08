@@ -1,6 +1,6 @@
 //! What a work did, a page at a time, for the part of its card that shows it (`@did`): the runs that did something,
-//! newest first, each with what woke it, its latest batch of acts and each version it wrote that holds something. A run
-//! that only read did nothing, and is in no page.
+//! newest first, each with what woke it, its batches of acts and each version it wrote that holds something. A run that
+//! only read did nothing, and is in no page.
 //!
 //! The runs are those the driver's tally keeps as the work's records grow, each by the place of its latest doing
 //! (`history::Detail::did`), so that a page is found by halving that list and reads its own runs alone, never the work's
@@ -15,11 +15,12 @@
 //! What a talk's entries name the owner said is read from the talks once for the whole page, by the route.
 //!
 //! Each text the page is given is cut, so that a page stays bounded whatever an agent wrote: what woke a run, the first
-//! [`WOKE`] entries, each at [`TEXT_CHARS`] characters; of a run's batches the latest [`BATCHES_SHOWN`], its reason at
-//! [`WHY_CHARS`], its first [`ACTS_SHOWN`] acts, each act's name at [`KEY_CHARS`] and what it names and its own words at
-//! [`TEXT_CHARS`], and the engine's answer at [`ANSWER_CHARS`]. What was left out is counted beside it; the whole is on
-//! the run's page. A block at every bound takes about 30 KB, so a first page of [`MOST`] new runs and [`READ_FIRST`]
-//! read ones at every bound about 3 MB; a page is a few KB as a rule.
+//! [`WOKE`] entries, each at [`TEXT_CHARS`] characters; of a run's batches the latest [`BATCHES_SHOWN`], the latest
+//! first, its reason at [`WHY_CHARS`] and the engine's answer at [`ANSWER_CHARS`], those of an earlier batch at
+//! [`TEXT_CHARS`]; and of their acts the first [`ACTS_SHOWN`] across the run, those of its latest batch first, each act's
+//! name at [`KEY_CHARS`] and what it names and its own words at [`TEXT_CHARS`]. What was left out is counted beside it;
+//! the whole is on the run's page. A block at every bound takes about 35 KB, so a first page of [`MOST`] new runs and
+//! [`READ_FIRST`] read ones at every bound about 3.6 MB; a page is a few KB as a rule.
 
 use std::collections::BTreeMap;
 
@@ -46,10 +47,10 @@ pub const WOKE: usize = 3;
 pub const TEXT_CHARS: usize = 300;
 /// How many characters of a batch's reason are given.
 pub const WHY_CHARS: usize = 1_000;
-/// How many of a run's batches are given, the latest: a run asks for one batch in a round, and most runs act in one
-/// round.
-pub const BATCHES_SHOWN: usize = 1;
-/// How many acts of a batch are given: above any batch seen.
+/// How many of a run's batches are given, the latest: a run asks for one batch in a round, and a run of the architect
+/// acts in a few rounds.
+pub const BATCHES_SHOWN: usize = 10;
+/// How many acts of a run's batches are given, those of its latest batch first: above any batch seen.
 pub const ACTS_SHOWN: usize = 30;
 /// How many characters of the name of an act are given: above the longest the engine takes, so that only a name the
 /// engine does not take is cut.
@@ -78,8 +79,8 @@ pub struct DidPart {
 
 /// A run that did something: the place of its latest doing, which a later read is asked by; the run, its cell, when it
 /// began and when it last did something; whether it is still open and whether it is new to the owner; what woke it, with
-/// how many entries were left out; its latest batches of acts, with how many came before them; and each version it
-/// wrote that holds something.
+/// how many entries were left out; its latest batches of acts, the latest first, with how many came before them; and
+/// each version it wrote that holds something.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DidBlock {
@@ -141,9 +142,9 @@ pub enum Said {
     Datum,
 }
 
-/// A batch of the tool `act` a run asked for, by its call: its reason, its acts, how many acts were left out, and the
-/// engine's answer, none while the call has none; whether it was made, as the store kept it with the batch, none while
-/// the call has no answer or where it was answered before the store kept it.
+/// A batch of the tool `act` a run asked for, by its call: its reason, the acts the block has room for, how many acts
+/// were left out, and the engine's answer, none while the call has none; whether it was made, as the store kept it with
+/// the batch, none while the call has no answer or where it was answered before the store kept it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DidBatch {
@@ -241,8 +242,14 @@ impl DidPart {
         let mut blocks = Vec::with_capacity(page.len());
         for (i, (doing, (batches, batches_more))) in page.iter().zip(asking).enumerate().rev() {
             let new = from + i >= new_from;
-            let batches = (batches.into_iter())
-                .map(|(halt, input)| batch_of(kept.work, halt, input, outcomes.get(&halt)))
+            // The run's batches, the latest first, giving acts while the block has room for them.
+            let mut room = ACTS_SHOWN;
+            let batches = (batches.into_iter().rev().enumerate())
+                .map(|(k, (halt, input))| {
+                    let batch = batch_of(kept.work, (halt, input), outcomes.get(&halt), (room, k == 0));
+                    room -= batch.acts.len();
+                    batch
+                })
                 .collect();
             blocks.push(block_of(kept, detail, *doing, new, (batches, batches_more))?);
         }
@@ -479,18 +486,31 @@ fn said_of(kept: &driver::Kept<'_>, block: &BlockId, content: &str) -> Said {
 
 /// A batch of the tool `act` as its call asked for it, read from what the call was given, with the engine's answer and
 /// what the store kept of what came of it, none where it kept nothing; none of what it names is checked, so that a
-/// batch made under other settings still reads (principle the-past-as-it-ran).
-fn batch_of(work: &Work, halt: HaltId, input: &str, outcome: Option<&BatchOutcome>) -> DidBatch {
+/// batch made under other settings still reads (principle the-past-as-it-ran). It gives as many acts as `room` says, and
+/// its texts at the bounds of the run's latest batch where `latest`, else at those of an earlier one.
+fn batch_of(
+    work: &Work,
+    (halt, input): (HaltId, &str),
+    outcome: Option<&BatchOutcome>,
+    (room, latest): (usize, bool),
+) -> DidBatch {
     let answer = work.results.get(&halt).map(|result| result.to_string());
-    read_batch(halt, input, answer.as_deref(), outcome)
+    read_batch(halt, input, answer.as_deref(), outcome, (room, latest))
 }
 
 /// [`batch_of`], of what the call was given, the engine's answer, none while it has none, and what the store kept of
 /// what came of the batch. The store keeps whether the batch was made, and the number each add gave its item; it keeps
 /// nothing of a call not answered, or answered before it kept these, whose batch's acts reach no item and whose being
 /// made is not known. Each add reaches the item whose number the store kept, by its place among the adds, and an act
-/// that names an add by its `as` the same.
-fn read_batch(halt: HaltId, input: &str, answer: Option<&str>, outcome: Option<&BatchOutcome>) -> DidBatch {
+/// that names an add by its `as` the same. The first `room` acts are given, the rest counted; the reason and the answer
+/// are cut at [`WHY_CHARS`] and [`ANSWER_CHARS`] of the run's latest batch (`latest`), at [`TEXT_CHARS`] of an earlier one.
+fn read_batch(
+    halt: HaltId,
+    input: &str,
+    answer: Option<&str>,
+    outcome: Option<&BatchOutcome>,
+    (room, latest): (usize, bool),
+) -> DidBatch {
     // default: the store kept no add's number of a batch refused or answered before it kept them, so no add reaches one.
     let adds: &[ItemNumber] = outcome.map(|outcome| outcome.adds.as_slice()).unwrap_or_default();
     // default: a call given no batch it can read is drawn with no acts and no reason, and its answer says why.
@@ -542,13 +562,17 @@ fn read_batch(halt: HaltId, input: &str, answer: Option<&str>, outcome: Option<&
             })
         })
         .collect();
-    let acts_more = read_acts.len().saturating_sub(ACTS_SHOWN) as u64;
+    let acts_more = read_acts.len().saturating_sub(room) as u64;
+    let (why_chars, answer_chars) = match latest {
+        true => (WHY_CHARS, ANSWER_CHARS),
+        false => (TEXT_CHARS, TEXT_CHARS),
+    };
     DidBatch {
         halt: halt.0,
-        why: Cut::of(&why, WHY_CHARS),
-        acts: read_acts.into_iter().take(ACTS_SHOWN).collect(),
+        why: Cut::of(&why, why_chars),
+        acts: read_acts.into_iter().take(room).collect(),
         acts_more,
-        answer: answer.map(|answer| Cut::of(answer, ANSWER_CHARS)),
+        answer: answer.map(|answer| Cut::of(answer, answer_chars)),
         made: outcome.map(|outcome| outcome.made),
     }
 }
@@ -638,6 +662,9 @@ mod tests {
         }
     }
 
+    /// A batch of one act, a talk in the root's.
+    const BATCH_TALK: &str = r##"{"why": "Answer the owner.", "acts": [{"talk": "#1", "after": 2, "text": "Done."}]}"##;
+
     /// A batch of an add given a name, an act that names it by the name, a pause and a talk.
     const BATCH: &str = r##"{"why": "The greeting comes next.", "acts": [
         {"add": "Greet the user", "as": "a", "level": "2", "write": {"background": "A long background."}},
@@ -656,7 +683,7 @@ mod tests {
     #[test]
     fn a_batch_is_read_with_the_item_each_act_reaches_and_whether_the_store_kept_it_made() {
         let answer = Some("Every act was made.\n`a` is #45.");
-        let batch = read_batch(HaltId(9), BATCH, answer, Some(&made(&[45])));
+        let batch = read_batch(HaltId(9), BATCH, answer, Some(&made(&[45])), (ACTS_SHOWN, true));
         assert_eq!(batch.why.text, "The greeting comes next.");
         assert_eq!(batch.made, Some(true));
         let acts: Vec<(&str, Option<u64>)> = batch.acts.iter().map(|a| (a.act.text.as_str(), a.item)).collect();
@@ -677,21 +704,30 @@ mod tests {
         );
         assert_eq!(batch.acts[3].own.as_ref().map(|own| own.text.as_str()), Some("Done."));
         let answer = Some("Every act was made.");
-        let refused = read_batch(HaltId(9), BATCH, answer, Some(&refused()));
+        let refused = read_batch(HaltId(9), BATCH, answer, Some(&refused()), (ACTS_SHOWN, true));
         assert_eq!(
             (refused.made, refused.acts[0].item),
             (Some(false), None),
             "whatever the answer's words"
         );
-        let before = read_batch(HaltId(9), BATCH, answer, None);
+        let before = read_batch(HaltId(9), BATCH, answer, None, (ACTS_SHOWN, true));
         assert_eq!(
             (before.made, before.acts[0].item, before.acts[1].item),
             (None, None, None)
         );
         // While the call has no answer, the store kept nothing of it.
-        assert_eq!(read_batch(HaltId(9), BATCH, None, None).answer, None);
+        assert_eq!(
+            read_batch(HaltId(9), BATCH, None, None, (ACTS_SHOWN, true)).answer,
+            None
+        );
         // A call given no batch it can read has no acts, and its answer says why.
-        let unread = read_batch(HaltId(9), "not a batch", Some("Nothing was done: ..."), None);
+        let unread = read_batch(
+            HaltId(9),
+            "not a batch",
+            Some("Nothing was done: ..."),
+            None,
+            (ACTS_SHOWN, true),
+        );
         assert!(unread.acts.is_empty() && unread.why.text.is_empty());
     }
 
@@ -1043,8 +1079,8 @@ mod tests {
     }
 
     // A run under way that acts again stands at its latest doing: read again since the place of the block that held
-    // it, it is given once, at the top, with its latest batch and the earlier counted; the page before that place gives
-    // the runs before it, not it again. Fails where a run under way is given twice, or keeps the place of its first
+    // it, it is given once, at the top, with both its batches, the latest first; the page before that place gives the
+    // runs before it, not it again. Fails where a run under way is given twice, or keeps the place of its first
     // doing.
     #[test]
     fn a_run_under_way_that_acts_again_is_read_again_since_its_block_and_given_once_at_the_top() {
@@ -1055,15 +1091,13 @@ mod tests {
         let (since, reads) = page_of(&flow, &grown.work, Asked::Since(refused_call.0), PAGE, &none);
         let runs: Vec<(u64, u64)> = since.blocks.iter().map(|block| (block.run, block.at)).collect();
         assert_eq!(runs, [(4, again.0)]);
-        assert_eq!(
-            (since.blocks[0].batches[0].halt, since.blocks[0].batches_more),
-            (again.0, 1)
-        );
+        let halts: Vec<u64> = since.blocks[0].batches.iter().map(|batch| batch.halt).collect();
+        assert_eq!(halts, [again.0, refused_call.0], "both batches, the latest first");
         assert_eq!(
             since.blocks[0].batches[0].answer, None,
             "the engine has not answered it yet"
         );
-        assert_eq!(reads, [vec![again]], "only the batch given is read");
+        assert_eq!(reads, [vec![refused_call, again]], "the batches given are read");
         let (before, _) = page_of(&flow, &grown.work, Asked::Before(again.0), PAGE, &none);
         let runs: Vec<u64> = before.blocks.iter().map(|block| block.run).collect();
         assert_eq!(runs, [3, 1]);
@@ -1201,10 +1235,80 @@ mod tests {
         assert_eq!(short, (READ_FIRST * each, READ_FIRST * each));
     }
 
+    // A block is a run, and gives every batch the run asked for, the latest first, each act of each with the item it
+    // reaches: a run's first round added #45 and cancelled #12, and its second only talked, and the block gives all
+    // three acts; a return that asked for two batches, the second refused, gives the second's refusal and the first's
+    // acts. Fails where a block gives only its latest batch, so that what an earlier round did is not on the page.
+    #[test]
+    fn a_block_gives_every_batch_of_its_run_the_latest_first() {
+        let flow = keeping();
+        let mut grown = Grown::default();
+        let entry = grown.entry("happened", "#41 merged.");
+        grown.start(1, "happened", None, entry);
+        let first = r##"{"why": "Tidy.", "acts": [{"add": "Greet the user"}, {"cancel": "#12"}]}"##;
+        let added = grown.calls(1, driver::batch::ACT, first, Some("Every act was made."));
+        let talked = grown.calls(1, driver::batch::ACT, BATCH_TALK, Some("Every act was made."));
+        let second = grown.calls(1, driver::batch::ACT, first, Some("Nothing was done: a second batch."));
+        grown.finish(1, false);
+        let outcomes = BTreeMap::from([(added, made(&[45])), (talked, made(&[])), (second, refused())]);
+        let (part, _) = page_of(&flow, &grown.work, Asked::First, PAGE, &outcomes);
+        let block = &part.blocks[0];
+        // Each batch by its call, whether it was made, and each act by its name with the item it reaches.
+        type Read<'a> = (u64, Option<bool>, Vec<(&'a str, Option<u64>)>);
+        let batches: Vec<Read<'_>> = (block.batches.iter())
+            .map(|batch| {
+                let acts = batch.acts.iter().map(|act| (act.act.text.as_str(), act.item)).collect();
+                (batch.halt, batch.made, acts)
+            })
+            .collect();
+        assert_eq!(
+            batches,
+            [
+                (second.0, Some(false), vec![("add", None), ("cancel", Some(12))]),
+                (talked.0, Some(true), vec![("talk", Some(1))]),
+                (added.0, Some(true), vec![("add", Some(45)), ("cancel", Some(12))]),
+            ]
+        );
+        assert_eq!(block.batches_more, 0);
+        assert_eq!(
+            block.batches[0].answer.as_ref().map(|answer| answer.text.as_str()),
+            Some("Nothing was done: a second batch.")
+        );
+    }
+
+    // The acts a block gives are bounded across its run's batches, those of the latest batch first: two batches of
+    // twenty acts give the latest's twenty and the earlier's first ten, the rest counted. Fails where a run of many
+    // batches gives more acts than the block has room for, or the latest batch's acts give way to an earlier's.
+    #[test]
+    fn a_blocks_acts_are_bounded_across_its_batches_the_latest_first() {
+        let flow = keeping();
+        let mut grown = Grown::default();
+        let entry = grown.entry("happened", "#41 merged.");
+        grown.start(1, "happened", None, entry);
+        let twenty = |from: u64| {
+            let acts: Vec<String> = (from..from + 20).map(|n| format!("{{\"resume\": \"#{n}\"}}")).collect();
+            format!("{{\"why\": \"Let them on.\", \"acts\": [{}]}}", acts.join(", "))
+        };
+        grown.calls(1, driver::batch::ACT, &twenty(100), Some("Every act was made."));
+        grown.calls(1, driver::batch::ACT, &twenty(200), Some("Every act was made."));
+        grown.finish(1, false);
+        let (part, _) = page_of(&flow, &grown.work, Asked::First, PAGE, &BTreeMap::new());
+        let given: Vec<(usize, u64, Option<u64>)> = (part.blocks[0].batches.iter())
+            .map(|batch| {
+                (
+                    batch.acts.len(),
+                    batch.acts_more,
+                    batch.acts.first().and_then(|act| act.item),
+                )
+            })
+            .collect();
+        assert_eq!(given, [(20, 0, Some(200)), (10, 10, Some(100))]);
+    }
+
     // A block at every bound, of text one byte a character, takes no more room than its bounds give it: what woke it,
-    // its latest batch with its first acts, each act's name, what it names and its own words at their bounds, the
-    // batch's reason and the engine's answer at theirs; so a first page of [`MOST`] new runs and [`READ_FIRST`] read
-    // ones at every bound takes about 3 MB. Fails where a text an agent wrote reaches the page uncut, or a list of them
+    // its latest batches with the first acts across them, each act's name, what it names and its own words at their
+    // bounds, the latest batch's reason and the engine's answer at theirs and an earlier batch's at a text's; so a
+    // first page of [`MOST`] new runs and [`READ_FIRST`] read ones at every bound takes under 4 MB. Fails where a text an agent wrote reaches the page uncut, or a list of them
     // is given whole.
     #[test]
     fn a_block_at_every_bound_takes_no_more_room_than_its_bounds_give_it() {
@@ -1234,17 +1338,21 @@ mod tests {
         let (part, _) = page_of(&flow, &grown.work, Asked::First, PAGE, &BTreeMap::new());
         let block = &part.blocks[0];
         assert_eq!(
-            (block.woke_more, block.batches_more, block.batches[0].acts_more),
-            (WOKE as u64, BATCHES_SHOWN as u64, ACTS_SHOWN as u64)
+            (block.woke_more, block.batches.len(), block.batches_more),
+            (WOKE as u64, BATCHES_SHOWN, BATCHES_SHOWN as u64)
         );
-        // The room of the fields' names, the numbers and the marks of each part, at most.
+        let given: usize = block.batches.iter().map(|batch| batch.acts.len()).sum();
+        assert_eq!((given, block.batches[0].acts_more), (ACTS_SHOWN, ACTS_SHOWN as u64));
+        // The room of the fields' names, the numbers and the marks of each part, at most: the latest batch's texts at
+        // their bounds, each earlier one's at a text's.
         let marks = 150;
         let act = KEY_CHARS + 2 * TEXT_CHARS + marks;
-        let batch = WHY_CHARS + ANSWER_CHARS + ACTS_SHOWN * act + marks;
-        let bound = WOKE * (TEXT_CHARS + marks) + BATCHES_SHOWN * batch + 3 * marks;
+        let latest = WHY_CHARS + ANSWER_CHARS + marks;
+        let earlier = (BATCHES_SHOWN - 1) * (2 * TEXT_CHARS + marks);
+        let bound = WOKE * (TEXT_CHARS + marks) + latest + earlier + ACTS_SHOWN * act + 3 * marks;
         let room = serde_json::to_string(block).expect("the block is written").len();
         assert!(room <= bound, "{room} bytes, past {bound}");
         let page = bound * (MOST + READ_FIRST);
-        assert!(page < 3_000_000, "a page at every bound takes {page} bytes");
+        assert!(page < 4_000_000, "a page at every bound takes {page} bytes");
     }
 }

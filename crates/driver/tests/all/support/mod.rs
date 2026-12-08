@@ -2587,6 +2587,26 @@ impl H {
         }
     }
 
+    /// The loop refuses the work's call of the tool `act` before reading a batch of it, answering it with `result`, which
+    /// the driver must take.
+    pub fn refuse_batch_call(&mut self, work: WorkNumber, call: HaltId, result: &str) {
+        let now = self.now();
+        match self.dm().refuse_batch_call(now, (work, call), result.to_string()) {
+            Ok(todos) => {
+                let done = Event::Done {
+                    halt: call,
+                    result: result.to_string(),
+                };
+                self.answered(work, &done);
+                self.given(&todos);
+                if self.checking {
+                    self.check();
+                }
+            }
+            Err(other) => panic!("the refusal of the call was refused: {other:?}"),
+        }
+    }
+
     /// The owner adds an account of this name, which the driver must take.
     pub fn add_account(&mut self, name: &str) {
         let now = self.now();

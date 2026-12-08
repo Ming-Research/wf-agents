@@ -669,8 +669,7 @@ impl Driver {
     }
 
     /// Answers the call of a batch that was refused, with what `result` says of its refusals: nothing of the batch is
-    /// made, that it was refused is kept under the call, and the call's result is kept as any is, within the scope of
-    /// the store the batch's call opened; the store failing stops the driver.
+    /// made, and the call is answered as a refused batch's is ([`Driver::answer_refused`]).
     fn refuse_batch(
         &mut self,
         now: Time,
@@ -678,19 +677,57 @@ impl Driver {
         batched: Batched,
         result: &impl Fn(&Batched) -> String,
     ) -> Result<(Batched, Vec<Todo>), Failed> {
+        let todos = self.answer_refused(now, (asking, call), result(&batched))?;
+        Ok((batched, todos))
+    }
+
+    /// Answers a call of the tool [`ACT`] that the loop refuses before reading a batch of it: a second batch of one
+    /// return, or a request that does not read. The call's result is `result`, and it is answered as a refused batch's
+    /// is ([`Driver::answer_refused`]), as the architect's call, in a scope of the store it opens as it begins and
+    /// commits as it ends ([`Driver::open_watch`]).
+    pub fn refuse_batch_call(
+        &mut self,
+        now: Time,
+        (asking, call): (WorkNumber, HaltId),
+        result: String,
+    ) -> Result<Vec<Todo>, Failed> {
+        let architect = self.architect_asking(asking, call);
+        let scoped = self.open_watch_by(architect.as_ref().map(|(_, by)| by))?;
+        let done = self
+            .going()
+            .and_then(|()| self.answer_refused(now, (asking, call), result));
+        self.close_watch(scoped, done)
+    }
+
+    /// Answers the call of a batch that made nothing with `result`, keeping under the call that its batch was refused,
+    /// both in one scope of the store or neither, so that the owner's page tells it from a batch made and a call given
+    /// again finds nothing kept of it. A refusal of the event keeps neither; the store failing stops the driver, having
+    /// kept neither.
+    fn answer_refused(
+        &mut self,
+        now: Time,
+        (asking, call): (WorkNumber, HaltId),
+        result: String,
+    ) -> Result<Vec<Todo>, Failed> {
+        if let Err(fault) = self.store.open_scope() {
+            return Err(self.stop(Fault::Store(fault), false));
+        }
         let refused = BatchOutcome {
             made: false,
             adds: Vec::new(),
         };
-        if let Err(fault) = self.store.keep_batch_outcome(asking, call, &refused) {
-            return Err(self.stop(Fault::Store(fault), false));
-        }
-        let done = Event::Done {
-            halt: call,
-            result: result(&batched),
+        let done = match self.store.keep_batch_outcome(asking, call, &refused) {
+            Ok(()) => self.happened_by_in_scope(now, asking, None, Event::Done { halt: call, result }),
+            Err(fault) => Err(self.stop(Fault::Store(fault), false)),
         };
-        let todos = self.happened_by_in_scope(now, asking, None, done)?;
-        Ok((batched, todos))
+        let ended = match done.is_ok() {
+            true => self.store.commit_scope(),
+            false => self.store.roll_back_scope(),
+        };
+        match ended {
+            Ok(()) => done,
+            Err(fault) => Err(self.stop(Fault::Store(fault), false)),
+        }
     }
 
     /// Keeps what a batch made, in one scope of the store, then makes the copies what the driver holds, and gives what
