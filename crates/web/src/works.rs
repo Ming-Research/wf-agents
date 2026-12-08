@@ -3483,9 +3483,10 @@ pub(crate) struct Holding<'d> {
 }
 
 /// The stretches a cause every work shares held a service's rounds, as a bar reads them: lent by the driver, which keeps
-/// them as the works' rounds grow and catches them up as they are read, or by a copy of them.
+/// them as the works' rounds grow and catches them up as they are read, or, in a test, by a copy of them it made.
 pub(crate) enum Outside<'d> {
     Kept(std::cell::Ref<'d, [driver::OutsideSpan]>),
+    #[cfg(test)]
     Copied(&'d [driver::OutsideSpan]),
 }
 
@@ -3495,21 +3496,24 @@ impl std::ops::Deref for Outside<'_> {
     fn deref(&self) -> &Self::Target {
         match self {
             Outside::Kept(kept) => kept,
+            #[cfg(test)]
             Outside::Copied(copied) => copied,
         }
     }
 }
 
-/// Where a bar reads the stretches of the turn from: the driver, which keeps them by project and end, or a copy of every
-/// work's.
+/// Where a bar reads the stretches of the turn from: the driver, which keeps them by project and end, or, in a test, a
+/// copy of every work's it made.
 #[derive(Clone, Copy)]
 enum Turns<'d> {
     Kept(&'d Driver),
+    #[cfg(test)]
     Copied(&'d [(Option<String>, store::WorkNumber, Vec<work::TurnSpan>)]),
 }
 
 impl<'d> Holding<'d> {
-    /// What a copy of what holds every work at once holds, lent as a bar reads it.
+    /// What a copy of what holds every work at once that a test made holds, lent as a bar reads it.
+    #[cfg(test)]
     pub(crate) fn copied(all: &'d driver::HeldAll) -> Holding<'d> {
         Holding {
             retired: &all.retired,
@@ -3545,6 +3549,7 @@ impl<'d> Holding<'d> {
         let project = kept.item.project.as_deref();
         match self.turns {
             Turns::Kept(driver) => driver.turns_reaching(project, since),
+            #[cfg(test)]
             Turns::Copied(all) => (all.iter())
                 .filter(|(of, _, spans)| {
                     of.as_deref() == project && spans.iter().any(|span| span.until.is_none_or(|until| until >= since))
