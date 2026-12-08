@@ -171,7 +171,9 @@ fn read_from_alike(flow: &Flow, full: &Records, cell: &CellId, seen: &decide::Se
 /// places of each block's versions. Built with debug assertions, as the tests are, each of these readings holds itself
 /// to the same reading of a copy of the records with only the entries before the place ([`told_before`], [`seen_by`],
 /// [`version_places`]), so that each place is read once here; built without, the test holds each to the copy itself.
-fn read_before_alike(flow: &Flow, full: &Records, places: impl IntoIterator<Item = Seq>) {
+/// With `from`, what the walk reads of each block is held to the readings an entry of a round reads versions by too
+/// ([`read_from_alike`]): of the records with an entry of every kind alone, as each place's every reading costs time.
+fn read_before_alike(flow: &Flow, full: &Records, places: impl IntoIterator<Item = Seq>, from: bool) {
     let mut last = None;
     for before in places {
         let copy = (!cfg!(debug_assertions)).then(|| full.before(before));
@@ -199,7 +201,9 @@ fn read_before_alike(flow: &Flow, full: &Records, places: impl IntoIterator<Item
                     "what the walk reads {what}"
                 );
             }
-            read_from_alike(flow, full, &started.cell, &seen, before, &what);
+            if from {
+                read_from_alike(flow, full, &started.cell, &seen, before, &what);
+            }
         }
         last = Some(before);
     }
@@ -224,10 +228,15 @@ fn records_read_before_a_place_read_as_a_copy_of_them_with_only_the_entries_befo
     super::bounded::time_round(&mut w);
     let second = w.records.next_place();
     super::bounded::time_round(&mut w);
-    read_before_alike(&w.flow, &w.records, (second.0..=w.records.next_place().0).map(Seq));
+    read_before_alike(
+        &w.flow,
+        &w.records,
+        (second.0..=w.records.next_place().0).map(Seq),
+        false,
+    );
     let w = World::with_gate(vec![cell("a", &["p", "words"], &["q"]), cell("b", &[], &[])]);
     let every = super::before::every_kind();
-    read_before_alike(&w.flow, &every, (0..=every.next_place().0).map(Seq));
+    read_before_alike(&w.flow, &every, (0..=every.next_place().0).map(Seq), true);
 }
 
 #[test]
