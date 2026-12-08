@@ -102,6 +102,15 @@ pub fn uncounted<T>(read: impl FnOnce() -> T) -> T {
     read()
 }
 
+/// Whether two maps hold the same entries in the same order, an entry whose value is `nothing` taken as not there: what
+/// two indexes' cells are held to, where a cell named with nothing kept of it is no cell. Compared where they stand,
+/// with no copy. Public only for its test.
+#[doc(hidden)]
+pub fn alike_but_nothing<K: PartialEq, V: PartialEq>(a: &BTreeMap<K, V>, b: &BTreeMap<K, V>, nothing: &V) -> bool {
+    let something = |(_, value): &(&K, &V)| *value != nothing;
+    a.iter().filter(something).eq(b.iter().filter(something))
+}
+
 /// Where the entries of one work's records are. What grows with the work is kept in structures a copy shares whole and a
 /// change copies only in part ([`crate::shared`]): a copy of the records handed out with a round shares the index, and
 /// the next change of either copies the paths it changes, not the index. What does not grow with the work, a map of its
@@ -644,7 +653,7 @@ impl Index {
     pub(crate) fn of(records: &Records) -> Index {
         INDEXES_BUILT.with(|built| built.set(built.get() + 1));
         let mut index = Index {
-            latest: records.entry_places().max(),
+            latest: kept::latest_of_every_entry(records),
             runs: Runs::of(records),
             ..Index::default()
         };
@@ -988,19 +997,12 @@ pub(crate) fn own_letting_on(records: &Records, in_order: Part<'_, usize>, k: us
 /// difference, as such a cell reads as one the index does not name.
 impl PartialEq for Index {
     fn eq(&self, other: &Self) -> bool {
-        let named = |cells: &BTreeMap<CellId, CellAt>| -> Vec<(CellId, CellAt)> {
-            let nothing = CellAt::default();
-            (cells.iter())
-                .filter(|(_, cell)| **cell != nothing)
-                .map(|(id, cell)| (id.clone(), cell.clone()))
-                .collect()
-        };
         self.latest == other.latest
             && self.orderly == other.orderly
             && self.asked_in_order == other.asked_in_order
             && self.runs == other.runs
             && self.did == other.did
-            && named(&self.cells) == named(&other.cells)
+            && alike_but_nothing(&self.cells, &other.cells, &CellAt::default())
             && self.blocks == other.blocks
             && self.halts == other.halts
             && self.open_halts == other.open_halts
@@ -2283,19 +2285,22 @@ pub(crate) fn check(records: &Records, index: &Index) -> Result<(), RecordFault>
             return Err(RecordFault::RunTwice(s.run));
         }
     }
-    let named = (records.rounds.tail_from(0).iter().map(|r| r.run))
-        .chain(records.returned.tail_from(0).iter().map(|r| r.run))
-        .chain(records.halted.tail_from(0).iter().map(|c| c.run))
-        .chain(records.finished.tail_from(0).iter().map(|f| f.run))
-        .chain(records.abandoned.tail_from(0).iter().map(|a| a.run))
-        .chain(records.put_in.tail_from(0).iter().map(|d| d.run))
-        .chain(records.hurried.tail_from(0).iter().map(|h| h.run))
-        .chain(records.questions.tail_from(0).iter().map(|q| q.run));
-    for run in named {
-        if !runs.contains(&run) {
-            return Err(RecordFault::UnknownRun(run));
-        }
+    // Each list that names a run, in turn, with no iterator chained over them, as an unoptimised build pays for each
+    // step of a chain at every list after it.
+    macro_rules! each_named {
+        ($($list:ident),*) => {
+            $(
+                for entry in records.$list.tail_from(0) {
+                    if !runs.contains(&entry.run) {
+                        return Err(RecordFault::UnknownRun(entry.run));
+                    }
+                }
+            )*
+        };
     }
+    each_named!(
+        rounds, returned, halted, finished, abandoned, put_in, hurried, questions
+    );
     let mut finished = BTreeSet::new();
     for f in records.finished.tail_from(0) {
         if !finished.insert(f.run) {
@@ -2337,11 +2342,16 @@ pub(crate) fn check(records: &Records, index: &Index) -> Result<(), RecordFault>
             }
         }
     }
-    let places = records.entry_places();
-    let mut seen = BTreeSet::new();
-    for at in places {
-        if !seen.insert(at) {
-            return Err(RecordFault::PlaceTwice(at));
+    // Whether a place is taken twice, by every place sorted once; where one is, the places are read again in their
+    // order to name the first met twice, as a set of those seen finds it, which the sort would not.
+    let mut places = kept::every_place(records);
+    places.sort_unstable();
+    if places.windows(2).any(|pair| pair[0] == pair[1]) {
+        let mut seen = BTreeSet::new();
+        for at in records.entry_places() {
+            if !seen.insert(at) {
+                return Err(RecordFault::PlaceTwice(at));
+            }
         }
     }
     for p in records.put_in.tail_from(0) {

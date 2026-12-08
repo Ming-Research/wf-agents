@@ -219,6 +219,41 @@ macro_rules! each_list {
     };
 }
 
+/// The latest place of every entry of the records, each list read in turn, without counting and with no iterator
+/// chained over the lists, as an unoptimised build pays for each step of a chain at every list after it: the latest of
+/// `Records::entry_places`, and refused, as it is, of records held from a place on.
+pub(super) fn latest_of_every_entry(r: &Records) -> Option<Seq> {
+    /// The latest place of the list's entries.
+    fn latest_in<T>(list: &List<T>, at: impl Fn(&T) -> Seq) -> Option<Seq> {
+        let mut latest = None;
+        for entry in list.tail_from(0) {
+            latest = latest.max(Some(at(entry)));
+        }
+        latest
+    }
+    let mut latest = None;
+    macro_rules! latest_of {
+        ($list:expr, $position:expr, $at:expr) => {
+            latest = latest.max(latest_in($list, $at))
+        };
+    }
+    let _each: [(); LISTS] = each_list!(r, latest_of);
+    latest
+}
+
+/// The place of every entry of the records, list by list, read in turn as [`latest_of_every_entry`] reads them: the
+/// places `Records::entry_places` gives, in its order.
+pub(super) fn every_place(r: &Records) -> Vec<Seq> {
+    let mut places = Vec::new();
+    macro_rules! places_of {
+        ($list:expr, $position:expr, $at:expr) => {
+            places.extend($list.tail_from(0).iter().map($at))
+        };
+    }
+    let _each: [(); LISTS] = each_list!(r, places_of);
+    places
+}
+
 /// Each list of the records as it stands against how far it was read, in the order `Records::entry_places` reads them.
 fn tails(r: &Records, read: &[ListRead; LISTS]) -> [Tail; LISTS] {
     macro_rules! tail_of {
@@ -227,6 +262,45 @@ fn tails(r: &Records, read: &[ListRead; LISTS]) -> [Tail; LISTS] {
         };
     }
     each_list!(r, tail_of)
+}
+
+/// The latest place of the entries added to each list of the records since it was read, read where they stand, without
+/// counting and with no copy: none where a list that grew does not go on from where it was read, holding another entry
+/// at the last position read, or where a list is shorter than it was, as [`Kept::added`] finds; and none of its own
+/// where nothing was added. A list as long as it was read is passed by its length alone, as [`unchanged`] passes the
+/// records: a list changes only by entries added at its end or through [`Records::change_in_place`], which empties the
+/// index kept.
+fn latest_after(r: &Records, read: &[ListRead; LISTS]) -> Option<Option<Seq>> {
+    /// The latest place of the list's entries after the first `read.len`, or none where the list does not go on from
+    /// them.
+    fn of<T>(list: &List<T>, read: ListRead, at: impl Fn(&T) -> Seq) -> Option<Option<Seq>> {
+        if list.len() < read.len {
+            return None;
+        }
+        let before = (read.len.checked_sub(1))
+            .filter(|&i| i >= list.held_from())
+            .map(|i| at(list.at(i)));
+        if before != read.last {
+            return None;
+        }
+        let mut latest = None;
+        for entry in list.tail_from(read.len) {
+            latest = latest.max(Some(at(entry)));
+        }
+        Some(latest)
+    }
+    let mut latest = None;
+    // Each list in turn, a list as long as it was read passed by its length, with no array of the lists' latest places
+    // gathered and gone through after.
+    macro_rules! latest_of {
+        ($list:expr, $position:expr, $at:expr) => {
+            if $list.len() != read[$position].len {
+                latest = latest.max(of($list, read[$position], $at)?);
+            }
+        };
+    }
+    let _each: [(); LISTS] = each_list!(r, latest_of);
+    Some(latest)
 }
 
 /// Whether each list of the records has as many entries as it had when it was read, read without counting and with no
@@ -275,20 +349,18 @@ impl Checked<'_> {
 
 impl Records {
     /// The place of the latest entry of the records: the latest the index kept of them read, and the latest of the
-    /// entries added since, where an index is kept and the records' lists go on in order from where it read them; the
-    /// latest of every entry otherwise. It takes the index as it is kept and brings it up to nothing, so it reads the
-    /// entries added since the index was last read and no more than every entry. What the index read is held to the
-    /// index built anew at each catch-up, built with debug assertions. It is for the debug check of a work's next place
-    /// (crate `work`) and its test.
+    /// entries added since, where an index is kept and the records' lists go on from where it read them; the latest of
+    /// every entry otherwise. It takes the index as it is kept and brings it up to nothing, so it reads the entries
+    /// added since the index was last read, where they stand, and no more than every entry. What the index read is held
+    /// to the index built anew at each catch-up, built with debug assertions, and the entries before the lengths it
+    /// read do not change ([`Records::change_in_place`] empties the index), so the latest of the two is the latest of
+    /// every entry. New entries out of order, or two at one place, change nothing here: the latest of every entry is
+    /// the same. It is for the debug check of a work's next place (crate `work`) and its test.
     #[doc(hidden)]
     pub fn latest_place(&self) -> Option<Seq> {
         let kept = self.kept_index().slot().clone();
-        let added = kept.and_then(|kept| {
-            let tails = tails(self, &kept.lists);
-            let (_, latest) = kept.added(&tails)?;
-            Some(kept.index.latest.max(latest))
-        });
-        // default: with no index kept, or lists that do not go on in order from where it read them, every entry is read.
+        let added = kept.and_then(|kept| Some(kept.index.latest.max(latest_after(self, &kept.lists)?)));
+        // default: with no index kept, or lists that do not go on from where it read them, every entry is read.
         added.unwrap_or_else(|| self.entry_places().max())
     }
 
@@ -654,8 +726,9 @@ impl Records {
 }
 
 /// The index taken out of the records brought up to them, with how many entries it read: as it is, with no copy made,
-/// where nothing was added since it was read, which the lists' lengths alone say ([`unchanged`]); brought up by the entries added, where nothing it read was found at fault
-/// and the new entries let it ([`Kept::catch_up`]); built anew otherwise. Built with debug assertions, an index caught
+/// where nothing was added since it was read, which the lists' lengths alone say ([`unchanged`]); brought up by the
+/// entries added, where nothing it read was found at fault and the new entries let it ([`Kept::catch_up`]); built anew
+/// otherwise. Built with debug assertions, an index caught
 /// up is held to the one built anew, and its check, where it has one, to the whole check. An index taken again with
 /// nothing added is not: no code changes an entry of the records without emptying the index kept
 /// ([`Records::change_in_place`]), so it is the index of the records as they stand. One built anew in this reading is

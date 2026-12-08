@@ -364,6 +364,39 @@ fn the_latest_place_read_through_the_kept_index_is_the_latest_of_every_entry() {
     assert_eq!(next(&records), every.next_place(), "with an entry out of order");
 }
 
+// Two indexes' cells are held alike where they differ only in cells with nothing kept of them, and not where one has a
+// cell with something kept that the other lacks, or the same cell with another value: what the comparison of a kept
+// index with one built anew holds its cells to. Fails where an empty cell makes two indexes differ, or where a cell
+// with something kept goes unseen.
+#[test]
+fn cells_are_alike_but_for_cells_with_nothing_kept() {
+    use std::collections::BTreeMap;
+    let alike = |a: &[(u32, &str)], b: &[(u32, &str)]| {
+        let map = |entries: &[(u32, &str)]| {
+            entries
+                .iter()
+                .map(|&(k, v)| (k, v.to_owned()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        decide::alike_but_nothing(&map(a), &map(b), &String::new())
+    };
+    assert!(
+        alike(&[(1, "x"), (2, "")], &[(1, "x"), (3, "")]),
+        "differing only in empty cells"
+    );
+    assert!(alike(&[(1, "x")], &[(1, "x"), (2, "")]), "one empty cell more");
+    assert!(
+        !alike(&[(1, "x")], &[(1, "x"), (2, "y")]),
+        "a cell with something kept more"
+    );
+    assert!(
+        !alike(&[(1, "x"), (2, "y")], &[(1, "x")]),
+        "a cell with something kept fewer"
+    );
+    assert!(!alike(&[(1, "x")], &[(1, "z")]), "a cell with another value");
+    assert!(!alike(&[(1, "x")], &[(2, "x")]), "the same value under another cell");
+}
+
 /// A work whose cell `a` ran once, its round having come back and its run finished writing `q`: the run and the place
 /// of its finish.
 fn ran_once() -> (World, RunId) {

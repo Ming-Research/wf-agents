@@ -237,6 +237,61 @@ impl Extent {
     }
 }
 
+/// The work's own lists, those beside its records, in the order they are read: `$then!` is given `$args`, then a
+/// semicolon, then each of them, so that every reading of all of them is written from this one list.
+macro_rules! own_lists {
+    ($w:expr, $then:ident, $($args:tt)*) => {
+        $then!(
+            $($args)*;
+            $w.sessions,
+            $w.filled,
+            $w.ran,
+            $w.measured,
+            $w.left_behind,
+            $w.said_sessions,
+            $w.pinged,
+            $w.forked,
+            $w.fork_began,
+            $w.began_on,
+            $w.timed,
+            $w.short_of_time,
+            $w.pulls,
+            $w.merges,
+            $w.flows,
+            $w.kept_time,
+            $w.talked,
+            $w.remarks,
+            $w.made_again
+        )
+    };
+}
+
+/// The place of each entry of the lists, each list read as far as `$read` says, one list after another.
+macro_rules! chained_places {
+    ($read:expr; $first:expr $(, $rest:expr)*) => {
+        ($read.of(&$first).iter().map(|e| e.at)) $(.chain($read.of(&$rest).iter().map(|e| e.at)))*
+    };
+}
+
+/// The latest place of every entry of the lists, each list read whole in turn: the latest over all of a list's entries,
+/// not its last entry alone, an empty list passed by its length. A loop for each list, with no iterator chained over
+/// them, as a chain passes each entry up through every list after it, which a build with debug assertions pays for at
+/// every step.
+#[cfg(debug_assertions)]
+macro_rules! latest_of_every_entry {
+    (; $($list:expr),*) => {{
+        let mut latest: Option<Seq> = None;
+        $(
+            if !$list.is_empty() {
+                for entry in $list.after(0) {
+                    latest = latest.max(Some(entry.at));
+                }
+            }
+        )*
+        latest
+    }};
+}
+
 impl Work {
     /// What is kept of this work, with these records in the place of its own: for reading the work as its records
     /// stood at an earlier place. Each field is named, so that a field added to [`Work`] is a compile error here until
@@ -373,36 +428,33 @@ impl Work {
     /// Whether the work holds every entry of its records and of its lists and maps kept by place, none held from a place
     /// on ([`Work::hold_from`]).
     pub fn holds_every_entry(&self) -> bool {
-        let lists = [
-            self.moments.held_from(),
-            self.filled.held_from(),
-            self.made_again.held_from(),
-            self.sessions.held_from(),
-            self.ran.held_from(),
-            self.measured.held_from(),
-            self.left_behind.held_from(),
-            self.said_sessions.held_from(),
-            self.pinged.held_from(),
-            self.forked.held_from(),
-            self.fork_began.held_from(),
-            self.began_on.held_from(),
-            self.timed.held_from(),
-            self.short_of_time.held_from(),
-            self.pulls.held_from(),
-            self.merges.held_from(),
-            self.flows.held_from(),
-            self.readings.held_from(),
-            self.kept_time.held_from(),
-            self.talked.held_from(),
-            self.remarks.held_from(),
-        ];
-        let maps = [
-            self.asked_at_finish.held_from(),
-            self.why_cancelled.held_from(),
-            self.why_reopened.held_from(),
-            self.acted.held_from(),
-        ];
-        self.records.holds_every_entry() && lists.iter().all(|from| *from == 0) && maps.iter().all(Option::is_none)
+        // Each list and map in turn, with no array gathered first, as an unoptimised build pays for every step of one.
+        self.records.holds_every_entry()
+            && self.moments.held_from() == 0
+            && self.filled.held_from() == 0
+            && self.made_again.held_from() == 0
+            && self.sessions.held_from() == 0
+            && self.ran.held_from() == 0
+            && self.measured.held_from() == 0
+            && self.left_behind.held_from() == 0
+            && self.said_sessions.held_from() == 0
+            && self.pinged.held_from() == 0
+            && self.forked.held_from() == 0
+            && self.fork_began.held_from() == 0
+            && self.began_on.held_from() == 0
+            && self.timed.held_from() == 0
+            && self.short_of_time.held_from() == 0
+            && self.pulls.held_from() == 0
+            && self.merges.held_from() == 0
+            && self.flows.held_from() == 0
+            && self.readings.held_from() == 0
+            && self.kept_time.held_from() == 0
+            && self.talked.held_from() == 0
+            && self.remarks.held_from() == 0
+            && self.asked_at_finish.held_from().is_none()
+            && self.why_cancelled.held_from().is_none()
+            && self.why_reopened.held_from().is_none()
+            && self.acted.held_from().is_none()
     }
 
     /// Who did the thing the entry at this place belongs to, and why where a reason was kept with it: none for a thing
@@ -418,7 +470,7 @@ impl Work {
     /// next place, at the end of its list, so the latest entry is the last of one of the lists: the last entry of each
     /// list is read alone, and a build with debug assertions holds the place to the one after the latest of every entry,
     /// read without counting it: of the records' lists, the latest the index kept of them read and the entries added
-    /// since ([`decide::Records::latest_place`]), and of the work's own lists, every entry.
+    /// since ([`decide::Records::latest_place`]), and of the work's own lists, every entry of each, read whole in turn.
     pub fn tick(&self) -> Seq {
         // default: a work with no entry has none to follow, so its next place is the first.
         let next = Seq(self.places(Extent::Last).map(|at| at.0).max().unwrap_or(0) + 1);
@@ -426,8 +478,10 @@ impl Work {
         #[cfg(debug_assertions)]
         {
             if self.holds_every_entry() {
-                let latest =
-                    decide::uncounted(|| self.records.latest_place().max(self.own_places(Extent::Whole).max()));
+                let latest = decide::uncounted(|| {
+                    let own = own_lists!(self, latest_of_every_entry,);
+                    self.records.latest_place().max(own)
+                });
                 // default: as above, a work with no entry has the first place next.
                 let whole = Seq(latest.map_or(0, |at| at.0) + 1);
                 assert!(
@@ -488,25 +542,7 @@ impl Work {
     /// The place of each entry of the work's own lists, those beside its records, kind by kind, each list read as far as
     /// `read` says.
     fn own_places(&self, read: Extent) -> impl Iterator<Item = Seq> + '_ {
-        (read.of(&self.sessions).iter().map(|s| s.at))
-            .chain(read.of(&self.filled).iter().map(|f| f.at))
-            .chain(read.of(&self.ran).iter().map(|r| r.at))
-            .chain(read.of(&self.measured).iter().map(|m| m.at))
-            .chain(read.of(&self.left_behind).iter().map(|l| l.at))
-            .chain(read.of(&self.said_sessions).iter().map(|s| s.at))
-            .chain(read.of(&self.pinged).iter().map(|p| p.at))
-            .chain(read.of(&self.forked).iter().map(|f| f.at))
-            .chain(read.of(&self.fork_began).iter().map(|f| f.at))
-            .chain(read.of(&self.began_on).iter().map(|b| b.at))
-            .chain(read.of(&self.timed).iter().map(|t| t.at))
-            .chain(read.of(&self.short_of_time).iter().map(|s| s.at))
-            .chain(read.of(&self.pulls).iter().map(|p| p.at))
-            .chain(read.of(&self.merges).iter().map(|m| m.at))
-            .chain(read.of(&self.flows).iter().map(|f| f.at))
-            .chain(read.of(&self.kept_time).iter().map(|k| k.at))
-            .chain(read.of(&self.talked).iter().map(|t| t.at))
-            .chain(read.of(&self.remarks).iter().map(|r| r.at))
-            .chain(read.of(&self.made_again).iter().map(|m| m.at))
+        own_lists!(self, chained_places, read)
     }
 
     /// When the entry at this place was added: the time of the thing that happened it belongs to. A place after the
@@ -1256,6 +1292,48 @@ mod tests {
         assert_eq!(work.tick(), Seq(7), "a message's place");
         assert_eq!(talk::latest(&work), 1);
         assert_eq!(talk::Who::Architect.other(), talk::Who::Owner);
+    }
+
+    // A build with debug assertions holds the next place, read from the last entry of each list, to the one after the
+    // latest of every entry: it refuses a work whose own list holds an entry after its last, every entry of the list
+    // being read and not its last alone. Fails where the check reads a list's last entry only.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "the latest entry of the work is the last of one of its lists")]
+    fn the_next_place_is_refused_where_an_own_list_holds_an_entry_after_its_last() {
+        let mut work = Work::default();
+        for at in [9, 4] {
+            work.talked.push(Talked {
+                at: Seq(at),
+                n: 1,
+                who: talk::Who::Architect,
+                after: 0,
+                text: "Which goes first?".into(),
+            });
+        }
+        work.tick();
+    }
+
+    // As above, of the records: an entry added after the index kept of them read them, at a place before the latest
+    // they read, leaves the latest entry where no list ends. Fails where the check of the records reads the entries
+    // added since the index read them and not the latest it read.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "the latest entry of the work is the last of one of its lists")]
+    fn the_next_place_is_refused_where_the_records_gained_an_entry_before_the_latest_their_index_read() {
+        use decide::{Follow, FollowCause};
+        let follow = |at| Follow {
+            at: Seq(at),
+            followed: true,
+            cause: FollowCause::Added,
+            baseline: None,
+        };
+        let mut work = Work::default();
+        work.records.push_follows(follow(8));
+        // A reading of the records keeps their index, which has then read the follow at 8.
+        work.records.open_runs();
+        work.records.push_follows(follow(3));
+        work.tick();
     }
 
     // Who did a thing is kept as JSON. The owner and a session are written as rows were written before the architect of
