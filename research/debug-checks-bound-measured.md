@@ -116,3 +116,14 @@ Figures are instructions a call, then own time.
 
 **What is left.** All the debug-only code costs 14.25 s on C's head, 4.25 s over the bound. The catch-up check is
 9.27 s of it, and the rest 4.97 s.
+
+## One catch-up in three
+
+The owner chose to hold one catch-up in three of each records' catch-ups to the index built anew, and always the first
+after the index is built anew. On that change's head, the probe ran with the catch-up check timed under its turns:
+commit 549caf3b3, run 48151300434, `apply_d.py`, `total-48151300434.txt`.
+- Of 56,365 catch-ups, 20,952 were held (37%). The share is above a third, as the first catch-up after each build anew
+  is always held, and many records have few catch-ups.
+- The check cost 3.35 s and 6.83 G instructions, with 1.45 M allocations.
+- All the debug-only code costs 8.18 s, within the bound by 1.82 s. Of it, the catch-up check is 3.35 s and the rest
+  4.83 s. The run summed 331.1 s.

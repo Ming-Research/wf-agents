@@ -312,6 +312,60 @@ fn records_with_no_index_kept_are_indexed_once_and_their_kept_index_held_to_a_ne
     );
 }
 
+// Records caught up by one entry at a time after their index was built anew hold the index caught up to one built anew
+// at the first catch-up and at every third after it, built with debug assertions, and at no other: catch-ups 1, 4 and
+// 7 of eight. A copy made after the second catch-up shares the count and goes on to hold the same ones. Fails where
+// the check holds another catch-up, skips the first after a build anew, or a copy skips or doubles a turn.
+#[test]
+fn a_kept_index_is_held_to_one_built_anew_at_its_first_catch_up_and_every_third_after() {
+    let mut w = super::bounded::work();
+    super::bounded::time_round(&mut w);
+    let full = &w.records;
+    let all = entries(full);
+    assert!(all.len() > 9, "the work has entries enough");
+    let mut records = Records::default();
+    add(&mut records, full, all[0].0, all[0].1);
+    records.open_runs();
+    // Adds the next entry to the records and reads them, and says whether the reading built an index, having caught
+    // the index up by that entry alone.
+    let catch_up = |records: &mut Records, (list, i, at): (usize, usize, Seq)| {
+        add(records, full, list, i);
+        let (built, read) = (indexes_built(), entries_read());
+        records.open_runs();
+        assert_eq!(
+            entries_read() - read,
+            1,
+            "the reading caught the index up by the entry at {at:?}"
+        );
+        indexes_built() > built
+    };
+    let mut held = Vec::new();
+    let mut copy = None;
+    for (n, &entry) in all[1..9].iter().enumerate() {
+        if catch_up(&mut records, entry) {
+            held.push(n + 1);
+        }
+        if n + 1 == 2 {
+            copy = Some(records.clone());
+        }
+    }
+    let expected: Vec<usize> = if cfg!(debug_assertions) {
+        vec![1, 4, 7]
+    } else {
+        Vec::new()
+    };
+    assert_eq!(held, expected, "the catch-ups held");
+    let mut copy = copy.expect("a copy was made");
+    let mut copy_held = Vec::new();
+    for (n, &entry) in all[3..9].iter().enumerate() {
+        if catch_up(&mut copy, entry) {
+            copy_held.push(n + 3);
+        }
+    }
+    let expected: Vec<usize> = if cfg!(debug_assertions) { vec![4, 7] } else { Vec::new() };
+    assert_eq!(copy_held, expected, "the catch-ups of the copy held");
+}
+
 // Records read, and then changed in place through the one way to change an entry once added, are read next as records
 // with no index kept: the reading builds the whole index once, built with debug assertions too, and reads every entry,
 // and it gives what the changed records give. Fails where a change in place leaves the index kept of the records before
