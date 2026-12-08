@@ -591,7 +591,7 @@ async fn the_host_is_given_the_time_the_works_records_say_the_checks_round_began
     let code = format!("Greets the user, in commit {head}.");
     let held = |rounds: Vec<decide::Round>| {
         let mut kept = written(&[("code", code.as_str())]);
-        kept.records.rounds = rounds;
+        kept.records.rounds = rounds.into();
         kept.moments = vec![
             work::Moment {
                 from: decide::Seq(1),
@@ -608,7 +608,8 @@ async fn the_host_is_given_the_time_the_works_records_say_the_checks_round_began
                 at: work::Time(9_000),
                 launch: None,
             },
-        ];
+        ]
+        .into();
         checking(item("Greet the user"), kept)
     };
     let of_run = |run, at| decide::Round {

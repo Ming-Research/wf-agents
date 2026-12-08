@@ -1025,7 +1025,7 @@ impl Recording {
                 held.halts.get(call),
                 Some(Halt::Asked(Ask::Tool { name, .. })) if self.not_kept.contains(name)
             );
-            if not_kept && !held.brought.contains(call) && !kept.results.contains_key(call) {
+            if not_kept && !held.brought.contains_key(call) && !kept.results.contains_key(call) {
                 kept.results.insert(*call, result.clone());
             }
         }
@@ -1120,7 +1120,7 @@ pub fn as_kept_by_time(work: &Work) -> String {
         .collect();
     kept.acted.retain(|from, _| !moments_left_out.contains(from));
     // Which time each place belongs to is read from the moments the work was kept with, which are left out of the text.
-    kept.moments = Vec::new();
+    kept.moments = Vec::new().into();
     test_support::by_rank(&format!("{kept:?}"), |place| {
         format!("{:?}", work.time_of(decide::Seq(place)))
     })

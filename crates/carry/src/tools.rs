@@ -1384,7 +1384,7 @@ pub(crate) mod tests {
             on: None,
             at: decide::Seq(at),
         };
-        held.records.halted = vec![called(1, 2), called(2, 6)];
+        held.records.halted = vec![called(1, 2), called(2, 6)].into();
         held.moments = vec![
             work::Moment {
                 from: decide::Seq(1),
@@ -1401,7 +1401,8 @@ pub(crate) mod tests {
                 at: work::Time(9_000),
                 launch: None,
             },
-        ];
+        ]
+        .into();
         let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
         let mut recorded = run_tests_call();
         recorded.kept = Arc::new(held);
@@ -1461,13 +1462,14 @@ pub(crate) mod tests {
             on: None,
             at: decide::Seq(at),
         };
-        records.records.halted = vec![called(2, 1), called(3, 3)];
+        records.records.halted = vec![called(2, 1), called(3, 3)].into();
         records.records.held = vec![Held {
             halt: HaltId(2),
             wait: HaltId(3),
             at: decide::Seq(4),
             obstacle: Obstacle::Limit,
-        }];
+        }]
+        .into();
         let mut again = run_tests_call();
         again.kept = Arc::new(records);
         tools.call(again, CallReply::new(WORK, HaltId(2), to));

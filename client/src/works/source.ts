@@ -23,6 +23,8 @@ import type {
   Changed,
   ChangesPage,
   Copies,
+  DidAsked,
+  DidPart,
   DiffPage,
   DoingPage,
   Done,
@@ -71,6 +73,8 @@ export interface Source {
   /// say so.
   loadVersions?(work: number, block: string, before?: number, count?: number): Promise<VersionsPart>;
   loadWords?(work: number, block: string, asked?: WordsAsked): Promise<WordsPart>;
+  /// A page of what the work did, as the engine gives it. Absent from a source that gives none, whose reader says so.
+  loadDid?(work: number, asked?: DidAsked): Promise<DidPart>;
   /// One run in full, as the engine gives it. Absent from a source that gives no runs, whose reader says so.
   loadRun?(work: number, run: number): Promise<RunPage>;
   loadRound(work: number, run: number, round: number): Promise<RoundPage>;
@@ -113,6 +117,7 @@ export const INTERFACE: Source = {
   loadVersion: api.loadVersion,
   loadVersions: api.loadVersions,
   loadWords: api.loadWords,
+  loadDid: api.loadDid,
   loadRun: api.loadRun,
   loadRound: api.loadRound,
   loadTold: api.loadTold,
@@ -262,6 +267,8 @@ export interface Reader {
   /// A page of the block's versions that hold something, those numbered below `before`, ten or `count`; read anew each
   /// time, as later versions come.
   versions(block: string, before: number, count?: number): Promise<VersionsPart>;
+  /// A page of what the work did; read anew each time, as runs still open do more.
+  did(asked?: DidAsked): Promise<DidPart>;
   /// A round in full; kept once read only where the round had ended, since one under way has more to come.
   round(run: number, number: number, ended: boolean): Promise<RoundPage>;
   /// What a round was told and returned, as its carrier kept them; kept once read only where the round had ended.
@@ -305,6 +312,10 @@ export function readerOf(source: Source, work: number): Reader {
       source.loadVersions === undefined
         ? Promise.reject(new Error('This source gives no pages of versions'))
         : source.loadVersions(work, block, before, count),
+    did: (asked) =>
+      source.loadDid === undefined
+        ? Promise.reject(new Error('This source gives no pages of what a work did'))
+        : source.loadDid(work, asked),
     round: (run, number, ended) =>
       ended
         ? cached<RoundPage>(`r:${run}/${number}`, () => source.loadRound(work, run, number))

@@ -224,7 +224,8 @@ fn an_item_whose_work_cannot_be_kept_is_not_added() {
             waits_for: Vec::new(),
             batch: None,
         },
-    ];
+    ]
+    .into();
     assert!(matches!(
         store.add(
             &first("the item", "2", &[]),

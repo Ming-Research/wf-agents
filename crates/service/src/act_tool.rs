@@ -23,8 +23,8 @@ use store::{Continues, ItemNumber, PullClosing};
 
 use crate::{Levels, PullClosed, PullClosedSaid};
 
-/// The acts a request may name, each by its key, with the other keys it takes.
-const ACTS: [(&str, &[&str]); 14] = [
+/// The acts a request may name, each by its key, with the other keys it takes: what the owner's page reads an act by.
+pub const ACTS: [(&str, &[&str]); 14] = [
     (
         "add",
         &[

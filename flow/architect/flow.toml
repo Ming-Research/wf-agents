@@ -19,17 +19,17 @@ order = ["S1", "L1", "P1", "P2", "K1"]
 # before each run, which a work that follows main must have.
 data = ["start", "main", "tree", "session", "happened", "talks", "architects"]
 
-# What the item's card shows the owner of the work, in this order: what the work does now and the rounds it ran; the
-# section Policy, which shows the policy in force and, inside it, the draft while it is not adopted, with P1's questions
-# and the owner's words to P1 beside it; the section Notes, which the architect keeps for its own use and the owner
-# reads (principle what-an-agent-keeps-is-readable), folded at first, as the owner reads it now and then; and the
-# item's talk. The page shows what this names, and names no datum of its own.
+# What the item's card shows the owner of the work, in this order: what the architect did, first, as what the owner
+# comes to the tab to read; the item's talk, where the owner and the architect speak of it; the section Policy, which
+# shows the policy in force and, inside it, the draft while it is not adopted, with P1's questions and the owner's
+# words to P1 beside it; and the section Notes, which the architect keeps for its own use and the owner reads
+# (principle what-an-agent-keeps-is-readable), folded at first, as the owner reads it now and then. The page shows
+# what this names, and names no datum of its own.
 card = [
-  "@now",
-  "@rounds",
+  "@did",
+  "@talk",
   { title = "Policy", data = ["policy", "policy_draft", "p1_questions", "p1_words"] },
   { title = "Notes", data = ["notes"], folded = true },
-  "@talk",
 ]
 
 # The engine's tools every agent cell of the flow may ask for, each defined once in `../agents/tools/`. The form of a
