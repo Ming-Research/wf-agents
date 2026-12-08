@@ -834,7 +834,7 @@ fn stops_of(
     }
     // A work going on, read from a time on, has its stops before that time from the part before.
     let carry = carry.filter(|_| going && driver::time::read_from_a_time(work, tally));
-    let again = carry.as_ref().and_then(|carry| carry.again_from(held));
+    let again = (carry.as_ref()).and_then(|carry| carry.again_from(held, kept.item.project.as_ref()));
     let (stretches, mut cuts) = driver::time::waits_of(
         &kept,
         tally,
@@ -888,11 +888,11 @@ impl<'h> Carry<'h> {
     }
 
     /// The time the stops are read again from: the latest of the cuts at or before the latest moment the part before
-    /// read, and before the earliest time what holds every work now (`held`) differs from what it was read with. What the
-    /// records decided before their latest place cannot change, nor what held every work before it changed, and no
-    /// run of waits begun before such a cut reaches past it. None where no cut is so.
-    fn again_from(&self, held: &HeldAll) -> Option<Time> {
-        let differs = held.differs_from(self.held);
+    /// read, and before the earliest time what holds a work of its `project` now (`held`) differs from what it was read
+    /// with. What the records decided before their latest place cannot change, nor what held the work before it
+    /// changed, and no run of waits begun before such a cut reaches past it. None where no cut is so.
+    fn again_from(&self, held: &HeldAll, project: Option<&String>) -> Option<Time> {
+        let differs = held.differs_from(self.held, project);
         (self.cuts.iter().rev().copied()).find(|cut| *cut <= self.latest && differs.is_none_or(|at| *cut < at))
     }
 
@@ -1924,11 +1924,11 @@ mod tests {
             outside: vec![outside(None, &[7_000])],
             turns: vec![turn(Stand::Holds, None)],
         };
-        assert_eq!(base.differs_from(&base.clone()), None);
+        assert_eq!(base.differs_from(&base.clone(), None), None);
         let changed = |change: &dyn Fn(&mut HeldAll)| {
             let mut other = base.clone();
             change(&mut other);
-            (other.differs_from(&base), base.differs_from(&other))
+            (other.differs_from(&base, None), base.differs_from(&other, None))
         };
         let both = |at: u64| (Some(Time(at)), Some(Time(at)));
         assert_eq!(changed(&|h| h.retired.clear()), both(1_000), "a stretch one has");
@@ -1968,6 +1968,58 @@ mod tests {
             changed(&|h| h.turns[0] = turn(wants, None)),
             both(9_000),
             "a turn that stands otherwise"
+        );
+    }
+
+    // Comparing what holds every work at once looks at each stretch once at most, in the order of their starts, and
+    // stops once every stretch left starts at or after the earliest difference found: 2,000 turns, two of them each
+    // work's, compare in a pass over them where the last differs, in a few looks where the first does, and in none where
+    // the two are the same; a turn of another project is not compared. Fails where each stretch is looked for in the
+    // whole other list, which costs the square of the turns.
+    #[test]
+    fn what_holds_every_work_is_compared_in_one_pass_over_the_stretches_by_their_starts() {
+        use work::{Stand, TurnSpan};
+        let turn = |k: u64, until: u64| TurnSpan {
+            from: Time(1_000 * k),
+            until: Some(Time(until)),
+            stand: Stand::Holds,
+        };
+        let project = Some("trial".to_string());
+        let base = HeldAll {
+            turns: (0..1_000u64)
+                .map(|w| {
+                    let spans = vec![turn(2 * w, 2_000 * w + 500), turn(2 * w + 1, 2_000 * w + 1_500)];
+                    (project.clone(), store::WorkNumber(w), spans)
+                })
+                .collect(),
+            ..nothing_held()
+        };
+        let looked = |other: &HeldAll, project: Option<&String>| {
+            let before = crate::works::DIFFERS_READ.with(std::cell::Cell::get);
+            let at = other.differs_from(&base, project);
+            (at, crate::works::DIFFERS_READ.with(std::cell::Cell::get) - before)
+        };
+        assert_eq!(looked(&base.clone(), project.as_ref()), (None, 0));
+        let mut last = base.clone();
+        last.turns[999].2[1].until = Some(Time(1_999_700));
+        let (at, count) = looked(&last, project.as_ref());
+        assert_eq!(at, Some(Time(1_999_500)));
+        assert!(count <= 2_000, "{count} looks where the last differs");
+        let mut first = base.clone();
+        first.turns[0].2[0].until = Some(Time(300));
+        let (at, count) = looked(&first, project.as_ref());
+        assert_eq!(at, Some(Time(300)));
+        assert!(count <= 3, "{count} looks where the first differs");
+        let mut elsewhere = base.clone();
+        elsewhere.turns.push((
+            Some("other".to_string()),
+            store::WorkNumber(5_000),
+            vec![turn(7, 9_000)],
+        ));
+        assert_eq!(
+            looked(&elsewhere, project.as_ref()),
+            (None, 0),
+            "another project's turn"
         );
     }
 
@@ -2076,12 +2128,15 @@ mod tests {
             let whole = live_part(&flow, &work, &held, &held, now, None);
             // Whether the stops are read again from a time, or whole.
             let mut probe = before.clone();
-            match (probe.as_mut()).and_then(|part| Carry::of(part, &held_before)?.again_from(&held)) {
+            match (probe.as_mut()).and_then(|part| Carry::of(part, &held_before)?.again_from(&held, None)) {
                 Some(_) => again += 1,
                 None => whole_again += usize::from(before.is_some()),
             }
             let carried = live_part(&flow, &work, &held, &held_before, now, before.take());
             assert_eq!(carried.stops, whole.stops, "after step {step}");
+            // The cuts carried on are those of the whole reading: after the write at 8,000 the run of waits from the
+            // failure at 7,000 crosses the latest moment the part before read, and is read again from 7,000, where the
+            // whole reading's cuts begin too, not from 8,000.
             assert_eq!(carried.cuts, whole.cuts, "after step {step}");
             assert!(carried.live, "after step {step}");
             before = Some(carried);
