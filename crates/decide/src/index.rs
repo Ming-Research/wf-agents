@@ -7,6 +7,10 @@
 //! was built from: it is the one place where a position becomes an entry, and it counts the entries it gives, so that
 //! a test can hold that what the walk reads does not grow with a work's history.
 //!
+//! It also keeps, of each block, the positions of the versions that can give the block a meaning of its own, and, of
+//! each cell, those of each block's versions that its runs wrote, so that what is new to a cell and the version a cell
+//! last worked from are found without going through the versions of the block one by one.
+//!
 //! The index's first part, [`Runs`], says where the runs are and what became of each, from five lists alone. A question
 //! about the runs and nothing else (whether a round is under way, whether the work began or ended, a cell's latest
 //! finish) builds that part alone and reads it through [`RunsRead`], the part of [`Indexed`] that reads the runs: the
@@ -17,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 
 use crate::flow::{BlockId, CellId};
+use crate::meaning::{gives_meaning, says_nothing};
 use crate::questions;
 use crate::records::{
     self, Cause, Finished, HaltId, Halted, Hurried, Outsider, Pause, PutIn, Questioned, RecordFault, Records, Returned,
@@ -112,6 +117,8 @@ struct CellAt {
     /// The latest versions of the questions that are its and hold the work at it, by their positions, in the order of
     /// the questions' names.
     held: Vec<usize>,
+    /// Of each block, the positions among its versions, in order, of those a run of it that finished wrote.
+    wrote: Vec<(BlockId, Vec<usize>)>,
 }
 
 /// A run of a cell that finished.
@@ -133,6 +140,9 @@ struct BlockAt {
     versions: Vec<VersionAt>,
     /// The place of the latest version a person wrote.
     person: Option<Seq>,
+    /// The positions among its versions, in order, of those that give the block a meaning of its own under some flow
+    /// ([`candidates_of`]); a version at none of them changes nothing in the block's meaning under any flow.
+    candidates: Vec<usize>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -277,6 +287,25 @@ impl Index {
         for (n, block) in index.blocks.values_mut().enumerate() {
             block.n = n;
             block.versions.sort_by_key(|v| v.at);
+            block.candidates = candidates_of(records, &block.versions);
+        }
+        // Of each cell, where in each block's versions its runs that finished wrote, in the order of the positions.
+        for (block, at) in &index.blocks {
+            for (k, version) in at.versions.iter().enumerate() {
+                let WriteAt::Run(i, _) = version.write else {
+                    continue;
+                };
+                let writer = index.runs.runs.get(&records.finished[i].run).and_then(|run| run.start);
+                // default: a run no start names has no cell, so what it wrote is no cell's.
+                let Some(start) = writer else {
+                    continue;
+                };
+                let cell = cell_mut(&mut index.cells, &records.started[start].cell);
+                match cell.wrote.iter_mut().find(|(b, _)| b == block) {
+                    Some((_, list)) => list.push(k),
+                    None => cell.wrote.push((block.clone(), vec![k])),
+                }
+            }
         }
         // What each cell keeps of what its runs did, read run by run in the order of their names.
         let mut given: BTreeMap<&CellId, BTreeSet<HaltId>> = BTreeMap::new();
@@ -379,6 +408,54 @@ fn cell_mut<'i, T: Default>(cells: &'i mut BTreeMap<CellId, T>, cell: &CellId) -
     cells.get_mut(cell).expect("made above")
 }
 
+/// The version a write recorded, before the walk reads its meaning.
+fn raw_of(records: &Records, write: WriteAt) -> Raw<'_> {
+    match write {
+        WriteAt::Written(i) => {
+            let w = &records.written[i];
+            Raw {
+                at: w.at,
+                by: None,
+                outsider: Some(w.by),
+                matters: w.matters || w.by == Outsider::Person,
+                value: w.value.as_deref(),
+                empty: w.empty,
+            }
+        }
+        WriteAt::Run(i, j) => {
+            let f = &records.finished[i];
+            let w = &f.writes[j];
+            Raw {
+                at: f.at,
+                by: Some(f.run),
+                outsider: None,
+                matters: !w.meaning_unchanged,
+                value: w.value.as_deref(),
+                empty: w.empty,
+            }
+        }
+    }
+}
+
+/// The positions among the sorted versions of a block of those that give it a meaning of its own under some flow: each
+/// where the reading of meaning ([`gives_meaning`]) says so with its most generous reading of what depends on the flow
+/// and on the round that wrote it, that the round saw the meaning only where no run wrote it, and that no entries are
+/// added to the block, so that an empty text says nothing only where nothing or an empty one stands before it.
+fn candidates_of(records: &Records, versions: &[VersionAt]) -> Vec<usize> {
+    let mut candidates = Vec::new();
+    let mut over: Option<Raw<'_>> = None;
+    for (k, version) in versions.iter().enumerate() {
+        let v = raw_of(records, version.write);
+        let nothing = says_nothing(v.empty, over.map(|o| o.empty), false);
+        let gives = gives_meaning(v.value, over.map(|o| o.value), v.matters, v.by.is_none(), nothing);
+        if gives {
+            candidates.push(k);
+        }
+        over = Some(v);
+    }
+    candidates
+}
+
 /// Raises the block's version in the list to this one, where it is later or the block has none.
 fn raise(versions: &mut Vec<(BlockId, Seq)>, block: &BlockId, version: Seq) {
     match versions.iter_mut().find(|(b, _)| b == block) {
@@ -443,6 +520,8 @@ pub(crate) struct Versions<'a> {
     /// The block's number among the index's blocks.
     pub(crate) n: usize,
     list: &'a [VersionAt],
+    /// The positions of those that can give the block a meaning ([`candidates_of`]).
+    candidates: &'a [usize],
 }
 
 impl Versions<'_> {
@@ -743,6 +822,7 @@ impl<'a> Indexed<'a> {
         Some(Versions {
             n: at.n,
             list: &at.versions,
+            candidates: &at.candidates,
         })
     }
 
@@ -753,6 +833,7 @@ impl<'a> Indexed<'a> {
             let versions = Versions {
                 n: at.n,
                 list: &at.versions,
+                candidates: &at.candidates,
             };
             (block, versions)
         })
@@ -761,31 +842,32 @@ impl<'a> Indexed<'a> {
     /// The version of the block at this position among its versions.
     pub(crate) fn raw(&self, versions: Versions<'a>, k: usize) -> Raw<'a> {
         self.note();
-        match versions.list[k].write {
-            WriteAt::Written(i) => {
-                let w = &self.records.written[i];
-                Raw {
-                    at: w.at,
-                    by: None,
-                    outsider: Some(w.by),
-                    matters: w.matters || w.by == Outsider::Person,
-                    value: w.value.as_deref(),
-                    empty: w.empty,
-                }
-            }
-            WriteAt::Run(i, j) => {
-                let f = &self.records.finished[i];
-                let w = &f.writes[j];
-                Raw {
-                    at: f.at,
-                    by: Some(f.run),
-                    outsider: None,
-                    matters: !w.meaning_unchanged,
-                    value: w.value.as_deref(),
-                    empty: w.empty,
-                }
-            }
-        }
+        raw_of(self.records, versions.list[k].write)
+    }
+
+    /// The positions, in order, of the versions of the block between these two positions, both included, that can give
+    /// the block a meaning of its own: each version read through them is one entry, and the others are not read.
+    pub(crate) fn candidates_between(
+        &self,
+        versions: Versions<'a>,
+        from: usize,
+        to: usize,
+    ) -> impl DoubleEndedIterator<Item = usize> + '_ {
+        let list: &'a [usize] = versions.candidates;
+        let start = list.partition_point(|&k| k < from);
+        let end = list.partition_point(|&k| k <= to).max(start);
+        list[start..end].iter().map(|&k| {
+            self.note();
+            k
+        })
+    }
+
+    /// The positions among the block's versions, in order, of those a run of the cell that finished wrote.
+    pub(crate) fn wrote_by(&self, cell: &CellId, block: &BlockId) -> &'a [usize] {
+        self.note();
+        let wrote = self.cell(cell).and_then(|c| c.wrote.iter().find(|(b, _)| b == block));
+        // default: a cell no run of which that finished wrote the block has written none of its versions.
+        wrote.map_or(&[] as &[usize], |(_, list)| list.as_slice())
     }
 
     /// The first position below `below` of a version of the block written at this place.

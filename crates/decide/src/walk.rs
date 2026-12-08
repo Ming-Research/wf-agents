@@ -55,6 +55,7 @@ use std::collections::BTreeMap;
 
 use crate::flow::{BlockId, Cell, CellId, Condition, Flow, TestKind, TestName};
 use crate::index::{Fin, Index, Indexed, Raw, RunView, Runs, RunsRead, Versions, check};
+use crate::meaning::{gives_meaning, says_nothing};
 use crate::questions;
 use crate::records::{
     CallsLine, Cause, Finished, HaltId, Halted, Outsider, Pause, Pauser, RecordFault, Records, RunId, Seq, Who, Write,
@@ -1065,7 +1066,7 @@ impl<'a> Meanings<'a> {
     /// Whether the versions at positions `p` and `q`, `p` not after `q`, have one meaning: no version after `p` up to
     /// `q` gives one of its own, or the latest that does is at the place of the meaning `p` has.
     fn same_meaning(&self, block: &BlockId, b: Versions<'a>, p: usize, q: usize) -> bool {
-        for j in (p + 1..=q).rev() {
+        for j in self.ix.candidates_between(b, p + 1, q).rev() {
             if self.gives(block, b, j) {
                 let at = self.ix.raw(b, j).at;
                 return self.ix.raw(b, p).at == at && self.meaning(block, b, p) == Some(at);
@@ -1077,20 +1078,15 @@ impl<'a> Meanings<'a> {
     /// The place of the version at which the meaning of the version at position `k` last changed: the latest at or
     /// before it that gives one; none where none does, as of a first version handed in as changing nothing.
     pub(crate) fn meaning(&self, block: &BlockId, b: Versions<'a>, k: usize) -> Option<Seq> {
-        (0..=k)
-            .rev()
+        (self.ix.candidates_between(b, 0, k).rev())
             .find(|&j| self.gives(block, b, j))
             .map(|j| self.ix.raw(b, j).at)
     }
 
-    /// Whether the version at position `k` changes its block's meaning: the meaning it has is its own.
+    /// Whether the version at position `k` changes its block's meaning: the meaning it has is its own. No two versions
+    /// of a block share a place, since each entry of the records takes a place of its own.
     pub(crate) fn changes(&self, block: &BlockId, b: Versions<'a>, k: usize) -> bool {
-        if self.gives(block, b, k) {
-            return true;
-        }
-        // A meaning of an earlier version is at an earlier place, unless two versions share the place.
-        let at = self.ix.raw(b, k).at;
-        k > 0 && self.ix.raw(b, k - 1).at == at && self.meaning(block, b, k) == Some(at)
+        self.gives(block, b, k)
     }
 }
 
@@ -1266,35 +1262,43 @@ impl<'a> Walk<'a> {
         let Some(b) = self.ix().block(block) else {
             return consumed;
         };
-        // Of the versions after the one consumed, the latest the cell wrote or the owner ruled on: one at or before it
-        // could not be later than it.
-        let latest = (0..b.count())
-            .rev()
-            .map(|k| self.ix().raw(b, k))
-            .take_while(|v| Some(v.at) > consumed)
-            .find(|v| self.own(cell, v) || self.ruled(block, v))
-            .map(|v| v.at);
-        consumed.max(latest)
+        // The latest the cell wrote, and the latest a judge of the dialogue wrote before the owner's ruling: a version
+        // at or before the one consumed could not be later than it.
+        let place = |k: usize| self.ix().raw(b, k).at;
+        let own = self.ix().wrote_by(cell, block).last().map(|&k| place(k));
+        let ruled = (self.flow.cells().iter())
+            .flat_map(|judge| judge.verdicts.iter().map(move |(verdict, of)| (judge, verdict, of)))
+            .filter(|(_, _, of)| &of.dialogue == block)
+            .filter_map(|(judge, verdict, _)| {
+                let ruling = self.ix().person(verdict)?;
+                let wrote = self.ix().wrote_by(&judge.id, block);
+                let before = wrote.partition_point(|&k| place(k) < ruling);
+                before.checked_sub(1).map(|i| place(wrote[i]))
+            })
+            .max();
+        consumed.max(own).max(ruled)
     }
 
-    /// The versions of the block that are new to the cell, the earliest first: later than the one it consumed,
+    /// The versions of the block that are new to the cell, from the latest back: later than the one it consumed,
     /// changing the block's meaning, and not written by a run of the cell itself (design document `data-and-context`,
-    /// 6 and 10).
-    pub(crate) fn new_to(&self, cell: &CellId, block: &BlockId) -> (Option<Seq>, Vec<Raw<'a>>) {
+    /// 6 and 10). It gives the version the cell consumed, and the versions one at a time, each read only as it is asked
+    /// for, among those that can change the block's meaning.
+    pub(crate) fn new_versions(&self, cell: &CellId, block: &BlockId) -> (Option<Seq>, impl Iterator<Item = Raw<'a>>) {
         let was = self.consumed(cell, block);
-        let Some(b) = self.ix().block(block) else {
-            return (was, Vec::new());
-        };
-        let mut new = Vec::new();
-        for k in (0..b.count()).rev() {
-            let v = self.ix().raw(b, k);
-            if Some(v.at) <= was {
-                break;
-            }
-            if !self.own(cell, &v) && !self.ruled(block, &v) && self.changes(block, b, k) {
-                new.push(v);
-            }
-        }
+        let new = (self.ix().block(block).into_iter()).flat_map(move |b| {
+            (self.ix().candidates_between(b, 0, b.count()).rev())
+                .map(move |k| (k, self.ix().raw(b, k)))
+                .take_while(move |(_, v)| Some(v.at) > was)
+                .filter(move |(k, v)| !self.own(cell, v) && !self.ruled(block, v) && self.changes(block, b, *k))
+                .map(|(_, v)| v)
+        });
+        (was, new)
+    }
+
+    /// The versions of the block that are new to the cell, the earliest first ([`Walk::new_versions`]).
+    pub(crate) fn new_to(&self, cell: &CellId, block: &BlockId) -> (Option<Seq>, Vec<Raw<'a>>) {
+        let (was, new) = self.new_versions(cell, block);
+        let mut new: Vec<Raw<'a>> = new.collect();
         new.reverse();
         (was, new)
     }
@@ -1371,7 +1375,7 @@ impl<'a> Walk<'a> {
         let latest = self.ix().finished_of(cell).next_back()?.finish;
         let waits = latest.waits_for.as_ref()?;
         let source = self.flow.outsiders(waits)?.outside.clone()?;
-        if !self.new_to(cell, waits).1.is_empty() {
+        if self.new_versions(cell, waits).1.next().is_some() {
             return None;
         }
         let written = (latest.writes.iter()).find(|w| keeping.contains(&&w.block))?;
@@ -1509,9 +1513,12 @@ impl<'a> Walk<'a> {
         let cell = &self.flow.cells()[i];
         (cell.runs_on.iter())
             .filter_map(|block| {
-                let (was, new) = self.new_to(&cell.id, block);
-                let behind = new.iter().all(|v| self.later(v, i));
-                (!new.is_empty()).then(|| Cause::Changed {
+                // Only whether some version is new, and whether each was written by a cell after this one, is asked: the
+                // reading stops at the first that a later cell did not write.
+                let (was, mut new) = self.new_versions(&cell.id, block);
+                let newest = new.next()?;
+                let behind = self.later(&newest, i) && new.all(|v| self.later(&v, i));
+                Some(Cause::Changed {
                     block: block.clone(),
                     was,
                     worked: self.worked(&cell.id, block),
@@ -1653,6 +1660,10 @@ impl<'a> Walk<'a> {
             },
         };
         let owners = |block: &BlockId, was: Option<Seq>| {
+            // Only a note a person wrote and the owner's words are theirs: no version of another block is read for it.
+            if !(self.flow.is_note(block) || self.flow.is_words(block)) {
+                return false;
+            }
             let Some(b) = self.ix().block(block) else {
                 return false;
             };
@@ -1825,34 +1836,4 @@ fn asks_only(ix: &Indexed<'_>, run: &Fin<'_>) -> bool {
 /// after it.
 fn way_round(because: &[Cause]) -> bool {
     because.iter().any(|c| matches!(c, Cause::Changed { .. })) && !because.iter().any(Cause::forward)
-}
-
-/// Whether a write gives its block a meaning of its own, the one reading of meaning (design document
-/// `data-and-context`, 9): of a choice, where this write or the version before has a value, where the value is
-/// another than the one before, whatever its writer says, its first version always; of any other block, where it
-/// matters, or where its writer did not see the meaning it would keep. `over` is the value of the version before, none
-/// where there is none; a first version that does not matter says nothing. A write that `says_nothing` gives none,
-/// whatever its writer says ([`says_nothing`]).
-pub(crate) fn gives_meaning(
-    value: Option<&str>,
-    over: Option<Option<&str>>,
-    matters: bool,
-    saw: bool,
-    says_nothing: bool,
-) -> bool {
-    if says_nothing {
-        return false;
-    }
-    match over {
-        Some(before) if value.is_some() || before.is_some() => value != before,
-        Some(_) => matters || !saw,
-        None => value.is_some() || matters,
-    }
-}
-
-/// Whether a write that holds nothing, with no value and no content but whitespace, says nothing: it stands where no
-/// version is before it, where the one before holds nothing too, and, of a block whose versions are entries added to a
-/// record, which replace none, wherever it stands. An empty text over content is a clearing, and says something.
-pub(crate) fn says_nothing(empty: bool, over_empty: Option<bool>, adds_entries: bool) -> bool {
-    empty && (adds_entries || over_empty.is_none_or(|e| e))
 }

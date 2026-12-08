@@ -9,6 +9,7 @@ use crate::support;
 mod before;
 mod bounded;
 mod changed_flow;
+mod differential;
 mod failing;
 mod faults;
 mod flows;

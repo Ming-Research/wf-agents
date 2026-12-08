@@ -1443,10 +1443,10 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
             let over = standing.map(|s| s.value.as_deref());
             let saw = standing.is_none_or(|s| s.added || s.saw);
             let nothing =
-                crate::walk::says_nothing(w.empty, standing.map(|s| s.empty), standing.is_some_and(|s| s.added));
+                crate::meaning::says_nothing(w.empty, standing.map(|s| s.empty), standing.is_some_and(|s| s.added));
             // A mark that is sent back for stands for nothing: the write is read as the version it is.
             let marked = w.meaning_unchanged && !in_dialogue(&w.block) && has_before(&w.block);
-            crate::walk::gives_meaning(w.value.as_deref(), over, !marked, saw, nothing)
+            crate::meaning::gives_meaning(w.value.as_deref(), over, !marked, saw, nothing)
         };
         let said = || (writes.iter()).filter(|w| changes(w)).map(|w| &w.block);
         for (dialogue, watched) in requires.dialogues {
