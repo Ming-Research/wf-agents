@@ -453,27 +453,34 @@ impl Work {
     }
 
     /// A name no run and no halt of the work has yet: one after the latest. Whoever starts a run or makes a halt asks
-    /// for it, and names the run or the halt so.
+    /// for it, and names the run or the halt so. The engine names each one after the latest, at the end of its list, so
+    /// the latest name is that of the last start or of the last halt: those two are read alone, and a build with debug
+    /// assertions holds the name to the one after the largest of every start and halt, read without counting them.
     pub fn name(&self) -> u64 {
         let r = &self.records;
-        let names = (r.started.iter().map(|s| s.run.0)).chain(r.halted.iter().map(|c| c.halt.0));
+        let latest = (r.started.last().map(|s| s.run.0)).max(r.halted.last().map(|c| c.halt.0));
         // default: a work with no run or call has no name taken, so the first name is one.
-        names.max().unwrap_or(0) + 1
+        let next = latest.unwrap_or(0) + 1;
+        #[cfg(debug_assertions)]
+        {
+            let whole = decide::uncounted(|| {
+                let names = (r.started.iter().map(|s| s.run.0)).chain(r.halted.iter().map(|c| c.halt.0));
+                // default: as above, a work with no run or call has the first name next.
+                names.max().unwrap_or(0) + 1
+            });
+            assert!(
+                whole == next,
+                "the latest name of the work is that of its last start or its last halt, and the next is {next}"
+            );
+        }
+        next
     }
 
     /// The run of the cell whose round is under way, where one is: a run that has neither finished nor been abandoned
-    /// and has begun more rounds than have ended.
+    /// and has begun more rounds than have ended, as the index kept of the records finds it among the runs whose rounds
+    /// are under way.
     pub fn run_under_way(&self, cell: &CellId) -> Option<RunId> {
-        let r = &self.records;
-        (r.started.iter())
-            .filter(|s| s.cell == *cell)
-            .map(|s| s.run)
-            .find(|run| {
-                let open = !r.finished.iter().any(|f| f.run == *run) && !r.abandoned.iter().any(|a| a.run == *run);
-                let began = r.rounds.iter().filter(|x| x.run == *run).count();
-                let ended = r.returned.iter().filter(|x| x.run == *run).count();
-                open && began > ended
-            })
+        self.records.run_under_way(cell)
     }
 
     /// Whether a merge request the engine sent for the work may be on main: some request has no answer yet, or the answer
@@ -815,10 +822,9 @@ impl Work {
     /// of the run up to that round that wrote it ([`Work::asked_by`]), since a return completes the one sent back
     /// before it. None where nothing holds a question of the name.
     pub fn question(&self, version: &decide::Questioned) -> Option<&Question> {
-        let r = &self.records;
-        let round = (r.returned.iter())
-            .filter(|e| e.run == version.run && e.at < version.at)
-            .count();
+        // The rounds of its run that ended before it, read of the run's own returns.
+        let returns = self.records.returns_of_run(version.run);
+        let round = returns.iter().filter(|e| e.at < version.at).count();
         if !version.engine {
             return self.asked_by(version.run, round, &version.name);
         }

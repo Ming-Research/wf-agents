@@ -320,20 +320,6 @@ impl Records {
         })
     }
 
-    /// How many times the call was held.
-    pub fn holds(&self, halt: HaltId) -> usize {
-        self.held.iter().filter(|h| h.halt == halt).count()
-    }
-
-    /// Whether the call is held now: it has no result, and the wait its latest holding made has none either, so the
-    /// call is not asked again yet.
-    pub fn is_held(&self, halt: HaltId) -> bool {
-        let Some(held) = self.held.iter().rev().find(|h| h.halt == halt) else {
-            return false;
-        };
-        !self.done.iter().any(|d| d.halt == halt) && !self.done.iter().any(|d| d.halt == held.wait)
-    }
-
     /// The place of every entry of the records, in no order: each entry takes a place of its own. Read without counting,
     /// by the index, which counts what it reads by hand, and by [`Records::next_place`], which counts every entry.
     pub(crate) fn entry_places(&self) -> impl Iterator<Item = Seq> + '_ {

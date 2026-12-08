@@ -5,6 +5,7 @@
 
 mod abandoning;
 mod architect;
+mod bounded;
 mod calls;
 mod cancelling;
 mod changing_nothing;

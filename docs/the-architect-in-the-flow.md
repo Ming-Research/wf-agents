@@ -412,16 +412,33 @@ is given are in the data's table above; the page's are in part 2.
     questions as they stood before a place (`decide::questions::questions_before`) by halving each question's
     versions and answers;
   - what a run was told of the questions (`decide::told`), which reads every question asked;
-  - the run's log as a round comes back (`log` and `waits` in crate `engine`), which scans the calls, rounds and returns
-    of every run;
   - the engine's tally of runs and calls (`Tally::of` in crate `engine`), a pass over every run, round, return, call
-    and result as what is under way and what is to be done are worked out;
+    and result, read only once a work has ended, as what it holds outside is let go, and as the driver starts and works
+    out what is to be done;
+  - the walk's meaning of a block's version, read back from the version to the latest that gave the block a meaning
+    (`decide::walk`, `Meanings::meaning`). The engine writes each version of a cell's own questions as changing
+    nothing, and so too the owner's answer that takes the option the question recommends, which is the commonest
+    answer. So each walk reads every version of the questions back to the latest answer that took another option.
+    Keeping each version's meaning needs the flow, and is a piece of its own;
   - what is new in an item: the place up to which the owner has read (`Records::baseline`) reads every clear, and a
     clear of the card's sections is added each time the owner clears; the follow that stands (`Records::follow`)
     reads every follow, and a work's summary reads it three times. W2-6b3b is to bound both;
   - the engine's taking of the owner's mark, which looks through every finish, or every message of the talk, for the
-    message marked, and of a clear, which reads every clear to see whether it was cleared already. W2-6b3b is to bound
-    both.
+    message marked. W2-6b3b is to bound it.
+
+  The engine's own taking of the things a work that never ends takes most reads through the same index what it asks of
+  one run or one call: a run's start, rounds, returns and halts (the run's log as a round comes back among them), a
+  call's entry and each time it was held, the calls held until a wait, the questions that stand unanswered and a
+  block's latest version; and the next name from the last start and halt alone. A run of CI, the cut of a call's tests
+  and a call made again are each looked for among those kept since what they follow, and a clear is held to the last
+  clear, which reaches furthest. A test holds what is read
+  to be the same before and after a turn of every kind, for each of these kinds: the owner's request, a round's try and
+  its measures, a return that hands in, a failure and the pause it makes, the owner's pause and letting on, a return
+  that asks for a call, the call held, its wait, its cut, its run of CI and its result, the host's question whether a
+  call waits, two questions asked anew, of the same two names in every turn (see what a run was told of the questions
+  above), and their answers, one of which takes the other option than the one recommended (see the meaning above), and
+  the owner's words and the answer in them (crate `engine`, test module `bounded`). The driver's
+  part of a step (the judgments, the turn's stretches, the warm sessions) is not held so yet.
 - The save after each step: the store reads of a work only where each of its tables ends, and writes what the work
   holds after that, so that a save costs the same however long the work's history (decision
   a-save-writes-what-comes-after-where-the-store-ends). What a work keeps by a key that is no place (what each round
